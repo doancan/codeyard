@@ -138,6 +138,7 @@ Added “{}”. Save the file to keep it.
 Adding comment…	
 Adding remote…	
 Adding worktree…	
+Advanced	
 After	
 Agent Mode: Next Project	
 Agent Mode: Next Project Needing Me	
@@ -204,6 +205,7 @@ Apply Selected
 Apply Stash…	
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	
 Apply and delete {} target row|Apply and delete {} target rows	
+Apply changes	
 Apply changes…	
 Apply filter	
 Apply or discard the staged edits before changing connections.	
@@ -684,35 +686,62 @@ Compare schemas…
 Compare…	
 Compare database	
 Connect to a database to run SQL cells.	
+Connect without saving	
+Connection sections	
+Connection test passed.	
 Copy DDL	
+Custom CA certificate	
 DDL preview	
+Database	
+Database engine	
 Date and time	
 Decimal	
 Design table…	
 ER diagram · {}	
 Edit Markdown	
+Enter a connection name to save.	
+Enter a database name to continue.	
+Enter a host to continue.	
+Enter a hostname or IP address.	
+Enter a port to continue.	
+Enter a username to continue.	
 Enter a valid table name and distinct column names to preview DDL.	
+Enter password…	
 Find a table	
+General	
 Group by	
+Host	
 NOT NULL	
+New Connection…	
+New database connection	
 No matching tables.	
+No password entered	
 Notebook saved.	
 Only the loaded rows are included.	
+Open a database to browse its tables and views.	
 Open notebook…	
+Optional unless saving	
+Password entered	
 Preview Markdown	
 Preview SELECT…	
+Remove TLS client certificate	
 Remove cell	
 Remove column	
+Replace TLS client certificate…	
 Rows by {}	
 Run SQL cell	
 Run parameterized queries in a SQL tab.	
 SQL notebook	
 Save notebook as…	
+Save password and client identity	
 Save the current notebook before opening another one.	
 Schema ER diagram	
+Security	
 Showing 24 of {} groups.	
 Showing {} loaded rows.	
 Some schema metadata could not be loaded.	
+Some selected rows cannot be staged for deletion.	
+TLS client certificate	
 Table designer	
 Table name	
 Tables to include	
@@ -1279,7 +1308,7 @@ Edit Condition…
 Edit Host…	
 Edit a host	
 Edit cell…	
-Edit data…	
+Edit data	
 Edit mapping	
 Edit requested by the language server	
 Edit staged insert…	
@@ -2833,9 +2862,16 @@ Query plan
 Query plan from previous SQL	
 Plan operators	
 Raw plan	
+Testing database connection…	
 The comparison covers loaded rows only.	
 The file is not a supported Codeyard notebook.	
 The notebook is too large to save.	
+This database name is invalid.	
+This username is invalid for the selected engine.	
+To save this connection, select Save password and client identity in General.	
+Use a connection name of 1–80 printable characters.	
+Use a port from 1 to 65535.	
+Use password	
 Visual plan	
 Operator	
 Estimated rows	
@@ -3421,6 +3457,7 @@ Select all matches (⌥↵)
 Select at most 20 timestamps	
 Select for Compare	
 Select one SQL statement or place the cursor in a complete statement.	
+Select row {}	
 Select row for transfer	
 Select some text first.	
 Select target row to delete	
@@ -5283,10 +5320,12 @@ your words
 {} reviewed change|{} reviewed changes	
 {} row affected.|{} rows affected.	
 {} row ready to import|{} rows ready to import	
+{} row selected	
 {} row to delete.|{} rows to delete.	
 {} row to insert.|{} rows to insert.	
 {} row to update.|{} rows to update.	
 {} row will be deleted.|{} rows will be deleted.	
+{} rows selected	
 {} rows shown · more available	
 {} rows with clipped grouping values were skipped.	
 {} rows with clipped values were skipped.	
@@ -5432,3 +5471,8 @@ your words
 ★ Added to favorites: {}	
 ★ Favorites	
 ✗ {} failed	
+Default value	
+Default value for column {}	
+Enter a default value that matches the column type.	
+Move up	
+Move down	

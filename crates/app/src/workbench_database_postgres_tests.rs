@@ -206,24 +206,19 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
     };
-    let start_login = |cx: &mut gpui::VisualTestContext| {
-        click(cx, "postgres-probe");
-        choose(cx, if engine == Engine::Postgres { "New PostgreSQL connection" } else { "New MySQL" });
-        choose(cx, &address);
-        choose(cx, "Choose a PEM CA certificate");
-        cx.simulate_path_selection(Some(vec![fixture("CA").into()]));
+    let ca = read_ca(Path::new(&fixture("CA"))).expect("fixture CA");
+    let login = |cx: &mut gpui::VisualTestContext, password: &str| {
+        page.update_in(cx, |page, window, cx| page.connect_postgres(endpoint.clone(), Some(ca.clone()), None, password.to_owned(), window, cx));
         cx.run_until_parked();
     };
     let status_visible = |cx: &mut gpui::VisualTestContext, message: &str| {
         let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
         snapshot.to_tree().nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Status && node.label() == Some(message))
     };
-    start_login(cx);
-    choose(cx, "deliberately-wrong-disposable-fixture-password");
+    login(cx, "deliberately-wrong-disposable-fixture-password");
     assert!(page.read_with(cx, |page, _| page.postgres.session.is_none()));
     assert!(status_visible(cx, "The database rejected the credentials. Check the username and password."));
-    start_login(cx);
-    choose(cx, &fixture("SOURCE_PASSWORD"));
+    login(cx, &fixture("SOURCE_PASSWORD"));
     assert!(page.read_with(cx, |page, _| page.postgres.session.as_ref().is_some_and(|session| session.endpoint == endpoint)));
     let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
     assert!(snapshot.to_tree().nodes.iter().any(|(_, node)| node.label().is_some_and(|label| label.contains("Read-only until saved"))));
@@ -266,12 +261,18 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
             cx.run_until_parked();
             assert_eq!(cx.debug_bounds("postgres-grid"), Some(grid));
         }
-        click(cx, "postgres-browse-filter");
         if !before.filters.is_empty() {
-            choose(cx, "Clear all filters");
             click(cx, "postgres-browse-filter");
+            choose(cx, "Clear all filters");
         }
-        choose(cx, "code");
+        let column = page.read_with(cx, |page, _| {
+            let (_, preview) = page.active_postgres_browse(identity, table_id).unwrap();
+            preview.columns.iter().position(|column| column == "code").expect("code column")
+        });
+        let selector = Box::leak(format!("postgres-filter-column-{column}").into_boxed_str());
+        click(cx, selector);
+        let inline = cx.debug_bounds("database-column-filter").expect("filter editor stays in the table workspace");
+        assert!(inline.bottom() <= cx.debug_bounds("postgres-grid").unwrap().top());
         choose(cx, "ALP");
         cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").expect("valid test key") });
         cx.run_until_parked();
@@ -1724,13 +1725,11 @@ fn native_mysql_workspace_reviews_and_applies_live_row_edits(cx: &mut gpui::Test
     click(cx, "postgres-edit-data");
     page.read_with(cx, |page, _| {
         assert!(
-            page.postgres.picker.is_some() && !page.postgres.editing_armed(),
-            "table eligibility did not open the confirmation: {:?}",
+            page.postgres.picker.is_none() && page.postgres.editing_armed(),
+            "table eligibility did not enable staging directly: {:?}",
             page.postgres.notice.as_ref().map(Notice::label)
         );
     });
-    keys(cx, "down enter");
-    assert!(page.read_with(cx, |page, _| page.postgres.editing_armed()));
     click(cx, "postgres-edit-cell");
     keys(cx, "enter");
     keys(cx, "l a b e l enter");
@@ -1753,10 +1752,6 @@ fn native_mysql_workspace_reviews_and_applies_live_row_edits(cx: &mut gpui::Test
         |id: &str, label: &str, note: &str| [id, label, note].into_iter().map(|value| Cell::Text { value: value.into(), complete: true }).collect::<Vec<_>>();
     assert_eq!(query_rows(&relation), [expected_row("1", "first", "one"), expected_row("2", "second", "two"), expected_row("3", "third", "three")]);
     click(cx, "postgres-apply-edit");
-    keys(cx, "enter");
-    assert!(page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().data.edit.reviewed.is_some()));
-    click(cx, "postgres-apply-edit");
-    keys(cx, "down enter");
     assert!(page.read_with(cx, |page, _| matches!(page.postgres.notice, Some(Notice::EditApplied)) && !page.postgres.navigation_blocked()));
     assert_eq!(
         query_rows(&relation),
@@ -1767,12 +1762,10 @@ fn native_mysql_workspace_reviews_and_applies_live_row_edits(cx: &mut gpui::Test
     open(cx, empty.clone());
     assert!(page.read_with(cx, |page, _| !page.postgres.editing_armed()));
     click(cx, "postgres-edit-data");
-    keys(cx, "down enter");
     click(cx, "postgres-insert-row");
     click(cx, "postgres-stage-insert");
     click(cx, "postgres-review-edit");
     click(cx, "postgres-apply-edit");
-    keys(cx, "down enter");
     assert_eq!(query_rows(&empty), [expected_row("1", "default label", "default note")]);
 
     if let Ok(trigger) = std::env::var("CODEYARD_TEST_NATIVE_MYSQL_WRITE_TRIGGER_RELATION") {
@@ -1786,7 +1779,6 @@ fn native_mysql_workspace_reviews_and_applies_live_row_edits(cx: &mut gpui::Test
         let keyless = table(&keyless);
         open(cx, keyless.clone());
         click(cx, "postgres-edit-data");
-        keys(cx, "down enter");
         assert!(page.read_with(cx, |page, _| { page.postgres.editing_armed() && !page.postgres.session.as_ref().unwrap().data.edit.has_verified_primary_key }));
         click(cx, "postgres-edit-cell");
         click(cx, "postgres-delete-row");
@@ -1795,7 +1787,6 @@ fn native_mysql_workspace_reviews_and_applies_live_row_edits(cx: &mut gpui::Test
         click(cx, "postgres-stage-insert");
         click(cx, "postgres-review-edit");
         click(cx, "postgres-apply-edit");
-        keys(cx, "down enter");
         assert!(page.read_with(cx, |page, _| {
             let session = page.postgres.session.as_ref().unwrap();
             matches!(page.postgres.notice, Some(Notice::EditApplied)) && session.data.preview.as_ref().unwrap().rows.len() == 2
@@ -1859,7 +1850,6 @@ fn postgres_workspace_reviews_and_applies_live_cell_edits(cx: &mut gpui::TestApp
     connect(cx, development.clone());
     assert!(!page.read_with(cx, |page, _| page.postgres.editing_armed()));
     click(cx, "postgres-edit-data");
-    keys(cx, "down enter");
     assert!(page.read_with(cx, |page, _| page.postgres.editing_armed()));
 
     click(cx, "postgres-edit-cell");
@@ -1891,10 +1881,6 @@ fn postgres_workspace_reviews_and_applies_live_cell_edits(cx: &mut gpui::TestApp
     let cell = |value: &str| Cell::Text { value: value.into(), complete: true };
     assert_eq!(original.rows, [vec![cell("1"), cell("first")], vec![cell("2"), cell("second")]]);
     click(cx, "postgres-apply-edit");
-    keys(cx, "enter");
-    assert!(page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().data.edit.reviewed.is_some()));
-    click(cx, "postgres-apply-edit");
-    keys(cx, "down enter");
     assert!(page.read_with(cx, |page, _| {
         let session = page.postgres.session.as_ref().unwrap();
         !session.data.edit.has_pending()
@@ -1933,7 +1919,6 @@ fn postgres_workspace_reviews_and_applies_live_cell_edits(cx: &mut gpui::TestApp
         assert_eq!(original.rows[1], [cell("2"), cell("second"), cell("two")]);
 
         click(cx, "postgres-apply-edit");
-        keys(cx, "down enter");
         assert!(page.read_with(cx, |page, _| {
             let session = page.postgres.session.as_ref().unwrap();
             !session.data.edit.has_pending()
@@ -1952,7 +1937,6 @@ fn postgres_workspace_reviews_and_applies_live_cell_edits(cx: &mut gpui::TestApp
         click(cx, "postgres-stage-insert");
         click(cx, "postgres-review-edit");
         click(cx, "postgres-apply-edit");
-        keys(cx, "down enter");
         assert!(page.read_with(cx, |page, _| {
             let session = page.postgres.session.as_ref().unwrap();
             matches!(page.postgres.notice, Some(Notice::EditApplied))

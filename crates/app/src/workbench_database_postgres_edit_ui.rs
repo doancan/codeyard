@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use super::super::edit_choices::{Choices, OptionRow, Scope};
 use super::*;
-use crate::picker::{Pick, Picker, Source};
 use driver::sql_server::{MAX_ROW_EDIT_CELLS, RowEditCellKind};
 
 const MAX_STAGED_CHANGES: usize = 50;
@@ -155,7 +155,7 @@ enum Action {
 impl Action {
     fn label(self) -> (&'static str, &'static str) {
         match self {
-            Self::Arm => ("postgres-edit-data", t("Edit data…")),
+            Self::Arm => ("postgres-edit-data", t("Edit data")),
             Self::Disarm => ("postgres-disable-editing", t("Stop editing")),
             Self::Choose => ("postgres-edit-cell", t("Edit cell…")),
             Self::Insert => ("postgres-insert-row", t("Insert row…")),
@@ -169,7 +169,7 @@ impl Action {
             Self::StageNull => ("postgres-stage-null", t("Stage SQL NULL")),
             Self::StageDefault => ("postgres-stage-default", t("Use SQL DEFAULT")),
             Self::Review => ("postgres-review-edit", t("Review changes")),
-            Self::Apply => ("postgres-apply-edit", t("Apply changes…")),
+            Self::Apply => ("postgres-apply-edit", t("Apply changes")),
             Self::CancelInput => ("postgres-cancel-edit-cell", t("Cancel cell edit")),
             Self::Discard => ("postgres-discard-edit", t("Discard changes")),
             Self::ClearReconciled => ("postgres-clear-reconciled-edits", t("Clear reviewed changes")),
@@ -259,7 +259,7 @@ impl DatabasePage {
             );
             return Some(rail.into_any_element());
         } else if !editor.drafts.is_empty() {
-            let count = editor.drafts.len();
+            let count = editor.reviewed.as_ref().map_or(editor.drafts.len(), ReviewedEdit::count);
             let reviewed = editor.reviewed.is_some();
             let status =
                 if reviewed { tn("{} reviewed change", "{} reviewed changes", count, &[]) } else { tn("{} staged change", "{} staged changes", count, &[]) };
@@ -286,7 +286,18 @@ impl DatabasePage {
                 tools.child(button(Action::Insert, change_ready && below_limit)).child(button(Action::Delete, change_ready && below_limit && can_delete))
             });
         }
-        Some(rail.child(tools).when(!editor.drafts.is_empty(), |rail| rail.child(postgres_edit_diff(editor, preview, p))).into_any_element())
+        Some(
+            rail.child(tools)
+                .when(editor.reviewed.is_some(), |rail| {
+                    let deleted = editor.drafts.iter().filter(|draft| matches!(draft, Draft::Delete { .. })).count();
+                    rail.when(deleted > 0, |rail| rail.child(tn("{} row will be deleted.", "{} rows will be deleted.", deleted, &[])))
+                        .when(session.endpoint.engine == Engine::Mysql, |rail| {
+                            rail.child(t("Foreign key cascades can affect related rows in the same transaction."))
+                        })
+                        .child(postgres_edit_diff(editor, preview, p))
+                })
+                .into_any_element(),
+        )
     }
 
     fn postgres_edit_button(&self, session: &Session, action: Action, enabled: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -437,6 +448,11 @@ impl DatabasePage {
         let Some(session) = self.postgres_edit_session(identity, revision, cx) else { return };
         let Some(preview) = &session.data.preview else { return };
         let deleting = matches!(action, Action::Delete);
+        if deleting && !session.data.data_grid.row_selection.rows().is_empty() {
+            let rows: Vec<_> = session.data.data_grid.row_selection.rows().iter().copied().collect();
+            self.stage_postgres_deletes(identity, revision, &rows, window, cx);
+            return;
+        }
         let rows: Vec<_> = preview
             .rows
             .iter()
@@ -463,27 +479,20 @@ impl DatabasePage {
                     .map(|(cell, column)| format!("{} = {}", short_preview(column), short_preview(&cell_text(cell))))
                     .collect::<Vec<_>>()
                     .join(" · ");
-                pick_item(&tf("Row {}", &[&(row + 1)]), Some(detail))
+                OptionRow::new(&tf("Row {}", &[&(row + 1)]), Some(detail))
             })
             .collect();
-        let initial = rows.iter().position(|&row| row == session.data.data_grid.cursor).map(|index| Pick::Item { source: 0, index });
-        let picker = cx.new(|cx| {
-            let title = if deleting { t("Choose a row to delete") } else { t("Choose a row to edit") };
-            let picker = Picker::new(vec![Source::List { prefix: "", items }], title, "", initial, cx);
-            if deleting { picker.with_message(t("Deletion is staged for review. Only complete rows without staged changes are listed.")) } else { picker }
-        });
-        self.set_postgres_picker(
-            picker,
-            move |page, _, pick, window, cx| {
-                if let Pick::Item { source: 0, index } = pick
-                    && let Some(&row) = rows.get(index)
-                {
-                    if deleting {
-                        page.dismiss_postgres_picker(window, cx);
-                        page.stage_postgres_delete(identity, revision, row, window, cx);
-                    } else {
-                        page.choose_postgres_edit_column(identity, revision, row, window, cx);
-                    }
+        let selected = rows.iter().position(|&row| row == session.data.data_grid.cursor);
+        let title = if deleting { t("Choose a row to delete") } else { t("Choose a row to edit") };
+        self.show_edit_choices(
+            Scope::Server(identity.0, identity.1),
+            Choices { title, rows: items, selected },
+            move |page, index, window, cx| {
+                let Some(&row) = rows.get(index) else { return };
+                if deleting {
+                    page.stage_postgres_deletes(identity, revision, &[row], window, cx);
+                } else {
+                    page.choose_postgres_edit_column(identity, revision, row, window, cx);
                 }
             },
             window,
@@ -491,21 +500,21 @@ impl DatabasePage {
         );
     }
 
-    fn stage_postgres_delete(&mut self, identity: (EntityId, u64), revision: u64, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn stage_postgres_deletes(&mut self, identity: (EntityId, u64), revision: u64, rows: &[usize], window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.postgres_edit_session(identity, revision, cx) else { return };
         let Some(preview) = &session.data.preview else { return };
-        if !self.postgres_edit_allowed()
-            || session.endpoint.engine == Engine::SqlServer
-            || !session.data.edit.armed
-            || session.data.edit.entering_value()
-            || session.data.edit.has_row_change(row)
-            || session.data.edit.drafts.len() >= MAX_STAGED_CHANGES
-            || driver::UpdateDraft::delete(preview, row).is_err()
+        if !self.postgres_edit_allowed() || session.endpoint.engine == Engine::SqlServer || !session.data.edit.armed || session.data.edit.entering_value() {
+            return;
+        }
+        if session.data.edit.drafts.len() + rows.len() > MAX_STAGED_CHANGES
+            || rows.iter().any(|&row| session.data.edit.has_row_change(row) || driver::UpdateDraft::delete(preview, row).is_err())
         {
+            self.postgres.notice = Some(Notice::SelectedRowsCannotBeDeleted);
+            cx.notify();
             return;
         }
         let editor = &mut self.postgres.session.as_mut().expect("validated active session").data.edit;
-        editor.drafts.push(Draft::Delete { row });
+        editor.drafts.extend(rows.iter().map(|&row| Draft::Delete { row }));
         editor.reviewed = None;
         editor.preview_changed();
         window.focus(&editor.focus[Action::Review as usize]);
@@ -513,27 +522,16 @@ impl DatabasePage {
     }
 
     fn choose_postgres_edit_column(&mut self, identity: (EntityId, u64), revision: u64, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.postgres_edit_session(identity, revision, cx) else {
-            self.dismiss_postgres_picker(window, cx);
-            return;
-        };
-        let Some((preview, cells)) = session.data.preview.as_ref().and_then(|preview| preview.rows.get(row).map(|cells| (preview, cells))) else {
-            self.dismiss_postgres_picker(window, cx);
-            return;
-        };
+        let Some(session) = self.postgres_edit_session(identity, revision, cx) else { return };
+        let Some((preview, cells)) = session.data.preview.as_ref().and_then(|preview| preview.rows.get(row).map(|cells| (preview, cells))) else { return };
         let columns: Vec<_> = (0..cells.len()).filter(|&column| editable_cell(session, preview, row, column)).collect();
-        let items = columns.iter().map(|&column| pick_item(&display_text(&preview.columns[column]), Some(short_preview(&cell_text(&cells[column]))))).collect();
-        let picker = cx.new(|cx| {
-            Picker::new(vec![Source::List { prefix: "", items }], t("Choose a column to edit"), "", None, cx)
-                .with_message(t("The database checks the column and primary key before you can apply the change."))
-        });
-        self.set_postgres_picker(
-            picker,
-            move |page, _, pick, window, cx| {
-                page.dismiss_postgres_picker(window, cx);
-                if let Pick::Item { source: 0, index } = pick
-                    && let Some(&column) = columns.get(index)
-                {
+        let items =
+            columns.iter().map(|&column| OptionRow::new(&display_text(&preview.columns[column]), Some(short_preview(&cell_text(&cells[column]))))).collect();
+        self.show_edit_choices(
+            Scope::Server(identity.0, identity.1),
+            Choices { title: t("Choose a column to edit"), rows: items, selected: None },
+            move |page, index, window, cx| {
+                if let Some(&column) = columns.get(index) {
                     page.open_postgres_edit_input(identity, revision, CellTarget::Update { row, column }, window, cx);
                 }
             },
@@ -560,20 +558,14 @@ impl DatabasePage {
             .map(|&index| {
                 let name = &preview.columns[index];
                 let detail = values.values.get(name).map_or_else(|| t("SQL DEFAULT").to_owned(), |value| replacement_text(value.as_deref()));
-                pick_item(&display_text(name), Some(short_preview(&detail)))
+                OptionRow::new(&display_text(name), Some(short_preview(&detail)))
             })
             .collect();
-        let picker = cx.new(|cx| {
-            Picker::new(vec![Source::List { prefix: "", items }], t("Choose a column to set"), "", None, cx)
-                .with_message(t("The database validates the chosen columns when you review the insert."))
-        });
-        self.set_postgres_picker(
-            picker,
-            move |page, _, pick, window, cx| {
-                page.dismiss_postgres_picker(window, cx);
-                if let Pick::Item { source: 0, index } = pick
-                    && let Some(&column) = columns.get(index)
-                {
+        self.show_edit_choices(
+            Scope::Server(identity.0, identity.1),
+            Choices { title: t("Choose a column to set"), rows: items, selected: None },
+            move |page, index, window, cx| {
+                if let Some(&column) = columns.get(index) {
                     page.open_postgres_edit_input(identity, revision, CellTarget::Insert { column }, window, cx);
                 }
             },
@@ -599,15 +591,13 @@ impl DatabasePage {
         }
         let items = indices
             .iter()
-            .map(|&index| pick_item(&tf("Change {} · {}", &[&(index + 1), &draft_label(&session.data.edit.drafts[index], preview)]), None))
+            .map(|&index| OptionRow::new(&tf("Change {} · {}", &[&(index + 1), &draft_label(&session.data.edit.drafts[index], preview)]), None))
             .collect();
         let title = if removing { t("Choose a staged change to remove") } else { t("Choose a staged insert to edit") };
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", None, cx));
-        self.set_postgres_picker(
-            picker,
-            move |page, _, pick, window, cx| {
-                page.dismiss_postgres_picker(window, cx);
-                let Pick::Item { source: 0, index } = pick else { return };
+        self.show_edit_choices(
+            Scope::Server(identity.0, identity.1),
+            Choices { title, rows: items, selected: None },
+            move |page, index, window, cx| {
                 let Some(&index) = indices.get(index) else { return };
                 let Some(session) = page.postgres_edit_session(identity, revision, cx) else { return };
                 if session.data.edit.outcome_unknown || session.data.edit.entering_value() || index >= session.data.edit.drafts.len() {
@@ -635,6 +625,22 @@ impl DatabasePage {
             window,
             cx,
         );
+    }
+
+    pub(super) fn edit_postgres_grid_cell(
+        &mut self,
+        identity: (EntityId, u64),
+        revision: u64,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.postgres.picker.is_some() || self.postgres.session.as_ref().is_none_or(|session| session.data.edit.input.is_some()) {
+            return false;
+        }
+        self.open_postgres_edit_input(identity, revision, CellTarget::Update { row, column }, window, cx);
+        self.postgres.session.as_ref().is_some_and(|session| session.data.edit.input.is_some())
     }
 
     fn open_postgres_edit_input(&mut self, identity: (EntityId, u64), revision: u64, target: CellTarget, window: &mut Window, cx: &mut Context<Self>) {

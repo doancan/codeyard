@@ -56,18 +56,32 @@ impl DataType {
 struct Column {
     id: usize,
     name: Entity<TextField>,
+    default: Entity<TextField>,
     data_type: DataType,
     not_null: bool,
     primary_key: bool,
-    buttons: [FocusHandle; 4],
-    _watch: Subscription,
+    unique: bool,
+    buttons: [FocusHandle; 7],
+    _watch: [Subscription; 2],
 }
 
 impl Column {
     fn new(id: usize, cx: &mut Context<DatabasePage>) -> Self {
         let name = cx.new(|cx| TextField::new(t("Column name"), cx).with_tab_stop());
-        let watch = cx.observe(&name, |page, _, cx| page.table_designer_changed(cx));
-        Self { id, name, data_type: DataType::Text, not_null: false, primary_key: false, buttons: std::array::from_fn(|_| cx.focus_handle()), _watch: watch }
+        let default = cx.new(|cx| TextField::new(t("Default value"), cx).with_tab_stop());
+        let watch_name = cx.observe(&name, |page, _, cx| page.table_designer_changed(cx));
+        let watch_default = cx.observe(&default, |page, _, cx| page.table_designer_changed(cx));
+        Self {
+            id,
+            name,
+            default,
+            data_type: DataType::Text,
+            not_null: false,
+            primary_key: false,
+            unique: false,
+            buttons: std::array::from_fn(|_| cx.focus_handle()),
+            _watch: [watch_name, watch_default],
+        }
     }
 }
 
@@ -106,11 +120,12 @@ impl Designer {
         }
     }
 
-    fn ddl(&self, cx: &App) -> Option<String> {
+    fn ddl(&self, cx: &App) -> Result<String, &'static str> {
+        let invalid_name = t("Enter a valid table name and distinct column names to preview DDL.");
         let dialect = self.dialect;
         let table = self.table.read(cx).text().trim();
         if !valid_name(table, dialect) {
-            return None;
+            return Err(invalid_name);
         }
         let mut names = BTreeSet::new();
         let mut definitions = Vec::new();
@@ -119,11 +134,14 @@ impl Designer {
             let name = column.name.read(cx).text().trim();
             let comparable = if dialect == SqlDialect::Postgres { name.to_owned() } else { name.to_lowercase() };
             if !valid_name(name, dialect) || !names.insert(comparable) {
-                return None;
+                return Err(invalid_name);
             }
             let name = quote_identifier(name, dialect);
             let required = if column.not_null || column.primary_key { " NOT NULL" } else { "" };
-            definitions.push(format!("    {name} {}{required}", column.data_type.sql(dialect)));
+            let unique = if column.unique { " UNIQUE" } else { "" };
+            let default = default_clause(column.data_type, column.default.read(cx).text(), dialect)
+                .ok_or_else(|| t("Enter a default value that matches the column type."))?;
+            definitions.push(format!("    {name} {}{required}{unique}{default}", column.data_type.sql(dialect)));
             if column.primary_key {
                 key.push(name);
             }
@@ -133,54 +151,51 @@ impl Designer {
         }
         let table = quote_identifier(table, dialect);
         let table = self.schema.as_deref().map_or_else(|| table.clone(), |schema| format!("{}.{table}", quote_identifier(schema, dialect)));
-        Some(format!("CREATE TABLE {table} (\n{}\n);", definitions.join(",\n")))
+        Ok(format!("CREATE TABLE {table} (\n{}\n);", definitions.join(",\n")))
     }
 
-    pub(super) fn render(&self, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
+    pub(super) fn render(&self, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
         let title = t("Table designer");
         let ddl = self.ddl(cx);
-        let document = ddl.as_deref().unwrap_or_else(|| t("Enter a valid table name and distinct column names to preview DDL.")).to_owned();
-        div()
-            .id("database-table-designer")
-            .debug_selector(|| "database-table-designer".into())
+        let document = ddl.as_deref().unwrap_or_else(|message| message).to_owned();
+        let columns = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(px(16.))
-            .gap(px(12.))
-            .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    page.toggle_table_designer(window, cx);
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(div().relative().flex_1().child(said(t("Database Manager"), "table-designer-title", accesskit::Role::Heading, title)).child(title))
-                    .child(inspector_button("table-designer-close", t("Close"), &self.close, false, p, cx, DatabasePage::toggle_table_designer)),
-            )
+            .min_w_0()
+            .gap(px(10.))
+            .p(px(12.))
+            .id("table-designer-columns")
+            .when_else(compact, |pane| pane.flex_none(), |pane| pane.flex_1().min_h_0().overflow_y_scroll())
             .child(designer_field("table-designer-name", t("Table name"), &self.table, p, cx))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(t("Columns")))
             .children(self.columns.iter().enumerate().map(|(index, column)| self.render_column(index, column, p, cx)))
             .when(self.columns.len() < 12, |pane| {
                 pane.child(div().flex().child(inspector_button("table-designer-add", t("Add column"), &self.add, false, p, cx, |page, window, cx| {
                     page.table_designer_action(DesignAction::Add, window, cx);
                 })))
-            })
+            });
+        let preview = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_h_0()
+            .min_w_0()
+            .gap(px(8.))
+            .p(px(12.))
+            .border_color(c(p.border))
+            .when_else(compact, |panel| panel.w_full().border_t_1(), |panel| panel.w(gpui::relative(0.32)).border_l_1())
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().child(t("DDL preview")))
+                    .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child(t("DDL preview")))
                     .when(self.copied, |bar| {
                         bar.child(control(Control::live_status(t("Database Manager"), "table-designer-copied", t("Copied to clipboard."))))
                             .child(t("Copied to clipboard."))
                     })
-                    .when(ddl.is_some(), |bar| {
+                    .when(ddl.is_ok(), |bar| {
                         bar.child(inspector_button("table-designer-copy", t("Copy DDL"), &self.copy, false, p, cx, |page, window, cx| {
                             page.table_designer_action(DesignAction::Copy, window, cx);
                         }))
@@ -192,6 +207,7 @@ impl Designer {
                     .debug_selector(|| "table-designer-ddl".into())
                     .relative()
                     .min_h(px(100.))
+                    .when(!compact, |ddl| ddl.flex_1().min_h_0().overflow_y_scroll())
                     .border_1()
                     .border_color(c(p.border))
                     .bg(c(p.surface))
@@ -199,7 +215,55 @@ impl Designer {
                     .font_family(ui::MONO_FONT)
                     .whitespace_normal()
                     .child(said(t("Database Manager"), "table-designer-sql", accesskit::Role::Document, document.clone()))
-                    .child(document),
+                    .children(
+                        document
+                            .lines()
+                            .map(|line| div().pl(px(7. * line.len().saturating_sub(line.trim_start().len()) as f32)).child(line.trim_start().to_owned())),
+                    ),
+            );
+        div()
+            .id("database-table-designer")
+            .debug_selector(|| "database-table-designer".into())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    page.toggle_table_designer(window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .bg(c(p.surface))
+                    .border_b_1()
+                    .border_color(c(p.border))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(said(t("Database Manager"), "table-designer-title", accesskit::Role::Heading, title))
+                            .child(title),
+                    )
+                    .child(inspector_button("table-designer-close", t("Close"), &self.close, false, p, cx, DatabasePage::toggle_table_designer)),
+            )
+            .child(
+                div()
+                    .id("table-designer-workspace")
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .when(compact, |body| body.flex_col().overflow_y_scroll())
+                    .child(columns)
+                    .child(preview),
             )
             .into_any_element()
     }
@@ -214,6 +278,9 @@ impl Designer {
             .flex()
             .flex_col()
             .gap(px(5.))
+            .border_b_1()
+            .border_color(c(p.border))
+            .pb(px(6.))
             .child(
                 div()
                     .flex()
@@ -229,6 +296,20 @@ impl Designer {
                         DesignAction::Types(id),
                         cx,
                     ))
+                    .child(designer_field(
+                        format!("designer-column-default-{id}"),
+                        &tf("Default value for column {}", &[&(index + 1)]),
+                        &column.default,
+                        p,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(5.))
                     .child(button(
                         "designer-column-required",
                         t("NOT NULL"),
@@ -238,10 +319,26 @@ impl Designer {
                         cx,
                     ))
                     .child(button("designer-column-key", t("Primary key"), &column.buttons[2], column.primary_key, DesignAction::Key(id), cx))
+                    .child(button("designer-column-unique", t("Unique"), &column.buttons[6], column.unique, DesignAction::Unique(id), cx))
+                    .child(div().flex_1())
+                    .when(index > 0, |bar| bar.child(button("designer-column-up", t("Move up"), &column.buttons[4], false, DesignAction::Move(id, -1), cx)))
+                    .when(index + 1 < self.columns.len(), |bar| {
+                        bar.child(button("designer-column-down", t("Move down"), &column.buttons[5], false, DesignAction::Move(id, 1), cx))
+                    })
                     .when(self.columns.len() > 1, |bar| {
                         bar.child(button("designer-column-remove", t("Remove column"), &column.buttons[3], false, DesignAction::Remove(id), cx))
                     }),
             )
+            .when(default_clause(column.data_type, column.default.read(cx).text(), self.dialect).is_none(), |row| {
+                let message = t("Enter a default value that matches the column type.");
+                row.child(
+                    div()
+                        .relative()
+                        .text_color(c(p.danger))
+                        .child(control(Control::live_status(t("Database Manager"), format!("designer-default-error-{id}"), message)))
+                        .child(message),
+                )
+            })
             .when(self.type_menu == Some(id), |row| {
                 row.child(div().flex().flex_wrap().gap(px(5.)).children(DataType::ALL.into_iter().enumerate().map(|(index, data_type)| {
                     inspector_button(
@@ -276,6 +373,49 @@ fn designer_field(id: impl Into<SharedString>, label: &str, field: &Entity<TextF
         .into_any_element()
 }
 
+fn default_clause(kind: DataType, input: &str, dialect: SqlDialect) -> Option<String> {
+    if input.is_empty() {
+        return Some(String::new());
+    }
+    let trimmed = input.trim();
+    let literal = match kind {
+        DataType::Text | DataType::DateTime if !input.chars().any(char::is_control) => {
+            if dialect == SqlDialect::Mysql && input.contains('\\') {
+                return None;
+            }
+            let escaped = input.replace('\'', "''");
+            match dialect {
+                SqlDialect::Postgres => format!("E'{}'", escaped.replace('\\', "\\\\")),
+                SqlDialect::SqlServer => format!("N'{escaped}'"),
+                _ => format!("'{escaped}'"),
+            }
+        }
+        DataType::Integer => trimmed.parse::<i64>().ok()?.to_string(),
+        DataType::Decimal => {
+            let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+            let (integer, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+            if integer.is_empty() || !integer.bytes().chain(fraction.bytes()).all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            trimmed.trim_end_matches('.').to_owned()
+        }
+        DataType::Boolean => {
+            let value = match trimmed.to_ascii_lowercase().as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return None,
+            };
+            match dialect {
+                SqlDialect::Sqlite | SqlDialect::SqlServer => u8::from(value).to_string(),
+                _ if value => "TRUE".into(),
+                _ => "FALSE".into(),
+            }
+        }
+        _ => return None,
+    };
+    Some(format!(" DEFAULT {literal}"))
+}
+
 fn valid_name(name: &str, dialect: SqlDialect) -> bool {
     !name.is_empty()
         && !name.chars().any(|ch| ch.is_control() || ext_manifest::is_deceptive(ch) || matches!(ch, '\u{2028}' | '\u{2029}'))
@@ -292,6 +432,8 @@ enum DesignAction {
     Add,
     Copy,
     Remove(usize),
+    Move(usize, isize),
+    Unique(usize),
     Types(usize),
     SetType(usize, DataType),
     Required(usize),
@@ -337,7 +479,7 @@ impl DatabasePage {
         designer.copied = false;
         match action {
             DesignAction::Copy => {
-                if let Some(ddl) = designer.ddl(cx) {
+                if let Ok(ddl) = designer.ddl(cx) {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(ddl));
                     designer.copied = true;
                 }
@@ -366,10 +508,19 @@ impl DatabasePage {
                     window.focus(&column.buttons[0]);
                 }
             }
-            DesignAction::Required(id) | DesignAction::Key(id) => {
+            DesignAction::Move(id, direction) => {
+                if let Some(index) = designer.columns.iter().position(|column| column.id == id)
+                    && let Some(destination) = index.checked_add_signed(direction).filter(|&index| index < designer.columns.len())
+                {
+                    designer.columns.swap(index, destination);
+                    window.focus(&designer.columns[destination].name.focus_handle(cx));
+                }
+            }
+            DesignAction::Required(id) | DesignAction::Key(id) | DesignAction::Unique(id) => {
                 if let Some(column) = designer.columns.iter_mut().find(|column| column.id == id) {
                     match action {
                         DesignAction::Key(_) => column.primary_key = !column.primary_key,
+                        DesignAction::Unique(_) => column.unique = !column.unique,
                         _ if !column.primary_key => column.not_null = !column.not_null,
                         _ => {}
                     }

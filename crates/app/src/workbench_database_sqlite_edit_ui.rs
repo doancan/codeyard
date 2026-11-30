@@ -6,6 +6,7 @@ use database::{EditCapabilities, EditValue, ReviewedEdits, RowEdit};
 use gpui::ScrollHandle;
 
 use super::*;
+use edit_choices::{Choices, OptionRow, Scope};
 
 const MAX_CHANGES: usize = 50;
 const MAX_VALUE_BYTES: usize = 64 * 1024;
@@ -52,6 +53,7 @@ struct Input {
 struct ColumnChoice {
     row: Option<usize>,
     name: String,
+    inline: bool,
 }
 
 impl Editor {
@@ -72,6 +74,10 @@ impl Editor {
             review_focus: cx.focus_handle(),
             review_scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(super) fn inline_input(&self, row: usize, column: &str) -> Option<&Entity<TextField>> {
+        self.input.as_ref().filter(|input| input.column.inline && input.column.row == Some(row) && input.column.name == column).map(|input| &input.field)
     }
 
     pub(super) fn has_pending(&self) -> bool {
@@ -197,7 +203,7 @@ impl Action {
             Self::StageValue => ("sqlite-stage-cell", t("Stage value")),
             Self::CancelInput => ("sqlite-cancel-edit-cell", t("Cancel cell edit")),
             Self::Review => ("sqlite-review-edit", t("Review changes")),
-            Self::Apply => ("sqlite-apply-edit", t("Apply changes…")),
+            Self::Apply => ("sqlite-apply-edit", t("Apply changes")),
             Self::Discard => ("sqlite-discard-edit", t("Discard changes")),
             Self::Reload => ("sqlite-reload-after-edit", t("Reload table…")),
             Self::Clear => ("sqlite-clear-reconciled-edits", t("Clear reviewed changes")),
@@ -255,7 +261,9 @@ pub(super) fn render(
         let access = Control::new(t("Database Manager"), "sqlite-edit-value", accesskit::Role::TextInput, t("Replacement value"))
             .focus(input.field.focus_handle(cx))
             .value(input.field.read(cx).text());
-        panel = panel.child(tools).child(div().relative().min_w_0().border_1().border_color(c(p.border)).child(control(access)).child(input.field.clone()));
+        panel = panel.child(tools).when(!input.column.inline, |panel| {
+            panel.child(div().relative().min_w_0().border_1().border_color(c(p.border)).child(control(access)).child(input.field.clone()))
+        });
     } else if let Some(insert) = &editor.insert {
         tools = tools
             .child(t("Insert row"))
@@ -279,7 +287,9 @@ pub(super) fn render(
         let can_delete = !snapshot.preview.rows.is_empty() && editor.capabilities.has_primary_key() && snapshot.preview.hidden_columns == 0;
         let under_cap = editor.drafts.len() < MAX_CHANGES;
         if editor.drafts.is_empty() {
-            tools = tools.child(button(Action::Stop, available));
+            tools = tools.child(button(Action::Stop, available)).when(!editor.capabilities.has_primary_key(), |tools| {
+                tools.child(div().text_color(c(p.text_muted)).child(t("A primary key is required to update or delete an existing row.")))
+            });
         } else {
             let count = editor.drafts.len();
             let reviewed = editor.reviewed.is_some();
@@ -296,7 +306,10 @@ pub(super) fn render(
             .child(button(Action::Update, ready && can_update))
             .child(button(Action::Insert, ready && under_cap))
             .child(button(Action::Delete, ready && can_delete && under_cap));
-        panel = panel.child(tools).when(!editor.drafts.is_empty(), |panel| panel.child(diff(editor, p)));
+        panel = panel.child(tools).when(editor.reviewed.is_some(), |panel| {
+            let deleted = editor.drafts.iter().filter(|draft| matches!(draft, RowEdit::Delete { .. })).count();
+            panel.when(deleted > 0, |panel| panel.child(tn("{} row will be deleted.", "{} rows will be deleted.", deleted, &[]))).child(diff(editor, p))
+        });
     }
     Some(
         panel
@@ -364,6 +377,51 @@ fn edit_button(target: Target, editor: &Editor, action: Action, enabled: bool, p
 }
 
 impl DatabasePage {
+    pub(super) fn edit_sqlite_grid_cell(&mut self, key: cells::GridKey, position: cells::CellPosition, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.inline_picker.is_some() {
+            return false;
+        }
+        let Some(target) = self.sqlite_edit_target().filter(|target| target.tab == key.tab) else { return false };
+        if self.tabs.active().and_then(|tab| tab.state.displayed_output()).is_none_or(|output| output.revision != key.revision) {
+            return false;
+        }
+        let Some((editor, snapshot)) = self.active_sqlite_edit(target) else { return false };
+        if !editor.armed || editor.outcome_unknown || editor.entering_value() {
+            return false;
+        }
+        let Some(name) = snapshot.preview.columns.get(position.column) else { return false };
+        if !editor.capabilities.columns.iter().any(|column| &column.name == name && !column.generated && !column.primary_key) {
+            return false;
+        }
+        let Some(original) = original_row(editor, snapshot, position.row, Some(name), false).filter(|key| !editor.row_conflicts(key, false)) else {
+            return false;
+        };
+        let current = editor
+            .drafts
+            .iter()
+            .find_map(|draft| match draft {
+                RowEdit::Update { original: staged, column, value } if column == name && editor.same_key(staged, &original) => Some(value),
+                _ => None,
+            })
+            .or_else(|| original.get(name))
+            .cloned();
+        let kind = match current.as_ref() {
+            Some(EditValue::Integer(_)) => Scalar::Integer,
+            Some(EditValue::Real(_)) => Scalar::Real,
+            Some(EditValue::Blob(_)) => Scalar::Blob,
+            _ => Scalar::Text,
+        };
+        let inline = !matches!(current.as_ref(), Some(EditValue::Text(value)) if value.contains(['\n', '\r']));
+        let column = ColumnChoice { row: Some(position.row), name: name.clone(), inline };
+        let intent = Intent { target, revision: editor.revision, focus: self.grid_focus.clone() };
+        if intent.active(self, cx).is_none() {
+            return false;
+        }
+        self.select_cell(key, position, false, window, cx);
+        self.open_sqlite_cell_input(intent, column, kind, current.as_ref(), window, cx);
+        true
+    }
+
     fn sqlite_edit_action(&mut self, intent: Intent, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         if self.inline_picker.is_some() {
             return;
@@ -419,9 +477,13 @@ impl DatabasePage {
                         window.focus(&editor.buttons[Action::Insert as usize]);
                     }
                     Action::CancelInput => {
-                        editor.input = None;
+                        let inline = editor.input.take().is_some_and(|input| input.column.inline);
                         let next = if editor.insert.is_some() { Action::SetColumn } else { Action::Update };
-                        window.focus(&editor.buttons[next as usize]);
+                        if inline {
+                            window.focus(&intent.focus);
+                        } else {
+                            window.focus(&editor.buttons[next as usize]);
+                        }
                     }
                     Action::Discard if !editor.entering_value() => {
                         editor.clear();
@@ -441,6 +503,14 @@ impl DatabasePage {
         if !editor.capabilities.has_primary_key() || deleting && editor.drafts.len() >= MAX_CHANGES {
             return;
         }
+        if deleting
+            && let Some(output) = self.tabs.get(intent.target.tab).and_then(|tab| tab.state.output.as_ref())
+            && !output.row_selection.rows().is_empty()
+        {
+            let rows: Vec<_> = output.row_selection.rows().iter().copied().collect();
+            self.stage_sqlite_deletes(&intent, &rows, window, cx);
+            return;
+        }
         let rows = snapshot
             .preview
             .rows
@@ -458,7 +528,7 @@ impl DatabasePage {
                     .map(|(value, name)| format!("{} = {}", safe(name, 36), safe(&cell_text(value), 48)))
                     .collect::<Vec<_>>()
                     .join(" · ");
-                Some((index, item(&tf("Row {}", &[&(index + 1)]), Some(detail))))
+                Some((index, OptionRow::new(&tf("Row {}", &[&(index + 1)]), Some(detail))))
             })
             .collect::<Vec<_>>();
         if rows.is_empty() {
@@ -471,22 +541,14 @@ impl DatabasePage {
         }
         let title = if deleting { t("Choose a row to delete") } else { t("Choose a row to edit") };
         let items = rows.iter().map(|(_, item)| item.clone()).collect();
-        let picker = list_picker(title, items, None, cx);
-        self.sqlite_edit_picker(
+        let choices = Choices { title, rows: items, selected: None };
+        self.choose_sqlite_edit_option(
             intent,
-            picker,
-            move |page, intent, pick, window, cx| {
-                let Pick::Item { source: 0, index } = pick else { return };
+            choices,
+            move |page, intent, index, window, cx| {
                 let Some((row, _)) = rows.get(index) else { return };
                 if deleting {
-                    let Some((editor, snapshot)) = intent.active(page, cx) else { return };
-                    let Some(original) = original_row(editor, snapshot, *row, None, true).filter(|key| !editor.row_conflicts(key, true)) else { return };
-                    if let Some(editor) = page.active_sqlite_edit_mut(intent.target) {
-                        if editor.stage(RowEdit::Delete { original }, None) {
-                            window.focus(&editor.buttons[Action::Review as usize]);
-                        }
-                        cx.notify();
-                    }
+                    page.stage_sqlite_deletes(intent, &[*row], window, cx);
                 } else {
                     page.pick_sqlite_edit_column(intent.clone(), Some(*row), window, cx);
                 }
@@ -494,6 +556,37 @@ impl DatabasePage {
             window,
             cx,
         );
+    }
+
+    fn stage_sqlite_deletes(&mut self, intent: &Intent, rows: &[usize], window: &mut Window, cx: &mut Context<Self>) {
+        let Some((editor, snapshot)) = intent.active(self, cx) else { return };
+        if editor.drafts.len() + rows.len() > MAX_CHANGES {
+            self.sqlite_edit_message(intent.target, t("Remove a change before staging more than 50."), cx);
+            return;
+        }
+        let deletes = rows
+            .iter()
+            .map(|&row| {
+                let original = original_row(editor, snapshot, row, None, true).filter(|key| !editor.row_conflicts(key, true))?;
+                Some(RowEdit::Delete { original })
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(deletes) = deletes else {
+            self.sqlite_edit_message(intent.target, t("Some selected rows cannot be staged for deletion."), cx);
+            return;
+        };
+        if editor.drafts.iter().chain(&deletes).map(draft_bytes).sum::<usize>() > MAX_BATCH_BYTES {
+            self.sqlite_edit_message(intent.target, t("The staged values exceed 1 MiB. Remove a change and try again."), cx);
+            return;
+        }
+        if let Some(editor) = self.active_sqlite_edit_mut(intent.target) {
+            editor.drafts.extend(deletes);
+            editor.reviewed = None;
+            editor.message = None;
+            editor.changed();
+            window.focus(&editor.buttons[Action::Review as usize]);
+            cx.notify();
+        }
     }
 
     fn pick_sqlite_edit_column(&mut self, intent: Intent, row: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -516,19 +609,18 @@ impl DatabasePage {
                     if let Some(row) = row { read_value(snapshot, row, name) } else { editor.insert.as_ref().and_then(|form| form.values.get(name)).cloned() };
                 let current = value.as_ref().map_or_else(|| t("SQL DEFAULT").to_owned(), show_value);
                 let detail = if column.declared_type.is_empty() { current } else { format!("{} · {current}", safe(&column.declared_type, 72)) };
-                item(&safe(name, 80), Some(detail))
+                OptionRow::new(&safe(name, 80), Some(detail))
             })
             .collect();
         let names = columns.into_iter().map(|column| column.name.clone()).collect::<Vec<_>>();
         let title = if row.is_some() { t("Choose a column to edit") } else { t("Choose a column to set") };
-        let picker = list_picker(title, items, None, cx);
-        self.sqlite_edit_picker(
+        let choices = Choices { title, rows: items, selected: None };
+        self.choose_sqlite_edit_option(
             intent,
-            picker,
-            move |page, intent, pick, window, cx| {
-                let Pick::Item { source: 0, index } = pick else { return };
+            choices,
+            move |page, intent, index, window, cx| {
                 if let Some(name) = names.get(index) {
-                    page.pick_sqlite_value_kind(intent.clone(), ColumnChoice { row, name: name.clone() }, window, cx);
+                    page.pick_sqlite_value_kind(intent.clone(), ColumnChoice { row, name: name.clone(), inline: false }, window, cx);
                 }
             },
             window,
@@ -564,14 +656,13 @@ impl DatabasePage {
             Some(EditValue::Blob(_)) => Scalar::Blob,
             _ => Scalar::Text,
         };
-        let initial = choices.iter().position(|kind| *kind == initial_type).map(|index| Pick::Item { source: 0, index });
-        let items = choices.iter().map(|kind| item(kind.label(), None)).collect();
-        let picker = list_picker(t("Choose the SQLite value type"), items, initial, cx);
-        self.sqlite_edit_picker(
+        let initial = choices.iter().position(|kind| *kind == initial_type);
+        let items = choices.iter().map(|kind| OptionRow::new(kind.label(), None)).collect();
+        let list = Choices { title: t("Choose the SQLite value type"), rows: items, selected: initial };
+        self.choose_sqlite_edit_option(
             intent,
-            picker,
-            move |page, intent, pick, window, cx| {
-                let Pick::Item { source: 0, index } = pick else { return };
+            list,
+            move |page, intent, index, window, cx| {
                 let Some(kind) = choices.get(index).copied() else { return };
                 match kind {
                     Scalar::Null => page.stage_sqlite_value(intent, &column, Some(EditValue::Null), window, cx),
@@ -606,7 +697,8 @@ impl DatabasePage {
         };
         let field = cx.new(|cx| {
             let placeholder = if kind == Scalar::Blob { t("Enter hexadecimal bytes") } else { t("Replacement value") };
-            let mut field = TextField::new(placeholder, cx).code_input();
+            let field = TextField::new(placeholder, cx);
+            let mut field = if column.inline { field } else { field.code_input() };
             field.set_text(&initial, cx);
             field
         });
@@ -627,6 +719,7 @@ impl DatabasePage {
                     }
                 }
                 FieldEvent::Submit => page.sqlite_edit_action(active.clone(), Action::StageValue, window, cx),
+                FieldEvent::Escape => page.sqlite_edit_action(active.clone(), Action::CancelInput, window, cx),
                 _ => {}
             }
         });
@@ -678,7 +771,7 @@ impl DatabasePage {
             }
             if let Some(editor) = self.active_sqlite_edit_mut(intent.target) {
                 if editor.stage(RowEdit::Update { original, column: column.name.clone(), value }, existing) {
-                    window.focus(&editor.buttons[Action::Review as usize]);
+                    window.focus(if column.inline { &intent.focus } else { &editor.buttons[Action::Review as usize] });
                 }
                 cx.notify();
             }
@@ -710,18 +803,17 @@ impl DatabasePage {
             .iter()
             .enumerate()
             .filter(|(_, change)| !editing_insert || matches!(change, RowEdit::Insert { .. }))
-            .map(|(index, change)| (index, item(&tf("Change {} · {}", &[&(index + 1), &change_title(change)]), None)))
+            .map(|(index, change)| (index, OptionRow::new(&tf("Change {} · {}", &[&(index + 1), &change_title(change)]), None)))
             .collect::<Vec<_>>();
         if entries.is_empty() {
             return;
         }
         let title = if editing_insert { t("Choose a staged insert to edit") } else { t("Choose a staged change to remove") };
-        let picker = list_picker(title, entries.iter().map(|(_, item)| item.clone()).collect(), None, cx);
-        self.sqlite_edit_picker(
+        let choices = Choices { title, rows: entries.iter().map(|(_, item)| item.clone()).collect(), selected: None };
+        self.choose_sqlite_edit_option(
             intent,
-            picker,
-            move |page, intent, pick, window, cx| {
-                let Pick::Item { source: 0, index } = pick else { return };
+            choices,
+            move |page, intent, index, window, cx| {
                 let Some((index, _)) = entries.get(index) else { return };
                 let Some(editor) = page.active_sqlite_edit_mut(intent.target) else { return };
                 let focus = if editing_insert {
@@ -743,30 +835,26 @@ impl DatabasePage {
         );
     }
 
-    fn sqlite_edit_picker(
+    fn choose_sqlite_edit_option(
         &mut self,
         intent: Intent,
-        picker: Entity<Picker>,
-        mut confirm: impl FnMut(&mut Self, &Intent, Pick, &mut Window, &mut Context<Self>) + 'static,
+        choices: Choices,
+        confirm: impl FnOnce(&mut Self, &Intent, usize, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let subscription = cx.subscribe_in(&picker, window, move |page, picker, event: &PickerEvent, window, cx| {
-            if page.inline_picker.as_ref().is_none_or(|active| &active.picker != picker) || !matches!(event, PickerEvent::Confirm(_) | PickerEvent::Dismiss) {
-                return;
-            }
-            page.inline_picker = None;
-            if intent.active(page, cx).is_some() {
-                window.focus(&intent.focus);
-                if let PickerEvent::Confirm(pick) = event {
-                    confirm(page, &intent, *pick, window, cx);
+        window.focus(&intent.focus);
+        self.show_edit_choices(
+            Scope::Local(intent.target.tab),
+            choices,
+            move |page, index, window, cx| {
+                if intent.active(page, cx).is_some() && page.inline_picker.is_none() {
+                    confirm(page, &intent, index, window, cx);
                 }
-            }
-            cx.notify();
-        });
-        window.focus(&picker.focus_handle(cx));
-        self.inline_picker = Some(browse::InlinePicker { picker, _subscription: subscription });
-        cx.notify();
+            },
+            window,
+            cx,
+        );
     }
 
     fn sqlite_edit_message(&mut self, target: Target, message: &'static str, cx: &mut Context<Self>) {
@@ -952,11 +1040,21 @@ fn change_title(draft: &RowEdit) -> String {
 
 fn detail(label: &str, value: &str, p: &Palette) -> gpui::Div {
     div()
+        .w_full()
         .flex()
-        .flex_wrap()
+        .items_start()
         .gap(px(6.))
-        .child(div().text_color(c(p.text_muted)).child(label.to_owned()))
-        .child(div().min_w_0().font_family(ui::MONO_FONT).whitespace_normal().child(value.to_owned()))
+        .child(div().flex_none().max_w(gpui::relative(0.4)).truncate().text_color(c(p.text_muted)).child(label.to_owned()))
+        .child(div().flex_1().min_w_0().font_family(ui::MONO_FONT).whitespace_normal().child(value.to_owned()))
+}
+
+pub(super) fn grid_edit_value(value: &EditValue) -> String {
+    match value {
+        EditValue::Text(value) => safe(value, 256),
+        EditValue::Integer(value) => value.to_string(),
+        EditValue::Real(value) => value.to_string(),
+        value => show_value(value),
+    }
 }
 
 fn show_value(value: &EditValue) -> String {
@@ -991,14 +1089,6 @@ fn safe(value: &str, limit: usize) -> String {
         shown.push('…');
     }
     shown
-}
-
-fn item(label: &str, detail: Option<String>) -> PickItem {
-    PickItem { label: label.to_owned().into(), detail: detail.map(Into::into), keys: None }
-}
-
-fn list_picker(title: &str, items: Vec<PickItem>, initial: Option<Pick>, cx: &mut Context<DatabasePage>) -> Entity<Picker> {
-    cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", initial, cx))
 }
 
 #[cfg(test)]

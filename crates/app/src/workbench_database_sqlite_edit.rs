@@ -4,7 +4,7 @@ use super::{
     sqlite_edit_ui::{Editor, Target},
     *,
 };
-use database::{EditCapabilities, EditError, RelationKind, ReviewedEdits};
+use database::{EditError, RelationKind, ReviewedEdits};
 
 struct EditSource {
     path: PathBuf,
@@ -116,36 +116,16 @@ impl DatabasePage {
         self.sqlite_edit_task(
             target,
             Operation::Checking,
-            move || {
-                database::sqlite_edit_capabilities_from_identity(&source.path, &source.relation, &source.identity)
-                    .map(|capabilities| (source.relation.name, capabilities))
-            },
+            move || database::sqlite_edit_capabilities_from_identity(&source.path, &source.relation, &source.identity),
             move |page, outcome, window, cx| match outcome {
-                Ok((table, capabilities)) if page.sqlite_edit_ready(target, cx) => page.confirm_sqlite_edit_enable(target, table, capabilities, window, cx),
+                Ok(capabilities) if page.sqlite_edit_ready(target, cx) => {
+                    if let Some(tab) = page.tabs.get_mut(target.tab) {
+                        tab.state.edit = Some(Editor::new(capabilities, cx));
+                        window.focus(&page.grid_focus);
+                    }
+                }
                 Ok(_) => {}
                 Err(error) => page.report_sqlite_edit_error(target, &error),
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn confirm_sqlite_edit_enable(&mut self, target: Target, table: String, capabilities: EditCapabilities, window: &mut Window, cx: &mut Context<Self>) {
-        let mut message = tf("Enable reviewed row edits on {}?", &[&browse::browse_label(&table)]);
-        if !capabilities.has_primary_key() {
-            message.push(' ');
-            message.push_str(t("A primary key is required to update or delete an existing row."));
-        }
-        self.confirm_sqlite_edit(
-            t("Enable row editing?"),
-            t("Enable row editing"),
-            message,
-            move |page, _, cx| {
-                if page.sqlite_edit_ready(target, cx)
-                    && let Some(tab) = page.tabs.get_mut(target.tab)
-                {
-                    tab.state.edit = Some(Editor::new(capabilities, cx));
-                }
             },
             window,
             cx,
@@ -180,36 +160,6 @@ impl DatabasePage {
     }
 
     pub(super) fn apply_sqlite_edits(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.sqlite_edit_ready(target, cx) {
-            return;
-        }
-        let Some((editor, _)) = self.active_sqlite_edit(target).filter(|(editor, _)| editor.armed && !editor.outcome_unknown) else { return };
-        let Some(reviewed) = &editor.reviewed else { return };
-        let Some(source) = self.sqlite_edit_source(target) else { return };
-        let count = reviewed.statements().len();
-        let name = browse::browse_label(&source.relation.name);
-        let mut message = tf("Apply {} reviewed edits to {}?", &[&count, &name]);
-        let deleted = editor.drafts.iter().filter(|draft| matches!(draft, database::RowEdit::Delete { .. })).count();
-        if deleted > 0 {
-            message.push(' ');
-            message.push_str(&tn("{} row will be deleted.", "{} rows will be deleted.", deleted, &[]));
-        }
-        let revision = editor.revision;
-        self.confirm_sqlite_edit(
-            t("Apply reviewed edits?"),
-            t("Apply reviewed edits"),
-            message,
-            move |page, window, cx| {
-                if page.active_sqlite_edit(target).is_some_and(|(editor, _)| editor.revision == revision) {
-                    page.commit_sqlite_edits(target, window, cx);
-                }
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn commit_sqlite_edits(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         if !self.sqlite_edit_ready(target, cx) {
             return;
         }
@@ -322,47 +272,6 @@ impl DatabasePage {
         }
     }
 
-    fn confirm_sqlite_edit(
-        &mut self,
-        title: &'static str,
-        label: &'static str,
-        message: String,
-        confirm: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let items = [t("Cancel"), label].into_iter().map(|label| crate::picker::PickItem { label: label.into(), detail: None, keys: None }).collect();
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", None, cx).with_message(message));
-        let return_focus = window.focused(cx).unwrap_or_else(|| self.tab_focus.clone());
-        let mut confirm = Some(confirm);
-        let subscription = cx.subscribe_in(&picker, window, move |page, picker, event: &PickerEvent, window, cx| {
-            if page.inline_picker.as_ref().is_none_or(|active| &active.picker != picker) {
-                return;
-            }
-            match event {
-                PickerEvent::Confirm(pick) => {
-                    page.inline_picker = None;
-                    window.focus(&return_focus);
-                    if matches!(pick, Pick::Item { source: 0, index: 1 })
-                        && let Some(confirm) = confirm.take()
-                    {
-                        confirm(page, window, cx);
-                    }
-                    cx.notify();
-                }
-                PickerEvent::Dismiss => {
-                    page.inline_picker = None;
-                    window.focus(&return_focus);
-                    cx.notify();
-                }
-                _ => {}
-            }
-        });
-        window.focus(&picker.focus_handle(cx));
-        self.inline_picker = Some(browse::InlinePicker { picker, _subscription: subscription });
-        cx.notify();
-    }
-
     fn sqlite_edit_task<T: Send + 'static>(
         &mut self,
         target: Target,
@@ -427,8 +336,6 @@ mod tests {
         cx.run_until_parked();
         page.update_in(cx, |page, window, cx| page.begin_active_sqlite_edit(window, cx));
         cx.run_until_parked();
-        cx.simulate_keystrokes("down enter");
-        cx.run_until_parked();
         let target = page.update(cx, |page, cx| {
             let target = page.sqlite_edit_target().unwrap();
             let editor = page.active_sqlite_edit_mut(target).unwrap();
@@ -471,7 +378,7 @@ mod tests {
         source
             .execute_batch(
                 "CREATE TABLE inventory (id INTEGER PRIMARY KEY, label TEXT NOT NULL DEFAULT 'new', note TEXT DEFAULT 'default note');
-            INSERT INTO inventory VALUES (1, 'first', 'keep'), (2, 'second', 'remove');",
+            INSERT INTO inventory VALUES (1, 'first', 'keep'), (2, 'second', 'remove'), (3, 'third', 'remove too');",
             )
             .unwrap();
         let relation = Relation { name: "inventory".into(), kind: RelationKind::Table };
@@ -498,35 +405,80 @@ mod tests {
             cx.simulate_keystrokes(input);
             cx.run_until_parked();
         };
-        let choose = |cx: &mut gpui::VisualTestContext, filter: &str| {
-            page.update_in(cx, |page, _, cx| {
-                page.inline_picker.as_ref().unwrap().picker.update(cx, |picker, cx| picker.set_query(filter.into(), cx));
-            });
-            cx.run_until_parked();
-            keys(cx, "enter");
-        };
         click(cx, "sqlite-edit-data");
-        keys(cx, "down enter");
-        assert!(
-            page.read_with(cx, |page, _| page.sqlite_edit_target().and_then(|target| page.active_sqlite_edit(target)).is_some_and(|(editor, _)| editor.armed))
-        );
-        click(cx, "sqlite-edit-cell");
-        keys(cx, "enter");
-        choose(cx, "label");
-        choose(cx, "Text");
+        assert!(page.read_with(cx, |page, _| {
+            page.a11y_picker().is_none() && page.sqlite_edit_target().and_then(|target| page.active_sqlite_edit(target)).is_some_and(|(editor, _)| editor.armed)
+        }));
+        let cell = cx.debug_bounds("sqlite-cell-0-1").expect("editable cell");
+        click(cx, "sqlite-cell-0-1");
+        keys(cx, "f2");
+        assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+        assert_eq!(cx.debug_bounds("sqlite-inline-cell-edit"), Some(cell));
+        keys(cx, "escape");
+        assert!(page.read_with(cx, |page, _| !page.sqlite_edit_tab_blocked(id)));
+        keys(cx, "f2");
         let select_all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
         keys(cx, select_all);
         cx.simulate_input("edited");
         cx.run_until_parked();
-        click(cx, "sqlite-stage-cell");
-        click(cx, "sqlite-delete-row");
         keys(cx, "enter");
+        assert!(cx.debug_bounds("sqlite-edit-diff").is_none(), "staging stays in the grid until the user opens review");
+        let grid = cx.debug_bounds("sqlite-grid-scroll").expect("data grid");
+        click(cx, "sqlite-delete-row");
+        let choices = cx.debug_bounds("database-edit-choices").expect("row choices are part of the data tab");
+        assert!(choices.left() >= grid.right() - px(288.));
+        assert_eq!(cx.debug_bounds("sqlite-grid-scroll").unwrap().top(), grid.top());
+        assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+        keys(cx, "escape");
+        assert!(page.read_with(cx, |page, _| page.edit_choices.is_none()));
+        let selected = |cx: &gpui::VisualTestContext| {
+            page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().row_selection.rows().iter().copied().collect::<Vec<_>>())
+        };
+        let third = cx.debug_bounds("sqlite-row-selector-2").expect("third row selector").center();
+        let toggle = if cfg!(target_os = "macos") {
+            gpui::Modifiers { platform: true, ..Default::default() }
+        } else {
+            gpui::Modifiers { control: true, ..Default::default() }
+        };
+        click(cx, "sqlite-row-selector-1");
+        assert_eq!(selected(cx), [1]);
+        cx.simulate_click(third, toggle);
+        cx.run_until_parked();
+        assert_eq!(selected(cx), [1, 2]);
+        cx.simulate_click(third, toggle);
+        cx.run_until_parked();
+        assert_eq!(selected(cx), [1]);
+        keys(cx, "shift-down");
+        assert_eq!(selected(cx), [1, 2]);
+        keys(cx, "escape");
+        assert!(selected(cx).is_empty());
+        click(cx, "sqlite-row-selector-1");
+        cx.simulate_click(third, gpui::Modifiers { shift: true, ..Default::default() });
+        cx.run_until_parked();
+        assert_eq!(selected(cx), [1, 2]);
+        let first = cx.debug_bounds("sqlite-row-selector-0").expect("first row selector").center();
+        cx.simulate_click(first, toggle);
+        cx.run_until_parked();
+        click(cx, "sqlite-delete-row");
+        assert_eq!(
+            page.read_with(cx, |page, _| page.tabs.active().unwrap().state.edit.as_ref().unwrap().drafts.len()),
+            1,
+            "an ineligible row leaves the whole group unstaged"
+        );
+        let first = cx.debug_bounds("sqlite-row-selector-0").expect("first row selector after validation").center();
+        cx.simulate_click(first, toggle);
+        cx.run_until_parked();
+        assert_eq!(selected(cx), [1, 2]);
+        assert_eq!(read(), initial, "selecting rows does not change the database");
+        click(cx, "sqlite-delete-row");
+        assert!(page.read_with(cx, |page, _| page.edit_choices.is_none()), "the selected row stages directly");
+        assert_eq!(read(), initial, "staging the selected row still requires review and Apply changes");
         click(cx, "sqlite-insert-row");
         click(cx, "sqlite-insert-column");
-        choose(cx, "note");
-        choose(cx, "SQL NULL");
+        keys(cx, "n o t e enter");
+        keys(cx, "end up enter");
         click(cx, "sqlite-stage-insert");
-        assert!(page.read_with(cx, |page, _| page.sqlite_edit_tab_blocked(id) && page.tabs.active().unwrap().state.edit.as_ref().unwrap().drafts.len() == 3));
+        assert!(page.read_with(cx, |page, _| page.sqlite_edit_tab_blocked(id) && page.tabs.active().unwrap().state.edit.as_ref().unwrap().drafts.len() == 4));
         assert_eq!(read(), initial);
         let cell_description = |cx: &mut gpui::VisualTestContext, label| {
             let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
@@ -536,6 +488,7 @@ mod tests {
         assert_eq!(cell_description(cx, "Row 1, label"), Some(Some(t("Staged update").to_owned())));
         assert_eq!(cell_description(cx, "Row 1, id"), Some(None));
         assert_eq!(cell_description(cx, "Row 2, id"), Some(Some(t("Staged deletion").to_owned())));
+        assert_eq!(cell_description(cx, "Row 3, id"), Some(Some(t("Staged deletion").to_owned())));
 
         click(cx, "sqlite-new-sql");
         page.update_in(cx, |page, window, cx| {
@@ -546,12 +499,11 @@ mod tests {
         });
         cx.run_until_parked();
         click(cx, "sqlite-review-edit");
+        assert!(cx.debug_bounds("sqlite-edit-diff").is_some());
         assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.edit.as_ref().unwrap().reviewed.is_some()));
+        assert_eq!(read(), initial, "review keeps the database unchanged until Apply changes is pressed");
         click(cx, "sqlite-apply-edit");
-        keys(cx, "enter");
-        assert_eq!(read(), initial);
-        click(cx, "sqlite-apply-edit");
-        keys(cx, "down enter");
+        assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
         let text = |value: &str| Cell::Text { value: value.into(), complete: true };
         assert_eq!(read(), [vec![Cell::Integer(1), text("edited"), text("keep")], vec![Cell::Integer(2), text("new"), Cell::Null]]);
         assert_eq!(cell_description(cx, "Row 1, label"), Some(None));

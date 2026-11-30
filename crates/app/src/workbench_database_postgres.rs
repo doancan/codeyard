@@ -2,6 +2,9 @@
 
 use std::io::Read;
 
+#[path = "workbench_database_connection_form.rs"]
+mod connection_form;
+
 use database::Preview;
 
 use super::*;
@@ -186,6 +189,7 @@ use endpoint::Endpoint;
 
 #[derive(Default)]
 pub(super) struct PostgresPreview {
+    connection_form: Option<connection_form::ConnectionForm>,
     saved_connections: saved::SavedConnectionList,
     policy: policy::Policy,
     policy_loading: bool,
@@ -228,6 +232,7 @@ struct Work {
 enum PasswordOrigin {
     Supplied,
     Entered,
+    ConnectionForm,
 }
 
 struct ConnectionTarget {
@@ -240,6 +245,7 @@ struct ConnectionTarget {
 #[derive(Clone, Copy)]
 enum WorkKind {
     Profiles,
+    TestingConnection,
     Certificate,
     ClientIdentityFiles,
     SshHosts,
@@ -293,6 +299,7 @@ enum WorkKind {
 
 enum Notice {
     InvalidAddress,
+    ConnectionTestPassed,
     InvalidSessionTimeZone,
     InvalidCertificate,
     InvalidClientIdentity,
@@ -312,6 +319,7 @@ enum Notice {
     ProfileRemoved,
     ProfileSaveFailed,
     PendingEdits,
+    SelectedRowsCannotBeDeleted,
     ProfileWriteChanged,
     AuditUnavailable,
     AuditDeliveryUnavailable,
@@ -354,6 +362,7 @@ impl Notice {
     fn label(&self) -> &str {
         match self {
             Self::InvalidAddress => t("Enter a database address in the form user@host:port database."),
+            Self::ConnectionTestPassed => t("Connection test passed."),
             Self::InvalidSessionTimeZone => t("Enter a UTC offset from -13:59 to +14:00, such as +00:00."),
             Self::InvalidCertificate => t("Choose a PEM certificate file no larger than 32 KiB."),
             Self::InvalidClientIdentity => t("Choose a PEM client certificate and an unencrypted PEM private key."),
@@ -372,6 +381,7 @@ impl Notice {
             Self::TlsTrustProfileChanged => t("The saved connection changed. Choose it again to update TLS trust."),
             Self::ProfileRemoved => t("Database connection removed."),
             Self::ProfileSaveFailed => t("The database connection could not be saved. Check the name and available storage."),
+            Self::SelectedRowsCannotBeDeleted => t("Some selected rows cannot be staged for deletion."),
             Self::PendingEdits => t("Apply or discard the staged edits before changing connections."),
             Self::AuditUnavailable => t("Database audit history is unavailable. No write was started."),
             Self::AuditDeliveryUnavailable => t("Central database audit delivery could not be confirmed. No write was started."),
@@ -442,6 +452,7 @@ impl Notice {
         !matches!(
             self,
             Self::ProfileSaved
+                | Self::ConnectionTestPassed
                 | Self::PasswordUpdated
                 | Self::TlsTrustUpdated
                 | Self::ProfileTemplateImported
@@ -462,6 +473,9 @@ impl Notice {
 }
 
 impl PostgresPreview {
+    pub(super) fn connection_form_is_open(&self) -> bool {
+        self.connection_form.is_some()
+    }
     pub(super) fn notebook_owner(&self) -> Option<gpui::EntityId> {
         self.session.as_ref().map(workspace::Session::connection_id)
     }
@@ -626,6 +640,7 @@ impl PostgresPreview {
     }
 
     pub(super) fn stop(&mut self, cx: &App) {
+        self.connection_form = None;
         if !self.applying() {
             self.clear_comparison_reports();
         }
@@ -862,64 +877,67 @@ impl PostgresPreview {
 
     pub(super) fn panel(&self, p: &Palette) -> impl IntoElement {
         let message = if let Some(work) = &self.work {
-            Some((
-                match work.kind {
-                    WorkKind::Profiles => t("Reading saved connections…"),
-                    WorkKind::Certificate => t("Choosing a CA certificate…"),
-                    WorkKind::ClientIdentityFiles => t("Reading TLS client identity…"),
-                    WorkKind::SshHosts => t("Reading SSH hosts…"),
-                    WorkKind::ReadingProfileTemplate => t("Reading connection template…"),
-                    WorkKind::ReadingAudit => t("Reading database audit history…"),
-                    WorkKind::ExportingAudit => t("Exporting database audit history…"),
-                    WorkKind::RecoveryJobs => t("Reading recovery jobs…"),
-                    WorkKind::ReadingDatabaseJobs => t("Reading database jobs…"),
-                    WorkKind::ReadingTransferJobs => t("Reading transfer jobs…"),
-                    WorkKind::RemovingTransferJobRecord => t("Removing transfer record…"),
-                    WorkKind::UpdatingRecoveryService => t("Updating background scheduling…"),
-                    WorkKind::CheckingRecoveryTools => t("Checking database recovery tools…"),
-                    WorkKind::BackingUpServer if work.cancellation.is_cancelled() => t("Cancelling backup…"),
-                    WorkKind::BackingUpServer => t("Creating and verifying database backup…"),
-                    WorkKind::ReviewingServerRestore => t("Verifying backup and destination…"),
-                    WorkKind::ApplyingServerRestore => t("Creating and restoring database…"),
-                    WorkKind::ExportingProfileTemplate if work.cancellation.is_cancelled() => t("Cancelling export…"),
-                    WorkKind::ExportingProfileTemplate => t("Exporting connection template…"),
-                    WorkKind::Credentials => t("Reading the system credential store…"),
-                    WorkKind::Connecting => t("Connecting to the database…"),
-                    WorkKind::VerifyingPassword => t("Verifying the new password…"),
-                    WorkKind::VerifyingTlsTrust => t("Verifying TLS trust…"),
-                    WorkKind::Reading => t("Reading database rows…"),
-                    WorkKind::RefreshingSchema => t("Refreshing schema…"),
-                    WorkKind::ReadingStructure => t("Reading database structure…"),
-                    WorkKind::ComparingStructure => t("Comparing database structures…"),
-                    WorkKind::ChoosingSchemaTarget => t("Reading saved comparison connections…"),
-                    WorkKind::ReadingSchemaNames => t("Reading source and target schemas…"),
-                    WorkKind::ComparingSchemas => t("Comparing schemas…"),
-                    WorkKind::ReviewingSchemaMigration => t("Verifying schema changes…"),
-                    WorkKind::ApplyingSchemaMigration => t("Applying schema changes…"),
-                    WorkKind::ReadingDataTargets => t("Reading target tables…"),
-                    WorkKind::ComparingData => t("Comparing table data…"),
-                    WorkKind::ReviewingDataTransfer => t("Preparing row transfer SQL…"),
-                    WorkKind::ApplyingDataTransfer => t("Transferring selected rows…"),
-                    WorkKind::Sql(_) | WorkKind::SqlScript(_) if work.cancellation.is_cancelled() => t("Cancelling query…"),
-                    WorkKind::Sql(SqlMode::Run) => t("Running query…"),
-                    WorkKind::Sql(SqlMode::Explain) => t("Reading query plan…"),
-                    WorkKind::SqlScript(phase) => phase.label(),
-                    WorkKind::ReviewingSqlWrite => t("Checking SQL write…"),
-                    WorkKind::ApplyingSqlWrite => t("Applying reviewed SQL…"),
-                    WorkKind::Exporting if work.cancellation.is_cancelled() => t("Cancelling export…"),
-                    WorkKind::Exporting => t("Exporting data…"),
-                    WorkKind::InspectingImport => t("Reading import file and destination columns…"),
-                    WorkKind::ReviewingImport => t("Validating import rows…"),
-                    WorkKind::ApplyingImport => t("Importing rows…"),
-                    WorkKind::CheckingEditEligibility => t("Checking table editing requirements…"),
-                    WorkKind::ReviewingEdits => t("Preparing change review…"),
-                    WorkKind::ApplyingEdits => t("Applying reviewed edits…"),
-                    WorkKind::ReconcilingEdits => t("Reloading table data…"),
-                    WorkKind::Saving | WorkKind::SavingPassword | WorkKind::SavingTlsTrust => t("Saving database connection…"),
-                    WorkKind::Removing => t("Removing database connection…"),
-                },
-                false,
-            ))
+            (!matches!(work.kind, WorkKind::Profiles)).then(|| {
+                (
+                    match work.kind {
+                        WorkKind::Profiles => t("Reading saved connections…"),
+                        WorkKind::TestingConnection => t("Testing database connection…"),
+                        WorkKind::Certificate => t("Choosing a CA certificate…"),
+                        WorkKind::ClientIdentityFiles => t("Reading TLS client identity…"),
+                        WorkKind::SshHosts => t("Reading SSH hosts…"),
+                        WorkKind::ReadingProfileTemplate => t("Reading connection template…"),
+                        WorkKind::ReadingAudit => t("Reading database audit history…"),
+                        WorkKind::ExportingAudit => t("Exporting database audit history…"),
+                        WorkKind::RecoveryJobs => t("Reading recovery jobs…"),
+                        WorkKind::ReadingDatabaseJobs => t("Reading database jobs…"),
+                        WorkKind::ReadingTransferJobs => t("Reading transfer jobs…"),
+                        WorkKind::RemovingTransferJobRecord => t("Removing transfer record…"),
+                        WorkKind::UpdatingRecoveryService => t("Updating background scheduling…"),
+                        WorkKind::CheckingRecoveryTools => t("Checking database recovery tools…"),
+                        WorkKind::BackingUpServer if work.cancellation.is_cancelled() => t("Cancelling backup…"),
+                        WorkKind::BackingUpServer => t("Creating and verifying database backup…"),
+                        WorkKind::ReviewingServerRestore => t("Verifying backup and destination…"),
+                        WorkKind::ApplyingServerRestore => t("Creating and restoring database…"),
+                        WorkKind::ExportingProfileTemplate if work.cancellation.is_cancelled() => t("Cancelling export…"),
+                        WorkKind::ExportingProfileTemplate => t("Exporting connection template…"),
+                        WorkKind::Credentials => t("Reading the system credential store…"),
+                        WorkKind::Connecting => t("Connecting to the database…"),
+                        WorkKind::VerifyingPassword => t("Verifying the new password…"),
+                        WorkKind::VerifyingTlsTrust => t("Verifying TLS trust…"),
+                        WorkKind::Reading => t("Reading database rows…"),
+                        WorkKind::RefreshingSchema => t("Refreshing schema…"),
+                        WorkKind::ReadingStructure => t("Reading database structure…"),
+                        WorkKind::ComparingStructure => t("Comparing database structures…"),
+                        WorkKind::ChoosingSchemaTarget => t("Reading saved comparison connections…"),
+                        WorkKind::ReadingSchemaNames => t("Reading source and target schemas…"),
+                        WorkKind::ComparingSchemas => t("Comparing schemas…"),
+                        WorkKind::ReviewingSchemaMigration => t("Verifying schema changes…"),
+                        WorkKind::ApplyingSchemaMigration => t("Applying schema changes…"),
+                        WorkKind::ReadingDataTargets => t("Reading target tables…"),
+                        WorkKind::ComparingData => t("Comparing table data…"),
+                        WorkKind::ReviewingDataTransfer => t("Preparing row transfer SQL…"),
+                        WorkKind::ApplyingDataTransfer => t("Transferring selected rows…"),
+                        WorkKind::Sql(_) | WorkKind::SqlScript(_) if work.cancellation.is_cancelled() => t("Cancelling query…"),
+                        WorkKind::Sql(SqlMode::Run) => t("Running query…"),
+                        WorkKind::Sql(SqlMode::Explain) => t("Reading query plan…"),
+                        WorkKind::SqlScript(phase) => phase.label(),
+                        WorkKind::ReviewingSqlWrite => t("Checking SQL write…"),
+                        WorkKind::ApplyingSqlWrite => t("Applying reviewed SQL…"),
+                        WorkKind::Exporting if work.cancellation.is_cancelled() => t("Cancelling export…"),
+                        WorkKind::Exporting => t("Exporting data…"),
+                        WorkKind::InspectingImport => t("Reading import file and destination columns…"),
+                        WorkKind::ReviewingImport => t("Validating import rows…"),
+                        WorkKind::ApplyingImport => t("Importing rows…"),
+                        WorkKind::CheckingEditEligibility => t("Checking table editing requirements…"),
+                        WorkKind::ReviewingEdits => t("Preparing change review…"),
+                        WorkKind::ApplyingEdits => t("Applying reviewed edits…"),
+                        WorkKind::ReconcilingEdits => t("Reloading table data…"),
+                        WorkKind::Saving | WorkKind::SavingPassword | WorkKind::SavingTlsTrust => t("Saving database connection…"),
+                        WorkKind::Removing => t("Removing database connection…"),
+                    },
+                    false,
+                )
+            })
         } else {
             self.notice.as_ref().map(|notice| (notice.label(), notice.is_error())).or_else(|| {
                 if !self.session.as_ref().is_some_and(workspace::Session::sql_active) {
@@ -936,25 +954,21 @@ impl PostgresPreview {
                 })
             })
         };
-        div()
-            .flex_none()
-            .min_w_0()
-            .when_some(self.picker.as_ref(), |panel, picker| panel.child(div().p(px(8.)).child(div().w_full().max_w(px(480.)).child(picker.picker.clone()))))
-            .when_some(message, |panel, (label, error)| {
-                let label = label.to_owned();
-                panel.child(
-                    div()
-                        .debug_selector(|| "postgres-probe-status".into())
-                        .relative()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .border_b_1()
-                        .border_color(c(p.border))
-                        .text_color(c(if error { p.danger } else { p.text_muted }))
-                        .child(control(Control::live_status(t("Database Manager"), "postgres-probe-status", label.clone())))
-                        .child(label),
-                )
-            })
+        div().flex_none().min_w_0().when_some(message, |panel, (label, error)| {
+            let label = label.to_owned();
+            panel.child(
+                div()
+                    .debug_selector(|| "postgres-probe-status".into())
+                    .relative()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(c(p.border))
+                    .text_color(c(if error { p.danger } else { p.text_muted }))
+                    .child(control(Control::live_status(t("Database Manager"), "postgres-probe-status", label.clone())))
+                    .child(label),
+            )
+        })
     }
 }
 
@@ -1129,13 +1143,15 @@ impl DatabasePage {
         items.push(pick_item(t("Recovery jobs…"), None));
         let transfers = items.len();
         items.push(pick_item(t("Transfer jobs…"), None));
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Choose a database engine"), "", None, cx));
+        let picker = cx.new(|cx| {
+            Picker::new(vec![Source::List { prefix: "", items }], t("Choose a database engine"), "", None, cx).with_action_menu([engines.len(), 0, 0, 0])
+        });
         self.set_postgres_picker(
             picker,
             move |page, _, pick, window, cx| {
                 if let Pick::Item { index, .. } = pick {
                     if let Some(&engine) = engines.get(index) {
-                        page.prompt_postgres_address(engine, window, cx);
+                        page.open_database_connection_form(engine, window, cx);
                     } else if Some(index) == recovery {
                         page.open_sqlite_recovery(window, cx);
                     } else if index == jobs {
@@ -1150,6 +1166,7 @@ impl DatabasePage {
         );
     }
 
+    #[cfg(test)]
     fn prompt_postgres_address(&mut self, engine: Engine, window: &mut Window, cx: &mut Context<Self>) {
         if !driver::available() {
             self.dismiss_postgres_picker(window, cx);
@@ -1344,6 +1361,7 @@ impl DatabasePage {
                             return;
                         }
                         page.postgres.clear_comparison_reports();
+                        page.postgres.connection_form = None;
                         page.saved_query_notice = None;
                         let entered_saved_password =
                             matches!(origin, PasswordOrigin::Entered) && profile.is_some() && job.is_none() && !endpoint.client_identity_required();
@@ -1359,6 +1377,11 @@ impl DatabasePage {
                         }
                     }
                     Err(notice) => {
+                        if matches!(origin, PasswordOrigin::ConnectionForm) {
+                            page.show_connection_form_error(notice, window);
+                            cx.notify();
+                            return;
+                        }
                         if let Some((endpoint, ca, profile)) = retry
                             && (profile.is_some()
                                 || (page.document_switch_allowed(cx)

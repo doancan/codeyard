@@ -19,6 +19,7 @@ const MAX_WIDTH: f32 = 640.;
 const RESIZE_STEP: f32 = 16.;
 const HANDLE_WIDTH: Pixels = px(9.);
 pub(super) const CELL_PADDING: f32 = 8.;
+pub(super) const FILTER_HEADER_PADDING: f32 = 36.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StagedCell {
@@ -42,7 +43,14 @@ impl StagedCell {
     }
 }
 
-pub(super) fn fitted_width(preview: &database::Preview, column: usize, heading: &str, window: &Window, cell_text: impl Fn(&database::Cell) -> String) -> f32 {
+pub(super) fn fitted_width(
+    preview: &database::Preview,
+    column: usize,
+    heading: &str,
+    trailing_padding: f32,
+    window: &Window,
+    cell_text: impl Fn(&database::Cell) -> String,
+) -> f32 {
     let measure = |text: &str| {
         text.split('\n')
             .map(|line| {
@@ -59,7 +67,7 @@ pub(super) fn fitted_width(preview: &database::Preview, column: usize, heading: 
             .fold(0., f32::max)
     };
     let padding = 2. * CELL_PADDING + 1. + f32::from(HANDLE_WIDTH);
-    let mut width = measure(heading) + padding;
+    let mut width = measure(heading) + padding + (trailing_padding - CELL_PADDING);
     for cell in preview.rows.iter().filter_map(|row| row.get(column)) {
         if width >= MAX_WIDTH {
             break;
@@ -310,6 +318,125 @@ impl<K: Copy + Eq + 'static> RenderOnce for ResizeHandle<K> {
                 cx.stop_propagation();
             })
     }
+}
+
+#[derive(Default)]
+pub(super) struct RowSelection {
+    rows: std::collections::BTreeSet<usize>,
+    anchor: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RowSelect {
+    Replace,
+    Extend,
+    Toggle,
+}
+
+impl RowSelect {
+    fn from_modifiers(modifiers: gpui::Modifiers) -> Self {
+        if modifiers.shift {
+            Self::Extend
+        } else if modifiers.platform || modifiers.control {
+            Self::Toggle
+        } else {
+            Self::Replace
+        }
+    }
+}
+
+impl RowSelection {
+    pub(super) fn apply(&mut self, row: usize, mode: RowSelect) {
+        match mode {
+            RowSelect::Extend => {
+                let anchor = *self.anchor.get_or_insert(row);
+                self.rows = (anchor.min(row)..=anchor.max(row)).collect();
+            }
+            RowSelect::Toggle => {
+                if !self.rows.remove(&row) {
+                    self.rows.insert(row);
+                }
+                self.anchor = self.rows.contains(&row).then_some(row).or_else(|| self.rows.first().copied());
+            }
+            RowSelect::Replace => {
+                self.rows.clear();
+                self.rows.insert(row);
+                self.anchor = Some(row);
+            }
+        }
+    }
+
+    pub(super) fn clear(&mut self) -> bool {
+        let had_rows = !self.rows.is_empty();
+        self.rows.clear();
+        self.anchor = None;
+        had_rows
+    }
+
+    pub(super) fn rows(&self) -> &std::collections::BTreeSet<usize> {
+        &self.rows
+    }
+
+    pub(super) fn summary(&self) -> Option<String> {
+        let count = self.rows.len();
+        (count > 0).then(|| tn("{} row selected", "{} rows selected", count, &[]))
+    }
+}
+
+pub(super) const ROW_SELECTOR_WIDTH: f32 = 34.;
+
+pub(super) fn row_selector_header(p: &Palette) -> gpui::Div {
+    div()
+        .w(px(ROW_SELECTOR_WIDTH))
+        .h(px(super::ROW_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_r_1()
+        .border_b_1()
+        .border_color(c(p.border))
+        .bg(c(p.surface))
+        .text_color(c(p.text_muted))
+        .child("#")
+}
+
+pub(super) fn row_selector(
+    id: &'static str,
+    row: usize,
+    selected: bool,
+    p: &Palette,
+    cx: &mut Context<DatabasePage>,
+    activate: impl Fn(&mut DatabasePage, RowSelect, &mut Window, &mut Context<DatabasePage>) + Copy + 'static,
+) -> AnyElement {
+    let label = tf("Select row {}", &[&(row + 1)]);
+    let semantic = Control::text(t("Database Manager"), format!("{id}-{row}"), accesskit::Role::Button, &label)
+        .selected(selected)
+        .on_entity(cx.entity().downgrade(), move |page, window, cx| activate(page, RowSelect::Replace, window, cx));
+    div()
+        .id((id, row))
+        .debug_selector(move || format!("{id}-{row}"))
+        .relative()
+        .w(px(ROW_SELECTOR_WIDTH))
+        .h(px(super::ROW_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_r_1()
+        .border_b_1()
+        .border_color(c(p.border))
+        .bg(c(if selected { p.surface_active } else { p.surface }))
+        .text_color(c(if selected { p.accent } else { p.text_muted }))
+        .cursor_pointer()
+        .hover(|selector| selector.bg(c(p.surface_hover)))
+        .child(control(semantic))
+        .child((row + 1).to_string())
+        .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
+            cx.stop_propagation();
+            activate(page, RowSelect::from_modifiers(event.modifiers()), window, cx);
+        }))
+        .into_any_element()
 }
 
 pub(super) struct ResultCount {

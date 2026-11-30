@@ -187,9 +187,12 @@ def check_fixture(app, engines, env):
         print(f"{LABEL[engine]}: verified TLS query returned 40 paid orders.", flush=True)
 
 
-def run_window(app, workspace, env):
-    window = subprocess.Popen([app, workspace, "--no-extensions", "--do", "Database Manager"],
-                              cwd=workspace, env=env, start_new_session=True)
+def run_window(app, workspace, sqlite_path, env):
+    steps = "Database Manager"
+    if sys.platform == "darwin":
+        steps += f";sqlite:{sqlite_path}"
+    command = [app, workspace, "--no-extensions", "--do", steps]
+    window = subprocess.Popen(command, cwd=workspace, env=env, start_new_session=True)
     try:
         return window.wait()
     finally:
@@ -270,7 +273,7 @@ def main():
                   "  Open Demo desired and compare public with Demo current's public.", flush=True)
         print("\nOpen demo_orders, filter status by paid, then try a SQL tab. "
               "Use the ad-hoc connections without saving. Quit the demo app to clean up.", flush=True)
-        return run_window(app, workspace, app_env)
+        return run_window(app, workspace, sqlite_path, app_env)
 
 
 def request_shutdown(signum, _frame):

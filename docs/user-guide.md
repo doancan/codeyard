@@ -2528,9 +2528,9 @@ list from each.
 On SQL Server 2022 and later, a saved Development or Staging profile can edit
 signed integer, bounded `nvarchar(n)`, `decimal(p,s)`, and `numeric(p,s)` cells
 if a protected device policy classifies the endpoint and allows writes.
-On an eligible table, choose **Edit data…**, **Edit cell…**, and **Stage value**.
+On an eligible table, choose **Edit data**, **Edit cell…**, and **Stage value**.
 You can stage up to eight cells in the same row, then choose **Review changes**.
-Check every before and after value, then use **Apply changes…** to confirm.
+Check every before and after value, then choose **Apply changes** to write the reviewed edits.
 The database applies all approved cells in one update.
 The table needs one signed integer primary key and a `rowversion` column.
 Text edits preserve Unicode and trailing spaces. An empty text value saves an
@@ -3270,7 +3270,7 @@ backup folder has since changed. The catalog stores no credentials, SQL, or
 database row values.
 
 In a saved PostgreSQL, MySQL or MariaDB **Development** or **Staging**
-connection, open a table and choose **Edit data…**. PostgreSQL enables staged
+connection, open a table and choose **Edit data**. PostgreSQL enables staged
 editing for the session. MySQL and MariaDB verify and enable each table
 individually. Use an InnoDB table without triggers and an account with the
 required read and write privileges and a direct `TRIGGER` grant on the table
@@ -3281,7 +3281,7 @@ Use **Insert row…** to set selected column values. Omitted columns use their
 database defaults. An explicit SQL NULL and an empty text value are separate
 choices. **Delete row…** requires a primary key and a complete row preview.
 Review up to 50 staged changes together, including before and after values,
-parameterized SQL and row guards, then confirm **Apply changes…** to apply
+parameterized SQL and row guards, then choose **Apply changes** to apply
 the batch in one transaction. The driver checks the current table, row keys and
 original values before writing. In MySQL and MariaDB, foreign key cascades may
 affect related rows in the same transaction.
@@ -3305,16 +3305,19 @@ ties in their ordering. **Copy preview as CSV** copies the currently loaded rows
 and visible columns. **Cancel query** stops a running SQL statement and keeps
 the previous successful results.
 
-For a writable SQLite file, choose **Edit data…** in a table's data tab to
-enable staged changes. **Edit cell…**, **Insert row…**, and **Delete row…**
-prepare changes for **Review changes**. Choose the value type explicitly. Use
-**Hex BLOB** for binary values up to 64 KiB. For an insert, omit a column to use
+For a writable SQLite file, choose **Edit data** in a table's data tab to
+enable staged changes. Double-click a cell or press F2 on the selected cell to
+edit its current value. Press Enter to stage a single-line value or Escape to
+cancel editing. For a multiline value, use **Stage value** in the table toolbar.
+Use **Edit cell…** to choose a different value type. **Insert row…** and
+**Delete row…** also prepare changes for **Review changes**. Use **Hex BLOB**
+for binary values up to 64 KiB. For an insert, omit a column to use
 its default or choose **SQL NULL** when it accepts NULL. Rows need a declared,
 non-NULL primary key for updates and
 deletes. A delete requires a complete row. Tables without a primary key can
 accept staged inserts.
 
-**Apply changes…** uses a single transaction. SQLite rechecks the file,
+**Apply changes** uses a single transaction. SQLite rechecks the file,
 table schema, and exact stored values before writing. Codeyard refuses
 tables with triggers or incoming foreign-key actions that could change
 additional rows. If an affected row changed, discard the staged batch and

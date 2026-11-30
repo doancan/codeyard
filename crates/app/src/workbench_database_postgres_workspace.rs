@@ -87,6 +87,7 @@ struct DocumentTab<'a> {
 pub(super) struct GridNavigation {
     focus: FocusHandle,
     cursor: usize,
+    row_selection: grid::RowSelection,
     x: ScrollHandle,
     y: UniformListScrollHandle,
     revision: u64,
@@ -141,12 +142,20 @@ impl DataTab {
 
 impl GridNavigation {
     pub(super) fn new(cx: &mut Context<DatabasePage>) -> Self {
-        Self { focus: cx.focus_handle(), cursor: 0, x: ScrollHandle::new(), y: UniformListScrollHandle::new(), revision: 0 }
+        Self {
+            focus: cx.focus_handle(),
+            cursor: 0,
+            row_selection: grid::RowSelection::default(),
+            x: ScrollHandle::new(),
+            y: UniformListScrollHandle::new(),
+            revision: 0,
+        }
     }
 
     pub(super) fn reset(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.cursor = 0;
+        self.row_selection.clear();
         self.x = ScrollHandle::new();
         self.y = UniformListScrollHandle::new();
     }
@@ -606,8 +615,13 @@ impl DatabasePage {
                     p,
                     cx,
                 ))
+                .children(self.render_column_filter(self.postgres.picker.as_ref(), p))
                 .children(self.postgres_edit_controls(session, relation, preview, available, p, cx))
-                .child(self.postgres_grid(session, &title, preview, p, cx))
+                .child(self.edit_choice_workspace(
+                    super::super::edit_choices::Scope::Server(session.connection_id(), session.data.id),
+                    self.postgres_grid(session, &title, preview, p, cx).into_any_element(),
+                    p,
+                ))
                 .into_any_element()
         } else {
             let hint = if self.postgres.running() {
@@ -756,10 +770,12 @@ impl DatabasePage {
                     .h_full()
                     .items_center()
                     .px(px(9.))
+                    .gap(px(5.))
                     .track_focus(&controls.focus.clone().tab_stop(selectable))
                     .focus(|button| button.bg(c(p.surface_active)))
                     .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(control(semantic))
+                    .child(icon(if kind == DocumentKind::Sql { "code" } else { "file-data" }, 13., if selected { p.accent } else { p.text_muted }))
                     .child(div().min_w_0().truncate().child(label.clone()))
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone().into())).into())
                     .when(pending, |tab| tab.child(div().ml(px(5.)).text_color(c(p.accent)).child("•")))
@@ -1075,6 +1091,7 @@ impl DatabasePage {
                 },
                 |panel| panel.child(chrome::catalog_empty("postgres-catalog-empty", session.filter.read(cx).text(), p)),
             )
+            .when(compact, |panel| panel.child(self.database_connection_tree(p, cx)))
     }
 
     fn postgres_catalog_row(

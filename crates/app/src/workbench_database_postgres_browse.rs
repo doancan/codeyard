@@ -15,7 +15,7 @@ const MAX_FILTERS: usize = 5;
 const MAX_SORTS: usize = 5;
 const MAX_PAGE: usize = 1_000_000;
 const MAX_FILTER_BYTES: usize = 256;
-const MAX_COLUMNS: usize = 32;
+pub(in crate::workbench::database_glue) const MAX_COLUMNS: usize = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Target {
@@ -27,11 +27,17 @@ pub(super) struct State {
     pub(super) request: BrowseRequest,
     buttons: [FocusHandle; Toolbar::Refresh as usize + 1],
     columns: [FocusHandle; MAX_COLUMNS],
+    filter_columns: [FocusHandle; MAX_COLUMNS],
 }
 
 impl State {
     pub(super) fn new(cx: &mut Context<DatabasePage>) -> Self {
-        Self { request: BrowseRequest::default(), buttons: std::array::from_fn(|_| cx.focus_handle()), columns: std::array::from_fn(|_| cx.focus_handle()) }
+        Self {
+            request: BrowseRequest::default(),
+            buttons: std::array::from_fn(|_| cx.focus_handle()),
+            columns: std::array::from_fn(|_| cx.focus_handle()),
+            filter_columns: std::array::from_fn(|_| cx.focus_handle()),
+        }
     }
 }
 
@@ -249,6 +255,13 @@ pub(super) fn header(
     let description =
         sort.map_or_else(|| t("Sort by column").to_owned(), |(order, sort)| tf("Sort priority {} · {}", &[&(order + 1), &direction_label(sort.descending)]));
     let intent = BrowseIntent { target: BrowseTarget::Server(target), applied: state.request.clone(), focus: focus.clone() };
+    let filter_key = format!("postgres-filter-column-{index}");
+    let filter = if available {
+        let filter_intent = BrowseIntent { focus: state.filter_columns[index].clone(), ..intent.clone() };
+        column_filter_button(&filter_key, name, filter_intent, p, cx)
+    } else {
+        None
+    };
     let name = name.to_owned();
     let activate = move |page: &mut DatabasePage, window: &mut Window, cx: &mut Context<DatabasePage>| {
         if page.postgres.picker.is_some() || !intent.preview(page, cx).is_some_and(|preview| preview.columns.get(index) == Some(&name)) {
@@ -274,7 +287,7 @@ pub(super) fn header(
         .flex_none()
         .focus(|header| header.bg(c(p.surface_active)))
         .child(control(semantic))
-        .child(grid_cell_sized(title.clone(), false, width, p))
+        .child(grid_cell_sized(title.clone(), false, width, p).when(filter.is_some(), |cell| cell.pr(px(grid::FILTER_HEADER_PADDING))))
         .when(enabled, |header| {
             let click = activate.clone();
             header
@@ -292,8 +305,63 @@ pub(super) fn header(
                     }
                 }))
         })
+        .children(filter)
         .into_any_element();
     (element, title)
+}
+
+fn column_filter_button(key: &str, column: &str, intent: BrowseIntent, p: &Palette, cx: &mut Context<DatabasePage>) -> Option<AnyElement> {
+    let index = intent.applied.filters.iter().position(|filter| filter.column == column);
+    if index.is_none() && intent.applied.filters.len() >= MAX_FILTERS {
+        return None;
+    }
+    let title = tf("Filter {}…", &[&display_text(column)]);
+    let key = key.to_owned();
+    let column = column.to_owned();
+    let focus = intent.focus.clone();
+    let activate = move |page: &mut DatabasePage, window: &mut Window, cx: &mut Context<DatabasePage>| {
+        if intent.target.picker(page).is_none() && intent.preview(page, cx).is_some_and(|preview| preview.columns.contains(&column)) {
+            page.edit_browse_filter(intent.clone(), column.clone(), index, true, window, cx);
+        }
+    };
+    let semantic = Control::new(t("Database Manager"), key.clone(), accesskit::Role::Button, title.clone())
+        .focus(focus.clone())
+        .on_entity(cx.entity().downgrade(), activate.clone());
+    let click = activate.clone();
+    Some(
+        div()
+            .id(gpui::SharedString::from(key.clone()))
+            .debug_selector(move || key.clone())
+            .absolute()
+            .top(px(1.))
+            .right(px(10.))
+            .w(px(24.))
+            .h(px(super::ROW_HEIGHT - 2.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme::radius::SM))
+            .cursor_pointer()
+            .track_focus(&focus.tab_stop(true))
+            .focus(|button| button.bg(c(p.surface_active)).border_1().border_color(c(p.accent)))
+            .hover(|button| button.bg(c(p.surface_active)))
+            .child(control(semantic))
+            .child(icon("list-filter", 13., if index.is_some() { p.accent } else { p.text_muted }))
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone().into())).into())
+            .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if !event.is_keyboard() {
+                    click(page, window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    activate(page, window, cx);
+                }
+            }))
+            .into_any_element(),
+    )
 }
 
 fn cycle_primary(sorts: &mut Vec<BrowseSort>, column: &str) -> bool {
@@ -331,6 +399,34 @@ enum ColumnEdit {
 }
 
 impl DatabasePage {
+    pub(in crate::workbench::database_glue) fn sqlite_column_filter_button(
+        &self,
+        tab_id: u64,
+        column: &str,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (request, preview) = self.ready_sqlite_browse(tab_id, cx)?;
+        let index = preview.columns.iter().position(|name| name == column)?;
+        let focus = self.column_filter_focus.get(index)?.clone();
+        let intent = BrowseIntent { target: BrowseTarget::Sqlite(tab_id), applied: sqlite_rules(request), focus };
+        column_filter_button(&format!("sqlite-filter-column-{column}"), column, intent, p, cx)
+    }
+
+    pub(in crate::workbench::database_glue) fn render_column_filter(&self, picker: Option<&browse::InlinePicker>, p: &Palette) -> Option<gpui::Div> {
+        let picker = picker.filter(|picker| Some(picker.picker.entity_id()) == self.column_filter_picker)?;
+        Some(
+            div()
+                .debug_selector(|| "database-column-filter".into())
+                .flex_none()
+                .p(px(6.))
+                .border_b_1()
+                .border_color(c(p.border))
+                .bg(c(p.surface))
+                .child(div().w_full().max_w(px(440.)).child(picker.picker.clone())),
+        )
+    }
+
     pub(in crate::workbench::database_glue) fn pick_sqlite_browse_rule(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(intent) = self.sqlite_browse_intent(window, cx) {
             self.choose_browse_rule(intent, edit, window, cx);
@@ -437,7 +533,7 @@ impl DatabasePage {
                     DraftChoice::Edit(index) => match edit {
                         Edit::Filter => {
                             let filter = &intent.applied.filters[*index];
-                            page.edit_browse_filter(intent.clone(), filter.column.clone(), Some(*index), window, cx);
+                            page.edit_browse_filter(intent.clone(), filter.column.clone(), Some(*index), false, window, cx);
                         }
                         Edit::Sort => {
                             let sort = &intent.applied.sorts[*index];
@@ -485,7 +581,7 @@ impl DatabasePage {
                 let Some(column) = columns.get(index) else { return };
                 page.dismiss_browse_picker(intent, window);
                 match edit {
-                    Edit::Filter => page.edit_browse_filter(intent.clone(), column.clone(), None, window, cx),
+                    Edit::Filter => page.edit_browse_filter(intent.clone(), column.clone(), None, false, window, cx),
                     Edit::Sort => page.edit_browse_sort(intent.clone(), column.clone(), None, window, cx),
                 }
             },
@@ -609,7 +705,7 @@ impl DatabasePage {
         );
     }
 
-    fn edit_browse_filter(&mut self, intent: BrowseIntent, column: String, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    fn edit_browse_filter(&mut self, intent: BrowseIntent, column: String, index: Option<usize>, inline: bool, window: &mut Window, cx: &mut Context<Self>) {
         let value = index.map_or("", |index| intent.applied.filters[index].value.as_str());
         let title = tf("Filter {}…", &[&display_text(&column)]);
         let message = if index.is_some() {
@@ -619,6 +715,9 @@ impl DatabasePage {
         };
         let picker =
             cx.new(|cx| Picker::new(vec![Source::Input { verb: t("Apply filter"), kind: InputKind::Text }], &title, value, None, cx).with_message(message));
+        if inline {
+            self.column_filter_picker = Some(picker.entity_id());
+        }
         self.browse_picker(
             picker,
             intent,

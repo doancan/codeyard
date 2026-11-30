@@ -18,6 +18,8 @@ use crate::picker::{Pick, Picker, PickerEvent, Source};
 mod browse;
 #[path = "workbench_database_cells.rs"]
 mod cells;
+#[path = "workbench_database_edit_choices.rs"]
+mod edit_choices;
 #[path = "workbench_database_notebook.rs"]
 mod notebook;
 #[path = "workbench_database_result_analysis.rs"]
@@ -126,6 +128,7 @@ const COLUMN_WIDTH: f32 = 152.;
 const ROW_HEIGHT: f32 = 24.;
 const CATALOG_WIDTH: f32 = 236.;
 const COMPACT_WORKSPACE_WIDTH: gpui::Pixels = px(720.);
+const TABLE_DESIGNER_SPLIT_WIDTH: gpui::Pixels = px(1050.);
 const FINDER_LABEL_MIN_WIDTH: gpui::Pixels = px(440.);
 
 fn empty_sql_result(p: &Palette) -> impl IntoElement {
@@ -155,6 +158,7 @@ struct Output {
     parameters: Vec<String>,
     revision: u64,
     cell: Option<cells::CellPosition>,
+    row_selection: grid::RowSelection,
     inspector_open: bool,
     row_inspector: Option<inspector::RowMode>,
     column_widths: grid::ColumnWidths,
@@ -169,6 +173,7 @@ impl Output {
             parameters: Vec::new(),
             revision,
             cell: None,
+            row_selection: grid::RowSelection::default(),
             inspector_open: false,
             row_inspector: None,
             column_widths: grid::ColumnWidths::default(),
@@ -279,6 +284,7 @@ struct SqlField {
 #[repr(usize)]
 enum ToolbarAction {
     Open,
+    NewConnectionForm,
     OpenObject,
     ProbePostgres,
     SavePostgres,
@@ -327,6 +333,7 @@ impl ToolbarAction {
     fn activate(self, page: &mut DatabasePage, window: &mut Window, cx: &mut Context<DatabasePage>) {
         match self {
             Self::Open => page.open_file(window, cx),
+            Self::NewConnectionForm => page.open_new_database_connection_form(window, cx),
             Self::OpenObject => page.pick_database_object(window, cx),
             Self::ProbePostgres => page.open_postgres_probe(window, cx),
             Self::SavePostgres => page.prompt_save_postgres(window, cx),
@@ -411,6 +418,7 @@ pub(super) struct DatabasePage {
     _filter_subscription: Subscription,
     catalog_scroll: UniformListScrollHandle,
     workspace_width: Rc<LayoutCell<Option<gpui::Pixels>>>,
+    connection_menu_anchor: Rc<LayoutCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     compact_catalog_open: bool,
     tabs: DatabaseTabs<TabState>,
     tab_scroll: gpui::ScrollHandle,
@@ -423,6 +431,7 @@ pub(super) struct DatabasePage {
     toolbar_focus: [FocusHandle; ToolbarAction::COUNT],
     catalog_focus: FocusHandle,
     grid_focus: FocusHandle,
+    column_filter_focus: [FocusHandle; postgres::postgres_browse::MAX_COLUMNS],
     inspection_copy_focus: FocusHandle,
     inspection_close_focus: FocusHandle,
     record_form_focus: FocusHandle,
@@ -441,6 +450,8 @@ pub(super) struct DatabasePage {
     export_parameters: Option<export_parameters::Prompt>,
     export_generation: u64,
     inline_picker: Option<browse::InlinePicker>,
+    edit_choices: Option<edit_choices::ActiveChoices>,
+    column_filter_picker: Option<gpui::EntityId>,
     saved_query_notice: Option<&'static str>,
     saved_query_generation: u64,
     sqlite_edit_work: Option<(sqlite_edit_ui::Target, sqlite_edit::Operation)>,
@@ -522,6 +533,7 @@ impl DatabasePage {
             _filter_subscription: filter_subscription,
             catalog_scroll: UniformListScrollHandle::new(),
             workspace_width: Rc::default(),
+            connection_menu_anchor: Rc::default(),
             compact_catalog_open: true,
             tabs: DatabaseTabs::default(),
             tab_scroll: gpui::ScrollHandle::new(),
@@ -546,6 +558,7 @@ impl DatabasePage {
             toolbar_focus: std::array::from_fn(|_| cx.focus_handle()),
             catalog_focus: cx.focus_handle(),
             grid_focus: cx.focus_handle(),
+            column_filter_focus: std::array::from_fn(|_| cx.focus_handle()),
             inspection_copy_focus: cx.focus_handle(),
             inspection_close_focus: cx.focus_handle(),
             record_form_focus: cx.focus_handle(),
@@ -564,6 +577,8 @@ impl DatabasePage {
             export_parameters: None,
             export_generation: 0,
             inline_picker: None,
+            edit_choices: None,
+            column_filter_picker: None,
             saved_query_notice: None,
             saved_query_generation: 0,
             sqlite_edit_work: None,
@@ -951,9 +966,11 @@ impl DatabasePage {
                     .children(self.tabs.tabs().iter().map(|tab| {
                         let id = tab.id;
                         let key = usize::try_from(id).unwrap_or(0);
-                        let name = match &tab.kind {
-                            TabKind::Data(relation) => relation.name.clone(),
-                            TabKind::Sql => tab.state.sql.as_ref().map_or_else(|| "SQL".into(), |sql| format!("SQL {}", sql.number)),
+                        let (name, glyph) = match &tab.kind {
+                            TabKind::Data(relation) => {
+                                (relation.name.clone(), if relation.kind == database::RelationKind::Table { "file-data" } else { "list" })
+                            }
+                            TabKind::Sql => (tab.state.sql.as_ref().map_or_else(|| "SQL".into(), |sql| format!("SQL {}", sql.number)), "code"),
                         };
                         let selected = current == Some(id);
                         let mut semantic = Control::new(t("Database Manager"), format!("sqlite-tab-{id}"), accesskit::Role::Tab, name.clone())
@@ -987,6 +1004,7 @@ impl DatabasePage {
                             .when(selected, |element| element.bg(c(p.bg)))
                             .when(!selected, |element| element.text_color(c(p.text_muted)).hover(|element| element.bg(c(p.surface_hover))))
                             .child(control(semantic))
+                            .child(icon(glyph, 13., if selected { p.accent } else { p.text_muted }))
                             .child(div().max_w(px(140.)).truncate().child(name))
                             .when(blocked, |tab| tab.child(div().text_color(c(p.accent)).child("•")))
                             .when(!blocked, |tab| {
@@ -1102,7 +1120,7 @@ impl DatabasePage {
             })
     }
 
-    fn tab_content(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_content(&self, window: &Window, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = self.tabs.active();
         div()
             .flex()
@@ -1111,9 +1129,7 @@ impl DatabasePage {
             .min_h_0()
             .min_w_0()
             .child(self.tab_strip(p, cx))
-            .when_some(self.inline_picker.as_ref(), |container, picker| {
-                container.child(div().p(px(8.)).child(div().w_full().max_w(px(440.)).child(picker.picker.clone())))
-            })
+            .children(self.database_picker_layer(self.inline_picker.as_ref().map(|picker| &picker.picker), window, cx))
             .when_some(tab, |element, tab| {
                 let output = tab.state.displayed_output();
                 let mut body = div().relative().flex().flex_col().flex_1().min_w_0().min_h_0();
@@ -1176,11 +1192,16 @@ impl DatabasePage {
                                     cx,
                                 )
                             });
-                            body.child(self.browse_toolbar(&tab.state, p, cx)).children(edit)
+                            body.child(self.browse_toolbar(&tab.state, p, cx))
+                                .children(self.render_column_filter(self.inline_picker.as_ref(), p))
+                                .children(edit)
                         }
                     })
                     .when(!tab.state.structure.visible(), |body| {
-                        body.when_some(output, |body, output| body.child(self.render_sqlite_output(tab.id, output, &tab.state, p, cx)))
+                        body.when_some(output, |body, output| {
+                            let grid = self.render_sqlite_output(tab.id, output, &tab.state, p, cx);
+                            body.child(self.edit_choice_workspace(edit_choices::Scope::Local(tab.id), grid, p))
+                        })
                     })
                     .when(output.is_none() && tab.state.sql.as_ref().is_some_and(|sql| sql.parameters.is_none()), |body| {
                         body.child(div().p(px(10.)).text_color(c(p.text_muted)).child(t("Run SQL to see results.")))
@@ -1194,6 +1215,7 @@ impl DatabasePage {
         let page = cx.entity().downgrade();
         let active_tab = if sqlite { self.active_sqlite_tab_index() } else { None };
         let tab_scroll = self.tab_scroll.clone();
+        let has_designer = self.table_designer.is_some();
         gpui::canvas(
             move |bounds, _, cx| {
                 let width = bounds.size.width;
@@ -1214,7 +1236,9 @@ impl DatabasePage {
                         tab_scroll.set_offset(offset);
                     }
                 }
-                if was_compact != (width < COMPACT_WORKSPACE_WIDTH) || had_finder_label != (width >= FINDER_LABEL_MIN_WIDTH) || reveal {
+                let designer_reflow =
+                    has_designer && previous.is_none_or(|previous| (previous < TABLE_DESIGNER_SPLIT_WIDTH) != (width < TABLE_DESIGNER_SPLIT_WIDTH));
+                if was_compact != (width < COMPACT_WORKSPACE_WIDTH) || had_finder_label != (width >= FINDER_LABEL_MIN_WIDTH) || reveal || designer_reflow {
                     cx.defer(move |cx| {
                         page.update(cx, |page, cx| {
                             if reveal {
@@ -1304,10 +1328,19 @@ impl Render for DatabasePage {
         if postgres_connected {
             status = None;
         }
-        let body = if let Some(prompt) = &self.export_parameters {
+        let sidebar_menu = (!connected && !postgres_connected)
+            || if compact {
+                show_catalog_toggle && self.compact_catalog_open
+            } else {
+                self.sqlite_import.is_none() && (!postgres_connected || self.postgres.uses_workspace_catalog())
+            };
+        let body = if let Some(form) = self.render_database_connection_form(&p, cx) {
+            form
+        } else if let Some(prompt) = &self.export_parameters {
             prompt.render(&p, cx).into_any_element()
         } else if let Some(designer) = &self.table_designer {
-            designer.render(&p, cx)
+            let narrow = self.workspace_width.get().unwrap_or_else(|| window.viewport_size().width) < TABLE_DESIGNER_SPLIT_WIDTH;
+            designer.render(narrow, &p, cx)
         } else if let Some(diagram) = &self.schema_diagram {
             diagram.render(compact, &p, cx)
         } else if let Some(analysis) = &self.result_analysis {
@@ -1326,10 +1359,10 @@ impl Render for DatabasePage {
                 .min_w_0()
                 .min_h_0()
                 .when(!compact || self.compact_catalog_open, |pane| pane.child(self.relation_list(compact, &p, cx)))
-                .child(self.tab_content(&p, cx))
+                .child(self.tab_content(window, &p, cx))
                 .into_any_element()
         } else {
-            self.saved_connection_landing(&p, cx).into_any_element()
+            self.saved_connection_landing(compact, &p, cx).into_any_element()
         };
         let connection_context = if let Some(label) = self.postgres.connection_label() {
             let access = self.postgres.write_access_label();
@@ -1453,14 +1486,17 @@ impl Render for DatabasePage {
                             && self.table_designer.is_none()
                             && self.schema_diagram.is_none()
                             && self.result_analysis.is_none()
-                            && !self.notebook.as_ref().is_some_and(notebook::Notebook::visible),
+                            && !self.notebook.as_ref().is_some_and(notebook::Notebook::visible)
+                            && !self.postgres.connection_form_is_open(),
                         |row| {
                             row.when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::OpenObject, &p, cx)))
                                 .child(self.button(ToolbarAction::Open, &p, cx))
                                 .child(self.button(ToolbarAction::Notebook, &p, cx))
                                 .when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::DesignTable, &p, cx)))
                                 .when(self.schema_diagram_available(), |row| row.child(self.button(ToolbarAction::SchemaDiagram, &p, cx)))
-                                .when(!cancel_server_sql_in_editor, |row| row.child(self.button(ToolbarAction::ProbePostgres, &p, cx)))
+                                .when(!cancel_server_sql_in_editor && (!sidebar_menu || self.postgres.can_cancel()), |row| {
+                                    row.child(self.button(ToolbarAction::ProbePostgres, &p, cx))
+                                })
                                 .when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::RefreshSchema, &p, cx)))
                                 .when(connected && !postgres_connected && !self.sqlite_import_blocks_navigation(), |row| {
                                     row.child(self.button(ToolbarAction::SavedQueries, &p, cx))
@@ -1501,6 +1537,7 @@ impl Render for DatabasePage {
                 )
             })
             .child(body)
+            .children(self.database_picker_layer(self.postgres.active_picker(), window, cx))
             .into_any_element()
     }
 }
@@ -1513,7 +1550,7 @@ fn grid_cell(value: String, subdued: bool, p: &Palette) -> impl IntoElement {
     grid_cell_sized(value, subdued, COLUMN_WIDTH, p)
 }
 
-fn grid_cell_sized(value: String, subdued: bool, width: f32, p: &Palette) -> impl IntoElement {
+fn grid_cell_sized(value: String, subdued: bool, width: f32, p: &Palette) -> gpui::Div {
     div()
         .w(px(width))
         .flex_none()

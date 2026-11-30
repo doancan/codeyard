@@ -4639,6 +4639,7 @@ Data	Veri
 Results	Sonuçlar
 SQL	SQL editörü
 Apply reviewed edits?	İncelenen düzenlemeler uygulansın mı?
+Apply changes	Değişiklikleri uygula
 Apply changes…	Değişiklikleri uygula…
 Apply or discard the staged edits before changing connections.	Bağlantıyı değiştirmeden önce hazırlanan düzenlemeleri uygulayın veya atın.
 Apply reviewed edits	İncelenen değişiklikleri uygula
@@ -4650,7 +4651,7 @@ Choose a row to edit	Düzenlenecek satırı seçin
 Choose environment	Ortamı seç
 Connection environment	Bağlantı ortamı
 Edit cell…	Hücreyi düzenle…
-Edit data…	Veriyi düzenle…
+Edit data	Veriyi düzenle
 Enable reviewed row edits for {} in the {} environment for this session?	{1} ortamındaki {0} bağlantısı için bu oturumda incelemeli satır düzenleme açılsın mı?
 Enable row editing	Satır düzenlemeyi aç
 Enable row editing?	Satır düzenleme açılsın mı?
@@ -5034,6 +5035,7 @@ Remove row from transfer	Satırı aktarımdan çıkar
 Review row transfer	Satır aktarımını incele
 Review {} selected row|Review {} selected rows	Seçilen {} satırı incele
 Row transfer	Satır aktarımı
+Select row {}	{} numaralı satırı seç
 Select row for transfer	Aktarılacak satırı seç
 Select up to {} rows per transfer.	Aktarım başına en fazla {} satır seçin.
 The selected rows cannot be transferred. Compare the tables again.	Seçilen satırlar aktarılamıyor. Tabloları yeniden karşılaştırın.
@@ -5618,3 +5620,44 @@ Save the current notebook before opening another one.	Başka bir defter açmadan
 The notebook is too large to save.	Defter kaydedilemeyecek kadar büyük.
 Notebook saved.	Defter kaydedildi.
 The file is not a supported Codeyard notebook.	Dosya, desteklenen bir Codeyard defteri biçiminde değil.
+Open a database to browse its tables and views.	Tabloları ve görünümleri listelemek için bir veritabanı açın.
+Advanced	Gelişmiş
+Connect without saving	Kaydetmeden Bağlan
+Connection sections	Bağlantı bölümleri
+Custom CA certificate	Özel CA sertifikası
+Database	Veritabanı
+Database engine	Veritabanı türü
+Enter password…	Parola gir…
+General	Genel
+Host	Sunucu
+New Connection…	Yeni Bağlantı…
+New database connection	Yeni veritabanı bağlantısı
+No password entered	Parola girilmedi
+Password entered	Parola girildi
+Remove TLS client certificate	TLS istemci sertifikasını kaldır
+Replace TLS client certificate…	TLS istemci sertifikasını değiştir…
+Save password and client identity	Parolayı ve istemci kimliğini kaydet
+Security	Güvenlik
+TLS client certificate	TLS istemci sertifikası
+Testing database connection…	Veritabanı bağlantısı sınanıyor…
+To save this connection, select Save password and client identity in General.	Bu bağlantıyı kaydetmek için Genel bölümünde Parolayı ve istemci kimliğini kaydet seçeneğini işaretleyin.
+Use password	Parolayı kullan
+Enter a connection name to save.	Kaydetmek için bir bağlantı adı girin.
+Enter a database name to continue.	Devam etmek için veritabanı adını girin.
+Enter a host to continue.	Devam etmek için sunucu adresini girin.
+Enter a hostname or IP address.	Sunucu adı veya IP adresi girin.
+Enter a port to continue.	Devam etmek için portu girin.
+Enter a username to continue.	Devam etmek için kullanıcı adını girin.
+Optional unless saving	Kaydetmek istemiyorsanız isteğe bağlı
+This database name is invalid.	Bu veritabanı adı geçersiz.
+This username is invalid for the selected engine.	Bu kullanıcı adı seçili motor için geçersiz.
+Use a connection name of 1–80 printable characters.	Bağlantı adı 1–80 yazdırılabilir karakterden oluşmalı.
+Use a port from 1 to 65535.	1 ile 65535 arasında bir port girin.
+{} row selected	{} satır seçildi
+{} rows selected	{} satır seçildi
+Some selected rows cannot be staged for deletion.	Seçili satırlardan bazıları silme işlemine alınamıyor.
+Default value	Varsayılan değer
+Default value for column {}	{} numaralı sütunun varsayılan değeri
+Enter a default value that matches the column type.	Sütun türüne uygun bir varsayılan değer girin.
+Move up	Yukarı taşı
+Move down	Aşağı taşı
