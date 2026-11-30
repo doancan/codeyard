@@ -9,6 +9,7 @@ code they describe.
 | [settings.md](settings.md) | every setting, its values and default (generated from the code) |
 | [troubleshooting.md](troubleshooting.md) | common problems (SSH, language servers, schemas, `.http`) and how to report one |
 | [environment.md](environment.md) | every `CODEYARD_*` environment variable |
+| [decisions/](decisions/0001-agent-mode-keeps-project-windows.md) | why the design is the way it is: one record per decision that was hard to reverse |
 | [architecture.md](architecture.md) | crates, how the workbench is organised, stack choices, budgets and the gates that enforce them |
 | [remote.md](remote.md) | SSH, the agent and its protocol, reconnecting, askpass, file transfer, `~/.ssh/config` editing |
 | [containers.md](containers.md) | optional container module, Docker workflows and research on Apple Container, WSL Containers and Windows guests |
