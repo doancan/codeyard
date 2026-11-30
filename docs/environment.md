@@ -109,7 +109,7 @@ Use disposable databases and a disposable `CODEYARD_STATE_DIR`. The live test su
 | `CODEYARD_TEST_AUDIT_WRITE_CONTROL` | Absolute path to the disposable collector controller used by the reviewed PostgreSQL write test. The runner supplies `stop`, `start`, `rotate` and `offboard` actions. |
 | `CODEYARD_TEST_AUDIT_PEER_PHASE` | Internal second-installation fixture mode. The native audit runner sets `before` or `after` and supplies separate config, state, and collector credentials. |
 | `CODEYARD_TEST_NATIVE_SQL_WRITE_RELATION` | Fixture-owned qualified table for a native SQL write test. The managed audit runner gives each installation its own table. |
-| `CODEYARD_DATABASE_POLICY` | Absolute path to a supplemental Database Manager server write policy, intersected with the [device policy](settings.md#managed-database-write-policy). |
+| `CODEYARD_DATABASE_POLICY` | Absolute path to a supplemental Database Manager server write policy, intersected with the [device policy](database-policy.md#managed-database-write-policy). |
 | `CODEYARD_DATABASE_RECOVERY_CANCEL_EVENT` | Internal Windows name of the private cancellation event for a single app-to-companion recovery process. Codeyard supplies it when starting the companion. |
 | `CODEYARD_MACOS_PACKAGE_POSTGRES_BIN`, `CODEYARD_MACOS_PACKAGE_MYSQL_BIN`, `CODEYARD_MACOS_PACKAGE_MARIADB_BIN` | Paths to versioned server and client binaries for recovery tests against the packaged macOS companion. The notarized release verifier requires all three paths. |
 | `CODEYARD_MACOS_PACKAGE_VERIFICATION_REPORT` | New JSON output path for the live macOS package verification receipt. Required for a notarized release check or a local live package test. |

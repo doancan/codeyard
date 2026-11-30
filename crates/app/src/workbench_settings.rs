@@ -316,7 +316,11 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["once", "always", "never"]),
     ),
     e("modules.containers.enabled", crate::i18n::tr("Enable container environments (user settings only; disconnect containers before disabling)"), Kind::Bool),
-    e("modules.database.enabled", crate::i18n::tr("Enable the native Database Manager (user settings only)"), Kind::Bool),
+    e(
+        "modules.database.enabled",
+        crate::i18n::tr("Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)"),
+        Kind::Bool,
+    ),
     e(
         "modules.webPreview.enabled",
         crate::i18n::tr("Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)"),
