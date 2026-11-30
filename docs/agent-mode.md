@@ -30,17 +30,18 @@ quota), *This computer*, then one group per SSH host. A row shows a status dot, 
 how many more terminals it has. *All / Local / SSH* filters the list, and each window has its own filter, so one window can show
 only the SSH projects.
 
-**Status** is read from the project's main terminal (the agent launcher's session if it has one, else the first terminal):
+**Status** is read from the project's terminals: the main one (the agent launcher's session if it has one, else the first) sets it, and a terminal waiting in another tab (`+`: a dev server, a test watcher) or running a command there raises it, so the project shows the most urgent of them. Walking to a project that waits (*Cmd+Alt+A*) shows the tab that waits:
 
 | State | Meaning | Where it comes from |
 |---|---|---|
 | Needs you | a program asks for the person | the bell or an OSC 9/777 notification, which Claude Code and Codex send when they wait (`terminal_marks.rs`) |
 | Limit reached | the account is out of quota | the tool's limit message on screen (`agent_limits.rs`), or *Mark Account as Limited* |
 | Running | a command or the agent session runs | shell integration, or the launcher's terminal being alive |
+| Failed | the launcher's session ended with an error: a crash, a killed process, a dropped connection | its exit code (anything but 0) |
 | Done | the launcher's session ended | its exit |
 | Idle | at the prompt, or no terminal | |
 
-Showing a project's terminal answers its request, so *Needs you* clears when you look. A terminal without shell integration that
+Drawing a terminal while the window is active answers its request, so *Needs you* clears when you look; stepping over a project with the keys, or switching the filter, does not (it is not looking). *Failed* stays for as long as the ended session is there. A terminal without shell integration that
 runs `claude` by hand shows *Idle* while it works; *Needs you* and *Limit reached* still come through.
 
 **Terminals.** Tabs for the project's terminals, the main one first; `+` opens a plain shell in the project (on its SSH host when
@@ -50,6 +51,7 @@ shows a terminal decides its size while it does; it goes back to the project's o
 **Keyboard.** These keys work in agent mode only (they are bound to its own key context, so the editor's keys are untouched). *Cmd+Alt+Down* / *Cmd+Alt+Up* (Ctrl on other systems) show the next / previous project in the order of the list, wrapping
 round; *Cmd+Alt+A* jumps to the next project that needs you (*Agent Mode: Next Project Needing Me*) and stays put when none does.
 *Cmd+Alt+G / D / P / F* show Git, Diff, Pull requests and Files in the right panel (the same key again closes it).
+The chords work with a terminal in the foreground (in agent mode they replace the terminal's own *previous / next command* on *Cmd+Alt+Up / Down*). *New Terminal* and *Focus Next / Previous Terminal* act on the project shown, not on the window that draws it; a terminal opened with `+` or the key takes the keyboard, closing the right panel gives the keyboard back to the terminal, and changing the filter moves it to the project then shown (or keeps it in the mode when none is listed).
 Opening agent mode puts the keyboard in the terminal shown, and leaving and coming back finds the project, the *All / Local / SSH*
 filter and the right tab (open or closed) as they were. Two projects of one name are told apart by their host and branch.
 

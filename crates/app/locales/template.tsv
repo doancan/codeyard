@@ -5323,6 +5323,7 @@ your words
 {} space|{} spaces	
 {} staged change|{} staged changes	
 {} still has merge conflict markers. Resolve them (Accept Current / Incoming / Both) and save first.	
+{} stopped with an error	
 {} subtype|{} subtypes	
 {} supertype|{} supertypes	
 {} tab with unsaved changes stayed open.|{} tabs with unsaved changes stayed open.	

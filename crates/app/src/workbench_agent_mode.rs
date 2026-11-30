@@ -61,7 +61,8 @@ pub(super) struct AgentMode {
     /// The diff last asked for, with the project it belongs to (shown under Diff).
     diff: Option<(gpui::WindowId, Entity<crate::diff::DiffView>)>,
     /// The pull request panel of each project that was looked at (it keeps its list while another project is shown).
-    pulls: std::collections::HashMap<gpui::WindowId, Entity<super::pulls_panel::PullsPanel>>,
+    /// Each is kept with the host and folder it was made for: a project that reconnects or changes folder gets a new one.
+    pulls: std::collections::HashMap<gpui::WindowId, (Entity<super::pulls_panel::PullsPanel>, std::sync::Arc<dyn Host>, Option<String>)>,
     /// Tokens each Claude Code account spent in the last five hours, read every minute off the UI thread.
     usage: std::collections::HashMap<u32, u64>,
     usage_at: Option<std::time::Instant>,
@@ -74,6 +75,8 @@ pub(super) struct AgentMode {
     seen: std::collections::HashMap<gpui::WindowId, Status>,
     /// The project whose views are drawn here now. Its window knows, so its menus and pickers open here.
     hosting: Option<gpui::WindowId>,
+    /// Keeps the keyboard inside the mode when the project shown has no terminal, so that its keys (next project, the right tabs) still work.
+    focus: FocusHandle,
     /// Redraws once a second so that the other projects' states stay current without being observed one by one.
     _refresh: gpui::Task<()>,
 }
@@ -85,6 +88,8 @@ pub(super) enum Status {
     Attention,
     /// The tool printed a usage-limit message.
     Limit,
+    /// The launcher's session ended with an error (it crashed, ran out of memory, the connection dropped).
+    Failed,
     /// A command or the agent launcher's session runs.
     Running,
     /// The launcher's session ended.
@@ -95,13 +100,14 @@ pub(super) enum Status {
 
 impl Status {
     fn needs_you(self) -> bool {
-        matches!(self, Self::Attention | Self::Limit)
+        matches!(self, Self::Attention | Self::Limit | Self::Failed)
     }
 
     fn label(self) -> SharedString {
         match self {
             Self::Attention => t("Needs you").into(),
             Self::Limit => t("Limit reached").into(),
+            Self::Failed => t("Failed").into(),
             Self::Running => t("Running").into(),
             Self::Done => t("Done").into(),
             Self::Idle => t("Idle").into(),
@@ -111,7 +117,7 @@ impl Status {
     fn color(self, p: &Palette) -> u32 {
         match self {
             Self::Attention => p.warning,
-            Self::Limit => p.danger,
+            Self::Limit | Self::Failed => p.danger,
             Self::Running => p.accent,
             Self::Done => p.success,
             Self::Idle => p.text_muted,
@@ -136,6 +142,8 @@ struct Peer {
     limit: Option<Limit>,
     /// The agent launcher's session of the project, when its terminal is the one shown first.
     agent: Option<AgentSummary>,
+    /// The terminal that asks for the person (the first one that does), else the main one: where to look when walking to the project.
+    urgent_tab: usize,
 }
 
 impl Peer {
@@ -175,9 +183,13 @@ fn short_tokens(n: u64) -> String {
 }
 
 /// The status of a project from its main terminal. `launcher` is whether that terminal is the agent launcher's session.
-fn status_of(exited: bool, limit: bool, unseen: Option<Finished>, activity: &Activity, launcher: bool) -> Status {
+fn status_of(exited: bool, failed: bool, limit: bool, unseen: Option<Finished>, activity: &Activity, launcher: bool) -> Status {
     if exited {
-        return if launcher { Status::Done } else { Status::Idle };
+        return match (launcher, failed) {
+            (false, _) => Status::Idle,
+            (true, true) => Status::Failed,
+            (true, false) => Status::Done,
+        };
     }
     if limit {
         Status::Limit
@@ -214,6 +226,13 @@ fn grouped<'a>(visible: &[&'a Peer]) -> Vec<(SharedString, Vec<&'a Peer>)> {
         groups.push((tf("SSH host {}", &[&host]).into(), members));
     }
     groups
+}
+
+/// The project the mode shows: the one chosen if the filter still lists it, else the first one the filter lists (none: `None`).
+fn shown_peer(peers: &[Peer], selected: Option<gpui::WindowId>, scope: Scope) -> Option<&Peer> {
+    let mut listed = peers.iter().filter(|peer| scope.includes(peer.host.is_some()));
+    let first = listed.next()?;
+    Some(std::iter::once(first).chain(listed).find(|peer| Some(peer.id) == selected).unwrap_or(first))
 }
 
 /// The last row with text.
@@ -256,16 +275,12 @@ impl Workbench {
             badge: 0,
             seen: Default::default(),
             hosting: None,
+            focus: cx.focus_handle(),
             _refresh: refresh,
         });
         // Typing goes to the terminal shown, as soon as the mode opens.
         let peers = self.agent_mode_peers(window, cx);
-        let shown = peers
-            .iter()
-            .filter(|peer| scope.includes(peer.host.is_some()))
-            .find(|peer| Some(peer.id) == selected)
-            .or_else(|| peers.iter().find(|peer| scope.includes(peer.host.is_some())));
-        if let Some(peer) = shown {
+        if let Some(peer) = shown_peer(&peers, selected, scope) {
             self.agent_mode_select(peer, 0, window, cx);
         }
         cx.notify();
@@ -285,7 +300,66 @@ impl Workbench {
         let len = order.len() as isize;
         let next = (1..len).map(|n| order[(current as isize + step * n).rem_euclid(len) as usize]).find(|peer| !urgent || peer.status.needs_you());
         if let Some(peer) = next {
-            self.agent_mode_select(peer, 0, window, cx);
+            // Passing over a project is not looking at it: what it asks is answered when it is drawn, not when it is walked over.
+            self.agent_mode_show(peer, peer.urgent_tab, false, window, cx);
+        }
+    }
+
+    /// The filter of the list. The project shown may no longer be listed, and the keyboard must follow what is on screen.
+    pub(super) fn agent_mode_set_scope(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mode) = self.chrome.agent_mode.as_mut() else { return };
+        let before = std::mem::replace(&mut mode.scope, scope);
+        let selected = mode.selected;
+        let peers = self.agent_mode_peers(window, cx);
+        let was = shown_peer(&peers, selected, before).map(|peer| peer.id);
+        match shown_peer(&peers, selected, scope) {
+            Some(peer) if Some(peer.id) != was => self.agent_mode_show(peer, 0, false, window, cx),
+            Some(_) => {}
+            None => {
+                if let Some(mode) = self.chrome.agent_mode.as_ref() {
+                    window.focus(&mode.focus);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The project shown and the terminal tab of it, `None` outside agent mode or with nothing listed.
+    fn agent_mode_shown(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<(gpui::WindowId, usize, usize)> {
+        let mode = self.chrome.agent_mode.as_ref()?;
+        let (selected, tab, scope) = (mode.selected, mode.tab, mode.scope);
+        let peers = self.agent_mode_peers(window, cx);
+        let peer = shown_peer(&peers, selected, scope)?;
+        Some((peer.id, tab.min(peer.terminals.len().saturating_sub(1)), peer.terminals.len()))
+    }
+
+    /// "New terminal" asked for with the keyboard while agent mode is on: it opens in the project shown. `false` when the mode is off.
+    pub(super) fn agent_mode_route_new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((id, ..)) = self.agent_mode_shown(window, cx) else { return false };
+        self.agent_mode_new_terminal(id, window, cx);
+        true
+    }
+
+    /// The next (`step` 1) or previous terminal of the project shown, wrapping. `false` when the mode is off.
+    pub(super) fn agent_mode_route_cycle_terminal(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((id, tab, count)) = self.agent_mode_shown(window, cx) else { return false };
+        if count > 0 {
+            let next = (tab as isize + step).rem_euclid(count as isize) as usize;
+            if let Some(peer) = self.agent_mode_peers(window, cx).into_iter().find(|peer| peer.id == id) {
+                self.agent_mode_select(&peer, next, window, cx);
+            }
+        }
+        true
+    }
+
+    /// The keyboard goes to the terminal shown, or to the mode itself when the project has none.
+    fn agent_mode_focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, tab, _)) = self.agent_mode_shown(window, cx) else { return };
+        let term = self.agent_mode_peers(window, cx).into_iter().find(|peer| peer.id == id).and_then(|peer| peer.terminals.get(tab).cloned());
+        match (term, self.chrome.agent_mode.as_ref()) {
+            (Some(term), _) => window.focus(&term.focus_handle(cx)),
+            (None, Some(mode)) => window.focus(&mode.focus),
+            (None, None) => {}
         }
     }
 
@@ -342,7 +416,7 @@ impl Workbench {
         let mut terminals: Vec<Entity<TerminalView>> = launcher.iter().cloned().collect();
         terminals.extend(self.terminals.iter().filter(|term| !launcher.iter().any(|l| l == *term)).cloned());
         let summary = launcher.as_ref().and_then(|_| self.agent_summary());
-        let (status, last, limit) = match terminals.first() {
+        let (mut status, last, limit) = match terminals.first() {
             None => (Status::Idle, String::new(), None),
             Some(main) => {
                 let main = main.read(cx);
@@ -352,10 +426,26 @@ impl Workbench {
                     .as_ref()
                     .is_some_and(|agent| cx.try_global::<Limits>().is_some_and(|limits| limits.is_quiet(agent.provider.key(), agent.profile, now_secs())));
                 let limit = agent_limits::detect(&rows).filter(|_| !quiet);
-                let status = status_of(main.has_exited(), limit.is_some(), main.unseen_finish(), &main.activity(), launcher.is_some());
+                let failed = main.exit_code() != Some(0);
+                let status = status_of(main.has_exited(), failed, limit.is_some(), main.unseen_finish(), &main.activity(), launcher.is_some());
                 (status, last_line(&rows), limit)
             }
         };
+        // A dev server or a watcher in another tab counts too: the project shows the most urgent of its terminals, and walking to
+        // it goes to the tab that waits.
+        let mut urgent_tab = None;
+        for (ix, term) in terminals.iter().enumerate() {
+            let term = term.read(cx);
+            if term.has_exited() {
+                continue;
+            }
+            if term.unseen_finish() == Some(Finished::Attention) {
+                urgent_tab.get_or_insert(ix);
+                status = status.min(Status::Attention);
+            } else if ix > 0 && matches!(term.activity(), Activity::Running(_)) {
+                status = status.min(Status::Running);
+            }
+        }
         Peer {
             id,
             name: self.roots.primary.read(cx).root().map(|r| ui::file_name(r).to_string()).unwrap_or_else(|| "Codeyard".to_string()),
@@ -368,6 +458,7 @@ impl Workbench {
             last_line: last,
             limit,
             agent: summary,
+            urgent_tab: urgent_tab.unwrap_or(0),
         }
     }
 
@@ -400,9 +491,9 @@ impl Workbench {
                 })
                 .unwrap_or(0)
         };
-        if let Some(mode) = self.chrome.agent_mode.as_mut() {
-            mode.selected = Some(id);
-            mode.tab = count.saturating_sub(1);
+        // The terminal is opened in its project's window, but it is typed into here.
+        if let Some(peer) = self.agent_mode_peers(window, cx).into_iter().find(|peer| peer.id == id) {
+            self.agent_mode_select(&peer, count.saturating_sub(1), window, cx);
         }
         cx.notify();
     }
@@ -520,6 +611,7 @@ impl Workbench {
                 (Some(old), new) if old != new && !watching => match new {
                     Status::Attention => Some(tf("{} needs you", &[&peer.name])),
                     Status::Limit => Some(tf("{}: limit reached", &[&peer.name])),
+                    Status::Failed => Some(tf("{} stopped with an error", &[&peer.name])),
                     Status::Done => Some(tf("{} finished", &[&peer.name])),
                     Status::Running | Status::Idle => None,
                 },
@@ -809,19 +901,22 @@ impl Workbench {
 
     /// The project's pull request panel, made when first asked for and read again when its list is old.
     fn agent_mode_pulls(&mut self, id: gpui::WindowId, window: &Window, cx: &mut Context<Self>) -> Option<Entity<super::pulls_panel::PullsPanel>> {
-        if let Some(panel) = self.chrome.agent_mode.as_ref()?.pulls.get(&id).cloned() {
-            panel.update(cx, |panel, cx| panel.reload_if_stale(cx));
-            return Some(panel);
-        }
         let (host, root) = if id == window.window_handle().window_id() {
             (self.remote.host.clone(), self.git_status().map(|status| status.root.clone()))
         } else {
             self.agent_mode_handle(id, cx)?.update(cx, |wb, _, _| (wb.remote.host.clone(), wb.git_status().map(|status| status.root.clone()))).ok()?
         };
-        let panel = cx.new(|cx| super::pulls_panel::PullsPanel::new(host, root, std::sync::Arc::new(crate::github::SystemRunner), cx));
+        if let Some((panel, made_for_host, made_for_root)) = self.chrome.agent_mode.as_ref()?.pulls.get(&id).cloned()
+            && std::sync::Arc::ptr_eq(&made_for_host, &host)
+            && made_for_root == root
+        {
+            panel.update(cx, |panel, cx| panel.reload_if_stale(cx));
+            return Some(panel);
+        }
+        let panel = cx.new(|cx| super::pulls_panel::PullsPanel::new(host.clone(), root.clone(), std::sync::Arc::new(crate::github::SystemRunner), cx));
         cx.subscribe_in(&panel, window, move |this, _, event: &super::pulls_panel::PullsEvent, window, cx| this.agent_mode_pull_event(id, event, window, cx))
             .detach();
-        self.chrome.agent_mode.as_mut()?.pulls.insert(id, panel.clone());
+        self.chrome.agent_mode.as_mut()?.pulls.insert(id, (panel.clone(), host, root));
         Some(panel)
     }
 
@@ -875,16 +970,27 @@ impl Workbench {
         }
     }
 
+    /// Chosen on purpose (a click, a banner, a new terminal): the project is shown and what its terminal asked is answered.
     fn agent_mode_select(&mut self, peer: &Peer, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_mode_show(peer, tab, true, window, cx);
+    }
+
+    /// Shows terminal `tab` of `peer` and gives it the keyboard. `looked`: what it asked for is answered now (else when it is drawn).
+    fn agent_mode_show(&mut self, peer: &Peer, tab: usize, looked: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mode) = self.chrome.agent_mode.as_mut() {
             mode.selected = Some(peer.id);
             mode.tab = tab;
         }
         if let Some(term) = peer.terminals.get(tab) {
-            term.update(cx, |t, _| {
-                t.mark_seen();
-            });
+            if looked {
+                term.update(cx, |t, _| {
+                    t.mark_seen();
+                });
+            }
             window.focus(&term.focus_handle(cx));
+        } else if let Some(mode) = self.chrome.agent_mode.as_ref() {
+            // No terminal to type into: the keyboard stays in the mode, not in the one shown before.
+            window.focus(&mode.focus);
         }
         cx.notify();
     }
@@ -897,12 +1003,11 @@ impl Workbench {
         let current = visible.iter().position(|peer| Some(peer.id) == selected).or_else(|| (!visible.is_empty()).then_some(0));
         let current_peer = current.map(|ix| visible[ix]);
         let tab = current_peer.map_or(0, |peer| tab.min(peer.terminals.len().saturating_sub(1)));
-        // Looking at the main terminal answers its attention request.
+        // Looking at a terminal answers its attention request.
         if window.is_window_active()
-            && tab == 0
             && let Some(peer) = current_peer
-            && peer.status == Status::Attention
-            && let Some(term) = peer.terminals.first()
+            && let Some(term) = peer.terminals.get(tab)
+            && term.read(cx).unseen_finish() == Some(Finished::Attention)
         {
             term.update(cx, |t, _| {
                 t.mark_seen();
@@ -921,8 +1026,10 @@ impl Workbench {
         let center = self.agent_mode_center(current_peer, tab, &accounts, p, cx);
         let right = self.agent_mode_right(current_peer, window, p, cx);
         let layers = self.agent_mode_layers(window, cx);
+        let focus = self.chrome.agent_mode.as_ref().map(|mode| mode.focus.clone());
         div()
             .id("agent-mode")
+            .when_some(focus, |d, focus| d.track_focus(&focus))
             // The keys of agent mode (next project, the right tabs) work here and leave the editor's own keys alone.
             .key_context("AgentMode")
             .debug_selector(|| "agent-mode".into())
@@ -961,11 +1068,8 @@ impl Workbench {
                     .when(value == scope, |d| d.bg(c(p.surface_active)))
                     .hover(|d| d.bg(c(p.surface_hover)))
                     .child(label);
-                self.agent_mode_button(button, format!("scope-{ix}"), label, Some(value == scope), cx, move |this, _, cx| {
-                    if let Some(mode) = this.chrome.agent_mode.as_mut() {
-                        mode.scope = value;
-                    }
-                    cx.notify();
+                self.agent_mode_button(button, format!("scope-{ix}"), label, Some(value == scope), cx, move |this, window, cx| {
+                    this.agent_mode_set_scope(value, window, cx)
                 })
             })),
         );
@@ -1287,7 +1391,9 @@ impl Workbench {
                                 .child(badge.min(99).to_string()),
                         )
                     });
-                self.agent_mode_button(button, format!("right-tab-{ix}"), *label, Some(shown), cx, move |this, _, cx| this.agent_mode_show_right(tab, cx))
+                self.agent_mode_button(button, format!("right-tab-{ix}"), *label, Some(shown), cx, move |this, window, cx| {
+                    this.agent_mode_show_right(tab, window, cx)
+                })
             }));
         let panel = open.then(|| {
             let title = tabs.iter().find(|(tab, ..)| *tab == active).map_or_else(|| SharedString::from(""), |(_, label, ..)| label.to_string().into());
@@ -1343,28 +1449,33 @@ impl Workbench {
     }
 
     /// The tab `tab` of the right panel: shown (the panel opens), or, when it is the one shown, the panel closes.
-    fn agent_mode_show_right(&mut self, tab: RightTab, cx: &mut Context<Self>) {
-        if let Some(mode) = self.chrome.agent_mode.as_mut() {
+    fn agent_mode_show_right(&mut self, tab: RightTab, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = self.chrome.agent_mode.as_mut().is_some_and(|mode| {
             mode.right_open = !(mode.right_open && mode.right == tab);
             mode.right = tab;
+            !mode.right_open
+        });
+        // A panel that closes with the keyboard in it would leave the keyboard nowhere: it goes back to the terminal.
+        if closed {
+            self.agent_mode_focus_shown(window, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn agent_mode_show_git(&mut self, _: &AgentModeShowGit, _: &mut Window, cx: &mut Context<Self>) {
-        self.agent_mode_show_right(RightTab::Git, cx);
+    pub(super) fn agent_mode_show_git(&mut self, _: &AgentModeShowGit, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_mode_show_right(RightTab::Git, window, cx);
     }
 
-    pub(super) fn agent_mode_show_diff_tab(&mut self, _: &AgentModeShowDiff, _: &mut Window, cx: &mut Context<Self>) {
-        self.agent_mode_show_right(RightTab::Diff, cx);
+    pub(super) fn agent_mode_show_diff_tab(&mut self, _: &AgentModeShowDiff, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_mode_show_right(RightTab::Diff, window, cx);
     }
 
-    pub(super) fn agent_mode_show_pulls(&mut self, _: &AgentModeShowPulls, _: &mut Window, cx: &mut Context<Self>) {
-        self.agent_mode_show_right(RightTab::Pulls, cx);
+    pub(super) fn agent_mode_show_pulls(&mut self, _: &AgentModeShowPulls, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_mode_show_right(RightTab::Pulls, window, cx);
     }
 
-    pub(super) fn agent_mode_show_files(&mut self, _: &AgentModeShowFiles, _: &mut Window, cx: &mut Context<Self>) {
-        self.agent_mode_show_right(RightTab::Files, cx);
+    pub(super) fn agent_mode_show_files(&mut self, _: &AgentModeShowFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_mode_show_right(RightTab::Files, window, cx);
     }
 
     fn agent_mode_use_owner(&mut self, window: &Window, cx: &mut Context<Self>) {
