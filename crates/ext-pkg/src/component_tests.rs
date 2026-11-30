@@ -188,10 +188,12 @@ fn a_newer_major_needs_a_newer_codeyard() {
 
 /// The API's WIT with every version, the package's and each `@since`, set to `v`.
 fn as_version(text: &str, v: &str) -> String {
-    text.replace(&format!("codeyard:api@{};", ext_api::VERSION), &format!("codeyard:api@{v};"))
-        .replace("version = 1.0.0", &format!("version = {v}"))
-        .replace("version = 1.1.0", &format!("version = {v}"))
-        .replace("version = 1.2.0", &format!("version = {v}"))
+    let mut text = text.replace(&format!("codeyard:api@{};", ext_api::VERSION), &format!("codeyard:api@{v};"));
+    // Every `@since` of the 1.x versions up to the one this build implements names a version that does not exist in `v`.
+    for minor in 0..=ext_api::VERSION.1 {
+        text = text.replace(&format!("version = 1.{minor}.0"), &format!("version = {v}"));
+    }
+    text
 }
 
 /// The API's WIT as it was at 0.1.0: the same shape under the old version (what 1.1 added is not imported here).
