@@ -4480,6 +4480,7 @@ There is no agent session in this project to mark.	İşaretlenecek bir ajan otur
 {} needs you	{} sizi bekliyor
 {}: limit reached	{}: limit doldu
 {} finished	{} bitti
+{} stopped with an error	{} hatayla durdu
 Open Project	Projeyi Aç
 Attention	Dikkat
 {} tokens · {}%	{} token · %{}

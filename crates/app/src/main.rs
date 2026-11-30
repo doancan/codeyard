@@ -664,6 +664,10 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-cmd-up", terminal::TermPrevCommand, Some("Terminal")),
         KeyBinding::new("cmd-down", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("alt-cmd-down", terminal::TermNextCommand, Some("Terminal")),
+        // In agent mode a terminal always has the keyboard, so these chords walk the projects there (bound after the terminal's own
+        // so that, being as deep, they win).
+        KeyBinding::new("alt-cmd-up", AgentModePreviousProject, Some("AgentMode > Terminal")),
+        KeyBinding::new("alt-cmd-down", AgentModeNextProject, Some("AgentMode > Terminal")),
         KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-g", FindNext, ed),
         KeyBinding::new("cmd-g", FindNext, Some("FindBar")),
