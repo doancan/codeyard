@@ -216,9 +216,10 @@ extension's package carries its component as `extension.wasm`.
 - **State.** `storage` is a persisted key-value store and the only persistence concept. In `cyx dev`, hot
   reload keeps the in-memory values of `ctx.state`: the SDK saves them on `deactivate` under the reserved storage
   key `codeyard.reload-state` and restores them when the new build activates with the reason `reload`.
-- **Versioning.** `codeyard:api` is 1.1.0; 1.0.0 (#147) is the first stable release and `0.x` was the beta, where a
+- **Versioning.** `codeyard:api` is 1.2.0. API 1.0.0 (#147) is the first stable release and `0.x` was the beta, where a
   minor could break. From 1.0 a minor only adds interfaces, functions and types, and a major stays supported for 24
-  months after the next ships. 1.1 added `watch` and the `events` export; both ship in Codeyard 0.7.0, with 1.0.
+  months after the next ships. Codeyard 0.7.0 includes API 1.0 and the 1.1 additions `watch` and `events`. API 1.2
+  adds atomic `storage.compare-and-set` to keep changes from separate extension hosts from overwriting one another.
   - *Items carry `@since`.* Every interface, function and type has a WIT `@since(version = …)` gate; the reference
     shows an item newer than its interface. `ext_api::since` reads the gates, and `ext_pkg::check_component` takes
     the newest one among the functions and types a component imports as its minimum API (`Component::min_api`);

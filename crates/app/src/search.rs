@@ -128,6 +128,7 @@ impl SearchPanel {
                     this.start(cx)
                 }
                 FieldEvent::Escape => this.escape_query(cx),
+                FieldEvent::SubmitAtCursor { .. } => {}
             }));
         }
         // --- structural ---
@@ -136,6 +137,7 @@ impl SearchPanel {
             FieldEvent::Changed => this.schedule(cx),
             FieldEvent::Submit => this.start(cx),
             FieldEvent::Escape => this.escape_query(cx),
+            FieldEvent::SubmitAtCursor { .. } => {}
         }));
         subs.push(cx.subscribe(&replace, |this, _, ev: &FieldEvent, cx| {
             if matches!(ev, FieldEvent::Submit) {

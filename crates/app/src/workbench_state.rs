@@ -149,6 +149,7 @@ pub(super) struct ChromeLayout {
     pub(super) row_nav: super::row_nav_glue::RowNav,
     pub(super) web_preview: super::web_preview_glue::State,
     pub(super) panel: Option<Panel>,
+    pub(super) database_explorer_open: bool,
     /// The bottom panel shows the Problems list instead of the terminal.
     pub(super) bottom: Bottom,
     pub(super) agents: super::agent_panel::AgentPanel,

@@ -41,6 +41,9 @@ pub(crate) fn every_element() -> Node {
         Node::new(Element::Image { source: ImageSource::Url(HttpsUrl::parse("https://api.vercel.com/a.png").unwrap()), alt: String::new() }),
         Node::new(Element::Button { label: "Deploy".into(), icon: Some(icon("play")), tone: Tone::Accent, disabled: false }).key("deploy"),
         input("name", "web"),
+        Node::new(Element::CodeInput { label: "SQL".into(), placeholder: "SELECT …".into(), value: "SELECT\n  1".into(), disabled: false })
+            .key("sql")
+            .child(Node::new(Element::CodeSuggestions { items: vec![CodeSuggestion { label: "Orders".into(), insert_text: "\"Orders\"".into() }] })),
         Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false }).key("preview"),
         Node::new(Element::Select {
             label: "Region".into(),
@@ -62,9 +65,67 @@ pub(crate) fn every_element() -> Node {
         Node::new(Element::KeyValue { pairs: vec![Pair { name: "Region".into(), value: "fra1".into() }] }),
         Node::new(Element::Link { label: "Dashboard".into(), url: Some(HttpsUrl::parse("https://vercel.com/dash").unwrap()) }).key("dash"),
         Node::new(Element::Divider),
+        Node::new(Element::Split {}).children([text("Navigator"), text("Content")]),
         Node::new(Element::EmptyState { title: "No deployments".into(), text: "Push to deploy.".into(), icon: Some(icon("cloud")) })
             .child(button("connect", "Connect")),
     ])
+}
+
+#[test]
+fn code_input_keeps_keyed_text_and_needs_a_key() {
+    let code_input = |value: &str| Node::new(Element::CodeInput { label: "SQL".into(), placeholder: String::new(), value: value.into(), disabled: false });
+    refused(code_input("SELECT 1"), "needs a key");
+    let first = code_input("SELECT 1").key("sql");
+    let path = [Key::new("sql")];
+    let mut state = State::new();
+    state.sync(None, &first);
+    state.get_mut(&path).unwrap().text = "SELECT\n\t2".into();
+    state.sync(Some(&first), &first);
+    assert_eq!(state.get(&path).unwrap().text, "SELECT\n\t2");
+    state.sync(Some(&first), &code_input("SELECT 3").key("sql"));
+    assert_eq!(state.get(&path).unwrap().text, "SELECT 3");
+    assert_eq!(postcard::to_stdvec(&input("legacy", "text").element).unwrap()[0], 7);
+    let legacy = b"\x01\x01\x03sql\x17\x03SQL\x00\x08SELECT 1\x00\x00";
+    assert_eq!(encode(&first), legacy);
+    assert_eq!(decode(legacy).unwrap(), first);
+
+    let suggestion = CodeSuggestion { label: "orders".into(), insert_text: "\"orders\"".into() };
+    let with_suggestions = first.clone().child(Node::new(Element::CodeSuggestions { items: vec![suggestion.clone()] }));
+    assert_eq!(with_suggestions.code_suggestions(), &[suggestion]);
+    state.sync(Some(&first), &first);
+    state.get_mut(&path).unwrap().text = "SELECT o".into();
+    state.sync(Some(&first), &with_suggestions);
+    assert_eq!(state.get(&path).unwrap().text, "SELECT o");
+
+    let mut patched = first.clone();
+    apply(&mut patched, diff(&first, &with_suggestions)).unwrap();
+    assert_eq!(patched, with_suggestions);
+}
+
+#[test]
+fn code_suggestions_are_bounded_in_count_and_combined_bytes() {
+    let suggestions = |items| {
+        Node::new(Element::CodeInput { label: "SQL".into(), placeholder: String::new(), value: String::new(), disabled: false })
+            .key("sql")
+            .child(Node::new(Element::CodeSuggestions { items }))
+    };
+    let item = CodeSuggestion { label: "é".repeat(128), insert_text: "é".repeat(256) };
+    let per_item = item.label.len() + item.insert_text.len();
+    validate(&suggestions(vec![item.clone(); CODE_SUGGESTION_TOTAL_BYTES / per_item])).unwrap();
+    refused(suggestions(vec![item; CODE_SUGGESTION_TOTAL_BYTES / per_item + 1]), "197376 bytes for suggestions; the limit is 196608");
+
+    let item = CodeSuggestion { label: "x".into(), insert_text: "x".into() };
+    validate(&suggestions(vec![item.clone(); CODE_SUGGESTION_LIMIT])).unwrap();
+    refused(suggestions(vec![item; CODE_SUGGESTION_LIMIT + 1]), "1025 suggestions; the limit is 1024");
+}
+
+#[test]
+fn split_requires_two_ordered_children() {
+    let node = Node::new(Element::Split {});
+    for invalid in [node.clone(), node.clone().child(text("Navigator")), node.clone().children([text("One"), text("Two"), text("Three")])] {
+        refused(invalid, "a split needs two children");
+    }
+    validate(&node.children([text("Navigator"), text("Content")])).unwrap();
 }
 
 fn kinds(n: &Node, out: &mut Vec<Kind>) {
@@ -96,17 +157,41 @@ fn events_and_patches_round_trip() {
         Event::Change { path: vec!["name".into()], value: Value::Text("web".into()) },
         Event::Change { path: vec!["preview".into()], value: Value::Checked(false) },
         Event::Change { path: vec!["region".into()], value: Value::Choice("iad".into()) },
-        Event::Submit { path: vec!["name".into()], text: "web".into() },
+        Event::Submit { path: vec!["name".into()], text: "web".into(), selection: None },
+        Event::Submit { path: vec!["sql".into()], text: "SELECT 'ğ'".into(), selection: Some(8..10) },
+        Event::SubmitAtCursor { path: vec!["sql".into()], text: "SELECT 'ğ'; SELECT 2".into(), cursor: 10 },
         Event::Select { path: vec!["deploys".into()], rows: vec!["1".into(), "2".into()] },
         Event::Expand { path: vec!["projects".into()], item: Some("web".into()), page: PageToken(String::new()) },
         Event::Link { path: vec!["dash".into()] },
     ];
-    let bytes = postcard::to_stdvec(&events).unwrap();
-    assert_eq!(postcard::from_bytes::<Vec<Event>>(&bytes).unwrap(), events);
+    for event in events {
+        assert_eq!(Event::from_json(&event.to_json()).unwrap(), event);
+    }
 
     let ops = diff(&column([text("a")]), &every_element());
     let bytes = postcard::to_stdvec(&ops).unwrap();
     assert_eq!(postcard::from_bytes::<Vec<Op>>(&bytes).unwrap(), ops);
+}
+
+#[test]
+fn submit_at_cursor_keeps_the_full_text_and_utf8_caret() {
+    let json = r#"{"submit-at-cursor":{"path":["sql"],"text":"SELECT 'ğ'; SELECT 2","cursor":10}}"#;
+    let event = Event::SubmitAtCursor { path: vec!["sql".into()], text: "SELECT 'ğ'; SELECT 2".into(), cursor: 10 };
+    assert_eq!(Event::from_json(json).unwrap(), event);
+    assert_eq!(event.to_json(), json);
+}
+
+#[test]
+fn submit_selection_is_additive_in_the_event_json() {
+    let legacy = r#"{"submit":{"path":["sql"],"text":"SELECT 'ğ'"}}"#;
+    let with_selection = r#"{"submit":{"path":["sql"],"text":"SELECT 'ğ'","selection":{"start":8,"end":10}}}"#;
+    let path = vec!["sql".into()];
+    let text = "SELECT 'ğ'".to_string();
+    for (json, selection) in [(legacy, None), (with_selection, Some(8..10))] {
+        let want = Event::Submit { path: path.clone(), text: text.clone(), selection };
+        assert_eq!(Event::from_json(json).unwrap(), want);
+        assert_eq!(want.to_json(), json);
+    }
 }
 
 /// `view` is refused with a problem whose message contains `message`.

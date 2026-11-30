@@ -1,5 +1,7 @@
 //! Workbench: Explorer file operations: create, rename, move, paste, delete; ssh prompts.
 
+use crate::picker::InputKind;
+
 use super::notifications_glue::errors::{self, Verb};
 use super::notifications_glue::model::{NoticeAction, Notification, Severity};
 use super::*;
@@ -47,7 +49,9 @@ impl Workbench {
                     };
                     Picker::new(vec![PickSource::Secret { verb: crate::i18n::t("Send") }], what, "", None, cx)
                 }
-                AskKind::Text => Picker::new(vec![PickSource::Input { verb: crate::i18n::t("Send"), path: false }], crate::i18n::t("Username"), "", None, cx),
+                AskKind::Text => {
+                    Picker::new(vec![PickSource::Input { verb: crate::i18n::t("Send"), kind: InputKind::Name }], crate::i18n::t("Username"), "", None, cx)
+                }
                 AskKind::HostKey | AskKind::Confirm => {
                     let (yes, no) = if request.kind == AskKind::HostKey {
                         (crate::i18n::t("Trust this host and connect"), crate::i18n::t("Cancel"))
@@ -121,7 +125,14 @@ impl Workbench {
             )
             .then(|| super::types::InputContext::Workspace { host: self.remote.host.clone(), root: self.root(cx) })
         });
-        let picker = cx.new(|cx| Picker::new(vec![PickSource::Input { verb, path }], placeholder, initial, None, cx));
+        let kind = if matches!(purpose, InputPurpose::ExtInput { .. }) {
+            InputKind::Text
+        } else if path {
+            InputKind::Path
+        } else {
+            InputKind::Name
+        };
+        let picker = cx.new(|cx| Picker::new(vec![PickSource::Input { verb, kind }], placeholder, initial, None, cx));
         self.show_overlay(picker, OverlayKind::Input { purpose, context }, window, cx);
     }
 

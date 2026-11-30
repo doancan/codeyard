@@ -9,7 +9,7 @@ use crate::{Element, Key, KeyPath, Kind, Node, Selection};
 /// The state of one element. Only the fields of its kind are used.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputState {
-    /// `text-input`: the text in the field.
+    /// `text-input` and `code-input`: the text in the field.
     pub text: String,
     /// `checkbox`.
     pub checked: bool,
@@ -72,7 +72,7 @@ impl State {
 fn start(node: &Node) -> InputState {
     let mut s = InputState::default();
     match &node.element {
-        Element::TextInput { value, .. } => s.text = value.clone(),
+        Element::TextInput { value, .. } | Element::CodeInput { value, .. } => s.text = value.clone(),
         Element::Checkbox { checked, .. } => s.checked = *checked,
         Element::Select { selected, .. } => s.choice = selected.clone(),
         _ => {}
@@ -82,7 +82,12 @@ fn start(node: &Node) -> InputState {
 
 fn update(s: &mut InputState, old: Option<&Element>, node: &Node) {
     match (&node.element, old) {
-        (Element::TextInput { value, .. }, Some(Element::TextInput { value: was, .. })) if value != was => s.text = value.clone(),
+        (Element::TextInput { value, .. }, Some(Element::TextInput { value: was, .. }))
+        | (Element::CodeInput { value, .. }, Some(Element::CodeInput { value: was, .. }))
+            if value != was =>
+        {
+            s.text = value.clone()
+        }
         (Element::Checkbox { checked, .. }, Some(Element::Checkbox { checked: was, .. })) if checked != was => s.checked = *checked,
         (Element::Select { options, selected, .. }, old) => {
             let changed = matches!(old, Some(Element::Select { selected: was, .. }) if was != selected);
@@ -134,7 +139,7 @@ fn stateful(root: &Node) -> Vec<(KeyPath, &Node)> {
         let kind = node.kind();
         if let Some(k) = &node.key {
             path.push(k.clone());
-            let holds = matches!(kind, Kind::TextInput | Kind::Checkbox | Kind::Select | Kind::List | Kind::Table)
+            let holds = matches!(kind, Kind::TextInput | Kind::CodeInput | Kind::Checkbox | Kind::Select | Kind::List | Kind::Table)
                 || (kind == Kind::Tree && parent != Some(Kind::Tree));
             if holds {
                 out.push((path.clone(), node));

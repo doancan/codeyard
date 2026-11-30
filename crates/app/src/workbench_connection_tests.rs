@@ -16,6 +16,40 @@ fn settle(cx: &mut gpui::VisualTestContext) {
     }
 }
 
+#[test]
+fn ssh_workspace_host_id_is_stable_and_separates_alias_host_and_account() {
+    let id = ssh_workspace_host_id("saved-alias", "server-name", "/home/operator").unwrap();
+    assert_eq!(id.len(), 64);
+    assert!(id.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')));
+    assert_eq!(ssh_workspace_host_id("saved-alias", "server-name", "/home/operator").as_deref(), Some(id.as_str()));
+    for (alias, hostname, home) in
+        [("other-alias", "server-name", "/home/operator"), ("saved-alias", "other-server", "/home/operator"), ("saved-alias", "server-name", "/home/other")]
+    {
+        assert_ne!(ssh_workspace_host_id(alias, hostname, home).as_deref(), Some(id.as_str()));
+    }
+    for alias in ["", LOCAL_AGENT_ALIAS, "docker:example", "wsl:example", "ssh-docker:host/default/web"] {
+        assert_eq!(ssh_workspace_host_id(alias, "server-name", "/home/operator"), None);
+    }
+    assert_eq!(ssh_workspace_host_id("saved-alias", "", "/home/operator"), None);
+    assert_eq!(ssh_workspace_host_id("saved-alias", "server-name", ""), None);
+}
+
+#[gpui::test]
+fn pending_ssh_switch_keeps_the_attached_workspace_host_id(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let source: Arc<dyn Host> = crate::container_monitor::tests::FixtureHost::new();
+    let (expected, tx) = wb.update_in(cx, |wb, window, cx| {
+        wb.remote.host = source;
+        wb.remote.conn = Conn::Connected { alias: "source".into() };
+        let expected = wb.workspace_host_id().expect("attached SSH identity");
+        (expected, pending(wb, "next", window, cx))
+    });
+    assert_eq!(wb.read_with(cx, |wb, _| wb.workspace_host_id()).as_deref(), Some(expected.as_str()));
+    assert!(tx.send(Err(host::HostError::Disconnected("fixture connection refused".into()))).is_ok());
+    settle(cx);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.workspace_host_id()).as_deref(), Some(expected.as_str()));
+}
+
 #[gpui::test]
 fn connection_attempt_container_success_retains_the_original_workspace(cx: &mut gpui::TestAppContext) {
     let (wb, cx) = crate::qa_workbench_tests::setup(cx);

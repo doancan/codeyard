@@ -10,7 +10,7 @@
 use ext_manifest::limits;
 use serde_json::{Value, json};
 
-use crate::{Kind, MAX_PROBLEMS, Space};
+use crate::{CODE_SUGGESTION_INSERT_BYTES, CODE_SUGGESTION_LABEL_BYTES, CODE_SUGGESTION_LIMIT, CODE_SUGGESTION_TOTAL_BYTES, Kind, MAX_PROBLEMS, Space};
 
 /// What a property holds and the rule `validate` checks it with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub enum Type {
     Columns,
     /// `{"bytes": base64}` or `{"url": "https://…"}`.
     Image,
+    /// Static code input completions with one-line labels and exact one-line replacements.
+    CodeSuggestions,
 }
 
 impl Type {
@@ -71,6 +73,7 @@ impl Type {
             Type::Pairs => "pairs",
             Type::Columns => "columns",
             Type::Image => "image",
+            Type::CodeSuggestions => "code-suggestions",
         }
     }
 }
@@ -123,6 +126,17 @@ pub fn properties(kind: Kind) -> &'static [Property] {
                 ]
             }
         }
+        Kind::CodeInput => {
+            const {
+                &[
+                    req("label", Label, "the label"),
+                    opt("placeholder", Body, "the placeholder"),
+                    opt("value", Body, "the value"),
+                    opt("disabled", Bool, "disabled"),
+                ]
+            }
+        }
+        Kind::CodeSuggestions => const { &[req("items", CodeSuggestions, "the suggestions")] },
         Kind::Checkbox => const { &[req("label", Label, "the label"), opt("checked", Bool, "checked"), opt("disabled", Bool, "disabled")] },
         Kind::Select => {
             const {
@@ -153,18 +167,20 @@ pub fn properties(kind: Kind) -> &'static [Property] {
         Kind::Code => const { &[req("source", Document, "the code"), null("language", Label, "the language")] },
         Kind::KeyValue => const { &[req("pairs", Pairs, "the pairs")] },
         Kind::Link => const { &[req("label", Label, "the label"), null("url", Url, "the URL")] },
-        Kind::Divider => const { &[] },
+        Kind::Divider | Kind::Split => const { &[] },
         Kind::EmptyState => const { &[req("title", Label, "the title"), req("text", Body, "the text"), null("icon", Icon, "the icon name")] },
     }
 }
 
 /// The events Codeyard sends in `request.ui-event`, each with its fields: `path` (a key path), `value` (a change's
-/// `{"text"|"checked"|"choice": …}`), `text`, `rows` (keys), `item` (a key or `null`) and `page` (a token).
+/// `{"text"|"checked"|"choice": …}`), `text`, `selection` (an optional UTF-8 byte range in submit text),
+/// `cursor` (a UTF-8 byte offset), `rows` (keys), `item` (a key or `null`) and `page` (a token).
 pub fn events() -> Value {
     json!({
         "click": ["path"],
         "change": ["path", "value"],
-        "submit": ["path", "text"],
+        "submit": ["path", "text", "selection"],
+        "submit-at-cursor": ["path", "text", "cursor"],
         "select": ["path", "rows"],
         "expand": ["path", "item", "page"],
         "link": ["path"],
@@ -206,6 +222,10 @@ pub fn schema() -> Value {
             "imageBytes": limits::UI_IMAGE_BYTES,
             "choices": limits::UI_CHOICES,
             "columns": limits::UI_COLUMNS,
+            "codeSuggestions": CODE_SUGGESTION_LIMIT,
+            "codeSuggestionLabelBytes": CODE_SUGGESTION_LABEL_BYTES,
+            "codeSuggestionInsertBytes": CODE_SUGGESTION_INSERT_BYTES,
+            "codeSuggestionTotalBytes": CODE_SUGGESTION_TOTAL_BYTES,
             "urlLen": limits::UI_URL_LEN,
             "iconLen": limits::ID_PART_LEN,
             "spaceMax": Space::MAX,

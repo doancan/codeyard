@@ -3,14 +3,13 @@ name: release
 # The release notes are the matching section of CHANGELOG.md.
 # Nothing is published until every platform has built: macos and windows only upload artifacts,
 # the last job creates the release in one step, so a failed Windows build never leaves a half release.
-# Run it by hand (Actions > release > Run workflow) for a dry run: everything is built, bundled and checked
+# Run it by hand on a branch (Actions > release > Run workflow) for a dry run: everything is built, bundled and checked
 # and the files stay as artifacts, but no release is created. It signs too, with a throw-away key: the real signing key is
 # only ever given to a run for a tag, because files signed with it verify in every installed app, whichever branch built them.
 # Every release carries SHA256SUMS.txt.sig (Ed25519 over SHA256SUMS.txt, secret UPDATE_SIGNING_KEY) and RELEASE_NOTES.md:
 # see docs/releasing.md.
 # The files are built on every push to develop (prebuild.yml calls this workflow as a dry run and keeps them). A tag looks for the run
-# that built the same sources and only signs, notarizes and publishes its files (about ten minutes); without one it builds
-# everything itself. A manual run does the same as a tag, short of publishing, unless "rebuild" is ticked.
+# that built the same sources to reuse agents and macOS binaries. Signed Windows packages always use a fresh Windows build.
 on:
   workflow_call:
   push:
@@ -29,6 +28,26 @@ on:
         description: Build everything again instead of reusing the files of the prebuild run of the same sources
         type: boolean
         default: false
+      authenticode:
+        description: Sign and verify Windows with Azure Artifact Signing (main/develop only; publishes nothing)
+        type: boolean
+        default: false
+      windows_previous_version:
+        description: Earlier official native Windows version for a signed in-place upgrade rehearsal
+        type: string
+        required: false
+      windows_previous_sha256:
+        description: SHA-256 of that version's official Windows Setup
+        type: string
+        required: false
+      macos_previous_version:
+        description: Earlier official native macOS version for a notarized in-place upgrade rehearsal
+        type: string
+        required: false
+      macos_previous_sha256:
+        description: SHA-256 of that version's official Apple Silicon DMG
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -36,32 +55,198 @@ permissions:
 # The app and codeyard-exthost of one build must recognise each other (crates/ext-proto: BUILD).
 env:
   CODEYARD_BUILD_ID: ${{ github.sha }}
+  GO_VERSION: '1.27.4'
+  GOTOOLCHAIN: local
+  WINDOWS_AUTHENTICODE: ${{ github.ref_type == 'tag' || inputs.authenticode == true }}
 
 jobs:
   # Cheap checks first: a bad tag or a stale doc fails in a minute, not after the macOS build.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      application_version: ${{ steps.version.outputs.value }}
+      windows_previous_version: ${{ steps.windows_predecessor.outputs.version }}
+      windows_previous_sha256: ${{ steps.windows_predecessor.outputs.sha256 }}
+      windows_previous_native: ${{ steps.windows_predecessor.outputs.native }}
+      macos_previous_version: ${{ steps.macos_predecessor.outputs.version }}
+      macos_previous_sha256: ${{ steps.macos_predecessor.outputs.sha256 }}
+      macos_previous_native: ${{ steps.macos_predecessor.outputs.native }}
     steps:
+      - name: Validate the release event
+        run: |
+          if [[ ( "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" != push ) ||
+                ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_TYPE" != branch ) ]]; then
+            echo "::error::Run the release workflow manually on a branch. Only a pushed tag can publish a release."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - name: Check tag, Cargo version and changelog agree
+        id: version
         run: |
           CARGO=$(cargo metadata --no-deps --format-version 1 | python3 -c \
             'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="app"))')
-          # A dry run has no tag: use the Cargo version, so only the changelog section is checked.
+          # A dry run has no tag. Its manifest uses the Cargo version.
           if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="$CARGO"; fi
           [ "$VERSION" = "$CARGO" ] || { echo "tag $VERSION != Cargo version $CARGO"; exit 1; }
-          grep -q "^## \[$VERSION\]" CHANGELOG.md || { echo "CHANGELOG.md has no [$VERSION] section"; exit 1; }
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The signed release manifest requires a stable x.y.z version."
+            exit 1
+          fi
+          printf 'value=%s\n' "$CARGO" >> "$GITHUB_OUTPUT"
+      - name: Prepare and validate the release notes
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          awk -v v="$VERSION" '
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            index($0, "## [" v "]") == 1 { on=1; next }
+            on && /^### Added$/ { print "### Features"; next }
+            on && /^### Changed$/ { print "### Improvements"; next }
+            on && /^### Fixed$/ { print "### Fixes"; next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -Eq '^[[:space:]]*[^#[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md must have release notes under [$VERSION]."
+            exit 1
+          fi
+      - name: Upload release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 35
+      - name: Resolve the Windows predecessor before building
+        id: windows_predecessor
+        env:
+          CANDIDATE_VERSION: ${{ steps.version.outputs.value }}
+          REHEARSAL_VERSION: ${{ inputs.windows_previous_version }}
+          REHEARSAL_SHA256: ${{ inputs.windows_previous_sha256 }}
+          RELEASE_PREVIOUS_VERSION: ${{ vars.WINDOWS_PREVIOUS_VERSION }}
+          RELEASE_PREVIOUS_SHA256: ${{ vars.WINDOWS_PREVIOUS_SHA256 }}
+          BOOTSTRAP_VERSION: ${{ vars.WINDOWS_NATIVE_BOOTSTRAP_VERSION }}
+        run: |
+          python3 -I -B - <<'PY'
+          import os
+          import re
+          import runpy
+
+          evidence = runpy.run_path("scripts/verify-database-release-evidence.py")
+          parse = evidence["release_version"]
+          legacy = evidence["PRE_NATIVE_WINDOWS_PREDECESSORS"]
+          raw_candidate = os.environ["CANDIDATE_VERSION"]
+          candidate = parse(raw_candidate)
+          tagged = os.environ["GITHUB_REF_TYPE"] == "tag"
+          version = os.environ["RELEASE_PREVIOUS_VERSION" if tagged else "REHEARSAL_VERSION"]
+          digest = os.environ["RELEASE_PREVIOUS_SHA256" if tagged else "REHEARSAL_SHA256"]
+          bootstrap = tagged and os.environ["BOOTSTRAP_VERSION"] == raw_candidate
+
+          def fail(message):
+              raise SystemExit(f"::error::{message}")
+
+          if os.environ["WINDOWS_AUTHENTICODE"] != "true":
+              if version or digest:
+                  fail("A Windows predecessor override requires Authenticode.")
+              raise SystemExit(0)
+          if candidate is None:
+              fail("The Windows candidate requires a valid release version.")
+          if version or digest:
+              previous = parse(version, stable=True)
+              if (previous is None or not (0, 13, 2) < previous < candidate
+                      or not re.fullmatch("[0-9a-f]{64}", digest) or digest in legacy.values()):
+                  fail("Provide an older official native Windows version and its Setup digest.")
+              native = "true"
+          else:
+              if tagged and (not bootstrap or parse(raw_candidate, stable=True) is None or candidate <= (0, 13, 2)):
+                  fail("Set the official Windows predecessor pin, or name this exact first native version in WINDOWS_NATIVE_BOOTSTRAP_VERSION.")
+              version = "0.13.2" if candidate > (0, 13, 2) else "0.13.1"
+              if parse(version) >= candidate:
+                  fail("No pinned Windows installer predates this candidate.")
+              digest = legacy[version]
+              native = "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+              outputs.write(f"version={version}\nsha256={digest}\nnative={native}\n")
+          PY
+      - name: Resolve the macOS predecessor before building
+        id: macos_predecessor
+        env:
+          CANDIDATE_VERSION: ${{ steps.version.outputs.value }}
+          SIGNED_MACOS: ${{ github.ref_type == 'tag' || inputs.notarize == true }}
+          REHEARSAL_VERSION: ${{ inputs.macos_previous_version }}
+          REHEARSAL_SHA256: ${{ inputs.macos_previous_sha256 }}
+          RELEASE_PREVIOUS_VERSION: ${{ steps.windows_predecessor.outputs.version }}
+          RELEASE_PREVIOUS_NATIVE: ${{ steps.windows_predecessor.outputs.native }}
+          RELEASE_PREVIOUS_SHA256: ${{ vars.MACOS_PREVIOUS_SHA256 }}
+        run: |
+          python3 -I -B - <<'PY'
+          import os
+          import re
+          import runpy
+
+          evidence = runpy.run_path("scripts/verify-database-release-evidence.py")
+          parse = evidence["release_version"]
+          legacy = evidence["MACOS_PREDECESSORS"]
+          candidate = parse(os.environ["CANDIDATE_VERSION"])
+          tagged = os.environ["GITHUB_REF_TYPE"] == "tag"
+
+          def fail(message):
+              raise SystemExit(f"::error::{message}")
+
+          if candidate is None or candidate <= (0, 13, 1):
+              fail("No pinned macOS installer predates this candidate.")
+          if tagged:
+              mode = os.environ["RELEASE_PREVIOUS_NATIVE"]
+              if mode not in ("true", "false"):
+                  fail("The Windows predecessor preflight must succeed before selecting the macOS DMG.")
+              native = mode == "true"
+              version = os.environ["RELEASE_PREVIOUS_VERSION"] if native else ""
+              digest = os.environ["RELEASE_PREVIOUS_SHA256"]
+              if not native and digest:
+                  fail("Leave MACOS_PREVIOUS_SHA256 unset for the first native release.")
+          else:
+              version = os.environ["REHEARSAL_VERSION"]
+              digest = os.environ["REHEARSAL_SHA256"]
+              native = bool(version or digest)
+          if native:
+              previous = parse(version, stable=True)
+              if (os.environ["SIGNED_MACOS"] != "true" or previous is None or not (0, 13, 2) < previous < candidate
+                      or not re.fullmatch("[0-9a-f]{64}", digest) or digest in legacy.values()):
+                  fail("The notarized Mac upgrade needs the official native predecessor and its Apple Silicon DMG digest.")
+          else:
+              version = "0.13.2" if candidate > (0, 13, 2) else "0.13.1"
+              digest = legacy[version]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+              outputs.write(f"version={version}\nsha256={digest}\nnative={str(native).lower()}\n")
+          PY
       - run: scripts/arch-check.sh
       - run: scripts/docs-check.sh
       - run: scripts/licenses.sh
       - run: scripts/verify-release.sh --self-test
       - run: python3 scripts/test-macos-notarization.py
+      - run: python3 -I -B scripts/test-verify-database-release-evidence.py
+      - run: python3 -I -B scripts/test-database-saved-sql-smoke.py
+      - run: pwsh -NoLogo -NoProfile -NonInteractive -File scripts/test-windows-predecessor-verification.ps1
+      - run: python3 -I -B scripts/test-windows-mysql-recovery-download.py
+      - name: Check Windows signing configuration
+        if: env.WINDOWS_AUTHENTICODE == 'true'
+        env:
+          EXPECTED_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ] && [ "$GITHUB_REF_NAME" != main ] && [ "$GITHUB_REF_NAME" != develop ]; then
+            echo "::error::Signed Windows dry runs are restricted to main/develop."
+            exit 1
+          fi
+          if [ -z "$EXPECTED_PUBLISHER" ]; then
+            echo "::error::Configure repository variable WINDOWS_SIGNING_PUBLISHER. See docs/releasing.md."
+            exit 1
+          fi
       # An unsigned release would make every installed app refuse to update, so a missing or wrong key fails here,
       # minutes in, not after the builds. The check signs a dummy file and verifies it with scripts/update-public-key.pem.
       # Tags only: a dry run never sees the key.
       - name: Check the update signing key
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -101,6 +286,7 @@ jobs:
   # Is there a build of exactly these sources (a prebuild run on develop)? Then the build jobs below are skipped and the files
   # come from that run. Only tags and manual runs look; the prebuild run itself (a call from prebuild.yml) always builds.
   prebuilt:
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -118,10 +304,17 @@ jobs:
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUIRE_EXACT_PREBUILD: ${{ github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true }}
         run: |
           git fetch --no-tags --depth=200 origin develop
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo '::error::The prebuild lookup checkout differs from the release revision.'
+            exit 1
+          fi
+          args=()
+          if [ "$REQUIRE_EXACT_PREBUILD" = true ]; then args+=(--exact-revision); fi
           # Exit status 3 (the full CI run of these sources failed) stops the release here.
-          run=$(scripts/find-prebuilt.sh)
+          run=$(scripts/find-prebuilt.sh "${args[@]}")
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "Reusing the files built by prebuild run $run"; else echo "No prebuild run of these sources: building everything"; fi
 
@@ -194,6 +387,7 @@ jobs:
       contents: read
     env:
       NOTARIZE_RELEASE: ${{ github.ref_type == 'tag' || inputs.notarize == true }}
+      REQUIRE_EXACT_PREBUILD: ${{ github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true }}
       # The prebuild run whose files are signed here instead of building them ("" = build).
       PREBUILT_RUN: ${{ needs.prebuilt.outputs.run }}
     steps:
@@ -210,17 +404,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
         with:
           toolchain: stable
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.PREBUILT_RUN == '' || env.NOTARIZE_RELEASE == 'true'
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.PREBUILT_RUN == ''
         with:
           shared-key: app-macos
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
-      # A failed download is only a warning (older Xcodes ship `metal`); a missing compiler fails the release here,
-      # with a clear message, not minutes later inside gpui's build.rs.
+      # Package verification compiles GPUI tests even when it reuses the prebuilt app.
       - name: Metal toolchain (GPUI shaders)
-        if: env.PREBUILT_RUN == ''
         run: |
-          xcodebuild -downloadComponent MetalToolchain || echo "::warning::xcodebuild -downloadComponent MetalToolchain failed"
+          if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain || echo "::warning::xcodebuild -downloadComponent MetalToolchain failed"
+          fi
           xcrun -sdk macosx metal --version || { echo "::error::The Metal compiler is not available: GPUI cannot compile its shaders"; exit 1; }
 
       # SSH agents: only their SHA-256 goes into the app. Servers download them from this release (the publish job
@@ -244,10 +443,14 @@ jobs:
       - name: Put the prebuilt files in place
         if: env.PREBUILT_RUN != ''
         run: |
+          if [ "$REQUIRE_EXACT_PREBUILD" = true ] && [ "$(cat prebuilt/prebuilt-macos/source-revision.txt)" != "$GITHUB_SHA" ]; then
+            echo '::error::The prebuilt macOS payload does not attest to the release revision.'
+            exit 1
+          fi
           mkdir -p agents target/release
           cp prebuilt/agents-*/* agents/
           cp prebuilt/prebuilt-macos/* target/release/
-          chmod +x target/release/codeyard target/release/cyx target/release/codeyard-exthost
+          chmod +x target/release/codeyard target/release/cyx target/release/codeyard-exthost target/release/codeyard-database-driver
           ls -l agents target/release
 
       - name: Import Apple identity into a temporary keychain
@@ -264,10 +467,15 @@ jobs:
       - name: Build app, bundle and DMG
         run: |
           if [ -n "$PREBUILT_RUN" ]; then export PREBUILT=1; fi
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo '::error::The macOS build checkout differs from the workflow revision.'
+            exit 1
+          fi
           AGENTS_DIR="$PWD/agents" scripts/bundle-macos.sh
           # The app must know every Linux agent's hash, or it could not connect to a server.
           target/release/codeyard --check-agent-bundle
-      # What a release reuses: the three binaries of this build (unsigned; the release signs its own copies in the bundle).
+          if [ -z "$PREBUILT_RUN" ]; then printf '%s\n' "$GITHUB_SHA" > target/release/source-revision.txt; fi
+      # A release reuses the binaries and notices, then signs its own copies.
       - name: Keep the binaries for a release
         if: env.PREBUILT_RUN == '' && github.ref_type != 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
@@ -277,39 +485,245 @@ jobs:
             target/release/codeyard
             target/release/cyx
             target/release/codeyard-exthost
+            target/release/codeyard-database-driver
+            target/release/database-driver-licenses.txt
+            target/release/source-revision.txt
           retention-days: 14
           if-no-files-found: error
 
+      - name: Prepare database engines for the signed macOS package verification
+        if: env.NOTARIZE_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          fixture_bin() {
+            local formula=$1 server=$2 bin
+            bin="$(brew --prefix "$formula")/bin"
+            if [ ! -x "$bin/$server" ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
+                brew install --skip-link --skip-post-install "$formula" >&2
+            fi
+            if [ ! -x "$bin/$server" ]; then
+              echo "::error::Install Homebrew $formula on the macOS runner to verify the signed package." >&2
+              return 1
+            fi
+            printf '%s\n' "$bin"
+          }
+          pg_bin=$(fixture_bin postgresql@17 initdb)
+          mysql_bin=$(fixture_bin mysql@8.4 mysqld)
+          mariadb_bin=$(fixture_bin mariadb@11.8 mariadbd)
+          echo "CODEYARD_MACOS_PACKAGE_POSTGRES_BIN=$pg_bin" >> "$GITHUB_ENV"
+          echo "CODEYARD_MACOS_PACKAGE_MYSQL_BIN=$mysql_bin" >> "$GITHUB_ENV"
+          echo "CODEYARD_MACOS_PACKAGE_MARIADB_BIN=$mariadb_bin" >> "$GITHUB_ENV"
+          echo "CODEYARD_MACOS_PACKAGE_VERIFICATION_REPORT=$RUNNER_TEMP/macos-database-verification.json" >> "$GITHUB_ENV"
+
       - name: Collect release files
+        env:
+          CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION: ${{ needs.verify.outputs.application_version }}
         run: |
           mkdir dist
           NAME="codeyard-$VERSION-macos-arm64"
           cp target/release/Codeyard.dmg "dist/Codeyard-$VERSION-macos-arm64.dmg"
-          # Single runnable binary (SSH agents come from the release, like the app's).
           mkdir "$NAME"
-          cp target/release/codeyard "$NAME/"
+          cp target/release/codeyard target/release/codeyard-database-driver "$NAME/"
           scripts/licenses.sh copy "$NAME/licenses"
+          cp target/release/database-driver-licenses.txt "$NAME/licenses/"
           if [ "$NOTARIZE_RELEASE" = true ]; then
+            notarization_witness_dir=$(mktemp -d)
+            trap 'rm -rf -- "$notarization_witness_dir"' EXIT
+            export CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS="$notarization_witness_dir/portable.json"
             codesign --force --timestamp --options runtime --identifier com.codeyard.cli --sign "$SIGN_IDENTITY" "$NAME/codeyard"
             codesign --verify --strict "$NAME/codeyard"
+            codesign --force --timestamp --options runtime --identifier com.codeyard.database-driver --sign "$SIGN_IDENTITY" "$NAME/codeyard-database-driver"
             scripts/notarize-macos.sh "dist/Codeyard-$VERSION-macos-arm64.dmg" "$NAME" target/release/Codeyard.app
           fi
           # Notarization/stapling must finish before packaging and checksum generation.
           tar -czf "dist/$NAME.tar.gz" "$NAME"
+          scripts/verify-macos-database-package.sh "dist/Codeyard-$VERSION-macos-arm64.dmg" "dist/$NAME.tar.gz"
           # Name the files: a bare `*` would also list SHA256SUMS.txt itself, created empty by the redirect.
           (cd dist && shasum -a 256 *.dmg *.tar.gz > SHA256SUMS.txt)
-          # The notes are the CHANGELOG section of this version, under the headings users know: Features, Improvements, Fixes,
-          # Security. They carry no install instructions (the downloads say what they are) and no links to commits.
-          awk -v v="$VERSION" '
-            $0 ~ "^## \\[" v "\\]" { on=1; next }
-            on && /^## \[/ { exit }
-            on && /^\[[^]]+\]: / { exit }
-            on && /^### Added$/ { print "### Features"; next }
-            on && /^### Changed$/ { print "### Improvements"; next }
-            on && /^### Fixed$/ { print "### Fixes"; next }
-            on { print }
-          ' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md [$VERSION] section has no text: the release notes would be empty"; exit 1; }
+      - name: Verify macOS managed audit enrollment installation
+        run: python3 -I scripts/test-install-macos-database-audit.py
+
+      - name: Verify macOS managed database policy installation
+        run: |
+          python3 -I -B scripts/test-install-macos-database-policy.py \
+            --driver target/release/Codeyard.app/Contents/MacOS/codeyard-database-driver
+
+      - name: Verify macOS in-place upgrade and LaunchAgent recovery
+        if: needs.verify.outputs.macos_previous_native == 'false'
+        env:
+          PREVIOUS_VERSION: ${{ needs.verify.outputs.macos_previous_version }}
+          PREVIOUS_SHA256: ${{ needs.verify.outputs.macos_previous_sha256 }}
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          [[ -n "$PREVIOUS_VERSION" && "$PREVIOUS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 \
+            "https://github.com/doancan/codeyard/releases/download/v$PREVIOUS_VERSION/Codeyard-$PREVIOUS_VERSION-macos-arm64.dmg" \
+            -o "$fixture/previous.dmg"
+          if [ "$NOTARIZE_RELEASE" = true ]; then
+            bash scripts/verify-macos-upgrade-predecessor.sh "$fixture/previous.dmg" "$PREVIOUS_SHA256" \
+              "$PWD/dist/Codeyard-$VERSION-macos-arm64.dmg"
+          fi
+          printf '%s\n' "$PREVIOUS_SHA256" > "$fixture/previous.sha256"
+          ln -s "$PWD/dist/Codeyard-$VERSION-macos-arm64.dmg" "$fixture/candidate.dmg"
+          export CODEYARD_TEST_MACOS_UPGRADE_ASSETS="$fixture"
+          export CODEYARD_TEST_MACOS_UPGRADE_REPORT="$RUNNER_TEMP/macos-database-upgrade-verification.json"
+          export CODEYARD_TEST_MACOS_LAUNCHAGENT=1
+          export CODEYARD_TEST_MACOS_LAUNCHAGENT_REPORT="$RUNNER_TEMP/macos-database-launchagent-verification.json"
+          cargo test --release --locked -p app --bin codeyard update_mac_database_release_upgrade -- --ignored --nocapture --test-threads=1 |
+            tee "$fixture/upgrade.log"
+          grep -q '^test result: ok\. 1 passed;' "$fixture/upgrade.log"
+          test -s "$CODEYARD_TEST_MACOS_UPGRADE_REPORT"
+          test -s "$CODEYARD_TEST_MACOS_LAUNCHAGENT_REPORT"
+
+      - name: Keep bootstrap macOS upgrade and LaunchAgent reports
+        if: env.NOTARIZE_RELEASE == 'true' && needs.verify.outputs.macos_previous_native == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: macos-database-upgrade-verification
+          path: |
+            ${{ runner.temp }}/macos-database-upgrade-verification.json
+            ${{ runner.temp }}/macos-database-launchagent-verification.json
+          if-no-files-found: error
+          retention-days: 35
+
+      - name: Verify saved profile recovery and reconnect on macOS
+        if: env.NOTARIZE_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          cargo test --release --locked -p app --bin codeyard saved_profile_credential_recovery_survives_process_interruption -- --test-threads=1 |
+            tee "$fixture/recovery.log"
+          grep -q '^test result: ok\. 1 passed;' "$fixture/recovery.log"
+          cargo test --release --locked -p app --bin codeyard client_identity_vault_round_trips_in_scoped_macos_keychain -- --ignored --test-threads=1 |
+            tee "$fixture/keychain.log"
+          grep -q '^test result: ok\. 1 passed;' "$fixture/keychain.log"
+          selector=workbench::database_glue::postgres::saved_login_tests::saved_login_revalidates_profile_after_manual_password_prompt
+          cargo test --release --locked -p app --bin codeyard -- --exact "$selector" --test-threads=1 |
+            tee "$fixture/saved-login.log"
+          grep -Fqx "test $selector ... ok" "$fixture/saved-login.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$fixture/saved-login.log"
+
+      - name: Build the macOS release test executable
+        if: env.NOTARIZE_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          messages=$(mktemp)
+          trap 'rm -f -- "$messages"' EXIT
+          cargo test --release --locked -p app --bin codeyard --no-run --message-format=json > "$messages"
+          binary=$(python3 -I - "$messages" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as report:
+              entries = (json.loads(line) for line in report)
+              binary, = [entry['executable'] for entry in entries if entry.get('reason') == 'compiler-artifact'
+                         and entry['target']['name'] == 'codeyard' and entry['profile']['test'] and entry['executable']]
+          print(binary)
+          PY
+          )
+          install -m 755 "$binary" "$RUNNER_TEMP/macos-release-codeyard-test"
+
+      - name: Keep the native macOS upgrade test executable
+        if: env.NOTARIZE_RELEASE == 'true' && needs.verify.outputs.macos_previous_native == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: macos-native-upgrade-test
+          path: ${{ runner.temp }}/macos-release-codeyard-test
+          if-no-files-found: error
+
+      - name: Verify recovery, saved credentials and managed audit with the notarized macOS app
+        if: env.NOTARIZE_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          fixture=$(env -u TMPDIR mktemp -d)
+          mounted=false
+          cleanup() {
+            if [ "$mounted" = true ]; then hdiutil detach "$fixture/volume" -quiet || return 1; fi
+            rm -rf -- "$fixture"
+          }
+          trap cleanup EXIT
+          mkdir "$fixture/volume"
+          hdiutil attach "dist/Codeyard-$VERSION-macos-arm64.dmg" -readonly -nobrowse -mountpoint "$fixture/volume" -quiet
+          mounted=true
+          app="$fixture/volume/Codeyard.app/Contents/MacOS/codeyard"
+          python3 -I -B scripts/test-packaged-sqlite-recovery.py \
+            --app "$app" --app-tests "$RUNNER_TEMP/macos-release-codeyard-test" \
+            --output "$RUNNER_TEMP/macos-sqlite-recovery-verification.json"
+          install -m 755 "$RUNNER_TEMP/macos-release-codeyard-test" "$fixture/codeyard-test"
+          install -m 755 "$(dirname "$app")/codeyard-database-driver" "$fixture/codeyard-database-driver"
+          TMPDIR=/tmp CODEYARD_TEST_PG_BIN="$CODEYARD_MACOS_PACKAGE_POSTGRES_BIN" \
+            CODEYARD_TEST_MACOS_PASSWORD_ROTATION_KEYCHAIN=1 \
+            CODEYARD_REQUIRE_TOOLS=native-postgres-password-fixture,codeyard-database-driver \
+            scripts/test-native-postgres-recovery.sh "$fixture/codeyard-test" \
+            saved_postgres_password_rotation_preserves_profile_and_scheduled_backup --nocapture --test-threads=1 \
+            | tee "$fixture/password-rotation.log"
+          grep -q '^test result: ok\. 1 passed;' "$fixture/password-rotation.log"
+          TMPDIR=/tmp CODEYARD_TEST_PG_BIN="$CODEYARD_MACOS_PACKAGE_POSTGRES_BIN" \
+            python3 -I -B scripts/test-native-database-scheduled-tls.py postgres "$fixture/codeyard-test"
+          for engine in mysql mariadb; do
+            case "$engine" in
+              mysql) engine_bin="$CODEYARD_MACOS_PACKAGE_MYSQL_BIN" ;;
+              mariadb) engine_bin="$CODEYARD_MACOS_PACKAGE_MARIADB_BIN" ;;
+            esac
+            env -u CODEYARD_TEST_MYSQL_BASEDIR -u CODEYARD_TEST_MYSQL_DYLIB_PATH -u DYLD_LIBRARY_PATH \
+              TMPDIR=/tmp CODEYARD_TEST_MYSQL_BIN="$engine_bin" \
+              CODEYARD_TEST_MACOS_PASSWORD_ROTATION_KEYCHAIN=1 \
+              CODEYARD_REQUIRE_TOOLS=native-mysql-password-fixture,codeyard-database-driver \
+              scripts/test-native-mysql-recovery.sh "$engine" "$fixture/codeyard-test" \
+              saved_mysql_family_password_rotation_preserves_profile_and_scheduled_backup --nocapture --test-threads=1 \
+              | tee "$fixture/$engine-password-rotation.log"
+            grep -q '^test result: ok\. 1 passed;' "$fixture/$engine-password-rotation.log"
+            env -u CODEYARD_TEST_MYSQL_BASEDIR -u CODEYARD_TEST_MYSQL_DYLIB_PATH -u DYLD_LIBRARY_PATH \
+              TMPDIR=/tmp CODEYARD_TEST_MYSQL_BIN="$engine_bin" \
+              python3 -I -B scripts/test-native-database-scheduled-tls.py "$engine" "$fixture/codeyard-test"
+          done
+          collector="$RUNNER_TEMP/macos-release-audit-collector"
+          (cd extensions/database/driver && CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 MACOSX_DEPLOYMENT_TARGET=13.0 \
+            go build -mod=readonly -trimpath -o "$collector" ./cmd/codeyard-audit-receiver)
+          TMPDIR=/tmp CODEYARD_TEST_PG_BIN="$CODEYARD_MACOS_PACKAGE_POSTGRES_BIN" \
+            scripts/test-native-database-audit.py "$fixture/codeyard-test" "$collector" \
+            --packaged-app "$app" --report "$RUNNER_TEMP/macos-managed-audit-verification.json"
+          python3 -I - "$CODEYARD_MACOS_PACKAGE_VERIFICATION_REPORT" "$RUNNER_TEMP/macos-managed-audit-verification.json" <<'PY'
+          import json
+          import os
+          import sys
+          with open(sys.argv[1]) as report:
+              database = json.load(report)
+          with open(sys.argv[2]) as report:
+              audit = json.load(report)
+          recovery = database['dmg']['postgres_recovery']
+          if (database['notarization_verified'] is not True
+                  or database['source_revision'] != os.environ['GITHUB_SHA']
+                  or audit['github_sha'] != database['source_revision']
+                  or audit['app_sha256'] != recovery['client_tls']['app_sha256']
+                  or audit['driver_sha256'] != recovery['driver_sha256']
+                  or audit['native_protocol'] != recovery['protocol']):
+              raise SystemExit('The managed audit and database tests did not verify the same notarized payload.')
+          PY
+
+      - name: Keep the macOS collector used for managed audit verification
+        if: env.NOTARIZE_RELEASE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: macos-audit-collector
+          path: ${{ runner.temp }}/macos-release-audit-collector
+          if-no-files-found: error
+          retention-days: 35
+
+      - name: Keep macOS database verification report
+        if: env.NOTARIZE_RELEASE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: macos-database-verification
+          path: |
+            ${{ env.CODEYARD_MACOS_PACKAGE_VERIFICATION_REPORT }}
+            ${{ runner.temp }}/macos-managed-audit-verification.json
+            ${{ runner.temp }}/macos-sqlite-recovery-verification.json
+          if-no-files-found: error
+          retention-days: 35
 
       - name: Upload macOS release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
@@ -317,12 +731,15 @@ jobs:
           name: release-macos
           path: dist/
           if-no-files-found: error
-      - name: Upload release notes
+          retention-days: 35
+      # Preserve the same agents used for the macOS build in this run while Windows approval is pending.
+      - name: Keep release SSH agents
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
         with:
-          name: release-notes
-          path: notes.md
+          name: release-ssh-agents
+          path: agents/
           if-no-files-found: error
+          retention-days: 35
 
       - name: Remove temporary Apple credentials
         if: always() && env.NOTARIZE_RELEASE == 'true'
@@ -330,10 +747,15 @@ jobs:
 
   windows:
     needs: [verify, prebuilt, agents-linux, agent-macos]
-    # The files of a prebuild run are published as they are: nothing to build here.
-    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.prebuilt.outputs.run == '' && needs.agents-linux.result == 'success' && needs.agent-macos.result == 'success' }}
+    # Prebuilds can supply agents. The Windows executables sent to the signer come from this run.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && ((needs.prebuilt.outputs.run == '' && needs.agents-linux.result == 'success' && needs.agent-macos.result == 'success') || (needs.prebuilt.outputs.run != '' && (github.ref_type == 'tag' || inputs.authenticode == true))) }}
     runs-on: windows-2022
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      package_name: ${{ steps.package.outputs.package_name }}
     defaults:
       run:
         shell: pwsh
@@ -346,21 +768,76 @@ jobs:
         with:
           shared-key: app-windows
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
+      - name: Verify the runner's Windows CGO compiler
+        shell: bash
+        run: test "$(gcc -dumpmachine)" = x86_64-w64-mingw32
+      - name: Verify Windows managed audit enrollment installation
+        run: ./scripts/test-windows-database-audit-enrollment.ps1 -WindowsAcl
+      - name: Verify Windows managed database policy installation
+        run: ./scripts/test-windows-database-write-policy.ps1 -WindowsAcl
       # Only their SHA-256 goes into the EXE: servers download the agents from this release (the publish job attaches them).
       - name: Download SSH agents
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: needs.prebuilt.outputs.run == ''
         with:
           pattern: agents-*
           merge-multiple: true
           path: agents
+      - name: Download SSH agents from the same-source prebuild
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: needs.prebuilt.outputs.run != ''
+        with:
+          pattern: agents-*
+          merge-multiple: true
+          path: agents
+          run-id: ${{ needs.prebuilt.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Build Windows ZIP and installer
+        id: package
         run: |
           $env:AGENTS_DIR = (Resolve-Path agents).Path
           ./scripts/bundle-windows.ps1
           if (-not (Get-ChildItem target/windows/*-setup.exe)) {
             throw 'Windows installer was not generated'
           }
+          $packages = @(Get-ChildItem -Directory target/windows/Codeyard-*-windows-x64)
+          if ($packages.Count -ne 1) { throw 'expected one assembled Windows package' }
+          "package_name=$($packages[0].Name)" >> $env:GITHUB_OUTPUT
+      - name: Build the same-source Windows Task Scheduler test
+        run: |
+          $env:AGENTS_DIR = (Resolve-Path agents).Path
+          $messages = cargo test --release --locked -p app --bin codeyard --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) {
+            $messages | Out-Host
+            throw 'Building the Windows Task Scheduler test failed.'
+          }
+          $executables = @($messages | ConvertFrom-Json | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.target.name -ceq 'codeyard' -and $_.profile.test -and $_.executable
+          } | ForEach-Object { $_.executable })
+          if ($executables.Count -ne 1) { throw 'expected one Codeyard test executable' }
+          New-Item -ItemType Directory -Force target/windows-tests | Out-Null
+          Copy-Item -LiteralPath $executables[0] -Destination target/windows-tests/codeyard-tests.exe
+      - name: Verify database tools from the Windows ZIP and installer
+        run: |
+          $probe = @{}
+          if ($env:WINDOWS_AUTHENTICODE -ne 'true') {
+            $probe.SchedulerTestExecutable = (Resolve-Path target/windows-tests/codeyard-tests.exe).Path
+          }
+          ./scripts/verify-windows-release-package.ps1 @probe
+      - name: Upload the Windows scheduler test for the signed candidate
+        if: env.WINDOWS_AUTHENTICODE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: windows-scheduler-test
+          path: target/windows-tests/codeyard-tests.exe
+          if-no-files-found: error
+          retention-days: 35
       - name: Checksums for the Windows files
+        if: env.WINDOWS_AUTHENTICODE != 'true'
         run: |
           $files = @(Get-ChildItem target/windows/*.zip, target/windows/*-setup.exe)
           if ($files.Count -lt 2) { throw 'expected the ZIP and the setup EXE' }
@@ -371,6 +848,7 @@ jobs:
           # Set-Content writes CRLF; the signed list must be plain LF (the updater rejects anything else).
           [System.IO.File]::WriteAllText((Join-Path $PWD 'target/windows/SHA256SUMS-windows.txt'), (($checksums -join "`n") + "`n"))
       - name: Upload Windows release files
+        if: env.WINDOWS_AUTHENTICODE != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
         with:
           name: release-windows
@@ -379,11 +857,353 @@ jobs:
             target/windows/*-setup.exe
             target/windows/SHA256SUMS-windows.txt
           if-no-files-found: error
+      - name: Upload the verified Windows signing input
+        if: env.WINDOWS_AUTHENTICODE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: windows-signing-stage
+          path: target/windows/${{ steps.package.outputs.package_name }}/
+          if-no-files-found: error
+          # GitHub can leave the protected signing environment awaiting approval for up to 30 days.
+          retention-days: 35
+
+  windows_sign:
+    needs: windows
+    if: needs.windows.result == 'success' && (github.ref_type == 'tag' || inputs.authenticode == true)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE_NAME: ${{ needs.windows.outputs.package_name }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+        with:
+          persist-credentials: false
+      - name: Validate signing configuration and package identity
+        env:
+          AZURE_CLIENT_ID: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.WINDOWS_SIGNING_SUBSCRIPTION_ID }}
+          SIGNING_ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.WINDOWS_SIGNING_CERTIFICATE_PROFILE }}
+        run: |
+          $required = @($env:AZURE_CLIENT_ID, $env:AZURE_TENANT_ID, $env:AZURE_SUBSCRIPTION_ID,
+                        $env:SIGNING_ENDPOINT, $env:SIGNING_ACCOUNT, $env:SIGNING_PROFILE)
+          if ($required.Where({ [string]::IsNullOrWhiteSpace($_) }).Count) {
+            throw 'Configure the Windows signing environment described in docs/releasing.md.'
+          }
+          if ($env:SIGNING_ENDPOINT -cnotmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') {
+            throw 'Use the Artifact Signing regional HTTPS endpoint.'
+          }
+          . ./scripts/windows-package-version.ps1
+          $version = Get-WindowsPackageVersionFromName $env:PACKAGE_NAME
+          if (-not $version) {
+            throw 'The Windows build did not produce the expected staging identity.'
+          }
+          "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        with:
+          name: windows-signing-stage
+          path: target/windows/${{ needs.windows.outputs.package_name }}
+      - name: Select exactly the four built executables
+        id: payload
+        run: |
+          $stage = Get-Item -LiteralPath "target/windows/$env:PACKAGE_NAME"
+          $names = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe', 'codeyard-database-driver.exe')
+          $entries = @(Get-ChildItem -LiteralPath $stage.FullName -Force)
+          if (($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries.Count -ne 5 -or
+              @($entries.Where({ $_.Attributes -band [IO.FileAttributes]::ReparsePoint })).Count -ne 0 -or
+              @($entries.Where({ $_.PSIsContainer -and $_.Name -ceq 'licenses' })).Count -ne 1) {
+            throw 'Unexpected Windows staging contents.'
+          }
+          $files = foreach ($name in $names) {
+            $entry = @($entries.Where({ -not $_.PSIsContainer -and $_.Name -ceq $name }))
+            if ($entry.Count -ne 1) { throw "Missing signing input $name" }
+            $entry[0].FullName
+          }
+          "files=$($files -join ',')" >> $env:GITHUB_OUTPUT
+      - name: Authenticate to Azure using workload identity
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.WINDOWS_SIGNING_SUBSCRIPTION_ID }}
+      - name: Sign the staged Windows binaries
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_CERTIFICATE_PROFILE }}
+          files: ${{ steps.payload.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+          exclude-environment-credential: true
+      - name: Build both packages from the signed payload
+        id: setup
+        run: |
+          ./scripts/bundle-windows.ps1 -PackageStaged -Version $env:PACKAGE_VERSION
+          $installer = Get-Item -LiteralPath "target/windows/${env:PACKAGE_NAME}-setup.exe"
+          "file=$($installer.FullName)" >> $env:GITHUB_OUTPUT
+      - name: Sign Setup after packaging
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_CERTIFICATE_PROFILE }}
+          files: ${{ steps.setup.outputs.file }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+          exclude-environment-credential: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: windows-signed-candidates
+          path: |
+            target/windows/${{ needs.windows.outputs.package_name }}.zip
+            target/windows/${{ needs.windows.outputs.package_name }}-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  windows_signed:
+    needs: [verify, windows_sign]
+    if: needs.windows_sign.result == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        with:
+          name: windows-signed-candidates
+          path: target/windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        with:
+          name: windows-scheduler-test
+          path: target/windows-tests
+      - name: Build the disposable Windows audit receiver
+        run: |
+          if ((& gcc -dumpmachine) -cne 'x86_64-w64-mingw32') { throw 'Expected the Windows x64 MinGW compiler.' }
+          $env:CGO_ENABLED = '1'
+          $receiver = Join-Path (Resolve-Path target/windows-tests).Path 'codeyard-audit-receiver.exe'
+          Push-Location extensions/database/driver
+          try {
+            go build -mod=readonly -trimpath -ldflags '-linkmode=external -extldflags=-static' -o $receiver ./cmd/codeyard-audit-receiver
+            if ($LASTEXITCODE -ne 0) { throw 'The Windows audit receiver build failed.' }
+          } finally { Pop-Location }
+      - name: Verify Authenticode, both signed packages and the installed machine workflows
+        env:
+          EXPECTED_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+          PREVIOUS_VERSION: ${{ needs.verify.outputs.windows_previous_version }}
+          PREVIOUS_SHA256: ${{ needs.verify.outputs.windows_previous_sha256 }}
+          PREVIOUS_NATIVE: ${{ needs.verify.outputs.windows_previous_native }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:EXPECTED_PUBLISHER)) { throw 'Set WINDOWS_SIGNING_PUBLISHER.' }
+          if (-not $env:PREVIOUS_VERSION -or -not $env:PREVIOUS_SHA256 -or $env:PREVIOUS_NATIVE -cnotin @('true', 'false')) {
+            throw 'The Windows predecessor preflight result is missing.'
+          }
+          $scheduler = (Resolve-Path target/windows-tests/codeyard-tests.exe).Path
+          $receiver = (Resolve-Path target/windows-tests/codeyard-audit-receiver.exe).Path
+          $probe = @{
+            ExpectedPublisher = $env:EXPECTED_PUBLISHER
+            SchedulerTestExecutable = $scheduler
+            AuditReceiverExecutable = $receiver
+            VerificationReport = 'target/windows/windows-database-verification.json'
+          }
+          if ($env:PREVIOUS_NATIVE -ceq 'true') {
+            $probe.PreviousVersion = $env:PREVIOUS_VERSION
+            $probe.PreviousSha256 = $env:PREVIOUS_SHA256
+          }
+          ./scripts/verify-windows-release-package.ps1 @probe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: windows-database-verification
+          path: target/windows/windows-database-verification.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Hash verified Windows packages
+        run: |
+          $packages = @(Get-ChildItem target/windows/*.zip, target/windows/*-setup.exe)
+          if ($packages.Count -ne 2) { throw 'expected the verified ZIP and Setup' }
+          $checksums = $packages | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          }
+          [IO.File]::WriteAllText((Join-Path $PWD 'target/windows/SHA256SUMS-windows.txt'), (($checksums -join "`n") + "`n"))
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: release-windows-signed
+          path: |
+            target/windows/*.zip
+            target/windows/*-setup.exe
+            target/windows/SHA256SUMS-windows.txt
+          if-no-files-found: error
+
+  macos_machine_audit:
+    needs: [verify, macos]
+    if: needs.verify.result == 'success' && needs.macos.result == 'success' && (github.ref_type == 'tag' || inputs.notarize == true)
+    # Fixed machine-path changes and the temporary Keychain belong on a fresh hosted runner.
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        with:
+          name: release-macos
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        with:
+          name: macos-database-verification
+          path: reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        with:
+          name: macos-audit-collector
+          path: audit-collector
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: needs.verify.outputs.macos_previous_native == 'true'
+        with:
+          name: macos-native-upgrade-test
+          path: native-upgrade-test
+      - name: Verify the notarized app on a fresh macOS runner
+        env:
+          PREVIOUS_NATIVE: ${{ needs.verify.outputs.macos_previous_native }}
+          PREVIOUS_VERSION: ${{ needs.verify.outputs.macos_previous_version }}
+          PREVIOUS_SHA256: ${{ needs.verify.outputs.macos_previous_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          set -- "$PWD"/candidate/*.dmg
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo 'Expected exactly one notarized macOS candidate DMG.' >&2
+            exit 1
+          fi
+          image=$1
+          fixture=$(env -u TMPDIR mktemp -d)
+          mounted=false
+          cleanup() {
+            if [ "$mounted" = true ]; then hdiutil detach "$fixture/volume" -quiet || return 1; fi
+            rm -rf -- "$fixture"
+          }
+          trap cleanup EXIT
+          mkdir "$fixture/volume"
+          xcrun stapler validate "$image"
+          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$fixture/volume" -quiet
+          mounted=true
+          app="$fixture/volume/Codeyard.app"
+          codesign --verify --deep --strict "$app"
+          collector_source="$PWD/audit-collector/macos-release-audit-collector"
+          collector="$fixture/codeyard-audit-receiver"
+          test -f "$collector_source" && test ! -L "$collector_source"
+          install -m 755 "$collector_source" "$collector"
+          python3 -I - reports/macos-managed-audit-verification.json "$collector" <<'PY'
+          import os
+          import runpy
+          import sys
+          from pathlib import Path
+
+          verifier = runpy.run_path("scripts/verify-database-release-evidence.py")
+          audit = verifier["load_receipt"](Path(sys.argv[1]), os.environ["GITHUB_SHA"], "github_sha")
+          with open(sys.argv[2], "rb") as artifact:
+              if verifier["stream_digest"](artifact) != audit["collector_sha256"]:
+                  raise SystemExit("The downloaded macOS collector differs from the managed audit fixture.")
+          PY
+          test "$(lipo -archs "$collector")" = arm64
+          xcrun swiftc -o "$fixture/audit-keychain" scripts/test-macos-audit-keychain.swift
+          pg_bin="$(brew --prefix postgresql@17)/bin"
+          if [ ! -x "$pg_bin/initdb" ]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
+              brew install --skip-link --skip-post-install postgresql@17
+          fi
+          [[ "$PREVIOUS_NATIVE" = true || "$PREVIOUS_NATIVE" = false ]]
+          if [[ "$PREVIOUS_NATIVE" = true ]]; then
+            [[ -n "$PREVIOUS_VERSION" && "$PREVIOUS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 \
+              "https://github.com/doancan/codeyard/releases/download/v$PREVIOUS_VERSION/Codeyard-$PREVIOUS_VERSION-macos-arm64.dmg" \
+              -o "$fixture/previous.dmg"
+            bash scripts/verify-macos-upgrade-predecessor.sh "$fixture/previous.dmg" "$PREVIOUS_SHA256" "$image"
+            printf '%s\n' "$PREVIOUS_SHA256" > "$fixture/previous.sha256"
+            # The mounted image supplies the candidate ACL identity. Use a
+            # separate image file for the updater's private mount.
+            cp -c "$image" "$fixture/candidate.dmg"
+            upgrade_test="$PWD/native-upgrade-test/macos-release-codeyard-test"
+            chmod u+x "$upgrade_test"
+            (
+              export CODEYARD_TEST_MACOS_UPGRADE_ASSETS="$fixture"
+              export CODEYARD_TEST_MACOS_UPGRADE_REPORT="$RUNNER_TEMP/macos-database-upgrade-verification.json"
+              export CODEYARD_TEST_MACOS_LAUNCHAGENT=1
+              export CODEYARD_TEST_MACOS_LAUNCHAGENT_REPORT="$RUNNER_TEMP/macos-database-launchagent-verification.json"
+              export CODEYARD_TEST_MACOS_NATIVE_UPGRADE=1
+              export CODEYARD_TEST_MACOS_UPGRADE_SCRIPTS="$PWD/scripts"
+              export CODEYARD_TEST_MACOS_PROFILE_UPGRADE_HELPER="$fixture/audit-keychain"
+              export CODEYARD_TEST_MACOS_PROFILE_UPGRADE_CANDIDATE="$app/Contents/MacOS/codeyard"
+              export CODEYARD_TEST_MACOS_PROFILE_UPGRADE_PG_BIN="$pg_bin"
+              "$upgrade_test" --exact update_install::tests::macos::update_mac_database_release_upgrade --ignored --nocapture --test-threads=1 |
+                tee "$fixture/upgrade.log"
+              grep -q '^test result: ok\. 1 passed;' "$fixture/upgrade.log"
+              test -s "$CODEYARD_TEST_MACOS_UPGRADE_REPORT"
+              test -s "$CODEYARD_TEST_MACOS_LAUNCHAGENT_REPORT"
+            )
+          fi
+          TMPDIR=/tmp CODEYARD_TEST_PG_BIN="$pg_bin" scripts/test-native-postgres-recovery.sh \
+            python3 -I -B scripts/test-macos-managed-audit-enrollment.py \
+            --image "$image" --app "$app/Contents/MacOS/codeyard" \
+            --collector "$collector" --keychain-helper "$fixture/audit-keychain" \
+            --database-report reports/macos-database-verification.json \
+            --report "$RUNNER_TEMP/macos-machine-audit-verification.json"
+      - name: Keep native macOS upgrade and LaunchAgent reports
+        if: needs.verify.outputs.macos_previous_native == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: macos-database-upgrade-verification
+          path: |
+            ${{ runner.temp }}/macos-database-upgrade-verification.json
+            ${{ runner.temp }}/macos-database-launchagent-verification.json
+          if-no-files-found: error
+          retention-days: 35
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: macos-machine-audit-verification
+          path: ${{ runner.temp }}/macos-machine-audit-verification.json
+          if-no-files-found: error
+          retention-days: 35
+
+  live_sqlserver:
+    name: Verify SQL Server against the release sources
+    needs: verify
+    if: github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true
+    uses: ./.github/workflows/live-sqlserver.yml
 
   # The only job that writes to the repository, and only once everything above succeeded.
   publish:
-    needs: [prebuilt, macos, windows]
-    if: ${{ !cancelled() && needs.macos.result == 'success' && (needs.windows.result == 'success' || needs.prebuilt.outputs.run != '') }}
+    needs: [verify, prebuilt, macos, macos_machine_audit, windows, windows_signed, live_sqlserver]
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' && needs.macos.result == 'success'
+          && ((github.ref_type != 'tag' && inputs.notarize != true && inputs.authenticode != true)
+              || needs.live_sqlserver.result == 'success')
+          && ((github.ref_type != 'tag' && inputs.notarize != true) || needs.macos_machine_audit.result == 'success')
+          && (((github.ref_type == 'tag' || inputs.authenticode == true) && needs.windows_signed.result == 'success')
+              || (github.ref_type != 'tag' && inputs.authenticode != true && (needs.windows.result == 'success' || needs.prebuilt.outputs.run != ''))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -392,19 +1212,58 @@ jobs:
     env:
       PREBUILT_RUN: ${{ needs.prebuilt.outputs.run }}
     steps:
+      - name: Require live SQL Server evidence for the release commit
+        if: github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true
+        env:
+          SQLSERVER_REVISION: ${{ needs.live_sqlserver.outputs.revision }}
+        run: |
+          if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ || "$SQLSERVER_REVISION" != "$GITHUB_SHA" ]]; then
+            echo "::error::The live SQL Server test did not attest to this release commit."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
         with:
           name: release-macos
           path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: env.PREBUILT_RUN == ''
+        if: env.WINDOWS_AUTHENTICODE == 'true'
+        with:
+          name: release-windows-signed
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: github.ref_type == 'tag' || inputs.notarize == true
+        with:
+          name: macos-database-verification
+          path: database-evidence/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: github.ref_type == 'tag' || inputs.notarize == true
+        with:
+          name: macos-machine-audit-verification
+          path: database-evidence/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: github.ref_type == 'tag' || inputs.notarize == true
+        with:
+          name: macos-database-upgrade-verification
+          path: database-evidence/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: env.WINDOWS_AUTHENTICODE == 'true'
+        with:
+          name: windows-database-verification
+          path: database-evidence/windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true
+        with:
+          name: sqlserver-database-verification
+          path: database-evidence/sqlserver
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: env.WINDOWS_AUTHENTICODE != 'true' && env.PREBUILT_RUN == ''
         with:
           name: release-windows
           path: dist
-      # With a prebuild run the Windows files (ZIP, setup EXE and their checksums) are the ones that run built and checked.
+      # A prebuild may supply unsigned Windows packages to an ordinary dry run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: env.PREBUILT_RUN != ''
+        if: env.WINDOWS_AUTHENTICODE != 'true' && env.PREBUILT_RUN != ''
         with:
           name: release-windows
           path: dist
@@ -414,23 +1273,11 @@ jobs:
         with:
           name: release-notes
           path: notes
-      # The SSH agents are release files of their own: the Windows and macOS apps record only their hashes, and a server downloads
-      # them from releases/download/v<version>/codeyard-agent-<triple> (or the app does and copies them over ssh). These are
-      # the same artifacts both app builds hashed, so the recorded hashes match.
+      # Both builds hash the same agents. Download the current run's copy even when a build reused a prebuild.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: env.PREBUILT_RUN == ''
         with:
-          pattern: agents-*
-          merge-multiple: true
+          name: release-ssh-agents
           path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: env.PREBUILT_RUN != ''
-        with:
-          pattern: agents-*
-          merge-multiple: true
-          path: dist
-          run-id: ${{ needs.prebuilt.outputs.run }}
-          github-token: ${{ github.token }}
       # The release body and the signed RELEASE_NOTES.md are the same file: what the app shows is what the release shows.
       - name: Merge checksums and verify every file against them
         working-directory: dist
@@ -450,11 +1297,36 @@ jobs:
           ! grep -q "$(printf '\r')" SHA256SUMS.txt || { echo "SHA256SUMS.txt contains CR characters"; exit 1; }
           [ "$(grep -c . SHA256SUMS.txt)" -ge 7 ] || { echo "expected at least the DMG, tar.gz, ZIP, setup EXE, RELEASE_NOTES.md and the two Linux agents"; exit 1; }
           ls -l
+      - name: Bind signed Database Manager receipts to the release archives
+        if: github.ref_type == 'tag' || inputs.notarize == true || env.WINDOWS_AUTHENTICODE == 'true'
+        env:
+          APPLICATION_VERSION: ${{ needs.verify.outputs.application_version }}
+          EXPECT_MACOS_EVIDENCE: ${{ github.ref_type == 'tag' || inputs.notarize == true }}
+          MACOS_PREVIOUS_VERSION: ${{ needs.verify.outputs.macos_previous_version }}
+          MACOS_PREVIOUS_SHA256: ${{ needs.verify.outputs.macos_previous_sha256 }}
+          WINDOWS_PREVIOUS_VERSION: ${{ needs.verify.outputs.windows_previous_version }}
+          WINDOWS_PREVIOUS_SHA256: ${{ needs.verify.outputs.windows_previous_sha256 }}
+          WINDOWS_EXPECTED_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+        run: |
+          set -euo pipefail
+          native_protocol=$(python3 -I -B -c 'import runpy; print(runpy.run_path("extensions/database/scripts/verify-package.py")["NATIVE_PROTOCOL"])')
+          args=(--dist dist --revision "$GITHUB_SHA" --application-version "$APPLICATION_VERSION" --native-protocol "$native_protocol")
+          args+=(--sqlserver-report database-evidence/sqlserver/sqlserver-database-verification.json)
+          if [ "$EXPECT_MACOS_EVIDENCE" = true ]; then
+            args+=(--macos-reports database-evidence/macos)
+            args+=(--macos-previous-version "$MACOS_PREVIOUS_VERSION" --macos-previous-sha256 "$MACOS_PREVIOUS_SHA256")
+          fi
+          if [ "$WINDOWS_AUTHENTICODE" = true ]; then
+            args+=(--windows-report database-evidence/windows/windows-database-verification.json)
+            args+=(--windows-expected-publisher "$WINDOWS_EXPECTED_PUBLISHER")
+            args+=(--windows-previous-version "$WINDOWS_PREVIOUS_VERSION" --windows-previous-sha256 "$WINDOWS_PREVIOUS_SHA256")
+          fi
+          python3 -I -B scripts/verify-database-release-evidence.py "${args[@]}"
       # Signs SHA256SUMS.txt (the only thing the in-app updater trusts) and checks the signature before anything is published.
       # A tag gets the real key, which is only in this step's environment. A dry run signs with a key made on the spot and checks
       # against its public half, so the signing path is exercised without handing out files that installed apps would accept.
       - name: Sign SHA256SUMS.txt
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -475,7 +1347,7 @@ jobs:
           [ "$(wc -c < dist/SHA256SUMS.txt.sig | tr -d ' ')" = 64 ]
           ls -l dist
       - name: Create the release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

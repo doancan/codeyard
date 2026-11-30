@@ -253,8 +253,12 @@ impl EditorView {
     /// Apply the selected suggestion: main edit + additional edits (imports) as a single undo step.
     pub(super) fn completion_accept(&mut self, _: &CompletionAccept, _: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.completion.take() else { return };
+        let item = c.shown.get(c.selected).map(|&i| c.items[i].clone()).filter(|item| self.ext_completion_edit_is_current(item));
         self.end_ext_completion();
-        let Some(item) = c.shown.get(c.selected).map(|&i| c.items[i].clone()) else { return };
+        let Some(item) = item else {
+            cx.notify();
+            return;
+        };
         let cursor = self.buffer.cursor();
         let main = match item.range {
             // The server's range is relative to the request time: let text typed since then change it too.

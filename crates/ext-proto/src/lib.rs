@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 /// Compared in the handshake. The app and the exthost ship together, so they must match exactly; on a mismatch (the
 /// app updated in place) the exthost exits and the app starts the new one.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// App → exthost.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +49,8 @@ pub enum ToHost {
     Files { watch: u64, events: Vec<FileEvent> },
     /// Call `guest.deactivate` and exit.
     Shutdown,
+    /// Atomically replace the workspace environment and its exposed folder list.
+    Workspace { env: EnvInfo, folders: Vec<String> },
 }
 
 /// What the exthost needs to start one extension.

@@ -85,8 +85,8 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
         if: github.event_name != 'pull_request'
 
-  # Formatting, the architecture and documentation checks: no compiler and no GPUI needed, so a Linux runner has them done
-  # in under a minute while clippy is still building.
+  # The usual PR gate checks formatting, architecture, documentation and release verification
+  # while clippy is building. These checks need neither GPUI nor signing credentials.
   fast-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -99,6 +99,16 @@ jobs:
       - run: scripts/arch-check.sh   # also checks the vendor patches (scripts/check-gpui-patches.sh)
       - run: scripts/docs-check.sh
       - run: cargo fmt --all --check
+      - name: Test signed package evidence and notarization orchestration
+        run: |
+          python3 -I -B scripts/test-verify-database-release-evidence.py
+          python3 -I -B scripts/test-verify-database-pilot-history.py
+          python3 -I -B scripts/test-capture-database-pilot-heads.py
+          python3 -I -B scripts/test-find-prebuilt.py
+          python3 -I -B scripts/test-database-saved-sql-smoke.py
+          python3 -I -B scripts/test-macos-notarization.py
+          pwsh -NoLogo -NoProfile -NonInteractive -File scripts/test-windows-predecessor-verification.ps1
+          python3 -I -B scripts/test-windows-mysql-recovery-download.py
 
   # clippy on macOS, on every push (not on a pull request: see `lint`): it lints what only macOS builds, test code included.
   macos-lint:
@@ -231,6 +241,61 @@ jobs:
           CODEYARD_TEST_TIMEOUT_SCALE: "3"
           # Code extensions run in codeyard-exthost inside the OS sandbox, which this runner has: their tests must run.
           CODEYARD_REQUIRE_TOOLS: codeyard-exthost
+      - name: Verify native SQLite recovery jobs
+        env:
+          CODEYARD_TEST_RECOVERY_SCHEDULE: "1"
+          CODEYARD_REQUIRE_TOOLS: native-recovery-schedule-fixture
+        run: |
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          for scenario in \
+            bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselected \
+            recovery_jobs_menu_creates_queues_and_reports_a_backup \
+            recovery_scheduler_publishes_verified_sqlite_without_opening_database_manager \
+            native_database_backs_up_and_restores_sqlite_into_a_new_file; do
+            export CODEYARD_STATE_DIR="$fixture/$scenario/state" CODEYARD_CONFIG_DIR="$fixture/$scenario/config"
+            mkdir -p "$CODEYARD_STATE_DIR" "$CODEYARD_CONFIG_DIR"
+            cargo test --locked -p app --bin codeyard -- "$scenario" --test-threads=1
+          done
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: extensions/database/driver/go.sum
+      - name: Verify managed database audit, SSH and client certificates
+        env:
+          GOTOOLCHAIN: local
+          TMPDIR: /tmp
+        run: |
+          brew list --versions postgresql@17 >/dev/null || brew install postgresql@17
+          export CODEYARD_TEST_PG_BIN="$(brew --prefix postgresql@17)/bin"
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          cargo test --locked -p app --bin codeyard --no-run --message-format=json > "$fixture/app-tests.json"
+          binary=$(python3 - "$fixture/app-tests.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as report:
+              entries = (json.loads(line) for line in report)
+              binary, = [entry["executable"] for entry in entries
+                         if entry.get("target", {}).get("name") == "codeyard" and entry.get("executable")]
+          print(binary)
+          PY
+          )
+          scripts/build-database-driver.sh "$(dirname "$binary")"
+          CODEYARD_TEST_MACOS_PASSWORD_ROTATION_KEYCHAIN=1 \
+            CODEYARD_REQUIRE_TOOLS=native-postgres-password-fixture,codeyard-database-driver \
+            scripts/test-native-postgres-recovery.sh "$binary" saved_postgres_password_rotation_preserves_profile_and_scheduled_backup \
+            --nocapture --test-threads=1
+          (cd extensions/database/driver && go build -mod=readonly -trimpath -o "$fixture/codeyard-audit-receiver" ./cmd/codeyard-audit-receiver)
+          scripts/test-native-database-audit.py "$binary" "$fixture/codeyard-audit-receiver"
+          CODEYARD_REQUIRE_TOOLS=native-database-ssh-fixture scripts/test-native-database-ssh.py \
+            "$binary" native_workspace_connects_to_tls_databases_via_trusted_ssh_bastion --nocapture --test-threads=1
+          CODEYARD_REQUIRE_TOOLS=native-database-client-certificate-fixture scripts/test-native-database-client-connection.py \
+            --command "$binary" native_workspace_reads_with_a_tls_client_certificate --nocapture --test-threads=1
+          "$binary" client_identity_vault_round_trips_in_scoped_macos_keychain --ignored --nocapture --test-threads=1
+          cargo build --locked -p app --bin codeyard
+          install -m 755 "$(dirname "$binary")/codeyard-database-driver" target/debug/codeyard-database-driver
+          scripts/test-native-database-client-connection.py target/debug/codeyard
 
   # Dependency gate: licences, known vulnerabilities, yanked versions, sources (deny.toml).
   deny:

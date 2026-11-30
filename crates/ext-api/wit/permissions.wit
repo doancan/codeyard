@@ -1,4 +1,4 @@
-package codeyard:api@1.1.0;
+package codeyard:api@1.3.0;
 
 /// Reading workspace files. Needs `read` on the paths.
 @since(version = 1.0.0)

@@ -38,6 +38,7 @@ const NOTICE: NodeId = NodeId(8);
 const PICKER: NodeId = NodeId(9);
 const PICKER_INPUT: NodeId = NodeId(10);
 const PICKER_LIST: NodeId = NodeId(11);
+const PICKER_APPLY: NodeId = NodeId(32);
 const FIND: NodeId = NodeId(12);
 const FIND_QUERY: NodeId = NodeId(13);
 const FIND_REPLACE: NodeId = NodeId(14);
@@ -247,9 +248,12 @@ impl EditorSnap {
 }
 
 /// A list box with one option per row (ids from `base`); options can be focused and clicked.
-fn list_nodes(list: &ListSnap, label: &str, base: u64, nodes: &mut Vec<(NodeId, Node)>) -> Node {
+fn list_nodes(list: &ListSnap, label: &str, base: u64, checked: Option<&[bool]>, nodes: &mut Vec<(NodeId, Node)>) -> Node {
     let mut node = Node::new(Role::ListBox);
     node.set_label(label.to_string());
+    if checked.is_some() {
+        node.set_multiselectable();
+    }
     let mut ids = Vec::new();
     for (i, (name, detail)) in list.rows.iter().enumerate() {
         let oid = NodeId(base + i as u64);
@@ -258,7 +262,7 @@ fn list_nodes(list: &ListSnap, label: &str, base: u64, nodes: &mut Vec<(NodeId, 
         if let Some(d) = detail.as_ref().filter(|d| !d.is_empty()) {
             o.set_description(d.clone());
         }
-        o.set_selected(list.selected == Some(i));
+        o.set_selected(checked.map_or(list.selected == Some(i), |checked| checked.get(i).copied().unwrap_or(false)));
         if let Some(b) = list.frames.get(i).copied().flatten() {
             o.set_bounds(b);
         }
@@ -502,7 +506,7 @@ impl Snapshot {
             }
             // Suggestions: the editor keeps the keyboard focus, the selected suggestion is its active descendant.
             if let Some(list) = &self.completion {
-                let node = list_nodes(list, t("Suggestions"), COMPLETION_OPTION, &mut nodes);
+                let node = list_nodes(list, t("Suggestions"), COMPLETION_OPTION, None, &mut nodes);
                 nodes.push((COMPLETION, node));
                 children.push(COMPLETION);
                 ed.set_controls(vec![COMPLETION]);
@@ -638,13 +642,24 @@ impl Snapshot {
             if let Some(o) = selected_option(&pk.list, PICK_OPTION) {
                 input.set_active_descendant(o);
             }
-            let mut list = list_nodes(&pk.list, &pk.label, PICK_OPTION, &mut nodes);
+            let mut list = list_nodes(&pk.list, &pk.label, PICK_OPTION, pk.checked.as_deref(), &mut nodes);
             if let Some(empty) = &pk.empty {
                 list.set_description(empty.clone());
             }
             nodes.push((PICKER_INPUT, input));
             nodes.push((PICKER_LIST, list));
-            dialog.set_children(vec![PICKER_INPUT, PICKER_LIST]);
+            let mut children = vec![PICKER_INPUT, PICKER_LIST];
+            if pk.checked.is_some() {
+                let mut apply = Node::new(Role::Button);
+                apply.set_label(t("Apply"));
+                apply.add_action(Action::Click);
+                if let Some(bounds) = pk.apply {
+                    apply.set_bounds(bounds);
+                }
+                children.push(PICKER_APPLY);
+                nodes.push((PICKER_APPLY, apply));
+            }
+            dialog.set_children(children);
             nodes.push((PICKER, dialog));
             kids.push(PICKER);
         }
@@ -728,6 +743,19 @@ impl Snapshot {
 }
 
 impl Workbench {
+    fn a11y_picker(&self, cx: &App) -> Option<Entity<crate::picker::Picker>> {
+        if let Some(overlay) = &self.overlay {
+            return Some(overlay.picker.clone());
+        }
+        if self.tabs.page_active
+            && cx.global::<Settings>().database_enabled
+            && let Some(Page::Database(page)) = &self.tabs.page
+        {
+            return page.read(cx).a11y_picker().cloned();
+        }
+        None
+    }
+
     /// Flat summary of the current view (the tree is only built while AT is active).
     pub(crate) fn a11y_snapshot(&self, window: &Window, cx: &App) -> Snapshot {
         let trees = if self.view_shown(Panel::Explorer) { self.all_trees() } else { Vec::new() };
@@ -866,7 +894,7 @@ impl Workbench {
         let shown = self.a11y_terminal(window, cx);
         let term = shown.as_ref().map(|(t, _, _)| t.clone());
         let terminal = shown.as_ref().map(|(term, ix, count)| term_tab_access::terminal_snap(term, *ix, *count, window.scale_factor(), cx));
-        let picker_entity = self.overlay.as_ref().map(|o| o.picker.clone());
+        let picker_entity = self.a11y_picker(cx);
         let picker = picker_entity.as_ref().map(|p| PickerSnap::of(p.read(cx), window));
 
         let (search_editor, search_tabs) = self.a11y_search_snap(window, cx);
@@ -1045,16 +1073,23 @@ impl Workbench {
                 }
             }
             (Action::Focus, PICKER_INPUT) => {
-                if let Some(o) = &self.overlay {
-                    window.focus(&o.picker.focus_handle(cx));
+                if let Some(picker) = self.a11y_picker(cx) {
+                    window.focus(&picker.focus_handle(cx));
+                }
+            }
+            (Action::Click, PICKER_APPLY) if last.picker.as_ref().is_some_and(|picker| picker.checked.is_some()) => {
+                if let Some(picker) = self.a11y_picker(cx) {
+                    picker.update(cx, |picker, cx| picker.a11y_apply(cx));
                 }
             }
             (Action::Focus | Action::Click, id) if id.0 >= PICK_OPTION && id.0 < PICK_OPTION + BLOCK => {
                 let index = (id.0 - PICK_OPTION) as usize;
-                let Some(picker) = self.overlay.as_ref().map(|o| o.picker.clone()) else { return };
-                // The tree may be a quarter of a second old: act only if the row still has the same label.
-                let label = last.picker.as_ref().and_then(|p| p.list.rows.get(index)).map(|(l, _)| l.clone());
-                if label.is_none() || picker.read(cx).a11y_view(index + 1, window).rows.get(index).map(|(l, _)| l) != label.as_ref() {
+                let Some(picker) = self.a11y_picker(cx) else { return };
+                // The tree may be a quarter of a second old. Keep the action scoped to the same menu, query and row.
+                let Some(previous) = &last.picker else { return };
+                let Some(row) = previous.list.rows.get(index) else { return };
+                let current = picker.read(cx).a11y_view(index + 1, window);
+                if current.placeholder != previous.label || current.query != previous.query || current.rows.get(index) != Some(row) {
                     return;
                 }
                 window.focus(&picker.focus_handle(cx));
@@ -1150,6 +1185,33 @@ impl Workbench {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Drive the current accessibility snapshot from the opt-in developer script.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn dev_a11y_step(&mut self, step: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<bool, String> {
+        let (operation, target) = step.split_once(':').ok_or_else(|| "Missing accessibility step target.".to_owned())?;
+        let (label, value) = match operation {
+            "ax-click" if !target.contains('|') => (target, None),
+            "ax-check" => target.split_once('|').map_or((target, None), |(label, value)| (label, Some(value))),
+            _ => return Err("Invalid accessibility step.".to_owned()),
+        };
+        if label.trim().is_empty() {
+            return Err("Missing accessibility label.".to_owned());
+        }
+        let snapshot = self.a11y_snapshot(window, cx);
+        let tree = snapshot.to_tree();
+        let mut matches = tree.nodes.iter().filter(|(_, node)| node.label() == Some(label));
+        if operation == "ax-check" {
+            return Ok(matches.any(|(_, node)| value.is_none_or(|value| node.value() == Some(value))));
+        }
+        let mut clickable = matches.filter(|(_, node)| node.supports_action(Action::Click) && !node.is_disabled());
+        let Some((target_node, _)) = clickable.next() else { return Ok(false) };
+        if clickable.next().is_some() {
+            return Err("Ambiguous accessibility click target.".to_owned());
+        }
+        self.a11y_action(&ActionRequest { action: Action::Click, target_tree: tree.tree_id, target_node: *target_node, data: None }, &snapshot, window, cx);
+        Ok(true)
     }
 
     #[cfg(test)]

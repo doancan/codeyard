@@ -117,6 +117,28 @@ impl MockHost {
 
     // ---- fixtures ----------------------------------------------------------------------------------------------------
 
+    /// Switch to a fixture SSH workspace, optionally with a persistent host identity.
+    pub fn remote_workspace(&self, host_id: Option<&str>) -> &Self {
+        let mut state = self.state.borrow_mut();
+        state.remote_workspace = true;
+        state.workspace_host_id = host_id.map(str::to_owned);
+        self
+    }
+
+    /// Switch back to the local workspace.
+    pub fn local_workspace(&self) -> &Self {
+        let mut state = self.state.borrow_mut();
+        state.remote_workspace = false;
+        state.workspace_host_id = None;
+        self
+    }
+
+    /// Override the folder list reported to the extension.
+    pub fn workspace_folders(&self, folders: &[&str]) -> &Self {
+        self.state.borrow_mut().workspace_folders = Some(folders.iter().map(|folder| (*folder).to_owned()).collect());
+        self
+    }
+
     /// A workspace file. A path without a scheme is relative to the workspace folder.
     pub fn file(&self, path: &str, contents: impl Into<Vec<u8>>) -> &Self {
         let uri = self.uri(path);
@@ -139,6 +161,13 @@ impl MockHost {
     pub fn process(&self, program: &str, args: &[&str], result: ProcessFixture) -> &Self {
         let args = args.iter().map(|a| a.to_string()).collect();
         self.state.borrow_mut().processes.push((program.to_string(), args, result));
+        self
+    }
+
+    /// A subprocess response consumed by the next matching call, before the repeatable fixture.
+    pub fn process_once(&self, program: &str, args: &[&str], result: ProcessFixture) -> &Self {
+        let args = args.iter().map(|a| a.to_string()).collect();
+        self.state.borrow_mut().next_processes.push((program.to_string(), args, result));
         self
     }
 

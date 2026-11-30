@@ -39,7 +39,7 @@ impl Workbench {
         let _sub = cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, window, cx| match event {
             FieldEvent::Submit => this.submit_squash_message(window, cx),
             FieldEvent::Escape => this.close_message_dialog(window, cx),
-            FieldEvent::Changed => {}
+            FieldEvent::Changed | FieldEvent::SubmitAtCursor { .. } => {}
         });
         let back = window.focused(cx);
         window.focus(&field.focus_handle(cx));

@@ -24,13 +24,14 @@ pub struct ExtQuery {
     pub kind: ExtQueryKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExtQueryKind {
     Hover,
     /// `trigger`: the trigger character typed, `None` when a word was typed or the user asked.
     Completion {
         trigger: Option<char>,
     },
+    CompletionAfterWord(String),
 }
 
 /// One extension's answer, already in the editor's terms.
@@ -60,6 +61,7 @@ pub struct ExtLanguage {
     pub hover: bool,
     /// The union of their trigger characters; `None` when no extension completes this language.
     pub completion: Option<Vec<char>>,
+    pub completion_words: Vec<String>,
     pub ask: ExtAsker,
 }
 
@@ -75,8 +77,14 @@ pub struct ExtLangState {
 
 struct Session {
     start: usize,
+    cursor: usize,
+    version: u64,
     items: Vec<crate::lsp::CompletionItem>,
     incomplete: bool,
+}
+
+fn positioned(item: &crate::lsp::CompletionItem) -> bool {
+    item.range.is_some() || !item.extra.is_empty()
 }
 
 /// A query ready to send: the text is taken off the UI thread first.
@@ -138,7 +146,7 @@ impl EditorView {
     /// After a typed character: ask the extensions for completions when a word starts or a trigger character is typed;
     /// the list they answered is filtered as the word goes on, like the language server's.
     pub(crate) fn ext_after_typed(&mut self, typed: &str, cx: &mut Context<Self>) {
-        let Some(triggers) = self.ext.lang.offer.as_ref().and_then(|o| o.completion.clone()) else { return };
+        let Some(offer) = self.ext.lang.offer.as_ref().filter(|offer| offer.completion.is_some()) else { return };
         let mut chars = typed.chars();
         let (Some(ch), None) = (chars.next(), chars.next()) else { return self.end_ext_completion() };
         if self.buffer.cursor_count() > 1 || !cx.global::<Settings>().quick_suggestions {
@@ -147,10 +155,21 @@ impl EditorView {
         if Self::is_word(ch) {
             let start = self.word_start(self.buffer.cursor());
             match &self.ext.lang.session {
-                Some(s) if s.start == start && !s.incomplete => {}
+                Some(s) if s.start == start && !s.incomplete && !s.items.iter().any(positioned) => {}
                 _ => self.ask_ext_completion(None, cx),
             }
-        } else if triggers.contains(&ch) {
+        } else if ch == ' ' && !offer.completion_words.is_empty() {
+            let end = self.buffer.cursor().saturating_sub(1);
+            let start = self.word_start(end);
+            if start != end && end - start <= 32 {
+                let word = self.buffer.text_range(start..end).to_ascii_lowercase();
+                if offer.completion_words.contains(&word) {
+                    self.request_ext_completion(ExtQueryKind::CompletionAfterWord(word), cx);
+                    return;
+                }
+            }
+            self.end_ext_completion();
+        } else if offer.completion.as_ref().is_some_and(|triggers| triggers.contains(&ch)) {
             self.ask_ext_completion(Some(ch), cx);
         } else {
             self.end_ext_completion();
@@ -160,16 +179,28 @@ impl EditorView {
     /// Ask the extensions that complete this language (all of them, or those with `trigger` among their trigger
     /// characters). The previous request is cancelled.
     pub(crate) fn ask_ext_completion(&mut self, trigger: Option<char>, cx: &mut Context<Self>) {
+        self.request_ext_completion(ExtQueryKind::Completion { trigger }, cx);
+    }
+
+    fn request_ext_completion(&mut self, kind: ExtQueryKind, cx: &mut Context<Self>) {
         let Some(offer) = self.ext.lang.offer.clone().filter(|o| o.completion.is_some()) else { return };
         let cursor = self.buffer.cursor();
         let start = self.word_start(cursor);
-        self.ext.lang.session = Some(Session { start, items: Vec::new(), incomplete: false });
-        let ask = self.ext_ask(offer.ask, cursor, ExtQueryKind::Completion { trigger });
+        let version = self.buffer.version();
+        if let Some(completion) = &mut self.completion {
+            let count = completion.items.len();
+            completion.items.retain(|item| item.source.is_none() || !positioned(item));
+            if completion.items.len() != count {
+                self.refilter(cx);
+            }
+        }
+        self.ext.lang.session = Some(Session { start, cursor, version, items: Vec::new(), incomplete: false });
+        let ask = self.ext_ask(offer.ask, cursor, kind);
         self.ext.lang.task = Some(cx.spawn(async move |this, cx| {
             let Some(mut reply) = ask.send(cx).await else { return };
             while let Some((ext, answer)) = reply.answers.next().await {
                 if let ExtAnswer::Completion { items, incomplete } = answer
-                    && this.update(cx, |e, cx| e.add_ext_completion(start, ext, items, incomplete, cx)).is_err()
+                    && this.update(cx, |e, cx| e.add_ext_completion(version, cursor, ext, items, incomplete, cx)).is_err()
                 {
                     return;
                 }
@@ -183,20 +214,51 @@ impl EditorView {
         self.ext.lang.task = None;
     }
 
-    /// An extension answered for the word at `start`: its items join the list if the user is still on that word.
-    fn add_ext_completion(&mut self, start: usize, ext: String, items: Vec<crate::lsp::CompletionItem>, incomplete: bool, cx: &mut Context<Self>) {
-        let Some(session) = self.ext.lang.session.as_mut().filter(|s| s.start == start) else { return };
-        session.incomplete |= incomplete;
-        let items: Vec<_> = items.into_iter().map(|mut i| (i.source = Some(ext.clone()), i).1).collect();
-        if items.is_empty() {
-            return;
-        }
-        session.items.extend(items.iter().cloned());
+    /// Explicit edit ranges belong to the exact document version and cursor from the provider request.
+    pub(in crate::editor) fn ext_completion_edit_is_current(&self, item: &crate::lsp::CompletionItem) -> bool {
+        item.source.is_none()
+            || !positioned(item)
+            || self
+                .ext
+                .lang
+                .session
+                .as_ref()
+                .is_some_and(|session| session.version == self.buffer.version() && session.cursor == self.buffer.cursor() && session.items.contains(item))
+    }
+
+    /// A fresh provider batch replaces its previous items for this word.
+    fn add_ext_completion(
+        &mut self,
+        version: u64,
+        requested_cursor: usize,
+        ext: String,
+        items: Vec<crate::lsp::CompletionItem>,
+        incomplete: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.ext.lang.session.as_ref().filter(|s| s.version == version && s.cursor == requested_cursor) else { return };
+        let start = session.start;
         let cursor = self.buffer.cursor();
         if cursor < start || self.word_start(cursor) != start {
             return;
         }
+        if (self.buffer.version() != version || cursor != requested_cursor) && items.iter().any(positioned) {
+            self.ask_ext_completion(None, cx);
+            return;
+        }
+        let Some(session) = self.ext.lang.session.as_mut() else { return };
+        session.incomplete |= incomplete;
+        let items: Vec<_> = items.into_iter().map(|mut i| (i.source = Some(ext.clone()), i).1).collect();
+        session.items.retain(|item| item.source.as_ref() != Some(&ext));
+        session.items.extend(items.iter().cloned());
         match &mut self.completion {
+            Some(c) if c.start == start && c.items.iter().any(|item| item.source.as_ref() == Some(&ext)) => {
+                c.items.retain(|item| item.source.as_ref() != Some(&ext));
+                c.items.extend(items);
+                self.refilter(cx);
+                return;
+            }
+            _ if items.is_empty() => return,
             Some(c) if c.start == start => c.items.extend(items),
             Some(_) => return,
             None => {

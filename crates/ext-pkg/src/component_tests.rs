@@ -89,6 +89,21 @@ fn free_interfaces_need_nothing() {
 }
 
 #[test]
+fn atomic_storage_requires_api_1_2_and_no_permission() {
+    let wasm = build(&["codeyard:api/storage@1.0.0"], true, "");
+    let c = check_component(&wasm, &manifest("")).unwrap();
+    assert_eq!(c.min_api, ext_api::Version(1, 2, 0));
+    assert_eq!(ext_api::codeyard_for(c.min_api), Some("0.14.0"));
+
+    let legacy_items = ext_api::since::Items::parse(ext_api::WIT_1_1.iter().map(|(_, text)| *text));
+    let legacy = crate::component::Host { version: ext_api::Version(1, 1, 0), items: &legacy_items };
+    let errors = crate::component::check_against(&wasm, &manifest(""), &legacy).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Code::NeedsNewerCodeyard);
+    assert!(errors[0].message.contains("storage.compare-and-set"));
+}
+
+#[test]
 fn clipboard_read_and_write_are_separate() {
     let wasm = build(&["codeyard:api/clipboard-write@1.0.0"], true, "");
     check_component(&wasm, &manifest("clipboard = \"write\"")).unwrap();
@@ -176,6 +191,7 @@ fn as_version(text: &str, v: &str) -> String {
     text.replace(&format!("codeyard:api@{};", ext_api::VERSION), &format!("codeyard:api@{v};"))
         .replace("version = 1.0.0", &format!("version = {v}"))
         .replace("version = 1.1.0", &format!("version = {v}"))
+        .replace("version = 1.2.0", &format!("version = {v}"))
 }
 
 /// The API's WIT as it was at 0.1.0: the same shape under the old version (what 1.1 added is not imported here).

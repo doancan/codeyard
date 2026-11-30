@@ -17,6 +17,7 @@ mod agent_usage;
 mod bundled_agents;
 mod cargo_args;
 mod cargo_project;
+mod cli_args;
 mod cli_extensions;
 mod color;
 mod commands;
@@ -40,6 +41,7 @@ mod a11y_controls;
 #[cfg(test)]
 mod a11y_ui_tests;
 mod about_page;
+mod database_sql_completion;
 mod datalens;
 mod datalens_decode;
 mod datalens_query;
@@ -232,6 +234,7 @@ mod ui_scale_tests;
 mod web_preview;
 mod web_preview_config;
 // --- structural ---
+mod agent_usage_snapshot;
 mod shell_quote;
 #[cfg(test)]
 mod ssh_error_tests;
@@ -283,6 +286,7 @@ mod workspace_file;
 
 use gpui::{App, Application, Bounds, Focusable, KeyBinding, TitlebarOptions, WindowOptions, prelude::*, px, size};
 
+use crate::cli_args::{accept_permissions_misuse, parse_args, update_checks_enabled};
 use crate::ui::{ActiveTheme, Assets};
 use crate::workbench::Workbench;
 
@@ -362,6 +366,15 @@ fn bind_keys(cx: &mut App) {
         // Text field
         KeyBinding::new("left", input::FieldLeft, Some("TextField")),
         KeyBinding::new("right", input::FieldRight, Some("TextField")),
+        KeyBinding::new("up", input::FieldUp, Some("TextField && code_input")),
+        KeyBinding::new("down", input::FieldDown, Some("TextField && code_input")),
+        KeyBinding::new("shift-left", input::FieldSelectLeft, Some("TextField && code_input")),
+        KeyBinding::new("shift-right", input::FieldSelectRight, Some("TextField && code_input")),
+        KeyBinding::new("shift-up", input::FieldSelectUp, Some("TextField && code_input")),
+        KeyBinding::new("shift-down", input::FieldSelectDown, Some("TextField && code_input")),
+        KeyBinding::new("shift-home", input::FieldSelectHome, Some("TextField && code_input")),
+        KeyBinding::new("shift-end", input::FieldSelectEnd, Some("TextField && code_input")),
+        KeyBinding::new("ctrl-space", input::FieldShowCompletion, Some("TextField && code_input")),
         KeyBinding::new("home", input::FieldHome, Some("TextField")),
         KeyBinding::new("end", input::FieldEnd, Some("TextField")),
         KeyBinding::new("backspace", input::FieldBackspace, Some("TextField")),
@@ -369,16 +382,34 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-a", input::FieldSelectAll, Some("TextField")),
         KeyBinding::new("secondary-v", input::FieldPaste, Some("TextField")),
         KeyBinding::new("secondary-c", input::FieldCopy, Some("TextField")),
+        KeyBinding::new("secondary-x", input::FieldCut, Some("TextField && code_input")),
+        KeyBinding::new("secondary-z", input::FieldUndo, Some("TextField && code_input")),
+        KeyBinding::new("secondary-shift-z", input::FieldRedo, Some("TextField && code_input")),
+        KeyBinding::new("secondary-]", IndentLine, Some("TextField && code_input")),
+        KeyBinding::new("secondary-[", OutdentLine, Some("TextField && code_input")),
+        KeyBinding::new("secondary-/", ToggleComment, Some("TextField && sql_code_input")),
         KeyBinding::new("enter", input::FieldSubmit, Some("TextField")),
         KeyBinding::new("shift-enter", input::FieldNewline, Some("TextField && multiline")),
         KeyBinding::new("enter", input::FieldNewline, Some("TextField && modifier_submits")),
         KeyBinding::new("secondary-enter", input::FieldSubmit, Some("TextField && modifier_submits")),
+        KeyBinding::new("secondary-shift-enter", input::FieldSubmitAtCursor, Some("TextField && sql_code_input")),
+        KeyBinding::new("tab", input::FieldCompleteTab, Some("TextField && code_completion")),
+        KeyBinding::new("enter", input::FieldCompleteEnter, Some("TextField && code_completion")),
         KeyBinding::new("escape", input::FieldEscape, Some("TextField")),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("secondary-shift-]", FocusNextTerminal, Some("Terminal")),
         KeyBinding::new("secondary-shift-[", FocusPreviousTerminal, Some("Terminal")),
-        // Terminal
+        // Database workspace
+        KeyBinding::new("secondary-shift-o", OpenDatabaseObject, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("tab", DatabaseFocusNext, Some("DatabaseWorkspace && !Picker && !code_completion")),
+        KeyBinding::new("shift-tab", DatabaseFocusPrevious, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("enter", ActivateDatabaseToolbarControl, Some("DatabaseToolbar")),
+        KeyBinding::new("space", ActivateDatabaseToolbarControl, Some("DatabaseToolbar")),
+        KeyBinding::new("up", picker::PickPrev, Some("DatabaseParameterKindOptions")),
+        KeyBinding::new("left", picker::PickPrev, Some("DatabaseParameterKindOptions")),
+        KeyBinding::new("down", picker::PickNext, Some("DatabaseParameterKindOptions")),
+        KeyBinding::new("right", picker::PickNext, Some("DatabaseParameterKindOptions")),
         // QuickPick
         KeyBinding::new("up", picker::PickPrev, Some("Picker")),
         KeyBinding::new("down", picker::PickNext, Some("Picker")),
@@ -698,6 +729,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-home", SelectDocStart, ed),
         KeyBinding::new("ctrl-shift-end", SelectDocEnd, ed),
         KeyBinding::new("ctrl-y", Redo, ed),
+        KeyBinding::new("ctrl-y", input::FieldRedo, Some("TextField && code_input")),
         KeyBinding::new("ctrl-h", FindReplace, ed),
         KeyBinding::new("ctrl-h", FindReplace, Some("FindBar")),
         KeyBinding::new("ctrl-alt-up", AddCursorAbove, ed),
@@ -818,207 +850,6 @@ fn bind_file(cx: &mut App, text: &str, label: &str) -> Vec<String> {
     }
     cx.bind_keys(bindings);
     warnings
-}
-
-struct Args {
-    path: Option<String>,
-    /// `-g FILE:LINE:COL`: the position to put the cursor at in `path`, counted from 1.
-    goto: Option<(usize, usize)>,
-    connect: Option<String>,
-    theme: Option<String>,
-    terminal: bool,
-    search: Option<String>,
-    /// Sidebar to show on startup (explorer, search, scm, remote).
-    panel: Option<String>,
-    /// Hidden developer flag: `;`-separated command names, run in order after startup.
-    run: Vec<String>,
-    /// Started by the relaunch after an update: reopen the windows the old version left (`update_restart.rs`).
-    after_update: bool,
-    /// `--no-extensions`: start with no extension loaded (safe mode).
-    no_extensions: bool,
-    /// `--extension-dev FOLDER` (`cyx dev`): load that folder as an extension and reload it on every save.
-    extension_dev: Option<String>,
-    /// `--install-extension FILE.cyx` or `FOLDER` (repeatable): install these packages and exit, without a window.
-    install: Vec<String>,
-    /// `--update-extensions`: check the registries of installed extensions now, act as the update check does, and exit.
-    update_extensions: bool,
-    /// `--accept-permissions`: with `--install-extension`, grant what the packages ask for (their sheets are printed).
-    accept_permissions: bool,
-}
-
-/// The first-run question and the daily check belong to a real session: not to debug builds (unless a developer asked for a
-/// scripted update with `CODEYARD_DEV_UPDATE`), and not to a window that a script drives (`--do`, `--panel`).
-fn update_checks_enabled(args: &Args) -> bool {
-    let scripted_update = cfg!(debug_assertions) && std::env::var_os("CODEYARD_DEV_UPDATE").is_some();
-    (!cfg!(debug_assertions) || scripted_update) && args.run.is_empty() && args.panel.is_none()
-}
-
-/// What `codeyard --version` prints (also what a bug report should quote).
-fn version_line() -> String {
-    format!("codeyard {}", env!("CARGO_PKG_VERSION"))
-}
-
-/// Developer commands (`--do`) are for debug builds, or a release build started with `CODEYARD_DEV` set.
-fn developer_mode() -> bool {
-    cfg!(debug_assertions) || std::env::var_os("CODEYARD_DEV").is_some()
-}
-
-fn parse_args() -> Args {
-    parse_args_from(std::env::args().skip(1), developer_mode())
-}
-
-/// `--do` can press keys, click and run any palette command, "Workspace: Trust This Folder" and tasks among them: whoever builds the
-/// command line (a launcher, a `codeyard://`-style handler, a document's "open with") must not get that from a release build.
-fn parse_args_from(argv: impl Iterator<Item = String>, dev: bool) -> Args {
-    let mut args = Args {
-        path: None,
-        goto: None,
-        connect: None,
-        theme: None,
-        terminal: false,
-        search: None,
-        panel: None,
-        run: Vec::new(),
-        after_update: false,
-        no_extensions: false,
-        extension_dev: None,
-        install: Vec::new(),
-        update_extensions: false,
-        accept_permissions: false,
-    };
-    let mut it = argv;
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "-g" | "--goto" => {
-                if let Some(target) = it.next() {
-                    (args.path, args.goto) = split_goto(&target);
-                }
-            }
-            "--connect" => args.connect = it.next(),
-            "--theme" => args.theme = it.next(),
-            "--terminal" => args.terminal = true,
-            "--no-extensions" => args.no_extensions = true,
-            "--extension-dev" => args.extension_dev = it.next(),
-            "--install-extension" => args.install.extend(it.next()),
-            "--update-extensions" => args.update_extensions = true,
-            "--accept-permissions" => args.accept_permissions = true,
-            update_restart::FLAG => args.after_update = true,
-            "--search" => args.search = it.next(),
-            "--panel" => args.panel = it.next(),
-            // The value is consumed either way, so it is not mistaken for a folder to open.
-            "--do" => {
-                let steps = it.next().map(|v| v.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-                if dev {
-                    args.run = steps;
-                } else {
-                    eprintln!("--do is ignored: it is for developer builds (set CODEYARD_DEV=1)");
-                }
-            }
-            "-V" | "--version" => {
-                println!("{}", version_line());
-                std::process::exit(0);
-            }
-            "-h" | "--help" => {
-                println!(
-                    "usage: codeyard [FOLDER | FILE] [-g|--goto FILE[:LINE[:COLUMN]]] [--connect HOST] [--theme ID] [--terminal] [--search TEXT] [--panel explorer|search|scm|debug|testing|remote|welcome|settings] [--no-extensions] [--extension-dev FOLDER] [--install-extension FILE.cyx|FOLDER|ID[@VERSION] [--accept-permissions]] [--update-extensions]"
-                );
-                std::process::exit(0);
-            }
-            _ if a.trim().is_empty() => {} // a launcher's "" is no folder (it showed "not found:" and a trust question)
-            _ => args.path = Some(a),
-        }
-    }
-    args
-}
-
-/// `FILE:LINE:COLUMN` as `code -g` takes it: the position is a trailing run of `:number` parts (at most two); a colon that
-/// belongs to the path (a Windows drive, `C:\x.rs`) is not one, and neither is a name that merely ends in digits.
-fn split_goto(target: &str) -> (Option<String>, Option<(usize, usize)>) {
-    let number = |s: &str| s.parse::<usize>().ok().filter(|n| *n > 0);
-    let mut path = target;
-    let mut numbers = Vec::new();
-    while numbers.len() < 2 {
-        match path.rsplit_once(':').and_then(|(head, tail)| number(tail).map(|n| (head, n))) {
-            Some((head, n)) if !head.is_empty() && !(head.len() == 1 && head.as_bytes()[0].is_ascii_alphabetic()) => {
-                numbers.push(n);
-                path = head;
-            }
-            _ => break,
-        }
-    }
-    let goto = match numbers.as_slice() {
-        [] => None,
-        [line] => Some((*line, 1)),
-        [col, line] => Some((*line, *col)),
-        _ => None,
-    };
-    (Some(path.to_string()), goto)
-}
-
-/// `--accept-permissions` grants what a package being installed asks for. An update that asks for more is reviewed in the
-/// Extensions view, so the flag does nothing there: say so rather than ignore it.
-fn accept_permissions_misuse(args: &Args) -> Option<&'static str> {
-    (args.accept_permissions && args.install.is_empty())
-        .then_some("--accept-permissions only goes with --install-extension; an update that asks for more permissions is reviewed in the Extensions view")
-}
-
-#[cfg(test)]
-mod args_tests {
-    use super::parse_args_from;
-
-    fn parse(dev: bool, a: &[&str]) -> super::Args {
-        parse_args_from(a.iter().map(|s| s.to_string()), dev)
-    }
-
-    #[test]
-    fn scripted_commands_need_developer_mode() {
-        let line = ["/work", "--do", "Workspace: Trust This Folder;Tasks: Run Task", "--theme", "dark"];
-        let release = parse(false, &line);
-        assert!(release.run.is_empty(), "{:?}", release.run);
-        assert_eq!((release.path.as_deref(), release.theme.as_deref()), (Some("/work"), Some("dark")), "the rest of the line still works");
-        assert_eq!(parse(true, &line).run, ["Workspace: Trust This Folder", "Tasks: Run Task"]);
-        // Its value is not taken for a path, and a trailing --do is harmless.
-        assert_eq!(parse(false, &["--do", "key:enter"]).path, None);
-        assert_eq!(parse(false, &["", " ", "/work"]).path.as_deref(), Some("/work"), "an empty argument is no folder");
-        assert!(parse(false, &["--do"]).run.is_empty());
-    }
-
-    #[test]
-    fn goto_takes_a_line_and_a_column_after_the_path() {
-        use super::split_goto;
-        let at = |s: &str| split_goto(s);
-        assert_eq!(at("src/a.rs"), (Some("src/a.rs".into()), None));
-        assert_eq!(at("src/a.rs:12"), (Some("src/a.rs".into()), Some((12, 1))));
-        assert_eq!(at("src/a.rs:12:5"), (Some("src/a.rs".into()), Some((12, 5))));
-        assert_eq!(at(r"C:\work\a.rs:3:4"), (Some(r"C:\work\a.rs".into()), Some((3, 4))), "the drive's colon is part of the path");
-        assert_eq!(at(r"C:\a.rs"), (Some(r"C:\a.rs".into()), None));
-        assert_eq!(at("C:7"), (Some("C:7".into()), None), "a drive letter alone is no file name");
-        assert_eq!(at("a.rs:0"), (Some("a.rs:0".into()), None), "lines count from 1");
-        assert_eq!(at("a:1:2:3"), (Some("a:1".into()), Some((2, 3))), "at most two numbers: line 2, column 3");
-        assert_eq!(parse(false, &["-g", "a.rs:9:2", "--theme", "dark"]).goto, Some((9, 2)));
-        assert_eq!(parse(false, &["--goto", "a.rs"]).path.as_deref(), Some("a.rs"));
-    }
-
-    #[test]
-    fn safe_mode_turns_extensions_off() {
-        let a = parse(false, &["--no-extensions", "/work"]);
-        assert!(a.no_extensions);
-        assert_eq!(a.path.as_deref(), Some("/work"));
-        assert!(!parse(false, &["/work"]).no_extensions);
-        let dev = parse(false, &["--extension-dev", "/ext", "/work"]);
-        assert_eq!((dev.extension_dev.as_deref(), dev.path.as_deref()), (Some("/ext"), Some("/work")), "its value is not the folder to open");
-        let inst = parse(false, &["--install-extension", "a.cyx", "--install-extension", "b.cyx"]);
-        assert_eq!((inst.install.as_slice(), inst.path.as_deref()), (&["a.cyx".to_string(), "b.cyx".to_string()][..], None));
-        assert!(!inst.accept_permissions, "never without the flag");
-        let accepted = parse(false, &["--install-extension", "you.tools", "--accept-permissions"]);
-        assert!(accepted.accept_permissions && accepted.path.is_none());
-        let up = parse(false, &["--update-extensions"]);
-        assert!(up.update_extensions && up.path.is_none());
-        // The flag grants installs only: with an update, or alone, it is refused instead of ignored.
-        assert!(super::accept_permissions_misuse(&parse(false, &["--update-extensions", "--accept-permissions"])).is_some());
-        assert!(super::accept_permissions_misuse(&accepted).is_none());
-        assert!(super::accept_permissions_misuse(&up).is_none());
-    }
 }
 
 /// ssh is asking (password, host key): ask in the frontmost window, wait for the answer.
@@ -1169,6 +1000,31 @@ pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbenc
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::BACKGROUND_BACKUPS_ARG) {
+        std::process::exit(workbench::run_database_backups_cli(std::env::args_os().skip(2)));
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_DRIVER_ARG) {
+        std::process::exit(workbench::check_database_driver_cli(std::env::args_os().skip(2)));
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_WRITE_POLICY_ARG) {
+        std::process::exit(workbench::check_database_write_policy_cli(std::env::args_os().skip(2)));
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_AUDIT_ENROLLMENT_ARG) {
+        std::process::exit(workbench::check_database_audit_enrollment(std::env::args_os().skip(2)));
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_CLIENT_CONNECTION_ARG) {
+        let code = workbench::run_database_client_check(std::env::args_os().skip(2), std::io::stdin().lock(), std::io::stdout().lock());
+        std::process::exit(i32::from(code));
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::SEND_DATABASE_AUDIT_HEARTBEAT_ARG) {
+        std::process::exit(workbench::send_database_audit_heartbeat(std::env::args_os().skip(2)));
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == agent_usage_snapshot::CAPTURE_ARG) {
+        if agent_usage_snapshot::capture_status_line().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     // The process guard started below runs this same binary: it ends this window's tasks and terminals if the app is
     // killed (see `agent::guard`).
     #[cfg(unix)]
@@ -1319,6 +1175,8 @@ fn main() {
                 }
             })
             .ok();
+        workbench::start_database_recovery_jobs(cx);
+        workbench::start_database_audit_heartbeat(cx);
         perf::first_window(window, cx);
         if let Some(h) = &reopen {
             update_restart::reopen_windows(h, window, &mut open_workbench_window, cx);
@@ -1337,6 +1195,44 @@ fn main() {
                 let delay = std::env::var("CODEYARD_DO_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1800);
                 for label in steps {
                     cx.background_executor().timer(std::time::Duration::from_millis(delay)).await;
+                    #[cfg(target_os = "macos")]
+                    {
+                        if let Some(path) = label.strip_prefix("sqlite:") {
+                            match window.update(cx, |wb, window, cx| wb.dev_open_sqlite(std::path::PathBuf::from(path), window, cx)) {
+                                Ok(Ok(())) => continue,
+                                result => {
+                                    eprintln!("Developer SQLite step failed: {result:?}");
+                                    let _ = cx.update(|cx| cx.quit());
+                                    return;
+                                }
+                            }
+                        }
+                        if label.starts_with("ax-click:") || label.starts_with("ax-check:") {
+                            let start = std::time::Instant::now();
+                            let passed = loop {
+                                match window.update(cx, |wb, window, cx| wb.dev_a11y_step(&label, window, cx)) {
+                                    Ok(Ok(true)) => break true,
+                                    Ok(Ok(false)) if start.elapsed() < std::time::Duration::from_secs(12) => {
+                                        cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                                    }
+                                    result => {
+                                        eprintln!("Developer accessibility step failed: {label}: {result:?}");
+                                        break false;
+                                    }
+                                }
+                            };
+                            if !passed {
+                                let _ = cx.update(|cx| cx.quit());
+                                return;
+                            }
+                            continue;
+                        }
+                        if label == "ax-done" {
+                            println!("Developer accessibility steps verified.");
+                            let _ = cx.update(|cx| cx.quit());
+                            return;
+                        }
+                    }
                     // `click:x,y` / `rclick:x,y` (window coordinates): click / right-click.
                     if let Some((right, coords)) = label.strip_prefix("click:").map(|c| (false, c)).or_else(|| label.strip_prefix("rclick:").map(|c| (true, c)))
                     {
@@ -1442,14 +1338,4 @@ fn main() {
         })
         .detach();
     });
-}
-
-#[cfg(test)]
-mod version_tests {
-    #[test]
-    fn version_line_names_the_binary_and_the_cargo_version() {
-        let line = super::version_line();
-        assert_eq!(line, format!("codeyard {}", env!("CARGO_PKG_VERSION")));
-        assert!(line.split(' ').nth(1).is_some_and(|v| v.split('.').count() == 3), "{line}");
-    }
 }

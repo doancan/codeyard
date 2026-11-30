@@ -236,6 +236,7 @@ What an extension adds to Codeyard. Each kind is an array of tables (`[[commands
 | --- | --- | --- | --- |
 | `languages` | array of strings | yes | Language ids it serves. |
 | `trigger-characters` | array of strings | no | Punctuation characters that ask too, besides typing a word (`["."]`). |
+| `trigger-words` | array of strings | no | Request completion when the editor inserts a space after a complete word. Matches ASCII letters without regard to case. Declare up to 16 words of up to 32 letters each. Providers receive a single space as the trigger and can inspect the document to confirm context. |
 
 ## code-lens
 

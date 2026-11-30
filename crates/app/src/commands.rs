@@ -556,6 +556,7 @@ registry! {
     "data.copyPath" => wb::DataCopyPath,
     "data.decodeSelection" => wb::DataDecode,
     "workbench.openSettingsPage" => wb::OpenSettingsPage,
+    "workbench.openDatabaseManager" => wb::OpenDatabaseManager,
     "git.cloneRepository" => wb::CloneRepository,
     "git.init" => wb::GitInitRepository,
     "workbench.togglePanel" => wb::TogglePanel,

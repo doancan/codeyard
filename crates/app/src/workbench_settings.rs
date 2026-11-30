@@ -316,6 +316,7 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["once", "always", "never"]),
     ),
     e("modules.containers.enabled", crate::i18n::tr("Enable container environments (user settings only; disconnect containers before disabling)"), Kind::Bool),
+    e("modules.database.enabled", crate::i18n::tr("Enable the native Database Manager (user settings only)"), Kind::Bool),
     e(
         "modules.webPreview.enabled",
         crate::i18n::tr("Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)"),
@@ -366,6 +367,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "security.workspaceTrust.enabled" => json!(s.workspace_trust),
         "security.workspaceTrust.startupPrompt" => json!(s.workspace_trust_prompt),
         "modules.containers.enabled" => json!(s.docker_enabled),
+        "modules.database.enabled" => json!(s.database_enabled),
         "modules.webPreview.enabled" => json!(s.web_preview_enabled),
         "webPreview.port" => json!(s.web_preview.port),
         "webPreview.host" => json!(s.web_preview.host.to_string()),
