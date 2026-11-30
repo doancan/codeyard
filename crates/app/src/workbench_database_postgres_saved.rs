@@ -46,33 +46,38 @@ impl DatabasePage {
         .detach();
     }
 
-    pub(in super::super) fn saved_connection_landing(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((_, rows)) = self.postgres.saved_connections.items.as_ref().filter(|(_, rows)| !rows.is_empty()) else {
-            return div().into_any_element();
-        };
-        let enabled = self.can_open_sidebar_connection(cx);
-        let heading = t("Saved connections");
+    pub(in super::super) fn saved_connection_landing(&self, compact: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let hint = t("Open a database to browse its tables and views.");
         div()
             .id("database-connection-landing")
+            .debug_selector(|| "database-connection-landing".into())
             .flex()
-            .flex_col()
-            .flex_none()
+            .flex_1()
             .min_h_0()
-            .w(px(CATALOG_WIDTH))
-            .border_r_1()
-            .border_color(c(p.border))
-            .bg(c(p.surface))
-            .overflow_y_scroll()
-            .p(px(12.))
-            .gap(px(4.))
+            .min_w_0()
+            .when(compact, |body| body.flex_col())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .min_h_0()
+                    .border_color(c(p.border))
+                    .bg(c(p.surface))
+                    .when_else(compact, |panel| panel.w_full().border_b_1(), |panel| panel.w(px(CATALOG_WIDTH)).border_r_1())
+                    .child(self.database_connection_tree(p, cx))
+                    .child(chrome::catalog_heading("database-landing-tables", t("Tables and views"), p)),
+            )
             .child(
                 div()
                     .relative()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(control(Control::new(t("Database Manager"), "database-saved-connections-heading", accesskit::Role::Heading, heading)))
-                    .child(heading),
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(12.))
+                    .text_color(c(p.text_muted))
+                    .child(control(Control::text(t("Database Manager"), "database-landing-hint", accesskit::Role::Status, hint)))
+                    .child(hint),
             )
-            .children(rows.iter().enumerate().map(|(index, row)| self.saved_connection_row(row, index, enabled, None, p, cx).into_any_element()))
             .into_any_element()
     }
 
@@ -94,7 +99,21 @@ impl DatabasePage {
             .min_w_0()
             .border_b_1()
             .border_color(c(p.border))
-            .child(chrome::catalog_heading("database-connection-tree-heading", t("Connections"), p))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pr(px(5.))
+                    .child(chrome::catalog_heading("database-connection-tree-heading", t("Connections"), p))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(self.button(ToolbarAction::NewConnectionForm, p, cx))
+                            .when(!self.postgres.running(), |actions| actions.child(self.button(ToolbarAction::ProbePostgres, p, cx))),
+                    ),
+            )
             .child(
                 div()
                     .id("database-connection-tree-rows")
@@ -277,13 +296,19 @@ impl DatabasePage {
             let label = tf("Restore {} backup…", &[&engine.label()]);
             items.push(pick_item(&label, Some(t("Create a new database").into())));
         }
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Database connections"), "", None, cx));
+        let groups = [
+            new_postgres,
+            saved_actions.map_or(import, |(remove, _)| remove),
+            audit,
+            update_password.or(update_tls).or(update_zone).or(recovery).or(server_backup).or(server_restore).unwrap_or(items.len()),
+        ];
+        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Database connections"), "", None, cx).with_action_menu(groups));
         self.set_postgres_picker(
             picker,
             move |page, _, pick, window, cx| match pick {
-                Pick::Item { index, .. } if index == new_postgres => page.prompt_postgres_address(Engine::Postgres, window, cx),
-                Pick::Item { index, .. } if index == new_mysql => page.prompt_postgres_address(Engine::Mysql, window, cx),
-                Pick::Item { index, .. } if index == new_sqlserver => page.prompt_postgres_address(Engine::SqlServer, window, cx),
+                Pick::Item { index, .. } if index == new_postgres => page.open_database_connection_form(Engine::Postgres, window, cx),
+                Pick::Item { index, .. } if index == new_mysql => page.open_database_connection_form(Engine::Mysql, window, cx),
+                Pick::Item { index, .. } if index == new_sqlserver => page.open_database_connection_form(Engine::SqlServer, window, cx),
                 Pick::Item { index, .. } if index == import => page.import_postgres_template(store.clone(), window, cx),
                 Pick::Item { index, .. } if index == audit => page.open_database_audit(window, cx),
                 Pick::Item { index, .. } if index == database_jobs => page.open_database_jobs(window, cx),
@@ -659,7 +684,7 @@ async fn delete_vault_entry(key: &str, account: &str, trigger: CleanupTrigger, c
     cx.background_spawn(async move { gpui::delete_credentials_noninteractive(&key, &account).await.is_ok() }).await
 }
 
-async fn persist_postgres_profile(
+pub(super) async fn persist_postgres_profile(
     store: Store,
     profile: Profile,
     password: String,
@@ -745,11 +770,82 @@ mod tests {
         assert_eq!(view.selected, Some(0));
         assert!(view.rows.iter().any(|(label, _)| label == "Remove a saved connection…"));
         assert!(view.rows.iter().any(|(label, _)| label == "Recovery jobs…"));
-        if driver::available() {
-            cx.simulate_keystrokes("enter");
-            cx.run_until_parked();
-            assert_eq!(picker(cx).placeholder, "Database password");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        open(cx, Vec::new());
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("database-connection-form").is_some());
+        let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+        for label in ["New database connection", "General", "Security", "Advanced"] {
+            assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some(label)), "{label} should be visible in the new connection form");
         }
+        assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("Port") && node.value() == Some("3306")));
+        let snapshot = |cx: &mut gpui::VisualTestContext| workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+        let disabled = |cx: &mut gpui::VisualTestContext, label| {
+            snapshot(cx).nodes.iter().find(|(_, node)| node.label() == Some(label)).expect("form button").1.is_disabled()
+        };
+        let edit = |cx: &mut gpui::VisualTestContext, selector, value| {
+            let point = cx.debug_bounds(selector).expect("form input").center();
+            cx.simulate_click(point, gpui::Modifiers::none());
+            cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+            cx.simulate_input(value);
+            cx.run_until_parked();
+        };
+        assert!(disabled(cx, "Test Connection"));
+        edit(cx, "database-connection-form-host", "localhost");
+        edit(cx, "database-connection-form-database", "reporting");
+        edit(cx, "database-connection-form-user", "reader");
+        edit(cx, "database-connection-form-port", "65536");
+        assert!(disabled(cx, "Connect without saving"));
+        assert!(snapshot(cx).nodes.iter().any(|(_, node)| node.label() == Some("Use a port from 1 to 65535.")));
+        edit(cx, "database-connection-form-port", "3306");
+        assert!(!disabled(cx, "Test Connection"));
+        assert!(!disabled(cx, "Connect without saving"));
+        assert!(disabled(cx, "Save"));
+        edit(cx, "database-connection-form-name", "Reporting");
+        assert!(!disabled(cx, "Save"));
+        let expanded = |cx: &mut gpui::VisualTestContext| {
+            snapshot(cx)
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some("Advanced"))
+                .and_then(|(_, node)| node.is_expanded())
+        };
+        assert_eq!(expanded(cx), Some(false));
+        let toggle = cx.debug_bounds("database-connection-form-advanced").expect("advanced disclosure is visible");
+        cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(expanded(cx), Some(true));
+        assert!(snapshot(cx).nodes.iter().any(|(_, node)| node.label() == Some("Host") && node.value() == Some("localhost")));
+        let toggle = cx.debug_bounds("database-connection-form-advanced").unwrap();
+        let time_zone = cx.debug_bounds("database-connection-form-time-zone").expect("MySQL session settings are shown");
+        assert!(toggle.bottom() <= time_zone.top(), "the settings must open below the disclosure");
+        cx.simulate_keystrokes("space");
+        cx.run_until_parked();
+        assert_eq!(expanded(cx), Some(false));
+
+        cx.simulate_keystrokes("space");
+        cx.run_until_parked();
+        let trigger = "database-connection-form-environment";
+        let trigger_center = cx.debug_bounds(trigger).expect("environment selector is visible").center();
+        cx.simulate_click(trigger_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let environment = cx.debug_bounds(trigger).unwrap();
+        let first_option = cx.debug_bounds("database-connection-environment-unclassified").expect("inline environment options are visible");
+        assert!(environment.bottom() <= first_option.top() && environment.left() <= first_option.left());
+        assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        assert!(
+            snapshot(cx)
+                .nodes
+                .iter()
+                .any(|(_, node)| { node.label() == Some("Staging") && node.role() == accesskit::Role::Button && node.is_expanded() == Some(false) })
+        );
+        cx.simulate_keystrokes("space escape");
+        cx.run_until_parked();
+        assert_eq!(expanded(cx), Some(true), "Escape closes the options and leaves the form open");
     }
 
     #[gpui::test]
@@ -783,7 +879,7 @@ mod tests {
         let focused = |cx: &mut gpui::VisualTestContext, handle: &FocusHandle| cx.update(|window, _| handle.is_focused(window));
         cx.run_until_parked();
         let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
-        assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("Saved connections") && node.role() == accesskit::Role::Heading));
+        assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("Connections") && node.role() == accesskit::Role::Heading));
         for (key, handle) in [("tab", &first), ("tab", &second), ("shift-tab", &first)] {
             cx.simulate_keystrokes(key);
             assert!(focused(cx, handle), "{key} must reach the adjacent saved connection");

@@ -78,7 +78,7 @@ impl DatabasePage {
         match session.endpoint.engine {
             Engine::Mysql => self.check_mysql_edit_table(window, cx),
             Engine::SqlServer => self.check_sqlserver_edit_table(window, cx),
-            Engine::Postgres => self.prompt_enable_row_edits(window, cx),
+            Engine::Postgres => self.enable_postgres_row_edits(window, cx),
         }
     }
 
@@ -109,7 +109,7 @@ impl DatabasePage {
                     match result {
                         Ok(Ok(target)) => {
                             session.data.edit.sqlserver_target = Some(target);
-                            page.prompt_enable_row_edits(window, cx);
+                            page.enable_postgres_row_edits(window, cx);
                         }
                         Ok(Err(driver::ProbeError::Rejected)) => page.postgres.notice = Some(Notice::SqlServerEditTableUnsupported),
                         Ok(Err(error)) => page.postgres.notice = Some(Notice::Failed(error)),
@@ -129,6 +129,7 @@ impl DatabasePage {
         let Some((profile, environment)) = session.profile.as_ref().and_then(write_profile) else { return };
         let Some(relation) = session.data.selected.clone() else { return };
         let owner = session.data_identity();
+        let revision = session.data.edit.revision;
         let password = session.password.clone();
         let (id, token) = self.postgres.start_work(WorkKind::CheckingEditEligibility);
         let task = cx.background_spawn(async move {
@@ -143,11 +144,13 @@ impl DatabasePage {
                 if !page.postgres.finish_work(id) {
                     return;
                 }
-                if let Some(session) = page.postgres.session.as_mut().filter(|session| session.data_identity() == owner) {
+                if let Some(session) =
+                    page.postgres.session.as_mut().filter(|session| session.data_identity() == owner && session.data.edit.revision == revision)
+                {
                     match result {
                         Ok(Ok(has_primary_key)) => {
                             session.data.edit.has_verified_primary_key = has_primary_key;
-                            page.prompt_enable_row_edits(window, cx);
+                            page.enable_postgres_row_edits(window, cx);
                         }
                         Ok(Err(driver::ProbeError::Rejected)) => page.postgres.notice = Some(Notice::MysqlEditTableUnsupported),
                         Ok(Err(error)) => page.postgres.notice = Some(Notice::Failed(error)),
@@ -162,45 +165,15 @@ impl DatabasePage {
         cx.notify();
     }
 
-    fn prompt_enable_row_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn enable_postgres_row_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.postgres_edit_allowed() || !cx.global::<Settings>().database_enabled {
             return;
         }
-        let Some(session) = self.postgres.session.as_ref() else { return };
-        let Some(profile) = &session.profile else { return };
-        let owner = session.data_identity();
-        let revision = session.data.edit.revision;
-        let message = if session.endpoint.engine != Engine::Postgres {
-            let Some(relation) = session.data.selected.as_ref() else { return };
-            let relation = format!("{}.{}", workspace::display_text(&relation.schema), workspace::display_text(&relation.name));
-            let mut message = tf("Enable reviewed row edits on {} for {} in the {} environment?", &[&relation, &profile.name, &profile.environment.label()]);
-            if session.endpoint.engine == Engine::Mysql && !session.data.edit.has_verified_primary_key {
-                message.push(' ');
-                message.push_str(t("A primary key is required to update or delete an existing row."));
-            }
-            message
-        } else {
-            tf("Enable reviewed row edits for {} in the {} environment for this session?", &[&profile.name, &profile.environment.label()])
-        };
-        let items = vec![pick_item(t("Cancel"), None), pick_item(t("Enable row editing"), None)];
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Enable row editing?"), "", None, cx).with_message(message));
-        self.set_postgres_picker(
-            picker,
-            move |page, _, pick, window, cx| {
-                page.dismiss_postgres_picker(window, cx);
-                if matches!(pick, Pick::Item { index: 1, .. })
-                    && cx.global::<Settings>().database_enabled
-                    && page.postgres_edit_allowed()
-                    && let Some(session) =
-                        page.postgres.session.as_mut().filter(|session| session.data_identity() == owner && session.data.edit.revision == revision)
-                {
-                    session.arm_edits();
-                    cx.notify();
-                }
-            },
-            window,
-            cx,
-        );
+        if let Some(session) = &mut self.postgres.session {
+            session.arm_edits();
+            window.focus(&session.focus_handle(cx));
+            cx.notify();
+        }
     }
 
     pub(super) fn review_postgres_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -292,44 +265,6 @@ impl DatabasePage {
 
     pub(super) fn apply_postgres_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.postgres_edit_allowed() || !cx.global::<Settings>().database_enabled {
-            return;
-        }
-        let Some(session) = self.postgres.session.as_ref().filter(|session| session.data.edit.armed) else { return };
-        let Some(review) = &session.data.edit.reviewed else { return };
-        let count = review.count();
-        let Some(relation) = &session.data.selected else { return };
-        let owner = session.data_identity();
-        let revision = session.data.edit.revision;
-        let name = format!("{}.{}", workspace::display_text(&relation.schema), workspace::display_text(&relation.name));
-        let mut message = tf("Apply {} reviewed edits to {}?", &[&count, &name]);
-        let deleted = session.data.edit.drafts.iter().filter(|draft| matches!(draft, Draft::Delete { .. })).count();
-        if deleted != 0 {
-            message.push(' ');
-            message.push_str(&tn("{} row will be deleted.", "{} rows will be deleted.", deleted, &[]));
-        }
-        if session.endpoint.engine == Engine::Mysql {
-            message.push(' ');
-            message.push_str(t("Foreign key cascades can affect related rows in the same transaction."));
-        }
-        let items = vec![pick_item(t("Cancel"), None), pick_item(t("Apply reviewed edits"), None)];
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Apply reviewed edits?"), "", None, cx).with_message(message));
-        self.set_postgres_picker(
-            picker,
-            move |page, _, pick, window, cx| {
-                page.dismiss_postgres_picker(window, cx);
-                if matches!(pick, Pick::Item { index: 1, .. })
-                    && page.postgres.session.as_ref().is_some_and(|session| session.data_identity() == owner && session.data.edit.revision == revision)
-                {
-                    page.commit_postgres_edit(window, cx);
-                }
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn commit_postgres_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.postgres_edit_available() || !cx.global::<Settings>().database_enabled {
             return;
         }
         let Some(session) = self.postgres.session.as_mut().filter(|session| session.data.edit.armed) else { return };

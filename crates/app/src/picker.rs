@@ -179,6 +179,7 @@ pub struct Picker {
     /// Description above the query box (e.g. ssh's prompt).
     message: Option<SharedString>,
     stacked_details: bool,
+    action_groups: Option<[usize; 4]>,
     /// Extra search text per source (in item order): checked if the label doesn't match (e.g. the English name of a translated command).
     aliases: std::collections::HashMap<usize, Vec<SharedString>>,
     /// Leading actions in one list source that stay available while searching.
@@ -226,6 +227,7 @@ impl Picker {
             sources,
             message: None,
             stacked_details: false,
+            action_groups: None,
             aliases: std::collections::HashMap::new(),
             pinned_items: None,
             placeholder: placeholder.to_string().into(),
@@ -256,6 +258,16 @@ impl Picker {
     pub fn with_message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = Some(message.into());
         self
+    }
+
+    /// Present related actions as a compact menu with keyboard typeahead.
+    pub(crate) fn with_action_menu(mut self, groups: [usize; 4]) -> Self {
+        self.action_groups = Some(groups);
+        self
+    }
+
+    pub(crate) fn is_action_menu(&self) -> bool {
+        self.action_groups.is_some()
     }
 
     /// Use a second line for status or metadata that needs the row's full width.
@@ -933,7 +945,10 @@ impl Render for Picker {
         let entity = cx.entity();
         self.painted.begin(window);
         let focus = self.focus_handle.clone();
-        let rows = self.rows.len().min(MAX_ROWS);
+        let action_menu = self.is_action_menu();
+        let max_rows = if action_menu { ((f32::from(window.viewport_size().height) - 76.) / ROW_H).floor().clamp(1., 14.) as usize } else { MAX_ROWS };
+        let rows = self.rows.len().min(max_rows);
+        let show_query = !action_menu || !self.query.is_empty();
         let stacked = self.stacked_details;
         let row_height = if stacked { STACKED_ROW_H } else { ROW_H };
         let selected = self.selected;
@@ -968,61 +983,78 @@ impl Render for Picker {
             .max_w(px(layout::PALETTE_W))
             .flex()
             .flex_col()
-            .p(px(theme::SPACE[3]))
+            .p(px(if action_menu { 5. } else { theme::SPACE[3] }))
             .gap(px(theme::SPACE[2]))
             .bg(c(p.surface_raised))
             .border_1()
             .border_color(c(p.border))
-            .rounded(px(theme::radius::LG))
-            .shadow(vec![BoxShadow { color: ca(0x000000, 0.45).into(), offset: point(px(0.), px(6.)), blur_radius: px(20.), spread_radius: px(0.) }])
+            .rounded(px(if action_menu { theme::radius::MD } else { theme::radius::LG }))
+            .shadow(vec![BoxShadow {
+                color: ca(0x000000, if action_menu { 0.24 } else { 0.45 }).into(),
+                offset: point(px(0.), px(if action_menu { 4. } else { 6. })),
+                blur_radius: px(if action_menu { 14. } else { 20. }),
+                spread_radius: px(0.),
+            }])
             .text_size(px(text::SM.0))
             .when_some(self.message.clone(), |d, m| d.child(div().px(px(theme::SPACE[2])).text_color(c(p.text)).whitespace_normal().child(m)))
-            // Query box
-            .child(
-                div()
-                    .relative()
-                    .h(px(32.))
-                    .px(px(theme::SPACE[3]))
-                    .flex()
-                    .items_center()
-                    .bg(c(p.bg))
-                    .border_1()
-                    .border_color(c(p.accent))
-                    .rounded(px(theme::radius::SM))
-                    .map(|d| {
-                        let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
-                        if self.query.is_empty() {
-                            // Cursor at the start, placeholder dimmed.
-                            d.child(caret).child(div().text_color(c(p.text_muted)).child(self.placeholder.clone()))
-                        } else {
-                            let selection = self.query_selection();
-                            let before = self.shown_part(0..selection.start);
-                            let after = self.shown_part(selection.end..self.query.len());
-                            let d = d.text_color(c(p.text)).child(before);
-                            if selection.is_empty() {
-                                d.child(caret).child(after)
+            .when(!show_query, |menu| {
+                menu.child(
+                    canvas(|_, _, _| {}, {
+                        let focus = focus.clone();
+                        let entity = entity.clone();
+                        move |bounds, _, window, cx| window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx)
+                    })
+                    .absolute()
+                    .size_full(),
+                )
+            })
+            .when(show_query, |menu| {
+                menu.child(
+                    div()
+                        .relative()
+                        .h(px(32.))
+                        .px(px(theme::SPACE[3]))
+                        .flex()
+                        .items_center()
+                        .bg(c(p.bg))
+                        .border_1()
+                        .border_color(c(p.accent))
+                        .rounded(px(theme::radius::SM))
+                        .map(|d| {
+                            let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
+                            if self.query.is_empty() {
+                                // Cursor at the start, placeholder dimmed.
+                                d.child(caret).child(div().text_color(c(p.text_muted)).child(self.placeholder.clone()))
                             } else {
-                                let selected = div().bg(c(p.selection)).child(self.shown_part(selection.clone()));
-                                if self.cursor == selection.start {
-                                    d.child(caret).child(selected).child(after)
+                                let selection = self.query_selection();
+                                let before = self.shown_part(0..selection.start);
+                                let after = self.shown_part(selection.end..self.query.len());
+                                let d = d.text_color(c(p.text)).child(before);
+                                if selection.is_empty() {
+                                    d.child(caret).child(after)
                                 } else {
-                                    d.child(selected).child(caret).child(after)
+                                    let selected = div().bg(c(p.selection)).child(self.shown_part(selection.clone()));
+                                    if self.cursor == selection.start {
+                                        d.child(caret).child(selected).child(after)
+                                    } else {
+                                        d.child(selected).child(caret).child(after)
+                                    }
                                 }
                             }
-                        }
-                    })
-                    .child(self.painted.probe(PickFrame::Input))
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, cx| {
-                                window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    ),
-            )
+                        })
+                        .child(self.painted.probe(PickFrame::Input))
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, cx| {
+                                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
+                        ),
+                )
+            })
             .child(if self.rows.is_empty() {
                 div()
                     .px(px(theme::SPACE[4]))
@@ -1059,6 +1091,9 @@ impl Render for Picker {
                                     .gap(px(theme::SPACE[4]))
                                     .px(px(theme::SPACE[4]))
                                     .rounded(px(theme::radius::SM))
+                                    .when(this.query.is_empty() && ix > 0 && this.action_groups.is_some_and(|groups| groups.contains(&ix)), |item| {
+                                        item.border_t_1().border_color(c(p.border))
+                                    })
                                     .text_color(c(if row.pick.is_some() { p.text } else { p.text_muted }))
                                     .when(ix == selected, |d| d.bg(c(p.surface_active)))
                                     .hover(|d| d.bg(c(p.surface_hover)))
@@ -1080,7 +1115,11 @@ impl Render for Picker {
                                 let item = if stacked {
                                     item.child(div().min_w_0().flex_1().flex().flex_col().child(label.truncate()).children(detail.map(gpui::Div::truncate)))
                                 } else {
-                                    item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6))).children(detail.map(gpui::Div::flex_1))
+                                    if action_menu {
+                                        item.child(label.min_w_0().flex_1().truncate()).children(detail.map(|detail| detail.max_w(px(92.)).truncate()))
+                                    } else {
+                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6))).children(detail.map(gpui::Div::flex_1))
+                                    }
                                 };
                                 item.when_some(row.keys.clone(), |d, keys| {
                                     // A chord ("⌘K ⌘T") is split on spaces: one chip per keypress.
@@ -1110,7 +1149,7 @@ impl Render for Picker {
                 .track_scroll(self.scroll.clone())
                 .w_full()
                 .min_w_0()
-                .h(px((rows as f32 * row_height).min(MAX_ROWS as f32 * ROW_H)));
+                .h(px((rows as f32 * row_height).min(max_rows as f32 * ROW_H)));
                 div().relative().min_w_0().overflow_hidden().child(list).child(self.painted.probe(PickFrame::List)).into_any_element()
             })
             .when_some(footer, |d, f| d.child(div().px(px(theme::SPACE[4])).text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(f)))

@@ -194,6 +194,7 @@ impl DatabasePage {
         if available {
             semantic = semantic.on_entity(cx.entity().downgrade(), move |page, window, cx| page.sort_column(tab_id, &wire_column, window, cx));
         }
+        let filter = self.sqlite_column_filter_button(tab_id, column, p, cx);
         let debug_column = name.clone();
         let element = div()
             .id(SharedString::from(format!("sqlite-column-{tab_id}-{name}")))
@@ -201,12 +202,13 @@ impl DatabasePage {
             .relative()
             .flex_none()
             .child(control(semantic))
-            .child(grid_cell_sized(label.clone(), false, width, p))
+            .child(grid_cell_sized(label.clone(), false, width, p).when(filter.is_some(), |cell| cell.pr(px(grid::FILTER_HEADER_PADDING))))
             .when(available, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(c(p.surface_hover)))
                     .on_click(cx.listener(move |page, _, window, cx| page.sort_column(tab_id, &name, window, cx)))
             })
+            .children(filter)
             .into_any_element();
         (element, label)
     }

@@ -947,7 +947,6 @@ fn run_sqlserver_edit_workflow(
     assert!(audit::recent().unwrap().is_empty());
 
     click(cx, "postgres-edit-data");
-    keys(cx, "down enter");
     assert!(page.read_with(cx, |page, _| page.postgres.editing_armed()));
     if let Some((directory, _)) = mock {
         assert!(operations(directory).lines().any(|op| op == "relation-structure"));
@@ -957,32 +956,44 @@ fn run_sqlserver_edit_workflow(
     }
     click(cx, "postgres-edit-cell");
     keys(cx, "enter");
-    let options = page.update_in(cx, |page, window, cx| {
-        let picker = page.a11y_picker().expect("SQL Server editable columns");
-        picker.read(cx).a11y_view(10, window).rows.into_iter().map(|(label, _)| label).collect::<Vec<_>>()
-    });
+    let options_in_panel = |cx: &mut VisualTestContext| {
+        assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+        let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
+        let tree = snapshot.to_tree();
+        let (_, panel) = tree.nodes.iter().find(|(_, node)| node.role() == accesskit::Role::ListBox).expect("native edit choices");
+        panel
+            .children()
+            .iter()
+            .filter_map(|id| tree.nodes.iter().find(|(node, _)| node == id).and_then(|(_, node)| node.label().map(str::to_owned)))
+            .collect::<Vec<_>>()
+    };
+    let select_option = |cx: &mut VisualTestContext, value: &str| {
+        let keys_for_label = value.chars().map(|ch| ch.to_string()).collect::<Vec<_>>().join(" ");
+        keys(cx, &format!("{keys_for_label} enter"));
+    };
+    let options = options_in_panel(cx);
     assert_eq!(options.iter().map(String::as_str).collect::<Vec<_>>(), editable_columns, "only supported non-key columns can be edited");
     if let Some([name, ..]) = required {
-        choose(cx, name);
+        select_option(cx, name);
         assert!(cx.debug_bounds("postgres-stage-null").is_none(), "a required value cannot be replaced by NULL");
         click(cx, "postgres-cancel-edit-cell");
         click(cx, "postgres-edit-cell");
         keys(cx, "enter");
-        choose(cx, column);
+        select_option(cx, column);
         click(cx, "postgres-stage-null");
         assert!(cx.debug_bounds("postgres-review-edit").is_some(), "a nullable value can stage NULL");
         assert!(!has_review(cx));
         click(cx, "postgres-discard-edit");
         click(cx, "postgres-edit-cell");
         keys(cx, "enter");
-        choose(cx, column);
+        select_option(cx, column);
         keys(cx, if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         cx.simulate_input(invalid.expect("width or scale rejection value"));
         cx.run_until_parked();
         click(cx, "postgres-stage-cell");
         assert!(cx.debug_bounds("postgres-stage-cell").is_some(), "a value outside width or scale cannot be staged");
     } else {
-        choose(cx, column);
+        select_option(cx, column);
         assert!(cx.debug_bounds("postgres-stage-null").is_none(), "SQL Server integer edits cannot set NULL");
     }
     keys(cx, if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
@@ -1003,16 +1014,12 @@ fn run_sqlserver_edit_workflow(
     if is_batch {
         for (column, value) in [("caption", BATCH_TEXT[1]), ("amount", BATCH_AMOUNT[1])] {
             click(cx, "postgres-edit-cell");
-            let rows = page.update_in(cx, |page, window, cx| {
-                page.a11y_picker().unwrap().read(cx).a11y_view(10, window).rows.into_iter().map(|(label, _)| label).collect::<Vec<_>>()
-            });
+            let rows = options_in_panel(cx);
             assert_eq!(rows, ["Row 1"], "staged SQL Server edits bind the row picker to a single row");
             keys(cx, "enter");
-            let options = page.update_in(cx, |page, window, cx| {
-                page.a11y_picker().unwrap().read(cx).a11y_view(10, window).rows.into_iter().map(|(label, _)| label).collect::<Vec<_>>()
-            });
+            let options = options_in_panel(cx);
             assert!(options.iter().all(|name| name != "quantity"), "staged columns cannot be selected twice");
-            choose(cx, column);
+            select_option(cx, column);
             keys(cx, if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
             cx.simulate_input(value);
             cx.run_until_parked();
@@ -1031,18 +1038,7 @@ fn run_sqlserver_edit_workflow(
         assert_eq!(read_rows(), initial, "review changed a live SQL Server row");
     }
     click(cx, "postgres-apply-edit");
-    keys(cx, "escape");
-    assert!(has_review(cx));
-    if let Some((directory, _)) = mock {
-        assert!(!directory.join("applied").exists(), "dismissing confirmation must never dispatch Apply");
-    } else {
-        assert_eq!(read_rows(), initial, "dismissing confirmation changed a live SQL Server row");
-    }
-    assert!(audit::recent().unwrap().is_empty());
-
-    click(cx, "postgres-apply-edit");
-    keys(cx, "down enter");
-    assert!(page.read_with(cx, |page, _| matches!(page.postgres.notice, Some(Notice::EditApplied))));
+    assert!(page.read_with(cx, |page, _| page.postgres.picker.is_none() && matches!(page.postgres.notice, Some(Notice::EditApplied))));
     let updated = preview_rows(cx);
     assert_eq!(updated[0][0..2], [cell("1"), cell(after)]);
     if is_batch {

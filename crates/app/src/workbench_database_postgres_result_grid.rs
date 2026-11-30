@@ -60,16 +60,18 @@ impl DatabasePage {
         let indices = column_widths.map_or_else(|| (0..preview.columns.len()).collect(), |layout| layout.visible(&preview.columns));
         let all_widths = column_widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |layout| layout.widths(&preview.columns, |_| COLUMN_WIDTH));
         let widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
-        let width = px(widths.iter().sum());
+        let data = view == WorkspaceView::Data;
+        let gutter = if data { grid::ROW_SELECTOR_WIDTH } else { 0. };
+        let width = px(widths.iter().sum::<f32>() + gutter);
         let scroll_x = navigation.x.clone();
         let pin_available = !query_plan && widths.len() >= 2;
         let pinned = pin_available && column_widths.is_some_and(|layout| layout.first_pinned(&preview.columns));
-        let effective = pinned && pin_fits(&scroll_x, widths[0]);
-        let pinned_width = if pinned { widths[0] } else { 0. };
+        let pinned_width = if pinned { widths[0] + gutter } else { 0. };
+        let effective = pinned && pin_fits(&scroll_x, pinned_width);
         let pin_probe = pinned.then(|| grid_pin::viewport_probe(&scroll_x, pinned_width, effective, cx));
         let target = postgres_browse::Target { identity, tab_id: document_id };
         let can_browse = self.document_switch_allowed(cx) && !session.data.edit.has_pending();
-        let mut left = 0.;
+        let mut left = gutter;
         let mut headers = indices.iter().zip(&widths).enumerate().map(|(position, (&column, &width))| {
             let name = &preview.columns[column];
             let column_start = left;
@@ -100,15 +102,21 @@ impl DatabasePage {
             }
         });
         let first = if pinned { headers.next() } else { None };
-        let strip = div().size_full().flex().bg(c(p.surface)).when(pinned, |strip| strip.child(div().w(px(pinned_width)).flex_none())).children(headers);
+        let strip = div()
+            .size_full()
+            .flex()
+            .bg(c(p.surface))
+            .when(pinned, |strip| strip.child(div().w(px(pinned_width)).flex_none()))
+            .when(data && !pinned, |strip| strip.child(grid::row_selector_header(p)))
+            .children(headers);
         let headers = if let Some(first) = first {
-            pin_first_column(strip, div().size_full().bg(c(p.surface)).child(first), &scroll_x, pinned_width).size_full().into_any_element()
+            let pinned_header = div().size_full().flex().bg(c(p.surface)).when(data, |row| row.child(grid::row_selector_header(p))).child(first);
+            pin_first_column(strip, pinned_header, &scroll_x, pinned_width).size_full().into_any_element()
         } else {
             strip.into_any_element()
         };
         let count = ResultCount::new(preview).label();
         let announced_count = if query_plan { format!("{title} · {count}") } else { count.clone() };
-        let data = view == WorkspaceView::Data;
         let row_mode = (data && rows > 0).then_some(session.data.row_inspector).flatten();
         let toolbar = div()
             .flex()
@@ -141,6 +149,7 @@ impl DatabasePage {
                     .child(control(Control::live_status(t("Database Manager"), count_id, announced_count)))
                     .child(count),
             )
+            .children(navigation.row_selection.summary().map(|summary| div().text_color(c(p.text_muted)).child(summary)))
             .when(
                 view == WorkspaceView::Data
                     && (session.endpoint.engine.supports_full_workspace() || session.data.selected.as_ref().is_some_and(|relation| relation.kind == "table")),
@@ -200,6 +209,24 @@ impl DatabasePage {
                     .border_t_1()
                     .border_color(c(p.border))
                     .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
+                        if data && event.keystroke.key == "space" && event.keystroke.modifiers.shift {
+                            if let Some(row) =
+                                page.postgres.session.as_ref().filter(|session| key.is_current(session)).map(|session| session.data.data_grid.cursor)
+                            {
+                                page.select_postgres_grid_row(key, row, grid::RowSelect::Replace, window, cx);
+                            }
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if data
+                            && event.keystroke.key == "escape"
+                            && let Some(session) = page.postgres.session.as_mut().filter(|session| key.is_current(session))
+                            && session.data.data_grid.row_selection.clear()
+                        {
+                            cx.notify();
+                            cx.stop_propagation();
+                            return;
+                        }
                         if data && event.keystroke.key == "escape" && row_mode.is_some() {
                             page.apply_postgres_row_action(key, RowAction::Close, window, cx);
                             cx.stop_propagation();
@@ -210,7 +237,7 @@ impl DatabasePage {
                             cx.stop_propagation();
                             return;
                         }
-                        if page.scroll_postgres_grid(key, event.keystroke.key.as_str(), cx) {
+                        if page.scroll_postgres_grid(key, event.keystroke.key.as_str(), event.keystroke.modifiers.shift, cx) {
                             cx.stop_propagation();
                         }
                     }))
@@ -256,10 +283,12 @@ impl DatabasePage {
                                             pinned: first.as_deref().map(|first| (first, &scroll_x)),
                                             palette: &palette,
                                             staged,
+                                            edit: (data && session.data.edit.armed).then_some((key, session.data.edit.revision)),
+                                            row_selection: data.then_some((key, &session.data.data_grid.row_selection)),
                                         };
                                         range
                                             .filter_map(|index| {
-                                                let row = postgres_grid_row(preview, index, &layout)?;
+                                                let row = postgres_grid_row(preview, index, &layout, cx)?;
                                                 Some(row.when(data, |row| {
                                                     row.when(row_mode.is_some() && index == session.data.data_grid.cursor, |row| {
                                                         row.bg(c(palette.surface_active))
@@ -301,10 +330,23 @@ impl DatabasePage {
             return;
         }
         session.data.data_grid.cursor = row;
+        session.data.data_grid.row_selection.clear();
         window.focus(&session.data.data_grid.focus);
         if inspect {
             session.data.row_inspector = Some(RowMode::Form);
         }
+        cx.notify();
+    }
+
+    fn select_postgres_grid_row(&mut self, key: GridKey, row: usize, mode: grid::RowSelect, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.view == WorkspaceView::Data && key.is_current(session)) else { return };
+        if session.data.preview.as_ref().is_none_or(|preview| row >= preview.rows.len()) {
+            return;
+        }
+        let navigation = &mut session.data.data_grid;
+        navigation.cursor = row;
+        navigation.row_selection.apply(row, mode);
+        window.focus(&navigation.focus);
         cx.notify();
     }
 
@@ -450,10 +492,11 @@ impl DatabasePage {
             WorkspaceView::Sql if session.sql.has_query_result() => &session.sql.result.as_ref()?.active().preview,
             _ => return None,
         };
-        Some(fitted_width(preview, column, heading, window, postgres_cell_text))
+        let padding = if key.view == WorkspaceView::Data { grid::FILTER_HEADER_PADDING } else { grid::CELL_PADDING };
+        Some(fitted_width(preview, column, heading, padding, window, postgres_cell_text))
     }
 
-    fn scroll_postgres_grid(&mut self, grid_key: GridKey, key: &str, cx: &mut Context<Self>) -> bool {
+    fn scroll_postgres_grid(&mut self, grid_key: GridKey, key: &str, extend: bool, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.postgres.session.as_mut().filter(|session| grid_key.is_current(session)) else {
             return false;
         };
@@ -482,6 +525,7 @@ impl DatabasePage {
             }
             "up" | "down" => {
                 let last = preview.rows.len().saturating_sub(1);
+                let previous = navigation.cursor;
                 let strategy = if key == "up" {
                     navigation.cursor = navigation.cursor.saturating_sub(1);
                     ScrollStrategy::Top
@@ -489,6 +533,14 @@ impl DatabasePage {
                     navigation.cursor = (navigation.cursor + 1).min(last);
                     ScrollStrategy::Bottom
                 };
+                if grid_key.view == WorkspaceView::Data && extend && !preview.rows.is_empty() {
+                    if navigation.row_selection.rows().is_empty() {
+                        navigation.row_selection.apply(previous, grid::RowSelect::Replace);
+                    }
+                    navigation.row_selection.apply(navigation.cursor, grid::RowSelect::Extend);
+                } else if !navigation.row_selection.rows().is_empty() {
+                    navigation.row_selection.apply(navigation.cursor, grid::RowSelect::Replace);
+                }
                 navigation.y.scroll_to_item(navigation.cursor, strategy);
             }
             _ => return false,
@@ -507,10 +559,18 @@ struct RowLayout<'a> {
     pinned: Option<(&'a str, &'a ScrollHandle)>,
     palette: &'a Palette,
     staged: &'a [edit_ui::Draft],
+    edit: Option<(GridKey, u64)>,
+    row_selection: Option<(GridKey, &'a grid::RowSelection)>,
 }
 
-fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>) -> Option<gpui::Stateful<gpui::Div>> {
-    let RowLayout { width, widths, indices, columns, names, pinned, palette: p, staged } = *layout;
+fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>, cx: &mut Context<DatabasePage>) -> Option<gpui::Stateful<gpui::Div>> {
+    let RowLayout { width, widths, indices, columns, names, pinned, palette: p, staged, edit, row_selection } = *layout;
+    let selected = row_selection.is_some_and(|(_, selection)| selection.rows().contains(&index));
+    let selector = row_selection.map(|(key, _)| {
+        grid::row_selector("postgres-row-selector", index, selected, p, cx, move |page, mode, window, cx| {
+            page.select_postgres_grid_row(key, index, mode, window, cx)
+        })
+    });
     let row = preview.rows.get(index)?;
     let render_cell = |position: usize, column: usize, cell: &Cell, name: &str| {
         let change = staged.iter().find_map(|draft| match draft {
@@ -522,20 +582,54 @@ fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>) ->
             edit_ui::Draft::Delete { row } if *row == index => Some(StagedCell::Delete),
             _ => None,
         });
-        postgres_grid_cell(index, column, cell, name, widths[position], change, p)
+        let cell = postgres_grid_cell(index, column, cell, name, widths[position], change, p);
+        if let Some((key, revision)) = edit {
+            cell.id(("postgres-editable-grid-cell", index * preview.columns.len() + column))
+                .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
+                    if event.click_count() > 1
+                        && page.postgres.session.as_ref().is_some_and(|session| key.is_current(session))
+                        && page.edit_postgres_grid_cell((key.identity, key.document_id), revision, index, column, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                }))
+                .into_any_element()
+        } else {
+            cell.into_any_element()
+        }
     };
     let cells = indices.iter().enumerate().skip(columns.range.start).take(columns.range.len()).zip(names);
+    let (pinned_selector, scrolling_selector) = if pinned.is_some() { (selector, None) } else { (None, selector) };
+    let gutter = if row_selection.is_some() { grid::ROW_SELECTOR_WIDTH } else { 0. };
     let strip = div()
         .size_full()
         .flex()
+        .when(pinned.is_some() && gutter > 0., |row| row.child(div().flex_none().w(px(gutter))))
+        .children(scrolling_selector)
         .when(columns.before > 0., |row| row.child(div().w(px(columns.before)).flex_none()))
         .children(cells.filter_map(|((position, &column), name)| row.get(column).map(|cell| render_cell(position, column, cell, name))))
         .when(columns.after > 0., |row| row.child(div().w(px(columns.after)).flex_none()));
-    let result = div().id(("postgres-grid-row", index)).w(width).min_w_full().h(px(ROW_HEIGHT)).when(index % 2 == 1, |row| row.bg(c(p.surface)));
+    let result = div()
+        .id(("postgres-grid-row", index))
+        .w(width)
+        .min_w_full()
+        .h(px(ROW_HEIGHT))
+        .when(index % 2 == 1, |row| row.bg(c(p.surface)))
+        .when(selected, |row| row.bg(c(p.surface_active)));
     if let Some((name, scroll)) = pinned {
         let first_column = indices[0];
-        let first = render_cell(0, first_column, row.get(first_column)?, name).bg(c(if index % 2 == 1 { p.surface } else { p.bg }));
-        Some(result.child(pin_first_column(strip, first, scroll, widths[0]).size_full()))
+        let first = div()
+            .flex()
+            .bg(c(if selected {
+                p.surface_active
+            } else if index % 2 == 1 {
+                p.surface
+            } else {
+                p.bg
+            }))
+            .children(pinned_selector)
+            .child(render_cell(0, first_column, row.get(first_column)?, name));
+        Some(result.child(pin_first_column(strip, first, scroll, widths[0] + gutter).size_full()))
     } else {
         Some(result.child(strip))
     }

@@ -102,18 +102,29 @@ impl Endpoint {
         }
         if self.engine == Engine::SqlServer {
             return self.port != 0
-                && Self::valid_sqlserver_login(&self.user)
-                && Self::valid_sqlserver_name(&self.database)
+                && Self::valid_user(self.engine, &self.user)
+                && Self::valid_database(self.engine, &self.database)
                 && valid_endpoint_host(&self.host)
                 && self.ssh_bastion().is_none()
                 && !self.client_identity_required();
         }
-        let valid_name = |name: &str| !name.trim().is_empty() && name.chars().count() <= 256 && !name.chars().any(char::is_control);
         self.port != 0
-            && valid_name(&self.user)
-            && valid_name(&self.database)
+            && Self::valid_user(self.engine, &self.user)
+            && Self::valid_database(self.engine, &self.database)
             && valid_endpoint_host(&self.host)
             && self.ssh_bastion().is_none_or(|alias| valid_ssh_bastion(alias) && !self.client_identity_required())
+    }
+
+    pub(super) fn valid_user(engine: Engine, value: &str) -> bool {
+        if engine == Engine::SqlServer { Self::valid_sqlserver_login(value) } else { Self::valid_database(engine, value) }
+    }
+
+    pub(super) fn valid_database(engine: Engine, value: &str) -> bool {
+        if engine == Engine::SqlServer {
+            Self::valid_sqlserver_name(value)
+        } else {
+            !value.trim().is_empty() && value.chars().count() <= 256 && !value.chars().any(char::is_control)
+        }
     }
 
     pub(super) fn valid_sqlserver_login(value: &str) -> bool {

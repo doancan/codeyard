@@ -11,6 +11,7 @@ impl DatabasePage {
             && self.table_designer.is_none()
             && self.schema_diagram.is_none()
             && self.result_analysis.is_none()
+            && !self.postgres.connection_form_is_open()
             && !self.notebook.as_ref().is_some_and(crate::workbench::database_glue::notebook::Notebook::visible)
             && !self.busy
             && self.inline_picker.is_none()

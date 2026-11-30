@@ -1263,6 +1263,8 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         assert_eq!(output.snapshot.preview.rows, [vec![cell("alpha")]]);
         assert_eq!(output.parameters, ["filter_1"]);
     });
+    cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+    cx.run_until_parked();
     click(cx, "database-design-table");
     cx.simulate_input("drafted table");
     click(cx, "table-designer-column-name-0");
@@ -1272,14 +1274,31 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     click(cx, "designer-column-key-0");
     click(cx, "table-designer-add");
     cx.simulate_input("label");
-    cx.run_until_parked();
+    click(cx, "designer-column-default-1");
+    cx.simulate_input("fixture's label");
+    click(cx, "designer-column-unique-1");
+    click(cx, "designer-column-up-1");
     click(cx, "table-designer-copy");
     let ddl = page.update_in(cx, |_, _, cx| cx.read_from_clipboard().unwrap().text().unwrap());
     assert!(ddl.contains("PRIMARY KEY (\"order id\")"));
+    assert!(ddl.find("\"label\"").unwrap() < ddl.find("\"order id\"").unwrap());
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     connection.execute_batch(&ddl).unwrap();
-    connection.execute("INSERT INTO \"drafted table\" VALUES (7, 'fixture')", []).unwrap();
-    assert!(connection.execute("INSERT INTO \"drafted table\" VALUES (7, 'duplicate')", []).is_err());
+    connection.execute("INSERT INTO \"drafted table\" (\"order id\") VALUES (7)", []).unwrap();
+    assert_eq!(connection.query_row("SELECT label FROM \"drafted table\"", [], |row| row.get::<_, String>(0)).unwrap(), "fixture's label");
+    assert!(connection.execute("INSERT INTO \"drafted table\" VALUES ('another label', 7)", []).is_err(), "primary key");
+    assert!(connection.execute("INSERT INTO \"drafted table\" (\"order id\") VALUES (8)", []).is_err(), "unique default");
+    let split_name = cx.debug_bounds("table-designer-name").unwrap();
+    let split_preview = cx.debug_bounds("table-designer-ddl").unwrap();
+    assert!(split_name.right() < split_preview.left(), "{split_name:?} should be left of {split_preview:?}");
+    cx.simulate_resize(gpui::size(px(950.), px(800.)));
+    cx.run_until_parked();
+    let stacked_name = cx.debug_bounds("table-designer-name").unwrap();
+    let stacked_preview = cx.debug_bounds("table-designer-ddl").unwrap();
+    assert!(stacked_name.bottom() < stacked_preview.top());
+    assert!((stacked_name.left() - stacked_preview.left()).abs() < px(2.));
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
     click(cx, "table-designer-close");
     click(cx, "database-open-object");
     choose(cx, "main.account_codes");
@@ -1486,8 +1505,16 @@ fn native_database_object_finder_follows_sqlite_schema_refresh_and_connection(cx
     assert_eq!(search(cx, "Original object"), [r#"main."Original object""#]);
     press(cx, "enter");
     verify_active(cx, "Original object", "first");
+    let grid = cx.debug_bounds("sqlite-grid-scroll").expect("table preview");
+    let tabs = cx.debug_bounds("sqlite-tab-strip").expect("SQL and data tabs");
     assert!(search(cx, "Other connection").is_empty());
-    press(cx, "escape");
+    assert!(cx.debug_bounds("database-picker-popup").is_some());
+    assert_eq!(cx.debug_bounds("sqlite-grid-scroll"), Some(grid));
+    assert_eq!(cx.debug_bounds("sqlite-tab-strip"), Some(tabs));
+    cx.simulate_click(gpui::point(grid.right() - px(12.), grid.bottom() - px(12.)), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+    verify_active(cx, "Original object", "first");
 
     source.execute_batch(r#"ALTER TABLE "Original object" RENAME TO "Updated.object"; CREATE TABLE fresh_catalog (value_new INTEGER);"#).unwrap();
     assert!(search(cx, "Updated.object").is_empty(), "the finder initially uses the existing catalog");
@@ -2162,6 +2189,11 @@ fn native_database_pages_filters_sorts_and_copies_the_current_preview(cx: &mut g
         Some(Page::Database(page)) => page,
         _ => panic!("Database Manager did not open"),
     });
+    cx.run_until_parked();
+    let landing = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+    for label in ["Connections", "Tables and views"] {
+        assert!(landing.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Heading && node.label() == Some(label)));
+    }
     page.update_in(cx, |page, window, cx| page.load(path.clone(), window, cx));
     cx.run_until_parked();
     let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
@@ -2288,6 +2320,56 @@ fn native_database_pages_filters_sorts_and_copies_the_current_preview(cx: &mut g
 }
 
 #[gpui::test]
+fn database_connection_menu_stays_beside_sidebar_and_leaves_the_table_fixed(cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("demo.sqlite");
+    rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE sample (id INTEGER); INSERT INTO sample VALUES (1);").unwrap();
+    let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+    let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+        Some(Page::Database(page)) => page.clone(),
+        _ => panic!("Database Manager did not open"),
+    });
+    page.update_in(cx, |page, window, cx| page.load(path, window, cx));
+    cx.run_until_parked();
+    page.update_in(cx, |page, window, cx| page.open_relation(0, window, cx));
+    cx.run_until_parked();
+
+    let grid = cx.debug_bounds("sqlite-grid-scroll").expect("table grid");
+    let tabs = cx.debug_bounds("sqlite-tab-strip").expect("table tabs");
+    let sidebar = cx.debug_bounds("database-connection-tree").expect("connection sidebar");
+    let trigger = cx.debug_bounds("postgres-probe").expect("connection actions");
+    assert!(sidebar.contains(&trigger.center()));
+
+    cx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("database-picker-popup").expect("connection menu");
+    assert!(
+        menu.left() >= trigger.right() && (menu.top() - trigger.top()).abs() <= px(2.),
+        "the menu opens beside the sidebar action: menu {menu:?}, trigger {trigger:?}",
+    );
+    assert_eq!(cx.debug_bounds("sqlite-grid-scroll"), Some(grid));
+    assert_eq!(cx.debug_bounds("sqlite-tab-strip"), Some(tabs));
+    page.update_in(cx, |page, window, cx| {
+        let view = page.a11y_picker().unwrap().read(cx).a11y_view(20, window);
+        assert!(view.input.is_none(), "the action menu starts with the commands visible");
+    });
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+    assert!(page.update_in(cx, |page, window, _| page.toolbar_focus[ToolbarAction::ProbePostgres as usize].is_focused(window)));
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.a11y_picker().is_some()));
+    cx.simulate_click(gpui::point(grid.right() - px(15.), grid.bottom() - px(15.)), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));
+    assert_eq!(cx.debug_bounds("sqlite-grid-scroll"), Some(grid));
+}
+
+#[gpui::test]
 fn native_sqlite_combines_browse_filters_and_ordered_sorts_across_tabs(cx: &mut gpui::TestAppContext) {
     let _english = crate::i18n::LangGuard::set("en");
     let scratch = tempfile::tempdir().expect("disposable browse fixture");
@@ -2298,7 +2380,9 @@ fn native_sqlite_combines_browse_filters_and_ordered_sorts_across_tabs(cx: &mut 
             "CREATE TABLE inventory (id INTEGER PRIMARY KEY, label TEXT, region TEXT, bucket INTEGER);
              WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<520)
              INSERT INTO inventory SELECT n, CASE WHEN n%4 IN (1,2) THEN 'listed' ELSE 'hidden' END,
-                CASE WHEN n%4 IN (1,3) THEN 'east' ELSE 'west' END, n%3 FROM seq;",
+                CASE WHEN n%4 IN (1,3) THEN 'east' ELSE 'west' END, n%3 FROM seq;
+             CREATE TABLE vendors (id INTEGER PRIMARY KEY);
+             INSERT INTO vendors VALUES (1);",
         )
         .unwrap();
 
@@ -2341,12 +2425,16 @@ fn native_sqlite_combines_browse_filters_and_ordered_sorts_across_tabs(cx: &mut 
     page.update_in(cx, |page, window, cx| page.load(path, window, cx));
     cx.run_until_parked();
     click(cx, "sqlite-relation-0");
-    click(cx, "sqlite-browse-filter");
-    choose(cx, "label");
+    click(cx, "sqlite-filter-column-label");
+    let inline = cx.debug_bounds("database-column-filter").expect("column filter stays inside the data tab");
+    assert!(inline.bottom() <= cx.debug_bounds("sqlite-column-label").expect("column header").top());
     choose(cx, "listed");
-    click(cx, "sqlite-browse-filter");
-    choose(cx, "Add filter");
-    choose(cx, "region");
+    page.read_with(cx, |page, cx| {
+        assert_eq!(page.a11y_picker().map(|picker| picker.read(cx).query()), None, "applying the filter dismisses its editor");
+        let filters = &page.tabs.active().unwrap().state.browse.filters;
+        assert_eq!(filters.iter().map(|filter| filter.value.as_str()).collect::<Vec<_>>(), ["listed"]);
+    });
+    click(cx, "sqlite-filter-column-region");
     choose(cx, "east");
 
     click(cx, "sqlite-browse-sort");
@@ -2379,6 +2467,12 @@ fn native_sqlite_combines_browse_filters_and_ordered_sorts_across_tabs(cx: &mut 
     assert_eq!(saved.2, Some(cells::CellPosition { row: 1, column: 1 }));
     assert_eq!(saved.3, expected[100..]);
 
+    click(cx, "sqlite-relation-1");
+    assert_eq!(browse(cx).3, [1], "a second table opens with its own data and browse state");
+    assert!(browse(cx).1.filters.is_empty());
+    click(cx, "sqlite-relation-0");
+    assert_eq!(browse(cx), saved, "returning to the first table preserves the browse state");
+
     page.update_in(cx, |page, window, _| window.focus(&page.tab_focus));
     cx.simulate_keystrokes("left");
     cx.run_until_parked();
@@ -2395,6 +2489,10 @@ fn native_sqlite_combines_browse_filters_and_ordered_sorts_across_tabs(cx: &mut 
     let expected_new_order: Vec<_> = (1..=520).rev().filter(|id| id % 4 == 1).take(100).collect();
     assert_eq!(promoted_ids, expected_new_order, "promoting a secondary sort retains its direction");
 
+    click(cx, "sqlite-filter-column-region");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace enter" } else { "ctrl-a backspace enter" });
+    cx.run_until_parked();
+    assert_eq!(browse(cx).1.filters, [first.filters[0].clone()], "clearing one column preserves the other filter");
     click(cx, "sqlite-clear-filter");
     let (_, cleared, _, unfiltered_ids) = browse(cx);
     assert!(cleared.filters.is_empty());
