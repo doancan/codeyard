@@ -2612,7 +2612,7 @@ The workspace changed. Open the source project and review its container configur
 Dev Container is ready. The current workspace or unsaved files changed, so it was not switched automatically. Connect through the Docker picker.	Geliştirme konteyneri hazır. Çalışma alanı veya kaydedilmemiş dosyalar değiştiği için otomatik geçiş yapılmadı. Docker seçicisinden bağlanın.
 Dev Container result: {}	Geliştirme konteyneri sonucu: {}
 Enable container environments (user settings only; disconnect containers before disabling)	Konteyner ortamlarını etkinleştir (yalnız kullanıcı ayarı; kapatmadan önce konteyner bağlantılarını kesin)
-Enable the native Database Manager (user settings only)	Yerleşik Veritabanı Yöneticisi'ni etkinleştir (yalnızca kullanıcı ayarı)
+Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)	Veritabanı Yöneticisi'ni etkinlik çubuğunda ve komut paletinde etkinleştir, zamanlanmış kurtarma işlerinin başlamasına izin ver (yalnızca kullanıcı ayarı)
 Disconnect the container before disabling the container module. Your open files are kept.	Konteyner modülünü kapatmadan önce konteyner bağlantısını kesin. Açık dosyalarınız korunur.
 Docker: Open Project in Dev Container…	Docker: Projeyi Geliştirme Konteynerinde Aç…
 Docker: Rebuild Dev Container…	Docker: Geliştirme Konteynerini Yeniden Derle…
@@ -5544,9 +5544,6 @@ Session UTC offset	Oturumun UTC ofseti
 Plan operators	Plan operatörleri
 Raw plan	Ham plan
 Visual plan	Görsel plan
-Operator	Operatör
 Estimated rows	Tahmini satır
 Estimated subtree cost	Tahmini dal maliyeti
 Level {level}	Düzey {level}
-1 operator	1 operatör
-{count} operators	{count} operatör

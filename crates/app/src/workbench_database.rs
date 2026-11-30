@@ -1460,5 +1460,8 @@ fn grid_cell_sized(value: String, subdued: bool, width: f32, p: &Palette) -> imp
 }
 
 #[cfg(test)]
+#[path = "workbench_database_settings_tests.rs"]
+mod settings_tests;
+#[cfg(test)]
 #[path = "workbench_database_tests.rs"]
 mod tests;
