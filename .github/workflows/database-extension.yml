@@ -89,19 +89,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          # The Windows app still gates installed code extensions on its sandbox check.
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            artifact_prefix: validation-
+        # A pull request builds one target of each family (Linux, Apple silicon, Windows); the slowest and dearest runner, the Intel
+        # Mac (about 16 minutes), and the Arm Linux one build on pushes to the long-lived branches and when started by hand.
+        # The Windows app still gates installed code extensions on its sandbox check (artifact prefix `validation-`).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-musl"},{"os":"macos-15","target":"aarch64-apple-darwin"},{"os":"windows-2025","target":"x86_64-pc-windows-msvc","artifact_prefix":"validation-"}]' || '[{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-musl"},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"},{"os":"macos-15","target":"aarch64-apple-darwin"},{"os":"macos-15-intel","target":"x86_64-apple-darwin"},{"os":"windows-2025","target":"x86_64-pc-windows-msvc","artifact_prefix":"validation-"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
