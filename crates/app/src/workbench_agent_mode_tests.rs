@@ -14,18 +14,18 @@ fn open_window(cx: &mut TestAppContext) -> gpui::WindowHandle<Workbench> {
 #[test]
 fn a_limit_message_outranks_an_attention_request_and_a_running_launcher() {
     let idle = Activity::Idle;
-    assert_eq!(status_of(false, true, Some(Finished::Attention), &idle, true), Status::Limit);
-    assert_eq!(status_of(false, false, Some(Finished::Attention), &idle, true), Status::Attention);
-    assert_eq!(status_of(false, false, None, &idle, true), Status::Running);
-    assert_eq!(status_of(false, false, None, &Activity::Running("claude".into()), false), Status::Running);
-    assert_eq!(status_of(false, false, None, &idle, false), Status::Idle);
+    assert_eq!(status_of(false, false, true, Some(Finished::Attention), &idle, true), Status::Limit);
+    assert_eq!(status_of(false, false, false, Some(Finished::Attention), &idle, true), Status::Attention);
+    assert_eq!(status_of(false, false, false, None, &idle, true), Status::Running);
+    assert_eq!(status_of(false, false, false, None, &Activity::Running("claude".into()), false), Status::Running);
+    assert_eq!(status_of(false, false, false, None, &idle, false), Status::Idle);
 }
 
 #[test]
 fn an_ended_launcher_session_is_done_and_an_ended_shell_is_idle() {
     let idle = Activity::Idle;
-    assert_eq!(status_of(true, false, None, &idle, true), Status::Done);
-    assert_eq!(status_of(true, true, Some(Finished::Attention), &idle, false), Status::Idle);
+    assert_eq!(status_of(true, false, false, None, &idle, true), Status::Done);
+    assert_eq!(status_of(true, false, true, Some(Finished::Attention), &idle, false), Status::Idle);
 }
 
 #[test]
@@ -37,9 +37,9 @@ fn the_last_line_is_the_last_row_with_text() {
 
 #[test]
 fn urgent_states_sort_before_the_rest() {
-    let mut all = [Status::Idle, Status::Done, Status::Running, Status::Limit, Status::Attention];
+    let mut all = [Status::Idle, Status::Done, Status::Running, Status::Failed, Status::Limit, Status::Attention];
     all.sort();
-    assert_eq!(all, [Status::Attention, Status::Limit, Status::Running, Status::Done, Status::Idle]);
+    assert_eq!(all, [Status::Attention, Status::Limit, Status::Failed, Status::Running, Status::Done, Status::Idle]);
     assert!(Status::Attention.needs_you() && Status::Limit.needs_you() && !Status::Running.needs_you());
 }
 
@@ -588,4 +588,171 @@ fn the_rail_is_drawn_with_the_panel_open_or_closed_and_a_diff_opens_a_closed_pan
     assert_eq!(right_of(first, &mut visual), (RightTab::Git, false));
     assert!(visual.debug_bounds("agent-mode-rail").is_some(), "and with it closed");
     let _ = second;
+}
+
+/// Shows the second project in the hub with its terminal focused, as the mode does when a project is picked.
+fn show_second_with_its_terminal_focused(
+    first: gpui::WindowHandle<Workbench>,
+    second: gpui::WindowHandle<Workbench>,
+    cx: &mut TestAppContext,
+) -> VisualTestContext {
+    first
+        .update(cx, |wb, window, cx| {
+            let peers = wb.agent_mode_peers(window, cx);
+            let peer = peers.iter().find(|p| p.id == second.window_id()).expect("listed");
+            wb.agent_mode_select(peer, 0, window, cx);
+        })
+        .unwrap();
+    let visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    visual
+}
+
+#[gpui::test]
+fn the_project_keys_work_while_a_terminal_has_the_keyboard(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    let mut visual = show_second_with_its_terminal_focused(first, second, cx);
+    assert_eq!(selected_of(first, &mut visual), Some(second.window_id()));
+    // The terminal binds the same chord to "next command"; in agent mode the chord walks the projects.
+    visual.simulate_keystrokes("cmd-alt-down");
+    visual.run_until_parked();
+    assert_eq!(selected_of(first, &mut visual), Some(first.window_id()), "next project, wrapping to the first");
+    visual.simulate_keystrokes("cmd-alt-up");
+    visual.run_until_parked();
+    assert_eq!(selected_of(first, &mut visual), Some(second.window_id()), "and back");
+}
+
+fn peer(id: u64, host: Option<&str>) -> Peer {
+    Peer {
+        id: gpui::WindowId::from(id),
+        name: "project".into(),
+        host: host.map(Into::into),
+        branch: None,
+        changes: 0,
+        terminals: Vec::new(),
+        launcher: false,
+        status: Status::Idle,
+        last_line: String::new(),
+        limit: None,
+        agent: None,
+        urgent_tab: 0,
+    }
+}
+
+#[test]
+fn the_project_shown_follows_the_filter_instead_of_staying_on_one_that_is_hidden() {
+    let peers = [peer(1, None), peer(2, Some("prod")), peer(3, Some("stage"))];
+    let id = |n: u64| gpui::WindowId::from(n);
+    let shown = |selected, scope| shown_peer(&peers, selected, scope).map(|p| p.id);
+    assert_eq!(shown(Some(id(1)), Scope::All), Some(id(1)));
+    assert_eq!(shown(Some(id(3)), Scope::Ssh), Some(id(3)), "a project the filter still lists stays");
+    assert_eq!(shown(Some(id(1)), Scope::Ssh), Some(id(2)), "a hidden choice gives way to the first one listed");
+    assert_eq!(shown(None, Scope::Local), Some(id(1)), "nothing chosen is the first of the list");
+    assert_eq!(shown(Some(id(2)), Scope::Local), Some(id(1)));
+    assert_eq!(shown_peer(&peers[1..], None, Scope::Local).map(|p| p.id), None, "nothing is listed");
+}
+
+#[gpui::test]
+fn changing_the_filter_moves_the_keyboard_with_the_project_shown(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    let mut visual = show_second_with_its_terminal_focused(first, second, cx);
+    // Both projects are on this computer: the SSH filter lists none, so the keyboard must not stay in a terminal that is gone.
+    first.update(&mut visual, |wb, window, cx| wb.agent_mode_set_scope(Scope::Ssh, window, cx)).unwrap();
+    visual.run_until_parked();
+    let theirs = second.read_with(&visual, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    let (focused, hidden, mode_focus) = first
+        .update(&mut visual, |wb, window, cx| {
+            let mode_focus = wb.chrome.agent_mode.as_ref().expect("on").focus.clone();
+            (window.focused(cx), theirs.focus_handle(cx), mode_focus)
+        })
+        .unwrap();
+    assert_ne!(focused, Some(hidden), "typing would reach a shell that is not on screen");
+    assert_eq!(focused, Some(mode_focus), "the keys of the mode keep working");
+}
+
+#[gpui::test]
+fn a_new_terminal_of_another_project_takes_the_keyboard_in_the_hub(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    first.update(cx, |wb, window, cx| wb.agent_mode_new_terminal(second.window_id(), window, cx)).unwrap();
+    cx.run_until_parked();
+    let fresh = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(1);
+    let (focused, wanted) = first.update(cx, |_, window, cx| (window.focused(cx), fresh.focus_handle(cx))).unwrap();
+    assert_eq!(focused, Some(wanted), "what is typed after the plus goes into the terminal it opened");
+}
+
+#[gpui::test]
+fn the_terminal_keys_act_on_the_project_shown_not_on_the_hubs_own(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    let mut visual = show_second_with_its_terminal_focused(first, second, cx);
+    first.update(&mut visual, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    visual.run_until_parked();
+    assert_eq!(second.read_with(&visual, |wb, _| wb.terminals_for_test().len()).unwrap(), 2, "the terminal opens in the project shown");
+    assert_eq!(first.read_with(&visual, |wb, _| wb.terminals_for_test().len()).unwrap(), 0, "and not in the window that draws it");
+    let tab = |visual: &mut VisualTestContext| first.read_with(visual, |wb, _| wb.chrome.agent_mode.as_ref().map(|m| m.tab).expect("on")).unwrap();
+    assert_eq!(tab(&mut visual), 1, "the new terminal is the tab shown");
+    first.update(&mut visual, |wb, window, cx| wb.focus_next_terminal(&FocusNextTerminal, window, cx)).unwrap();
+    assert_eq!(tab(&mut visual), 0, "the next terminal of the project shown, wrapping");
+    first.update(&mut visual, |wb, window, cx| wb.focus_previous_terminal(&FocusPreviousTerminal, window, cx)).unwrap();
+    assert_eq!(tab(&mut visual), 1);
+}
+
+#[gpui::test]
+fn closing_the_right_panel_gives_the_keyboard_back_to_the_terminal(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    let mut visual = show_second_with_its_terminal_focused(first, second, cx);
+    let theirs = second.read_with(&visual, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    // The keyboard is in the panel (stood in for by the window's own root), as after a click on a file or a commit box.
+    first.update(&mut visual, |wb, window, _| window.focus(&wb.focus_handle)).unwrap();
+    first.update(&mut visual, |wb, window, cx| wb.agent_mode_show_git(&AgentModeShowGit, window, cx)).unwrap();
+    visual.run_until_parked();
+    assert_eq!(right_of(first, &mut visual), (RightTab::Git, false), "the panel closed");
+    let (focused, wanted) = first.update(&mut visual, |_, window, cx| (window.focused(cx), theirs.focus_handle(cx))).unwrap();
+    assert_eq!(focused, Some(wanted));
+}
+
+#[gpui::test]
+fn a_second_terminal_that_waits_puts_its_project_under_needs_you(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    second.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    cx.run_until_parked();
+    let terms = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap();
+    assert_eq!(terms.len(), 2);
+    assert_eq!(status_of_second(first, second, cx), Status::Idle);
+    terms[1].update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;tests failed\x07", cx));
+    assert_eq!(status_of_second(first, second, cx), Status::Attention, "a dev server or a watcher in the second tab is not invisible");
+    let tab =
+        first.update(cx, |wb, window, cx| wb.agent_mode_peers(window, cx).into_iter().find(|p| p.id == second.window_id()).map(|p| p.urgent_tab)).unwrap();
+    assert_eq!(tab, Some(1), "and the tab that waits is the one to show");
+}
+
+#[gpui::test]
+fn walking_over_a_project_does_not_answer_what_it_asks(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;needs you\x07", cx));
+    assert_eq!(status_of_second(first, second, cx), Status::Attention);
+    first.update(cx, |wb, window, cx| wb.agent_mode_next_project(&AgentModeNextProject, window, cx)).unwrap();
+    assert_eq!(selected_of(first, cx), Some(second.window_id()));
+    assert_eq!(status_of_second(first, second, cx), Status::Attention, "passing through is not looking: it is answered when it is drawn");
+}
+
+#[test]
+fn a_launcher_session_that_ends_with_an_error_is_failed_not_done() {
+    let idle = Activity::Idle;
+    assert_eq!(status_of(true, true, false, None, &idle, true), Status::Failed);
+    assert_eq!(status_of(true, false, false, None, &idle, true), Status::Done);
+    assert_eq!(status_of(true, true, false, None, &idle, false), Status::Idle, "a shell that ended is only idle");
+    assert!(Status::Failed.needs_you(), "it lands under Needs you, where it is not missed");
+}
+
+#[gpui::test]
+fn a_pull_request_panel_is_made_again_when_its_project_changes_host(cx: &mut TestAppContext) {
+    let (first, second) = two_projects(cx);
+    let id = second.window_id();
+    let panel = |cx: &mut TestAppContext| first.update(cx, |wb, window, cx| wb.agent_mode_pulls(id, window, cx).map(|p| p.entity_id())).unwrap();
+    let before = panel(cx).expect("a panel");
+    assert_eq!(panel(cx), Some(before), "the same panel while nothing changed");
+    let other = first.read_with(cx, |wb, _| wb.remote.host.clone()).unwrap();
+    second.update(cx, |wb, _, _| wb.remote.host = other).unwrap();
+    assert_ne!(panel(cx), Some(before), "a panel that still asks the old host would list nothing, or an error");
 }
