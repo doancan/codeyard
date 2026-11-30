@@ -242,6 +242,10 @@ impl Workbench {
     }
 
     pub(super) fn new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        // In agent mode the terminal opens in the project shown, which is not always this window's own.
+        if self.agent_mode_route_new_terminal(window, cx) {
+            return;
+        }
         // Asked for while the window's terminals are being restored (`--terminal`, or quickly by hand): it opens once they
         // are back, on the window's session; opening it now would make the restore give up and run it outside the session.
         let restore_ahead = self.persist.pending_restore.is_some() && cx.global::<Settings>().restore_session;
@@ -726,10 +730,16 @@ impl Workbench {
 
     /// "Terminal: Focus Next Terminal" / "Focus Previous Terminal": round the list.
     pub(super) fn focus_next_terminal(&mut self, _: &FocusNextTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent_mode_route_cycle_terminal(1, window, cx) {
+            return;
+        }
         self.cycle_terminal(1, window, cx);
     }
 
     pub(super) fn focus_previous_terminal(&mut self, _: &FocusPreviousTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent_mode_route_cycle_terminal(-1, window, cx) {
+            return;
+        }
         self.cycle_terminal(-1, window, cx);
     }
 

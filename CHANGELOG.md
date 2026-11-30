@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Agent mode: *Cmd+Alt+Down / Up* walk the projects while a terminal has the keyboard (the terminal's *previous / next command* took them). A project that waits, runs or fails in a terminal other than its main one now shows in the list, and the tab that waits is the one shown when you walk to it. A launcher session that ends with an error is *Failed* (under *Needs you*) instead of *Done*. Stepping over a project no longer answers what it asks. *New Terminal* and *Focus Next / Previous Terminal* act on the project shown; a new terminal, a closing right panel and a changed filter leave the keyboard in a terminal that is on screen. The pull request panel follows a project that reconnects or changes folder.
 - Agents: a project picked with *Choose project…* is dropped when the window opens another workspace, so the tab follows the workspace again. *Continue with <account>…* is no longer offered for shared history (the conversation is already shared), and *Transfer context to…* is now *Copy context and open <CLI>…*, disabled for a CLI that is not installed.
 
 ### Changed
