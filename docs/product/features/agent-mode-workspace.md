@@ -58,7 +58,7 @@ Each criterion is one automated test (gpui test with real windows and terminals 
 - **Given** agent mode is on, **when** the person chooses *Open folder…* in the list's **+** menu and picks a folder, **then** a project
   for that folder is in the list, shown, and its terminal (or the empty state) has the keyboard.
 - **Given** the filter is *SSH*, **when** the **+** menu opens, **then** it offers hosts only; with *Local* it offers folders only; with
-  *All* both.
+  *All* both. (Delivered in two steps: until SSH hosts are added the **+** opens the folder picker directly and is hidden under *SSH*.)
 - **Given** the picker is cancelled, **then** nothing changes.
 - **Given** the folder no longer exists or cannot be read, **then** a notice says so and no project is added.
 - **Given** more than 32 projects are open, **then** *Open folder…* says why it cannot add another.
@@ -85,8 +85,8 @@ Each criterion is one automated test (gpui test with real windows and terminals 
   (unsaved changes are asked about or backed up as hot exit does; running programs are asked about as closing terminals does).
 - **Given** the project shown is closed, **then** the neighbour in the list is shown (not the first one) and has the keyboard.
 - **Given** the last project is closed, **then** the empty state shows what to do next; the hub does not close itself.
-- **Given** the hub's own window is the project (it is a project too), **then** closing it keeps the hub open on another project when
-  there is one, and otherwise leaves the mode.
+- **Given** the hub's own row, **then** it has no *Close*: its window is the hub, so closing it would close the hub. It is left with the
+  mode (*Back to editor*) or by closing the window as usual, which also gives back the windows the mode made.
 
 ### FR-5 Windows out of the way
 
@@ -215,7 +215,9 @@ exist when the mode starts need Q-001. Step 1 of *Delivery* is done; the others 
 Each step is green on its own (`scripts/check.sh`), keeps docs and tests in step with the code, and is one change.
 
 1. ~~**Spike**~~ done, see *Spike result*. The manual check of FR-5 (nothing on screen) is still owed.
-2. **Add local, close, no duplicates** (FR-1, FR-3, FR-4, FR-5 hidden creation).
+2. ~~**Add local, close, no duplicates**~~ (FR-1, FR-3, FR-4, FR-5 hidden creation) delivered with the row action *Open in its own window*,
+   which FR-5 asks for and which a hidden window needs to be reachable at all, and with the windows given back when the mode ends
+   or the hub window closes. Still owed: the manual look at the screen (nothing flashes, nothing in the Dock).
 3. **Add SSH and the connection state** (FR-2, FR-7).
 4. **Hide / show existing windows** (FR-5 rest).
 5. **Restore** (FR-6).
