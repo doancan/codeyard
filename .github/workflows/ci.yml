@@ -50,7 +50,7 @@ jobs:
   # On the self-hosted runner (ci05, a build directory that survives between runs) for this repository's own branches and pushes; a
   # pull request from a fork runs on a hosted runner instead, so no fork code reaches the maintainer's machine.
   clippy-linux:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci05"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
@@ -384,7 +384,7 @@ jobs:
   linux-tests:
     # Not for the pull request from develop into main: develop's own full run already tested the same commit.
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, ci05]
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24

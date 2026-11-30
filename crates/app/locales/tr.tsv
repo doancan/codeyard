@@ -2612,7 +2612,7 @@ The workspace changed. Open the source project and review its container configur
 Dev Container is ready. The current workspace or unsaved files changed, so it was not switched automatically. Connect through the Docker picker.	Geliştirme konteyneri hazır. Çalışma alanı veya kaydedilmemiş dosyalar değiştiği için otomatik geçiş yapılmadı. Docker seçicisinden bağlanın.
 Dev Container result: {}	Geliştirme konteyneri sonucu: {}
 Enable container environments (user settings only; disconnect containers before disabling)	Konteyner ortamlarını etkinleştir (yalnız kullanıcı ayarı; kapatmadan önce konteyner bağlantılarını kesin)
-Enable the native Database Manager (user settings only)	Yerleşik Veritabanı Yöneticisi'ni etkinleştir (yalnızca kullanıcı ayarı)
+Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)	Veritabanı Yöneticisi'ni etkinlik çubuğunda ve komut paletinde etkinleştir, zamanlanmış kurtarma işlerinin başlamasına izin ver (yalnızca kullanıcı ayarı)
 Disconnect the container before disabling the container module. Your open files are kept.	Konteyner modülünü kapatmadan önce konteyner bağlantısını kesin. Açık dosyalarınız korunur.
 Docker: Open Project in Dev Container…	Docker: Projeyi Geliştirme Konteynerinde Aç…
 Docker: Rebuild Dev Container…	Docker: Geliştirme Konteynerini Yeniden Derle…
@@ -4638,12 +4638,8 @@ Column suggestions are unavailable. Table suggestions are still available.	Sütu
 Data	Veri
 Results	Sonuçlar
 SQL	SQL editörü
-Apply reviewed edits?	İncelenen düzenlemeler uygulansın mı?
 Apply changes	Değişiklikleri uygula
-Apply changes…	Değişiklikleri uygula…
 Apply or discard the staged edits before changing connections.	Bağlantıyı değiştirmeden önce hazırlanan düzenlemeleri uygulayın veya atın.
-Apply reviewed edits	İncelenen değişiklikleri uygula
-Apply {} reviewed edits to {}?	İncelenen {0} değişiklik {1} tablosuna uygulansın mı?
 Applying reviewed edits…	İncelenen düzenlemeler uygulanıyor…
 Cancel cell edit	Hücre düzenlemesini iptal et
 Choose a column to edit	Düzenlenecek sütunu seçin
@@ -4652,13 +4648,9 @@ Choose environment	Ortamı seç
 Connection environment	Bağlantı ortamı
 Edit cell…	Hücreyi düzenle…
 Edit data	Veriyi düzenle
-Enable reviewed row edits for {} in the {} environment for this session?	{1} ortamındaki {0} bağlantısı için bu oturumda incelemeli satır düzenleme açılsın mı?
-Enable row editing	Satır düzenlemeyi aç
-Enable row editing?	Satır düzenleme açılsın mı?
 Enter a different decimal value that fits without rounding.	Yuvarlama gerektirmeden sütuna sığan farklı bir ondalık değer girin.
 Enter a different text value that fits the column.	Sütuna sığan farklı bir metin değeri girin.
 Enter a different value of up to 1,024 bytes or choose a different cell.	En fazla 1.024 baytlık farklı bir değer girin veya başka bir hücre seçin.
-The database checks the column and primary key before you can apply the change.	Veritabanı değişiklik uygulanmadan önce sütunu ve birincil anahtarı denetler.
 The database could not prepare these edits. Check the primary key, column values, and permissions.	Veritabanı düzenlemeleri hazırlayamadı. Birincil anahtarı, sütun değerlerini ve izinleri kontrol edin.
 The database did not confirm the commit. Reload the table and verify the affected rows before editing again.	Veritabanı işlemi onaylamadı. Yeniden düzenlemeden önce tabloyu yenileyip etkilenen satırları doğrulayın.
 The database rejected the reviewed edits. Discard the draft and refresh the table to inspect its current values.	Veritabanı incelenen düzenlemeleri reddetti. Güncel değerleri görmek için taslağı atın ve tabloyu yenileyin.
@@ -4697,14 +4689,12 @@ Clear reviewed changes	İncelenen değişiklikleri temizle
 Compare the refreshed table with the reviewed changes before clearing them.	Temizlemeden önce yenilenen tabloyu incelenen değişikliklerle karşılaştırın.
 Delete row {}	{0}. satırı sil
 Delete row…	Satırı sil…
-Deletion is staged for review. Only complete rows without staged changes are listed.	Silme işlemi incelemeye alınır. Liste, tamamı okunmuş ve bekleyen değişikliği olmayan satırları gösterir.
 Edit staged insert…	Taslak eklemeyi düzenle…
 Enter a value of up to 1,024 bytes.	En fazla 1.024 baytlık bir değer girin.
 Insert	Ekle
 Insert row	Satır ekle
 Insert row…	Satır ekle…
 Insert · {}	Ekleme · {}
-The database validates the chosen columns when you review the insert.	Ekleme incelenirken veritabanı seçilen sütunları doğrular.
 Remove staged change…	Taslak değişikliği kaldır…
 SQL DEFAULT	SQL DEFAULT değeri
 Set column…	Sütuna değer ata…
@@ -4833,7 +4823,6 @@ Replace the saved SQL with this draft?	Kayıtlı SQL bu taslakla değiştirilsin
 Save SQL draft…	SQL taslağını kaydet…
 Save query	Sorguyu kaydet
 Saved SQL query.	SQL sorgusu kaydedildi.
-Saved connections	Kayıtlı bağlantılar
 Saved queries	Kayıtlı sorgular
 Saved queries are being updated. Try again.	Kayıtlı sorgular güncelleniyor. Tekrar deneyin.
 Saved queries…	Kayıtlı sorgular…
@@ -4845,7 +4834,6 @@ Updated saved query.	Kayıtlı sorgu güncellendi.
 Updating saved queries…	Kayıtlı sorgular güncelleniyor…
 A primary key is required to update or delete an existing row.	Mevcut bir satırı güncellemek veya silmek için birincil anahtar gerekir.
 Checking table editing requirements…	Tablonun düzenleme koşulları denetleniyor…
-Enable reviewed row edits on {} for {} in the {} environment?	{} tablosunda {} bağlantısı için {} ortamında incelemeli satır düzenlemeleri açılsın mı?
 Foreign key cascades can affect related rows in the same transaction.	Yabancı anahtarın zincirleme eylemleri aynı işlemde ilişkili satırları etkileyebilir.
 Row editing requires an InnoDB table without triggers and a direct TRIGGER grant on the table or database.	Satır düzenleme için tetikleyicisi olmayan bir InnoDB tablosu ve tablo ya da veritabanı üzerinde doğrudan TRIGGER yetkisi gerekir.
 A row changed before the edit was applied. Discard the draft and refresh the table.	Düzenleme uygulanmadan önce bir satır değişti. Taslağı atın ve tabloyu yenileyin.
@@ -4854,7 +4842,6 @@ Choose the SQLite value type	SQLite değer türünü seçin
 Delete row	Satırı sil
 Deletion needs a complete row and a non-NULL primary key.	Silmek için tam satır ve NULL olmayan birincil anahtar gerekir.
 Editing needs a complete, non-NULL primary key.	Düzenleme için eksiksiz ve NULL olmayan birincil anahtar gerekir.
-Enable reviewed row edits on {}?	{} tablosunda incelemeli satır düzenlemeleri açılsın mı?
 Enter a valid value of the selected type.	Seçilen türde geçerli bir değer girin.
 Enter a value different from the current cell.	Hücrenin mevcut değerinden farklı bir değer girin.
 Integer {}	Tam sayı {}
@@ -5546,12 +5533,9 @@ Session UTC offset	Oturumun UTC ofseti
 Plan operators	Plan operatörleri
 Raw plan	Ham plan
 Visual plan	Görsel plan
-Operator	Operatör
 Estimated rows	Tahmini satır
 Estimated subtree cost	Tahmini dal maliyeti
 Level {level}	Düzey {level}
-1 operator	1 operatör
-{count} operators	{count} operatör
 Apply search	Aramayı uygula
 Enter up to 256 bytes of text to match across searchable columns. Leave blank to clear the search.	Aranabilir sütunlarda eşleşecek en fazla 256 baytlık metni girin. Aramayı temizlemek için boş bırakın.
 No rows match the current search and filters.	Geçerli arama ve filtrelerle eşleşen satır yok.
@@ -5561,8 +5545,8 @@ Choose columns to show in the grid. Leave at least one selected.	Tabloda göster
 Columns…	Sütunlar…
 Visible columns	Görünür sütunlar
 Inspect row	Satırı incele
-Form	Form
-JSON	JSON
+Form	Satır formu
+JSON	JSON biçimi
 Copy JSON	JSON'u kopyala
 Choose a related record	İlişkili kaydı seçin
 Follow foreign key…	Yabancı anahtarı izle…
@@ -5580,7 +5564,7 @@ Add column	Sütun ekle
 DDL preview	DDL önizlemesi
 Copy DDL	DDL'yi kopyala
 Enter a valid table name and distinct column names to preview DDL.	DDL önizlemesi için geçerli bir tablo adı ve birbirinden farklı sütun adları girin.
-NOT NULL	NOT NULL
+NOT NULL	Boş olamaz
 Remove column	Sütunu kaldır
 Design table…	Tablo tasarla…
 Find a table	Tablo bul
@@ -5653,11 +5637,14 @@ This database name is invalid.	Bu veritabanı adı geçersiz.
 This username is invalid for the selected engine.	Bu kullanıcı adı seçili motor için geçersiz.
 Use a connection name of 1–80 printable characters.	Bağlantı adı 1–80 yazdırılabilir karakterden oluşmalı.
 Use a port from 1 to 65535.	1 ile 65535 arasında bir port girin.
-{} row selected	{} satır seçildi
-{} rows selected	{} satır seçildi
 Some selected rows cannot be staged for deletion.	Seçili satırlardan bazıları silme işlemine alınamıyor.
 Default value	Varsayılan değer
 Default value for column {}	{} numaralı sütunun varsayılan değeri
 Enter a default value that matches the column type.	Sütun türüne uygun bir varsayılan değer girin.
 Move up	Yukarı taşı
 Move down	Aşağı taşı
+Column {}	Sütun {}
+Connection test passed.	Bağlantı testi başarılı.
+Markdown	Markdown metni
+{0} · {1}	{0} — {1}
+{} row selected|{} rows selected	{} satır seçildi
