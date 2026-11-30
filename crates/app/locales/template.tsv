@@ -115,8 +115,8 @@ Add comment…
 Add dependency	
 Add filter…	
 Add remote	
-Add the staged changes to the last commit (and give it the message above, if there is one)	
 Add sort column…	
+Add the staged changes to the last commit (and give it the message above, if there is one)	
 Add to .gitignore	
 Add to Favorites	
 Add to Watch	
@@ -247,10 +247,11 @@ Back
 Back to SQL	
 Back to SQL preview	
 Back to SSH workspace and container details	
-Back to editor	
 Back to audit filters	
 Back to audit history	
+Back to database jobs	
 Back to differences	
+Back to editor	
 Back to job run history	
 Back to recovery job	
 Back to recovery jobs	
@@ -272,6 +273,7 @@ Backup
 Backup file {}	
 Backup frequency	
 Backup source	
+Backup · {}	
 Bare repository	
 Before	
 Before switching to {}	
@@ -557,11 +559,11 @@ Close a data tab before opening another table or view.
 Close a data tab before opening another.	
 Close a terminal first: at most {} can be open.	
 Close details	
-Close panel	
-Close terminal	
 Close inspector	
+Close panel	
 Close schema comparison	
 Close tab {}	
+Close terminal	
 Close the other program, then try again.	
 Close the terminal?	
 Close to the Right	
@@ -614,8 +616,6 @@ Color theme
 Color theme of the whole window and the editor	
 Color theme: {}	
 Colorful icons by language and tool, folders marked by purpose (the default)	
-Colored file glyphs, folders with only their arrow; names line up	
-Colorful Folders	
 Column	
 Column comparison requires complete column metadata for both tables.	
 Column list is incomplete.	
@@ -663,12 +663,9 @@ Compare Folders: pick the left folder
 Compare again	
 Compare again to review the remaining groups before continuing.	
 Compare columns…	
+Compare database	
 Compare data…	
 Compare schemas…	
-Compare…	
-Compare database	
-Tables to include	
-Select a table to preview its changes.	
 Compare structure…	
 Compare table data	
 Compare the file with which branch or tag?	
@@ -684,6 +681,7 @@ Compare {} with a commit
 Compare: Folders…	
 Compare: {0} ↔ {1}	
 Compares column order, types, nullability, primary-key positions, identity and generated flags, and expressions.	
+Compare…	
 Comparing contents… {0} of {1}	
 Comparing database structures…	
 Comparing schemas…	
@@ -726,6 +724,7 @@ Connection name
 Connection security	
 Connection template exported.	
 Connection template imported.	
+Connections	
 Constraint	
 Constraint list is incomplete.	
 Constraints	
@@ -749,9 +748,9 @@ Continue
 Continue (F5)	
 Continue session	
 Continue this session with {}?	
-Continue with {}	
 Continue to export…	
 Continue transfer	
+Continue with {}	
 Continue with {}…	
 Continuing rebase…	
 Continuing…	
@@ -887,6 +886,7 @@ Could not read Docker environments: {}
 Could not read a consistent table snapshot.	
 Could not read containers: {}	
 Could not read saved transfer jobs.	
+Could not read scheduled backup jobs.	
 Could not read the SQLite schema. {}	
 Could not read the commit: {}	
 Could not read the file: {}	
@@ -1012,8 +1012,9 @@ Database connection saved.
 Database connection security	
 Database connections	
 Database connections…	
-Connections	
 Database created, restore incomplete	
+Database jobs	
+Database jobs…	
 Database operation cancelled.	
 Database operation timed out.	
 Database password	
@@ -1190,6 +1191,7 @@ Don't Trust This Folder
 Done	
 Done.	
 Don’t ask again	
+Double-click or press Enter to fit the column to the preview.	
 Download	
 Download Here	
 Download Page	
@@ -1343,6 +1345,7 @@ Empty the folder first, or delete its contents too.
 Enable	
 Enable All Breakpoints	
 Enable Breakpoint	
+Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)	
 Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)	
 Enable Web Preview in Settings > Modules to preview HTML files.	
 Enable background scheduling	
@@ -1352,7 +1355,6 @@ Enable reviewed row edits on {} for {} in the {} environment?
 Enable reviewed row edits on {}?	
 Enable row editing	
 Enable row editing?	
-Enable the native Database Manager (user settings only)	
 Enabled	
 Enables nothing else	
 Enables: {}	
@@ -1398,6 +1400,8 @@ Error
 Error code {}	
 Errors and warnings	
 Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…	
+Estimated rows	
+Estimated subtree cost	
 Evaluate	
 Evaluate an expression (↵)	
 Every change in this file is staged	
@@ -1963,7 +1967,9 @@ Language: {0} ({1})
 Languages: Manage Language Services	
 Large tables require a primary key with supported integer columns or PostgreSQL UUID columns.	
 Last attempt {} · {}	
+Last confirmed transfer {}	
 Last successful backup {}	
+Last transfer attempt {}	
 Last trap	
 Last trap: {}	
 Last updated {} UTC	
@@ -1984,6 +1990,7 @@ Let {0} run programs on {1}?
 Let {0} sign in to your {1} account?	
 Let {0} use your account on {1}?	
 Let {} read the clipboard?	
+Level {level}	
 License: {}	
 Lifecycle: {}	
 Lightweight editing, on this machine or over SSH.	
@@ -2206,9 +2213,9 @@ Next result (F4)
 No Cargo.toml found for this file	
 No Docker contexts found. Install Docker and start its engine.	
 No Rust toolchain is selected. Run `rustup default stable` in a terminal.	
+No SQL suggestions here.	
 No SSH host connected	
 No SSH hosts yet. Use Remote: Add SSH Host…	
-No SQL suggestions here.	
 No WSL distributions found.	
 No active debug session.	
 No audit events match these filters.	
@@ -2233,6 +2240,7 @@ No commit among the latest {} matches.
 No commit matches.	
 No commits to show.	
 No commits yet.	
+No confirmed transfer time recorded.	
 No constraints reported.	
 No containers found on this host.	
 No containers in this Docker environment.	
@@ -2330,6 +2338,7 @@ No rustc error code at the cursor
 No saved copies yet. Save the file to start its local history.	
 No saved queries for this database.	
 No saved transfer jobs.	
+No scheduled backups or saved transfers.	
 No setting matches.	
 No settings folder on this machine.	
 No settings from another editor found on this machine	
@@ -2352,6 +2361,7 @@ No tests found for this file type.
 No tests found. Tests are read from Rust, Go, Python and JavaScript test files.	
 No tests to run.	
 No timestamp	
+No transfer attempt time recorded.	
 No trusted folders yet.	
 No type definition found	
 No unsaved changes: the file matches what is on disk.	
@@ -2622,6 +2632,7 @@ Pin the enclosing function or class line while scrolling
 Pin to the top	
 Pinned	
 Plain Text	
+Plan operators	
 Platform	
 Play animation (Space)	
 Pop (apply and drop)	
@@ -2775,15 +2786,6 @@ Query cancelled.
 Query history…	
 Query plan	
 Query plan from previous SQL	
-Plan operators	
-Raw plan	
-Visual plan	
-Operator	
-Estimated rows	
-Estimated subtree cost	
-Level {level}	
-1 operator	
-{count} operators	
 Query results	
 Query, e.g. .items[].name	
 Query: {}	
@@ -2795,6 +2797,7 @@ Quit without saving
 Quitting loses everything since the last save.	
 Quitting now can leave the installation unfinished. It takes a few seconds.	
 README	
+Raw plan	
 Read	
 Read all files in the workspace	
 Read and write	
@@ -2811,6 +2814,7 @@ Reading SSH hosts…
 Reading TLS client identity…	
 Reading connection template…	
 Reading database audit history…	
+Reading database jobs…	
 Reading database rows…	
 Reading database structure…	
 Reading folders… {0} and {1} entries	
@@ -2870,6 +2874,7 @@ Refresh
 Refresh Explorer	
 Refresh Tests	
 Refresh data	
+Refresh database jobs	
 Refresh details	
 Refresh schema	
 Refresh structure	
@@ -3207,7 +3212,6 @@ Rust: Show rust-analyzer Status
 Rust: View HIR	
 Rust: View MIR	
 Rust: View Syntax Tree	
-SSH	
 SQL	
 SQL DEFAULT	
 SQL NULL	
@@ -3232,6 +3236,7 @@ SQLite recovery operation cancelled.
 SQLite recovery timed out. Choose a destination and try again.	
 SQLite rejected these edits. Check the values, constraints, and file permissions.	
 SQLite source {}	
+SSH	
 SSH Hosts	
 SSH bastion alias	
 SSH bastion…	
@@ -3351,6 +3356,7 @@ Select a file icon theme
 Select a repository first	
 Select a row to open its details.	
 Select a session to continue, or start a new one.	
+Select a table to preview its changes.	
 Select a word and press ⌘D to add the next match as another cursor.	
 Select all matches (⌥↵)	
 Select at most 20 timestamps	
@@ -3482,9 +3488,8 @@ Signature not verified: the token is only decoded, not checked
 Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.	
 Skip This Version	
 Skip Those Files	
-Small single-color file icons; folders show only their arrow	
 Skip this field	
-Small colored badges with the language's letters	
+Small single-color file icons; folders show only their arrow	
 Snippets	
 Snippets for {}	
 Snippets reloaded	
@@ -3654,6 +3659,7 @@ Tab actions
 Tab and Shift+Tab move the focus out of the editor. Click to turn off.	
 Table	
 Tables and views	
+Tables to include	
 Tabs	
 Tag name, then an optional message for an annotated tag	
 Tag name, then an optional message for an annotated tag (at HEAD)	
@@ -4187,7 +4193,6 @@ Transfer all compared inserts and updates in groups of up to 50 rows. Each group
 Transfer cancelled.	
 Transfer complete · {} inserted · {} updated	
 Transfer complete · {} inserted · {} updated · {} deleted	
-Transfer context to {}…	
 Transfer could not start · {}	
 Transfer failed: {}	
 Transfer job complete	
@@ -4198,22 +4203,10 @@ Transfer job stopped
 Transfer jobs	
 Transfer jobs support up to 50,000 compared rows.	
 Transfer jobs…	
-Database jobs	
-Database jobs…	
-Reading database jobs…	
-Refresh database jobs	
-Back to database jobs	
-Backup · {}	
-Transfer · {}	
-Could not read scheduled backup jobs.	
-No scheduled backups or saved transfers.	
-No transfer attempt time recorded.	
-No confirmed transfer time recorded.	
-Last transfer attempt {}	
-Last confirmed transfer {}	
 Transfer needs verification	
 Transfer record in use	
 Transfer status unavailable	
+Transfer · {}	
 Transferring rows	
 Transferring selected rows…	
 Trigger	
@@ -4342,7 +4335,6 @@ Uploading needs the connection to {}, which failed: use Reconnect first.
 Uploading works with a connected SSH host: connect first (⌃R).	
 Usage unavailable	
 Use Left and Right to resize. Home resets the width.	
-Double-click or press Enter to fit the column to the preview.	
 Use SQL DEFAULT	
 Use SSH bastion	
 Use a TLS client certificate…	
@@ -4461,6 +4453,7 @@ Visibility unverified
 Visibility: Private (this computer)	
 Visibility: Public (every network interface)	
 Visible objects · {} source · {} target	
+Visual plan	
 Volume name	
 WSL Containers does not support Compose in this workflow. Choose Docker or Podman for a Compose project.	
 WSL Targets	
