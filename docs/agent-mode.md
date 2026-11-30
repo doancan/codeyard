@@ -25,9 +25,9 @@ and the side bars of that window; *Back to editor* (in the list), the same butto
 └───────────────────┴────────────────────────────────────────────────────────────┴────────────────────┘
 ```
 
-**Project list.** One row per open project window, grouped *Attention* (a program waits for an answer, or an account is out of
+**Project list.** One row per project window, grouped *Attention* (a program waits for an answer, or an account is out of
 quota), *This computer*, then one group per SSH host. A row shows a status dot, the project, the last line of its main terminal and
-how many more terminals it has. *All / Local / SSH* filters the list, and each window has its own filter, so one window can show
+how many more terminals it has. The **+** at the top (not under the *SSH* filter) picks a folder of this computer and adds it: if a window already holds it, that project is shown; otherwise it is opened in a window the mode keeps out of sight, with a terminal, and shown (at most 32 projects). A row has *Open in its own window* (↗) and *Close* (×); closing asks about unsaved changes here, in the hub, and shows the project after it (else the one before). The hub's own row has neither: its window is the hub. The windows the mode made come to the front when the mode ends or the hub window closes. [ADR 0001](decisions/0001-agent-mode-keeps-project-windows.md). *All / Local / SSH* filters the list, and each window has its own filter, so one window can show
 only the SSH projects.
 
 **Status** is read from the project's terminals: the main one (the agent launcher's session if it has one, else the first) sets it, and a terminal waiting in another tab (`+`: a dev server, a test watcher) or running a command there raises it, so the project shows the most urgent of them. Walking to a project that waits (*Cmd+Alt+A*) shows the tab that waits:
@@ -105,11 +105,14 @@ Banners need the person's permission, which macOS asks for once; run unbundled (
   are `system_notifications.rs` (`objc2-user-notifications`, the one dependency this change adds; it is in the stack table of
   [architecture.md](architecture.md)): the project travels in the request identifier, a click is queued and the next window to
   draw opens the project. `UNUserNotificationCenter` needs a bundle identifier, so without one nothing is done.
+- **Files.** `workbench_agent_mode.rs` (the list, the terminals, the right panel, keys and focus), `workbench_agent_projects.rs` (adding and
+  closing a project, giving back the windows the mode made) and `workbench_agent_accounts.rs` (limits, usage, the account list and bar).
 
 ## Limits of this version
 
 - The mode is not restored after a restart (each window would otherwise open in it); the windows themselves are.
-- A project without a window is not listed: open it first (a project opened from the hub is not offered yet).
+- SSH projects cannot be added from the hub yet (the **+** is hidden under the *SSH* filter): open the host in a window first. A folder added from the hub has its terminal ready; if the window restores a session, the terminal appears when the restore is done and the keyboard is not moved to it.
+- The windows the mode makes are not shown, but nobody has seen the screen: that nothing flashes and nothing is in the Dock or the Window menu is **not verified** (see *Not verified*).
 - Existing project windows are not hidden by the mode; minimise them as usual.
 - Pull requests of GitHub only; extension-provided pull request sources stay in the Pull Requests list of the project's window.
 - Banners are written for a signed bundle and **could not be run here** (see below); unbundled runs show the in-window notice and the Dock count only.

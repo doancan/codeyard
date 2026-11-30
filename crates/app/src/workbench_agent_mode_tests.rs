@@ -635,6 +635,7 @@ fn peer(id: u64, host: Option<&str>) -> Peer {
         last_line: String::new(),
         limit: None,
         agent: None,
+        key: None,
         urgent_tab: 0,
     }
 }
@@ -755,4 +756,122 @@ fn a_pull_request_panel_is_made_again_when_its_project_changes_host(cx: &mut Tes
     let other = first.read_with(cx, |wb, _| wb.remote.host.clone()).unwrap();
     second.update(cx, |wb, _, _| wb.remote.host = other).unwrap();
     assert_ne!(panel(cx), Some(before), "a panel that still asks the old host would list nothing, or an error");
+}
+
+/// A folder of its own for a test, with a name that says which one.
+fn folder(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("codeyard-e2e-hub-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::ui::canonical_for_test(dir).to_string_lossy().into_owned()
+}
+
+/// One window in agent mode, with the state and config of the test kept away from the person's own.
+fn hub_alone(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = std::env::temp_dir().join(format!("codeyard-e2e-hub-state-{name}-{}", std::process::id()));
+    // SAFETY: set before any window of this test is made; tests of this module that open real windows set the same kind of value.
+    unsafe {
+        std::env::set_var("CODEYARD_STATE_DIR", dir.join("state"));
+        std::env::set_var("CODEYARD_CONFIG_DIR", dir.join("config"));
+    }
+    let hub = cx.update(crate::open_workbench_window).expect("a window");
+    cx.run_until_parked();
+    hub.update(cx, |wb, window, cx| wb.toggle_agent_mode(&ToggleAgentMode, window, cx)).unwrap();
+    hub
+}
+
+fn listed(hub: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> Vec<(gpui::WindowId, Option<(Option<String>, String)>)> {
+    hub.update(cx, |wb, window, cx| wb.agent_mode_peers(window, cx).into_iter().map(|p| (p.id, p.key)).collect()).unwrap()
+}
+
+#[gpui::test]
+fn adding_a_folder_lists_it_hidden_and_shows_it(cx: &mut TestAppContext) {
+    let hub = hub_alone(cx, "add");
+    let dir = folder("add");
+    hub.update(cx, |wb, window, cx| wb.agent_mode_add_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let all = listed(hub, cx);
+    assert_eq!(all.len(), 2, "the hub's own window and the project");
+    let (id, key) = all.iter().find(|(id, _)| *id != hub.window_id()).cloned().expect("the new project");
+    assert_eq!(key, Some((None, dir)), "it holds the folder");
+    assert_eq!(selected_of(hub, cx), Some(id), "and it is the one shown");
+    assert!(hub.read_with(cx, |wb, _| wb.chrome.agent_mode.as_ref().expect("on").hidden.contains(&id)).unwrap(), "in a window nobody sees");
+}
+
+#[gpui::test]
+fn adding_a_folder_that_is_open_shows_it_instead_of_opening_a_copy(cx: &mut TestAppContext) {
+    let hub = hub_alone(cx, "dup");
+    let dir = folder("dup");
+    hub.update(cx, |wb, window, cx| wb.agent_mode_add_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    hub.update(cx, |wb, window, cx| wb.agent_mode_select(&wb.agent_mode_peers(window, cx).remove(0), 0, window, cx)).unwrap();
+    hub.update(cx, |wb, window, cx| wb.agent_mode_add_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let all = listed(hub, cx);
+    assert_eq!(all.len(), 2, "no second window");
+    let existing = all.iter().find(|(id, _)| *id != hub.window_id()).map(|(id, _)| *id);
+    assert_eq!(selected_of(hub, cx), existing, "the open one is shown");
+}
+
+#[gpui::test]
+fn a_path_that_is_not_a_folder_adds_nothing_and_says_so(cx: &mut TestAppContext) {
+    let hub = hub_alone(cx, "gone");
+    let missing = std::env::temp_dir().join(format!("codeyard-e2e-hub-missing-{}", std::process::id())).to_string_lossy().into_owned();
+    hub.update(cx, |wb, window, cx| wb.agent_mode_add_path(&missing, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(listed(hub, cx).len(), 1, "only the hub's own window");
+    assert!(!hub.read_with(cx, |wb, _| wb.history_for_test()).unwrap().is_empty(), "the person is told");
+}
+
+#[test]
+fn the_list_stops_at_thirty_two_projects() {
+    assert!(!projects::at_project_limit(31));
+    assert!(projects::at_project_limit(32));
+}
+
+#[gpui::test]
+fn closing_a_project_shows_its_neighbour_and_ends_its_window(cx: &mut TestAppContext) {
+    let hub = hub_alone(cx, "close");
+    for name in ["close-a", "close-b", "close-c"] {
+        let dir = folder(name);
+        hub.update(cx, |wb, window, cx| wb.agent_mode_add_path(&dir, window, cx)).unwrap();
+        cx.run_until_parked();
+    }
+    let order: Vec<_> = listed(hub, cx).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(order.len(), 4);
+    let middle = order[2];
+    hub.update(cx, |wb, window, cx| {
+        let peer = wb.agent_mode_peers(window, cx).into_iter().find(|p| p.id == middle).expect("listed");
+        wb.agent_mode_select(&peer, 0, window, cx);
+        wb.agent_mode_close_project(middle, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let after: Vec<_> = listed(hub, cx).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(after, vec![order[0], order[1], order[3]], "only that window is gone");
+    assert_eq!(selected_of(hub, cx), Some(order[3]), "the one after it is shown, not the first");
+}
+
+#[gpui::test]
+fn the_hubs_own_window_is_not_closed_as_a_project(cx: &mut TestAppContext) {
+    let hub = hub_alone(cx, "own");
+    let me = hub.window_id();
+    hub.update(cx, |wb, window, cx| wb.agent_mode_close_project(me, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(listed(hub, cx).len(), 1, "it is still there");
+}
+
+#[gpui::test]
+fn leaving_the_mode_gives_the_hidden_windows_back(cx: &mut TestAppContext) {
+    let hub = hub_alone(cx, "reveal");
+    let dir = folder("reveal");
+    hub.update(cx, |wb, window, cx| wb.agent_mode_add_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let hidden: Vec<_> = hub.read_with(cx, |wb, _| wb.chrome.agent_mode.as_ref().expect("on").hidden.clone()).unwrap();
+    assert_eq!(hidden.len(), 1);
+    hub.update(cx, |wb, _, cx| wb.leave_agent_mode(cx)).unwrap();
+    cx.run_until_parked();
+    let project = cx.update(|cx| cx.windows().into_iter().find(|w| w.window_id() == hidden[0])).expect("still open");
+    assert!(project.update(cx, |_, window, _| window.is_window_active()).unwrap(), "it is in front: the person can find it");
 }

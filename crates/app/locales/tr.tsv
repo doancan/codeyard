@@ -5649,3 +5649,8 @@ Connection test passed.	Bağlantı testi başarılı.
 Markdown	Markdown metni
 {0} · {1}	{0} — {1}
 {} row selected|{} rows selected	{} satır seçildi
+A window for {} could not be opened.	{} için pencere açılamadı.
+Add project	Proje ekle
+Agent mode lists up to {} projects; close one first.	Ajan modu en fazla {} projeyi listeler; önce birini kapat.
+Open {} in its own window	{} projesini kendi penceresinde aç
+{} is not a folder, or it no longer exists.	{} bir klasör değil ya da artık yok.
