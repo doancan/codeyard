@@ -131,7 +131,7 @@ impl Workbench {
             self._subs.push(cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| match ev {
                 FieldEvent::Changed => this.search_market(window, cx),
                 FieldEvent::Submit => this.open_market_row(this.cfg.exts.market.cursor, window, cx),
-                FieldEvent::Escape => {}
+                FieldEvent::Escape | FieldEvent::SubmitAtCursor { .. } => {}
             }));
             self.cfg.exts.market.search = Some(field);
         }

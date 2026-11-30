@@ -1,0 +1,31 @@
+[package]
+name = "codeyard-database"
+version = "0.93.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+codeyard-extension = { path = "../../crates/ext-sdk" }
+ext-ui = { path = "../../crates/ext-ui" }
+sql-format = { path = "../../crates/sql-format" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+url = { version = "2", default-features = false, features = ["std"] }
+percent-encoding = "2"
+
+[dev-dependencies]
+codeyard-extension-test = { path = "../../crates/ext-test" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"
+
+[workspace]

@@ -199,11 +199,22 @@ pub(crate) mod refactor_glue;
 mod refs_glue;
 #[path = "workbench_render.rs"]
 mod render_glue;
+pub use render_glue::Tooltip;
 #[path = "workbench_replace.rs"]
 mod replace_glue;
 #[path = "workbench_rewrite.rs"]
 mod rewrite_glue;
 // --- structural ---
+#[path = "workbench_database.rs"]
+mod database_glue;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use database_glue::launchagent_upgrade_continuity;
+pub(crate) use database_glue::{
+    BACKGROUND_BACKUPS_ARG, CHECK_DATABASE_AUDIT_ENROLLMENT_ARG, CHECK_DATABASE_CLIENT_CONNECTION_ARG, CHECK_DATABASE_DRIVER_ARG,
+    CHECK_DATABASE_WRITE_POLICY_ARG, SEND_DATABASE_AUDIT_HEARTBEAT_ARG, check_database_audit_enrollment, check_database_driver_cli,
+    check_database_write_policy_cli, run_database_backups_cli, run_database_client_check, send_database_audit_heartbeat, start_database_audit_heartbeat,
+    start_database_recovery_jobs,
+};
 #[path = "workbench_schema.rs"]
 mod schema_glue;
 #[path = "workbench_search_editor.rs"]
@@ -563,6 +574,11 @@ actions!(
         ShowShortcutsPage,
         ShowWelcome,
         OpenSettingsPage,
+        OpenDatabaseManager,
+        OpenDatabaseObject,
+        DatabaseFocusNext,
+        DatabaseFocusPrevious,
+        ActivateDatabaseToolbarControl,
         CloneRepository,
         GitInitRepository,
         OpenMarkdownPreview,
@@ -644,6 +660,7 @@ enum Page {
     /// **Developer: Extension Inspector** (workbench_ext_inspector.rs).
     ExtensionInspector,
     Settings(Entity<crate::settings_page::SettingsPage>),
+    Database(Entity<database_glue::DatabasePage>),
     Markdown(Entity<crate::markdown::MarkdownPreview>),
     Shortcuts(Entity<crate::shortcuts_page::ShortcutsPage>),
     /// A language server's refactoring under review (workbench_refactor.rs).
@@ -1367,6 +1384,7 @@ impl Workbench {
                 row_nav: row_nav_glue::RowNav::new(cx),
                 web_preview: Default::default(),
                 panel: Some(Panel::Explorer),
+                database_explorer_open: false,
                 bottom: Bottom::Terminal,
                 agents: Default::default(),
                 problems: Default::default(),
@@ -1984,6 +2002,7 @@ impl Workbench {
         self.load_favorites();
         self.restore_forwards(cx);
         self.load_project_settings(cx);
+        self.sync_extension_workspace(None, cx);
         cx.notify();
     }
 
@@ -2301,15 +2320,24 @@ impl Workbench {
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
-        self.chrome.panel = match self.chrome.panel {
-            Some(_) => None,
-            None => Some(Panel::Explorer),
-        };
+        if self.uses_database_explorer_layout() {
+            self.chrome.database_explorer_open = !self.chrome.database_explorer_open;
+        } else {
+            self.chrome.panel = if self.chrome.panel.is_some() { None } else { Some(Panel::Explorer) };
+            if self.database_page_active() {
+                self.chrome.database_explorer_open = self.chrome.panel == Some(Panel::Explorer);
+            }
+        }
         cx.notify();
     }
 
     fn show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.chrome.panel = Some(Panel::Explorer);
+        if !self.uses_database_explorer_layout() {
+            self.chrome.panel = Some(Panel::Explorer);
+        }
+        if self.database_page_active() {
+            self.chrome.database_explorer_open = true;
+        }
         window.focus(&self.roots.primary.focus_handle(cx));
         cx.notify();
     }
@@ -2564,23 +2592,4 @@ pub(super) fn kbd(k: String, p: &Palette) -> impl IntoElement {
         .text_size(px(text::XS.0))
         .text_color(c(p.text_muted))
         .child(k)
-}
-
-pub struct Tooltip(pub SharedString);
-
-impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *palette(cx);
-        div()
-            .font_family(ui::UI_FONT)
-            .text_size(px(text::XS.0))
-            .px(px(theme::SPACE[4]))
-            .py(px(theme::SPACE[2]))
-            .bg(c(p.surface_raised))
-            .border_1()
-            .border_color(c(p.border))
-            .rounded(px(theme::radius::MD))
-            .text_color(c(p.text))
-            .child(self.0.clone())
-    }
 }

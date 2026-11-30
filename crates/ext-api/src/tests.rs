@@ -173,6 +173,17 @@ fn every_api_version_has_its_codeyard_release() {
     assert!(RELEASES.windows(2).all(|w| w[0].0 < w[1].0));
 }
 
+#[test]
+fn workspace_host_id_is_additive_and_has_a_release_floor() {
+    let items = since::items();
+    assert_eq!(items.item("env", "workspace-host-id"), Some(Version(1, 3, 0)));
+    assert_eq!(items.item("env", "info"), Some(Version(1, 0, 0)));
+    assert_eq!(items.item("env", "environment"), Some(Version(1, 0, 0)));
+    assert_eq!(codeyard_for(Version(1, 3, 0)), Some("0.14.0"));
+    let typescript = since::Items::parse(WIT_1_1.iter().map(|(_, wit)| *wit));
+    assert_eq!(typescript.item("env", "workspace-host-id"), None);
+}
+
 /// This build has API `VERSION`, so its own version is that API's first release, a preview of it, or a later release that did
 /// not change the API (a release that does adds a line to `RELEASES`, which `every_api_version_has_its_codeyard_release`
 /// checks). It is never older than the release `cyx` names as the minimum.

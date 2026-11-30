@@ -1,0 +1,290 @@
+name: Database Manager
+on:
+  push:
+    paths:
+      - .github/workflows/database-extension.yml
+      - .github/workflows/live-sqlserver.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/app/Cargo.toml
+      - crates/app/src/database_sql_completion.rs
+      - crates/app/src/database_sqlserver_completion.rs
+      - crates/app/src/database_sqlserver_pagination_completion.rs
+      - crates/app/src/input*.rs
+      - crates/app/src/main.rs
+      - crates/app/src/settings.rs
+      - crates/app/src/workbench.rs
+      - crates/app/src/workbench_database*
+      - crates/database/**
+      - crates/sql-format/**
+      - scripts/*database*
+      - scripts/test-native-large-data-compare.sh
+      - scripts/test-native-mysql-recovery.sh
+      - scripts/test-native-mysql-schema-apply.sh
+      - scripts/test-native-mysql-transfer.sh
+      - scripts/test-native-postgres-recovery.sh
+      - scripts/test-native-sqlserver.py
+      - scripts/test-packaged-postgres-recovery.py
+      - scripts/test-native-postgres-schema-apply.sh
+      - scripts/test-native-signed-defaults.sh
+      - scripts/bundle-macos.sh
+      - scripts/bundle-windows.ps1
+      - installer/windows/codeyard.iss
+      - crates/cyx/**
+      - crates/ext-*/**
+      - extensions/database/**
+  pull_request:
+    paths:
+      - .github/workflows/database-extension.yml
+      - .github/workflows/live-sqlserver.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/app/Cargo.toml
+      - crates/app/src/database_sql_completion.rs
+      - crates/app/src/database_sqlserver_completion.rs
+      - crates/app/src/database_sqlserver_pagination_completion.rs
+      - crates/app/src/input*.rs
+      - crates/app/src/main.rs
+      - crates/app/src/settings.rs
+      - crates/app/src/workbench.rs
+      - crates/app/src/workbench_database*
+      - crates/database/**
+      - crates/sql-format/**
+      - scripts/*database*
+      - scripts/test-native-large-data-compare.sh
+      - scripts/test-native-mysql-recovery.sh
+      - scripts/test-native-mysql-schema-apply.sh
+      - scripts/test-native-mysql-transfer.sh
+      - scripts/test-native-postgres-recovery.sh
+      - scripts/test-native-sqlserver.py
+      - scripts/test-packaged-postgres-recovery.py
+      - scripts/test-native-postgres-schema-apply.sh
+      - scripts/test-native-signed-defaults.sh
+      - scripts/bundle-macos.sh
+      - scripts/bundle-windows.ps1
+      - installer/windows/codeyard.iss
+      - crates/cyx/**
+      - crates/ext-*/**
+      - extensions/database/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-extension-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: '1.27.4'
+  GOTOOLCHAIN: local
+
+jobs:
+  package:
+    name: Verify and package · ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          # The Windows app still gates installed code extensions on its sandbox check.
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            artifact_prefix: validation-
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
+        with:
+          toolchain: '1.99.1'
+          targets: wasm32-wasip2
+          components: clippy, rustfmt
+      - name: Install musl C compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Verify the runner's Windows CGO compiler
+        if: runner.os == 'Windows'
+        shell: bash
+        run: test "$(gcc -dumpmachine)" = x86_64-w64-mingw32
+      - name: Verify Go files and driver unit tests
+        working-directory: extensions/database/driver
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          if [ -n "$(gofmt -l .)" ]; then
+            gofmt -l .
+            exit 1
+          fi
+          go mod download
+          go mod verify
+          go test -mod=readonly -tags sqlite_dbstat -race -count=1 ./...
+      - name: Verify Rust files and extension unit tests
+        working-directory: extensions/database
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked
+      - name: Build and verify the platform archive
+        shell: bash
+        env:
+          DB_PACKAGE_TARGET: ${{ matrix.target }}
+        run: extensions/database/scripts/build-package.sh "$DB_PACKAGE_TARGET" "$RUNNER_TEMP/database-packages"
+      - name: Upload verified archives
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: database-manager-${{ matrix.artifact_prefix }}${{ matrix.target }}
+          path: ${{ runner.temp }}/database-packages
+          if-no-files-found: error
+          retention-days: 30
+
+  native-database:
+    name: Native database · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.2, Node.js 24
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: '1.99.1'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
+      - name: Test native SQLite
+        run: cargo test --locked -p database
+      - name: Verify Windows managed database policy installation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-windows-database-write-policy.ps1 -WindowsAcl
+      - name: Verify Windows recovery tool isolation
+        if: runner.os == 'Windows'
+        working-directory: extensions/database/driver
+        env:
+          CGO_ENABLED: '1'
+        run: go test -mod=readonly -tags sqlite_dbstat -run '^TestWindowsRecovery' -count=1 -v .
+      - name: Verify native companion
+        shell: bash
+        run: |
+          companion_dir=$(mktemp -d)
+          trap 'rm -rf "$companion_dir"' EXIT
+          scripts/build-database-driver.sh "$companion_dir"
+          if [ "$RUNNER_OS" = Windows ]; then
+            driver=$(cygpath -m "$companion_dir/codeyard-database-driver.exe")
+            python extensions/database/scripts/verify-package.py x86_64-pc-windows-msvc --installed "$driver" --expect-unmanaged-policy --expect-recovery-tools postgres
+            python scripts/test-packaged-postgres-recovery.py --driver "$driver" --postgres-bin "${PGBIN:?The runner needs installed PostgreSQL tools}" --exercise-cancellation
+          else
+            python3 extensions/database/scripts/verify-package.py aarch64-apple-darwin --installed "$companion_dir/codeyard-database-driver" --expect-unmanaged-policy
+          fi
+
+  live-drivers:
+    name: Live PostgreSQL + ${{ matrix.server }} · TLS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [mysql, mariadb]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
+      - name: Run live catalog, transfer and connection tests
+        shell: bash
+        env:
+          DB_FIXTURE_SERVER: ${{ matrix.server }}
+        run: extensions/database/scripts/test-live.sh "$DB_FIXTURE_SERVER"
+      - name: Install PostgreSQL recovery tools and OpenSSH server
+        if: matrix.server == 'mariadb'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 openssh-server
+          sudo install -d -m 0755 /run/sshd
+      - name: Verify SSH host identity and dropped PostgreSQL tunnels
+        if: matrix.server == 'mariadb'
+        env:
+          CODEYARD_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+        run: |
+          scripts/test-native-database-ssh.py bash -ec 'cd extensions/database/driver; go test -mod=readonly -tags sqlite_dbstat -race -run "^TestLiveSSHBastion" -count=1 -v .'
+      - name: Verify native PostgreSQL backup and restore
+        if: matrix.server == 'mariadb'
+        env:
+          CODEYARD_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+        run: bash scripts/test-native-postgres-recovery.sh
+
+  live-sqlserver:
+    name: Live SQL Server 2022 · TLS, SELECT and reviewed row edits
+    uses: ./.github/workflows/live-sqlserver.yml
+
+  live-mysql-recovery:
+    name: Live recovery · ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Match the pinned vendor distributions used by extensions/database/scripts/test-live.sh.
+        include:
+          - server: mysql
+            engine: MySQL 8.4
+            image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+          - server: mariadb
+            engine: MariaDB 11.8
+            image: mariadb:11.8@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Run native recovery, selected-row transfer and reviewed schema apply
+        shell: bash
+        env:
+          RECOVERY_ENGINE: ${{ matrix.server }}
+          RECOVERY_IMAGE: ${{ matrix.image }}
+        run: |
+          docker build --build-arg "FIXTURE_IMAGE=$RECOVERY_IMAGE" --tag codeyard-mysql-recovery - <<'DOCKERFILE'
+          ARG FIXTURE_IMAGE
+          FROM ${FIXTURE_IMAGE}
+          RUN if command -v microdnf >/dev/null; then \
+                microdnf install -y gcc glibc-devel openssl python3 && microdnf clean all; \
+              else \
+                apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev openssl python3 && \
+                rm -rf /var/lib/apt/lists/*; \
+              fi
+          DOCKERFILE
+          docker run --rm --user mysql --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace,readonly" \
+            --mount "type=bind,src=$(go env GOROOT),dst=/toolchain,readonly" \
+            --env HOME=/tmp --env GOTOOLCHAIN=local --workdir /workspace --entrypoint /bin/bash \
+            codeyard-mysql-recovery -ec \
+            'export PATH="/toolchain/bin:$PATH"; bash scripts/test-native-mysql-recovery.sh "$1"; bash scripts/test-native-mysql-schema-apply.sh "$1"' recovery "$RECOVERY_ENGINE"

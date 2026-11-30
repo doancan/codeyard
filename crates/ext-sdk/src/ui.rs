@@ -11,7 +11,7 @@
 //! Each function makes one element with the properties it needs; the optional ones are methods. Interactive elements
 //! (button, text input, checkbox, select, list, table, tree, link) take their key first, since Codeyard needs one;
 //! give any other element a key with `.key(…)`, as every row of a list or table needs. Containers (column, row, list,
-//! table, tree, empty-state) take children with `.child(…)` and `.children(…)`. A tree serializes to
+//! table, tree, empty-state, split) take children with `.child(…)` and `.children(…)`. A tree serializes to
 //! `{"key": …, "element": {"<kind>": {…}}, "children": [ … ]}`; `codeyard-extension-test` checks it with Codeyard's own
 //! rules when a test calls `render`.
 
@@ -138,8 +138,8 @@ pub mod kind {
         ($($k:ident),*) => { $(#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct $k;)* };
     }
     kinds!(
-        Column, Row, Text, Heading, Icon, Image, Button, TextInput, Checkbox, Select, List, Tree, Table, Badge, Progress, Markdown, Code, KeyValue, Banner,
-        Link, Divider, EmptyState
+        Column, Row, Text, Heading, Icon, Image, Button, TextInput, CodeInput, Checkbox, Select, List, Tree, Table, Badge, Progress, Markdown, Code, KeyValue,
+        Banner, Link, Divider, EmptyState, Split
     );
 
     /// Kinds that take children.
@@ -150,6 +150,7 @@ pub mod kind {
     impl Container for Tree {}
     impl Container for Table {}
     impl Container for EmptyState {}
+    impl Container for Split {}
 }
 
 use kind::*;
@@ -212,6 +213,48 @@ setters!(TextInput {
     multiline("multiline", bool) => Value::from;
     disabled("disabled", bool) => Value::from;
 });
+setters!(CodeInput {
+    placeholder("placeholder", &str) => text_of;
+    /// The starting text; after that Codeyard keeps what the user types. A different value replaces it.
+    value("value", &str) => text_of;
+    disabled("disabled", bool) => Value::from;
+});
+
+/// Maximum number of suggestions on a code input.
+pub const CODE_SUGGESTION_LIMIT: usize = 1024;
+/// Maximum UTF-8 length of a suggestion label.
+pub const CODE_SUGGESTION_LABEL_BYTES: usize = 256;
+/// Maximum UTF-8 length of the text inserted by a suggestion.
+pub const CODE_SUGGESTION_INSERT_BYTES: usize = 512;
+/// Maximum total UTF-8 length of labels and insertion text on one code input.
+pub const CODE_SUGGESTION_TOTAL_BYTES: usize = 192 * 1024;
+
+/// A code input completion with a visible label and the exact replacement text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct CodeSuggestion {
+    pub label: String,
+    pub insert_text: String,
+}
+
+impl CodeSuggestion {
+    /// Set the label shown in the editor's suggestions and the text inserted on acceptance.
+    pub fn new(label: impl Into<String>, insert_text: impl Into<String>) -> Self {
+        Self { label: label.into(), insert_text: insert_text.into() }
+    }
+}
+
+impl El<CodeInput> {
+    /// Set static suggestions in display order. An empty list clears the suggestions.
+    /// Both fields must be nonempty single lines within the `CODE_SUGGESTION_*` limits.
+    pub fn suggestions(mut self, items: impl IntoIterator<Item = CodeSuggestion>) -> Self {
+        let items: Vec<CodeSuggestion> = items.into_iter().collect();
+        self.node.children.clear();
+        if !items.is_empty() {
+            self.node.children.push(El::<()>::new("code-suggestions", json!({ "items": items })).into());
+        }
+        self
+    }
+}
 setters!(Checkbox {
     checked("checked", bool) => Value::from;
     disabled("disabled", bool) => Value::from;
@@ -254,6 +297,11 @@ pub fn row() -> El<Row> {
     El::new("row", json!({}))
 }
 
+/// A navigator and a growing content pane. Add the two children in that order.
+pub fn split() -> El<Split> {
+    El::new("split", json!({}))
+}
+
 pub fn text(text: impl Into<String>) -> El<Text> {
     El::new("text", json!({ "text": text.into() }))
 }
@@ -286,6 +334,11 @@ pub fn button(key: impl Into<String>, label: impl Into<String>) -> El<Button> {
 /// Sends `change` when the user pauses typing, and `submit` on Enter in a single-line input.
 pub fn text_input(key: impl Into<String>, label: impl Into<String>) -> El<TextInput> {
     El::new("text-input", json!({ "label": label.into() })).key(key)
+}
+
+/// A scrollable monospace input. Enter starts a line and Cmd/Ctrl+Enter sends `submit`.
+pub fn code_input(key: impl Into<String>, label: impl Into<String>) -> El<CodeInput> {
+    El::new("code-input", json!({ "label": label.into() })).key(key)
 }
 
 pub fn checkbox(key: impl Into<String>, label: impl Into<String>) -> El<Checkbox> {

@@ -17,6 +17,10 @@ const L = VIEW_SCHEMA.limits as Record<
   | "imageBytes"
   | "choices"
   | "columns"
+  | "codeSuggestions"
+  | "codeSuggestionLabelBytes"
+  | "codeSuggestionInsertBytes"
+  | "codeSuggestionTotalBytes"
   | "urlLen"
   | "iconLen"
   | "spaceMax"
@@ -82,8 +86,9 @@ function property(kind: string, name: string, type: string, v: unknown) {
       if (typeof v !== "boolean") throw bad("a boolean");
       return;
     case "choices":
-    case "pairs": {
-      const [a, b] = type === "choices" ? ["key", "label"] : ["name", "value"];
+    case "pairs":
+    case "code-suggestions": {
+      const [a, b] = type === "choices" ? ["key", "label"] : type === "pairs" ? ["name", "value"] : ["label", "insert_text"];
       if (!Array.isArray(v)) throw bad("a list");
       for (const item of v) {
         if (!isObject(item)) throw bad(`a list of {${a}, ${b}}`);
@@ -248,6 +253,10 @@ class Validator {
     const key = keyOf(n);
     if (key !== undefined) this.key("the key", key);
     else if (spec.interactive && !(kind === "tree" && parent === "tree")) this.problem(`a ${kind} needs a key`);
+    if (kind === "code-suggestions") {
+      if (parent !== "code-input") this.problem("code-suggestions belongs directly under a code-input");
+      if (key !== undefined) this.problem("code-suggestions has no key");
+    }
     this.element(kind, propsOf(n));
     this.children(n, kind);
     if (kind === "tree" && parent !== "tree") this.treeKeys(n);
@@ -294,7 +303,11 @@ class Validator {
       if (children.length > L.rowsPerPage) this.problem(tooManyRows(kind, children.length));
       if (children.some((c) => keyOf(c) === undefined)) this.problem(`every row of a ${kind} needs a key`);
     }
-    if (kind === "table") {
+    if (kind === "code-input" && (children.length > 1 || (children[0] !== undefined && kindOf(children[0]) !== "code-suggestions"))) {
+      this.problem("a code-input takes at most one code-suggestions child");
+    } else if (kind === "split" && children.length !== 2) {
+      this.problem("a split needs two children, the navigator and the content");
+    } else if (kind === "table") {
       const columns = (propsOf(n).columns as string[]).length;
       children.forEach((row, i) => {
         if (kindOf(row) !== "row") this.problem(`row ${i} is a ${kindOf(row)}; the rows of a table are rows`);
@@ -345,6 +358,17 @@ class Validator {
         case "page":
           if (bytes(v as string) > L.keyLen) this.problem(`the page token is longer than ${L.keyLen} bytes`);
           break;
+        case "code-suggestions": {
+          const list = v as { label: string; insert_text: string }[];
+          if (list.length > L.codeSuggestions) this.problem(`has ${list.length} suggestions; the limit is ${L.codeSuggestions}`);
+          let total = 0;
+          for (const item of list.slice(0, L.codeSuggestions)) {
+            total += this.suggestionText("a suggestion label", item.label, L.codeSuggestionLabelBytes);
+            total += this.suggestionText("suggestion insertion text", item.insert_text, L.codeSuggestionInsertBytes);
+          }
+          if (total > L.codeSuggestionTotalBytes) this.problem(`uses ${total} bytes for suggestions; the limit is ${L.codeSuggestionTotalBytes}`);
+          break;
+        }
         case "choices": {
           const list = v as { key: string; label: string }[];
           if (list.length > L.choices) this.problem(`has ${list.length} options; the limit is ${L.choices}`);
@@ -400,6 +424,17 @@ class Validator {
   body(what: string, s: string) {
     if (chars(s) > L.textLen) this.problem(`${what} is longer than ${L.textLen} characters`);
     else this.controls(what, s);
+  }
+
+  suggestionText(what: string, text: string, cap: number): number {
+    const size = bytes(text);
+    if ([...text].every(isWhitespace)) this.problem(`${what} is empty`);
+    else if (size > cap) this.problem(`${what} is longer than ${cap} bytes`);
+    else {
+      const c = [...text].find((c) => isDeceptive(c) || c === "\u2028" || c === "\u2029");
+      if (c !== undefined) this.problem(`${what} contains the invisible or control character U+${hex(c)}`);
+    }
+    return size;
   }
 
   document(what: string, s: string) {
@@ -493,10 +528,18 @@ export function checkEvent(json: string): string | undefined {
             ? isObject(v) &&
               Object.keys(v).length === 1 &&
               ((typeof v.text === "string") || typeof v.checked === "boolean" || typeof v.choice === "string")
-            : typeof v === "string";
+            : f === "selection"
+              ? v === undefined || v === null || (isObject(v) && isByteOffset(v.start) && isByteOffset(v.end))
+              : f === "cursor"
+                ? isByteOffset(v)
+                : typeof v === "string";
     if (!ok) return `the ${name} event's \`${f}\` is ${v === undefined ? "missing" : `not ${JSON.stringify(v)}`}`;
   }
   return undefined;
+}
+
+function isByteOffset(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** As `too_many_rows` in crates/ext-ui: a list or table has no pages, a tree sends the rest with `more`. */

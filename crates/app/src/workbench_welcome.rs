@@ -274,6 +274,7 @@ impl Workbench {
                     Page::Extension => "extension",
                     Page::ExtensionInspector => "extension-inspector",
                     Page::Settings(_) => "settings",
+                    Page::Database(_) => "database",
                     Page::Markdown(_) => "markdown",
                     Page::Shortcuts(_) => "shortcuts",
                     Page::LanguageServices(_) => "language-services",

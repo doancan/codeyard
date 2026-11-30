@@ -19,6 +19,7 @@ pub const RESTRICTED_KEYS: &[&str] = &[
 /// repo touching it would open it for every folder. `is_user_only` applies it to every non-user layer.
 pub const USER_ONLY_KEYS: &[&str] = &[
     "modules.containers.enabled",
+    "modules.database.enabled",
     "modules.webPreview.enabled",
     "webPreview.port",
     "webPreview.host",

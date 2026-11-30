@@ -324,19 +324,23 @@ impl Project {
         if self.provider == Provider::Codex {
             return super::codex_store::watch_paths(&self.profile(profile));
         }
+        let usage = ("usage".into(), self.profile(profile).join(crate::agent_usage_snapshot::FILE_NAME));
         if self.provider == Provider::Antigravity {
-            return super::antigravity_store::watch_paths();
+            let mut paths = super::antigravity_store::watch_paths();
+            paths.push(usage);
+            return paths;
         }
         let history = self.history(profile, mode);
         let mut paths = vec![("history".into(), history.clone())];
         if let Some(session) = session {
             paths.push(("transcript".into(), history.join(format!("{session}.jsonl"))));
         }
+        paths.push(usage);
         paths
     }
 
-    pub(super) fn settings(&self, profile: u32, mode: HistoryMode) -> String {
-        serde_json::json!({"autoMemoryDirectory": self.history(profile, mode).join("memory").to_string_lossy()}).to_string()
+    pub(super) fn settings(&self, profile: u32, mode: HistoryMode) -> serde_json::Value {
+        serde_json::json!({"autoMemoryDirectory": self.history(profile, mode).join("memory").to_string_lossy()})
     }
 
     pub(super) fn has_session(&self, profile: u32, mode: HistoryMode, id: &str) -> bool {

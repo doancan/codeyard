@@ -1,4 +1,4 @@
-//! Extension views: a tree of 22 elements that Codeyard draws itself, with the user's theme, keyboard and screen
+//! Extension views: a tree of elements that Codeyard draws itself, with the user's theme, keyboard and screen
 //! reader. Extensions pick tones and spacing steps, never colours or fonts. This crate holds the tree, its wire form,
 //! validation with size caps, the keyed diff, the input state the host keeps, accessibility roles and the events sent
 //! back to the extension. No UI and no I/O; the GPUI renderer lives in `app`.
@@ -6,6 +6,7 @@
 //! Design: docs/plugin-architecture.md §5.3.
 
 mod access;
+pub mod code_completion;
 mod diff;
 mod event;
 pub mod schema;
@@ -165,6 +166,23 @@ pub struct Pair {
     pub value: String,
 }
 
+/// Maximum number of suggestions on a code input.
+pub const CODE_SUGGESTION_LIMIT: usize = 1024;
+/// Maximum UTF-8 length of a suggestion label.
+pub const CODE_SUGGESTION_LABEL_BYTES: usize = 256;
+/// Maximum UTF-8 length of the text inserted by a suggestion.
+pub const CODE_SUGGESTION_INSERT_BYTES: usize = 512;
+/// Maximum total UTF-8 length of labels and insertion text on one code input.
+pub const CODE_SUGGESTION_TOTAL_BYTES: usize = 192 * 1024;
+
+/// A code input completion with a visible label and the exact replacement text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeSuggestion {
+    pub label: String,
+    pub insert_text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ImageSource {
@@ -174,8 +192,8 @@ pub enum ImageSource {
     Url(HttpsUrl),
 }
 
-/// The 22 elements and their properties. Children are on `Node`; only column, row, list, tree, table and empty-state
-/// take them. In JSON an element is `{"<kind>": {properties}}` with the kind's name (`text-input`); properties marked
+/// The elements and their properties. Children are on `Node`. Containers include column, row, list, tree, table,
+/// empty-state and split. In JSON an element is `{"<kind>": {properties}}` with the kind's name (`text-input`). Properties marked
 /// `#[serde(default)]` may be left out.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -320,6 +338,22 @@ pub enum Element {
         #[serde(default)]
         icon: Option<IconName>,
     },
+    /// A navigator and a content pane. Appended to keep existing postcard discriminants stable.
+    Split {},
+    /// A multiline input with a bounded, independently scrollable monospace viewport.
+    CodeInput {
+        label: String,
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default)]
+        value: String,
+        #[serde(default)]
+        disabled: bool,
+    },
+    /// Optional configuration child of a code input. Appended to preserve postcard discriminants.
+    CodeSuggestions {
+        items: Vec<CodeSuggestion>,
+    },
 }
 
 /// The element kinds, without properties.
@@ -347,10 +381,13 @@ pub enum Kind {
     Link,
     Divider,
     EmptyState,
+    Split,
+    CodeInput,
+    CodeSuggestions,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 22] = [
+    pub const ALL: [Kind; 25] = [
         Kind::Column,
         Kind::Row,
         Kind::Text,
@@ -373,6 +410,9 @@ impl Kind {
         Kind::Link,
         Kind::Divider,
         Kind::EmptyState,
+        Kind::Split,
+        Kind::CodeInput,
+        Kind::CodeSuggestions,
     ];
 
     /// The name authors see in docs and errors.
@@ -400,11 +440,14 @@ impl Kind {
             Kind::Link => "link",
             Kind::Divider => "divider",
             Kind::EmptyState => "empty-state",
+            Kind::Split => "split",
+            Kind::CodeInput => "code-input",
+            Kind::CodeSuggestions => "code-suggestions",
         }
     }
 
     pub fn takes_children(self) -> bool {
-        matches!(self, Kind::Column | Kind::Row | Kind::List | Kind::Tree | Kind::Table | Kind::EmptyState)
+        matches!(self, Kind::Column | Kind::Row | Kind::List | Kind::Tree | Kind::Table | Kind::EmptyState | Kind::Split | Kind::CodeInput)
     }
 
     /// Rows of these kinds are virtualised, need a key each and are capped at `limits::UI_ROWS_PER_PAGE`.
@@ -414,7 +457,7 @@ impl Kind {
 
     /// The user acts on it, so it sends events and needs a key.
     pub fn is_interactive(self) -> bool {
-        matches!(self, Kind::Button | Kind::TextInput | Kind::Checkbox | Kind::Select | Kind::List | Kind::Tree | Kind::Table | Kind::Link)
+        matches!(self, Kind::Button | Kind::TextInput | Kind::CodeInput | Kind::Checkbox | Kind::Select | Kind::List | Kind::Tree | Kind::Table | Kind::Link)
     }
 }
 
@@ -449,6 +492,9 @@ impl Element {
             Element::Link { .. } => Kind::Link,
             Element::Divider => Kind::Divider,
             Element::EmptyState { .. } => Kind::EmptyState,
+            Element::Split {} => Kind::Split,
+            Element::CodeInput { .. } => Kind::CodeInput,
+            Element::CodeSuggestions { .. } => Kind::CodeSuggestions,
         }
     }
 }
@@ -483,6 +529,16 @@ impl Node {
 
     pub fn kind(&self) -> Kind {
         self.element.kind()
+    }
+
+    /// The static completions configured on this code input, in author order.
+    pub fn code_suggestions(&self) -> &[CodeSuggestion] {
+        if matches!(&self.element, Element::CodeInput { .. })
+            && let [Node { element: Element::CodeSuggestions { items }, key: None, .. }] = self.children.as_slice()
+        {
+            return items;
+        }
+        &[]
     }
 
     /// This node and all below it.

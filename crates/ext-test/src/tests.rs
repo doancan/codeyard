@@ -344,6 +344,34 @@ impl Extension for Keychain {
     }
 }
 
+struct AtomicStorage;
+
+impl Extension for AtomicStorage {
+    fn activate(ctx: Context) -> Result<()> {
+        ctx.command("storage-compare-and-set", async |ctx, _| {
+            let store = ctx.storage();
+            let changes = [
+                store.compare_and_set("catalog", None, Some(&[]))?,
+                store.compare_and_set("catalog", None, Some(b"wrong"))?,
+                store.compare_and_set("catalog", Some(&[]), Some(b"updated"))?,
+                store.compare_and_set("catalog", Some(b"stale"), None)?,
+                store.compare_and_set("catalog", Some(b"updated"), None)?,
+            ];
+            assert!(matches!(store.compare_and_set("", None, Some(b"invalid")), Err(Error::Invalid(_))));
+            Ok(changes)
+        });
+        Ok(())
+    }
+}
+
+#[test]
+fn atomic_storage_distinguishes_conflict_from_missing_and_empty() {
+    let host = MockHost::allow_all();
+    host.activate::<AtomicStorage>().unwrap();
+    assert_eq!(host.command("storage-compare-and-set", Value::Null).unwrap(), json!([true, false, true, false, true]));
+    assert!(host.storage().is_empty());
+}
+
 #[test]
 fn secrets_are_fixtures_and_can_be_checked() {
     let host = MockHost::allow_all();

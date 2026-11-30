@@ -196,6 +196,7 @@ dependencies = [
  "alacritty_terminal",
  "block2 0.6.2",
  "buffer",
+ "database",
  "dirs 7.0.0",
  "embed-resource",
  "ext-api",
@@ -233,11 +234,13 @@ dependencies = [
  "state",
  "syntax",
  "task-engine",
+ "tempfile",
  "theme",
  "tokio",
  "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "usvg",
+ "uuid",
  "windows 0.61.3",
 ]
 
@@ -1784,6 +1787,19 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "database"
+version = "0.13.2"
+dependencies = [
+ "base64",
+ "rusqlite",
+ "same-file",
+ "serde",
+ "serde_json",
+ "sql-format",
+ "tempfile",
+]
 
 [[package]]
 name = "deflate64"
@@ -6429,6 +6445,10 @@ checksum = "eda41003dc44290527a59b13432d4a0379379fa074b70174882adfbdfd917844"
 dependencies = [
  "bitflags 2.13.2",
 ]
+
+[[package]]
+name = "sql-format"
+version = "0.13.2"
 
 [[package]]
 name = "sqlite-wasm-rs"

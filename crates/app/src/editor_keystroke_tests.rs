@@ -11,7 +11,7 @@ use futures::channel::{mpsc, oneshot};
 use gpui::{Entity, EntityInputHandler, Focusable, TestAppContext, VisualTestContext};
 
 use crate::editor::EditorView;
-use crate::editor::ext_lang::{ExtAnswer, ExtAsker, ExtLanguage, ExtQuery, ExtReply};
+use crate::editor::ext_lang::{ExtAnswer, ExtAsker, ExtLanguage, ExtQuery, ExtQueryKind, ExtReply};
 use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
@@ -60,6 +60,39 @@ fn type_char(ed: &Entity<EditorView>, ch: &str, cx: &mut VisualTestContext) {
     ed.update_in(cx, |e, window, cx| e.replace_text_in_range(None, ch, window, cx));
 }
 
+#[gpui::test]
+fn completion_on_space_requests_only_declared_words(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    let asked: Rc<RefCell<Vec<ExtQueryKind>>> = Rc::default();
+    for (text, expected) in [("SELECT", None), ("transform", None), ("SELECT * FrOm", Some("from")), ("SELECT * FROM t JOIN", Some("join"))] {
+        let path = file(text, text);
+        let ed = open(&wb, &path, cx);
+        let log = asked.clone();
+        let ask: ExtAsker = Rc::new(move |query, _| {
+            log.borrow_mut().push(query.kind);
+            None
+        });
+        ed.update(cx, |editor, cx| {
+            editor.set_ext_language(Some(ExtLanguage {
+                hover: false,
+                completion: Some(Vec::new()),
+                completion_words: vec!["from".into(), "join".into()],
+                ask,
+            }));
+            editor.set_cursor_for_test(text.len(), cx);
+        });
+        type_char(&ed, " ", cx);
+        cx.run_until_parked();
+        type_char(&ed, " ", cx);
+        cx.run_until_parked();
+        assert_eq!(
+            std::mem::take(&mut *asked.borrow_mut()),
+            expected.map(|word| ExtQueryKind::CompletionAfterWord(word.into())).into_iter().collect::<Vec<_>>(),
+            "{text}",
+        );
+    }
+}
+
 /// A completion provider that is asked and never answers: typing goes on, each key is drawn, and nothing waits for it.
 #[gpui::test]
 fn typing_never_waits_for_a_completion_provider_that_never_answers(cx: &mut TestAppContext) {
@@ -76,7 +109,7 @@ fn typing_never_waits_for_a_completion_provider_that_never_answers(cx: &mut Test
         log.borrow_mut().push((query, (tx, gone)));
         Some(ExtReply { answers, _alive: alive })
     });
-    ed.update(cx, |e, _| e.set_ext_language(Some(ExtLanguage { hover: false, completion: Some(vec!['.']), ask })));
+    ed.update(cx, |e, _| e.set_ext_language(Some(ExtLanguage { hover: false, completion: Some(vec!['.']), completion_words: Vec::new(), ask })));
     ed.update(cx, |e, cx| e.set_cursor_for_test(16, cx));
     cx.run_until_parked();
     let notified = Rc::new(RefCell::new(0usize));
@@ -271,7 +304,7 @@ fn a_completion_answer_that_shows_nothing_draws_no_frame(cx: &mut TestAppContext
         log.borrow_mut().push(tx);
         Some(ExtReply { answers, _alive: alive })
     });
-    ed.update(cx, |e, _| e.set_ext_language(Some(ExtLanguage { hover: false, completion: Some(Vec::new()), ask })));
+    ed.update(cx, |e, _| e.set_ext_language(Some(ExtLanguage { hover: false, completion: Some(Vec::new()), completion_words: Vec::new(), ask })));
     ed.update(cx, |e, cx| e.set_cursor_for_test(16, cx));
     cx.run_until_parked();
     let notified = Rc::new(RefCell::new(0usize));
@@ -297,4 +330,58 @@ fn a_completion_answer_that_shows_nothing_draws_no_frame(cx: &mut TestAppContext
     assert_eq!(asked.borrow().len(), 2);
     assert!(answer(1, &["perf_item_0", "other"], cx) > 0, "the list opened without a frame");
     assert_eq!(ed.read_with(cx, |e, _| e.completion_sources_for_test()), Some(vec![("perf_item_0".to_string(), Some("you.ext".to_string()))]));
+}
+
+#[gpui::test]
+fn positioned_extension_completion_replaces_only_the_current_quoted_sql_token(cx: &mut TestAppContext) {
+    let before = "SELECT '😀', o.";
+    let suffix = "_tail\" FROM orders AS o;";
+    let f = file("ranged-completion", &format!("{before}\"t{suffix}"));
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    let asked: Rc<RefCell<Vec<mpsc::UnboundedSender<(String, ExtAnswer)>>>> = Rc::default();
+    let log = asked.clone();
+    let ask: ExtAsker = Rc::new(move |_: ExtQuery, _: &mut gpui::AsyncApp| {
+        let (tx, answers) = mpsc::unbounded();
+        let (alive, _) = oneshot::channel();
+        log.borrow_mut().push(tx);
+        Some(ExtReply { answers, _alive: alive })
+    });
+    ed.update(cx, |e, cx| {
+        e.set_ext_language(Some(ExtLanguage { hover: false, completion: Some(vec!['.', '"']), completion_words: Vec::new(), ask }));
+        e.set_cursor_for_test(before.chars().count() + 2, cx);
+    });
+    let suggestions = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| e.completion_sources_for_test()).unwrap_or_default().into_iter().filter(|(_, source)| source.is_some()).count()
+    };
+    let answer = |request: usize, prefix_len: u32, cx: &mut VisualTestContext| {
+        let start = u32::try_from(before.encode_utf16().count()).unwrap();
+        let end = start + 1 + prefix_len + u32::try_from("_tail\"".len()).unwrap();
+        let mut completion = item("total");
+        completion.insert = "\"total\"".into();
+        completion.range = Some(((0, start), (0, end)));
+        asked.borrow()[request].unbounded_send(("you.sql".into(), ExtAnswer::Completion { items: vec![completion], incomplete: true })).unwrap();
+        cx.run_until_parked();
+    };
+
+    type_char(&ed, "o", cx);
+    cx.run_until_parked();
+    type_char(&ed, "t", cx);
+    cx.run_until_parked();
+    assert_eq!(asked.borrow().len(), 1);
+    answer(0, 2, cx);
+    assert_eq!(asked.borrow().len(), 2, "an out-of-date ranged reply requests fresh positions");
+    assert_eq!(suggestions(cx), 0);
+    answer(1, 3, cx);
+    assert_eq!(suggestions(cx), 1);
+
+    type_char(&ed, "a", cx);
+    assert_eq!(suggestions(cx), 0, "typing must immediately withdraw the old replacement range");
+    cx.run_until_parked();
+    assert_eq!(asked.borrow().len(), 3);
+    answer(2, 4, cx);
+    answer(2, 4, cx);
+    assert_eq!(suggestions(cx), 1, "a provider refresh replaces its visible batch");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(ed.read_with(cx, |e, _| e.text()), "SELECT '😀', o.\"total\" FROM orders AS o;");
 }

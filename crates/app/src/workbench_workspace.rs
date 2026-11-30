@@ -623,10 +623,11 @@ impl Workbench {
 
     /// A folder left the window (Remove Folder from Workspace): drop it from the file too.
     pub(super) fn workspace_folder_removed(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some(ws) = self.roots.workspace.as_mut() else { return };
-        if ws.applying {
+        if self.roots.workspace.as_ref().is_some_and(|ws| ws.applying) {
             return;
         }
+        self.sync_extension_workspace(None, cx);
+        let Some(ws) = self.roots.workspace.as_mut() else { return };
         if let Some(i) = ws.opened.iter().position(|(_, p)| p == path) {
             let (item, _) = ws.opened.remove(i);
             ws.removed.push(item);
@@ -636,7 +637,11 @@ impl Workbench {
 
     /// A folder joined the window: add it to the file.
     pub(super) fn workspace_folder_added(&mut self, cx: &mut Context<Self>) {
-        if self.roots.workspace.as_ref().is_some_and(|w| !w.applying) {
+        if self.roots.workspace.as_ref().is_some_and(|ws| ws.applying) {
+            return;
+        }
+        self.sync_extension_workspace(None, cx);
+        if self.roots.workspace.is_some() {
             self.save_workspace(cx);
         }
     }

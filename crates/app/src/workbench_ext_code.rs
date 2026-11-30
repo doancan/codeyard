@@ -19,6 +19,18 @@ use crate::workbench::notifications_glue::model::{Notification, Severity};
 /// Lines of each extension's log kept for the Inspector (#108).
 const LOG_LINES: usize = 500;
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ExtensionWorkspace {
+    env: v::EnvInfo,
+    folders: Vec<String>,
+}
+
+impl ExtensionWorkspace {
+    fn update_frame(&self) -> ToHost {
+        ToHost::Workspace { env: self.env.clone(), folders: self.folders.clone() }
+    }
+}
+
 pub(super) struct CodeState {
     tx: mpsc::Sender<(String, Event)>,
     rx: Option<mpsc::Receiver<(String, Event)>>,
@@ -46,6 +58,7 @@ pub(super) struct CodeState {
     checked_workspace: HashSet<(String, Vec<String>)>,
     /// The setting values each running exthost has, to send only changes.
     sent_settings: HashMap<String, Vec<(String, Option<String>)>>,
+    workspace: Option<ExtensionWorkspace>,
     /// Progress shown for each extension: id → (title, message, percent).
     pub(super) progress: HashMap<(String, u64), (String, Option<String>, Option<u8>)>,
     /// Activations, call times and denials for the Inspector and the extension page (#108).
@@ -90,6 +103,7 @@ impl Default for CodeState {
             timers: HashMap::new(),
             focus_gates_timers: !cfg!(test),
             sent_settings: HashMap::new(),
+            workspace: None,
             checked_workspace: HashSet::new(),
             progress: HashMap::new(),
             record: Arc::default(),
@@ -202,10 +216,52 @@ impl Workbench {
         .detach();
     }
 
+    /// Publish the current host and folders together before an exthost handles new workspace work.
+    pub(super) fn sync_extension_workspace(&mut self, window: Option<&Window>, cx: &App) -> ExtensionWorkspace {
+        let code = &self.cfg.exts.code;
+        let theme = window.map_or_else(
+            || code.workspace.as_ref().map_or(v::ThemeKind::Light, |workspace| workspace.env.theme),
+            |window| {
+                if matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark) {
+                    v::ThemeKind::Dark
+                } else {
+                    v::ThemeKind::Light
+                }
+            },
+        );
+        let roots = self.all_roots(cx);
+        let env = v::EnvInfo {
+            codeyard_version: env!("CARGO_PKG_VERSION").into(),
+            api_version: ext_api::VERSION.to_string(),
+            language: crate::i18n::LANGUAGES[crate::i18n::current()].code.to_string(),
+            theme,
+            platform: if cfg!(target_os = "macos") {
+                v::Platform::Macos
+            } else if cfg!(windows) {
+                v::Platform::Windows
+            } else {
+                v::Platform::Linux
+            },
+            remote: self.remote.host.is_remote(),
+            workspace_trusted: roots.iter().all(|root| self.is_trusted_root(root, cx)),
+            workspace_host_id: self.workspace_host_id(),
+        };
+        let workspace = ExtensionWorkspace { env, folders: roots.iter().map(|root| ext_broker::uri(root)).collect() };
+        if code.workspace.as_ref() != Some(&workspace) {
+            let update = workspace.update_frame();
+            for process in code.procs.values() {
+                let _ = process.send(&update);
+            }
+            self.cfg.exts.code.workspace = Some(workspace.clone());
+        }
+        workspace
+    }
+
     /// Send `msg` to the extension's exthost, starting it first (compile and handshake run in the background).
     /// `msg` is `None` to only activate it (`workspace-contains`).
     pub(super) fn send_to_extension(&mut self, active: &crate::ext::Active, reason: &str, msg: Option<ToHost>, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_extension_pump(window, cx);
+        let workspace = self.sync_extension_workspace(Some(window), cx);
         let id = active.id().to_string();
         if let Some(p) = self.cfg.exts.code.procs.get(&id) {
             match &msg {
@@ -231,23 +287,6 @@ impl Workbench {
             return;
         };
         let data = crate::ext::data_root(&cfg_dir);
-        let dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
-        let env = v::EnvInfo {
-            codeyard_version: env!("CARGO_PKG_VERSION").into(),
-            api_version: ext_api::VERSION.to_string(),
-            language: crate::i18n::LANGUAGES[crate::i18n::current()].code.to_string(),
-            theme: if dark { v::ThemeKind::Dark } else { v::ThemeKind::Light },
-            platform: if cfg!(target_os = "macos") {
-                v::Platform::Macos
-            } else if cfg!(windows) {
-                v::Platform::Windows
-            } else {
-                v::Platform::Linux
-            },
-            remote: self.remote.host.is_remote(),
-            workspace_trusted: scope.trusted,
-        };
-        let folders: Vec<String> = scope.roots.iter().map(|r| ext_broker::uri(r)).collect();
         let settings_now = extension_settings(active, cx);
         self.cfg.exts.code.sent_settings.insert(id.clone(), settings_now.clone());
         let package_dir = active.dir.clone();
@@ -261,6 +300,7 @@ impl Workbench {
         // The extension in development runs without the OS sandbox (its author's folder); everything installed runs in it.
         let sandbox = crate::ext::dev_dir().is_none_or(|d| d != active.dir);
         let began = std::time::Instant::now();
+        let starting_workspace = workspace.clone();
         let task = cx.background_executor().spawn(async move {
             // Checked here, not at startup (`ext_runtime::code_loads_here`): the check runs a process.
             if sandbox {
@@ -279,9 +319,9 @@ impl Workbench {
                 data_dir: data.join("data").join(&id),
                 granted,
                 untrusted,
-                env,
+                env: workspace.env,
                 settings: settings_now,
-                folders,
+                folders: workspace.folders,
                 status_items,
                 reason,
                 sandbox,
@@ -300,6 +340,13 @@ impl Workbench {
             let _ = this.update(cx, |this, cx| {
                 let code = &mut this.cfg.exts.code;
                 let queued = code.queued.remove(&ext).unwrap_or_default();
+                let started = started.and_then(|(id, process)| {
+                    // The window may have changed workspaces while the exthost was compiling.
+                    if let Some(workspace) = code.workspace.as_ref().filter(|workspace| **workspace != starting_workspace) {
+                        process.send(&workspace.update_frame())?;
+                    }
+                    Ok((id, process))
+                });
                 match started {
                     Ok((id, p)) => {
                         code.record().activated(&id, &why);
@@ -598,6 +645,7 @@ impl Workbench {
     /// After a settings reload: stop the exthosts of extensions that were uninstalled or turned off, and tell the
     /// others about their settings that changed (`request.settings-changed`).
     pub(super) fn sync_running_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_extension_workspace(Some(window), cx);
         let reg = crate::ext::current();
         for e in reg.active.iter() {
             let id = e.id().to_string();
@@ -699,7 +747,14 @@ impl Workbench {
             items.iter().take(10_000).map(|i| PickItem { label: i.label.clone().into(), detail: i.detail.clone().map(Into::into), keys: None }).collect();
         // The publisher is named in the prompt, so an extension cannot pose as Codeyard.
         let prompt = format!("{id}: {}", options.placeholder.clone().or(options.title.clone()).unwrap_or_default());
-        let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items: rows }], &prompt, "", None, cx));
+        let picker = cx.new(|cx| {
+            let picker = Picker::new(vec![PickSource::List { prefix: "", items: rows }], &prompt, "", None, cx);
+            if options.many {
+                picker.with_many_selection(items.iter().take(10_000).enumerate().filter_map(|(index, item)| item.picked.then_some(index)))
+            } else {
+                picker
+            }
+        });
         self.show_overlay(picker, OverlayKind::ExtPick { extension: id.to_string(), ticket }, window, cx);
     }
 
@@ -707,6 +762,7 @@ impl Workbench {
     pub(super) fn on_extension_overlay_event(&mut self, event: &PickerEvent, window: &mut Window, cx: &mut Context<Self>) {
         let answer = match event {
             PickerEvent::Confirm(Pick::Item { index, .. }) => Some(Completion::Chosen(vec![*index as u32])),
+            PickerEvent::ConfirmMany(indices) => Some(Completion::Chosen(indices.iter().map(|&index| index as u32).collect())),
             PickerEvent::Confirm(Pick::Input) => {
                 let text = self.overlay.as_ref().map(|o| o.picker.read(cx).query().to_string());
                 Some(Completion::Text(text))

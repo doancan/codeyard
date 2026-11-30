@@ -77,10 +77,11 @@ impl FindBar {
                     FieldEvent::Changed => FindEvent::Changed,
                     FieldEvent::Submit => FindEvent::Next,
                     FieldEvent::Escape => FindEvent::Close,
+                    FieldEvent::SubmitAtCursor { .. } => return,
                 })
             }),
             cx.subscribe(&replacement, |_, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Changed => {}
+                FieldEvent::Changed | FieldEvent::SubmitAtCursor { .. } => {}
                 FieldEvent::Submit => cx.emit(FindEvent::ReplaceOne),
                 FieldEvent::Escape => cx.emit(FindEvent::Close),
             }),

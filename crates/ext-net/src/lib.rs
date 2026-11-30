@@ -16,6 +16,7 @@
 
 pub mod addr;
 mod body;
+pub mod direct_https;
 mod target;
 
 #[cfg(test)]
@@ -460,34 +461,44 @@ impl Client {
         // The address the socket really reached, which is what the rules are about.
         let peer = stream.peer_addr().map_err(|e| Error::Other(format!("cannot connect to {}: {e}", target.authority())))?;
         self.check_peer(host, peer.ip())?;
-        let _ = stream.set_nodelay(true);
-        let name = ServerName::try_from(host.clone()).map_err(|_| Error::Invalid(format!("{host} is not a valid host name")))?;
-        let tls = tokio_rustls::TlsConnector::from(self.tls.clone())
-            .connect(name, stream)
-            .await
-            .map_err(|e| Error::Other(format!("secure connection to {host} failed: {e}")))?;
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls)).await.map_err(|e| Error::Other(format!("{}: {e}", target.url())))?;
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
-        let mut req = hyper::Request::builder().method(method.clone()).uri(target.path.as_str());
-        if let Some(h) = req.headers_mut() {
-            h.clone_from(headers);
-            let authority = HeaderValue::from_str(&target.authority()).map_err(|_| Error::Invalid(format!("{host} is not a valid host name")))?;
-            h.insert(header::HOST, authority);
-        }
-        let req = req.body(body).map_err(|e| Error::Invalid(format!("{}: {e}", target.url())))?;
-        sender.send_request(req).await.map_err(|e| {
-            let mut source: Option<&dyn std::error::Error> = Some(&e);
-            while let Some(s) = source {
-                if let Some(TooLarge(limit)) = s.downcast_ref::<TooLarge>() {
-                    return too_large(*limit);
-                }
-                source = s.source();
-            }
-            Error::Other(format!("{}: {e}", target.url()))
-        })
+        exchange_tls(stream, self.tls.clone(), target, method, headers, body).await
     }
+}
+
+async fn exchange_tls(
+    stream: TcpStream,
+    config: Arc<rustls::ClientConfig>,
+    target: &Target,
+    method: &Method,
+    headers: &HeaderMap,
+    body: Outgoing,
+) -> Result<hyper::Response<Incoming>, Error> {
+    let host = &target.host;
+    let _ = stream.set_nodelay(true);
+    let name = ServerName::try_from(host.clone()).map_err(|_| Error::Invalid(format!("{host} is not a valid host name")))?;
+    let tls =
+        tokio_rustls::TlsConnector::from(config).connect(name, stream).await.map_err(|e| Error::Other(format!("secure connection to {host} failed: {e}")))?;
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls)).await.map_err(|e| Error::Other(format!("{}: {e}", target.url())))?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let mut req = hyper::Request::builder().method(method.clone()).uri(target.path.as_str());
+    if let Some(h) = req.headers_mut() {
+        h.clone_from(headers);
+        let authority = HeaderValue::from_str(&target.authority()).map_err(|_| Error::Invalid(format!("{host} is not a valid host name")))?;
+        h.insert(header::HOST, authority);
+    }
+    let req = req.body(body).map_err(|e| Error::Invalid(format!("{}: {e}", target.url())))?;
+    sender.send_request(req).await.map_err(|e| {
+        let mut source: Option<&dyn std::error::Error> = Some(&e);
+        while let Some(s) = source {
+            if let Some(TooLarge(limit)) = s.downcast_ref::<TooLarge>() {
+                return too_large(*limit);
+            }
+            source = s.source();
+        }
+        Error::Other(format!("{}: {e}", target.url()))
+    })
 }
 
 fn too_large(limit: u64) -> Error {

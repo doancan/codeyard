@@ -395,6 +395,360 @@ mod macos {
         plist_string(app, "CFBundleShortVersionString").unwrap().unwrap()
     }
 
+    fn file_sha256(path: &Path) -> String {
+        let result = run("shasum", Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(path)).unwrap();
+        result.split_whitespace().next().unwrap().to_owned()
+    }
+
+    fn upgrade_script(name: &str) -> PathBuf {
+        let directory = std::env::var_os("CODEYARD_TEST_MACOS_UPGRADE_SCRIPTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts"));
+        assert!(directory.is_absolute() && directory.is_dir(), "Provide the checked-out release scripts.");
+        directory.join(name)
+    }
+
+    fn native_upgrade_phase(script: &str, phase: &'static str, executable: &Path, fixture: &Path) -> serde_json::Value {
+        let script = upgrade_script(script);
+        let output =
+            run(phase, Command::new("python3").args(["-I", "-B"]).arg(script).arg(phase).arg("--app").arg(executable).arg("--fixture").arg(fixture)).unwrap();
+        serde_json::from_str(&output).expect("The native upgrade fixture must return a single JSON result.")
+    }
+
+    struct ProfileWorker {
+        child: std::process::Child,
+        control: PathBuf,
+        log: PathBuf,
+    }
+
+    impl ProfileWorker {
+        fn wait(&mut self, timeout: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
+            let deadline = std::time::Instant::now() + timeout;
+            while std::time::Instant::now() < deadline {
+                if let Some(status) = self.child.try_wait()? {
+                    return Ok(Some(status));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            self.child.try_wait()
+        }
+
+        fn marker(&self, name: &str) -> std::io::Result<()> {
+            std::fs::OpenOptions::new().write(true).create_new(true).open(self.control.join(name)).map(|_| ())
+        }
+    }
+
+    impl Drop for ProfileWorker {
+        fn drop(&mut self) {
+            if self.child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            let _ = self.marker("abort");
+            if !matches!(self.wait(Duration::from_secs(15)), Ok(Some(_))) {
+                let _ = Command::new("/bin/kill").args(["-TERM", &self.child.id().to_string()]).status();
+                if !matches!(self.wait(Duration::from_secs(45)), Ok(Some(_))) {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                }
+            }
+        }
+    }
+
+    fn verify_saved_profile_across_upgrade(executable: &Path, fixture: &Path, replace: impl FnOnce()) -> Option<serde_json::Value> {
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        let Some(helper) = std::env::var_os("CODEYARD_TEST_MACOS_PROFILE_UPGRADE_HELPER") else {
+            replace();
+            return None;
+        };
+        let candidate = std::env::var_os("CODEYARD_TEST_MACOS_PROFILE_UPGRADE_CANDIDATE").expect("Provide the notarized candidate executable.");
+        let pg_bin = std::env::var_os("CODEYARD_TEST_MACOS_PROFILE_UPGRADE_PG_BIN").expect("Provide the PostgreSQL client and server directory.");
+        let control = fixture.join("profile-upgrade");
+        std::fs::DirBuilder::new().mode(0o700).create(&control).expect("Create a private saved-profile rendezvous directory.");
+        let log = fixture.join("profile-upgrade.log");
+        let output = std::fs::OpenOptions::new().write(true).create_new(true).open(&log).expect("Create a new saved-profile test log.");
+        let child = Command::new("python3")
+            .args(["-I", "-B"])
+            .arg(upgrade_script("test-macos-database-profile-upgrade.py"))
+            .arg("--app")
+            .arg(executable)
+            .arg("--control")
+            .arg(&control)
+            .arg("--postgres-bin")
+            .arg(pg_bin)
+            .arg("--seed-test")
+            .arg(std::env::current_exe().unwrap())
+            .arg("--keychain-helper")
+            .arg(helper)
+            .arg("--trusted-candidate")
+            .arg(candidate)
+            .stdout(output.try_clone().unwrap())
+            .stderr(output)
+            .spawn()
+            .expect("Start the saved-profile upgrade worker.");
+        let mut worker = ProfileWorker { child, control, log };
+        let failed = |worker: &ProfileWorker| std::fs::read_to_string(&worker.log).unwrap_or_default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        loop {
+            assert!(
+                worker.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline,
+                "The predecessor saved-profile backup did not finish: {}",
+                failed(&worker)
+            );
+            match worker.control.join("ready").symlink_metadata() {
+                Ok(metadata) => {
+                    assert!(metadata.is_file() && metadata.len() == 0, "Invalid saved-profile readiness marker.");
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(100)),
+                Err(error) => panic!("Could not inspect the saved-profile readiness marker: {error}"),
+            }
+        }
+        replace();
+        worker.marker("installed").expect("Signal the verified package replacement.");
+        assert!(
+            worker.wait(Duration::from_secs(180)).expect("Poll the saved-profile upgrade worker.").is_some_and(|status| status.success()),
+            "The candidate saved-profile backup or Keychain cleanup failed: {}",
+            failed(&worker)
+        );
+        let report = worker.control.join("receipt.json");
+        let metadata = report.symlink_metadata().expect("The saved-profile regression must publish a receipt.");
+        assert!(metadata.is_file() && (1..=4096).contains(&metadata.len()), "Invalid saved-profile upgrade receipt.");
+        Some(serde_json::from_slice(&std::fs::read(&report).unwrap()).expect("Parse the saved-profile upgrade receipt."))
+    }
+
+    #[test]
+    #[ignore = "requires a trusted published predecessor and the candidate Codeyard DMG"]
+    fn update_mac_database_release_upgrade() {
+        let assets = PathBuf::from(std::env::var_os("CODEYARD_TEST_MACOS_UPGRADE_ASSETS").expect("Set the disposable release asset fixture directory."));
+        assert!(assets.is_absolute() && assets.is_dir(), "The asset fixture directory must be absolute.");
+        let Some(child_root) = std::env::var_os("CODEYARD_TEST_MACOS_UPGRADE_CHILD").map(PathBuf::from) else {
+            // The updater sweeps stale mounts below TMPDIR. Its real install path
+            // must only see this test's private mount and installation directories.
+            let temporary = tempfile::Builder::new().prefix("codeyard-macos-upgrade-").tempdir().unwrap();
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let test = format!("{module}::update_mac_database_release_upgrade");
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", &test, "--nocapture"])
+                .env("CODEYARD_TEST_MACOS_UPGRADE_CHILD", temporary.path())
+                .env("TMPDIR", temporary.path())
+                .status()
+                .unwrap();
+            assert!(status.success(), "The isolated macOS release upgrade failed.");
+            return;
+        };
+        assert_eq!(std::env::temp_dir(), child_root);
+        assert!(child_root.file_name().unwrap().to_string_lossy().starts_with("codeyard-macos-upgrade-"));
+        assert!(std::fs::read_dir(&child_root).unwrap().next().is_none(), "The updater fixture must use an empty temporary directory.");
+
+        let _hdiutil = tools().expect("macOS update tools must be available");
+        let root = tempfile::tempdir().unwrap();
+        let previous = assets.join("previous.dmg");
+        let candidate = assets.join("candidate.dmg");
+        let app = root.path().join(APP_NAME);
+        let version = env!("CARGO_PKG_VERSION");
+        let report = std::env::var_os("CODEYARD_TEST_MACOS_UPGRADE_REPORT").map(|path| {
+            let path = PathBuf::from(path);
+            assert!(path.is_absolute(), "The upgrade receipt path must be absolute.");
+            let revision = std::env::var("GITHUB_SHA").expect("Set the source revision when writing an upgrade receipt.");
+            assert!(
+                revision.len() == 40 && revision.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+                "The upgrade receipt requires a full lowercase Git revision."
+            );
+            (path, revision)
+        });
+        let launchagent_report = std::env::var_os("CODEYARD_TEST_MACOS_LAUNCHAGENT_REPORT").map(PathBuf::from);
+        if let Some(report) = launchagent_report.as_ref() {
+            assert_eq!(std::env::var("CODEYARD_TEST_MACOS_LAUNCHAGENT").as_deref(), Ok("1"), "Explicitly enable the isolated LaunchAgent test.");
+            assert!(report.is_absolute(), "The LaunchAgent receipt path must be absolute.");
+            assert!(report.symlink_metadata().is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound), "The LaunchAgent receipt must use a new path.");
+        }
+        let pinned_previous = read(&assets.join("previous.sha256"));
+        verify_file(&previous, pinned_previous.trim(), "previous.dmg").unwrap();
+        let previous_version = {
+            let mounted = Mount::attach(&previous).unwrap();
+            let source = mounted.point.join(APP_NAME);
+            let previous_version = version_of(&source);
+            assert!(crate::update::is_rollback(&previous_version, version), "{previous_version} must predate {version}");
+            verify_staged(&source, "com.codeyard.app", &previous_version).unwrap();
+            sh("ditto", &[&source, &app]);
+            previous_version
+        };
+        let state = root.path().join("user state");
+        let config = root.path().join("user config");
+        let executable = app.join("Contents/MacOS/codeyard");
+        let driver = executable.with_file_name("codeyard-database-driver");
+        let command = || {
+            let mut cmd = Command::new(&executable);
+            cmd.current_dir(root.path()).env("CODEYARD_STATE_DIR", &state).env("CODEYARD_CONFIG_DIR", &config);
+            cmd
+        };
+        assert_eq!(run("previous Codeyard", command().arg("--version")).unwrap(), format!("codeyard {previous_version}"));
+
+        let native_fixture = root.path().join("native recovery");
+        let saved_sql_fixture = root.path().join("native saved SQL");
+        let recovery_script = "test-database-native-upgrade.py";
+        let saved_sql_script = "test-database-saved-sql-upgrade.py";
+        let native_predecessor = (std::env::var("CODEYARD_TEST_MACOS_NATIVE_UPGRADE").as_deref() == Ok("1")).then(|| {
+            let previous = (file_sha256(&executable), file_sha256(&driver));
+            let prepared = serde_json::json!({"version": 1, "status": "prepared"});
+            assert_eq!(native_upgrade_phase(recovery_script, "prepare", &executable, &native_fixture), prepared);
+            assert_eq!(native_upgrade_phase(saved_sql_script, "prepare", &executable, &saved_sql_fixture), prepared);
+            previous
+        });
+
+        let settings = config.join("profiles/Work/settings.jsonc");
+        let active = config.join("active-profile");
+        let existing = "{\"editor.fontSize\":19,\"modules.database.enabled\":false}";
+        write(&settings, existing);
+        write(&active, "Work\n");
+        let catalog = state.join("database-recovery/recovery.json");
+        write(&catalog, "{"); // Serving due work would fail if the module gate were ignored.
+        let archive_sha256 = file_sha256(&candidate);
+        let asset = Asset { name: format!("Codeyard-{version}-macos-arm64.dmg"), url: String::new(), sha256: archive_sha256.clone() };
+        let downloaded = Downloaded { release: Release { version: version.into(), notes: String::new(), asset: Some(asset) }, path: candidate };
+        let install = || {
+            assert_eq!(stage_and_install(&downloaded, &InstallKind::MacBundle { app: app.clone() }).unwrap(), InstallPlan::MacApp { app: app.clone() });
+        };
+        let native_upgrade = if let Some((previous_app_sha256, previous_driver_sha256)) = native_predecessor {
+            let mut saved_profile = None;
+            let scheduler = crate::workbench::launchagent_upgrade_continuity(&executable, || {
+                saved_profile = verify_saved_profile_across_upgrade(&executable, root.path(), install);
+            });
+            let mut result = native_upgrade_phase(recovery_script, "verify", &executable, &native_fixture);
+            let candidate_app_sha256 = file_sha256(&executable);
+            let candidate_driver_sha256 = file_sha256(&driver);
+            assert_ne!(previous_app_sha256, candidate_app_sha256, "The candidate must replace the predecessor executable.");
+            assert_eq!(
+                result,
+                serde_json::json!({
+                    "version": 1,
+                    "previous_app_sha256": previous_app_sha256,
+                    "previous_driver_sha256": previous_driver_sha256,
+                    "candidate_app_sha256": candidate_app_sha256,
+                    "candidate_driver_sha256": candidate_driver_sha256,
+                    "prior_history_preserved": true,
+                    "prior_backup_preserved": true,
+                    "schedule_resumed_once": true,
+                    "active_profile_unchanged": true,
+                })
+            );
+            assert_eq!(
+                scheduler,
+                serde_json::json!({
+                    "version": 1,
+                    "previous_app_sha256": previous_app_sha256,
+                    "previous_driver_sha256": previous_driver_sha256,
+                    "candidate_app_sha256": candidate_app_sha256,
+                    "candidate_driver_sha256": candidate_driver_sha256,
+                    "registration_preserved": true,
+                    "prior_backup_preserved": true,
+                    "prior_history_preserved": true,
+                    "timed_runs": 2,
+                })
+            );
+            result["scheduler"] = scheduler;
+            if let Some(profile) = saved_profile {
+                assert_eq!(
+                    profile,
+                    serde_json::json!({
+                        "version": 1,
+                        "previous_app_sha256": previous_app_sha256,
+                        "candidate_app_sha256": candidate_app_sha256,
+                        "profile_preserved": true,
+                        "same_credential_reused": true,
+                        "verified_backups": 2,
+                        "credential_removed": true,
+                    })
+                );
+                result["saved_profile"] = profile;
+            }
+            let saved_sql = native_upgrade_phase(saved_sql_script, "verify", &executable, &saved_sql_fixture);
+            assert_eq!(
+                saved_sql,
+                serde_json::json!({
+                    "version": 1,
+                    "previous_app_sha256": previous_app_sha256,
+                    "candidate_app_sha256": candidate_app_sha256,
+                    "library_preserved": true,
+                    "query_reopened": true,
+                    "query_executed": true,
+                    "other_database_isolated": true,
+                    "unsaved_draft_excluded": true,
+                })
+            );
+            result["saved_sql"] = saved_sql;
+            Some(result)
+        } else {
+            install();
+            None
+        };
+        assert_eq!(version_of(&app), version);
+        assert_eq!(run("upgraded Codeyard", command().arg("--version")).unwrap(), format!("codeyard {version}"));
+        run("upgraded companion", command().arg("--check-database-driver")).unwrap();
+        run("disabled Database Manager", command().arg("--run-database-backups")).unwrap();
+        assert_eq!(read(&settings), existing);
+        assert_eq!(read(&active), "Work\n");
+        assert_eq!(read(&catalog), "{");
+        write(&settings, "{\"modules.database.enabled\":true}");
+        assert_eq!(command().arg("--run-database-backups").output().unwrap().status.code(), Some(1));
+        if let Some(report) = launchagent_report {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "workbench::database_glue::recovery_service::platform::runtime_tests::recovery_launchagent_real_round_trip",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("CODEYARD_TEST_MACOS_CODEYARD", &executable)
+                .output()
+                .expect("Run the LaunchAgent fixture against the upgraded installation.");
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).lines().any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
+                "The installed upgrade must pass the live LaunchAgent test: {output:?}"
+            );
+            assert!(
+                report.symlink_metadata().is_ok_and(|metadata| metadata.is_file() && metadata.len() != 0),
+                "The LaunchAgent test did not produce a receipt."
+            );
+        }
+        if let Some((report, revision)) = report {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+
+            let previous_archive_sha256 = file_sha256(&previous);
+            assert_eq!(previous_archive_sha256, pinned_previous.trim(), "The predecessor image changed during the upgrade.");
+            assert_eq!(file_sha256(&downloaded.path), archive_sha256, "The candidate image changed during the upgrade.");
+            let mut receipt = serde_json::json!({
+                "version": 1,
+                "source_revision": revision,
+                "previous_version": previous_version,
+                "previous_archive_sha256": previous_archive_sha256,
+                "application_version": version,
+                "archive_sha256": archive_sha256,
+                "app_sha256": file_sha256(&executable),
+                "driver_sha256": file_sha256(&driver),
+                "checks": {
+                    "profile_settings_preserved": true,
+                    "active_profile_preserved": true,
+                    "recovery_catalog_preserved": true,
+                    "module_gate_verified": true,
+                    "companion_verified": true,
+                },
+            });
+            if let Some(native_upgrade) = native_upgrade {
+                receipt["native_upgrade"] = native_upgrade;
+            }
+            let mut output = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(report).unwrap();
+            serde_json::to_writer(&mut output, &receipt).unwrap();
+            output.write_all(b"\n").unwrap();
+            output.sync_all().unwrap();
+        }
+        eprintln!("Verified in-place Codeyard upgrade {previous_version} -> {version} with retained settings and working database companion.");
+    }
+
     fn assert_untouched_and_unmounted(s: &Setup) {
         assert_eq!(version_of(&s.app), "0.1.0", "the installed app is untouched");
         let leftovers: Vec<_> = std::fs::read_dir(s.app.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();

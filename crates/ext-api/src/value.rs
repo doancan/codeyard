@@ -238,6 +238,9 @@ pub struct EnvInfo {
     pub platform: Platform,
     pub remote: bool,
     pub workspace_trusted: bool,
+    /// An opaque SSH workspace target identity, when the app has one.
+    #[serde(default)]
+    pub workspace_host_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -607,7 +610,17 @@ impl Notify {
 
 /// WIT functions the exthost answers itself, without a frame: from what the app sent at start (`env`, `settings`,
 /// the workspace folders) or from the extension's own data folder (`storage`).
-pub const LOCAL: [&str; 7] = ["env/info", "settings/get", "workspace/folders", "storage/get", "storage/set", "storage/delete", "storage/keys"];
+pub const LOCAL: [&str; 9] = [
+    "env/info",
+    "env/workspace-host-id",
+    "settings/get",
+    "workspace/folders",
+    "storage/get",
+    "storage/set",
+    "storage/delete",
+    "storage/keys",
+    "storage/compare-and-set",
+];
 
 /// `events.document-change`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

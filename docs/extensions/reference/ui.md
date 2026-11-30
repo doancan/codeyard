@@ -3,7 +3,7 @@
 <!-- Checked against crates/ext-ui by `cargo test -p ext-ui the_reference_page_matches_the_code`: every element has a
 section here and every `json view` and `json event` example is accepted as written. -->
 
-A view is a tree of 22 elements that Codeyard draws itself, with the user's theme, keyboard and screen reader. There
+A view is a tree of elements that Codeyard draws itself, with the user's theme, keyboard and screen reader. There
 are no webviews and no colour or font control: you pick tones and spacing steps, and themes and high contrast work
 without any effort from you. The guide is in [Views](../views.md); this page is the exact format.
 
@@ -30,9 +30,9 @@ Each node is a JSON object:
 |---|---|---|
 | `element` | required | The element: `{"<kind>": {properties}}`, or just `"divider"`. |
 | `key` | see below | Names the element among its siblings. Any text without control characters, at most 128 characters. |
-| `children` | optional | Only on `column`, `row`, `list`, `tree`, `table` and `empty-state`. |
+| `children` | optional | Only on `column`, `row`, `list`, `tree`, `table`, `empty-state`, `split` and `code-input`. A `split` requires two children. |
 
-Interactive elements (`button`, `text-input`, `checkbox`, `select`, `list`, `tree`, `table`, `link`) and every row of
+Interactive elements (`button`, `text-input`, `code-input`, `checkbox`, `select`, `list`, `tree`, `table`, `link`) and every row of
 a list, table or tree need a `key`. Keys are unique among siblings. The keys from the root down to an element (skipping
 elements without one) are its *path*; events name elements by their path.
 
@@ -71,6 +71,24 @@ Children top to bottom. Properties: `gap` (optional), `pad` (optional).
 Children left to right. Properties: `gap` (optional), `pad` (optional). A row inside a `table` is one table row: it
 needs a key and one child per column.
 
+### `split`
+
+The first child is the navigator and the second is the main content. A divider separates them. The navigator sits
+to the left in a wide view and above the content in a narrow view. Tab order follows the same child order in both
+layouts.
+
+```json view
+{
+  "element": {"split": {}},
+  "children": [
+    {"key": "objects", "element": {"tree": {"label": "Objects", "selection": "one"}}, "children": [
+      {"key": "orders", "element": {"tree": {"label": "Orders"}}}
+    ]},
+    {"element": {"heading": {"text": "Orders", "level": 2}}}
+  ]
+}
+```
+
 ### `text`
 
 Properties: `text`, `tone` (optional). At most 4096 characters.
@@ -103,7 +121,43 @@ Sends `click`.
 
 Properties: `label`, `placeholder` (optional), `value` (optional), `multiline` (optional), `disabled` (optional).
 `value` is the starting text; after that Codeyard keeps what the user types across renders. Send a different `value`
-to replace it. Sends `change` when the user pauses typing, and `submit` on Enter in a single-line input.
+to replace it. Sends `change` when the user pauses typing or presses a view button. Enter submits a single-line input.
+In a multiline input, Enter starts a new line and Cmd+Enter (Ctrl+Enter on other platforms) sends `submit`.
+
+### `code-input`
+
+Properties include `label`, `placeholder` (optional), `value` (optional), and `disabled` (optional).
+A monospace input with a seven-line viewport that scrolls in both directions. It keeps the same
+keyed text state and sends the same `change` and `submit` events as a multiline `text-input`.
+Users can extend a selection with Shift and the arrow keys or by dragging. Editing and clipboard
+shortcuts operate on the selected text. The `submit` event carries the entire field value and includes
+a `selection` range when part of a code input is selected.
+Code inputs support undo and redo shortcuts. Undo and redo emit a normal `change` event.
+Replacing a field's value from the extension clears its edit history.
+Cmd/Ctrl+] and Cmd/Ctrl+[ adjust indentation on the selected lines or the caret line.
+For SQL code inputs with `SELECT` and `FROM` keyword suggestions, Cmd/Ctrl+/ toggles portable SQL line comments.
+Cmd/Ctrl+Shift+Enter in those inputs sends `submit-at-cursor`.
+
+Use `ui::code_input(…).suggestions(…)` in Rust or `ui.codeInput(…, { suggestions })` in TypeScript to offer
+completions. Each suggestion has a visible label and exact insertion text. Accepting one edits the field and
+follows its standard `change` behavior.
+
+### `code-suggestions`
+
+Properties include `items`, a list of `{"label": …, "insert_text": …}`. A `code-input` may contain one
+`code-suggestions` child. The child has no key or children of its own. A list supports up to 1,024 items
+and 192 KiB of combined UTF-8 text. Labels and insertion text must be nonempty single lines without
+control or deceptive characters. Labels support up to 256 bytes and insertion text up to 512 bytes.
+
+```json view
+{
+  "key": "query",
+  "element": {"code-input": {"label": "SQL"}},
+  "children": [
+    {"element": {"code-suggestions": {"items": [{"label": "Orders", "insert_text": "\"Orders\""}]}}}
+  ]
+}
+```
 
 ### `checkbox`
 
@@ -215,6 +269,18 @@ select.
 ```json event
 {"submit": {"path": ["search"], "text": "deploy"}}
 ```
+
+```json event
+{"submit": {"path": ["sql"], "text": "SELECT 1;\nSELECT 2;", "selection": {"start": 10, "end": 19}}}
+```
+
+The optional `selection` range uses UTF-8 byte offsets into `text`, with an inclusive start and an exclusive end.
+
+```json event
+{"submit-at-cursor": {"path": ["sql"], "text": "SELECT 1;\nSELECT 2;", "cursor": 14}}
+```
+
+The `cursor` points to a UTF-8 byte boundary in the full `text` value. When a selection exists, it points to its moving end.
 
 ```json event
 {"select": {"path": ["deploys"], "rows": ["d1"]}}

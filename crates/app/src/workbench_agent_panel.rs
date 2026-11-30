@@ -8,6 +8,8 @@ use gpui::{Div, FontWeight, Stateful};
 
 #[path = "workbench_agent_library.rs"]
 mod library;
+#[path = "workbench_agent_usage.rs"]
+mod usage;
 
 use super::antigravity_accounts::{Accounts, Login};
 use super::claude_store::{HistoryMode, Project, Provider, Session, new_session_id};
@@ -48,6 +50,7 @@ pub(super) struct AgentPanel {
     switch_to: Option<u32>,
     message: Option<String>,
     library: library::Library,
+    usage: usage::UsageCache,
     transferring: bool,
     handoff: Option<library::Handoff>,
 }
@@ -296,6 +299,7 @@ impl Workbench {
         }
         self.load_agent_pins();
         self.refresh_agent_sessions(cx);
+        self.refresh_selected_agent_usage(cx);
     }
 
     fn choose_agent_project(&mut self, cx: &mut Context<Self>) {
@@ -374,6 +378,7 @@ impl Workbench {
         let project = project.clone();
         let session = session.map(str::to_owned);
         cx.spawn(async move |this, cx| {
+            let usage_home = (project.provider != Provider::Codex).then(|| project.profile(profile));
             let watcher = Arc::new(agent::watch::Watcher::default());
             let watch = watcher.clone();
             let target = project.clone();
@@ -384,30 +389,44 @@ impl Workbench {
                 })
                 .await;
             // The CLI can persist a session before the watcher establishes its baseline.
-            if this.update(cx, |this, cx| this.refresh_agent_sessions(cx)).is_err() {
+            if this
+                .update(cx, |this, cx| {
+                    this.refresh_agent_sessions(cx);
+                    if let Some(home) = &usage_home {
+                        this.load_single_agent_usage(home.clone(), cx);
+                    }
+                })
+                .is_err()
+            {
                 return;
             }
             loop {
                 cx.background_executor().timer(agent::watch::INTERVAL).await;
                 let watch = watcher.clone();
                 let target = project.clone();
-                let changed = cx
+                let (changed, usage_changed) = cx
                     .background_executor()
                     .spawn(async move {
-                        let changed = !watch.poll().is_empty();
+                        let events = watch.poll();
+                        let changed = events.iter().any(|(key, _)| key != "usage");
                         if changed && target.provider != Provider::Claude {
                             watch.set(target.watch_paths(profile, mode, None));
                         }
-                        changed
+                        (changed, events.iter().any(|(key, _)| key == "usage"))
                     })
                     .await;
-                if changed
+                if (changed || usage_changed)
                     && this
                         .update(cx, |this, cx| {
-                            if this.chrome.agents.loading {
-                                this.chrome.agents.rescan_pending = true;
-                            } else {
-                                this.refresh_agent_sessions(cx);
+                            if changed {
+                                if this.chrome.agents.loading {
+                                    this.chrome.agents.rescan_pending = true;
+                                } else {
+                                    this.refresh_agent_sessions(cx);
+                                }
+                            }
+                            if usage_changed && let Some(home) = &usage_home {
+                                this.load_single_agent_usage(home.clone(), cx);
                             }
                         })
                         .is_err()
@@ -524,6 +543,7 @@ impl Workbench {
         }
         self.load_agent_pins();
         self.refresh_agent_sessions(cx);
+        self.refresh_selected_agent_usage(cx);
         true
     }
 
@@ -667,12 +687,15 @@ impl Workbench {
             start
         };
         let conversation = !matches!(start, Start::SignIn | Start::AddAccount);
+        let status_line = conversation.then(|| usage::status_line(&project, profile)).flatten();
         let known_sessions = (provider != Provider::Claude && conversation && !matches!(start, Start::Resume(_)))
             .then(|| state.sessions.iter().map(|session| session.id.clone()).collect());
         let (args, selected) = if provider != Provider::Claude {
             let mut args = Vec::new();
             if provider == Provider::Codex {
                 args.push("--no-daemon".to_owned());
+            } else if let Some(status_line) = status_line {
+                args.extend(["--settings".to_owned(), serde_json::json!({"statusLine":status_line}).to_string()]);
             }
             let selected = match start {
                 Start::SignIn | Start::AddAccount => {
@@ -704,7 +727,11 @@ impl Workbench {
                     state.selected.clone()
                 }
                 command => {
-                    args.extend(["--settings".to_owned(), project.settings(profile, mode)]);
+                    let mut settings = project.settings(profile, mode);
+                    if let Some(status_line) = status_line {
+                        settings["statusLine"] = status_line;
+                    }
+                    args.extend(["--settings".to_owned(), settings.to_string()]);
                     let session = match command {
                         Start::New => match new_session_id() {
                             Ok(id) => {
@@ -769,7 +796,13 @@ impl Workbench {
             return;
         }
         let Some(profile) = state.switch_to.take() else {
+            if let Some(project) = &state.project
+                && project.provider == Provider::Codex
+            {
+                state.usage.invalidate(&project.profile(state.profile));
+            }
             self.refresh_agent_sessions(cx);
+            self.refresh_selected_agent_usage(cx);
             return;
         };
         let resume = state.selected.clone().filter(|id| {
@@ -806,6 +839,9 @@ impl Workbench {
                 state.transferring = false;
                 match result {
                     Ok(Some(profile)) => {
+                        if let Some(project) = &state.project {
+                            state.usage.invalidate(&project.profile(profile));
+                        }
                         if profile == state.profile_count {
                             let count = profile + 1;
                             if !this.save_agent_value(&profile_count_key(Provider::Antigravity), &count.to_string(), cx) {
@@ -904,10 +940,23 @@ impl Workbench {
             });
             (items.into(), Provider::ALL.map(MenuCmd::AgentProvider).into())
         } else if key == PROFILE_BUTTON {
-            let mut items: Vec<_> = (0..state.profile_count).map(|id| MenuItem::new(&profile_label(id)).checked(id == state.profile)).collect();
+            let mut items: Vec<_> = (0..state.profile_count)
+                .map(|id| {
+                    let usage = state
+                        .project
+                        .as_ref()
+                        .and_then(|project| state.usage.label(&project.profile(id), true))
+                        .or_else(|| (state.provider != Provider::Codex).then(|| t("Waiting for usage").to_owned()));
+                    MenuItem::new(&profile_label(id)).checked(id == state.profile).shortcut(usage)
+                })
+                .collect();
             let mut commands: Vec<_> = (0..state.profile_count).map(MenuCmd::AgentProfile).collect();
             if !state.provider.uses_local_profiles() {
                 return;
+            }
+            if state.provider == Provider::Codex {
+                items.push(MenuItem::new(t("Refresh usage for all accounts")).separator());
+                commands.push(MenuCmd::AgentRefreshUsage);
             }
             let can_sign_in = state.running.is_none();
             items.push(MenuItem::new(t("Sign in to this account…")).enabled(can_sign_in).separator());
@@ -985,6 +1034,34 @@ impl Workbench {
             })
             .when(available && !state.provider.uses_local_profiles(), |d| {
                 d.child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(t("System account")))
+            })
+            .when_some(state.project.as_ref().filter(|_| available), |d, project| {
+                let home = project.profile(state.profile);
+                let label = state
+                    .usage
+                    .label(&home, false)
+                    .unwrap_or_else(|| if project.provider == Provider::Codex { t("Check usage") } else { t("Waiting for usage") }.to_owned());
+                if project.provider == Provider::Codex {
+                    let button = self.agent_button("agent-usage", label, "gauge", false, p, cx, |this, _, cx| {
+                        this.refresh_agent_account_usage(cx);
+                    });
+                    let detail = state.usage.detail(&home).unwrap_or_else(|| t("Refresh usage for all accounts").to_owned());
+                    d.child(button.tooltip(move |_, cx| cx.new(|_| Tooltip(detail.clone().into())).into()))
+                } else {
+                    let detail = state.usage.detail(&home).unwrap_or_else(|| t("Open /usage in the agent terminal for current limits.").to_owned());
+                    d.child(
+                        div()
+                            .id("agent-usage")
+                            .min_h(px(30.))
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE[2]))
+                            .child(icon("gauge", 14., p.text_muted))
+                            .child(crate::a11y_controls::said(t("Agents"), "agent-usage-label", accesskit::Role::Label, label.clone()))
+                            .child(div().text_size(px(text::XS.0)).child(label))
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip(detail.clone().into())).into()),
+                    )
+                }
             });
 
         let mut sessions = div()

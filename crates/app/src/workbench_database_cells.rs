@@ -1,0 +1,508 @@
+//! Cell navigation and snapshot-bound inspection for the native results grid.
+
+use super::inspector::Inspection;
+use super::*;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct CellPosition {
+    pub(super) row: usize,
+    pub(super) column: usize,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct GridKey {
+    pub(super) tab: u64,
+    pub(super) revision: u64,
+}
+
+struct GridLayout<'a> {
+    widths: &'a [f32],
+    scroll: &'a gpui::ScrollHandle,
+    pinned: bool,
+}
+
+impl Output {
+    pub(super) fn inspection(&self) -> Option<Inspection<'_>> {
+        let CellPosition { row, column } = self.cell?;
+        let name = self.snapshot.preview.columns.get(column)?;
+        let cell = self.snapshot.preview.rows.get(row)?.get(column)?;
+        Some(Inspection { row, column, name, cell, exact: self.snapshot.exact_cell(row, column) })
+    }
+}
+
+impl TabState {
+    fn column_settings<'a>(&'a self, output: &'a Output) -> &'a grid::ColumnWidths {
+        if self.sql.is_some() { &output.column_widths } else { &self.table_column_widths }
+    }
+
+    fn column_widths(&self, output: &Output) -> Vec<f32> {
+        let columns = &output.snapshot.preview.columns;
+        if self.shown_plan().is_some() {
+            return (0..columns.len()).map(|index| if index == 3 { 560. } else { 76. }).collect();
+        }
+        self.column_settings(output).widths(columns, |_| COLUMN_WIDTH)
+    }
+
+    fn first_column_pinned(&self, output: &Output) -> bool {
+        self.shown_plan().is_none() && self.column_settings(output).first_pinned(&output.snapshot.preview.columns)
+    }
+
+    fn column_settings_mut(&mut self, revision: u64) -> Option<(&[String], &mut grid::ColumnWidths)> {
+        if self.sql.is_some() {
+            let output = self.displayed_output_mut().filter(|output| output.revision == revision)?;
+            Some((&output.snapshot.preview.columns, &mut output.column_widths))
+        } else {
+            let output = self.output.as_ref().filter(|output| output.revision == revision)?;
+            Some((&output.snapshot.preview.columns, &mut self.table_column_widths))
+        }
+    }
+}
+
+impl DatabasePage {
+    pub(super) fn render_sqlite_output(&self, tab_id: u64, output: &Output, state: &TabState, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let raw = self.result_grid(tab_id, output, state, p, cx).into_any_element();
+        let Some(plan) = state.shown_plan().and_then(|_| query_plan::Plan::sqlite(&output.snapshot.preview)) else { return raw };
+        let count = grid::ResultCount::new(&output.snapshot.preview).label();
+        query_plan_ui::View {
+            key: gpui::ElementId::Name(format!("sqlite-visual-plan-{tab_id}-{}", output.revision).into()),
+            title: output.title.to_string(),
+            title_id: "sqlite-output-title",
+            count_id: "sqlite-plan-row-count",
+            count_label: count.clone(),
+            count_status: count,
+            plan,
+            raw,
+            controls: state.rows_output().map(|_| self.button(ToolbarAction::SwitchOutput, p, cx).into_any_element()),
+            palette: *p,
+        }
+        .into_any_element()
+    }
+
+    fn pin_sqlite_column(&mut self, key: GridKey, pinned: bool, cx: &mut Context<Self>) {
+        if let Some((columns, settings)) = self.active_sqlite_column_settings(key, cx)
+            && settings.set_first_pinned(columns, pinned)
+        {
+            cx.notify();
+        }
+    }
+
+    fn resize_sqlite_column(&mut self, key: GridKey, index: usize, width: f32, cx: &mut Context<Self>) {
+        if let Some((columns, settings)) = self.active_sqlite_column_settings(key, cx)
+            && settings.set(columns, index, width, COLUMN_WIDTH)
+        {
+            cx.notify();
+        }
+    }
+
+    fn fit_sqlite_column(&self, key: GridKey, column: usize, heading: &str, window: &Window) -> Option<f32> {
+        let tab = self.tabs.active().filter(|tab| tab.id == key.tab && tab.state.shown_plan().is_none())?;
+        let output = tab.state.displayed_output().filter(|output| output.revision == key.revision)?;
+        Some(grid::fitted_width(&output.snapshot.preview, column, heading, window, cell_text))
+    }
+
+    fn active_sqlite_column_settings(&mut self, key: GridKey, cx: &Context<Self>) -> Option<(&[String], &mut grid::ColumnWidths)> {
+        if self.postgres.connected()
+            || self.choosing_file
+            || self.inline_picker.is_some()
+            || self.structure_visible()
+            || !cx.global::<Settings>().database_enabled
+            || !self.tabs.active().is_some_and(|tab| tab.id == key.tab && tab.state.shown_plan().is_none())
+        {
+            return None;
+        }
+        self.tabs.get_mut(key.tab)?.state.column_settings_mut(key.revision)
+    }
+
+    pub(super) fn inspect_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.active() else { return };
+        let Some(output) = tab.state.displayed_output() else { return };
+        let key = GridKey { tab: tab.id, revision: output.revision };
+        self.select_cell(key, output.cell.unwrap_or_default(), true, window, cx);
+    }
+
+    pub(super) fn copy_inspected_cell(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.tabs.active().and_then(|tab| tab.state.displayed_output()).and_then(Output::inspection).and_then(|cell| cell.copy_text()) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            self.info = Some(t("Copied to clipboard.").into());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_inspection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.tabs.active().map(|tab| tab.id) else { return };
+        if let Some(output) = self.tabs.get_mut(id).and_then(|tab| tab.state.displayed_output_mut()) {
+            output.inspector_open = false;
+            window.focus(&self.grid_focus);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn select_cell(&mut self, key: GridKey, position: CellPosition, inspect: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs.active().is_some_and(|tab| tab.id == key.tab) {
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(key.tab) else { return };
+        let Some(output) = tab.state.displayed_output_mut().filter(|output| output.revision == key.revision) else { return };
+        if output.snapshot.preview.rows.get(position.row).and_then(|row| row.get(position.column)).is_none() {
+            return;
+        }
+        let old = output.cell.unwrap_or_default();
+        output.cell = Some(position);
+        output.inspector_open |= inspect;
+        let Some(output) = tab.state.displayed_output() else { return };
+        let widths = tab.state.column_widths(output);
+        let (grid_x, grid_y) = tab.state.grid_scroll();
+        grid_y.scroll_to_item(position.row, if position.row < old.row { ScrollStrategy::Top } else { ScrollStrategy::Bottom });
+        if tab.state.first_column_pinned(output) {
+            grid::reveal_unpinned_column(grid_x, &widths, position.column);
+        } else {
+            grid::reveal_column(grid_x, &widths, position.column);
+        }
+        window.focus(&self.grid_focus);
+        cx.notify();
+    }
+
+    pub(super) fn grid_key(&mut self, key: GridKey, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(output) =
+            self.tabs.active().filter(|tab| tab.id == key.tab).and_then(|tab| tab.state.displayed_output()).filter(|output| output.revision == key.revision)
+        else {
+            return;
+        };
+        let keys = &event.keystroke;
+        let command = if cfg!(target_os = "macos") { keys.modifiers.platform } else { keys.modifiers.control };
+        if command && keys.key == "c" {
+            self.copy_inspected_cell(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if command || keys.modifiers.alt {
+            return;
+        }
+        let preview = &output.snapshot.preview;
+        if preview.rows.is_empty() || preview.columns.is_empty() {
+            return;
+        }
+        let mut next = output.cell.unwrap_or_default();
+        match keys.key.as_str() {
+            "escape" if output.inspector_open => self.close_inspection(window, cx),
+            "enter" | "space" => self.select_cell(key, next, true, window, cx),
+            "up" | "down" | "left" | "right" | "home" | "end" => {
+                if output.cell.is_some() {
+                    match keys.key.as_str() {
+                        "up" => next.row = next.row.saturating_sub(1),
+                        "down" => next.row = (next.row + 1).min(preview.rows.len() - 1),
+                        "left" => next.column = next.column.saturating_sub(1),
+                        "right" => next.column = (next.column + 1).min(preview.columns.len() - 1),
+                        "home" => next.column = 0,
+                        _ => next.column = preview.columns.len() - 1,
+                    }
+                }
+                self.select_cell(key, next, false, window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn result_grid(&self, tab_id: u64, output: &Output, state: &TabState, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = usize::try_from(tab_id).unwrap_or(0);
+        let grid_key = GridKey { tab: tab_id, revision: output.revision };
+        let palette = *p;
+        let plan = state.shown_plan();
+        let is_plan = plan.is_some();
+        let grid_id = if is_plan { "sqlite-plan-grid" } else { "sqlite-grid-scroll" };
+        let rows_id = if is_plan { "sqlite-plan-rows" } else { "sqlite-result-rows" };
+        let (scroll_x, scroll_y) = state.grid_scroll();
+        let row_scroll_x = scroll_x.clone();
+        let column_widths = state.column_widths(output);
+        let pinned = column_widths.len() > 1 && state.first_column_pinned(output);
+        let active_pin = pinned && column_widths.first().is_some_and(|width| grid::pin_fits(scroll_x, *width));
+        let pin_probe = pinned.then(|| grid_pin::viewport_probe(scroll_x, column_widths[0], active_pin, cx));
+        let header = self.sqlite_grid_header(grid_key, output, state, GridLayout { widths: &column_widths, scroll: scroll_x, pinned }, p, cx);
+        let width = px(column_widths.iter().sum());
+        let count = output.snapshot.preview.rows.len();
+        let query_empty = count == 0 && !output.snapshot.preview.more_rows && state.sql.is_some() && !is_plan;
+        let count_id = if is_plan {
+            "sqlite-plan-row-count"
+        } else if state.sql.is_some() {
+            "sqlite-row-count"
+        } else {
+            "sqlite-table-row-count"
+        };
+        let count_label = grid::ResultCount::new(&output.snapshot.preview);
+        let count_status = Control::live_status(t("Database Manager"), count_id, count_label.label());
+        let selector = state.sql.as_ref().zip(state.script.as_ref()).filter(|_| !is_plan).and_then(|(sql, script)| {
+            sql.results.render(
+                sql_results::Selection {
+                    active: script.active,
+                    count: script.results.len(),
+                    enabled: !self.busy && !self.choosing_file && self.inline_picker.is_none(),
+                },
+                p,
+                cx,
+                move |page, index, _, cx| page.select_sql_script_result(tab_id, grid_key.revision, index, cx),
+            )
+        });
+        let data = state.sql.is_none();
+        let toolbar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.))
+            .px(px(10.))
+            .py(px(3.))
+            .flex_none()
+            .when(data, |bar| bar.border_t_1().border_color(c(p.border)).bg(c(p.surface)))
+            .when(!data && selector.is_none(), |header| {
+                header.child(
+                    div()
+                        .id("sqlite-output-title")
+                        .truncate()
+                        .min_w_0()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(output.title.clone())
+                        .when_some(output.statement.clone(), |label, statement| {
+                            label.tooltip(move |_, cx| cx.new(|_| Tooltip(statement.clone().into())).into())
+                        }),
+                )
+            })
+            .children(selector)
+            .child(
+                div()
+                    .id(count_id)
+                    .debug_selector(move || count_id.into())
+                    .relative()
+                    .flex_none()
+                    .flex_grow()
+                    .text_size(px(text::XS.0))
+                    .text_color(c(p.text_muted))
+                    .child(control(count_status))
+                    .child(count_label.rows),
+            )
+            .when_some(count_label.hidden_columns, |el, columns| el.child(div().flex_none().text_color(c(p.text_muted)).child(columns)))
+            .when(state.plan.is_some() && state.rows_output().is_some(), |row| row.child(self.button(ToolbarAction::SwitchOutput, p, cx)))
+            .when(!is_plan && column_widths.len() > 1, |row| row.child(grid_pin::toggle(grid_key, pinned, active_pin, p, cx, Self::pin_sqlite_column)))
+            .when(count > 0, |row| row.child(self.button(ToolbarAction::Inspect, p, cx)))
+            .child(self.button(ToolbarAction::CopyCsv, p, cx))
+            .when(plan.is_none(), |row| row.child(self.button(ToolbarAction::Export, p, cx)));
+        let (top, bottom) = if data { (None, Some(toolbar)) } else { (Some(toolbar), None) };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .children(top)
+            .child(
+                div()
+                    .id((grid_id, key))
+                    .track_scroll(scroll_x)
+                    .track_focus(&self.grid_focus.clone().tab_stop(count > 0))
+                    .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| page.grid_key(grid_key, event, window, cx)))
+                    .debug_selector(move || grid_id.into())
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .border_t_1()
+                    .border_color(c(p.border))
+                    .child(
+                        div()
+                            .w(width)
+                            .when(data || query_empty, |grid| grid.min_w_full())
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(header)
+                            .when(query_empty, |grid| grid.child(empty_sql_result(p)))
+                            .when(count == 0 && !state.browse.filters.is_empty() && !is_plan, |grid| {
+                                let label = t("No rows match the current filters.");
+                                grid.child(
+                                    div()
+                                        .relative()
+                                        .flex_none()
+                                        .px(px(10.))
+                                        .py(px(8.))
+                                        .text_color(c(p.text_muted))
+                                        .child(control(Control::text(t("Database Manager"), "sqlite-filtered-empty", accesskit::Role::Status, label)))
+                                        .child(label),
+                                )
+                            })
+                            .child(
+                                uniform_list(
+                                    (rows_id, key),
+                                    count,
+                                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                        let Some(tab) = this.tabs.get(tab_id) else { return Vec::new() };
+                                        let Some(output) = tab.state.displayed_output().filter(|output| output.revision == grid_key.revision) else {
+                                            return Vec::new();
+                                        };
+                                        let columns = if pinned {
+                                            grid::visible_unpinned_columns(&row_scroll_x, &column_widths)
+                                        } else {
+                                            grid::visible_columns(&row_scroll_x, &column_widths)
+                                        };
+                                        let layout = GridLayout { widths: &column_widths, scroll: &row_scroll_x, pinned };
+                                        let editor = tab.state.edit.as_ref();
+                                        range
+                                            .map(|index| {
+                                                let staged = editor.map_or_else(Vec::new, |editor| editor.staged_row(&output.snapshot, index));
+                                                Self::grid_row(grid_key, output, index, &layout, &columns, &staged, &palette, cx)
+                                            })
+                                            .collect::<Vec<_>>()
+                                    }),
+                                )
+                                .track_scroll(scroll_y.clone())
+                                .flex_1()
+                                .min_h_0(),
+                            ),
+                    ),
+            )
+            .children(bottom)
+            .when_some(output.inspection().filter(|_| output.inspector_open), |grid, inspection| grid.child(inspector::render(self, &inspection, p, cx)))
+            .children(pin_probe)
+    }
+
+    fn sqlite_grid_header(&self, key: GridKey, output: &Output, state: &TabState, layout: GridLayout<'_>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let names = &output.snapshot.preview.columns;
+        let is_plan = state.shown_plan().is_some();
+        let GridLayout { widths, scroll, pinned } = layout;
+        let pinned_width = if pinned { widths[0] } else { 0. };
+        let mut header = |(index, name): (usize, &String)| {
+            let width = widths[index];
+            if is_plan {
+                return grid_cell_sized(name.clone(), false, width, p).into_any_element();
+            }
+            let (content, heading) = if state.sql.is_some() {
+                (grid_cell_sized(name.clone(), false, width, p).into_any_element(), name.clone())
+            } else {
+                self.browse_column(key.tab, name, state, width, p, cx)
+            };
+            grid::resizable_header(
+                grid::ResizeHeader {
+                    key,
+                    column: index,
+                    name,
+                    heading: &heading,
+                    width,
+                    default_width: COLUMN_WIDTH,
+                    scroll,
+                    column_start: widths[..index].iter().sum(),
+                    pinned: pinned && index == 0,
+                    pinned_width,
+                },
+                content,
+                p,
+                cx,
+                Self::resize_sqlite_column,
+                Self::fit_sqlite_column,
+            )
+            .into_any_element()
+        };
+        let first = pinned.then(|| div().h_full().bg(c(p.surface)).child(header((0, &names[0]))));
+        let remaining = div()
+            .h(px(ROW_HEIGHT))
+            .flex_none()
+            .flex()
+            .bg(c(p.surface))
+            .when(pinned, |row| row.child(div().flex_none().w(px(pinned_width))))
+            .children(names.iter().enumerate().skip(usize::from(pinned)).map(header));
+        match first {
+            Some(first) => grid::pin_first_column(remaining, first, scroll, pinned_width).into_any_element(),
+            None => remaining.into_any_element(),
+        }
+    }
+
+    fn grid_row(
+        key: GridKey,
+        output: &Output,
+        row: usize,
+        layout: &GridLayout<'_>,
+        columns: &grid::ColumnWindow,
+        staged: &[&database::RowEdit],
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(values) = output.snapshot.preview.rows.get(row) else { return div().into_any_element() };
+        let cell = |(column, value): (usize, &Cell)| {
+            let position = CellPosition { row, column };
+            let selected = output.cell == Some(position);
+            let text = cell_text(value);
+            let column_name = output.snapshot.preview.columns.get(column).map(String::as_str).unwrap_or("");
+            let change = staged.iter().find_map(|draft| match draft {
+                database::RowEdit::Update { column, .. } if column == column_name => Some(grid::StagedCell::Update),
+                database::RowEdit::Delete { .. } => Some(grid::StagedCell::Delete),
+                _ => None,
+            });
+            let mut semantic = Control::new(
+                t("Database Manager"),
+                format!("sqlite-cell-{row}-{column}"),
+                accesskit::Role::Cell,
+                tf("Row {0}, {1}", &[&(row + 1), &column_name]),
+            )
+            .selected(selected)
+            .value(text.clone())
+            .on_entity(cx.entity().downgrade(), move |page, window, cx| page.select_cell(key, position, true, window, cx));
+            let text = if let Some(change) = change {
+                semantic = semantic.description(change.label());
+                change.mark(&text)
+            } else {
+                text
+            };
+            let subdued = !matches!(value, Cell::Integer(_) | Cell::Real(_) | Cell::Text { complete: true, .. });
+            div()
+                .id(SharedString::from(format!("sqlite-cell-{row}-{column}")))
+                .debug_selector(move || format!("sqlite-cell-{row}-{column}"))
+                .relative()
+                .flex_none()
+                .cursor_pointer()
+                .when(selected, |element| element.bg(c(p.surface_active)))
+                .when(!selected, |element| element.hover(|element| element.bg(c(p.surface_hover))))
+                .child(control(semantic))
+                .child(grid_cell_sized(text, subdued, layout.widths[column], p))
+                .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| page.select_cell(key, position, event.click_count() > 1, window, cx)))
+        };
+        let first = if layout.pinned {
+            values.first().map(|value| div().h_full().bg(c(if row % 2 == 1 { p.surface } else { p.bg })).child(cell((0, value))))
+        } else {
+            None
+        };
+        let remaining = div()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .when(row % 2 == 1, |element| element.bg(c(p.surface)))
+            .when(columns.before > 0., |row| row.child(div().flex_none().w(px(columns.before))))
+            .children(values.iter().enumerate().skip(columns.range.start).take(columns.range.len()).map(cell))
+            .when(columns.after > 0., |row| row.child(div().flex_none().w(px(columns.after))));
+        match first {
+            Some(first) => grid::pin_first_column(remaining, first, layout.scroll, layout.widths[0]).into_any_element(),
+            None => remaining.into_any_element(),
+        }
+    }
+}
+
+pub(super) fn cell_text(cell: &Cell) -> String {
+    match cell {
+        Cell::Null => "NULL".into(),
+        Cell::Integer(value) => value.to_string(),
+        Cell::Real(value) => value.to_string(),
+        Cell::Text { value, complete } => {
+            let mut preview = value.replace('\0', "␀").replace('\n', "↵").replace('\r', "␍");
+            if !complete {
+                preview.push('…');
+            }
+            preview
+        }
+        Cell::Blob { prefix, length } => {
+            use std::fmt::Write as _;
+            let mut output = String::from("0x");
+            for byte in prefix {
+                let _ = write!(&mut output, "{byte:02x}");
+            }
+            if prefix.len() < *length {
+                output.push('…');
+            }
+            output
+        }
+    }
+}

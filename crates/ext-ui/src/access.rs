@@ -59,7 +59,7 @@ impl Node {
             _ => {}
         }
         match &self.element {
-            Element::Column { .. } | Element::Row { .. } => plain(Role::Hidden, ""),
+            Element::Column { .. } | Element::Row { .. } | Element::Split {} | Element::CodeSuggestions { .. } => plain(Role::Hidden, ""),
             Element::Text { text, .. } => plain(Role::Label, text),
             Element::Heading { text, level } => plain(Role::Heading(*level), text),
             Element::Icon { label: Some(l), .. } => plain(Role::Image, l),
@@ -72,6 +72,9 @@ impl Node {
                 label: label.clone(),
                 description: (!placeholder.is_empty()).then(|| placeholder.clone()),
             },
+            Element::CodeInput { label, placeholder, .. } => {
+                Access { role: Role::MultilineTextInput, label: label.clone(), description: (!placeholder.is_empty()).then(|| placeholder.clone()) }
+            }
             Element::Checkbox { label, .. } => plain(Role::CheckBox, label),
             Element::Select { label, .. } => plain(Role::ComboBox, label),
             Element::List { label, .. } => plain(Role::List, label),

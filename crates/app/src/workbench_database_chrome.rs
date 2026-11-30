@@ -1,0 +1,386 @@
+//! Database Manager controls and SQLite catalog rendering.
+
+use database::RelationKind;
+
+use super::*;
+
+impl DatabasePage {
+    pub(super) fn cancel_from_toolbar(&mut self, action: ToolbarAction, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.toolbar_focus[action as usize].is_focused(window);
+        let focus = match action {
+            ToolbarAction::CancelServerQuery => {
+                self.cancel_postgres_query(cx);
+                if focused { self.postgres_query_cancel_focus(cx) } else { None }
+            }
+            ToolbarAction::Cancel => {
+                self.cancel_operation(cx);
+                if focused && self.query_cancel.is_some() { self.active_sql().map(|field| field.focus_handle(cx)) } else { None }
+            }
+            _ => return,
+        };
+        if let Some(focus) = focus {
+            window.focus(&focus);
+        }
+    }
+
+    fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.cursor = self.cursor.saturating_add_signed(delta).min(self.matches.len().saturating_sub(1));
+        self.catalog_scroll.scroll_to_item(self.cursor, if delta < 0 { ScrollStrategy::Top } else { ScrollStrategy::Bottom });
+        cx.notify();
+    }
+
+    pub(super) fn button(&self, action: ToolbarAction, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let action = if matches!(action, ToolbarAction::ProbePostgres) && self.postgres.running_sql() { ToolbarAction::CancelServerQuery } else { action };
+        let (id, label) = match action {
+            ToolbarAction::Open => ("sqlite-open", t("Open local SQLite…")),
+            ToolbarAction::OpenObject => ("database-open-object", t("Open database object…")),
+            ToolbarAction::ToggleCatalog => ("database-toggle-catalog", t("Tables and views")),
+            ToolbarAction::ProbePostgres if self.postgres.exporting() => ("postgres-cancel-export", t("Cancel export")),
+            ToolbarAction::CancelServerQuery => ("postgres-cancel-probe", t("Cancel query")),
+            ToolbarAction::ProbePostgres if self.postgres.can_cancel() => ("postgres-cancel-probe", t("Cancel database operation")),
+            ToolbarAction::ProbePostgres => ("postgres-probe", t("Database connections…")),
+            ToolbarAction::SavePostgres => ("postgres-save-profile", t("Save connection…")),
+            ToolbarAction::DisconnectPostgres => ("postgres-disconnect", t("Disconnect")),
+            ToolbarAction::Run => ("sqlite-run", sql_scope::run_label(self.active_sql().map(|field| field.read(cx)))),
+            ToolbarAction::RunScript => ("sqlite-run-script", t("Run script")),
+            ToolbarAction::Explain => ("sqlite-explain", sql_scope::explain_label(self.active_sql().map(|field| field.read(cx)))),
+            ToolbarAction::Format => ("sqlite-format", t("Format SQL")),
+            ToolbarAction::History => ("sqlite-history", t("SQL history…")),
+            ToolbarAction::SavedQueries => ("database-saved-queries", t("Saved queries…")),
+            ToolbarAction::CompareSchemas if self.can_compare_remote_data(cx) => ("database-compare-schemas", t("Compare…")),
+            ToolbarAction::CompareSchemas => ("database-compare-schemas", t("Compare schemas…")),
+            ToolbarAction::CompareData => ("postgres-compare-data", t("Compare data…")),
+            ToolbarAction::SwitchOutput => {
+                ("sqlite-switch-output", if self.tabs.active().is_some_and(|tab| tab.state.showing_plan) { t("Show results") } else { t("Show query plan") })
+            }
+            ToolbarAction::Previous => ("sqlite-page-previous", t("Previous page")),
+            ToolbarAction::Next => ("sqlite-page-next", t("Next page")),
+            ToolbarAction::Filter => ("sqlite-browse-filter", t("Filter…")),
+            ToolbarAction::EditData => ("sqlite-edit-data", t("Edit data…")),
+            ToolbarAction::RefreshData => ("sqlite-browse-refresh", t("Refresh data")),
+            ToolbarAction::RefreshSchema if self.postgres.connected() => ("postgres-refresh-schema", t("Refresh schema")),
+            ToolbarAction::RefreshSchema => ("sqlite-refresh-schema", t("Refresh schema")),
+            ToolbarAction::Structure if self.structure_visible() => ("sqlite-show-data", t("Show data")),
+            ToolbarAction::Structure => ("sqlite-show-structure", t("Structure")),
+            ToolbarAction::CopyDefinition => ("sqlite-copy-definition", t("Copy definition")),
+            ToolbarAction::ClearFilter => ("sqlite-clear-filter", t("Clear all filters")),
+            ToolbarAction::Sort => ("sqlite-browse-sort", t("Sort…")),
+            ToolbarAction::CopyCsv => ("sqlite-copy-preview", t("Copy preview as CSV")),
+            ToolbarAction::Inspect => ("sqlite-inspect", t("Inspect cell")),
+            ToolbarAction::Export => ("sqlite-export", t("Export…")),
+            ToolbarAction::ExportRemote => ("postgres-export", t("Export…")),
+            ToolbarAction::ImportRemote => ("postgres-import", t("Import…")),
+            ToolbarAction::ImportLocal => ("sqlite-import", t("Import…")),
+            ToolbarAction::Cancel if self.sqlite_import_work.is_some() => ("sqlite-cancel-import", t("Cancel import")),
+            ToolbarAction::Cancel => (
+                if self.export_cancel.is_some() { "sqlite-cancel-export" } else { "sqlite-cancel-query" },
+                if self.export_cancel.is_some() {
+                    t("Cancel export")
+                } else if self.sqlite_recovery_work.is_some() {
+                    t("Cancel recovery operation")
+                } else {
+                    t("Cancel query")
+                },
+            ),
+        };
+        let focus = &self.toolbar_focus[action as usize];
+        let disabled = match action {
+            ToolbarAction::OpenObject => !self.can_pick_database_object(cx),
+            ToolbarAction::ToggleCatalog => false,
+            ToolbarAction::Open => {
+                self.busy
+                    || self.choosing_file
+                    || self.postgres.navigation_blocked()
+                    || self.sqlite_edit_navigation_blocked()
+                    || self.sqlite_import_blocks_navigation()
+            }
+            ToolbarAction::ProbePostgres => {
+                self.choosing_file
+                    || self.query_cancel.is_some()
+                    || self.sqlite_recovery_work.is_some()
+                    || self.sqlite_edit_navigation_blocked()
+                    || self.sqlite_import_blocks_navigation()
+                    || !self.postgres.can_cancel() && (self.postgres.running() || self.postgres.navigation_blocked())
+            }
+            ToolbarAction::SavePostgres => !self.postgres.can_save(),
+            ToolbarAction::DisconnectPostgres => !self.postgres.connected() || self.postgres.navigation_blocked(),
+            ToolbarAction::Structure => {
+                self.choosing_file || self.structure_loading() || self.tabs.active().is_some_and(|tab| self.sqlite_edit_tab_blocked(tab.id))
+            }
+            ToolbarAction::EditData => self.busy || self.choosing_file || self.saved_query_picker_open() || self.sqlite_edit_target().is_none(),
+            ToolbarAction::RefreshData => self.busy || self.choosing_file || self.tabs.active().is_none_or(|tab| self.sqlite_edit_tab_blocked(tab.id)),
+            ToolbarAction::RefreshSchema => !self.can_refresh_database_schema(cx),
+            ToolbarAction::CopyDefinition => self.active_definition().is_none(),
+            ToolbarAction::ExportRemote => !self.can_export_postgres(cx),
+            ToolbarAction::ImportRemote => !self.can_start_postgres_import(cx),
+            ToolbarAction::ImportLocal => !self.can_start_sqlite_import(cx),
+            ToolbarAction::CancelServerQuery => !self.postgres.can_cancel(),
+            ToolbarAction::CompareData => !self.can_compare_remote_data(cx),
+            ToolbarAction::Cancel => self.active_cancellation().is_none_or(QueryCancellation::is_cancelled),
+            ToolbarAction::CopyCsv => self.tabs.active().is_none_or(|tab| tab.state.displayed_output().is_none()),
+            ToolbarAction::Inspect => self.tabs.active().and_then(|tab| tab.state.displayed_output()).is_none_or(|out| out.snapshot.preview.rows.is_empty()),
+            ToolbarAction::SavedQueries => self.saved_query_owner(cx).is_none() || self.saved_query_picker_open(),
+            ToolbarAction::CompareSchemas => {
+                !self.postgres.connected()
+                    || self.postgres.client_identity_active()
+                    || self.busy
+                    || self.choosing_file
+                    || self.postgres.running()
+                    || self.saved_query_picker_open()
+            }
+            ToolbarAction::SwitchOutput => false,
+            _ => {
+                self.busy
+                    || self.choosing_file
+                    || match action {
+                        ToolbarAction::Previous | ToolbarAction::Next | ToolbarAction::Filter | ToolbarAction::Sort | ToolbarAction::ClearFilter
+                            if self.tabs.active().is_some_and(|tab| self.sqlite_edit_tab_blocked(tab.id)) =>
+                        {
+                            true
+                        }
+                        ToolbarAction::Run | ToolbarAction::Explain | ToolbarAction::Format => {
+                            self.active_sql().is_none_or(|field| field.read(cx).text().trim().is_empty())
+                        }
+                        ToolbarAction::RunScript => {
+                            self.inline_picker.is_some() || self.active_sql().is_none_or(|field| field.read(cx).text().trim().is_empty())
+                        }
+                        ToolbarAction::History => self.history.entries().is_empty() || !self.tabs.can_open_sql(),
+                        ToolbarAction::Export => self.export_intent().is_none(),
+                        ToolbarAction::Previous => self.tabs.active().is_none_or(|tab| tab.state.browse.page == 0),
+                        ToolbarAction::Next => self.tabs.active().is_none_or(|tab| !Self::can_advance(&tab.state)),
+                        ToolbarAction::Filter | ToolbarAction::Sort => {
+                            self.tabs.active().is_none_or(|tab| tab.state.output.as_ref().is_none_or(|out| out.snapshot.preview.columns.is_empty()))
+                        }
+                        _ => false,
+                    }
+            }
+        };
+        let mut semantic = Control::new(t("Database Manager"), id, accesskit::Role::Button, label).focus(focus.clone());
+        if matches!(action, ToolbarAction::ToggleCatalog) {
+            semantic = semantic.expanded(self.compact_catalog_open).description(if self.compact_catalog_open {
+                t("Hide tables and views")
+            } else {
+                t("Show tables and views")
+            });
+        }
+        semantic.disabled = disabled;
+        if !disabled {
+            semantic = semantic.on_entity(cx.entity().downgrade(), move |page, window, cx| action.activate(page, window, cx));
+        }
+        let icon = match action {
+            ToolbarAction::Open if self.catalog.is_some() || self.postgres.connected() => Some("folder-open"),
+            ToolbarAction::OpenObject => Some("search"),
+            ToolbarAction::SavedQueries if self.catalog.is_some() && !self.postgres.connected() => Some("bookmark"),
+            ToolbarAction::Previous => Some("arrow-left"),
+            ToolbarAction::Next => Some("arrow-right"),
+            ToolbarAction::RefreshData | ToolbarAction::RefreshSchema => Some("refresh-cw"),
+            ToolbarAction::Filter => Some("list-filter"),
+            ToolbarAction::Structure => Some("list-tree"),
+            ToolbarAction::CopyCsv => Some("copy"),
+            _ => None,
+        };
+        let object_finder = matches!(action, ToolbarAction::OpenObject);
+        let show_finder_label = object_finder && self.workspace_width.get().is_none_or(|width| width >= FINDER_LABEL_MIN_WIDTH);
+        let icon_only = icon.is_some() && !show_finder_label && !matches!(action, ToolbarAction::Filter);
+        let primary = matches!(action, ToolbarAction::Run)
+            && !disabled
+            && self.tabs.active().and_then(|tab| tab.state.sql.as_ref()).is_none_or(|sql| sql.parameters.is_none());
+        let foreground = if disabled {
+            p.text_muted
+        } else if primary {
+            p.on_accent
+        } else {
+            p.text
+        };
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .relative()
+            .track_focus(&focus.clone().tab_stop(!disabled))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(object_finder || matches!(action, ToolbarAction::ToggleCatalog), |element| element.border_color(c(p.border)))
+            .focus(|element| element.border_color(c(if primary { p.on_accent } else { p.accent })))
+            .rounded(px(theme::radius::SM))
+            .when_else(icon_only, |element| element.w(px(26.)), |element| element.px(px(8.)))
+            .h(px(26.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .text_color(c(foreground))
+            .when(primary, |element| element.bg(c(p.accent)).font_weight(gpui::FontWeight::SEMIBOLD))
+            .child(control(semantic))
+            .when(matches!(action, ToolbarAction::ToggleCatalog), |element| {
+                element.child(ui::icon(if self.compact_catalog_open { "chevron-down" } else { "chevron-right" }, 12., foreground))
+            })
+            .children(icon.map(|name| ui::icon(name, 14., foreground)))
+            .when_else(icon_only, |element| element.tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into()), |element| element.child(label))
+            .when(!disabled, |element| {
+                element
+                    .key_context("DatabaseToolbar")
+                    .cursor_pointer()
+                    .hover(|element| if primary { element.border_color(c(p.on_accent)) } else { element.bg(c(p.surface_hover)) })
+                    .when(matches!(action, ToolbarAction::Run | ToolbarAction::Explain), |element| {
+                        // Keep the editor's caret and selection until the click captures the statement.
+                        element.block_mouse_except_scroll().on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+                    })
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        // The toolbar binding handles the key press. GPUI also sends a click on key release.
+                        if !event.is_keyboard() && (!matches!(action, ToolbarAction::ProbePostgres) || event.click_count() < 2) {
+                            action.activate(this, window, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(move |this, _: &ActivateDatabaseToolbarControl, window, cx| action.activate(this, window, cx)))
+            })
+    }
+
+    fn relation_row(&self, position: usize, focused: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let index = self.matches[position];
+        let relation = &self.catalog.as_ref().expect("catalog exists while its list is rendered").relations[index];
+        let kind = match relation.kind {
+            RelationKind::Table => t("Table"),
+            RelationKind::View => t("View"),
+        };
+        let data_id = self.tabs.data_id(relation);
+        let selected = data_id.is_some_and(|id| self.tabs.active().is_some_and(|tab| tab.id == id));
+        let mut semantic = Control::new(t("Database Manager"), format!("relation-{index}"), accesskit::Role::Button, relation.name.clone())
+            .description(kind)
+            .selected(selected);
+        let revision = self.catalog_revision;
+        let available = (!self.busy || data_id.is_some()) && !self.choosing_file && !self.sqlite_schema_refresh;
+        semantic.disabled = !available;
+        if available {
+            semantic = semantic.on_entity(cx.entity().downgrade(), move |this, window, cx| {
+                if this.catalog_revision == revision {
+                    this.open_relation(index, window, cx);
+                }
+            });
+        }
+        div()
+            .id(("sqlite-relation", index))
+            .debug_selector(move || format!("sqlite-relation-{index}"))
+            .relative()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.))
+            .pl(px(13.))
+            .pr(px(8.))
+            .border_l_2()
+            .border_color(c(if focused && self.cursor == position { p.accent } else { p.bg }))
+            .when(selected, |element| element.bg(c(p.surface_active)))
+            .when(available, |element| {
+                element.cursor_pointer().hover(|element| element.bg(c(p.surface_hover))).on_click(cx.listener(move |this, _, window, cx| {
+                    if this.catalog_revision == revision {
+                        window.focus(&this.catalog_focus);
+                        this.open_relation(index, window, cx);
+                    }
+                }))
+            })
+            .child(control(semantic))
+            .child(ui::icon(if relation.kind == RelationKind::Table { "file-data" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
+            .child(div().flex_1().min_w_0().truncate().child(relation.name.clone()))
+            .into_any_element()
+    }
+
+    pub(super) fn relation_list(&self, compact: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = self.matches.len();
+        let palette = *p;
+        div()
+            .id("sqlite-catalog")
+            .debug_selector(|| "sqlite-catalog".into())
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .border_color(c(p.border))
+            .when_else(compact, |element| element.w_full().border_b_1(), |element| element.w(px(CATALOG_WIDTH)).h_full().border_r_1())
+            .flex_none()
+            .bg(c(p.surface))
+            .when(!compact, |panel| {
+                panel.child(self.database_connection_tree(p, cx)).child(catalog_heading("sqlite-catalog-heading", t("Tables and views"), p))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .p(px(6.))
+                    .child(control(
+                        Control::new(t("Database Manager"), "sqlite-filter", accesskit::Role::SearchInput, t("Find tables and views"))
+                            .focus(self.filter.focus_handle(cx))
+                            .value(self.filter.read(cx).text()),
+                    ))
+                    .child(self.filter.clone()),
+            )
+            .when_else(
+                count == 0,
+                |element| element.child(catalog_empty("sqlite-catalog-empty", self.filter.read(cx).text(), p)),
+                |element| {
+                    element.child(
+                        catalog_rows(compact, count, ROW_HEIGHT)
+                            .track_focus(&self.catalog_focus.clone().tab_stop(true))
+                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                                match event.keystroke.key.as_str() {
+                                    "up" => this.move_cursor(-1, cx),
+                                    "down" => this.move_cursor(1, cx),
+                                    "enter" | "space" => this.open_current_relation(window, cx),
+                                    _ => return,
+                                }
+                                cx.stop_propagation();
+                            }))
+                            .child(
+                                uniform_list(
+                                    "sqlite-catalog-rows",
+                                    count,
+                                    cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                        let focused = this.catalog_focus.is_focused(window);
+                                        range.map(|index| this.relation_row(index, focused, &palette, cx)).collect::<Vec<_>>()
+                                    }),
+                                )
+                                .track_scroll(self.catalog_scroll.clone())
+                                .flex_1()
+                                .min_h_0(),
+                            ),
+                    )
+                },
+            )
+    }
+}
+
+pub(super) fn catalog_heading(id: &'static str, label: &'static str, p: &Palette) -> gpui::Div {
+    div()
+        .relative()
+        .flex_none()
+        .px(px(10.))
+        .pt(px(7.))
+        .pb(px(4.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_size(px(text::XS.0))
+        .text_color(c(p.text_muted))
+        .child(control(Control::text(t("Database Manager"), id, accesskit::Role::Heading, label)))
+        .child(label)
+}
+
+pub(super) fn catalog_rows(compact: bool, count: usize, row_height: f32) -> gpui::Div {
+    const COMPACT_ROWS: usize = 3;
+    div().flex().flex_col().min_h_0().when_else(compact, |list| list.flex_none().h(px(count.min(COMPACT_ROWS) as f32 * row_height)), |list| list.flex_1())
+}
+
+pub(super) fn catalog_empty(key: &'static str, search: &str, p: &Palette) -> impl IntoElement {
+    let label = if search.trim().is_empty() { t("No tables or views") } else { t("No matching tables or views") };
+    div()
+        .id(key)
+        .debug_selector(move || key.into())
+        .relative()
+        .min_h(px(ROW_HEIGHT))
+        .flex()
+        .flex_none()
+        .items_center()
+        .px(px(10.))
+        .text_color(c(p.text_muted))
+        .child(control(Control::text(t("Database Manager"), key, accesskit::Role::Status, label)))
+        .child(label)
+}

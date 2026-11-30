@@ -76,12 +76,18 @@ fn to_answer(result: Result<Response, v::Error>) -> Option<ExtAnswer> {
 
 impl Workbench {
     /// Active code extensions that complete `language`; with `trigger`, only those that list it.
-    fn completion_providers(&self, language: &str, trigger: Option<char>) -> Vec<Active> {
+    fn completion_providers(&self, language: &str, trigger: Option<char>, after_word: Option<&str>) -> Vec<Active> {
         crate::ext::current()
             .active
             .iter()
             .filter(|e| e.manifest.code.is_some() && !self.cfg.exts.code.disabled.contains(e.id()))
-            .filter(|e| e.manifest.contributions.completion.iter().any(|c| c.handles(language) && trigger.is_none_or(|t| c.trigger_characters.contains(&t))))
+            .filter(|e| {
+                e.manifest.contributions.completion.iter().any(|c| {
+                    c.handles(language)
+                        && trigger.is_none_or(|t| c.trigger_characters.contains(&t))
+                        && after_word.is_none_or(|word| c.trigger_words.iter().any(|candidate| candidate == word))
+                })
+            })
             .cloned()
             .collect()
     }
@@ -109,7 +115,8 @@ impl Workbench {
     fn offer_with(&self, path: &str, ask: ExtAsker) -> Option<ExtLanguage> {
         let language = language_id(path);
         let hover = !self.providers_for(&language, |c| &c.hover).is_empty();
-        let completers = self.completion_providers(&language, None);
+        let completers = self.completion_providers(&language, None, None);
+        let mut completion_words = Vec::new();
         let completion = (!completers.is_empty()).then(|| {
             let mut all: Vec<char> = Vec::new();
             for c in completers.iter().flat_map(|e| e.manifest.contributions.completion.iter().filter(|c| c.handles(&language))) {
@@ -118,10 +125,15 @@ impl Workbench {
                         all.push(t);
                     }
                 }
+                for word in &c.trigger_words {
+                    if !completion_words.contains(word) {
+                        completion_words.push(word.clone());
+                    }
+                }
             }
             all
         });
-        (hover || completion.is_some()).then_some(ExtLanguage { hover, completion, ask })
+        (hover || completion.is_some()).then_some(ExtLanguage { hover, completion, completion_words, ask })
     }
 
     /// After extensions changed (installed, turned off, uninstalled): every editor learns what is offered now, and
@@ -148,9 +160,10 @@ impl Workbench {
     /// An editor's query: ask every extension that offers it, and pass on each answer as it comes.
     fn ask_language(&mut self, query: ExtQuery, window: &mut Window, cx: &mut Context<Self>) -> Option<ExtReply> {
         let language = language_id(&query.path);
-        let providers = match query.kind {
+        let providers = match &query.kind {
             ExtQueryKind::Hover => self.providers_for(&language, |c| &c.hover),
-            ExtQueryKind::Completion { trigger } => self.completion_providers(&language, trigger),
+            ExtQueryKind::Completion { trigger } => self.completion_providers(&language, *trigger, None),
+            ExtQueryKind::CompletionAfterWord(word) => self.completion_providers(&language, None, Some(word)),
         };
         if providers.is_empty() {
             return None;
@@ -162,6 +175,7 @@ impl Workbench {
             ExtQueryKind::Hover => (Request::Hover { document, position }, Some(query.path)),
             // Completion goes on while the word is typed; the editor cancels it when the word is left.
             ExtQueryKind::Completion { trigger } => (Request::Completion { document, position, trigger: trigger.map(String::from) }, None),
+            ExtQueryKind::CompletionAfterWord(_) => (Request::Completion { document, position, trigger: Some(" ".into()) }, None),
         };
         let reason = format!("language:{language}");
         let asked: Vec<(String, u64, oneshot::Receiver<Result<Response, v::Error>>)> = providers
@@ -203,6 +217,6 @@ impl Workbench {
     /// Extensions that complete the active file's language (`CODEYARD_PERF_COMPLETION`).
     pub fn completion_providers_for_perf(&self, cx: &App) -> usize {
         let Some(path) = self.active_editor().map(|e| e.read(cx).path.clone()) else { return 0 };
-        self.completion_providers(&language_id(&path), None).len()
+        self.completion_providers(&language_id(&path), None, None).len()
     }
 }

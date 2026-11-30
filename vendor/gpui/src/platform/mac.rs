@@ -50,6 +50,8 @@ pub(crate) use display::*;
 pub(crate) use display_link::*;
 pub(crate) use keyboard::*;
 pub(crate) use platform::*;
+#[cfg(any(test, feature = "test-support"))]
+pub use platform::MacCredentialFixture;
 pub(crate) use window::*;
 
 #[cfg(feature = "font-kit")]
