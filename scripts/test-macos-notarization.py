@@ -83,6 +83,13 @@ if name == 'test-native-database-client-connection.py':
                                            rejected=['wrong_ca', 'wrong_server_name', 'wrong_password', 'wrong_private_key', 'missing_private_key'])))
     sys.exit(0)
 
+if name == 'test-macos-sqlserver-connection-cancellation.py':
+    parser.add_argument('--app', type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    print(json.dumps(dict(version=1, app_sha256=digest(args.app), driver_sha256=digest(args.app.with_name('codeyard-database-driver')), protocol=32,
+                          encrypted_prelogin=True, cancelled_without_login=True, retry_reached_server=True)))
+    sys.exit(0)
+
 parser.add_argument('--driver', type=pathlib.Path, required=True)
 if name == 'test-packaged-postgres-recovery.py':
     parser.add_argument('--app', type=pathlib.Path, required=True)
@@ -254,7 +261,8 @@ class NotarizationTests(unittest.TestCase):
             stub.write_text('import json, os, sys\nwith open(os.environ["MOCK_EVENTS"], "a") as events:\n'
                             '    events.write(json.dumps(sys.argv) + "\\n")\n')
         for name in ['test-packaged-postgres-recovery.py', 'test-native-mysql-recovery.sh',
-                     'test-packaged-mysql-recovery.py', 'test-native-database-client-connection.py']:
+                     'test-packaged-mysql-recovery.py', 'test-native-database-client-connection.py',
+                     'test-macos-sqlserver-connection-cancellation.py']:
             fixture_file(verifier.with_name(name), executable=True, content=RECOVERY_MOCK)
         validator = verifier.with_name('verify-database-release-evidence.py')
         validator.write_bytes((SCRIPTS / validator.name).read_bytes())
