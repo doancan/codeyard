@@ -90,10 +90,12 @@ pub struct PickerSnap {
     pub message: Option<String>,
     pub query: String,
     pub list: ListSnap,
+    pub checked: Option<Vec<bool>>,
     pub empty: Option<String>,
     /// Where the picker and its query box were painted in this window.
     pub bounds: Option<accesskit::Rect>,
     pub input: Option<accesskit::Rect>,
+    pub apply: Option<accesskit::Rect>,
 }
 
 impl PickerSnap {
@@ -105,9 +107,11 @@ impl PickerSnap {
             message: v.message,
             query: v.query,
             list: ListSnap { rows: v.rows, rows_total: v.rows_total, selected: v.selected, frames: v.frames, bounds: v.list },
+            checked: v.checked,
             empty: v.empty,
             bounds: v.bounds,
             input: v.input,
+            apply: v.apply,
         }
     }
 }

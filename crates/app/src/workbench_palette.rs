@@ -69,6 +69,7 @@ impl Workbench {
             Command::action("Search: Structural Search…", crate::search::StructuralSearch),
             Command::action("Search: Structural Replace…", crate::search::StructuralReplace),
             Command::action("View: Switch Editor…", SwitchEditor),
+            Command::action("Database Manager", OpenDatabaseManager),
             Command::action("View: Toggle Zen Mode", ToggleZenMode),
             Command::action("Extensions: Install cyx Command in PATH", InstallCyx),
             Command::action("Extensions: New Extension…", NewExtension),
@@ -567,6 +568,9 @@ impl Workbench {
         let mut commands = self.commands();
         if !cx.global::<Settings>().docker_enabled {
             commands.retain(|c| !docker_glue::is_command(&c.label));
+        }
+        if !cx.global::<Settings>().database_enabled {
+            commands.retain(|c| c.label != "Database Manager");
         }
         if !cx.global::<Settings>().web_preview_enabled {
             commands.retain(|c| !c.label.starts_with("Web Preview:"));

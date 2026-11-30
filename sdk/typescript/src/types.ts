@@ -133,7 +133,14 @@ export interface ViewEvent {
   click?: { path: string[] };
   /** `value` is `{ text }` for a text input, `{ checked }` for a checkbox, `{ choice }` (an option key) for a select. */
   change?: { path: string[]; value: { text?: string; checked?: boolean; choice?: string } };
-  submit?: { path: string[]; text: string };
+  submit?: {
+    path: string[];
+    text: string;
+    /** A partial code input selection as a half-open UTF-8 byte range in text. */
+    selection?: { start: number; end: number };
+  };
+  /** A SQL code input's full text and the caret's UTF-8 byte offset. */
+  "submit-at-cursor"?: { path: string[]; text: string; cursor: number };
   /** Every selected row (for a tree: item keys). */
   select?: { path: string[]; rows: string[] };
   /** The item whose next page is wanted (`null` for the top level), and that level's `more` token. */

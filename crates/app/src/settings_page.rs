@@ -108,6 +108,7 @@ pub const CATEGORIES: &[&str] = &[
 /// Keys of the "Commonly Used" category.
 const COMMON: &[&str] = &[
     "modules.containers.enabled",
+    "modules.database.enabled",
     "modules.webPreview.enabled",
     "theme",
     "editor.fontSize",
@@ -264,6 +265,7 @@ pub fn source_note(key: &str, cx: &App) -> Option<&'static str> {
 fn row_title(key: &str) -> String {
     match key {
         "modules.containers.enabled" => crate::i18n::t("Container Environments").to_string(),
+        "modules.database.enabled" => crate::i18n::t("Database Manager").to_string(),
         "modules.webPreview.enabled" => crate::i18n::t("Web Preview").to_string(),
         _ => title_of(key),
     }
@@ -1005,6 +1007,7 @@ mod tests {
         assert_eq!(category_of("modules.containers.enabled"), "Modules");
         assert!(CATEGORIES.contains(&"Modules"));
         assert!(COMMON.contains(&"modules.containers.enabled"));
+        assert!(COMMON.contains(&"modules.database.enabled"));
         assert!(COMMON.contains(&"modules.webPreview.enabled"));
     }
 
@@ -1101,6 +1104,7 @@ mod tests {
             page.read_with(cx, |page, cx| page.visible_keys(cx)),
             [
                 "modules.containers.enabled",
+                "modules.database.enabled",
                 "modules.webPreview.enabled",
                 "webPreview.port",
                 "webPreview.host",
@@ -1113,6 +1117,8 @@ mod tests {
         assert_eq!(category_label("Modules"), "Modüller");
         page.update(cx, |page, cx| page.set_query("konteyner", cx));
         assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"modules.containers.enabled"));
+        page.update(cx, |page, cx| page.set_query("veritabanı yöneticisi", cx));
+        assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"modules.database.enabled"));
         page.update(cx, |page, cx| page.set_query("yenile", cx));
         assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"webPreview.liveReload"));
     }

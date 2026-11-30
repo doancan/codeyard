@@ -935,6 +935,26 @@ fn trigger_characters(cx: &mut Ctx, items: &[S<String>]) -> Vec<char> {
     out
 }
 
+fn trigger_words(cx: &mut Ctx, items: &[S<String>]) -> Vec<String> {
+    const MAX: usize = 16;
+    if let Some(first) = items.get(MAX) {
+        cx.err(C::BadContribution, first.span(), format!("more than {MAX} completion trigger-words"));
+    }
+    let mut out = Vec::new();
+    for item in items.iter().take(MAX) {
+        let word = item.get_ref();
+        if word.is_empty() || word.len() > 32 || !word.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+            cx.err(C::BadContribution, item.span(), "a completion trigger word must contain 1–32 ASCII letters");
+            continue;
+        }
+        let word = word.to_ascii_lowercase();
+        if !out.contains(&word) {
+            out.push(word);
+        }
+    }
+    out
+}
+
 /// Menus, status items, providers and tasks: contributions that run the extension's code (§5.1).
 fn code_contributions(
     cx: &mut Ctx,
@@ -1025,7 +1045,8 @@ fn code_contributions(
     for p in &raw.completion {
         let languages = languages(cx, "completion", &p.get_ref().languages, p.span());
         let trigger_characters = trigger_characters(cx, &p.get_ref().trigger_characters);
-        out.completion.push(CompletionProvider { languages, trigger_characters });
+        let trigger_words = trigger_words(cx, &p.get_ref().trigger_words);
+        out.completion.push(CompletionProvider { languages, trigger_characters, trigger_words });
     }
 
     cx.count("tasks", &raw.tasks);

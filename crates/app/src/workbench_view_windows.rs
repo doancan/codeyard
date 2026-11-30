@@ -292,7 +292,7 @@ impl Workbench {
     /// "View: Move View into New Window": the open side view (primary side bar first) gets a window of its own.
     pub(super) fn view_into_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let windowable = |v: &Panel| WINDOWABLE.contains(v) && (*v != Panel::ExtView || self.cfg.exts.views.sidebar.is_some());
-        let (panel, secondary) = match (self.chrome.panel, self.chrome.secondary) {
+        let (panel, secondary) = match (self.primary_side_view(), self.chrome.secondary) {
             (Some(v), _) if windowable(&v) => (v, false),
             (_, Some(v)) if windowable(&v) => (v, true),
             _ => {
@@ -432,6 +432,9 @@ impl Workbench {
             self.chrome.secondary_last = Some(panel);
         } else {
             self.chrome.panel = Some(panel);
+            if self.database_page_active() {
+                self.chrome.database_explorer_open = panel == Panel::Explorer;
+            }
         }
         self.save_views();
         self.persist_view_windows();

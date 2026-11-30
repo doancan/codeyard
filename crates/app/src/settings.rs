@@ -2,8 +2,6 @@
 //! JSONC (comments and trailing commas allowed). A bad value never breaks the app:
 //! that key falls back to its default and a warning is recorded.
 
-use std::path::PathBuf;
-
 use gpui::Global;
 use serde_json::{Map, Value};
 
@@ -46,6 +44,8 @@ pub enum AutoSave {
 pub struct Settings {
     /// Optional Docker / Dev Container module; user settings only.
     pub docker_enabled: bool,
+    /// Native Database Manager; user settings only.
+    pub database_enabled: bool,
     /// Optional static web preview server; user settings only.
     pub web_preview_enabled: bool,
     pub web_preview: crate::web_preview_config::Config,
@@ -336,6 +336,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             docker_enabled: false,
+            database_enabled: true,
             web_preview_enabled: false,
             web_preview: crate::web_preview_config::Config::default(),
             theme: "auto".into(),
@@ -500,6 +501,7 @@ impl Default for Settings {
 #[path = "settings_templates.rs"]
 mod templates;
 pub use templates::{KEYBINDINGS_TEMPLATE, RUST_ANALYZER_TARGET, TEMPLATE, rust_setup};
+pub use templates::{config_dir, ensure_file};
 #[path = "settings_text.rs"]
 mod text;
 pub use text::{Seg, array_items, members, set_path_in, set_string_in, set_value_in, value_range};
@@ -525,24 +527,6 @@ pub use keybindings::parse_keybindings;
 #[cfg(test)]
 pub use scale::UI_SCALE_STEPS;
 pub use scale::{SessionScale, UI_SCALE_ERROR, UI_SCALE_MAX, UI_SCALE_MIN, UnsavedScale, parse_ui_scale, step_ui_scale, ui_scale_percent, ui_scale_value};
-
-pub fn config_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("CODEYARD_CONFIG_DIR") {
-        return Some(PathBuf::from(d));
-    }
-    if cfg!(windows) { dirs::config_dir().map(|d| d.join(host::ssh::APP_DIR)) } else { dirs::home_dir().map(|d| d.join(".config").join(host::ssh::APP_DIR)) }
-}
-
-/// Create from the template if the file does not exist.
-pub fn ensure_file(path: &PathBuf, template: &str) -> std::io::Result<()> {
-    if !path.exists() {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, template)?;
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 pub fn parse(text: &str) -> (Settings, Vec<String>) {
@@ -1055,6 +1039,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("modules.containers.enabled") {
         s.docker_enabled = v;
     }
+    if let Some(v) = r.bool("modules.database.enabled") {
+        s.database_enabled = v;
+    }
     if let Some(v) = r.bool("lsp.enabled") {
         s.lsp_enabled = v;
     }
@@ -1236,6 +1223,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "window.startup",
         "lsp.enabled",
         "modules.containers.enabled",
+        "modules.database.enabled",
         "modules.webPreview.enabled",
         "webPreview.port",
         "webPreview.host",

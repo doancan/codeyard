@@ -314,10 +314,8 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &RevealActiveFile, window, cx| {
                 if let Some(path) = this.active_editor().map(|e| e.read(cx).path.clone()) {
-                    this.chrome.panel = Some(Panel::Explorer);
                     this.roots.primary.update(cx, |t, cx| t.reveal(&path, cx));
-                    window.focus(&this.roots.primary.focus_handle(cx));
-                    cx.notify();
+                    this.show_explorer(&ShowExplorer, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CollapseFolders, _, cx| this.roots.primary.update(cx, |t, cx| t.collapse_all(cx))))
@@ -454,6 +452,7 @@ impl Workbench {
             .on_action(cx.listener(Self::data_decode))
             .on_action(cx.listener(Self::clone_repository))
             .on_action(cx.listener(Self::open_settings_page))
+            .on_action(cx.listener(|this, _: &OpenDatabaseManager, window, cx| this.open_database_manager(window, cx)))
             .on_action(cx.listener(Self::quick_open))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::go_to_line))

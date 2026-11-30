@@ -45,6 +45,46 @@
       "ok": true
     },
     {
+      "json": "{\"submit\": {\"path\": [\"s\"], \"text\": \"aéz\", \"selection\": {\"start\": 1, \"end\": 3}}}",
+      "ok": true
+    },
+    {
+      "json": "{\"submit\": {\"path\": [\"s\"], \"text\": \"aéz\", \"selection\": null}}",
+      "ok": true
+    },
+    {
+      "json": "{\"submit\": {\"path\": [\"s\"], \"text\": \"aéz\", \"selection\": {\"start\": 1}}}",
+      "ok": false
+    },
+    {
+      "json": "{\"submit\": {\"path\": [\"s\"], \"text\": \"aéz\", \"selection\": {\"start\": -1, \"end\": 3}}}",
+      "ok": false
+    },
+    {
+      "json": "{\"submit\": {\"path\": [\"s\"], \"text\": \"aéz\", \"selection\": {\"start\": 1, \"end\": \"3\"}}}",
+      "ok": false
+    },
+    {
+      "json": "{\"submit-at-cursor\": {\"path\": [\"s\"], \"text\": \"aéz\", \"cursor\": 3}}",
+      "ok": true
+    },
+    {
+      "json": "{\"submit-at-cursor\": {\"path\": [\"s\"], \"text\": \"aéz\", \"cursor\": 0}}",
+      "ok": true
+    },
+    {
+      "json": "{\"submit-at-cursor\": {\"path\": [\"s\"], \"text\": \"aéz\"}}",
+      "ok": false
+    },
+    {
+      "json": "{\"submit-at-cursor\": {\"path\": [\"s\"], \"text\": \"aéz\", \"cursor\": -1}}",
+      "ok": false
+    },
+    {
+      "json": "{\"submit-at-cursor\": {\"path\": [\"s\"], \"text\": \"aéz\", \"cursor\": \"3\"}}",
+      "ok": false
+    },
+    {
       "json": "{\"select\": {\"path\": [\"d\"], \"rows\": [\"d1\", \"d2\"]}}",
       "ok": true
     },
@@ -2845,6 +2885,302 @@
     },
     {
       "expect": {
+        "problems": [
+          "split: a split needs two children, the navigator and the content"
+        ]
+      },
+      "json": "{\"element\":{\"split\":{}},\"key\":\"k\"}",
+      "name": "split with every property"
+    },
+    {
+      "expect": {
+        "problems": [
+          "split: a split needs two children, the navigator and the content"
+        ]
+      },
+      "json": "{\"element\":{\"split\":{}},\"key\":\"k\"}",
+      "name": "split with only what it needs"
+    },
+    {
+      "expect": {
+        "malformed": "unknown field `colour`, there are no fields at line 1 column 29"
+      },
+      "json": "{\"element\":{\"split\":{\"colour\":\"red\"}},\"key\":\"k\"}",
+      "name": "split with an unknown property"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input with every property"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input with only what it needs"
+    },
+    {
+      "expect": {
+        "malformed": "unknown field `colour`, expected one of `label`, `placeholder`, `value`, `disabled` at line 1 column 34"
+      },
+      "json": "{\"element\":{\"code-input\":{\"colour\":\"red\",\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input with an unknown property"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the label is empty"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = \"\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the label is empty"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"  \",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = \"  \""
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the label is longer than 256 characters"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (259 bytes)"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = \"ééééééééééééééééééééééééééééééééééééééé… (514 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the label contains the invisible or control character U+200B"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"a​b\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = \"a​b\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the label contains the invisible or control character U+000A"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"a\\nb\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = \"a\\nb\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 52"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":42,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = 42"
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a string at line 1 column 54"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":null,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = null"
+    },
+    {
+      "expect": {
+        "malformed": "missing field `label` at line 1 column 72"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.label = left out"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the placeholder is longer than 4096 characters"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.placeholder = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (4099 bytes)"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.placeholder = \"ééééééééééééééééééééééééééééééééééééééé… (8194 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the placeholder contains the control character U+0007"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"a\\u0007b\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.placeholder = \"a\\u0007b\""
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"a\\n\\tb\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.placeholder = \"a\\n\\tb\""
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"a​b\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.placeholder = \"a​b\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a string at line 1 column 72"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":null,\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.placeholder = null"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the value is longer than 4096 characters"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"key\":\"k\"}",
+      "name": "code-input.value = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (4099 bytes)"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}},\"key\":\"k\"}",
+      "name": "code-input.value = \"ééééééééééééééééééééééééééééééééééééééé… (8194 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: the value contains the control character U+0007"
+        ]
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"a\\u0007b\"}},\"key\":\"k\"}",
+      "name": "code-input.value = \"a\\u0007b\""
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"a\\n\\tb\"}},\"key\":\"k\"}",
+      "name": "code-input.value = \"a\\n\\tb\""
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"a​b\"}},\"key\":\"k\"}",
+      "name": "code-input.value = \"a​b\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a string at line 1 column 84"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":true,\"label\":\"x\",\"placeholder\":\"x\",\"value\":null}},\"key\":\"k\"}",
+      "name": "code-input.value = null"
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 42"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":\"yes\",\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.disabled = \"yes\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a boolean at line 1 column 41"
+      },
+      "json": "{\"element\":{\"code-input\":{\"disabled\":null,\"label\":\"x\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "code-input.disabled = null"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions with every property"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions with only what it needs"
+    },
+    {
+      "expect": {
+        "malformed": "unknown field `colour`, expected `items` at line 1 column 53"
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"colour\":\"red\",\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions with an unknown property"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = []"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input > code-suggestions#0: a suggestion label is empty",
+          "code-input > code-suggestions#0: suggestion insertion text is empty"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"  \",\"label\":\"\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = [{\"insert_text\":\"  \",\"label\":\"\"}]"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input > code-suggestions#0: a suggestion label is longer than 256 bytes",
+          "code-input > code-suggestions#0: suggestion insertion text is longer than 512 bytes"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"label\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = [{\"insert_text\":\"ééééééééééééééééééééééé… (803 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input > code-suggestions#0: a suggestion label contains the invisible or control character U+202E",
+          "code-input > code-suggestions#0: suggestion insertion text contains the invisible or control character U+2028"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"line break\",\"label\":\"a‮b\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = [{\"insert_text\":\"line break\",\"label\":\"a‮b\"}]"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input > code-suggestions#0: suggestion insertion text contains the invisible or control character U+000A"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"first\\nsecond\",\"label\":\"foo\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = [{\"insert_text\":\"first\\nsecond\",\"label\":\"foo\"}]"
+    },
+    {
+      "expect": {
+        "malformed": "missing field `insert_text` at line 1 column 69"
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"label\":\"foo\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = [{\"label\":\"foo\"}]"
+    },
+    {
+      "expect": {
+        "malformed": "unknown field `other`, expected `label` or `insert_text` at line 1 column 96"
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"bar\",\"label\":\"foo\",\"other\":\"x\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = [{\"insert_text\":\"bar\",\"label\":\"foo\",\"other\":\"x\"}]"
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a sequence at line 1 column 57"
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":null}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = null"
+    },
+    {
+      "expect": {
+        "malformed": "missing field `items` at line 1 column 46"
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "code-suggestions.items = left out"
+    },
+    {
+      "expect": {
         "malformed": "unknown field `type`, expected one of `key`, `element`, `children` at line 1 column 7"
       },
       "json": "{\"type\": \"column\", \"children\": [{\"type\": \"text\", \"text\": \"2\"}, {\"type\": \"button\", \"key\": \"add\", \"label\": \"Add one\"}]}",
@@ -2899,7 +3235,7 @@
     },
     {
       "expect": {
-        "malformed": "unknown variant `buton`, expected one of `column`, `row`, `text`, `heading`, `icon`, `image`, `button`, `text-input`, `checkbox`, `select`, `list`, `tree`, `table`, `badge`, `progress`, `markdown`, `code`, `key-value`, `banner`, `link`, `divider`, `empty-state` at line 1 column 19"
+        "malformed": "unknown variant `buton`, expected one of `column`, `row`, `text`, `heading`, `icon`, `image`, `button`, `text-input`, `checkbox`, `select`, `list`, `tree`, `table`, `badge`, `progress`, `markdown`, `code`, `key-value`, `banner`, `link`, `divider`, `empty-state`, `split`, `code-input`, `code-suggestions` at line 1 column 19"
       },
       "json": "{\"element\":{\"buton\":{\"label\":\"Go\"}}}",
       "name": "an unknown element"
@@ -3035,6 +3371,83 @@
       },
       "json": "{\"children\":[{\"element\":{\"text\":{\"text\":\"b\"}}}],\"element\":{\"text\":{\"text\":\"a\"}}}",
       "name": "children on a text"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"children\":[{\"element\":{\"text\":{\"text\":\"Navigator\"}}},{\"element\":{\"text\":{\"text\":\"Content\"}}}],\"element\":{\"split\":{}}}",
+      "name": "a split with two children"
+    },
+    {
+      "expect": {
+        "problems": [
+          "split: a split needs two children, the navigator and the content"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"text\":{\"text\":\"Navigator\"}}}],\"element\":{\"split\":{}}}",
+      "name": "a split with one child"
+    },
+    {
+      "expect": {
+        "problems": [
+          "split: a split needs two children, the navigator and the content"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"text\":{\"text\":\"Navigator\"}}},{\"element\":{\"text\":{\"text\":\"Content\"}}},{\"element\":{\"text\":{\"text\":\"Extra\"}}}],\"element\":{\"split\":{}}}",
+      "name": "a split with three children"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-suggestions: code-suggestions belongs directly under a code-input"
+        ]
+      },
+      "json": "{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}",
+      "name": "suggestions at the root"
+    },
+    {
+      "expect": {
+        "problems": [
+          "column > code-suggestions#0: code-suggestions belongs directly under a code-input"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}],\"element\":{\"column\":{}}}",
+      "name": "suggestions under a column"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: a code-input takes at most one code-suggestions child"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"text\":{\"text\":\"Unexpected\"}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "a code input holding text"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input: a code-input takes at most one code-suggestions child"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}},{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "a code input holding two lists of suggestions"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input > code-suggestions[key]: code-suggestions has no key"
+        ]
+      },
+      "json": "{\"children\":[{\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}},\"key\":\"key\"}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "a keyed suggestion list"
+    },
+    {
+      "expect": {
+        "problems": [
+          "code-input > code-suggestions#0: a code-suggestions has no children"
+        ]
+      },
+      "json": "{\"children\":[{\"children\":[{\"element\":{\"text\":{\"text\":\"Unexpected\"}}}],\"element\":{\"code-suggestions\":{\"items\":[{\"insert_text\":\"\\\"orders\\\"\",\"label\":\"Orders\"}]}}}],\"element\":{\"code-input\":{\"label\":\"SQL\"}},\"key\":\"sql\"}",
+      "name": "a suggestion list holding a child"
     },
     {
       "expect": {

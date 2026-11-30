@@ -76,6 +76,8 @@ pub use keystroke::*;
 pub(crate) use linux::*;
 #[cfg(target_os = "macos")]
 pub(crate) use mac::*;
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub use mac::MacCredentialFixture;
 pub use semantic_version::SemanticVersion;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use test::*;
@@ -88,6 +90,33 @@ pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream}
 /// Returns a background executor for the current platform.
 pub fn background_executor() -> BackgroundExecutor {
     current_platform(true).background_executor()
+}
+
+/// Read the platform credential stored by GPUI without unlocking a credential store
+/// or requesting authentication UI. Use this in a dedicated command process.
+pub async fn read_credentials_noninteractive(url: &str) -> Result<Option<(String, Vec<u8>)>> {
+    #[cfg(target_os = "macos")]
+    return mac::read_credentials_noninteractive(url);
+    #[cfg(target_os = "windows")]
+    return windows::read_credentials_noninteractive(url);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    return linux::read_credentials_noninteractive(url).await;
+}
+
+/// Delete the platform credential for an exact GPUI URL and account without
+/// prompting. An already absent credential counts as success. Run this on a
+/// background executor so synchronous platform calls do not block the UI.
+pub async fn delete_credentials_noninteractive(url: &str, account: &str) -> Result<()> {
+    anyhow::ensure!(
+        !url.is_empty() && !account.is_empty() && !url.contains('\0') && !account.contains('\0'),
+        "Invalid credential identity"
+    );
+    #[cfg(target_os = "macos")]
+    return mac::delete_credentials_noninteractive(url, account);
+    #[cfg(target_os = "windows")]
+    return windows::delete_credentials_noninteractive(url, account);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    anyhow::bail!("Noninteractive credential deletion is unavailable");
 }
 
 #[cfg(target_os = "macos")]

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Database Manager: the SQL Server 2022 preview can review and save up to eight supported cells in the same row with one confirmation. A changed row version prevents the edit from being applied.
+- The database audit collector can capture verified SQLite backups and rotate a private vault against independently stored checkpoints.
+- Managed audit enrollment has macOS and Windows public configuration installers and a Codeyard command to check the device configuration, user credential, and collector response.
+- Database Manager distinguishes credential, permission, TLS, connection and SQL syntax errors on PostgreSQL, MySQL and MariaDB. A successful empty SQL preview keeps the grid headers and export action on all four engines.
+- Database Manager runs up to eight read-only SQL statements from a draft on SQLite, PostgreSQL, MySQL and MariaDB. Each result can be selected and exported independently.
+- Database Manager: paged table comparisons can run reviewed transfer jobs in batches of up to 50 rows. Confirmed batches keep their progress across application restarts.
+- Database Manager: the Transfer jobs list opens saved source and target tables, shows checkpoint and verification status, and allows removal of local records.
+- Database Manager: large table comparisons read up to 1,024 rows per page and overlap source and target reads when both need the next page.
+- Database Manager: paged comparisons and resumable transfers support MySQL and MariaDB unsigned primary-key parts through `INT UNSIGNED`.
+- Database Manager: the table list can fold in a narrow workspace, supports keyboard focus and activation, and gives the data grid more room. SQL cancellation is beside Run SQL. Closing a tab reloads an invalidated table preview with its saved filters, sort and page.
+- Database Manager: the accessibility tree exposes SQL suggestions, tracks the selected option, and lets assistive technology insert a suggestion without executing the query.
+- Database Manager: large PostgreSQL table comparisons and resumable transfers support UUID primary keys, including composite keys with integer columns.
+- Database Manager: MySQL and MariaDB comparisons and resumable transfers support the full `BIGINT UNSIGNED` key range through `18446744073709551615`.
+- Database Manager: a reviewed MySQL or MariaDB plan can append up to 50 supported columns across eight tables. Each table uses a separate instant `ALTER TABLE`, and its outcome is recorded before the next table starts.
+- Database Manager: full data comparisons offer target-only deletion only after the target passes the foreign-key safety check. The comparison explains when target-only rows will be kept and applies the safety check again under write locks.
+- Database Manager: MariaDB deletes on endpoints classified by a V2 write policy are blocked when the server has no lock that can fence concurrent foreign-key changes.
+- Database Manager: SQLite data tabs support up to five combined filters and five ordered sort columns. Full exports use the same filters and ordering as the data tab.
+- Database Manager: the catalog in narrow workspaces takes up to three visible rows and scrolls when more are available. Short and empty lists leave more room for data and SQL results.
+- Database Manager: the local server write history authenticates its stored records and migrates existing entries. A failed integrity check blocks new reviewed writes and opening the history.
 - Source Control, Graph: the list takes Tab and moves the selected commit with ↑ ↓, Page Up, Page Down, Home and End (↵ opens it). *Go to Current Commit* in the **…** menu selects the commit the checked-out branch is at. A commit's menu offers *Checkout <branch>* for the local branches that point at it.
 - Source Control, Graph: history is cut at `git.graph.limit` and now says so. A bar under the list offers *Load more* (300 commits a time, up to 10,000), and a search that finds nothing says it looked only in the commits that are loaded.
 - Source Control, Worktrees: a dot marks a checkout with uncommitted changes (the open one from Source Control's own status, the others by a background `git status` in at most eight of them, refreshed by the Refresh button).

@@ -14,14 +14,15 @@ const FORWARD: NodeId = NodeId(154);
 const COMMAND_CENTER: NodeId = NodeId(155);
 const REMOTE_TOOLS: NodeId = NodeId(156);
 const CAPTION: NodeId = NodeId(157);
+const DATABASE: NodeId = NodeId(158);
 /// Views of the activity bar (`VIEW_TAB + i`, at most 16), the Remote Explorer's header buttons (`REMOTE_TOOL + i`)
 /// and the caption buttons (`CAPTION_BUTTON + i`).
 const VIEW_TAB: u64 = 160;
 const REMOTE_TOOL: u64 = 176;
 const CAPTION_BUTTON: u64 = 180;
 /// This module's fixed nodes, for the id layout check.
-pub(super) const FIXED: [NodeId; 29] = {
-    let mut ids = [NodeId(0); 29];
+pub(super) const FIXED: [NodeId; 30] = {
+    let mut ids = [NodeId(0); 30];
     let fixed = [VIEWS, MANAGE, BACK, FORWARD, COMMAND_CENTER, REMOTE_TOOLS, CAPTION];
     let mut i = 0;
     while i < fixed.len() {
@@ -39,6 +40,7 @@ pub(super) const FIXED: [NodeId; 29] = {
         ids[26 + k] = NodeId(CAPTION_BUTTON + k as u64);
         k += 1;
     }
+    ids[29] = DATABASE;
     ids
 };
 
@@ -50,6 +52,7 @@ const REMOTE_BUTTONS: [&str; 3] = ["remote-add", "remote-config", "remote-refres
 pub(crate) struct ChromeSnap {
     /// Views of the activity bar: (view, label, badge, shown); empty while the bar is hidden.
     views: Vec<(Panel, String, usize, bool)>,
+    database: Option<bool>,
     /// The title bar the app draws on macOS: Back and Forward possible, the command center's label.
     title_bar: Option<(bool, bool, String)>,
     /// The caption buttons the app draws on Windows: whether the window is maximized.
@@ -130,11 +133,22 @@ impl ChromeSnap {
                 }
                 tab.set_selected(*shown);
                 tab.set_position_in_set(i + 1);
-                tab.set_size_of_set(self.views.len());
+                tab.set_size_of_set(self.views.len() + usize::from(self.database.is_some()));
                 tab.add_action(Action::Click);
                 geometry.apply_part(Part::Control(view_part(*panel)), &mut tab);
                 nodes.push((id, tab));
                 ids.push(id);
+            }
+            if let Some(shown) = self.database {
+                let mut tab = Node::new(Role::Tab);
+                tab.set_label(t("Database Manager"));
+                tab.set_selected(shown);
+                tab.set_position_in_set(self.views.len() + 1);
+                tab.set_size_of_set(self.views.len() + 1);
+                tab.add_action(Action::Click);
+                geometry.apply_part(Part::Control("act-database"), &mut tab);
+                nodes.push((DATABASE, tab));
+                ids.push(DATABASE);
             }
             list.set_children(ids);
             nodes.push((VIEWS, list));
@@ -176,7 +190,8 @@ impl Workbench {
             Some(item) => tf("Manage: {}", &[&item.tip.to_string()]),
             None => t("Manage: About, Settings, Color Theme…").to_string(),
         };
-        ChromeSnap { views, title_bar, caption, remote: self.view_shown(Panel::Remote), manage }
+        let database = (bar && settings.database_enabled).then(|| self.tabs.page_active && matches!(self.tabs.page, Some(Page::Database(_))));
+        ChromeSnap { views, database, title_bar, caption, remote: self.view_shown(Panel::Remote), manage }
     }
 
     /// An action on the chrome; `false` if the request is not for it.
@@ -194,6 +209,7 @@ impl Workbench {
             FORWARD if now.title_bar.as_ref().is_some_and(|t| t.1) => self.go_forward(&GoForward, window, cx),
             COMMAND_CENTER if now.title_bar.is_some() => self.quick_open(&QuickOpen, window, cx),
             MANAGE if !now.views.is_empty() => self.open_manage_menu(window, cx),
+            DATABASE if now.database.is_some() && last.database.is_some() => self.open_database_manager(window, cx),
             NodeId(n) if (VIEW_TAB..VIEW_TAB + 16).contains(&n) => {
                 let Some((panel, ..)) = last.views.get((n - VIEW_TAB) as usize) else { return true };
                 // Still in the bar, shown or hidden as the tree said: a press toggles it as a click does.

@@ -2,25 +2,53 @@
 # Prints the id of the prebuild run (.github/workflows/prebuild.yml: a pull request into develop or a push to develop) that built the same sources as HEAD, or
 # nothing when there is none. A run that is still going is waited for (up to --wait-minutes, default 45): its files are
 # nearly always finished sooner than a new build would be. "The same sources" is the same git tree, whatever the commit: the
-# merge of develop into main has the tree of develop's last commit.
-#   scripts/find-prebuilt.sh [--wait-minutes N]
+# merge of develop into main has the tree of develop's last commit. For signed candidates, --exact-revision accepts only
+# builds of HEAD because the application embeds the build commit. Successful runs without all live release artifacts are skipped.
+#   scripts/find-prebuilt.sh [--exact-revision] [--wait-minutes N]
 # Exit status 3: a build of these sources exists but its full CI run failed (the release must stop).
-# Needs `gh` signed in (GH_TOKEN) and the recent history of develop (`git fetch --depth 100 origin develop`): the head of a pull request
-# that was merged is in it as a parent of the merge.
+# Needs `gh` signed in (GH_TOKEN), `jq`, and the recent history of develop (`git fetch --depth 100 origin develop`): the head of a
+# pull request that was merged is in it as a parent of the merge.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 wait_minutes=45
-if [ "${1:-}" = --wait-minutes ]; then wait_minutes=${2:?--wait-minutes needs a number}; fi
+exact_revision=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --exact-revision) exact_revision=true; shift ;;
+    --wait-minutes)
+      [[ ${2:-} =~ ^[0-9]{1,4}$ ]] || { echo 'Expected --wait-minutes N.' >&2; exit 2; }
+      wait_minutes=$((10#$2))
+      shift 2 ;;
+    *) echo 'Usage: find-prebuilt.sh [--exact-revision] [--wait-minutes N]' >&2; exit 2 ;;
+  esac
+done
+revision=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
 deadline=$(( $(date +%s) + wait_minutes * 60 ))
+list_args=()
+# A pull-request run can report the branch head while its checkout uses a synthetic merge commit.
+if [ "$exact_revision" = true ]; then list_args+=(--event push); fi
+
+has_release_artifacts() {
+  gh api --paginate --slurp "repos/{owner}/{repo}/actions/runs/$1/artifacts?per_page=100" |
+    jq -e '
+      [.[] | .artifacts[]] as $artifacts
+      | now as $now
+      | all(["prebuilt-macos", "agents-linux", "agents-macos", "release-windows"][];
+          . as $name
+          | [$artifacts[] | select(.name == $name)]
+          | length == 1 and .[0].expired == false and ((.[0].expires_at | fromdateiso8601? // 0) > $now))
+    ' >/dev/null
+}
 
 while :; do
   pending=0
-  runs=$(gh run list --workflow prebuild.yml --limit 60 --json databaseId,headSha,status,conclusion \
+  runs=$(gh run list --workflow prebuild.yml --limit 60 ${list_args[@]+"${list_args[@]}"} --json databaseId,headSha,status,conclusion \
     -q '.[] | [.databaseId, .headSha, .status, .conclusion] | @tsv')
   while IFS=$'\t' read -r id sha status conclusion; do
     [ -n "${id:-}" ] || continue
+    if [ "$exact_revision" = true ] && [ "$sha" != "$revision" ]; then continue; fi
     git cat-file -e "$sha^{commit}" 2>/dev/null || continue
     [ "$(git rev-parse "$sha^{tree}")" = "$tree" ] || continue
     if [ "$status" = completed ]; then
@@ -31,6 +59,7 @@ while :; do
           echo "the full CI run of develop failed for the commit $sha (same sources): fix it and push again" >&2
           exit 3
         fi
+        has_release_artifacts "$id" || continue
         echo "$id"
         exit 0
       fi

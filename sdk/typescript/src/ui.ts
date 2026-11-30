@@ -35,6 +35,11 @@ export function row(children: ViewNode[] = [], options?: Options<"row">): ViewNo
   return node("row", {}, options, children);
 }
 
+/** A navigator and a growing content pane. */
+export function split(navigator: ViewNode, content: ViewNode, options?: { key?: string }): ViewNode {
+  return node("split", {}, options, [navigator, content]);
+}
+
 export function text(text: string, options?: Options<"text", "text">): ViewNode {
   return node("text", { text }, options);
 }
@@ -65,6 +70,20 @@ export function button(key: string, label: string, options?: Options<"button", "
 /** Sends `change` when the user pauses typing, and `submit` on Enter in a single-line input. */
 export function textInput(key: string, label: string, options?: Options<"text-input", "label">): ViewNode {
   return node("text-input", { label }, { ...options, key });
+}
+
+/** A visible suggestion label and the exact text the editor inserts on acceptance. */
+export type CodeSuggestion = ElementProps["code-suggestions"]["items"][number];
+
+/** A scrollable monospace input with optional static suggestions. Cmd/Ctrl+Enter sends `submit`. */
+export function codeInput(
+  key: string,
+  label: string,
+  options?: Options<"code-input", "label"> & { suggestions?: readonly CodeSuggestion[] },
+): ViewNode {
+  const { suggestions, ...props } = options ?? {};
+  const children = suggestions?.length ? [node("code-suggestions", { items: [...suggestions] }, undefined)] : [];
+  return node("code-input", { label }, { ...props, key }, children);
 }
 
 export function checkbox(key: string, label: string, options?: Options<"checkbox", "label">): ViewNode {

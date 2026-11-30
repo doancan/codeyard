@@ -1,0 +1,61 @@
+untrusted = false
+
+[extension]
+id = "codeyard.database"
+version = "0.93.0"
+name = "Database Manager"
+license = "MIT OR Apache-2.0"
+description = "Connect to SQLite, PostgreSQL and MySQL, browse schemas, run SQL, and review row edits."
+
+[code]
+entry = "Cargo.toml"
+
+[permissions]
+read = ["**/*.db", "**/*.sqlite", "**/*.sqlite3", "**/*.csv", "**/*.jsonl", "**/*.sql", "**/*.codeyard-queries.json", "**/*.codeyard-connection.json", "**/*.pem", "**/*.crt", "**/*.key"]
+run = ["./bin/database-driver"]
+secrets = true
+clipboard = "write"
+why = "Opens databases, saved SQL and connection templates, connects to servers, writes workspace exports, and stores database credentials in the keychain."
+
+[[views]]
+id = "database"
+title = "Database Manager"
+location = "editor"
+
+[[commands]]
+id = "run-editor-sql"
+title = "Database Manager: Run SQL from Active Editor"
+
+[[commands]]
+id = "run-editor-sql-in-new-tab"
+title = "Database Manager: Run SQL from Active Editor in New Tab"
+
+[[commands]]
+id = "format-editor-sql-selection"
+title = "Database Manager: Format SQL Selection"
+enablement = "editor.language == 'sql'"
+
+[[commands]]
+id = "refresh-sql-suggestions"
+title = "Database Manager: Refresh SQL Suggestions"
+
+[[languages]]
+id = "sql"
+name = "SQL"
+extensions = ["sql"]
+grammar = "sql"
+line-comment = "--"
+block-comment = ["/*", "*/"]
+
+[[formatters]]
+languages = ["sql"]
+
+[[completion]]
+languages = ["sql"]
+trigger-characters = [".", '"', "`"]
+trigger-words = ["FROM", "JOIN"]
+
+[[menus]]
+command = "format-editor-sql-selection"
+location = "editor-context"
+when = "editor.language == 'sql'"

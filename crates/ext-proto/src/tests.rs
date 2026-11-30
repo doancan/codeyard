@@ -12,6 +12,7 @@ fn env() -> EnvInfo {
         theme: ThemeKind::Dark,
         platform: Platform::Macos,
         remote: false,
+        workspace_host_id: None,
         workspace_trusted: true,
     }
 }
@@ -54,6 +55,10 @@ fn every_frame_kind_round_trips() {
     round_trip(ToHost::Settings(vec![("interval".into(), None)]));
     round_trip(ToHost::Env(env()));
     round_trip(ToHost::Shutdown);
+    let mut remote = env();
+    remote.remote = true;
+    remote.workspace_host_id = Some("a".repeat(64));
+    round_trip(ToHost::Workspace { env: remote, folders: vec!["file:///remote/work".into()] });
     round_trip(ToHost::Grants(vec!["net".into()]));
     use ext_api::value::{DocumentChange, DocumentEvent, FileChange, FileEvent};
     let doc = DocumentEvent { change: DocumentChange::Saved, uri: "file:///work/a.rs".into(), language: "rust".into(), version: 4, text: None };

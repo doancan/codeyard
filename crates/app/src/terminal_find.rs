@@ -102,6 +102,7 @@ impl TerminalView {
                     FieldEvent::Changed => this.find_query_changed_soon(cx),
                     FieldEvent::Submit => this.find_step(Direction::Left, cx),
                     FieldEvent::Escape => this.close_find(window, cx),
+                    FieldEvent::SubmitAtCursor { .. } => {}
                 });
                 self.find = Some(FindState {
                     field: field.clone(),

@@ -138,6 +138,30 @@ fn language_server(cfg: &Path) -> Option<(FakeServer, String)> {
     Some((fake, settings))
 }
 
+#[gpui::test]
+fn packaged_database_completes_a_cte_when_space_follows_from(cx: &mut TestAppContext) {
+    let Some(package) = std::env::var_os("CODEYARD_TEST_DB_COMPLETION_PACKAGE").map(PathBuf::from) else {
+        return;
+    };
+    assert!(!exthost_missing());
+    let cfg = config_dir("database-completion-package");
+    crate::ext::store(&cfg)
+        .install(&std::fs::read(&package).unwrap(), ext_core::Source::File { path: package.to_string_lossy().into_owned() })
+        .expect("installs Database Manager");
+    let source = "WITH recent AS (SELECT 1 AS id) SELECT * FROM";
+    let path = cfg.join("query.sql");
+    std::fs::write(&path, source).unwrap();
+    let (wb, cx) = setup(cx, &cfg, r#"{"security.workspaceTrust.enabled":false}"#);
+    let ed = open(&wb, &path, cx);
+    ed.update(cx, |editor, cx| editor.set_cursor_for_test(source.len(), cx));
+    cx.simulate_input(" ");
+    wait_for(cx, "Database Manager's CTE suggestion after FROM", |cx| has(&listed(&ed, cx), "recent", Some("codeyard.database")));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(ed.read_with(cx, |editor, _| editor.text()), format!("{source} recent"));
+    drop(wb);
+    std::fs::remove_dir_all(cfg).unwrap();
+}
+
 /// AC1: an extension's hover shows beside the language server's for the same position, under the extension's name;
 /// its completions join the server's in one list, each tagged with the extension.
 #[gpui::test]

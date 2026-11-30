@@ -305,6 +305,12 @@ impl TestAppContext {
         self.test_platform.simulate_new_path_selection(select_path);
     }
 
+    /// Completes the platform's pending Open dialog, or dismisses it with `None`.
+    #[track_caller]
+    pub fn simulate_path_selection(&self, paths: Option<Vec<std::path::PathBuf>>) {
+        self.test_platform.simulate_path_selection(paths);
+    }
+
     /// Simulates clicking a button in an platform-level alert dialog.
     #[track_caller]
     pub fn simulate_prompt_answer(&self, button: &str) {

@@ -76,7 +76,7 @@ pub(super) fn append_tree(view: &ExtSnap, nodes: &mut Vec<(NodeId, Node)>) {
     nodes.push((EXT_STATUS, status));
 
     let label = if view.market { t("Market") } else { t("Installed") };
-    let mut list = list_nodes(&view.list, label, EXT_ROW, nodes);
+    let mut list = list_nodes(&view.list, label, EXT_ROW, None, nodes);
     if let Some(b) = view.controls.get(3).copied().flatten() {
         list.set_bounds(b);
     }

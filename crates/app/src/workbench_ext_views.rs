@@ -40,9 +40,13 @@ pub(super) struct Declared {
 }
 
 impl Declared {
-    /// Shown on every surface of the view, so an extension cannot pose as Codeyard or as another publisher.
+    /// Identifies the publisher on extension view chrome and in the command palette.
     pub(super) fn publisher(&self) -> &str {
         self.extension.split('.').next().unwrap_or(&self.extension)
+    }
+
+    pub(super) fn shows_identity_header(&self) -> bool {
+        self.location != ViewLocation::Editor || self.id != "codeyard.database.database"
     }
 }
 
@@ -82,7 +86,9 @@ pub(super) struct HostedView {
     pub(super) images: HashMap<u64, Option<Arc<gpui::Image>>>,
     /// `image` elements with an `https` URL, fetched through the extension's `net` permission.
     pub(super) remote: images::RemoteImages,
-    /// Bumped on every keystroke in a text input; a pending `change` is sent only if it is still the latest.
+    /// Debounced input changes, flushed before button actions can read the draft.
+    pending_text: HashMap<KeyPath, (u64, String)>,
+    /// Bumped on every keystroke to identify the latest edit for each input.
     typing: u64,
     /// Operations of the last diff (tests).
     pub(super) last_ops: usize,
@@ -105,6 +111,7 @@ impl HostedView {
             markdown: HashMap::new(),
             images: HashMap::new(),
             remote: images::RemoteImages::default(),
+            pending_text: HashMap::new(),
             typing: 0,
             last_ops: 0,
         }
@@ -367,12 +374,24 @@ impl Workbench {
                 *c = (*c).min(rows.saturating_sub(1));
             }
             match &n.element {
-                Element::TextInput { placeholder, multiline, .. } if keyed => {
+                Element::TextInput { placeholder, .. } | Element::CodeInput { placeholder, .. } if keyed => {
                     let text = h.state.get(&path).map(|s| s.text.clone()).unwrap_or_default();
-                    match h.fields.get(&path) {
-                        Some((f, _)) if f.read(cx).text() != text => f.update(cx, |f, cx| f.set_text(&text, cx)),
-                        Some(_) => {}
-                        None => new_fields.push((path.clone(), placeholder.clone(), *multiline, text)),
+                    let code = kind == Kind::CodeInput;
+                    let suggestions = if matches!(n.element, Element::CodeInput { disabled: false, .. }) { n.code_suggestions() } else { &[] };
+                    if let Some((f, _)) = h.fields.get(&path)
+                        && f.read(cx).is_code_input() == code
+                    {
+                        if f.read(cx).text() != text {
+                            f.update(cx, |f, cx| f.set_text(&text, cx));
+                        }
+                        if f.read(cx).code_suggestions() != suggestions {
+                            f.update(cx, |f, cx| f.set_code_suggestions(suggestions, cx));
+                        }
+                    } else {
+                        h.fields.remove(&path);
+                        h.pending_text.remove(&path);
+                        let multiline = matches!(n.element, Element::TextInput { multiline: true, .. });
+                        new_fields.push((path.clone(), placeholder.clone(), multiline, code, text, suggestions.to_vec()));
                     }
                 }
                 Element::Markdown { source } => {
@@ -393,22 +412,33 @@ impl Workbench {
         }
         h.focus.retain(|p, _| live.contains(p));
         h.fields.retain(|p, _| live.contains(p));
+        h.pending_text.retain(|p, _| live.contains(p));
         h.cursor.retain(|p, _| live.contains(p));
         h.scroll.retain(|p, _| live.contains(p));
         h.markdown.retain(|k, _| md.contains(k));
         h.images.retain(|k, _| imgs.contains(k));
         h.remote.want(urls);
         h.tree = Some(tree);
-        for (path, placeholder, multiline, text) in new_fields {
+        for (path, placeholder, multiline, code, text, suggestions) in new_fields {
             let field = cx.new(|cx| {
                 let f = TextField::new(&placeholder, cx);
-                if multiline { f.multiline() } else { f }
+                if code {
+                    f.code_input()
+                } else if multiline {
+                    f.modifier_submits()
+                } else {
+                    f
+                }
             });
-            field.update(cx, |f, cx| f.set_text(&text, cx));
+            field.update(cx, |f, cx| {
+                f.set_text(&text, cx);
+                if !suggestions.is_empty() {
+                    f.set_code_suggestions(&suggestions, cx);
+                }
+            });
             let (view, p) = (id.to_string(), path.clone());
             let sub = cx.subscribe_in(&field, window, move |this, field, ev: &FieldEvent, window, cx| {
-                let text = field.read(cx).text().to_string();
-                this.on_ext_view_field(&view, &p, text, ev, window, cx);
+                this.on_ext_view_field(&view, &p, field, ev, window, cx);
             });
             let Some(h) = self.ext_view_mut(id) else { return };
             h.focus.insert(path.clone(), field.focus_handle(cx).tab_stop(true));
@@ -416,19 +446,25 @@ impl Workbench {
         }
     }
 
-    fn on_ext_view_field(&mut self, id: &str, path: &KeyPath, text: String, ev: &FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_ext_view_field(&mut self, id: &str, path: &KeyPath, field: &Entity<TextField>, ev: &FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.ext_view_mut(id) else { return };
         let Some(state) = h.state.get_mut(path) else { return };
+        let field = field.read(cx);
         match ev {
-            FieldEvent::Changed if state.text != text => {
+            FieldEvent::Changed if state.text != field.text() => {
+                let text = field.text().to_string();
                 state.text = text.clone();
                 h.typing += 1;
                 let typing = h.typing;
+                h.pending_text.insert(path.clone(), (typing, text));
                 let (view, path) = (id.to_string(), path.clone());
                 cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(CHANGE_PAUSE).await;
                     this.update_in(cx, |this, window, cx| {
-                        if this.ext_view(&view).is_some_and(|h| h.typing == typing) {
+                        let Some(h) = this.ext_view_mut(&view) else { return };
+                        if h.pending_text.get(&path).is_some_and(|(current, _)| *current == typing)
+                            && let Some((_, text)) = h.pending_text.remove(&path)
+                        {
                             this.send_ext_view_event(&view, UiEvent::Change { path, value: Value::Text(text) }, window, cx);
                         }
                     })
@@ -437,11 +473,14 @@ impl Workbench {
                 .detach();
             }
             FieldEvent::Submit => {
-                let multiline = matches!(h.find(path).map(|n| &n.element), Some(Element::TextInput { multiline: true, .. }));
-                if !multiline {
-                    h.typing += 1;
-                    self.send_ext_view_event(id, UiEvent::Submit { path: path.clone(), text }, window, cx);
-                }
+                h.pending_text.remove(path);
+                let event = UiEvent::Submit { path: path.clone(), text: field.text().to_string(), selection: field.partial_code_selection() };
+                self.send_ext_view_event(id, event, window, cx);
+            }
+            FieldEvent::SubmitAtCursor { cursor } => {
+                // Older guests may ignore this event and still need the regular draft change.
+                let event = UiEvent::SubmitAtCursor { path: path.clone(), text: field.text().to_string(), cursor: *cursor };
+                self.send_ext_view_event(id, event, window, cx);
             }
             _ => {}
         }
@@ -489,6 +528,13 @@ impl Workbench {
     pub(super) fn ext_view_click(&mut self, id: &str, path: KeyPath, window: &mut Window, cx: &mut Context<Self>) {
         let enabled = matches!(self.ext_view(id).and_then(|h| h.find(&path)).map(|n| &n.element), Some(Element::Button { disabled: false, .. }));
         if enabled {
+            if let Some(h) = self.ext_view_mut(id) {
+                let mut pending: Vec<_> = h.pending_text.drain().collect();
+                pending.sort_unstable_by_key(|(_, (sequence, _))| *sequence);
+                for (path, (_, text)) in pending {
+                    self.send_ext_view_event(id, UiEvent::Change { path, value: Value::Text(text) }, window, cx);
+                }
+            }
             self.send_ext_view_event(id, UiEvent::Click { path }, window, cx);
         }
     }

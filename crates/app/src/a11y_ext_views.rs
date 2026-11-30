@@ -17,8 +17,9 @@ const PER_VIEW: u64 = 0x4_0000;
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Act {
     None,
-    /// Focus it (inputs, selects, row containers).
+    /// Focus it (selects and row containers).
     Focus(KeyPath),
+    TextInput(KeyPath),
     Click(KeyPath),
     Toggle(KeyPath),
     Link(KeyPath),
@@ -44,6 +45,7 @@ pub(crate) struct NodeSnap {
     pub position: Option<(usize, usize)>,
     pub percent: Option<u8>,
     pub disabled: bool,
+    pub multiselectable: bool,
     pub focused: bool,
 }
 
@@ -63,6 +65,7 @@ impl NodeSnap {
             position: None,
             percent: None,
             disabled: false,
+            multiselectable: false,
             focused: false,
         }
     }
@@ -120,11 +123,19 @@ impl ViewSnap {
             if n.disabled {
                 node.set_disabled();
             }
+            if n.multiselectable {
+                node.set_multiselectable();
+            }
             if n.role == UiRole::Alert {
                 node.set_live(Live::Assertive);
             }
             match &n.act {
                 Act::None => {}
+                Act::TextInput(_) if n.disabled => {}
+                Act::TextInput(_) => {
+                    node.add_action(Action::Focus);
+                    node.add_action(Action::SetValue);
+                }
                 Act::Focus(_) => node.add_action(Action::Focus),
                 _ if n.disabled => {}
                 _ => {
@@ -204,10 +215,11 @@ impl Build<'_> {
                 s.act = Act::Click(path.clone());
                 s.disabled = *disabled;
             }
-            Element::TextInput { disabled, .. } if keyed => {
+            Element::TextInput { disabled, .. } | Element::CodeInput { disabled, .. } if keyed => {
                 s.value = st.map(|x| x.text.clone());
-                s.act = Act::Focus(path.clone());
+                s.act = Act::TextInput(path.clone());
                 s.disabled = *disabled;
+                s.focused &= !disabled;
             }
             Element::Checkbox { disabled, .. } if keyed => {
                 s.checked = st.map(|x| x.checked);
@@ -222,6 +234,9 @@ impl Build<'_> {
             }
             Element::Link { .. } if keyed => s.act = Act::Link(path.clone()),
             Element::Progress { percent, .. } => s.percent = *percent,
+            Element::List { selection, .. } | Element::Table { selection, .. } | Element::Tree { selection, .. } => {
+                s.multiselectable = *selection == ext_ui::Selection::Many;
+            }
             _ => {}
         }
         if n.kind().has_rows() && ancestors.last() != Some(&Kind::Tree) {
@@ -336,7 +351,8 @@ impl Workbench {
                 let h = self.ext_view(&id)?;
                 let d = &h.decl;
                 let mut b = Build { h, window, nodes: Vec::new() };
-                b.push(NodeSnap::new(UiRole::Group, tf("{0}, by {1}", &[&d.title, &d.publisher()])));
+                let title = if d.shows_identity_header() { tf("{0}, by {1}", &[&d.title, &d.publisher()]) } else { d.title.clone() };
+                b.push(NodeSnap::new(UiRole::Group, title));
                 let kids = match (&h.error, &h.tree) {
                     (Some(e), _) => b.push(NodeSnap::new(UiRole::Alert, tf("{0} could not draw this view: {1}", &[&d.extension, e]))).into_iter().collect(),
                     (None, None) => b.push(NodeSnap::new(UiRole::Status, t("Loading…").to_string())).into_iter().collect(),
@@ -359,7 +375,8 @@ impl Workbench {
         let Some(was) = view.nodes.get(i) else { return true };
         // The node must still be there, saying the same thing.
         let now = self.a11y_ext_views(window);
-        if now.iter().find(|v| v.id == view.id).and_then(|v| v.nodes.get(i)).map(|n| (&n.label, &n.act)) != Some((&was.label, &was.act)) {
+        let Some(current) = now.iter().find(|v| v.id == view.id).and_then(|v| v.nodes.get(i)) else { return true };
+        if current.label != was.label || current.act != was.act || current.role != was.role {
             return true;
         }
         let vid = view.id.clone();
@@ -369,6 +386,14 @@ impl Workbench {
             }
         };
         match (req.action, was.act.clone()) {
+            (Action::Focus | Action::Click, Act::TextInput(p)) if !current.disabled && !was.disabled => focus(self, &p, window),
+            (Action::SetValue, Act::TextInput(p)) if !current.disabled && !was.disabled => {
+                if let Some(ActionData::Value(text)) = &req.data
+                    && let Some((field, _)) = self.ext_view(&vid).and_then(|h| h.fields.get(&p))
+                {
+                    field.update(cx, |field, cx| field.set_accessible_value(text, cx));
+                }
+            }
             (Action::Focus, Act::Focus(p) | Act::Click(p) | Act::Toggle(p) | Act::Link(p)) => focus(self, &p, window),
             (Action::Click, Act::Focus(p)) => focus(self, &p, window),
             (Action::Click, Act::Click(p)) => self.ext_view_click(&vid, p, window, cx),
@@ -377,7 +402,7 @@ impl Workbench {
             (Action::Click | Action::Focus, Act::Row(p, key)) => {
                 focus(self, &p, window);
                 if req.action == Action::Click {
-                    self.ext_view_select_row(&vid, p, key, false, window, cx);
+                    self.ext_view_select_row(&vid, p, key, true, window, cx);
                 }
             }
             (Action::Click, Act::More(p, item, page)) => self.ext_view_load_more(&vid, p, item, page, window, cx),
@@ -386,3 +411,7 @@ impl Workbench {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "a11y_ext_views_tests.rs"]
+mod tests;

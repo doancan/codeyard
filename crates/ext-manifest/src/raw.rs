@@ -372,6 +372,9 @@ pub struct RawCompletion {
     /// Punctuation characters that ask too, besides typing a word (`["."]`).
     #[serde(default)]
     pub trigger_characters: Vec<S<String>>,
+    /// Request completion when the editor inserts a space after a complete word. Matches ASCII letters without regard to case. Declare up to 16 words of up to 32 letters each. Providers receive a single space as the trigger and can inspect the document to confirm context.
+    #[serde(default)]
+    pub trigger_words: Vec<S<String>>,
 }
 
 /// `[[scm]]`: a source control provider for folders that contain one of `markers`.
