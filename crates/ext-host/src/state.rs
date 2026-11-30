@@ -178,56 +178,6 @@ impl g::env::Host for State {
     }
 }
 
-#[cfg(test)]
-mod workspace_tests {
-    use super::*;
-
-    #[test]
-    fn remote_identity_and_folders_track_each_workspace() {
-        let mut env = v::EnvInfo {
-            codeyard_version: "0.14.0".into(),
-            api_version: "1.3.0".into(),
-            language: "en".into(),
-            theme: v::ThemeKind::Dark,
-            platform: v::Platform::Linux,
-            remote: false,
-            workspace_trusted: true,
-            workspace_host_id: Some("ignored-on-local".into()),
-        };
-        let hello = ext_proto::Hello {
-            version: ext_proto::VERSION,
-            build: ext_proto::BUILD.into(),
-            extension: "test.workspace".into(),
-            package_dir: String::new(),
-            compiled: String::new(),
-            compiled_sha256: [0; 32],
-            data_dir: String::new(),
-            granted: vec!["workspace".into()],
-            untrusted: false,
-            env: env.clone(),
-            settings: vec![],
-            folders: vec!["file:///local".into()],
-            status_items: vec![],
-            reason: String::new(),
-            sandbox: false,
-        };
-        let mut state = State::new(Box::new(std::io::sink()), &hello, wasmtime::StoreLimitsBuilder::new().build());
-        assert_eq!(g::env::Host::workspace_host_id(&mut state), None);
-        assert_eq!(g::workspace::Host::folders(&mut state), ["file:///local"]);
-
-        env.remote = true;
-        env.workspace_host_id = Some("v1:opaque".into());
-        state.set_workspace(env.clone(), vec!["file:///remote".into()]);
-        assert_eq!(g::env::Host::workspace_host_id(&mut state).as_deref(), Some("v1:opaque"));
-        assert_eq!(g::workspace::Host::folders(&mut state), ["file:///remote"]);
-
-        env.workspace_host_id = None;
-        state.set_workspace(env, Vec::new());
-        assert_eq!(g::env::Host::workspace_host_id(&mut state), None);
-        assert!(g::workspace::Host::folders(&mut state).is_empty());
-    }
-}
-
 impl g::tickets::Host for State {
     fn cancel(&mut self, ticket: Ticket) {
         self.notify(Notify::Cancel { ticket });
@@ -522,5 +472,55 @@ impl g::clipboard_write::Host for State {
 impl g::terminal::Host for State {
     fn send_text(&mut self, text: String) -> Ticket {
         self.start("terminal", Start::SendText { text })
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    #[test]
+    fn remote_identity_and_folders_track_each_workspace() {
+        let mut env = v::EnvInfo {
+            codeyard_version: "0.14.0".into(),
+            api_version: "1.3.0".into(),
+            language: "en".into(),
+            theme: v::ThemeKind::Dark,
+            platform: v::Platform::Linux,
+            remote: false,
+            workspace_trusted: true,
+            workspace_host_id: Some("ignored-on-local".into()),
+        };
+        let hello = ext_proto::Hello {
+            version: ext_proto::VERSION,
+            build: ext_proto::BUILD.into(),
+            extension: "test.workspace".into(),
+            package_dir: String::new(),
+            compiled: String::new(),
+            compiled_sha256: [0; 32],
+            data_dir: String::new(),
+            granted: vec!["workspace".into()],
+            untrusted: false,
+            env: env.clone(),
+            settings: vec![],
+            folders: vec!["file:///local".into()],
+            status_items: vec![],
+            reason: String::new(),
+            sandbox: false,
+        };
+        let mut state = State::new(Box::new(std::io::sink()), &hello, wasmtime::StoreLimitsBuilder::new().build());
+        assert_eq!(g::env::Host::workspace_host_id(&mut state), None);
+        assert_eq!(g::workspace::Host::folders(&mut state), ["file:///local"]);
+
+        env.remote = true;
+        env.workspace_host_id = Some("v1:opaque".into());
+        state.set_workspace(env.clone(), vec!["file:///remote".into()]);
+        assert_eq!(g::env::Host::workspace_host_id(&mut state).as_deref(), Some("v1:opaque"));
+        assert_eq!(g::workspace::Host::folders(&mut state), ["file:///remote"]);
+
+        env.workspace_host_id = None;
+        state.set_workspace(env, Vec::new());
+        assert_eq!(g::env::Host::workspace_host_id(&mut state), None);
+        assert!(g::workspace::Host::folders(&mut state).is_empty());
     }
 }

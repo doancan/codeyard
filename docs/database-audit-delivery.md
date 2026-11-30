@@ -60,7 +60,7 @@ Pass both receipt paths to the signed release verifier before proceeding. Two de
 
 Before the write drill, connect to the disposable database and read the sentinel with the approved TLS identity. In separate temporary profiles, test a wrong server name and an unrelated CA. Each connection should fail. Reconnect using the original profile. For a pilot using SSH, test a separate alias or per-process OpenSSH configuration with an unknown or outdated host key for the disposable bastion. Confirm refusal, then use the trusted alias and stop the disposable bastion during a read. Confirm a connection failure and a successful fresh read after restoring the bastion. Leave shared SSH configuration, trust stores and production profiles untouched. [Native database TLS and SSH acceptance](testing.md#native-database-tls-and-ssh-acceptance)
 
-Check the installed app and companion with `--check-database-write-policy` in the enrolled user's environment with `CODEYARD_DATABASE_POLICY` unset. Confirm that both report `managed`. For the policy drill, authorize two disposable database endpoints with different database names. Review a write on the first, then use the current policy SHA-256 to replace the policy and remove only that endpoint. Attempt the pending write and read the unchanged sentinel over verified TLS. Review and apply a fresh write on the second endpoint. Confirm the final rows and one dispatch on the second endpoint through an independent PostgreSQL connection and server log. Conduct the audit drill with its approved writable pilot profile. [Managed database write policy](settings.md#managed-database-write-policy)
+Check the installed app and companion with `--check-database-write-policy` in the enrolled user's environment with `CODEYARD_DATABASE_POLICY` unset. Confirm that both report `managed`. For the policy drill, authorize two disposable database endpoints with different database names. Review a write on the first, then use the current policy SHA-256 to replace the policy and remove only that endpoint. Attempt the pending write and read the unchanged sentinel over verified TLS. Review and apply a fresh write on the second endpoint. Confirm the final rows and one dispatch on the second endpoint through an independent PostgreSQL connection and server log. Conduct the audit drill with its approved writable pilot profile. [Managed database write policy](database-policy.md#managed-database-write-policy)
 
 Prepare one private JSON credential document for the three HTTPS probes. Use version `1`,
 an `active` object with `installation` and `token`, and a `revoked` object with the other
@@ -250,7 +250,7 @@ The comparison covers records through the supplied checkpoints. Preserve the ind
 
 ## Client enrollment
 
-Create the following file in the same system directory as the [managed database write policy](settings.md#managed-database-write-policy).
+Create the following file in the same system directory as the [managed database write policy](database-policy.md#managed-database-write-policy).
 
 | Platform | File |
 | --- | --- |

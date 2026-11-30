@@ -3066,7 +3066,7 @@ and confirmation controls use the current policy. The app rechecks
 permission when it starts a write and the companion checks again before
 executing and committing. A centrally assigned environment appears as
 managed in the connection header. Under endpoint rules, the saved profile
-must agree with the managed environment for writes. See [Managed database write policy](settings.md#managed-database-write-policy)
+must agree with the managed environment for writes. See [Managed database write policy](database-policy.md#managed-database-write-policy)
 for deployment details.
 
 Choose **Write audit history…** from **Database connections…** to review

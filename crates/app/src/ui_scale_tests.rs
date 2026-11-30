@@ -957,11 +957,14 @@ fn hidden_activity_buttons_are_signalled_at_the_clipped_edge(cx: &mut TestAppCon
     assert_eq!(hints(cx), (true, false), "a chevron says more buttons are above, and the last button is visible");
     let above = cx.debug_bounds("activity-more-above").unwrap();
     assert!(close(f32::from(above.top()), f32::from(views.top())), "{above:?} at the top of {views:?}");
-    // The strip takes no clicks: a click on it reaches the button underneath, whichever that is.
+    // The strip takes no clicks: a click on it reaches the button underneath, whichever that is. A view button changes the side bar's
+    // panel; the Database Manager button (which is the one on macOS, where the strip is over the last button) opens its page instead.
     let panel_before = wb.read_with(cx, |wb, _| wb.panel_for_test());
+    assert!(cx.debug_bounds("native-database").is_none(), "the page is not open yet");
     cx.simulate_click(scaled(point(above.center().x, above.bottom() - px(1.)), 2.), Modifiers::none());
     cx.run_until_parked();
-    assert_ne!(wb.read_with(cx, |wb, _| wb.panel_for_test()), panel_before, "the button under the strip was clicked");
+    let panel_changed = wb.read_with(cx, |wb, _| wb.panel_for_test()) != panel_before;
+    assert!(panel_changed || cx.debug_bounds("native-database").is_some(), "the button under the strip was clicked");
     // Back in the middle: both hints.
     cx.simulate_event(ScrollWheelEvent { position: scaled(views.center(), 2.), delta: ScrollDelta::Pixels(point(px(0.), px(60.))), ..Default::default() });
     cx.run_until_parked();

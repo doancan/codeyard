@@ -27,6 +27,7 @@ code they describe.
 | [product-quality-report.md](product-quality-report.md) | delivered Rust/product fixes, integration scope, native walkthrough and validation evidence |
 | [core-workflows-delivery.md](core-workflows-delivery.md) | acceptance requirements and validation evidence for eleven core workflow deliveries |
 | [database-manager-roadmap.md](database-manager-roadmap.md) | Database Manager milestones, current engine coverage and release criteria |
+| [database-policy.md](database-policy.md) | the managed database write policy file: what it allows, how to validate and deploy it |
 | [database-audit-delivery.md](database-audit-delivery.md) | Managed database audit collector, client enrollment and outage behavior |
 | [plugin-architecture.md](plugin-architecture.md) | the extension platform design (runtime, permissions, registry, performance targets, roadmap) |
 | [extensions-spike.md](extensions-spike.md) | the Phase 2 exthost spike: cold start, memory and hot reload measured, and the decisions taken from them |
