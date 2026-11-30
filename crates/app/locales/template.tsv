@@ -64,6 +64,7 @@ A sync is running: try again when it is done.
 A table reported duplicate primary key values. Comparison was stopped.	
 A transfer is already running. Wait for it to finish or click it in the status bar to cancel.	
 A value is incompatible with its destination column.	
+A window for {} could not be opened.	
 A window supports up to {} editor groups.	
 Abort	
 Abort Merge	
@@ -117,6 +118,7 @@ Add comment
 Add comment…	
 Add dependency	
 Add filter…	
+Add project	
 Add remote	
 Add sort column…	
 Add the staged changes to the last commit (and give it the message above, if there is one)	
@@ -148,6 +150,7 @@ Agent Mode: Show Files
 Agent Mode: Show Git	
 Agent Mode: Show Pull Requests	
 Agent mode	
+Agent mode lists up to {} projects; close one first.	
 Agent profiles are available in local windows.	
 Agents	
 Agents: Mark Account as Available	
@@ -2607,6 +2610,7 @@ Open to the Side
 Open transfer job	
 Open which worktree?	
 Open worktree in this window	
+Open {} in its own window	
 Open ~/.ssh/config	
 Open “{}”	
 Opening…	
@@ -5253,6 +5257,7 @@ your words
 {} is marked as available.	
 {} is marked as limited.	
 {} is no longer active.	
+{} is not a folder, or it no longer exists.	
 {} is not a setting of an installed extension	
 {} is not a trusted folder, so nothing is deleted from it. Open it as a folder and trust it first.	
 {} is not a trusted folder, so nothing is written to it. Open it as a folder and trust it first.	
