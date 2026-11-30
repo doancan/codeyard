@@ -21,7 +21,10 @@ and keep updated; and the prebuild of a pull request (from this repository only,
 and `linux-tests` of `develop`'s run for the same commit succeeded. The macOS tests of that run are advisory (they take the longest and
 a macOS failure shows in the run), the memory and size budgets are not run in CI at all (`scripts/check.sh --budgets` on a Retina Mac
 is where they count), and `linux-tests` runs on the self-hosted runner `ci05`, whose build directory survives between runs; it never
-runs for a pull request from a fork. Without a matching run (a commit made straight on `main`, a run older than 14 days, a failed prebuild)
+runs for a pull request from a fork. `clippy-linux` runs there too for this repository's own branches. While `ci05` is offline those two
+jobs wait in the queue and so does every pull request: set the repository variable `CI_LINUX_RUNNER` to `["ubuntu-latest"]` (Settings → Secrets and
+variables → Actions → Variables, or `gh variable set CI_LINUX_RUNNER --body '["ubuntu-latest"]'`) to run them on GitHub's runners (slower: no
+surviving build directory), and delete the variable when `ci05` is back. Without a matching run (a commit made straight on `main`, a run older than 14 days, a failed prebuild)
 the workflow builds everything as described below. To rehearse in **Actions → release → Run workflow**, select a branch.
 Select `main` or `develop` for a signed rehearsal. Enable **rebuild** to build everything from that branch's revision.
 
