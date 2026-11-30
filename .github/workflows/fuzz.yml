@@ -35,7 +35,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Fuzz
         env:
-          MINUTES: ${{ github.event_name == 'schedule' && '240' || inputs.minutes || '10' }}
+          # A pull request gets a smoke run (one minute per test, about a quarter of an hour in all); the nightly run is the long one.
+          MINUTES: ${{ github.event_name == 'schedule' && '240' || inputs.minutes || (github.event_name == 'pull_request' && '1' || '10') }}
           CODEYARD_FUZZ_SEED: ${{ github.run_id }}
         run: |
           export CODEYARD_FUZZ_SECS=$((MINUTES * 60))
