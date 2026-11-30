@@ -208,6 +208,7 @@ func sqlServerPageQuery(item object, columns []sqlServerColumn, settings remoteB
 	known := make(map[string]int)
 	keys := make(map[int]string)
 	var selection, predicates, order []string
+	var searchable []string
 	var args []any
 	hidden := 0
 	for _, column := range columns {
@@ -228,6 +229,9 @@ func sqlServerPageQuery(item object, columns []sqlServerColumn, settings remoteB
 			continue
 		}
 		known[column.name] = column.typeID
+		if !sqlServerBinary(column.typeID) {
+			searchable = append(searchable, column.name)
+		}
 		if len(selection) == columnLimit {
 			hidden++
 			continue
@@ -256,6 +260,10 @@ func sqlServerPageQuery(item object, columns []sqlServerColumn, settings remoteB
 		name := "term" + strconv.Itoa(index)
 		args = append(args, sql.Named(name, filter.Value))
 		predicates = append(predicates, "CHARINDEX(@"+name+",CONVERT(nvarchar(max),"+sqlServerIdentifier(filter.Column)+") COLLATE Latin1_General_100_CI_AS_SC)>0")
+	}
+	predicates, args, err := sqlServerAppendBrowseSearch(predicates, args, searchable, settings.Search)
+	if err != nil {
+		return "", nil, 0, false, err
 	}
 	sorted := make(map[string]bool, len(settings.Sorts))
 	for _, sort := range settings.Sorts {
@@ -293,6 +301,20 @@ func sqlServerPageQuery(item object, columns []sqlServerColumn, settings remoteB
 		args = append(args, sql.Named("row_offset", settings.Page*pageSize))
 	}
 	return statement, args, hidden, keyed, nil
+}
+
+func sqlServerAppendBrowseSearch(predicates []string, args []any, columns []string, search string) ([]string, []any, error) {
+	if search == "" {
+		return predicates, args, nil
+	}
+	if !validBrowseSearch(search) || len(columns) == 0 {
+		return nil, nil, errors.New("Invalid SQL Server row search or no searchable columns.")
+	}
+	matches := make([]string, 0, len(columns))
+	for _, name := range columns {
+		matches = append(matches, "CHARINDEX(@row_search,CONVERT(nvarchar(max),[cy_src]."+sqlServerIdentifier(name)+") COLLATE Latin1_General_100_CI_AS_SC)>0")
+	}
+	return append(predicates, "("+strings.Join(matches, " OR ")+")"), append(args, sql.Named("row_search", search)), nil
 }
 
 func validSQLServerIdentifier(name string) bool {

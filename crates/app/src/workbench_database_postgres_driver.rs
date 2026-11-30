@@ -257,6 +257,14 @@ pub(super) struct BrowseRequest {
     pub(super) filters: Vec<BrowseFilter>,
     pub(super) sorts: Vec<BrowseSort>,
     pub(super) page: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) search: Option<String>,
+}
+
+impl BrowseRequest {
+    fn has_rules(&self) -> bool {
+        self.search.is_some() || !self.filters.is_empty() || !self.sorts.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -283,7 +291,7 @@ pub(super) fn browse_object(
         return Err(ProbeError::InvalidResponse);
     }
     let mut request = Request::new("open-object", &endpoint, &password, ca, Some(relation));
-    request.browse = (!browse.filters.is_empty() || !browse.sorts.is_empty() || browse.page != 0).then_some(browse);
+    request.browse = (browse.has_rules() || browse.page != 0).then_some(browse);
     let reply: GridReply = run(request, cancellation, GRID_RESPONSE_BYTES)?;
     reply.grid.into_preview(PAGE_ROWS, false)
 }

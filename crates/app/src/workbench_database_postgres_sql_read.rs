@@ -46,6 +46,16 @@ impl Prompt {
 
 impl DatabasePage {
     pub(in crate::workbench::database_glue::postgres) fn execute_postgres_sql(&mut self, mode: SqlMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.execute_postgres_sql_with_bindings(mode, None, window, cx);
+    }
+
+    pub(in crate::workbench::database_glue::postgres) fn execute_postgres_sql_with_bindings(
+        &mut self,
+        mode: SqlMode,
+        bindings: Option<Bindings>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.document_switch_allowed(cx) {
             return;
         }
@@ -63,7 +73,7 @@ impl DatabasePage {
                 return;
             }
         };
-        self.start_postgres_sql_read(Attempt { mode, input }, None, window, cx);
+        self.start_postgres_sql_read(Attempt { mode, input }, bindings, window, cx);
     }
 
     fn postgres_parameter_action(&mut self, owner: EntityId, form_owner: EntityId, action: Action, window: &mut Window, cx: &mut Context<Self>) {

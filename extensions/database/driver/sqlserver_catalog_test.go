@@ -47,6 +47,7 @@ func TestSQLServerBrowseBuildsFixedBoundedPage(t *testing.T) {
 	term := "literal [%_]; '東京'"
 	settings := remoteBrowse{
 		Page:    2,
+		Search:  term,
 		Filters: []remoteBrowseFilter{{Column: "name]", Value: term}},
 		Sorts:   []remoteBrowseSort{{Column: "name]", Descending: true}, {Column: "tenant"}},
 	}
@@ -56,11 +57,14 @@ func TestSQLServerBrowseBuildsFixedBoundedPage(t *testing.T) {
 	}
 	want := "SELECT [tenant],[id],SUBSTRING([name]]],1,193) AS [name]]],CONVERT(varbinary(65),SUBSTRING([payload],1,65)) AS [payload]" +
 		" FROM [report]]s].[orders.2026] AS [cy_src] WHERE CHARINDEX(@term0,CONVERT(nvarchar(max),[name]]]) COLLATE Latin1_General_100_CI_AS_SC)>0" +
+		" AND (CHARINDEX(@row_search,CONVERT(nvarchar(max),[cy_src].[tenant]) COLLATE Latin1_General_100_CI_AS_SC)>0" +
+		" OR CHARINDEX(@row_search,CONVERT(nvarchar(max),[cy_src].[id]) COLLATE Latin1_General_100_CI_AS_SC)>0" +
+		" OR CHARINDEX(@row_search,CONVERT(nvarchar(max),[cy_src].[name]]]) COLLATE Latin1_General_100_CI_AS_SC)>0)" +
 		" ORDER BY [cy_src].[name]]] DESC,[cy_src].[tenant] ASC,[cy_src].[id] ASC OFFSET @row_offset ROWS FETCH NEXT 51 ROWS ONLY"
 	if query != want {
 		t.Fatalf("unexpected SQL: %q", query)
 	}
-	if !reflect.DeepEqual(args, []any{sql.Named("term0", term), sql.Named("row_offset", 100)}) {
+	if !reflect.DeepEqual(args, []any{sql.Named("term0", term), sql.Named("row_search", term), sql.Named("row_offset", 100)}) {
 		t.Fatalf("unexpected typed arguments: %+v", args)
 	}
 }
@@ -83,6 +87,7 @@ func TestSQLServerBrowseRequiresACompleteReadableKeyForLaterPages(t *testing.T) 
 		{Filters: []remoteBrowseFilter{{Column: "ID", Value: "value"}}},
 		{Sorts: []remoteBrowseSort{{Column: "id"}, {Column: "id"}}},
 		{Filters: []remoteBrowseFilter{{Column: "id", Value: "bad\x00value"}}},
+		{Search: "bad\x00value"},
 	} {
 		if _, _, _, _, err := sqlServerPageQuery(item, columns, invalid); err == nil {
 			t.Fatalf("invalid browse settings accepted: %#v", invalid)

@@ -2397,6 +2397,30 @@ The workspace header shows the active connection and its current environment.
 In a wide window, the left pane shows saved connections above the active
 database’s objects. Open tables in the right pane and find the preview row count
 below the grid.
+Use **Search rows…** to find literal text across the table’s searchable columns.
+Search runs before pagination, combines with column filters, and applies to
+table exports. Clear the search field and apply it to restore the full view.
+Use **Columns…** to choose the columns shown in the current data tab.
+Use **Inspect row** to see the selected row as a form or as JSON. JSON identifies
+values that are only available as previews. Choose **Follow foreign key…** to
+open a related record in a read-only SQL tab when the required key values are
+available in the loaded row.
+On SQLite, PostgreSQL, MySQL and MariaDB, **Preview SELECT…** builds a read-only
+query from the chosen columns and the table’s current search, filters and sort order.
+The SQL and preview open in a new tab. **Design table…** drafts `CREATE TABLE`
+SQL for the connected database. Enter the table and column names, then choose
+column types and key constraints to update the DDL preview.
+**Schema ER diagram** lists tables in the active schema on SQLite, PostgreSQL,
+MySQL and MariaDB. Search for a table and select a relationship to inspect the
+other table’s columns and foreign keys.
+**Analyze results…** groups loaded rows by a column and charts each group’s
+count. It can compare loaded table, view and SQL results with the same columns in the same order.
+The comparison counts duplicate rows and identifies rows skipped because of
+clipped values.
+**SQL notebook** keeps Markdown notes and read-only SQL cells together. Run
+one statement per SQL cell against the active connection. **Save notebook as…**
+saves the cell text in a Codeyard `.sqlbook` file. Reopening a notebook restores
+its cells, and each query can be run again when connected.
 In data tabs, a pencil marks a staged update and a minus marks a pending row
 deletion. **Review changes** shows the batch before you apply it.
 Tab and Shift+Tab move between controls. Enter or Space activates the focused

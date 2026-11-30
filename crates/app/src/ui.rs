@@ -262,6 +262,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "circle-x",
     "file",
     "file-archive",
+    "file-data",
     "file-image",
     "file-json",
     "file-text",

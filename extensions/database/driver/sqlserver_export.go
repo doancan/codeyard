@@ -70,7 +70,7 @@ func decodeSQLServerExportRequest(incoming nativeExportRequest, operation string
 }
 
 func validSQLServerExportBrowse(browse remoteBrowse) bool {
-	if browse.Page != 0 || len(browse.Filters) > dataFilterLimit || len(browse.Sorts) > dataSortLimit {
+	if browse.Page != 0 || len(browse.Filters) > dataFilterLimit || len(browse.Sorts) > dataSortLimit || !validBrowseSearch(browse.Search) {
 		return false
 	}
 	for _, filter := range browse.Filters {
@@ -237,6 +237,20 @@ func sqlServerExportBrowseClauses(browse remoteBrowse, known map[string]sqlServe
 		parameter := fmt.Sprintf("term%d", index)
 		args = append(args, sql.Named(parameter, filter.Value))
 		predicates = append(predicates, "CHARINDEX(@"+parameter+",CONVERT(nvarchar(max),[cy_src]."+sqlServerIdentifier(column.name)+") COLLATE Latin1_General_100_CI_AS_SC)>0")
+	}
+	if browse.Search != "" {
+		searchable := make([]string, 0, len(known))
+		for name, column := range known {
+			if !sqlServerBinary(column.typeID) {
+				searchable = append(searchable, name)
+			}
+		}
+		slices.Sort(searchable)
+		var err error
+		predicates, args, err = sqlServerAppendBrowseSearch(predicates, args, searchable, browse.Search)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	sorted := make(map[string]bool, len(browse.Sorts))
 	for _, sort := range browse.Sorts {

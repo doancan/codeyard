@@ -83,6 +83,7 @@ type column struct {
 	Generated      bool
 	Identity       bool
 	ComparisonType string
+	invisible      bool
 }
 
 func listColumns(ctx context.Context, db queryer, engine string, item object) ([]column, error) {
@@ -134,7 +135,9 @@ func listColumns(ctx context.Context, db queryer, engine string, item object) ([
 			return nil, err
 		}
 		if engine == "mysql" {
-			field.Identity = slices.Contains(strings.Fields(mysqlExtra), "auto_increment")
+			attributes := strings.Fields(mysqlExtra)
+			field.Identity = slices.Contains(attributes, "auto_increment")
+			field.invisible = slices.Contains(attributes, "INVISIBLE")
 		}
 		fields = append(fields, field)
 	}

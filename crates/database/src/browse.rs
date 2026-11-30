@@ -26,6 +26,7 @@ pub const MAX_RELATION_SORTS: usize = 5;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrowseRequest {
     pub page: u32,
+    pub search: Option<String>,
     pub filters: Vec<BrowseFilter>,
     pub sorts: Vec<BrowseSort>,
 }
@@ -123,7 +124,22 @@ pub(super) fn relation_query<'request>(
     let columns = browse_columns(transaction, &name)?;
     let visible = |name: &str| columns.iter().any(|column| column.visible && column.name == name);
     let mut sql = format!("SELECT r.* FROM main.{name} AS r");
-    let mut params: Vec<&dyn ToSql> = Vec::with_capacity(request.filters.len());
+    let mut params: Vec<&dyn ToSql> = Vec::with_capacity(request.filters.len() + 1);
+    if let Some(term) = &request.search {
+        if term.is_empty() || term.len() > MAX_RELATION_FILTER_BYTES || term.contains('\0') {
+            return Err(Error::InvalidBrowse("Enter a nonempty search value of up to 256 UTF-8 bytes without NUL characters."));
+        }
+        let matches: Vec<_> = columns
+            .iter()
+            .filter(|column| column.visible)
+            .map(|column| format!("instr(lower(CAST(r.{} AS TEXT)), lower(?1)) > 0", quote_identifier(&column.name)))
+            .collect();
+        if matches.is_empty() {
+            return Err(Error::InvalidBrowse("The relation has no searchable columns."));
+        }
+        write!(&mut sql, " WHERE 1 IN ({})", matches.join(", ")).expect("writing SQL into a string cannot fail");
+        params.push(term);
+    }
     for filter in &request.filters {
         if !visible(&filter.column) {
             return Err(Error::InvalidBrowse("The SQLite filter column is no longer available."));
@@ -194,6 +210,31 @@ fn available_rowid(connection: &Connection, name: &str, columns: &[BrowseColumn]
 mod tests {
     use super::*;
     use crate::Cell;
+
+    #[test]
+    fn row_search_matches_any_column_before_pagination_and_combines_with_filters() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let connection = Connection::open(file.path()).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, note TEXT, status TEXT);
+                 WITH RECURSIVE seq(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM seq WHERE n<105)
+                 INSERT INTO items SELECT n, 'ordinary', NULL, 'open' FROM seq;
+                 INSERT INTO items VALUES (106, NULL, 'Needle%_', 'open'), (107, 'needle%_', NULL, 'open'),
+                 (108, 'needleXX', NULL, 'open'), (109, 'needle%_', NULL, 'closed');",
+            )
+            .unwrap();
+        let relation = Relation { name: "items".into(), kind: RelationKind::Table };
+        let request = BrowseRequest {
+            search: Some("NEEDLE%_".into()),
+            filters: vec![BrowseFilter { column: "status".into(), value: "open".into() }],
+            sorts: vec![BrowseSort { column: "id".into(), direction: SortDirection::Descending }],
+            ..BrowseRequest::default()
+        };
+        let preview = sqlite_relation_page(file.path(), &relation, &request).unwrap();
+        assert_eq!(preview.rows.iter().map(|row| &row[0]).collect::<Vec<_>>(), [&Cell::Integer(107), &Cell::Integer(106)]);
+        assert!(!preview.more_rows);
+    }
 
     #[test]
     fn relation_pages_sort_ties_by_composite_key_and_report_remaining_rows() {
