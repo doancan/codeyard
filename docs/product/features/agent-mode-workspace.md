@@ -158,11 +158,11 @@ Each criterion is one automated test (gpui test with real windows and terminals 
 ## Dependencies and risks
 
 - **Askpass routing (next batch).** `main.rs` sends a prompt to the active window, else the first project window. From the hub the
-  active window is the hub, which is right for FR-2, but the prompt must name the host and must be drawn while the mode is on.
-  *Spike:* confirm the overlay is drawn in agent mode. If it is not, FR-2 includes making it drawn.
-- **A window that was never shown (spike before FR-1/FR-5).** macOS honours `show: false` at creation
-  (`vendor/gpui/src/platform/mac/window.rs`); Windows already creates windows hidden. Not yet known: whether a never-shown window
-  gets its first layout, and whether its terminal can be drawn by the hub. If not, the fallback is to show the window and minimise it.
+  active window is the hub, which is right for FR-2, and the prompt is drawn while the mode is on (spike A). What is still wrong is that
+  the prompt does not always say which host it is for, and that a prompt arriving while another window is active goes to that window.
+- **A window that was never shown.** macOS honours `show: false` at creation (`vendor/gpui/src/platform/mac/window.rs`); Windows already
+  creates windows hidden. The spike showed it works on macOS (see *Spike result*); what no one has seen is the screen, and Windows and Linux
+  were not tried. If a platform shows the window anyway, the fallback is to minimise it right after creation.
 - **Windows cannot be hidden after creation** with the platform calls gpui exposes today (only `minimize_window`). Ten windows already
   open when the mode starts are minimised, and the Dock shows ten minimised thumbnails. A small patch to gpui (order a window out) would
   hide them; it needs an entry in `vendor/gpui/PATCHES.md` and `scripts/check-gpui-patches.sh`. See Q-001.
@@ -170,6 +170,36 @@ Each criterion is one automated test (gpui test with real windows and terminals 
   mode's own struct, not into `Workbench`.
 - **Restore ordering.** Many windows opened at start compete for the main thread; the restore must open them one after another and
   not block the first draw (`update_restart::reopen_windows` already does this for updates and is the pattern to follow).
+
+## Spike result (2026-11-30)
+
+Throwaway code, not committed. Two questions, two answers.
+
+**A. Is a password prompt drawn and answered in the hub?** Yes, in the gpui test harness. With a project of another window shown in the hub and
+its terminal holding the keyboard, `Workbench::ask` opened the prompt in the hub, the typed answer reached the askpass reply, and
+**nothing was typed into the project's shell** (the secret was not on its screen). The routing itself is unchanged: a request goes to the
+active window, which is the hub while the person works in it. *Not* checked: a real `ssh` asking, on the real UI. FR-2's test is this
+one, plus the host named in the prompt.
+
+**B. Does a window that was never shown work?** Measured on macOS, debug build, with a throwaway state folder, one hub and one window
+created with `show: false, focus: false`, a folder opened in it and a terminal started:
+
+| What | Seen |
+|---|---|
+| The window exists | yes (2 windows in the app) |
+| Its terminal runs and the hub shows it | yes: the shell prompt was on the hub's terminal and the grid had 40 rows |
+| Renders of the hidden window | 2 (its creation), then none while the hub drew 72 times: a hidden window costs no drawing |
+| After `activate_window()` | 2 more renders: it comes to life when shown (`makeKeyAndOrderFront`) |
+| The project's state (status, branch, terminals) | read by the hub's tick without the window being drawn, as the *Not verified* section already assumes |
+
+**What the spike does not prove.** There was no screen-capture permission, so *nobody saw the screen*: that nothing flashed, that the
+window is not in the Dock or the Window menu, and that it is really not visible are **not verified** (System Events lists it among the
+process's windows, which says it exists, not that it is shown). Both windows are 1280×800, so the 40-row grid does not say whether the hub
+or the hidden window sized the terminal; the existing tests of `lead_size` cover who leads. FR-5's *manual* criterion stays and must be
+done by a person on macOS before FR-5 is called done. Windows and Linux were not tried.
+
+**Consequences for this plan.** Hidden creation needs no gpui patch on macOS (FR-5 stands as written). Only the windows that already
+exist when the mode starts need Q-001. Step 1 of *Delivery* is done; the others stand.
 
 ## Open questions
 
@@ -184,8 +214,7 @@ Each criterion is one automated test (gpui test with real windows and terminals 
 
 Each step is green on its own (`scripts/check.sh`), keeps docs and tests in step with the code, and is one change.
 
-1. **Spike**: a hidden window is created, draws its terminal in the hub, and the askpass prompt is drawn in the hub. Result written
-   into this document; the plan changes if it fails.
+1. ~~**Spike**~~ done, see *Spike result*. The manual check of FR-5 (nothing on screen) is still owed.
 2. **Add local, close, no duplicates** (FR-1, FR-3, FR-4, FR-5 hidden creation).
 3. **Add SSH and the connection state** (FR-2, FR-7).
 4. **Hide / show existing windows** (FR-5 rest).
