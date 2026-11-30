@@ -945,6 +945,11 @@ fn dump_dock_menu() {
 
 /// Open a workbench window; on close, back up unsaved changes or ask.
 pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
+    open_workbench_window_shown(cx, true)
+}
+
+/// Like `open_workbench_window`; with `show` false the window is made without being ordered front (agent mode keeps its projects so).
+pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::WindowHandle<Workbench>> {
     let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     // The first window opens where and at the size the last closed window had; default if the saved position
     // is on a screen that's no longer attached.
@@ -972,7 +977,8 @@ pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbenc
                 }),
                 window_min_size: Some(size(px(480.), px(320.))),
                 // Windows: the UI Automation adapter must be attached before the window is first shown.
-                show: !cfg!(windows),
+                show: show && !cfg!(windows),
+                focus: show,
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| Workbench::new(window, cx)),
