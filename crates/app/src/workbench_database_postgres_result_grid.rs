@@ -9,6 +9,9 @@ use crate::workbench::database_glue::{
         visible_columns, visible_unpinned_columns,
     },
     grid_pin,
+    inspector::{self, RowAction, RowMode, RowRecord},
+    related_record,
+    schema_view::relationships::Node,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,7 +57,9 @@ impl DatabasePage {
             WorkspaceView::Sql if query_result => session.sql.result.as_ref().map(|result| &result.active().widths),
             _ => None,
         };
-        let widths = column_widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |layout| layout.widths(&preview.columns, |_| COLUMN_WIDTH));
+        let indices = column_widths.map_or_else(|| (0..preview.columns.len()).collect(), |layout| layout.visible(&preview.columns));
+        let all_widths = column_widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |layout| layout.widths(&preview.columns, |_| COLUMN_WIDTH));
+        let widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
         let width = px(widths.iter().sum());
         let scroll_x = navigation.x.clone();
         let pin_available = !query_plan && widths.len() >= 2;
@@ -65,7 +70,8 @@ impl DatabasePage {
         let target = postgres_browse::Target { identity, tab_id: document_id };
         let can_browse = self.document_switch_allowed(cx) && !session.data.edit.has_pending();
         let mut left = 0.;
-        let mut headers = preview.columns.iter().zip(&widths).enumerate().map(|(column, (name, &width))| {
+        let mut headers = indices.iter().zip(&widths).enumerate().map(|(position, (&column, &width))| {
+            let name = &preview.columns[column];
             let column_start = left;
             left += width;
             let (content, heading) = if view == WorkspaceView::Data {
@@ -87,7 +93,7 @@ impl DatabasePage {
                     default_width: COLUMN_WIDTH,
                     scroll: &scroll_x,
                     column_start,
-                    pinned: pinned && column == 0,
+                    pinned: pinned && position == 0,
                     pinned_width,
                 };
                 resizable_header(header, content, p, cx, Self::resize_postgres_column, Self::fit_postgres_column).into_any_element()
@@ -103,6 +109,7 @@ impl DatabasePage {
         let count = ResultCount::new(preview).label();
         let announced_count = if query_plan { format!("{title} · {count}") } else { count.clone() };
         let data = view == WorkspaceView::Data;
+        let row_mode = (data && rows > 0).then_some(session.data.row_inspector).flatten();
         let toolbar = div()
             .flex()
             .flex_none()
@@ -140,10 +147,25 @@ impl DatabasePage {
                 |row| row.child(self.postgres_data_actions(session, p, cx)),
             )
             .when(query_result, |row| row.child(self.button(ToolbarAction::ExportRemote, p, cx)))
+            .when(!query_plan && !preview.columns.is_empty(), |row| row.child(self.button(ToolbarAction::AnalyzeResult, p, cx)))
+            .when(data && rows > 0, |row| {
+                row.child(inspector::inspector_button(
+                    "postgres-inspect-row",
+                    t("Inspect row"),
+                    &self.toolbar_focus[ToolbarAction::InspectRow as usize],
+                    row_mode.is_some(),
+                    p,
+                    cx,
+                    move |page, window, cx| {
+                        let action = if row_mode.is_some() { RowAction::Close } else { RowAction::Show(RowMode::Form) };
+                        page.apply_postgres_row_action(key, action, window, cx);
+                    },
+                ))
+            })
             .when(pin_available, |row| row.child(grid_pin::toggle(key, pinned, effective, p, cx, Self::pin_postgres_first_column)))
             .when(view == WorkspaceView::Sql, |row| row.children(self.postgres_script_selector(session, p, cx)));
         let (top, bottom) = if data { (None, Some(toolbar)) } else { (Some(toolbar), None) };
-        div()
+        let grid = div()
             .id(pane_id)
             .debug_selector(move || pane_id.into())
             .flex()
@@ -156,6 +178,8 @@ impl DatabasePage {
                 let request = &session.data.browse.request;
                 let message = if request.page > 0 {
                     t("No rows on this page.")
+                } else if request.search.is_some() {
+                    t("No rows match the current search and filters.")
                 } else if !request.filters.is_empty() {
                     t("No rows match the current filters.")
                 } else {
@@ -175,7 +199,17 @@ impl DatabasePage {
                     .overflow_x_scroll()
                     .border_t_1()
                     .border_color(c(p.border))
-                    .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
+                        if data && event.keystroke.key == "escape" && row_mode.is_some() {
+                            page.apply_postgres_row_action(key, RowAction::Close, window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if data && event.keystroke.key == "enter" && row_mode.is_none() {
+                            page.apply_postgres_row_action(key, RowAction::Show(RowMode::Form), window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
                         if page.scroll_postgres_grid(key, event.keystroke.key.as_str(), cx) {
                             cx.stop_propagation();
                         }
@@ -193,7 +227,7 @@ impl DatabasePage {
                                 uniform_list(
                                     rows_id,
                                     rows,
-                                    cx.processor(move |page, range: std::ops::Range<usize>, _, _| {
+                                    cx.processor(move |page, range: std::ops::Range<usize>, _, cx| {
                                         let Some(session) = page.postgres.session.as_ref().filter(|session| key.is_current(session)) else {
                                             return Vec::new();
                                         };
@@ -207,22 +241,37 @@ impl DatabasePage {
                                             WorkspaceView::Structure => return Vec::new(),
                                         };
                                         let Some(preview) = preview else { return Vec::new() };
-                                        if preview.columns.len() != widths.len() {
+                                        if preview.columns.len() != all_widths.len() {
                                             return Vec::new();
                                         }
                                         let columns = if pinned { visible_unpinned_columns(&scroll_x, &widths) } else { visible_columns(&scroll_x, &widths) };
-                                        let names: Vec<_> = preview.columns[columns.range.clone()].iter().map(|name| display_text(name)).collect();
-                                        let first = pinned.then(|| display_text(&preview.columns[0]));
+                                        let names: Vec<_> = indices[columns.range.clone()].iter().map(|&index| display_text(&preview.columns[index])).collect();
+                                        let first = pinned.then(|| display_text(&preview.columns[indices[0]]));
                                         let layout = RowLayout {
                                             width,
                                             widths: &widths,
+                                            indices: &indices,
                                             columns: &columns,
                                             names: &names,
                                             pinned: first.as_deref().map(|first| (first, &scroll_x)),
                                             palette: &palette,
                                             staged,
                                         };
-                                        range.filter_map(|index| postgres_grid_row(preview, index, &layout)).collect::<Vec<_>>()
+                                        range
+                                            .filter_map(|index| {
+                                                let row = postgres_grid_row(preview, index, &layout)?;
+                                                Some(row.when(data, |row| {
+                                                    row.when(row_mode.is_some() && index == session.data.data_grid.cursor, |row| {
+                                                        row.bg(c(palette.surface_active))
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        move |page, event: &gpui::ClickEvent, window, cx| {
+                                                            page.select_postgres_record(key, index, event.click_count() > 1, window, cx);
+                                                        },
+                                                    ))
+                                                }))
+                                            })
+                                            .collect::<Vec<_>>()
                                     }),
                                 )
                                 .track_scroll(navigation.y.clone())
@@ -233,6 +282,129 @@ impl DatabasePage {
             )
             .children(bottom)
             .children(pin_probe)
+            .into_any_element();
+        let Some(mode) = row_mode else { return grid };
+        let compact = self.workspace_width.get().is_some_and(|width| width < px(900.));
+        let record = RowRecord { row: navigation.cursor, preview, snapshot: None };
+        let can_follow = self.postgres_foreign_key_source(key, cx).is_some();
+        let panel = inspector::row_panel(self, record, mode, compact, can_follow, p, cx, move |page, action, window, cx| {
+            page.apply_postgres_row_action(key, action, window, cx);
+        });
+        inspector::row_workspace(grid, panel, compact)
+    }
+
+    fn select_postgres_record(&mut self, key: GridKey, row: usize, inspect: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.view == WorkspaceView::Data && key.is_current(session)) else {
+            return;
+        };
+        if session.data.preview.as_ref().is_none_or(|preview| row >= preview.rows.len()) {
+            return;
+        }
+        session.data.data_grid.cursor = row;
+        window.focus(&session.data.data_grid.focus);
+        if inspect {
+            session.data.row_inspector = Some(RowMode::Form);
+        }
+        cx.notify();
+    }
+
+    fn apply_postgres_row_action(&mut self, key: GridKey, action: RowAction, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(action, RowAction::Follow) {
+            self.follow_postgres_foreign_key(key, window, cx);
+            return;
+        }
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.view == WorkspaceView::Data && key.is_current(session)) else {
+            return;
+        };
+        let Some(preview) = session.data.preview.as_ref().filter(|preview| !preview.rows.is_empty()) else { return };
+        match action {
+            RowAction::Show(mode) => session.data.row_inspector = Some(mode),
+            RowAction::Copy if session.data.row_inspector == Some(RowMode::Json) => {
+                let record = RowRecord { row: session.data.data_grid.cursor, preview, snapshot: None };
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(record.json(true)));
+            }
+            RowAction::Close => {
+                session.data.row_inspector = None;
+                window.focus(&session.data.data_grid.focus);
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn postgres_foreign_key_source(&self, key: GridKey, cx: &App) -> Option<&Session> {
+        if key.view != WorkspaceView::Data || !self.document_switch_allowed(cx) {
+            return None;
+        }
+        self.postgres.session.as_ref().filter(|session| {
+            key.is_current(session)
+                && session.can_open_sql()
+                && !session.data.edit.has_pending()
+                && session.data.selected.as_ref().is_some_and(|relation| relation.kind == "table")
+                && session.data.row_inspector.is_some()
+        })
+    }
+
+    fn follow_postgres_foreign_key(&mut self, key: GridKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.postgres_foreign_key_source(key, cx) else { return };
+        let Some((relation, preview)) = session.data.selected.clone().zip(session.data.preview.as_ref()) else { return };
+        let row = session.data.data_grid.cursor;
+        let values = RowRecord { row, preview, snapshot: None }.lookup_values();
+        let endpoint = session.endpoint.clone();
+        let password = session.password.clone();
+        let ca = session.ca.clone();
+        let dialect = match endpoint.engine {
+            Engine::Postgres => database::SqlDialect::Postgres,
+            Engine::Mysql => database::SqlDialect::Mysql,
+            Engine::SqlServer => database::SqlDialect::SqlServer,
+        };
+        let (id, token) = self.postgres.start_work(WorkKind::ReadingStructure);
+        let task = cx.background_spawn(async move {
+            let graph = driver::relationships(endpoint, password, ca.as_deref(), &relation, &token)?;
+            let source = Node { schema: relation.schema, name: relation.name };
+            Ok(related_record::targets(&graph, &source, &values, dialect))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |page, window, cx| {
+                if !page.postgres.finish_work(id) || page.postgres_foreign_key_source(key, cx).is_none_or(|session| session.data.data_grid.cursor != row) {
+                    return;
+                }
+                match result {
+                    Ok(targets) if !targets.is_empty() => page.pick_postgres_related_record(key, row, targets, window, cx),
+                    Ok(_) => page.postgres.notice = Some(Notice::NoRelatedRecord),
+                    Err(error) => page.postgres.notice = Some(Notice::Failed(error)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn pick_postgres_related_record(&mut self, key: GridKey, row: usize, targets: Vec<related_record::Target>, window: &mut Window, cx: &mut Context<Self>) {
+        let items = targets.iter().map(|target| pick_item(&target.label, None)).collect();
+        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Choose a related record"), "", None, cx));
+        let mut targets = Some(targets);
+        self.set_postgres_picker_with_focus(
+            picker,
+            Some(self.record_follow_focus.clone()),
+            move |page, _, pick, window, cx| {
+                let Pick::Item { source: 0, index } = pick else { return };
+                let Some(target) = targets.take().and_then(|targets| targets.into_iter().nth(index)) else { return };
+                page.dismiss_postgres_picker(window, cx);
+                if page.postgres_foreign_key_source(key, cx).is_none_or(|session| session.data.data_grid.cursor != row) {
+                    return;
+                }
+                page.new_postgres_sql(key.identity, window, cx);
+                let Some(session) = page.postgres.session.as_ref().filter(|session| session.sql_active()) else { return };
+                session.sql.field.update(cx, |field, cx| field.set_text_at_end(&target.sql, cx));
+                page.execute_postgres_sql_with_bindings(sql::SqlMode::Run, Some(target.bindings), window, cx);
+            },
+            window,
+            cx,
+        );
     }
 
     fn pin_postgres_first_column(&mut self, key: GridKey, pinned: bool, cx: &mut Context<Self>) {
@@ -297,8 +469,10 @@ impl DatabasePage {
         let Some(preview) = preview else { return false };
         match key {
             "left" | "right" => {
-                let pinned = widths.is_some_and(|layout| layout.first_pinned(&preview.columns));
-                let widths = widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |widths| widths.widths(&preview.columns, |_| COLUMN_WIDTH));
+                let indices = widths.map_or_else(|| (0..preview.columns.len()).collect(), |layout| layout.visible(&preview.columns));
+                let pinned = indices.len() > 1 && widths.is_some_and(|layout| layout.first_pinned(&preview.columns));
+                let all_widths = widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |widths| widths.widths(&preview.columns, |_| COLUMN_WIDTH));
+                let widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
                 let direction = if key == "left" { -1 } else { 1 };
                 if pinned {
                     step_unpinned_column(&navigation.x, &widths, direction);
@@ -327,6 +501,7 @@ impl DatabasePage {
 struct RowLayout<'a> {
     width: Pixels,
     widths: &'a [f32],
+    indices: &'a [usize],
     columns: &'a ColumnWindow,
     names: &'a [String],
     pinned: Option<(&'a str, &'a ScrollHandle)>,
@@ -335,9 +510,9 @@ struct RowLayout<'a> {
 }
 
 fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>) -> Option<gpui::Stateful<gpui::Div>> {
-    let RowLayout { width, widths, columns, names, pinned, palette: p, staged } = *layout;
+    let RowLayout { width, widths, indices, columns, names, pinned, palette: p, staged } = *layout;
     let row = preview.rows.get(index)?;
-    let render_cell = |column: usize, cell: &Cell, name: &str| {
+    let render_cell = |position: usize, column: usize, cell: &Cell, name: &str| {
         let change = staged.iter().find_map(|draft| match draft {
             edit_ui::Draft::Update { row, column: changed, .. } | edit_ui::Draft::SqlServerUpdate { row, column: changed, .. }
                 if *row == index && *changed == column =>
@@ -347,18 +522,19 @@ fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>) ->
             edit_ui::Draft::Delete { row } if *row == index => Some(StagedCell::Delete),
             _ => None,
         });
-        postgres_grid_cell(index, column, cell, name, widths[column], change, p)
+        postgres_grid_cell(index, column, cell, name, widths[position], change, p)
     };
-    let cells = row.iter().enumerate().skip(columns.range.start).take(columns.range.len()).zip(names);
+    let cells = indices.iter().enumerate().skip(columns.range.start).take(columns.range.len()).zip(names);
     let strip = div()
         .size_full()
         .flex()
         .when(columns.before > 0., |row| row.child(div().w(px(columns.before)).flex_none()))
-        .children(cells.map(|((column, cell), name)| render_cell(column, cell, name)))
+        .children(cells.filter_map(|((position, &column), name)| row.get(column).map(|cell| render_cell(position, column, cell, name))))
         .when(columns.after > 0., |row| row.child(div().w(px(columns.after)).flex_none()));
     let result = div().id(("postgres-grid-row", index)).w(width).min_w_full().h(px(ROW_HEIGHT)).when(index % 2 == 1, |row| row.bg(c(p.surface)));
     if let Some((name, scroll)) = pinned {
-        let first = render_cell(0, row.first()?, name).bg(c(if index % 2 == 1 { p.surface } else { p.bg }));
+        let first_column = indices[0];
+        let first = render_cell(0, first_column, row.get(first_column)?, name).bg(c(if index % 2 == 1 { p.surface } else { p.bg }));
         Some(result.child(pin_first_column(strip, first, scroll, widths[0]).size_full()))
     } else {
         Some(result.child(strip))

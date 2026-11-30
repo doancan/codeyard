@@ -1,0 +1,315 @@
+//! Interactive foreign-key relationships across the active schema.
+
+use super::{
+    inspector::inspector_button,
+    schema_view::relationships::{self, Edge, Graph, Node},
+    *,
+};
+use crate::a11y_controls::said;
+
+pub(super) struct DiagramTable {
+    pub(super) node: Node,
+    pub(super) columns: Vec<(String, String, bool)>,
+}
+
+pub(super) struct SchemaGraph {
+    pub(super) scope: String,
+    pub(super) tables: Vec<DiagramTable>,
+    pub(super) edges: Vec<Edge>,
+    pub(super) limited: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Owner {
+    Local(u64),
+    Server(gpui::EntityId),
+}
+
+pub(super) struct Diagram {
+    owner: Owner,
+    cancellation: QueryCancellation,
+    data: Option<Result<SchemaGraph, String>>,
+    search: Entity<TextField>,
+    _search: Subscription,
+    selection: Option<usize>,
+    close: FocusHandle,
+    table_focus: Vec<FocusHandle>,
+    link_focus: Vec<FocusHandle>,
+    list_scroll: UniformListScrollHandle,
+}
+
+impl Diagram {
+    fn new(owner: Owner, cancellation: QueryCancellation, cx: &mut Context<DatabasePage>) -> Self {
+        let search = cx.new(|cx| TextField::new(t("Find a table"), cx).with_tab_stop());
+        let watch = cx.observe(&search, |_, _, cx| cx.notify());
+        Self {
+            owner,
+            cancellation,
+            data: None,
+            search,
+            _search: watch,
+            selection: None,
+            close: cx.focus_handle(),
+            table_focus: Vec::new(),
+            link_focus: Vec::new(),
+            list_scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    pub(super) fn render(&self, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
+        let title = self.data.as_ref().and_then(|result| result.as_ref().ok()).map(|data| tf("ER diagram · {}", &[&data.scope]));
+        let title = title.unwrap_or_else(|| t("Schema ER diagram").into());
+        let state = match self.data.as_ref() {
+            None => diagram_status(t("Reading schema…"), p).into_any_element(),
+            Some(Err(error)) => diagram_status(error, p).into_any_element(),
+            Some(Ok(data)) => self.render_graph(data, compact, p, cx),
+        };
+        div()
+            .id("database-schema-er")
+            .debug_selector(|| "database-schema-er".into())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    page.toggle_schema_diagram(window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(c(p.border))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .child(said(t("Database Manager"), "database-schema-er-title", accesskit::Role::Heading, title.clone()))
+                            .child(title),
+                    )
+                    .child(inspector_button("database-schema-er-close", t("Close"), &self.close, false, p, cx, DatabasePage::toggle_schema_diagram)),
+            )
+            .child(state)
+            .into_any_element()
+    }
+
+    fn render_graph(&self, data: &SchemaGraph, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
+        let query = self.search.read(cx).text().trim().to_lowercase();
+        let matches: Vec<_> =
+            data.tables.iter().enumerate().filter_map(|(index, table)| table.node.name.to_lowercase().contains(&query).then_some(index)).collect();
+        let selected = self.selection.filter(|index| matches.contains(index)).or_else(|| matches.first().copied());
+        let search = self.search.clone();
+        let focus = search.focus_handle(cx);
+        let ticket = search.entity_id();
+        let palette = *p;
+        let table_list = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .min_w_0()
+            .p(px(8.))
+            .gap(px(6.))
+            .border_color(c(p.border))
+            .when_else(compact, |list| list.h(px(156.)).flex_none().border_b_1(), |list| list.w(px(220.)).flex_none().border_r_1())
+            .child(
+                div()
+                    .id("database-schema-er-find")
+                    .relative()
+                    .h(px(29.))
+                    .border_1()
+                    .border_color(c(p.border))
+                    .child(control(Control::new(t("Database Manager"), "database-schema-er-find", accesskit::Role::TextInput, t("Find a table")).focus(focus)))
+                    .child(search),
+            )
+            .child(
+                uniform_list(
+                    "database-schema-table-list",
+                    matches.len(),
+                    cx.processor(move |page, range: std::ops::Range<usize>, _, cx| {
+                        let Some(diagram) = page.schema_diagram.as_ref().filter(|diagram| diagram.search.entity_id() == ticket) else { return Vec::new() };
+                        let Some(Ok(data)) = &diagram.data else { return Vec::new() };
+                        range
+                            .filter_map(|position| {
+                                let &index = matches.get(position)?;
+                                let table = data.tables.get(index)?;
+                                let focus = diagram.table_focus.get(index)?;
+                                Some(inspector_button(
+                                    format!("database-schema-table-{index}"),
+                                    &table.node.label(),
+                                    focus,
+                                    selected == Some(index),
+                                    &palette,
+                                    cx,
+                                    move |page, _, cx| page.select_diagram_table(ticket, index, false, cx),
+                                ))
+                            })
+                            .collect()
+                    }),
+                )
+                .track_scroll(self.list_scroll.clone())
+                .min_h_0()
+                .flex_1(),
+            );
+        let detail = div()
+            .id("database-schema-er-detail")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(12.))
+            .when(data.limited, |panel| panel.child(diagram_status(t("Some schema metadata could not be loaded."), p)))
+            .when_none(&selected, |panel| panel.child(diagram_status(t("No matching tables."), p)))
+            .when_some(selected, |panel, index| {
+                let table = &data.tables[index];
+                let mut graph = Graph::new(table.node.clone(), data.limited);
+                let mut related = Vec::new();
+                for edge in data.edges.iter().filter(|edge| edge.from == table.node || edge.to == table.node) {
+                    graph.add(edge.clone());
+                    let next = if edge.from == table.node { &edge.to } else { &edge.from };
+                    if next != &table.node && !related.contains(&next) {
+                        related.push(next);
+                    }
+                }
+                panel
+                    .child(div().flex().flex_col().gap(px(4.)).pb(px(10.)).children(table.columns.iter().map(|(column, kind, key)| {
+                        let field = format!("{column} · {kind}");
+                        div().font_family(ui::MONO_FONT).child(if *key { format!("{field} · PK") } else { field })
+                    })))
+                    .child(div().flex().flex_wrap().gap(px(5.)).pb(px(8.)).children(related.into_iter().filter_map(|node| {
+                        let index = data.tables.iter().position(|candidate| &candidate.node == node)?;
+                        Some(inspector_button(
+                            format!("database-er-link-{index}"),
+                            &format!("→ {}", node.label()),
+                            &self.link_focus[index],
+                            false,
+                            p,
+                            cx,
+                            move |page, window, cx| {
+                                page.select_diagram_table(ticket, index, true, cx);
+                                if let Some(focus) = page
+                                    .schema_diagram
+                                    .as_ref()
+                                    .filter(|diagram| diagram.search.entity_id() == ticket)
+                                    .and_then(|diagram| diagram.table_focus.get(index))
+                                {
+                                    window.focus(focus);
+                                }
+                            },
+                        ))
+                    })))
+                    .child(relationships::diagram(&graph, p))
+            });
+        div().flex().flex_1().min_h_0().min_w_0().when(compact, |pane| pane.flex_col()).child(table_list).child(detail).into_any_element()
+    }
+}
+
+fn diagram_status(message: &str, p: &Palette) -> gpui::Div {
+    div()
+        .relative()
+        .p(px(8.))
+        .text_color(c(p.text_muted))
+        .child(control(Control::live_status(t("Database Manager"), "database-schema-er-status", message)))
+        .child(message.to_owned())
+}
+
+impl DatabasePage {
+    fn schema_diagram_owner(&self) -> Option<Owner> {
+        if self.postgres.connected() {
+            self.postgres.schema_diagram_owner().map(Owner::Server)
+        } else {
+            self.catalog.as_ref().map(|_| Owner::Local(self.catalog_revision))
+        }
+    }
+
+    pub(super) fn schema_diagram_available(&self) -> bool {
+        self.schema_diagram.is_some() || self.schema_diagram_owner().is_some()
+    }
+
+    pub(super) fn can_open_schema_diagram(&self, cx: &App) -> bool {
+        self.schema_diagram.is_some() || self.schema_diagram_available() && self.can_design_table(cx)
+    }
+
+    pub(super) fn toggle_schema_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(diagram) = self.schema_diagram.take() {
+            diagram.cancellation.cancel();
+            window.focus(&self.toolbar_focus[ToolbarAction::SchemaDiagram as usize]);
+            cx.notify();
+            return;
+        }
+        if !self.can_open_schema_diagram(cx) || self.table_designer.is_some() {
+            return;
+        }
+        let Some(owner) = self.schema_diagram_owner() else { return };
+        let cancellation = QueryCancellation::default();
+        let task = if let Owner::Local(_) = owner {
+            let Some(catalog) = &self.catalog else { return };
+            let path = catalog.path.clone();
+            let identity = catalog.identity.clone();
+            cx.background_spawn(async move {
+                if SqliteFileIdentity::read(&path).ok().as_ref() != Some(&identity) {
+                    return Err(t("The SQLite file changed. Open it again.").into());
+                }
+                let schema = database::sqlite_schema(&path).map_err(|error| tf("Could not read the SQLite schema. {}", &[&error]))?;
+                let edges = relationships::sqlite_edges(&schema);
+                let tables = schema
+                    .relations
+                    .into_iter()
+                    .filter(|relation| relation.relation.kind == database::RelationKind::Table)
+                    .map(|relation| DiagramTable {
+                        node: Node { schema: "main".into(), name: relation.relation.name },
+                        columns: relation.columns.into_iter().map(|column| (column.name, column.declared_type, column.primary_key_order.is_some())).collect(),
+                    })
+                    .collect();
+                Ok(SchemaGraph { scope: "main".into(), tables, edges, limited: false })
+            })
+        } else {
+            let Some(task) = self.postgres.schema_diagram_task(cancellation.clone(), cx) else { return };
+            task
+        };
+        let diagram = Diagram::new(owner, cancellation, cx);
+        let ticket = diagram.search.entity_id();
+        window.focus(&diagram.close);
+        self.schema_diagram = Some(diagram);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |page, window, cx| {
+                let expected_owner = page.schema_diagram_owner();
+                let Some(diagram) = page.schema_diagram.as_mut().filter(|diagram| diagram.search.entity_id() == ticket) else { return };
+                if expected_owner != Some(diagram.owner) {
+                    page.toggle_schema_diagram(window, cx);
+                    return;
+                }
+                if let Ok(data) = &result {
+                    diagram.table_focus = data.tables.iter().map(|_| cx.focus_handle()).collect();
+                    diagram.link_focus = data.tables.iter().map(|_| cx.focus_handle()).collect();
+                    window.focus(&diagram.search.focus_handle(cx));
+                }
+                diagram.data = Some(result);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_diagram_table(&mut self, ticket: gpui::EntityId, index: usize, reveal: bool, cx: &mut Context<Self>) {
+        if let Some(diagram) = self.schema_diagram.as_mut().filter(|diagram| diagram.search.entity_id() == ticket && index < diagram.table_focus.len()) {
+            diagram.selection = Some(index);
+            if reveal {
+                if !diagram.search.read(cx).text().is_empty() {
+                    diagram.search.update(cx, |search, cx| search.set_text("", cx));
+                }
+                diagram.list_scroll.scroll_to_item(index, ScrollStrategy::Center);
+            }
+            cx.notify();
+        }
+    }
+}

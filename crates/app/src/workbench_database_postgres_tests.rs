@@ -1162,11 +1162,19 @@ fn native_server_document_tabs_preserve_live_browse_and_sql(cx: &mut gpui::TestA
     cx.run_until_parked();
     assert!(page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().data.selected.as_ref() == Some(&target)));
     let (identity, data_id) = page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().data_identity());
+    click(cx, "postgres-browse-columns");
+    page.update_in(cx, |page, _, cx| page.a11y_picker().unwrap().update(cx, |picker, cx| picker.a11y_choose(0, true, cx)));
+    click(cx, "picker-apply");
+    let visible_columns = |cx: &gpui::VisualTestContext| {
+        page.read_with(cx, |page, _| {
+            let data = &page.postgres.session.as_ref().unwrap().data;
+            data.data_widths.visible(&data.preview.as_ref().unwrap().columns)
+        })
+    };
+    assert!(!visible_columns(cx).contains(&0));
     let mut request = driver::BrowseRequest {
-        filters: [("group_name", "bLuE"), ("marker", "%_")]
-            .into_iter()
-            .map(|(column, value)| driver::BrowseFilter { column: column.into(), value: value.into() })
-            .collect(),
+        search: Some("%_".into()),
+        filters: [("group_name", "bLuE")].into_iter().map(|(column, value)| driver::BrowseFilter { column: column.into(), value: value.into() }).collect(),
         sorts: [("priority", true), ("weight", false)]
             .into_iter()
             .map(|(column, descending)| driver::BrowseSort { column: column.into(), descending })
@@ -1184,6 +1192,11 @@ fn native_server_document_tabs_preserve_live_browse_and_sql(cx: &mut gpui::TestA
         assert!(!preview.more_rows);
         preview.clone()
     });
+    assert!(!visible_columns(cx).contains(&0), "the same columns stay hidden across pages");
+    click(cx, "postgres-browse-columns");
+    page.update_in(cx, |page, _, cx| page.a11y_picker().unwrap().update(cx, |picker, cx| picker.a11y_choose(0, true, cx)));
+    click(cx, "picker-apply");
+    assert!(visible_columns(cx).contains(&0));
     let another = page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().catalog.relations.iter().find(|item| **item != target).cloned());
     let other_data_id = another.map(|another| {
         page.update_in(cx, |page, window, cx| page.open_postgres_relation(another, window, cx));
@@ -1278,6 +1291,27 @@ fn native_server_document_tabs_preserve_live_browse_and_sql(cx: &mut gpui::TestA
             Some((request, second_page))
         );
     }
+    click(cx, Box::leak(format!("postgres-document-{data_id}").into_boxed_str()));
+    click(cx, "postgres-browse-build-select");
+    page.update_in(cx, |page, _, cx| page.a11y_picker().unwrap().update(cx, |picker, cx| picker.a11y_apply(cx)));
+    cx.run_until_parked();
+    page.read_with(cx, |page, cx| {
+        let session = page.postgres.session.as_ref().unwrap();
+        assert!(session.sql_active());
+        assert!(session.sql.field.read(cx).text().contains("{{row_search}}"));
+        assert!(!session.sql.preview_for_test().expect("the generated SELECT returned a preview").1.rows.is_empty());
+    });
+    click(cx, "database-schema-diagram");
+    assert!(cx.debug_bounds("database-schema-er").is_some());
+    assert!(cx.debug_bounds("database-schema-er-detail").is_some());
+    click(cx, "database-schema-er-close");
+    click(cx, "database-notebook");
+    click(cx, "notebook-input-1");
+    cx.simulate_input("SELECT 27 AS notebook_value");
+    cx.run_until_parked();
+    click(cx, "notebook-cell-primary-1");
+    assert!(cx.debug_bounds("notebook-results-1").is_some());
+    click(cx, "database-notebook-close");
 }
 
 #[gpui::test]

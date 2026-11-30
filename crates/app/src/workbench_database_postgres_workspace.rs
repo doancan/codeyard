@@ -112,7 +112,8 @@ pub(super) struct DataTab {
     pub(super) browse: postgres_browse::State,
     controls: TabControls,
     data_grid: GridNavigation,
-    data_widths: ColumnWidths,
+    pub(super) data_widths: ColumnWidths,
+    row_inspector: Option<crate::workbench::database_glue::inspector::RowMode>,
     column_layout: Vec<String>,
     structure_navigation: structure_ui::Navigation,
     show_structure: bool,
@@ -130,6 +131,7 @@ impl DataTab {
             controls: TabControls::new(cx),
             data_grid: GridNavigation::new(cx),
             data_widths: ColumnWidths::default(),
+            row_inspector: None,
             column_layout: Vec::new(),
             structure_navigation: structure_ui::Navigation::new(cx),
             show_structure: false,
@@ -183,6 +185,33 @@ pub(in crate::workbench::database_glue) struct Session {
 }
 
 impl Session {
+    pub(in crate::workbench::database_glue) fn analysis_sources(
+        &self,
+    ) -> Option<(crate::workbench::database_glue::result_analysis::Snapshot, Vec<crate::workbench::database_glue::result_analysis::Snapshot>)> {
+        use crate::workbench::database_glue::result_analysis::Snapshot;
+
+        let sql_data = |editor: &sql::Editor| {
+            let result = editor.result.as_ref()?;
+            if !editor.has_query_result() {
+                return None;
+            }
+            Some(Snapshot { title: format!("{} {}", t("SQL"), editor.tab_number), preview: result.active().preview.clone() })
+        };
+        let table_data = |tab: &DataTab| {
+            let relation = tab.selected.as_ref()?;
+            Some(Snapshot { title: format!("{}.{}", display_text(&relation.schema), display_text(&relation.name)), preview: tab.preview.clone()? })
+        };
+        let source = match self.view {
+            WorkspaceView::Data => table_data(&self.data)?,
+            WorkspaceView::Sql => sql_data(&self.sql)?,
+            WorkspaceView::Structure => return None,
+        };
+        let mut others: Vec<_> = self.parked_sql.iter().filter_map(sql_data).chain(self.parked_data.iter().filter_map(table_data)).collect();
+        let other = if self.sql_active() { table_data(&self.data) } else { sql_data(&self.sql) };
+        others.extend(other);
+        Some((source, others))
+    }
+
     pub(super) fn new(
         endpoint: Endpoint,
         ca: Option<String>,
@@ -478,6 +507,7 @@ impl Session {
             self.data.column_layout.clone_from(&preview.columns);
         }
         self.data.preview = Some(preview);
+        self.data.row_inspector = None;
         self.data.data_grid.reset();
     }
 
@@ -485,6 +515,7 @@ impl Session {
         for tab in std::iter::once(&mut self.data).chain(&mut self.parked_data) {
             if tab.selected.as_ref() == Some(relation) && !tab.edit.has_pending() {
                 tab.preview = None;
+                tab.row_inspector = None;
                 tab.data_grid.reset();
             }
         }
@@ -571,6 +602,7 @@ impl DatabasePage {
                     &session.data.browse,
                     preview,
                     available && !session.data.edit.has_pending(),
+                    session.endpoint.engine.supports_full_workspace() && session.can_open_sql(),
                     p,
                     cx,
                 ))
@@ -788,7 +820,7 @@ impl DatabasePage {
             })
     }
 
-    pub(super) fn document_switch_allowed(&self, cx: &App) -> bool {
+    pub(in crate::workbench::database_glue) fn document_switch_allowed(&self, cx: &App) -> bool {
         !self.postgres.running()
             && self.export_parameters.is_none()
             && self.postgres.picker.is_none()
@@ -801,7 +833,7 @@ impl DatabasePage {
         self.postgres.running_sql() && self.postgres.picker.is_none() && !self.choosing_file && cx.global::<Settings>().database_enabled
     }
 
-    fn new_postgres_sql(&mut self, identity: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn new_postgres_sql(&mut self, identity: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.document_switch_allowed(cx) {
             return;
         }

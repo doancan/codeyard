@@ -50,6 +50,7 @@ func TestRemoteBrowseRejectsInvalidSettingsBeforeConnecting(t *testing.T) {
 		{"mixed page", `"operation":"open-object","source":{"engine":"postgres"},"page":1,"browse":{}`},
 		{"page range", `"operation":"open-object","source":{"engine":"postgres"},"browse":{"page":1000001}`},
 		{"empty term", `"operation":"open-object","source":{"engine":"postgres"},"browse":{"filters":[{"column":"title","value":""}]}`},
+		{"nul in search", `"operation":"open-object","source":{"engine":"postgres"},"browse":{"search":"before\u0000after"}`},
 		{"duplicate sort", `"operation":"open-object","source":{"engine":"mysql"},"browse":{"sorts":[{"column":"id"},{"column":"id"}]}`},
 	}
 	for _, fixture := range fixtures {

@@ -15,12 +15,12 @@ pub(in super::super) struct Node {
 }
 
 impl Node {
-    fn label(&self) -> String {
+    pub(in super::super) fn label(&self) -> String {
         format!("{}.{}", quoted_label(&self.schema), quoted_label(&self.name))
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(in super::super) struct Edge {
     pub(in super::super) name: Option<String>,
     pub(in super::super) from: Node,
@@ -52,7 +52,6 @@ impl Graph {
         }
     }
 
-    #[cfg(test)]
     pub(in super::super) fn edges(&self) -> &[Edge] {
         &self.edges
     }
@@ -63,23 +62,29 @@ impl Graph {
     }
 }
 
-pub(super) fn sqlite_graph(schema: &database::SchemaInventory, focal: &database::Relation) -> Graph {
+pub(in super::super) fn sqlite_graph(schema: &database::SchemaInventory, focal: &database::Relation) -> Graph {
+    let focal = Node { schema: "main".into(), name: focal.name.clone() };
+    let mut graph = Graph::new(focal.clone(), false);
+    for edge in sqlite_edges(schema).into_iter().filter(|edge| edge.from == focal || edge.target_visible && edge.to == focal) {
+        graph.add(edge);
+    }
+    graph
+}
+
+pub(in super::super) fn sqlite_edges(schema: &database::SchemaInventory) -> Vec<Edge> {
     use database::RelationKind;
 
     let node = |name: &str| Node { schema: "main".into(), name: name.into() };
-    let mut graph = Graph::new(node(&focal.name), false);
     let tables = schema
         .relations
         .iter()
         .filter(|item| item.relation.kind == RelationKind::Table)
         .map(|item| (item.relation.name.to_ascii_lowercase(), item))
         .collect::<BTreeMap<_, _>>();
+    let mut edges = Vec::new();
     for source in schema.relations.iter().filter(|item| item.relation.kind == RelationKind::Table) {
         for key in &source.foreign_keys {
             let target = tables.get(&key.target_table.to_ascii_lowercase());
-            if &source.relation != focal && !target.is_some_and(|target| &target.relation == focal) {
-                continue;
-            }
             let target_name = target.map_or(key.target_table.as_str(), |target| target.relation.name.as_str());
             let columns = key
                 .columns
@@ -101,7 +106,7 @@ pub(super) fn sqlite_graph(schema: &database::SchemaInventory, focal: &database:
                     (pair.from.clone(), name)
                 })
                 .collect();
-            graph.add(Edge {
+            edges.push(Edge {
                 name: None,
                 from: node(&source.relation.name),
                 to: node(target_name),
@@ -112,7 +117,7 @@ pub(super) fn sqlite_graph(schema: &database::SchemaInventory, focal: &database:
             });
         }
     }
-    graph
+    edges
 }
 
 pub(in super::super) fn diagram(graph: &Graph, p: &Palette) -> impl IntoElement {

@@ -899,13 +899,76 @@ fn database_module_setting_gates_the_activity_icon_and_preserves_the_open_page(c
 }
 
 #[gpui::test]
+fn native_sqlite_follows_a_composite_foreign_key_from_the_row_inspector(cx: &mut gpui::TestAppContext) {
+    let _english = crate::i18n::LangGuard::set("en");
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("related.sqlite");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE parents (tenant INTEGER, code TEXT COLLATE NOCASE, name TEXT, PRIMARY KEY (tenant, code));
+             CREATE TABLE children (id INTEGER PRIMARY KEY, tenant INTEGER, code TEXT, FOREIGN KEY (tenant, code) REFERENCES parents);
+             INSERT INTO parents VALUES (1, 'A%_', 'wrong tenant'), (2, 'A%_', 'matched parent');
+             INSERT INTO children VALUES (1, 2, 'a%_');",
+        )
+        .unwrap();
+    let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+    cx.run_until_parked();
+    let page = workbench.read_with(cx, |workbench, _| match workbench.tabs.page.clone() {
+        Some(Page::Database(page)) => page,
+        _ => panic!("Database Manager did not open"),
+    });
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let center = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not painted")).center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "sqlite-open");
+    cx.simulate_path_selection(Some(vec![path]));
+    cx.run_until_parked();
+    click(cx, "database-open-object");
+    cx.simulate_input("main.children");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    click(cx, "sqlite-inspect-row");
+    click(cx, "database-row-follow");
+    assert_eq!(page.read_with(cx, |page, cx| page.a11y_picker().unwrap().read(cx).labels()), ["\"main\".\"parents\" · \"tenant\", \"code\""]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    page.read_with(cx, |page, _| {
+        let state = &page.tabs.active().unwrap().state;
+        assert!(state.error.is_none(), "{:?}", state.error);
+        let output = state.output.as_ref().expect("related record result");
+        assert_eq!(
+            output.snapshot.preview.rows,
+            [vec![Cell::Integer(2), Cell::Text { value: "A%_".into(), complete: true }, Cell::Text { value: "matched parent".into(), complete: true },]]
+        );
+        assert_eq!(output.parameters, ["key_1", "key_2"]);
+    });
+    click(cx, "database-schema-diagram");
+    assert!(cx.debug_bounds("database-schema-er").is_some());
+    cx.simulate_input("children");
+    cx.run_until_parked();
+    click(cx, "database-er-link-1");
+    let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Heading && node.label() == Some("\"main\".\"parents\"")));
+    click(cx, "database-schema-er-close");
+}
+
+#[gpui::test]
 fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) {
     let _english = crate::i18n::LangGuard::set("en");
     let scratch = tempfile::tempdir().expect("disposable preview directory");
     let path = scratch.path().join("preview.sqlite");
     rusqlite::Connection::open(&path)
         .unwrap()
-        .execute_batch("CREATE TABLE accounts(id INTEGER PRIMARY KEY, code TEXT); INSERT INTO accounts VALUES (1,'alpha'),(2,'beta'),(3,'gamma');")
+        .execute_batch(
+            "CREATE TABLE accounts(id INTEGER PRIMARY KEY, code TEXT); INSERT INTO accounts VALUES (1,'alpha'),(2,'beta'),(3,'gamma');
+                        CREATE VIEW account_codes AS SELECT code FROM accounts;",
+        )
         .unwrap();
     let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
     cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -958,6 +1021,65 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         assert!(finder.bounds.is_some_and(|bounds| bounds.width() >= 300.), "finder should fit a qualified name");
     });
     choose(cx, "main.accounts");
+    click(cx, "sqlite-browse-columns");
+    cx.simulate_input("code");
+    cx.run_until_parked();
+    page.update_in(cx, |page, window, cx| {
+        page.a11y_picker().unwrap().update(cx, |picker, cx| {
+            assert_eq!(picker.labels()[0], "code");
+            picker.a11y_choose(0, true, cx);
+            assert_eq!(picker.a11y_view(2, window).checked.unwrap()[0], false);
+            picker.a11y_apply(cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        page.read_with(cx, |page, _| {
+            let state = &page.tabs.active().unwrap().state;
+            state.table_column_widths.visible(&state.output.as_ref().unwrap().snapshot.preview.columns)
+        }),
+        [0]
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sqlite-cell-0-0").is_some());
+    page.update_in(cx, |page, window, _| window.focus(&page.grid_focus));
+    cx.simulate_keystrokes("right right");
+    cx.run_until_parked();
+    assert_eq!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().cell.unwrap().column), 0);
+    click(cx, "sqlite-browse-search");
+    choose(cx, "ETA");
+    assert!(page.read_with(cx, |page, _| {
+        let tab = page.tabs.active().unwrap();
+        tab.state.browse.search.as_deref() == Some("ETA")
+            && tab.state.output.as_ref().unwrap().snapshot.preview.rows[0][0] == Cell::Integer(2)
+            && tab.state.output.as_ref().unwrap().snapshot.preview.rows.len() == 1
+    }));
+    click(cx, "sqlite-browse-search");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace enter" } else { "ctrl-a backspace enter" });
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.browse.search.is_none()));
+    click(cx, "sqlite-browse-columns");
+    cx.simulate_input("code");
+    cx.run_until_parked();
+    page.update_in(cx, |page, _, cx| {
+        page.a11y_picker().unwrap().update(cx, |picker, cx| {
+            picker.a11y_choose(0, true, cx);
+            picker.a11y_apply(cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sqlite-cell-0-1").is_some());
+    click(cx, "sqlite-inspect-row");
+    assert!(cx.debug_bounds("database-row-inspector").is_some());
+    click(cx, "database-row-json");
+    click(cx, "database-row-copy");
+    page.update_in(cx, |_, _, cx| {
+        let clipboard = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&clipboard).unwrap(), serde_json::json!({"id": 1, "code": "alpha"}));
+    });
+    click(cx, "database-row-close");
+    assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().row_inspector.is_none()));
     click(cx, "sqlite-browse-filter");
     choose(cx, "code");
     choose(cx, "ALP");
@@ -1122,6 +1244,81 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     });
     cx.run_until_parked();
     assert_eq!(catalog_disclosure(cx), Some(true), "the File Explorer can make the workspace narrow inside a wider window");
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    select_tab(cx, "accounts");
+    click(cx, "sqlite-browse-build-select");
+    page.update_in(cx, |page, _, cx| {
+        page.a11y_picker().unwrap().update(cx, |picker, cx| {
+            picker.a11y_choose(0, true, cx);
+            picker.a11y_apply(cx);
+        });
+    });
+    cx.run_until_parked();
+    page.read_with(cx, |page, _| {
+        let state = &page.tabs.active().unwrap().state;
+        assert!(state.error.is_none(), "{:?}", state.error);
+        let output = state.output.as_ref().unwrap();
+        assert_eq!(output.snapshot.preview.columns, ["code"]);
+        assert_eq!(output.snapshot.preview.rows, [vec![cell("alpha")]]);
+        assert_eq!(output.parameters, ["filter_1"]);
+    });
+    click(cx, "database-design-table");
+    cx.simulate_input("drafted table");
+    click(cx, "table-designer-column-name-0");
+    cx.simulate_input("order id");
+    click(cx, "designer-column-type-0");
+    click(cx, "designer-type-choice-1");
+    click(cx, "designer-column-key-0");
+    click(cx, "table-designer-add");
+    cx.simulate_input("label");
+    cx.run_until_parked();
+    click(cx, "table-designer-copy");
+    let ddl = page.update_in(cx, |_, _, cx| cx.read_from_clipboard().unwrap().text().unwrap());
+    assert!(ddl.contains("PRIMARY KEY (\"order id\")"));
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(&ddl).unwrap();
+    connection.execute("INSERT INTO \"drafted table\" VALUES (7, 'fixture')", []).unwrap();
+    assert!(connection.execute("INSERT INTO \"drafted table\" VALUES (7, 'duplicate')", []).is_err());
+    click(cx, "table-designer-close");
+    click(cx, "database-open-object");
+    choose(cx, "main.account_codes");
+    click(cx, "database-analyze-result");
+    assert!(cx.debug_bounds("database-result-analysis").is_some());
+    click(cx, "database-analysis-compare");
+    let comparison = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
+    let target = comparison
+        .to_tree()
+        .nodes
+        .into_iter()
+        .find_map(|(id, node)| (node.role() == accesskit::Role::Button && node.label() == Some("SQL 2")).then_some(id))
+        .expect("the generated SELECT is available for comparison");
+    let request = accesskit::ActionRequest { action: accesskit::Action::Click, target_tree: accesskit::TreeId::ROOT, target_node: target, data: None };
+    workbench.update_in(cx, |workbench, window, cx| workbench.a11y_action_for_test(&request, &comparison, window, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("database-comparison-counts").is_some());
+    click(cx, "database-analysis-close");
+    click(cx, "database-notebook");
+    cx.simulate_input("# Account notes");
+    click(cx, "notebook-cell-primary-0");
+    click(cx, "notebook-input-1");
+    cx.simulate_input("SELECT code FROM account_codes WHERE code = 'beta'");
+    cx.run_until_parked();
+    click(cx, "notebook-cell-primary-1");
+    assert!(cx.debug_bounds("notebook-results-1").is_some());
+    click(cx, "database-notebook-save");
+    let notebook_path = scratch.path().join("accounts.sqlbook");
+    cx.simulate_new_path_selection(|_| Some(notebook_path.clone()));
+    cx.run_until_parked();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&notebook_path).unwrap()).unwrap();
+    assert_eq!(saved["cells"][0]["source"], "# Account notes");
+    assert_eq!(saved["cells"][1]["source"], "SELECT code FROM account_codes WHERE code = 'beta'");
+    click(cx, "database-notebook-open");
+    cx.simulate_path_selection(Some(vec![notebook_path]));
+    cx.run_until_parked();
+    click(cx, "notebook-cell-primary-1");
+    assert!(cx.debug_bounds("notebook-results-1").is_some());
+    click(cx, "database-notebook-close");
 }
 
 #[gpui::test]

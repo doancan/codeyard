@@ -19,6 +19,7 @@ pub(super) fn valid_sql_server_identifier(part: &str) -> bool {
 impl BrowseRequest {
     fn valid_sql_server(&self) -> bool {
         self.page <= 1_000_000
+            && self.search.as_ref().is_none_or(|term| !term.is_empty() && term.len() <= 256 && !term.contains('\0'))
             && self.filters.len() <= 5
             && self.sorts.len() <= 5
             && self.filters.iter().all(|filter| {
@@ -838,6 +839,7 @@ mod tests {
             filters: vec![BrowseFilter { column: "label".into(), value: "O'Brien_%".into() }],
             sorts: vec![BrowseSort { column: "label".into(), descending: true }],
             page: 2,
+            search: Some("B%'_".into()),
         };
         let mut request = Request::new("open-object", &endpoint, "fixture:password", None, Some(&table));
         request.browse = Some(&browse);
@@ -848,6 +850,7 @@ mod tests {
         assert_eq!(wire["browse"]["filters"][0]["value"], "O'Brien_%");
         assert_eq!(wire["browse"]["sorts"][0]["descending"], true);
         assert_eq!(wire["browse"]["page"], 2);
+        assert_eq!(wire["browse"]["search"], "B%'_");
 
         let mut written = Vec::new();
         send_request(&mut written, &Request::new("relation-structure", &endpoint, "fixture:password", None, Some(&table))).unwrap();
@@ -865,6 +868,7 @@ mod tests {
         let wire: serde_json::Value = serde_json::from_slice(&written).unwrap();
         assert_eq!(wire["browse"]["page"], 0);
         assert_eq!(wire["browse"]["filters"][0]["value"], "O'Brien_%");
+        assert_eq!(wire["browse"]["search"], "B%'_");
         assert!(wire.get("sql").is_none());
 
         let mut export = build_export_query(&endpoint);

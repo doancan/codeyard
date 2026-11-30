@@ -8,6 +8,10 @@ use super::*;
 impl DatabasePage {
     pub(in super::super) fn can_pick_database_object(&self, cx: &App) -> bool {
         (self.postgres.connected() || self.catalog.is_some())
+            && self.table_designer.is_none()
+            && self.schema_diagram.is_none()
+            && self.result_analysis.is_none()
+            && !self.notebook.as_ref().is_some_and(crate::workbench::database_glue::notebook::Notebook::visible)
             && !self.busy
             && self.inline_picker.is_none()
             && self.document_switch_allowed(cx)

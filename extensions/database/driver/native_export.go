@@ -112,7 +112,7 @@ func decodeNativeExportRequest(input io.Reader, operation string, native bool) (
 		if err := applyRemoteBrowse(&browse); err != nil {
 			return request{}, err
 		}
-		req.Filters, req.Sorts = browse.Filters, browse.Sorts
+		req.Filters, req.Sorts, req.browseSearch = browse.Filters, browse.Sorts, browse.browseSearch
 	}
 	return req, nil
 }
