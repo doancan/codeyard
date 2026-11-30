@@ -93,10 +93,11 @@ fn templates_default_to_the_sdk_repository() {
     let cargo = std::fs::read_to_string(root.join("tools/Cargo.toml")).unwrap();
     let pin = scaffold::sdk_git_ref(env!("CARGO_PKG_VERSION"));
     assert!(cargo.contains(&format!("codeyard-extension = {{ git = \"{}\", {pin} }}", scaffold::SDK_REPOSITORY)), "{cargo}");
-    // Pinned to the release of this cyx; before the first release with the SDK there is no tag to pin to (e2e trial).
-    assert_eq!(scaffold::sdk_git_ref("0.7.0"), "tag = \"v0.7.0\"");
-    assert_eq!(scaffold::sdk_git_ref("0.7.3"), "tag = \"v0.7.3\"");
-    assert_eq!(scaffold::sdk_git_ref("0.6.0"), "branch = \"main\"");
+    // Pinned to the release of this cyx; before the first release with this API there is no tag to pin to (e2e trial).
+    let first = ext_api::codeyard_for(ext_api::VERSION).expect("the API this build implements has a release");
+    assert_eq!(scaffold::sdk_git_ref(first), format!("tag = \"v{first}\""));
+    assert_eq!(scaffold::sdk_git_ref("99.0.0"), "tag = \"v99.0.0\"");
+    assert_eq!(scaffold::sdk_git_ref("0.1.0"), "branch = \"main\"");
     assert!(std::fs::read_to_string(root.join("tools/src/lib.rs")).unwrap().contains("struct MyTools;"));
     std::fs::remove_dir_all(&root).unwrap();
 }
