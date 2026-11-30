@@ -74,9 +74,25 @@ pub(super) struct ColumnWidths {
     columns: Vec<String>,
     custom: Vec<Option<f32>>,
     first_pinned: bool,
+    visible: Vec<usize>,
 }
 
 impl ColumnWidths {
+    pub(super) fn visible(&self, columns: &[String]) -> Vec<usize> {
+        if self.columns == columns && !self.visible.is_empty() {
+            return self.visible.clone();
+        }
+        (0..columns.len()).collect()
+    }
+
+    pub(super) fn set_visible(&mut self, columns: &[String], visible: &[usize]) {
+        if visible.is_empty() || visible.iter().any(|index| *index >= columns.len()) {
+            return;
+        }
+        self.set_layout(columns);
+        self.visible = visible.to_vec();
+    }
+
     pub(super) fn widths(&self, columns: &[String], fallback: impl Fn(usize) -> f32) -> Vec<f32> {
         if self.columns == columns {
             return self.custom.iter().enumerate().map(|(index, width)| width.unwrap_or_else(|| fallback(index))).collect();
@@ -113,6 +129,7 @@ impl ColumnWidths {
             self.columns = columns.to_vec();
             self.custom = vec![None; columns.len()];
             self.first_pinned = false;
+            self.visible.clear();
         }
     }
 }

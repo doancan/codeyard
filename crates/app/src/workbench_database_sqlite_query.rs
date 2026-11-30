@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::sql_parameters::{Action, Form, Scope as FormScope};
+use super::sql_parameters::{Action, Bindings, Form, Scope as FormScope};
 use super::*;
 
 #[derive(PartialEq, Eq)]
@@ -92,14 +92,20 @@ impl DatabasePage {
     }
 
     pub(super) fn execute_sql(&mut self, mode: QueryMode, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_sqlite_read(Some(mode), window, cx);
+        self.start_sqlite_read(Some(mode), None, window, cx);
     }
 
     pub(super) fn run_sql_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_sqlite_read(None, window, cx);
+        self.start_sqlite_read(None, None, window, cx);
     }
 
-    fn start_sqlite_read(&mut self, mode: Option<QueryMode>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_sqlite_bound_query(&mut self, sql: &str, bindings: Bindings, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add_sqlite_draft(self.next_sql_number, sql, window, cx).is_some() {
+            self.start_sqlite_read(Some(QueryMode::Rows), (!bindings.names.is_empty()).then_some(bindings), window, cx);
+        }
+    }
+
+    fn start_sqlite_read(&mut self, mode: Option<QueryMode>, bindings: Option<Bindings>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.sqlite_sql_available(cx) {
             return;
         }
@@ -131,7 +137,7 @@ impl DatabasePage {
         };
         editor.input.update(cx, |field, cx| field.dismiss_sql_suggestions(cx));
         let attempt = Attempt { editor: editor.input.entity_id(), operation, identity: catalog.identity.clone() };
-        self.preview(tab_id, catalog.path.clone(), PreviewJob::Query(attempt, QueryCancellation::default(), None), window, cx);
+        self.preview(tab_id, catalog.path.clone(), PreviewJob::Query(attempt, QueryCancellation::default(), bindings), window, cx);
     }
 
     pub(super) fn clear_sqlite_tab_parameters(&mut self, tab_id: u64) {

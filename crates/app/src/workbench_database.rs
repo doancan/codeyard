@@ -18,6 +18,10 @@ use crate::picker::{Pick, Picker, PickerEvent, Source};
 mod browse;
 #[path = "workbench_database_cells.rs"]
 mod cells;
+#[path = "workbench_database_notebook.rs"]
+mod notebook;
+#[path = "workbench_database_result_analysis.rs"]
+mod result_analysis;
 use cells::cell_text;
 #[path = "workbench_database_chrome.rs"]
 mod chrome;
@@ -57,10 +61,14 @@ mod recovery_jobs;
 mod recovery_jobs_store;
 #[path = "workbench_database_recovery_service.rs"]
 mod recovery_service;
+#[path = "workbench_database_related_record.rs"]
+mod related_record;
 #[path = "workbench_database_saved_queries_store.rs"]
 mod saved_queries_store;
 #[path = "workbench_database_saved_queries_ui.rs"]
 mod saved_queries_ui;
+#[path = "workbench_database_schema_diagram.rs"]
+mod schema_diagram;
 #[path = "workbench_database_schema_refresh.rs"]
 mod schema_refresh;
 #[path = "workbench_database_schema.rs"]
@@ -90,6 +98,8 @@ mod sqlite_query;
 use sqlite_preview::PreviewJob;
 #[path = "workbench_database_sqlite_recovery.rs"]
 mod sqlite_recovery;
+#[path = "workbench_database_table_designer.rs"]
+mod table_designer;
 #[path = "workbench_database_tabs.rs"]
 mod tabs;
 #[path = "workbench_database_transfer_journal.rs"]
@@ -146,12 +156,23 @@ struct Output {
     revision: u64,
     cell: Option<cells::CellPosition>,
     inspector_open: bool,
+    row_inspector: Option<inspector::RowMode>,
     column_widths: grid::ColumnWidths,
 }
 
 impl Output {
     fn new(title: String, snapshot: InspectablePreview, statement: Option<String>, revision: u64) -> Self {
-        Self { title, snapshot, statement, parameters: Vec::new(), revision, cell: None, inspector_open: false, column_widths: grid::ColumnWidths::default() }
+        Self {
+            title,
+            snapshot,
+            statement,
+            parameters: Vec::new(),
+            revision,
+            cell: None,
+            inspector_open: false,
+            row_inspector: None,
+            column_widths: grid::ColumnWidths::default(),
+        }
     }
 
     fn inherit_column_widths(&mut self, previous: &mut Self) {
@@ -273,6 +294,13 @@ enum ToolbarAction {
     SwitchOutput,
     Previous,
     Next,
+    SearchRows,
+    VisibleColumns,
+    BuildSelect,
+    DesignTable,
+    SchemaDiagram,
+    AnalyzeResult,
+    Notebook,
     Filter,
     EditData,
     RefreshData,
@@ -282,6 +310,7 @@ enum ToolbarAction {
     Sort,
     CopyCsv,
     Inspect,
+    InspectRow,
     Export,
     ExportRemote,
     ImportRemote,
@@ -313,6 +342,13 @@ impl ToolbarAction {
             Self::SwitchOutput => page.switch_output(cx),
             Self::Previous => page.change_page(false, window, cx),
             Self::Next => page.change_page(true, window, cx),
+            Self::SearchRows => page.pick_sqlite_browse_search(window, cx),
+            Self::VisibleColumns => page.pick_sqlite_browse_columns(window, cx),
+            Self::BuildSelect => page.pick_sqlite_select_columns(window, cx),
+            Self::DesignTable => page.toggle_table_designer(window, cx),
+            Self::SchemaDiagram => page.toggle_schema_diagram(window, cx),
+            Self::AnalyzeResult => page.open_result_analysis(window, cx),
+            Self::Notebook => page.toggle_notebook(window, cx),
             Self::Filter => page.pick_sqlite_browse_rule(postgres::postgres_browse::Edit::Filter, window, cx),
             Self::EditData => page.begin_active_sqlite_edit(window, cx),
             Self::RefreshData => page.refresh_sqlite_data(window, cx),
@@ -322,6 +358,7 @@ impl ToolbarAction {
             Self::Sort => page.pick_sqlite_browse_rule(postgres::postgres_browse::Edit::Sort, window, cx),
             Self::CopyCsv => page.copy_preview(cx),
             Self::Inspect => page.inspect_current(window, cx),
+            Self::InspectRow => page.toggle_sqlite_row_inspector(window, cx),
             Self::Export => page.offer_export(window, cx),
             Self::ExportRemote => page.offer_postgres_export(window, cx),
             Self::ImportRemote => page.offer_postgres_import(window, cx),
@@ -388,6 +425,9 @@ pub(super) struct DatabasePage {
     grid_focus: FocusHandle,
     inspection_copy_focus: FocusHandle,
     inspection_close_focus: FocusHandle,
+    record_form_focus: FocusHandle,
+    record_json_focus: FocusHandle,
+    record_follow_focus: FocusHandle,
     next_result_revision: u64,
     choosing_file: bool,
     busy: bool,
@@ -405,6 +445,10 @@ pub(super) struct DatabasePage {
     saved_query_generation: u64,
     sqlite_edit_work: Option<(sqlite_edit_ui::Target, sqlite_edit::Operation)>,
     sqlite_import: Option<sqlite_import::Flow>,
+    table_designer: Option<table_designer::Designer>,
+    schema_diagram: Option<schema_diagram::Diagram>,
+    result_analysis: Option<result_analysis::Analysis>,
+    notebook: Option<notebook::Notebook>,
     sqlite_import_work: Option<sqlite_import::Work>,
     sqlite_recovery_work: Option<sqlite_recovery::Work>,
     history: QueryHistory,
@@ -504,6 +548,9 @@ impl DatabasePage {
             grid_focus: cx.focus_handle(),
             inspection_copy_focus: cx.focus_handle(),
             inspection_close_focus: cx.focus_handle(),
+            record_form_focus: cx.focus_handle(),
+            record_json_focus: cx.focus_handle(),
+            record_follow_focus: cx.focus_handle(),
             next_result_revision: 1,
             choosing_file: false,
             busy: false,
@@ -521,6 +568,10 @@ impl DatabasePage {
             saved_query_generation: 0,
             sqlite_edit_work: None,
             sqlite_import: None,
+            table_designer: None,
+            schema_diagram: None,
+            result_analysis: None,
+            notebook: None,
             sqlite_import_work: None,
             sqlite_recovery_work: None,
             history: QueryHistory::default(),
@@ -1255,6 +1306,14 @@ impl Render for DatabasePage {
         }
         let body = if let Some(prompt) = &self.export_parameters {
             prompt.render(&p, cx).into_any_element()
+        } else if let Some(designer) = &self.table_designer {
+            designer.render(&p, cx)
+        } else if let Some(diagram) = &self.schema_diagram {
+            diagram.render(compact, &p, cx)
+        } else if let Some(analysis) = &self.result_analysis {
+            analysis.render(&p, cx)
+        } else if let Some(notebook) = self.notebook.as_ref().filter(|notebook| notebook.visible()) {
+            notebook.render(self.notebook_connection(), &p, cx)
         } else if postgres_connected {
             self.render_postgres_workspace(compact, &p, cx).into_any_element()
         } else if let Some(flow) = &self.sqlite_import {
@@ -1389,18 +1448,28 @@ impl Render for DatabasePage {
                                 .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone().into())).into()),
                         )
                     })
-                    .when(self.export_parameters.is_none(), |row| {
-                        row.when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::OpenObject, &p, cx)))
-                            .child(self.button(ToolbarAction::Open, &p, cx))
-                            .when(!cancel_server_sql_in_editor, |row| row.child(self.button(ToolbarAction::ProbePostgres, &p, cx)))
-                            .when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::RefreshSchema, &p, cx)))
-                            .when(connected && !postgres_connected && !self.sqlite_import_blocks_navigation(), |row| {
-                                row.child(self.button(ToolbarAction::SavedQueries, &p, cx))
-                            })
-                            .when(postgres_connected && self.postgres.unsaved(), |row| row.child(self.button(ToolbarAction::SavePostgres, &p, cx)))
-                            .when(postgres_connected, |row| row.child(self.button(ToolbarAction::DisconnectPostgres, &p, cx)))
-                            .when(show_catalog_toggle, |row| row.child(self.button(ToolbarAction::ToggleCatalog, &p, cx)))
-                    }),
+                    .when(
+                        self.export_parameters.is_none()
+                            && self.table_designer.is_none()
+                            && self.schema_diagram.is_none()
+                            && self.result_analysis.is_none()
+                            && !self.notebook.as_ref().is_some_and(notebook::Notebook::visible),
+                        |row| {
+                            row.when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::OpenObject, &p, cx)))
+                                .child(self.button(ToolbarAction::Open, &p, cx))
+                                .child(self.button(ToolbarAction::Notebook, &p, cx))
+                                .when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::DesignTable, &p, cx)))
+                                .when(self.schema_diagram_available(), |row| row.child(self.button(ToolbarAction::SchemaDiagram, &p, cx)))
+                                .when(!cancel_server_sql_in_editor, |row| row.child(self.button(ToolbarAction::ProbePostgres, &p, cx)))
+                                .when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::RefreshSchema, &p, cx)))
+                                .when(connected && !postgres_connected && !self.sqlite_import_blocks_navigation(), |row| {
+                                    row.child(self.button(ToolbarAction::SavedQueries, &p, cx))
+                                })
+                                .when(postgres_connected && self.postgres.unsaved(), |row| row.child(self.button(ToolbarAction::SavePostgres, &p, cx)))
+                                .when(postgres_connected, |row| row.child(self.button(ToolbarAction::DisconnectPostgres, &p, cx)))
+                                .when(show_catalog_toggle, |row| row.child(self.button(ToolbarAction::ToggleCatalog, &p, cx)))
+                        },
+                    ),
             )
             .child(self.postgres.panel(&p))
             .when_some(self.saved_query_notice, |element, message| {

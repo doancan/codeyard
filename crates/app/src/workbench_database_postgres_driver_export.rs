@@ -111,7 +111,7 @@ fn export_request<'a>(
     match source {
         ExportSource::Relation { relation, browse } if (!sql_server || relation.kind == "table") && valid_relation(endpoint.engine, relation) => {
             let mut request = Request::new(operation, endpoint, password, ca, Some(relation));
-            request.browse = (!browse.filters.is_empty() || !browse.sorts.is_empty()).then_some(browse);
+            request.browse = browse.has_rules().then_some(browse);
             Ok(request)
         }
         ExportSource::Query(sql) | ExportSource::BoundQuery { sql, .. } if sql.len() <= MAX_SQL_BYTES && !sql.trim().is_empty() && !sql.contains('\0') => {
@@ -394,6 +394,7 @@ mod tests {
             filters: vec![BrowseFilter { column: "name".into(), value: "a_%".into() }],
             sorts: vec![BrowseSort { column: "id".into(), descending: true }],
             page: 0,
+            search: Some("search%_".into()),
         };
         let relation = RemoteRelation { schema: "Odd.name".into(), name: "a\"b".into(), kind: "table".into() };
         let source = ExportSource::Relation { relation: &relation, browse: &browse };
@@ -402,6 +403,7 @@ mod tests {
         assert_eq!(value["operation"], "native-export-csv");
         assert_eq!(value["object"]["schema"], "Odd.name");
         assert_eq!(value["browse"]["page"], 0);
+        assert_eq!(value["browse"]["search"], "search%_");
         assert_eq!(value["browse"]["filters"][0]["value"], "a_%");
         assert_eq!(value["browse"]["sorts"][0]["descending"], true);
         assert_eq!(value["source"]["read_only"], true);

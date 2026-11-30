@@ -4,7 +4,7 @@ use database::{MAX_RELATION_PAGE, MAX_RELATION_SORTS, Preview, SortDirection};
 
 use super::*;
 use crate::picker::Picker;
-use postgres::postgres_browse::cycle_sqlite_primary;
+use postgres::postgres_browse::{cycle_sqlite_primary, search_label};
 
 pub(super) struct InlinePicker {
     pub(super) picker: Entity<Picker>,
@@ -32,7 +32,7 @@ impl DatabasePage {
     pub(super) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.active() else { return };
         if !tab.state.browse.filters.is_empty() {
-            let request = BrowseRequest { page: 0, filters: Vec::new(), sorts: tab.state.browse.sorts.clone() };
+            let request = BrowseRequest { page: 0, filters: Vec::new(), ..tab.state.browse.clone() };
             self.browse(tab.id, request, window, cx);
         }
     }
@@ -115,10 +115,13 @@ impl DatabasePage {
                             .child(div().px(px(4.)).text_color(c(p.text_muted)).child(tf("Page {}", &[&(state.browse.page + 1)])))
                             .child(self.button(ToolbarAction::Next, p, cx)),
                     )
+                    .child(self.button(ToolbarAction::SearchRows, p, cx))
+                    .child(self.button(ToolbarAction::VisibleColumns, p, cx))
+                    .child(self.button(ToolbarAction::BuildSelect, p, cx))
                     .child(self.button(ToolbarAction::Sort, p, cx))
                     .child(self.button(ToolbarAction::Filter, p, cx)),
             )
-            .when(!state.browse.filters.is_empty() || !state.browse.sorts.is_empty(), |toolbar| {
+            .when(state.browse.search.is_some() || !state.browse.filters.is_empty() || !state.browse.sorts.is_empty(), |toolbar| {
                 let state = &state.browse;
                 let surface = t("Database Manager");
                 toolbar.child(
@@ -132,6 +135,15 @@ impl DatabasePage {
                         .px(px(8.))
                         .pb(px(5.))
                         .text_color(c(p.text_muted))
+                        .children(state.search.as_deref().map(|term| {
+                            let label = search_label(term);
+                            div()
+                                .relative()
+                                .flex_none()
+                                .max_w_full()
+                                .child(control(Control::text(surface, "sqlite-browse-search-summary", accesskit::Role::Label, &label)))
+                                .child(div().truncate().child(label))
+                        }))
                         .children(state.filters.iter().enumerate().map(|(index, filter)| {
                             let text = tf("{} contains {}", &[&browse_label(&filter.column), &browse_term(&filter.value)]);
                             div()

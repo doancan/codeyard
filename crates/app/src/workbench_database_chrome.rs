@@ -55,6 +55,13 @@ impl DatabasePage {
             }
             ToolbarAction::Previous => ("sqlite-page-previous", t("Previous page")),
             ToolbarAction::Next => ("sqlite-page-next", t("Next page")),
+            ToolbarAction::SearchRows => ("sqlite-browse-search", t("Search rows…")),
+            ToolbarAction::VisibleColumns => ("sqlite-browse-columns", t("Columns…")),
+            ToolbarAction::BuildSelect => ("sqlite-browse-build-select", t("Preview SELECT…")),
+            ToolbarAction::DesignTable => ("database-design-table", t("Design table…")),
+            ToolbarAction::SchemaDiagram => ("database-schema-diagram", t("Schema ER diagram")),
+            ToolbarAction::AnalyzeResult => ("database-analyze-result", t("Analyze results…")),
+            ToolbarAction::Notebook => ("database-notebook", t("SQL notebook")),
             ToolbarAction::Filter => ("sqlite-browse-filter", t("Filter…")),
             ToolbarAction::EditData => ("sqlite-edit-data", t("Edit data…")),
             ToolbarAction::RefreshData => ("sqlite-browse-refresh", t("Refresh data")),
@@ -67,6 +74,7 @@ impl DatabasePage {
             ToolbarAction::Sort => ("sqlite-browse-sort", t("Sort…")),
             ToolbarAction::CopyCsv => ("sqlite-copy-preview", t("Copy preview as CSV")),
             ToolbarAction::Inspect => ("sqlite-inspect", t("Inspect cell")),
+            ToolbarAction::InspectRow => ("sqlite-inspect-row", t("Inspect row")),
             ToolbarAction::Export => ("sqlite-export", t("Export…")),
             ToolbarAction::ExportRemote => ("postgres-export", t("Export…")),
             ToolbarAction::ImportRemote => ("postgres-import", t("Import…")),
@@ -116,9 +124,15 @@ impl DatabasePage {
             ToolbarAction::ImportLocal => !self.can_start_sqlite_import(cx),
             ToolbarAction::CancelServerQuery => !self.postgres.can_cancel(),
             ToolbarAction::CompareData => !self.can_compare_remote_data(cx),
+            ToolbarAction::DesignTable => !self.can_design_table(cx),
+            ToolbarAction::SchemaDiagram => !self.can_open_schema_diagram(cx),
+            ToolbarAction::AnalyzeResult => !self.can_analyze_results(cx),
+            ToolbarAction::Notebook => !self.can_open_notebook(cx),
             ToolbarAction::Cancel => self.active_cancellation().is_none_or(QueryCancellation::is_cancelled),
             ToolbarAction::CopyCsv => self.tabs.active().is_none_or(|tab| tab.state.displayed_output().is_none()),
-            ToolbarAction::Inspect => self.tabs.active().and_then(|tab| tab.state.displayed_output()).is_none_or(|out| out.snapshot.preview.rows.is_empty()),
+            ToolbarAction::Inspect | ToolbarAction::InspectRow => {
+                self.tabs.active().and_then(|tab| tab.state.displayed_output()).is_none_or(|out| out.snapshot.preview.rows.is_empty())
+            }
             ToolbarAction::SavedQueries => self.saved_query_owner(cx).is_none() || self.saved_query_picker_open(),
             ToolbarAction::CompareSchemas => {
                 !self.postgres.connected()
@@ -148,6 +162,18 @@ impl DatabasePage {
                         ToolbarAction::Export => self.export_intent().is_none(),
                         ToolbarAction::Previous => self.tabs.active().is_none_or(|tab| tab.state.browse.page == 0),
                         ToolbarAction::Next => self.tabs.active().is_none_or(|tab| !Self::can_advance(&tab.state)),
+                        ToolbarAction::SearchRows => {
+                            self.inline_picker.is_some() || self.tabs.active().is_none_or(|tab| self.ready_sqlite_browse(tab.id, cx).is_none())
+                        }
+                        ToolbarAction::VisibleColumns => {
+                            self.inline_picker.is_some()
+                                || self.tabs.active().and_then(|tab| self.ready_sqlite_browse(tab.id, cx)).is_none_or(|(_, preview)| preview.columns.len() < 2)
+                        }
+                        ToolbarAction::BuildSelect => {
+                            self.inline_picker.is_some()
+                                || !self.tabs.can_open_sql()
+                                || self.tabs.active().and_then(|tab| self.ready_sqlite_browse(tab.id, cx)).is_none_or(|(_, preview)| preview.columns.is_empty())
+                        }
                         ToolbarAction::Filter | ToolbarAction::Sort => {
                             self.tabs.active().is_none_or(|tab| tab.state.output.as_ref().is_none_or(|out| out.snapshot.preview.columns.is_empty()))
                         }
@@ -175,13 +201,14 @@ impl DatabasePage {
             ToolbarAction::Next => Some("arrow-right"),
             ToolbarAction::RefreshData | ToolbarAction::RefreshSchema => Some("refresh-cw"),
             ToolbarAction::Filter => Some("list-filter"),
+            ToolbarAction::SearchRows => Some("search"),
             ToolbarAction::Structure => Some("list-tree"),
             ToolbarAction::CopyCsv => Some("copy"),
             _ => None,
         };
         let object_finder = matches!(action, ToolbarAction::OpenObject);
         let show_finder_label = object_finder && self.workspace_width.get().is_none_or(|width| width >= FINDER_LABEL_MIN_WIDTH);
-        let icon_only = icon.is_some() && !show_finder_label && !matches!(action, ToolbarAction::Filter);
+        let icon_only = icon.is_some() && !show_finder_label && !matches!(action, ToolbarAction::Filter | ToolbarAction::SearchRows);
         let primary = matches!(action, ToolbarAction::Run)
             && !disabled
             && self.tabs.active().and_then(|tab| tab.state.sql.as_ref()).is_none_or(|sql| sql.parameters.is_none());
