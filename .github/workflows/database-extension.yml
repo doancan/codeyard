@@ -1,6 +1,8 @@
 name: Database Manager
 on:
   push:
+    # Long-lived branches only: a feature branch is built by its pull request, so a push to it built the same change a second time.
+    branches: [main, develop, alpha]
     paths:
       - .github/workflows/database-extension.yml
       - .github/workflows/live-sqlserver.yml
