@@ -13,6 +13,7 @@ type remoteBrowse struct {
 	Filters []remoteBrowseFilter `json:"filters"`
 	Sorts   []remoteBrowseSort   `json:"sorts"`
 	Page    int                  `json:"page"`
+	Search  string               `json:"search,omitempty"`
 }
 
 type remoteBrowseFilter struct {
@@ -38,6 +39,9 @@ func applyRemoteBrowse(req *request) error {
 	}
 	if settings.Page < 0 || settings.Page > maxBrowsePage {
 		return errors.New("Page number is out of range.")
+	}
+	if !validBrowseSearch(settings.Search) {
+		return errors.New("Enter up to 256 UTF-8 bytes without NUL for row search.")
 	}
 	if len(settings.Filters) > dataFilterLimit {
 		return errDataFilterLimit
@@ -66,8 +70,12 @@ func applyRemoteBrowse(req *request) error {
 		}
 		sorts = append(sorts, dataSort{Column: sort.Column, Direction: direction})
 	}
-	req.Filters, req.Sorts, req.Page = filters, sorts, settings.Page
+	req.Filters, req.Sorts, req.Page, req.browseSearch = filters, sorts, settings.Page, settings.Search
 	return nil
+}
+
+func validBrowseSearch(term string) bool {
+	return len(term) <= dataFilterTermLimit && utf8.ValidString(term) && !strings.ContainsRune(term, 0)
 }
 
 func validBrowseColumnName(name string) bool {

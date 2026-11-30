@@ -56,10 +56,8 @@ fn native_workspace_exports_filtered_rows_and_last_sql(cx: &mut gpui::TestAppCon
     };
     let note = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, _| page.postgres.notice.as_ref().map(|notice| notice.label().to_owned()));
     let browse = BrowseRequest {
-        filters: [("group_name", "bLuE"), ("marker", "%_")]
-            .into_iter()
-            .map(|(column, value)| BrowseFilter { column: column.into(), value: value.into() })
-            .collect(),
+        search: Some("%_".into()),
+        filters: [("group_name", "bLuE")].into_iter().map(|(column, value)| BrowseFilter { column: column.into(), value: value.into() }).collect(),
         sorts: [("priority", true), ("weight", false), ("id", false)]
             .into_iter()
             .map(|(column, descending)| BrowseSort { column: column.into(), descending })

@@ -67,9 +67,28 @@ func dataQuery(ctx context.Context, db queryer, req request, projection []string
 	if err != nil {
 		return "", nil, err
 	}
-	where, args, err := dataPredicate(engine, known, req.Filters)
+	binds := &dataBindings{engine: engine}
+	where, err := dataPredicateSQL(known, req.Filters, binds)
 	if err != nil {
 		return "", nil, err
+	}
+	if req.browseSearch != "" {
+		matches := make([]string, 0, len(fields))
+		for _, field := range fields {
+			if field.invisible {
+				continue
+			}
+			matches = append(matches, textFilter(quote(engine, field.Name), "contains", req.browseSearch, binds))
+		}
+		if len(matches) == 0 {
+			return "", nil, errors.New("The relation has no searchable columns.")
+		}
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += "(" + strings.Join(matches, " OR ") + ")"
 	}
 	selection := "*"
 	if projection != nil {
@@ -79,7 +98,7 @@ func dataQuery(ctx context.Context, db queryer, req request, projection []string
 		}
 		selection = strings.Join(names, ", ")
 	}
-	return "SELECT " + selection + " FROM " + qualified(engine, req.Object) + where + ordering, args, nil
+	return "SELECT " + selection + " FROM " + qualified(engine, req.Object) + where + ordering, binds.args, nil
 }
 
 func countRows(ctx context.Context, db *sql.DB, req request) (*int64, error) {

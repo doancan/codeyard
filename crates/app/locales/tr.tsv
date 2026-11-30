@@ -5550,3 +5550,71 @@ Estimated subtree cost	Tahmini dal maliyeti
 Level {level}	Düzey {level}
 1 operator	1 operatör
 {count} operators	{count} operatör
+Apply search	Aramayı uygula
+Enter up to 256 bytes of text to match across searchable columns. Leave blank to clear the search.	Aranabilir sütunlarda eşleşecek en fazla 256 baytlık metni girin. Aramayı temizlemek için boş bırakın.
+No rows match the current search and filters.	Geçerli arama ve filtrelerle eşleşen satır yok.
+Search rows…	Satırlarda ara…
+Search for “{}”	“{}” ifadesini ara
+Choose columns to show in the grid. Leave at least one selected.	Tabloda gösterilecek sütunları seçin. En az bir sütunu seçili bırakın.
+Columns…	Sütunlar…
+Visible columns	Görünür sütunlar
+Inspect row	Satırı incele
+Form	Form
+JSON	JSON
+Copy JSON	JSON'u kopyala
+Choose a related record	İlişkili kaydı seçin
+Follow foreign key…	Yabancı anahtarı izle…
+No reachable foreign-key records for this row.	Bu satırdan erişilebilen yabancı anahtar kaydı yok.
+Apply to preview a SELECT with the current search, filters, and sorting.	Geçerli arama, filtreler ve sıralamayla SELECT sorgusunu önizlemek için uygulayın.
+Choose SELECT columns	SELECT sütunlarını seçin
+Clear the row search to build a SELECT for this wide relation.	Bu geniş tablo için SELECT oluşturmak üzere satır aramasını temizleyin.
+Preview SELECT…	SELECT önizle…
+Date and time	Tarih ve saat
+Decimal	Ondalık
+Table designer	Tablo tasarımcısı
+Table name	Tablo adı
+Column name	Sütun adı
+Add column	Sütun ekle
+DDL preview	DDL önizlemesi
+Copy DDL	DDL'yi kopyala
+Enter a valid table name and distinct column names to preview DDL.	DDL önizlemesi için geçerli bir tablo adı ve birbirinden farklı sütun adları girin.
+NOT NULL	NOT NULL
+Remove column	Sütunu kaldır
+Design table…	Tablo tasarla…
+Find a table	Tablo bul
+ER diagram · {}	ER diyagramı · {}
+Schema ER diagram	Şema ER diyagramı
+Some schema metadata could not be loaded.	Bazı şema bilgileri yüklenemedi.
+No matching tables.	Eşleşen tablo yok.
+Analyze results…	Sonuçları analiz et…
+Analyze {} · {} loaded rows	{} analizi · {} yüklenen satır
+Compare results…	Sonuçları karşılaştır…
+Only the loaded rows are included.	Analiz yalnızca yüklenen satırları içerir.
+Back to grouping	Gruplamaya dön
+Rows by {}	{} değerine göre satırlar
+Group by	Grupla
+{} rows with clipped grouping values were skipped.	Gruplama değeri kısaltılmış {} satır atlandı.
+{0} · {1} rows	{0} · {1} satır
+Showing 24 of {} groups.	{} gruptan 24'ü gösteriliyor.
+{0} compared with {1}	{0} ile {1} karşılaştırması
+Choose results with the same columns in the same order.	Aynı sütunları aynı sırada içeren sonuçları seçin.
+{0} matched · {1} only in first · {2} only in second	{0} eşleşme · {1} yalnızca ilkinde · {2} yalnızca ikincisinde
+The comparison covers loaded rows only.	Karşılaştırma yalnızca yüklenen satırları içerir.
+{} rows with clipped values were skipped.	Kısaltılmış değer içeren {} satır atlandı.
+SQL notebook	SQL defteri
+Open notebook…	Defteri aç…
+Save notebook as…	Defteri farklı kaydet…
+Connect to a database to run SQL cells.	SQL hücrelerini çalıştırmak için bir veritabanına bağlanın.
+Add SQL cell	SQL hücresi ekle
+Add Markdown cell	Markdown hücresi ekle
+Write Markdown notes	Markdown notları yazın
+Run SQL cell	SQL hücresini çalıştır
+Edit Markdown	Markdown'u düzenle
+Preview Markdown	Markdown'u önizle
+Remove cell	Hücreyi kaldır
+Showing {} loaded rows.	Yüklenen {} satır gösteriliyor.
+Run parameterized queries in a SQL tab.	Parametreli sorguları bir SQL sekmesinde çalıştırın.
+Save the current notebook before opening another one.	Başka bir defter açmadan önce geçerli defteri kaydedin.
+The notebook is too large to save.	Defter kaydedilemeyecek kadar büyük.
+Notebook saved.	Defter kaydedildi.
+The file is not a supported Codeyard notebook.	Dosya, desteklenen bir Codeyard defteri biçiminde değil.

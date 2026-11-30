@@ -101,7 +101,9 @@ Add Expression…
 Add Function Breakpoint…	
 Add Instance	
 Add Instance…	
+Add Markdown cell	
 Add Next Occurrence	
+Add SQL cell	
 Add SSH Host…	
 Add SSH host…	
 Add a CA certificate to use MySQL or MariaDB backup and restore.	
@@ -110,6 +112,7 @@ Add a debug configuration
 Add a host	
 Add account	
 Add another key	
+Add column	
 Add comment	
 Add comment…	
 Add dependency	
@@ -179,6 +182,8 @@ An edit ends before it starts.
 An entry of keybindings.jsonc has no key	
 An existing file with the same name is never overwritten.	
 An open folder is never deleted by a refactoring.	
+Analyze results…	
+Analyze {} · {} loaded rows	
 Anchors and aliases were expanded.	
 Another Git command is still running: try again when it is done.	
 Another debug adapter	
@@ -206,8 +211,10 @@ Apply reviewed SQL
 Apply reviewed edits	
 Apply reviewed edits?	
 Apply schema changes	
+Apply search	
 Apply selected rows	
 Apply the Rust setup to settings.jsonc?	
+Apply to preview a SELECT with the current search, filters, and sorting.	
 Apply {0} {1}	
 Apply {} reviewed edits to {}?	
 Applying	
@@ -251,6 +258,7 @@ Back to editor
 Back to audit filters	
 Back to audit history	
 Back to differences	
+Back to grouping	
 Back to job run history	
 Back to recovery job	
 Back to recovery jobs	
@@ -460,6 +468,7 @@ Cherry-pick in progress
 Cherry-pick stopped and was undone: {}	
 Cherry-picked {}	
 Choose	
+Choose SELECT columns	
 Choose a CSV or JSON Lines file.	
 Choose a CSV or JSON Lines file…	
 Choose a Codeyard connection template…	
@@ -484,6 +493,7 @@ Choose a previous query
 Choose a project to start an agent.	
 Choose a regular SQLite file.	
 Choose a regular import file.	
+Choose a related record	
 Choose a relation to compare	
 Choose a relation to inspect its structure.	
 Choose a row to delete	
@@ -514,6 +524,7 @@ Choose connection to export
 Choose destination…	
 Choose environment	
 Choose project…	
+Choose results with the same columns in the same order.	
 Choose schemas	
 Choose the SQLite value type	
 Choose the backup folder…	
@@ -527,10 +538,12 @@ Clear all filters
 Clear all notifications	
 Clear all sorting	
 Clear filter	
+Choose columns to show in the grid. Leave at least one selected.	
 Clear filters	
 Clear recovery record	
 Clear reviewed changes	
 Clear the picked lines (Escape)	
+Clear the row search to build a SELECT for this wide relation.	
 Clear the search	
 Clear the search field	
 Clear this recovery record after reviewing the target. The next transfer requires a fresh comparison and approval.	
@@ -619,11 +632,13 @@ Colorful Folders
 Column	
 Column comparison requires complete column metadata for both tables.	
 Column list is incomplete.	
+Column name	
 Column order	
 Column suggestions are unavailable. Table suggestions are still available.	
 Column where lines wrap with wordWrapColumn or bounded	
 Column {0}: {1}	
 Columns	
+Columns…	
 Command	
 Command Palette	
 Command Palette…	
@@ -664,9 +679,42 @@ Compare again
 Compare again to review the remaining groups before continuing.	
 Compare columns…	
 Compare data…	
+Compare results…	
 Compare schemas…	
 Compare…	
 Compare database	
+Connect to a database to run SQL cells.	
+Copy DDL	
+DDL preview	
+Date and time	
+Decimal	
+Design table…	
+ER diagram · {}	
+Edit Markdown	
+Enter a valid table name and distinct column names to preview DDL.	
+Find a table	
+Group by	
+NOT NULL	
+No matching tables.	
+Notebook saved.	
+Only the loaded rows are included.	
+Open notebook…	
+Preview Markdown	
+Preview SELECT…	
+Remove cell	
+Remove column	
+Rows by {}	
+Run SQL cell	
+Run parameterized queries in a SQL tab.	
+SQL notebook	
+Save notebook as…	
+Save the current notebook before opening another one.	
+Schema ER diagram	
+Showing 24 of {} groups.	
+Showing {} loaded rows.	
+Some schema metadata could not be loaded.	
+Table designer	
+Table name	
 Tables to include	
 Select a table to preview its changes.	
 Compare structure…	
@@ -777,6 +825,7 @@ Copy Address
 Copy All Problems	
 Copy Call Stack	
 Copy Commit Hash	
+Copy JSON	
 Copy Last Command Output	
 Copy Line Down	
 Copy Line Up	
@@ -1388,6 +1437,7 @@ Enter stages the picked lines
 Enter the remote as: name url	
 Enter true or false for {}.	
 Enter unstages the picked lines	
+Enter up to 256 bytes of text to match across searchable columns. Leave blank to clear the search.	
 Enter up to 256 bytes of text to match anywhere in the column.	
 Enter up to 256 bytes of text to match. Leave blank to remove this filter.	
 Enter: path branch	
@@ -1577,6 +1627,7 @@ Folder to clone into
 Follow	
 Follow (Tail)	
 Follow Cursor	
+Follow foreign key…	
 Follow the end of the file as it grows (tail -f). Scrolling up pauses.	
 Following latest logs	
 Follows file path	
@@ -1589,6 +1640,7 @@ Foreign key cascades can affect related rows in the same transaction.
 Foreign keys	
 Foreign keys point from the referencing table to the referenced table.	
 Foreign table	
+Form	
 Format Document	
 Format SQL	
 Format Selection	
@@ -1847,6 +1899,7 @@ Insert row…
 Insert the closing bracket or quote	
 Insert · {}	
 Inspect cell	
+Inspect row	
 Install	
 Install Language Services	
 Install PostgreSQL client tools (pg_dump and pg_restore). Use version 16 or later for system trust, or add the issuer’s CA certificate when using older tools.	
@@ -1906,6 +1959,7 @@ Its publisher withdrew this version, and there is no earlier one to go back to.
 Its tasks, language servers and settings run. Nothing outside the workspace's folders is trusted.	
 Its tasks, language servers and settings run. Other folders keep asking.	
 Its “args” were removed with it.	
+JSON	
 JSON Lines file	
 JSON schema for {}	
 JSON: Minify Document	
@@ -2317,12 +2371,14 @@ No recent folders
 No recently opened files	
 No recovery runs recorded for this job.	
 No recovery runs recorded.	
+No reachable foreign-key records for this row.	
 No references found	
 No results	
 No results in {} file.|No results in {} files.	
 No row	
 No rows in this preview match the filter.	
 No rows match the current filters.	
+No rows match the current search and filters.	
 No rows match the statement.	
 No rows on this page.	
 No running containers.	
@@ -2777,12 +2833,19 @@ Query plan
 Query plan from previous SQL	
 Plan operators	
 Raw plan	
+The comparison covers loaded rows only.	
+The file is not a supported Codeyard notebook.	
+The notebook is too large to save.	
 Visual plan	
 Operator	
 Estimated rows	
 Estimated subtree cost	
 Level {level}	
 1 operator	
+Write Markdown notes	
+{0} compared with {1}	
+{0} matched · {1} only in first · {2} only in second	
+{0} · {1} rows	
 {count} operators	
 Query results	
 Query, e.g. .items[].name	
@@ -3311,12 +3374,14 @@ Search containers, images or projects…
 Search failed: {}	
 Search files by name	
 Search files by name (> commands, : line, # symbols, ? help)	
+Search for “{}”	
 Search in:	
 Search installed extensions	
 Search is not available for this project's registry	
 Search log messages or timestamps…	
 Search results	
 Search results are incomplete; rerun before replacing.	
+Search rows…	
 Search sessions…	
 Search settings	
 Search the Market	
@@ -4460,6 +4525,7 @@ Views
 Visibility unverified	
 Visibility: Private (this computer)	
 Visibility: Public (every network interface)	
+Visible columns	
 Visible objects · {} source · {} target	
 Volume name	
 WSL Containers does not support Compose in this workflow. Choose Docker or Podman for a Compose project.	
@@ -5222,6 +5288,8 @@ your words
 {} row to update.|{} rows to update.	
 {} row will be deleted.|{} rows will be deleted.	
 {} rows shown · more available	
+{} rows with clipped grouping values were skipped.	
+{} rows with clipped values were skipped.	
 {} row|{} rows	
 {} schema change applied.|{} schema changes applied.	
 {} shortcut shares its key with another command|{} shortcuts share their key with another command	

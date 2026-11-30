@@ -513,10 +513,8 @@ mod tests {
             relation: Relation { name: r#"orders "FY";--"#.into(), kind: RelationKind::Table },
             request: BrowseRequest {
                 page: u32::MAX,
-                filters: vec![
-                    BrowseFilter { column: "notes.field".into(), value: "FIND%_".into() },
-                    BrowseFilter { column: "notes.field".into(), value: "current".into() },
-                ],
+                search: Some("FIND%_".into()),
+                filters: vec![BrowseFilter { column: "notes.field".into(), value: "current".into() }],
                 sorts: vec![
                     BrowseSort { column: "score".into(), direction: SortDirection::Descending },
                     BrowseSort { column: "id".into(), direction: SortDirection::Descending },

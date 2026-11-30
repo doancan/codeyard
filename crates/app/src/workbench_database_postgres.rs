@@ -338,6 +338,8 @@ enum Notice {
     Exported(String),
     ExportCancelled,
     QueryCancelled,
+    NoRelatedRecord,
+    BuildSelectRequiresVisibleSearchColumns,
     ExportDestinationExists,
     ExportSourceChanged,
     ExportFileFailed,
@@ -397,6 +399,8 @@ impl Notice {
             Self::Exported(message) => message,
             Self::ExportCancelled => t("Export cancelled."),
             Self::QueryCancelled => t("Query cancelled."),
+            Self::NoRelatedRecord => t("No reachable foreign-key records for this row."),
+            Self::BuildSelectRequiresVisibleSearchColumns => t("Clear the row search to build a SELECT for this wide relation."),
             Self::ExportSourceChanged => t("The export source changed. Choose the result again."),
             Self::ExportDestinationExists => t("The export file already exists. Choose a new filename."),
             Self::ExportFileFailed => t("Could not save the export. Check the destination and available space."),
@@ -449,6 +453,7 @@ impl Notice {
                 | Self::Exported(_)
                 | Self::ExportCancelled
                 | Self::QueryCancelled
+                | Self::NoRelatedRecord
                 | Self::RecoveryStatus { error: false, .. }
                 | Self::Imported(_)
                 | Self::Failed(driver::ProbeError::Cancelled)
@@ -457,6 +462,103 @@ impl Notice {
 }
 
 impl PostgresPreview {
+    pub(super) fn notebook_owner(&self) -> Option<gpui::EntityId> {
+        self.session.as_ref().map(workspace::Session::connection_id)
+    }
+
+    pub(super) fn notebook_query(
+        &self,
+        sql: String,
+        cancellation: QueryCancellation,
+        cx: &mut Context<DatabasePage>,
+    ) -> Option<gpui::Task<Result<database::Preview, String>>> {
+        let session = self.session.as_ref()?;
+        let (endpoint, password, ca) = (session.endpoint.clone(), session.password.clone(), session.ca.clone());
+        Some(cx.background_spawn(async move {
+            let input = driver::SqlRead { sql: &sql, range: None, explain: false, values: None };
+            match driver::sql_preview(endpoint, password, ca.as_deref(), input, &cancellation) {
+                Ok(driver::SqlOutcome::Preview(preview)) => Ok(preview),
+                Ok(driver::SqlOutcome::Parameters(_)) => Err(t("Run parameterized queries in a SQL tab.").into()),
+                Err(error) => Err(Notice::Failed(error).label().to_owned()),
+            }
+        }))
+    }
+
+    pub(super) fn analysis_sources(&self) -> Option<(super::result_analysis::Snapshot, Vec<super::result_analysis::Snapshot>)> {
+        self.session.as_ref()?.analysis_sources()
+    }
+
+    pub(super) fn schema_diagram_owner(&self) -> Option<gpui::EntityId> {
+        self.session.as_ref().filter(|session| session.endpoint.engine.supports_full_workspace()).map(workspace::Session::connection_id)
+    }
+
+    pub(super) fn schema_diagram_task(
+        &self,
+        cancellation: QueryCancellation,
+        cx: &mut Context<DatabasePage>,
+    ) -> Option<gpui::Task<Result<super::schema_diagram::SchemaGraph, String>>> {
+        use super::schema_diagram::{DiagramTable, SchemaGraph};
+        use super::schema_view::relationships::{Edge, Node};
+
+        let session = self.session.as_ref().filter(|session| session.endpoint.engine.supports_full_workspace())?;
+        let endpoint = session.endpoint.clone();
+        let password = session.password.clone();
+        let ca = session.ca.clone();
+        let schema = session
+            .data
+            .selected
+            .as_ref()
+            .map(|relation| relation.schema.clone())
+            .or_else(|| session.catalog.relations.first().map(|relation| relation.schema.clone()))
+            .unwrap_or_else(|| if endpoint.engine == Engine::Mysql { endpoint.database.clone() } else { "public".into() });
+        Some(cx.background_spawn(async move {
+            let snapshot =
+                driver::schema_snapshot(endpoint, password, ca.as_deref(), &schema, &cancellation).map_err(|error| Notice::Failed(error).label().to_owned())?;
+            let tables: Vec<_> = snapshot
+                .tables
+                .iter()
+                .filter(|table| table.object.kind == "table")
+                .map(|table| DiagramTable {
+                    node: Node { schema: table.object.schema.clone(), name: table.object.name.clone() },
+                    columns: table.columns.iter().map(|column| (column.name.clone(), column.data_type.clone(), column.primary_key > 0)).collect(),
+                })
+                .collect();
+            let mut edges = Vec::new();
+            for table in snapshot.tables {
+                let from = Node { schema: table.object.schema, name: table.object.name };
+                for key in table.foreign_keys {
+                    let to = Node { schema: key.target_schema, name: key.target_name };
+                    edges.push(Edge {
+                        name: Some(key.name),
+                        from: from.clone(),
+                        target_visible: tables.iter().any(|table| table.node == to),
+                        to,
+                        columns: key.columns.into_iter().map(|column| (column.from, column.to)).collect(),
+                        on_update: key.on_update,
+                        on_delete: key.on_delete,
+                    });
+                }
+            }
+            Ok(SchemaGraph { scope: schema, tables, edges, limited: !snapshot.scope_complete || snapshot.relationships_limited })
+        }))
+    }
+
+    pub(super) fn design_scope(&self) -> Option<(database::SqlDialect, Option<String>)> {
+        let session = self.session.as_ref()?;
+        let dialect = match session.endpoint.engine {
+            Engine::Postgres => database::SqlDialect::Postgres,
+            Engine::Mysql => database::SqlDialect::Mysql,
+            Engine::SqlServer => database::SqlDialect::SqlServer,
+        };
+        let schema = session
+            .data
+            .selected
+            .as_ref()
+            .map(|relation| relation.schema.clone())
+            .or_else(|| matches!(session.endpoint.engine, Engine::Mysql).then(|| session.endpoint.database.clone()));
+        Some((dialect, schema))
+    }
+
     fn clear_comparison_reports(&mut self) {
         self.schema_report = None;
         self.data_report = None;

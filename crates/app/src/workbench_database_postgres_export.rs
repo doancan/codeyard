@@ -39,7 +39,7 @@ impl Intent {
 impl Selection {
     fn title(&self) -> &'static str {
         match self {
-            Self::Relation { browse, .. } if !browse.filters.is_empty() => t("Export all matching rows"),
+            Self::Relation { browse, .. } if browse.search.is_some() || !browse.filters.is_empty() => t("Export all matching rows"),
             Self::Relation { .. } => t("Export all table rows"),
             Self::Query { .. } => t("Run again and export query results"),
         }

@@ -1,6 +1,6 @@
 //! Shared filter and sort pickers, and server Data tab controls.
 
-use database::Preview;
+use database::{Preview, SqlDialect, SqlParameter};
 use gpui::EntityId;
 
 use super::{
@@ -9,6 +9,7 @@ use super::{
     *,
 };
 use crate::picker::InputKind;
+use crate::workbench::database_glue::{related_record::quote_identifier, sql_parameters::Bindings};
 
 const MAX_FILTERS: usize = 5;
 const MAX_SORTS: usize = 5;
@@ -38,6 +39,9 @@ impl State {
 enum Toolbar {
     Previous,
     Next,
+    Search,
+    Columns,
+    BuildSelect,
     Filter,
     Sort,
     Refresh,
@@ -48,6 +52,9 @@ impl Toolbar {
         match self {
             Self::Previous => ("postgres-page-previous", t("Previous page")),
             Self::Next => ("postgres-page-next", t("Next page")),
+            Self::Search => ("postgres-browse-search", t("Search rows…")),
+            Self::Columns => ("postgres-browse-columns", t("Columns…")),
+            Self::BuildSelect => ("postgres-browse-build-select", t("Preview SELECT…")),
             Self::Filter => ("postgres-browse-filter", t("Filter…")),
             Self::Sort => ("postgres-browse-sort", t("Sort…")),
             Self::Refresh => ("postgres-browse-refresh", t("Refresh data")),
@@ -108,7 +115,15 @@ impl BrowseIntent {
     }
 }
 
-pub(super) fn toolbar(target: Target, state: &State, preview: &Preview, available: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
+pub(super) fn toolbar(
+    target: Target,
+    state: &State,
+    preview: &Preview,
+    available: bool,
+    can_build_select: bool,
+    p: &Palette,
+    cx: &mut Context<DatabasePage>,
+) -> impl IntoElement {
     let request = &state.request;
     let page = tf("Page {}", &[&(request.page + 1)]);
     let toolbar = div().id("postgres-browse-toolbar").flex().flex_col().flex_none().gap(px(4.)).px(px(8.)).py(px(2.)).border_b_1().border_color(c(p.border));
@@ -131,16 +146,20 @@ pub(super) fn toolbar(target: Target, state: &State, preview: &Preview, availabl
                         .child(page),
                 )
                 .child(button(Toolbar::Next, preview.more_rows && request.page < MAX_PAGE))
+                .child(button(Toolbar::Search, !preview.columns.is_empty() || request.search.is_some()))
+                .child(button(Toolbar::Columns, preview.columns.len() > 1))
+                .when(can_build_select, |row| row.child(button(Toolbar::BuildSelect, !preview.columns.is_empty())))
                 .child(button(Toolbar::Sort, !preview.columns.is_empty() || !request.sorts.is_empty()))
                 .child(button(Toolbar::Filter, !preview.columns.is_empty() || !request.filters.is_empty())),
         )
-        .when(!request.filters.is_empty() || !request.sorts.is_empty(), |bar| {
+        .when(request.search.is_some() || !request.filters.is_empty() || !request.sorts.is_empty(), |bar| {
             let filters = request.filters.iter().enumerate().map(|(index, filter)| summary("filter", index, filter_label(filter)));
             let sorts = request.sorts.iter().enumerate().map(|(index, sort)| {
                 let label = tf("Sort {} · {}", &[&(index + 1), &sort_label(sort)]);
                 summary("sort", index, label)
             });
-            bar.child(div().flex().flex_wrap().gap(px(8.)).text_color(c(p.text_muted)).children(filters.chain(sorts)))
+            let search = request.search.as_deref().map(|term| summary("search", 0, search_label(term)));
+            bar.child(div().flex().flex_wrap().gap(px(8.)).text_color(c(p.text_muted)).children(search.into_iter().chain(filters).chain(sorts)))
         })
 }
 
@@ -305,13 +324,42 @@ enum DraftChoice {
     Clear,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColumnEdit {
+    Visibility,
+    Select,
+}
+
 impl DatabasePage {
     pub(in crate::workbench::database_glue) fn pick_sqlite_browse_rule(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.tabs.active().map(|tab| tab.id).filter(|_| self.inline_picker.is_none()) else { return };
-        let Some((request, _)) = self.ready_sqlite_browse(tab_id, cx) else { return };
+        if let Some(intent) = self.sqlite_browse_intent(window, cx) {
+            self.choose_browse_rule(intent, edit, window, cx);
+        }
+    }
+
+    pub(in crate::workbench::database_glue) fn pick_sqlite_browse_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(intent) = self.sqlite_browse_intent(window, cx) {
+            self.edit_browse_search(intent, window, cx);
+        }
+    }
+
+    pub(in crate::workbench::database_glue) fn pick_sqlite_browse_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(intent) = self.sqlite_browse_intent(window, cx) {
+            self.edit_browse_columns(intent, ColumnEdit::Visibility, window, cx);
+        }
+    }
+
+    pub(in crate::workbench::database_glue) fn pick_sqlite_select_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(intent) = self.sqlite_browse_intent(window, cx) {
+            self.edit_browse_columns(intent, ColumnEdit::Select, window, cx);
+        }
+    }
+
+    fn sqlite_browse_intent(&self, window: &Window, cx: &App) -> Option<BrowseIntent> {
+        let tab_id = self.tabs.active().filter(|_| self.inline_picker.is_none())?.id;
+        let (request, _) = self.ready_sqlite_browse(tab_id, cx)?;
         let focus = window.focused(cx).unwrap_or_else(|| self.tab_focus.clone());
-        let intent = BrowseIntent { target: BrowseTarget::Sqlite(tab_id), applied: sqlite_rules(request), focus };
-        self.choose_browse_rule(intent, edit, window, cx);
+        Some(BrowseIntent { target: BrowseTarget::Sqlite(tab_id), applied: sqlite_rules(request), focus })
     }
 
     fn ready_browse(&self, target: Target, cx: &App) -> Option<(&BrowseRequest, &Preview)> {
@@ -339,6 +387,9 @@ impl DatabasePage {
                 intent.submit(self, request, window, cx);
             }
             Toolbar::Filter => self.choose_browse_rule(intent, Edit::Filter, window, cx),
+            Toolbar::Search => self.edit_browse_search(intent, window, cx),
+            Toolbar::Columns => self.edit_browse_columns(intent, ColumnEdit::Visibility, window, cx),
+            Toolbar::BuildSelect => self.edit_browse_columns(intent, ColumnEdit::Select, window, cx),
             Toolbar::Sort => self.choose_browse_rule(intent, Edit::Sort, window, cx),
             Toolbar::Refresh => {
                 if let BrowseTarget::Server(target) = intent.target {
@@ -436,6 +487,121 @@ impl DatabasePage {
                 match edit {
                     Edit::Filter => page.edit_browse_filter(intent.clone(), column.clone(), None, window, cx),
                     Edit::Sort => page.edit_browse_sort(intent.clone(), column.clone(), None, window, cx),
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn edit_browse_columns(&mut self, intent: BrowseIntent, edit: ColumnEdit, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(preview) = intent.preview(self, cx) else { return };
+        if edit == ColumnEdit::Select && intent.applied.search.is_some() && preview.hidden_columns > 0 {
+            match intent.target {
+                BrowseTarget::Sqlite(_) => self.info = Some(t("Clear the row search to build a SELECT for this wide relation.").into()),
+                BrowseTarget::Server(_) => self.postgres.notice = Some(Notice::BuildSelectRequiresVisibleSearchColumns),
+            }
+            cx.notify();
+            return;
+        }
+        let columns = preview.columns.clone();
+        if columns.is_empty() || edit == ColumnEdit::Visibility && columns.len() < 2 {
+            return;
+        }
+        let settings = match intent.target {
+            BrowseTarget::Sqlite(id) => self.tabs.active().filter(|tab| tab.id == id).map(|tab| &tab.state.table_column_widths),
+            BrowseTarget::Server(_) => self.postgres.session.as_ref().map(|session| &session.data.data_widths),
+        };
+        let Some(settings) = settings else { return };
+        let visible = settings.visible(&columns);
+        let items = columns.iter().map(|name| PickItem { label: display_text(name).into(), detail: None, keys: None }).collect();
+        let (title, message) = match edit {
+            ColumnEdit::Visibility => (t("Visible columns"), t("Choose columns to show in the grid. Leave at least one selected.")),
+            ColumnEdit::Select => (t("Choose SELECT columns"), t("Apply to preview a SELECT with the current search, filters, and sorting.")),
+        };
+        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", None, cx).with_many_selection(visible).with_message(message));
+        self.open_browse_picker(
+            picker,
+            intent,
+            move |page, intent, event, _, window, cx| {
+                let PickerEvent::ConfirmMany(visible) = event else { return };
+                if visible.is_empty() || intent.preview(page, cx).is_none_or(|preview| preview.columns != columns) {
+                    return;
+                }
+                if edit == ColumnEdit::Select {
+                    page.dismiss_browse_picker(intent, window);
+                    page.preview_built_select(intent, &columns, visible, window, cx);
+                    return;
+                }
+                match intent.target {
+                    BrowseTarget::Sqlite(id) => {
+                        let Some(tab) = page.tabs.get_mut(id) else { return };
+                        tab.state.table_column_widths.set_visible(&columns, visible);
+                        if let Some(output) = &mut tab.state.output
+                            && output.cell.is_some_and(|cell| !visible.contains(&cell.column))
+                        {
+                            output.cell = None;
+                            output.inspector_open = false;
+                        }
+                    }
+                    BrowseTarget::Server(_) => {
+                        let Some(session) = page.postgres.session.as_mut() else { return };
+                        session.data.data_widths.set_visible(&columns, visible);
+                    }
+                }
+                page.dismiss_browse_picker(intent, window);
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn preview_built_select(&mut self, intent: &BrowseIntent, columns: &[String], visible: &[usize], window: &mut Window, cx: &mut Context<Self>) {
+        match intent.target {
+            BrowseTarget::Sqlite(id) => {
+                let Some(tab) = self.tabs.active().filter(|tab| tab.id == id && self.tabs.can_open_sql()) else { return };
+                let TabKind::Data(relation) = &tab.kind else { return };
+                let Some((sql, bindings)) = select_draft(SqlDialect::Sqlite, "main", &relation.name, columns, visible, &intent.applied) else { return };
+                self.run_sqlite_bound_query(&sql, bindings, window, cx);
+            }
+            BrowseTarget::Server(target) => {
+                let Some(session) = self.postgres.session.as_ref().filter(|session| session.can_open_sql()) else { return };
+                let Some(relation) = &session.data.selected else { return };
+                let dialect = match session.endpoint.engine {
+                    Engine::Postgres => SqlDialect::Postgres,
+                    Engine::Mysql => SqlDialect::Mysql,
+                    Engine::SqlServer => return,
+                };
+                let Some((sql, bindings)) = select_draft(dialect, &relation.schema, &relation.name, columns, visible, &intent.applied) else { return };
+                self.new_postgres_sql(target.identity, window, cx);
+                let Some(session) = self.postgres.session.as_ref().filter(|session| session.sql_active()) else { return };
+                session.sql.field.update(cx, |field, cx| field.set_text_at_end(&sql, cx));
+                self.execute_postgres_sql_with_bindings(workspace::sql::SqlMode::Run, (!bindings.names.is_empty()).then_some(bindings), window, cx);
+            }
+        }
+    }
+
+    fn edit_browse_search(&mut self, intent: BrowseIntent, window: &mut Window, cx: &mut Context<Self>) {
+        let value = intent.applied.search.as_deref().unwrap_or_default();
+        let picker = cx.new(|cx| {
+            Picker::new(vec![Source::Input { verb: t("Apply search"), kind: InputKind::Text }], t("Search rows…"), value, None, cx)
+                .with_message(t("Enter up to 256 bytes of text to match across searchable columns. Leave blank to clear the search."))
+        });
+        self.browse_picker(
+            picker,
+            intent,
+            |page, intent, pick, picker, window, cx| {
+                if pick != Pick::Input {
+                    return;
+                }
+                let value = picker.read(cx).query();
+                if value.len() > MAX_FILTER_BYTES || value.contains('\0') {
+                    return;
+                }
+                let search = (!value.is_empty()).then(|| value.to_owned());
+                page.dismiss_browse_picker(intent, window);
+                if search != intent.applied.search {
+                    intent.submit(page, BrowseRequest { page: 0, search, ..intent.applied.clone() }, window, cx);
                 }
             },
             window,
@@ -547,14 +713,37 @@ impl DatabasePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_browse_picker(
+            picker,
+            intent,
+            move |page, intent, event, picker, window, cx| {
+                if let PickerEvent::Confirm(pick) = event {
+                    confirm(page, intent, *pick, picker, window, cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn open_browse_picker(
+        &mut self,
+        picker: Entity<Picker>,
+        intent: BrowseIntent,
+        mut confirm: impl FnMut(&mut Self, &BrowseIntent, &PickerEvent, &Entity<Picker>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let intent_target = intent.target;
         let subscription = cx.subscribe_in(&picker, window, move |page, picker, event: &PickerEvent, window, cx| {
             if intent.target.picker(page).as_ref().is_none_or(|active| &active.picker != picker) {
                 return;
             }
             match event {
-                PickerEvent::Confirm(pick) if intent.preview(page, cx).is_some() => confirm(page, &intent, *pick, picker, window, cx),
-                PickerEvent::Confirm(_) | PickerEvent::Dismiss => {
+                PickerEvent::Confirm(_) | PickerEvent::ConfirmMany(_) if intent.preview(page, cx).is_some() => {
+                    confirm(page, &intent, event, picker, window, cx);
+                }
+                PickerEvent::Confirm(_) | PickerEvent::ConfirmMany(_) | PickerEvent::Dismiss => {
                     let active = match intent.target {
                         BrowseTarget::Server(target) => page.active_postgres_browse(target.identity, target.tab_id).is_some(),
                         BrowseTarget::Sqlite(tab_id) => page.tabs.active().is_some_and(|tab| tab.id == tab_id),
@@ -592,6 +781,7 @@ pub(in crate::workbench::database_glue) fn cycle_sqlite_primary(request: &databa
 fn sqlite_rules(request: &database::BrowseRequest) -> BrowseRequest {
     BrowseRequest {
         page: request.page as usize,
+        search: request.search.clone(),
         filters: request.filters.iter().map(|filter| BrowseFilter { column: filter.column.clone(), value: filter.value.clone() }).collect(),
         sorts: request
             .sorts
@@ -604,6 +794,7 @@ fn sqlite_rules(request: &database::BrowseRequest) -> BrowseRequest {
 fn sqlite_request(request: BrowseRequest) -> database::BrowseRequest {
     database::BrowseRequest {
         page: request.page as u32,
+        search: request.search,
         filters: request.filters.into_iter().map(|filter| database::BrowseFilter { column: filter.column, value: filter.value }).collect(),
         sorts: request
             .sorts
@@ -618,6 +809,55 @@ fn sqlite_request(request: BrowseRequest) -> database::BrowseRequest {
 
 fn filter_label(filter: &BrowseFilter) -> String {
     tf("{} contains {}", &[&brief(&filter.column), &format!("“{}”", brief(&filter.value))])
+}
+
+pub(in crate::workbench::database_glue) fn search_label(term: &str) -> String {
+    tf("Search for “{}”", &[&brief(term)])
+}
+
+fn select_draft(
+    dialect: SqlDialect,
+    schema: &str,
+    table: &str,
+    columns: &[String],
+    projection: &[usize],
+    request: &BrowseRequest,
+) -> Option<(String, Bindings)> {
+    let quote = |part: &str| quote_identifier(part, dialect);
+    let projection = projection.iter().map(|&index| columns.get(index).map(|name| quote(name))).collect::<Option<Vec<_>>>()?;
+    let mut sql = format!("SELECT\n    {}\nFROM {}.{}", projection.join(",\n    "), quote(schema), quote(table));
+    let mut bindings = Bindings { names: Vec::new(), values: Default::default() };
+    let term = |column: &str, placeholder: &str| {
+        let column = quote(column);
+        match dialect {
+            SqlDialect::Postgres => format!("strpos(lower(CAST({column} AS TEXT)), lower({placeholder})) > 0"),
+            SqlDialect::Mysql => format!("locate(lower({placeholder}), lower(CAST({column} AS CHAR))) > 0"),
+            _ => format!("instr(lower(CAST({column} AS TEXT)), lower({placeholder})) > 0"),
+        }
+    };
+    let mut predicates = Vec::new();
+    if let Some(search) = &request.search {
+        let matches: Vec<_> = columns.iter().map(|name| term(name, "{{row_search}}")).collect();
+        predicates.push(format!("({})", matches.join(" OR ")));
+        bindings.names.push("row_search".into());
+        bindings.values.insert("row_search".into(), SqlParameter::Text(search.clone()));
+    }
+    for (index, filter) in request.filters.iter().enumerate() {
+        let name = format!("filter_{}", index + 1);
+        predicates.push(term(&filter.column, &format!("{{{{{name}}}}}")));
+        bindings.values.insert(name.clone(), SqlParameter::Text(filter.value.clone()));
+        bindings.names.push(name);
+    }
+    if !predicates.is_empty() {
+        sql.push_str("\nWHERE ");
+        sql.push_str(&predicates.join("\n  AND "));
+    }
+    let order: Vec<_> = request.sorts.iter().map(|sort| format!("{} {}", quote(&sort.column), if sort.descending { "DESC" } else { "ASC" })).collect();
+    if !order.is_empty() {
+        sql.push_str("\nORDER BY ");
+        sql.push_str(&order.join(", "));
+    }
+    Some((sql, bindings))
 }
 
 fn sort_label(sort: &BrowseSort) -> String {
@@ -672,6 +912,7 @@ mod tests {
             filters: vec![BrowseFilter { column: "label".into(), value: "Part".into() }, BrowseFilter { column: "label".into(), value: "%".into() }],
             sorts: vec![BrowseSort { column: "label".into(), descending: true }],
             page: 2,
+            search: Some("Part".into()),
         };
         let preview = |text: &str| Preview {
             columns: vec!["label".into()],

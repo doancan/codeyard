@@ -80,7 +80,7 @@ impl DatabasePage {
         self.error = None;
         self.info = None;
         let title = match &intent.source {
-            ExportSource::Relation { request, .. } if !request.filters.is_empty() => t("Export all matching rows"),
+            ExportSource::Relation { request, .. } if request.search.is_some() || !request.filters.is_empty() => t("Export all matching rows"),
             ExportSource::Relation { .. } => t("Export all table rows"),
             ExportSource::Query(_) => t("Run again and export query results"),
         };

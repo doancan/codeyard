@@ -35,6 +35,7 @@ const (
 type request struct {
 	nativeInvocation     bool
 	queryScriptProgress  io.Writer
+	browseSearch         string
 	WriteEnvironment     *string                    `json:"write_environment,omitempty"`
 	NativeSQLWrite       *nativeSQLWriteRequest     `json:"native_sql_write,omitempty"`
 	NativeSQLServerEdit  *sqlServerEditRequest      `json:"native_sqlserver_edit,omitempty"`
