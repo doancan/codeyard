@@ -16,6 +16,26 @@ fn icon(s: &str) -> Option<IconName> {
 }
 
 #[test]
+fn split_preserves_child_order_and_key() {
+    let tree = decode(ui::split().key("layout").child(ui::text("Navigator")).child(ui::text("Content")));
+    assert_eq!(tree.kind(), ext_ui::Kind::Split);
+    assert_eq!(tree.key.as_ref().unwrap().as_str(), "layout");
+    assert_eq!(tree.children.iter().map(N::text).collect::<Vec<_>>(), ["Navigator", "Content"]);
+}
+
+#[test]
+fn code_input_suggestions_match_host_rules_and_keep_exact_replacement() {
+    assert_eq!(ui::CODE_SUGGESTION_LIMIT, ext_ui::CODE_SUGGESTION_LIMIT);
+    assert_eq!(ui::CODE_SUGGESTION_LABEL_BYTES, ext_ui::CODE_SUGGESTION_LABEL_BYTES);
+    assert_eq!(ui::CODE_SUGGESTION_INSERT_BYTES, ext_ui::CODE_SUGGESTION_INSERT_BYTES);
+    assert_eq!(ui::CODE_SUGGESTION_TOTAL_BYTES, ext_ui::CODE_SUGGESTION_TOTAL_BYTES);
+    let input = ui::code_input("query", "SQL").suggestions([ui::CodeSuggestion::new("Orders", "\"Orders\" ")]);
+    let node = decode(&input);
+    assert_eq!(node.code_suggestions(), &[ext_ui::CodeSuggestion { label: "Orders".into(), insert_text: "\"Orders\" ".into() }]);
+    assert!(decode(input.suggestions([])).children.is_empty());
+}
+
+#[test]
 fn every_builder_writes_the_form_codeyard_reads() {
     let built = ui::column()
         .gap(2)
@@ -27,6 +47,7 @@ fn every_builder_writes_the_form_codeyard_reads() {
         .child(ui::image_bytes(&[0x89, b'P', b'N', b'G'], ""))
         .child(ui::button("go", "Go").icon("play").tone(Tone::Accent).disabled(true))
         .child(ui::text_input("name", "Name").placeholder("web").value("api").multiline(true).disabled(false))
+        .child(ui::code_input("query", "SQL").placeholder("SELECT …").value("SELECT\n  1").disabled(false))
         .child(ui::checkbox("ok", "OK").checked(true))
         .child(ui::select("pick", "Pick", [("a", "A"), ("b", "B")]).selected("b"))
         .child(ui::list("files", "Files").selection(Selection::Many).child(ui::text("a.txt").key("a")))
@@ -54,6 +75,7 @@ fn every_builder_writes_the_form_codeyard_reads() {
         .child(N::new(E::Image { source: ImageSource::Bytes(vec![0x89, b'P', b'N', b'G']), alt: String::new() }))
         .child(N::new(E::Button { label: "Go".into(), icon: icon("play"), tone: T::Accent, disabled: true }).key("go"))
         .child(N::new(E::TextInput { label: "Name".into(), placeholder: "web".into(), value: "api".into(), multiline: true, disabled: false }).key("name"))
+        .child(N::new(E::CodeInput { label: "SQL".into(), placeholder: "SELECT …".into(), value: "SELECT\n  1".into(), disabled: false }).key("query"))
         .child(N::new(E::Checkbox { label: "OK".into(), checked: true, disabled: false }).key("ok"))
         .child(
             N::new(E::Select {

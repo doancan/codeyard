@@ -433,6 +433,7 @@ pub(super) enum MenuCmd {
     AgentHistory(super::claude_store::HistoryMode),
     AgentAddAccount,
     AgentSignIn,
+    AgentRefreshUsage,
     AgentPin,
     AgentCopyContext,
     AgentContinueIn(super::claude_store::Provider),

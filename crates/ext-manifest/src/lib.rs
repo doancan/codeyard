@@ -540,6 +540,9 @@ pub struct CompletionProvider {
     pub languages: Vec<String>,
     /// Characters that ask for completions when typed (`.`, `:`), besides typing a word.
     pub trigger_characters: Vec<char>,
+    /// A typed ASCII space after one of these complete words asks for completions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trigger_words: Vec<String>,
 }
 
 impl CompletionProvider {

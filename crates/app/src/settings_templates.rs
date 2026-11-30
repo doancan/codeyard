@@ -1,5 +1,25 @@
 //! The files created on first launch: every setting with its comment, and the keyboard shortcuts file.
 
+use std::path::PathBuf;
+
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("CODEYARD_CONFIG_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    if cfg!(windows) { dirs::config_dir().map(|d| d.join(host::ssh::APP_DIR)) } else { dirs::home_dir().map(|d| d.join(".config").join(host::ssh::APP_DIR)) }
+}
+
+/// Create from the template if the file does not exist.
+pub fn ensure_file(path: &PathBuf, template: &str) -> std::io::Result<()> {
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, template)?;
+    }
+    Ok(())
+}
+
 /// File created on first launch: every setting with its comment.
 pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immediately.
 // Comments and trailing commas are fine.
@@ -9,6 +29,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // github-dark, github-light, catppuccin-mocha, tokyo-night, gruvbox-dark, high-contrast-dark, high-contrast-light,
   // user:<file name>
   "theme": "auto",
+  // Native database editor (user settings only).
+  "modules.database.enabled": true,
   // Optional HTML/CSS/JS preview. No server runs until explicitly started.
   "modules.webPreview.enabled": false,
   // Web Preview options (user settings only). A running preview restarts when changed.

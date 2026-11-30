@@ -1,0 +1,709 @@
+//! Virtualized rendering and keyboard navigation for server-side SQL and data previews.
+
+use database::Cell;
+
+use super::*;
+use crate::workbench::database_glue::{
+    grid::{
+        ColumnWindow, ResizeHeader, ResultCount, StagedCell, fitted_width, pin_first_column, pin_fits, resizable_header, step_column, step_unpinned_column,
+        visible_columns, visible_unpinned_columns,
+    },
+    grid_pin,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GridKey {
+    identity: EntityId,
+    document_id: u64,
+    view: WorkspaceView,
+    revision: u64,
+}
+
+impl GridKey {
+    fn is_current(self, session: &Session) -> bool {
+        session.grid_is_current(self.identity, self.document_id, self.view)
+            && match self.view {
+                WorkspaceView::Data => session.data.data_grid.revision == self.revision,
+                WorkspaceView::Sql => session.sql.grid.revision == self.revision,
+                WorkspaceView::Structure => false,
+            }
+    }
+}
+
+impl DatabasePage {
+    pub(super) fn postgres_grid(&self, session: &Session, title: &str, preview: &Preview, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let identity = session.filter.entity_id();
+        let document_id = if session.sql_active() { session.sql.tab_id } else { session.data.id };
+        let view = session.view;
+        let query_result = view == WorkspaceView::Sql && session.sql.has_query_result();
+        let query_plan = view == WorkspaceView::Sql && !query_result;
+        let (pane_id, grid_id, rows_id, count_id, navigation) = match view {
+            WorkspaceView::Data => ("postgres-preview", "postgres-grid", "postgres-grid-rows", "postgres-row-count", &session.data.data_grid),
+            WorkspaceView::Sql if query_plan => {
+                ("postgres-sql-result", "postgres-sql-grid", "postgres-sql-grid-rows", "postgres-plan-row-count", &session.sql.grid)
+            }
+            WorkspaceView::Sql => ("postgres-sql-result", "postgres-sql-grid", "postgres-sql-grid-rows", "postgres-sql-row-count", &session.sql.grid),
+            WorkspaceView::Structure => unreachable!("structure does not render a data grid"),
+        };
+        let palette = *p;
+        let rows = preview.rows.len();
+        let query_empty = query_result && rows == 0 && !preview.more_rows;
+        let key = GridKey { identity, document_id, view, revision: navigation.revision };
+        let column_widths = match view {
+            WorkspaceView::Data => Some(&session.data.data_widths),
+            WorkspaceView::Sql if query_result => session.sql.result.as_ref().map(|result| &result.active().widths),
+            _ => None,
+        };
+        let widths = column_widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |layout| layout.widths(&preview.columns, |_| COLUMN_WIDTH));
+        let width = px(widths.iter().sum());
+        let scroll_x = navigation.x.clone();
+        let pin_available = !query_plan && widths.len() >= 2;
+        let pinned = pin_available && column_widths.is_some_and(|layout| layout.first_pinned(&preview.columns));
+        let effective = pinned && pin_fits(&scroll_x, widths[0]);
+        let pinned_width = if pinned { widths[0] } else { 0. };
+        let pin_probe = pinned.then(|| grid_pin::viewport_probe(&scroll_x, pinned_width, effective, cx));
+        let target = postgres_browse::Target { identity, tab_id: document_id };
+        let can_browse = self.document_switch_allowed(cx) && !session.data.edit.has_pending();
+        let mut left = 0.;
+        let mut headers = preview.columns.iter().zip(&widths).enumerate().map(|(column, (name, &width))| {
+            let column_start = left;
+            left += width;
+            let (content, heading) = if view == WorkspaceView::Data {
+                postgres_browse::header(target, &session.data.browse, (column, name, width), can_browse, p, cx)
+            } else {
+                let heading = display_text(name);
+                (grid_cell_sized(heading.clone(), false, width, p).into_any_element(), heading)
+            };
+            if query_plan {
+                content
+            } else {
+                let name = display_text(name);
+                let header = ResizeHeader {
+                    key,
+                    column,
+                    name: &name,
+                    heading: &heading,
+                    width,
+                    default_width: COLUMN_WIDTH,
+                    scroll: &scroll_x,
+                    column_start,
+                    pinned: pinned && column == 0,
+                    pinned_width,
+                };
+                resizable_header(header, content, p, cx, Self::resize_postgres_column, Self::fit_postgres_column).into_any_element()
+            }
+        });
+        let first = if pinned { headers.next() } else { None };
+        let strip = div().size_full().flex().bg(c(p.surface)).when(pinned, |strip| strip.child(div().w(px(pinned_width)).flex_none())).children(headers);
+        let headers = if let Some(first) = first {
+            pin_first_column(strip, div().size_full().bg(c(p.surface)).child(first), &scroll_x, pinned_width).size_full().into_any_element()
+        } else {
+            strip.into_any_element()
+        };
+        let count = ResultCount::new(preview).label();
+        let announced_count = if query_plan { format!("{title} · {count}") } else { count.clone() };
+        let data = view == WorkspaceView::Data;
+        let toolbar = div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .px(px(10.))
+            .py(px(3.))
+            .flex_none()
+            .when(data, |bar| bar.border_t_1().border_color(c(p.border)).bg(c(p.surface)))
+            .gap(px(8.))
+            .when(!data, |bar| {
+                bar.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .when(view == WorkspaceView::Sql, |heading| {
+                            heading.child(control(Control::text(t("Database Manager"), "postgres-sql-result-title", accesskit::Role::Heading, title)))
+                        })
+                        .child(title.to_owned()),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .when(data, |count| count.flex_1())
+                    .text_color(c(p.text_muted))
+                    .child(control(Control::live_status(t("Database Manager"), count_id, announced_count)))
+                    .child(count),
+            )
+            .when(
+                view == WorkspaceView::Data
+                    && (session.endpoint.engine.supports_full_workspace() || session.data.selected.as_ref().is_some_and(|relation| relation.kind == "table")),
+                |row| row.child(self.postgres_data_actions(session, p, cx)),
+            )
+            .when(query_result, |row| row.child(self.button(ToolbarAction::ExportRemote, p, cx)))
+            .when(pin_available, |row| row.child(grid_pin::toggle(key, pinned, effective, p, cx, Self::pin_postgres_first_column)))
+            .when(view == WorkspaceView::Sql, |row| row.children(self.postgres_script_selector(session, p, cx)));
+        let (top, bottom) = if data { (None, Some(toolbar)) } else { (Some(toolbar), None) };
+        div()
+            .id(pane_id)
+            .debug_selector(move || pane_id.into())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .children(top)
+            .when(view == WorkspaceView::Data && rows == 0, |pane| {
+                let request = &session.data.browse.request;
+                let message = if request.page > 0 {
+                    t("No rows on this page.")
+                } else if !request.filters.is_empty() {
+                    t("No rows match the current filters.")
+                } else {
+                    t("This relation has no rows.")
+                };
+                pane.child(data_preview_status(message, p))
+            })
+            .child(
+                div()
+                    .id(grid_id)
+                    .debug_selector(move || grid_id.into())
+                    .track_focus(&navigation.focus.clone().tab_stop(rows > 0))
+                    .track_scroll(&navigation.x)
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .border_t_1()
+                    .border_color(c(p.border))
+                    .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, _, cx| {
+                        if page.scroll_postgres_grid(key, event.keystroke.key.as_str(), cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w(width)
+                            .when(data || query_empty, |grid| grid.min_w_full())
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(div().h(px(ROW_HEIGHT)).flex_none().child(headers))
+                            .when(query_empty, |grid| grid.child(crate::workbench::database_glue::empty_sql_result(p)))
+                            .child(
+                                uniform_list(
+                                    rows_id,
+                                    rows,
+                                    cx.processor(move |page, range: std::ops::Range<usize>, _, _| {
+                                        let Some(session) = page.postgres.session.as_ref().filter(|session| key.is_current(session)) else {
+                                            return Vec::new();
+                                        };
+                                        let (preview, staged) = match view {
+                                            WorkspaceView::Data => {
+                                                let editor = &session.data.edit;
+                                                let staged = if editor.outcome_unknown { &[][..] } else { editor.drafts.as_slice() };
+                                                (session.data.preview.as_ref(), staged)
+                                            }
+                                            WorkspaceView::Sql => (session.sql.result.as_ref().map(|result| &result.active().preview), &[][..]),
+                                            WorkspaceView::Structure => return Vec::new(),
+                                        };
+                                        let Some(preview) = preview else { return Vec::new() };
+                                        if preview.columns.len() != widths.len() {
+                                            return Vec::new();
+                                        }
+                                        let columns = if pinned { visible_unpinned_columns(&scroll_x, &widths) } else { visible_columns(&scroll_x, &widths) };
+                                        let names: Vec<_> = preview.columns[columns.range.clone()].iter().map(|name| display_text(name)).collect();
+                                        let first = pinned.then(|| display_text(&preview.columns[0]));
+                                        let layout = RowLayout {
+                                            width,
+                                            widths: &widths,
+                                            columns: &columns,
+                                            names: &names,
+                                            pinned: first.as_deref().map(|first| (first, &scroll_x)),
+                                            palette: &palette,
+                                            staged,
+                                        };
+                                        range.filter_map(|index| postgres_grid_row(preview, index, &layout)).collect::<Vec<_>>()
+                                    }),
+                                )
+                                .track_scroll(navigation.y.clone())
+                                .flex_1()
+                                .min_h_0(),
+                            ),
+                    ),
+            )
+            .children(bottom)
+            .children(pin_probe)
+    }
+
+    fn pin_postgres_first_column(&mut self, key: GridKey, pinned: bool, cx: &mut Context<Self>) {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.is_current(session)) else { return };
+        let (preview, widths) = match key.view {
+            WorkspaceView::Data => {
+                let Some(preview) = session.data.preview.as_ref() else { return };
+                (preview, &mut session.data.data_widths)
+            }
+            WorkspaceView::Sql if session.sql.has_query_result() => {
+                let Some(result) = session.sql.result.as_mut().map(sql::Results::active_mut) else { return };
+                (&result.preview, &mut result.widths)
+            }
+            _ => return,
+        };
+        if widths.set_first_pinned(&preview.columns, pinned) {
+            cx.notify();
+        }
+    }
+
+    fn resize_postgres_column(&mut self, key: GridKey, column: usize, width: f32, cx: &mut Context<Self>) {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.is_current(session)) else { return };
+        let (preview, widths) = match key.view {
+            WorkspaceView::Data => {
+                let Some(preview) = session.data.preview.as_ref() else { return };
+                (preview, &mut session.data.data_widths)
+            }
+            WorkspaceView::Sql if session.sql.has_query_result() => {
+                let Some(result) = session.sql.result.as_mut().map(sql::Results::active_mut) else { return };
+                (&result.preview, &mut result.widths)
+            }
+            _ => return,
+        };
+        if widths.set(&preview.columns, column, width, COLUMN_WIDTH) {
+            cx.notify();
+        }
+    }
+
+    fn fit_postgres_column(&self, key: GridKey, column: usize, heading: &str, window: &Window) -> Option<f32> {
+        let session = self.postgres.session.as_ref().filter(|session| key.is_current(session))?;
+        let preview = match key.view {
+            WorkspaceView::Data => session.data.preview.as_ref()?,
+            WorkspaceView::Sql if session.sql.has_query_result() => &session.sql.result.as_ref()?.active().preview,
+            _ => return None,
+        };
+        Some(fitted_width(preview, column, heading, window, postgres_cell_text))
+    }
+
+    fn scroll_postgres_grid(&mut self, grid_key: GridKey, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| grid_key.is_current(session)) else {
+            return false;
+        };
+        let query_result = session.sql.has_query_result();
+        let (preview, widths, navigation) = match grid_key.view {
+            WorkspaceView::Data => (session.data.preview.as_ref(), Some(&session.data.data_widths), &mut session.data.data_grid),
+            WorkspaceView::Sql => {
+                let result = session.sql.result.as_ref().map(sql::Results::active);
+                (result.map(|result| &result.preview), result.filter(|_| query_result).map(|result| &result.widths), &mut session.sql.grid)
+            }
+            WorkspaceView::Structure => return false,
+        };
+        let Some(preview) = preview else { return false };
+        match key {
+            "left" | "right" => {
+                let pinned = widths.is_some_and(|layout| layout.first_pinned(&preview.columns));
+                let widths = widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |widths| widths.widths(&preview.columns, |_| COLUMN_WIDTH));
+                let direction = if key == "left" { -1 } else { 1 };
+                if pinned {
+                    step_unpinned_column(&navigation.x, &widths, direction);
+                } else {
+                    step_column(&navigation.x, &widths, direction);
+                }
+            }
+            "up" | "down" => {
+                let last = preview.rows.len().saturating_sub(1);
+                let strategy = if key == "up" {
+                    navigation.cursor = navigation.cursor.saturating_sub(1);
+                    ScrollStrategy::Top
+                } else {
+                    navigation.cursor = (navigation.cursor + 1).min(last);
+                    ScrollStrategy::Bottom
+                };
+                navigation.y.scroll_to_item(navigation.cursor, strategy);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+}
+
+struct RowLayout<'a> {
+    width: Pixels,
+    widths: &'a [f32],
+    columns: &'a ColumnWindow,
+    names: &'a [String],
+    pinned: Option<(&'a str, &'a ScrollHandle)>,
+    palette: &'a Palette,
+    staged: &'a [edit_ui::Draft],
+}
+
+fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>) -> Option<gpui::Stateful<gpui::Div>> {
+    let RowLayout { width, widths, columns, names, pinned, palette: p, staged } = *layout;
+    let row = preview.rows.get(index)?;
+    let render_cell = |column: usize, cell: &Cell, name: &str| {
+        let change = staged.iter().find_map(|draft| match draft {
+            edit_ui::Draft::Update { row, column: changed, .. } | edit_ui::Draft::SqlServerUpdate { row, column: changed, .. }
+                if *row == index && *changed == column =>
+            {
+                Some(StagedCell::Update)
+            }
+            edit_ui::Draft::Delete { row } if *row == index => Some(StagedCell::Delete),
+            _ => None,
+        });
+        postgres_grid_cell(index, column, cell, name, widths[column], change, p)
+    };
+    let cells = row.iter().enumerate().skip(columns.range.start).take(columns.range.len()).zip(names);
+    let strip = div()
+        .size_full()
+        .flex()
+        .when(columns.before > 0., |row| row.child(div().w(px(columns.before)).flex_none()))
+        .children(cells.map(|((column, cell), name)| render_cell(column, cell, name)))
+        .when(columns.after > 0., |row| row.child(div().w(px(columns.after)).flex_none()));
+    let result = div().id(("postgres-grid-row", index)).w(width).min_w_full().h(px(ROW_HEIGHT)).when(index % 2 == 1, |row| row.bg(c(p.surface)));
+    if let Some((name, scroll)) = pinned {
+        let first = render_cell(0, row.first()?, name).bg(c(if index % 2 == 1 { p.surface } else { p.bg }));
+        Some(result.child(pin_first_column(strip, first, scroll, widths[0]).size_full()))
+    } else {
+        Some(result.child(strip))
+    }
+}
+
+fn postgres_grid_cell(index: usize, column: usize, cell: &Cell, name: &str, width: f32, change: Option<StagedCell>, p: &Palette) -> gpui::Div {
+    let text = postgres_cell_text(cell);
+    let key = format!("postgres-cell-{index}-{column}");
+    let mut semantic = Control::text(t("Database Manager"), key.clone(), accesskit::Role::Cell, format!("{name}: {text}"));
+    let text = if let Some(change) = change {
+        semantic = semantic.description(change.label());
+        change.mark(&text)
+    } else {
+        text
+    };
+    div().debug_selector(|| key.clone()).relative().child(control(semantic)).child(grid_cell_sized(text, matches!(cell, Cell::Null), width, p))
+}
+
+fn postgres_cell_text(cell: &Cell) -> String {
+    display_text(&cell_text(cell))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preview(columns: [&str; 2]) -> Preview {
+        Preview { columns: columns.map(str::to_owned).into(), rows: vec![vec![Cell::Integer(1), Cell::Integer(2)]], more_rows: true, hidden_columns: 0 }
+    }
+
+    #[gpui::test]
+    fn staged_server_change_marks_only_its_cell_and_stays_on_the_data_tab(cx: &mut gpui::TestAppContext) {
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(660.), px(780.)));
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.chrome.panel = None;
+            window.dispatch_action(Box::new(OpenDatabaseManager), cx);
+        });
+        let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+            Some(Page::Database(page)) => page.clone(),
+            _ => panic!("Database Manager did not open"),
+        });
+        page.update_in(cx, |page, window, cx| {
+            let endpoint = Endpoint::parse("reader@127.0.0.1 stage_fixture").unwrap();
+            let relation = RemoteRelation { schema: "public".into(), name: "items".into(), kind: "table".into() };
+            let catalog = RemoteCatalog { relations: vec![relation.clone()], more: false };
+            let mut session = Session::new(endpoint, None, String::new(), catalog, None, window, cx);
+            assert!(session.open_data(relation, cx));
+            session.show_data();
+            session.set_preview(preview(["id", "quantity"]));
+            session.data.edit.drafts.push(edit_ui::Draft::Update { row: 0, column: 1, replacement: Some("3".into()) });
+            page.postgres.session = Some(session);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let description = |cx: &mut gpui::VisualTestContext, label| {
+            let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
+            snapshot.to_tree().nodes.into_iter().find(|(_, node)| node.label() == Some(label)).map(|(_, node)| node.description().map(str::to_owned))
+        };
+        let environment = cx.debug_bounds("database-connection-environment").expect("active server environment should be visible in the compact layout");
+        assert!(environment.right() <= px(660.));
+        assert_eq!(description(cx, "quantity: 2"), Some(Some(t("Staged update").to_owned())));
+        assert_eq!(description(cx, "id: 1"), Some(None));
+        page.update_in(cx, |page, window, cx| {
+            assert!(page.postgres.session.as_mut().unwrap().open_sql(window, cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("database-connection-environment").is_some());
+        assert_eq!(description(cx, "quantity: 2"), None);
+        page.update_in(cx, |page, _, cx| {
+            page.postgres.session.as_mut().unwrap().show_data();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(description(cx, "quantity: 2"), Some(Some(t("Staged update").to_owned())));
+        page.update_in(cx, |page, _, cx| {
+            page.postgres.session.as_mut().unwrap().data.edit.clear();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(description(cx, "quantity: 2"), Some(None));
+    }
+
+    #[gpui::test]
+    fn native_server_column_resize_keeps_table_widths_and_guards_replaced_sql_results(cx: &mut gpui::TestAppContext) {
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(900.), px(780.)));
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.chrome.panel = None;
+            window.dispatch_action(Box::new(OpenDatabaseManager), cx);
+        });
+        cx.run_until_parked();
+        let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+            Some(Page::Database(page)) => page.clone(),
+            _ => panic!("Database Manager did not open"),
+        });
+        page.update_in(cx, |page, window, cx| {
+            let endpoint = Endpoint::parse("reader@127.0.0.1 resize_fixture").unwrap();
+            let relation = RemoteRelation { schema: "public".into(), name: "items".into(), kind: "table".into() };
+            let catalog = RemoteCatalog { relations: vec![relation.clone()], more: false };
+            let mut session = Session::new(endpoint, None, String::new(), catalog, None, window, cx);
+            assert!(session.open_data(relation, cx));
+            session.show_data();
+            session.set_preview(preview(["id", "quantity"]));
+            page.postgres.session = Some(session);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let width = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("postgres-cell-0-0").expect("first server result cell").size.width;
+        let resize_with_keyboard = |cx: &mut gpui::VisualTestContext| {
+            let handle = cx.debug_bounds("database-column-width-0").expect("visible resize handle");
+            cx.simulate_click(handle.center(), gpui::Modifiers::none());
+            cx.simulate_keystrokes("right");
+            cx.run_until_parked();
+        };
+        assert_eq!(width(cx), px(COLUMN_WIDTH));
+        resize_with_keyboard(cx);
+        let resized = width(cx);
+        assert!(resized > px(COLUMN_WIDTH), "keyboard resizing must reflow the rendered table cell");
+        assert_eq!(cx.debug_bounds("postgres-browse-column-0").unwrap().size.width, resized);
+        let key = |session: &Session| GridKey {
+            identity: session.connection_id(),
+            document_id: if session.sql_active() { session.sql.tab_id } else { session.data.id },
+            view: session.view,
+            revision: if session.sql_active() { session.sql.grid.revision } else { session.data.data_grid.revision },
+        };
+        let stale_data = page.read_with(cx, |page, _| key(page.postgres.session.as_ref().unwrap()));
+        page.update_in(cx, |page, window, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            session.data.browse.request.page = 1;
+            session.data.browse.request.filters.push(driver::BrowseFilter { column: "quantity".into(), value: "2".into() });
+            session.set_preview(preview(["id", "quantity"]));
+            assert!(page.fit_postgres_column(stale_data, 0, "id", window).is_none());
+            page.resize_postgres_column(stale_data, 0, 300., cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(width(cx), resized, "refreshing the page keeps width and invalidates old resize events");
+        page.update(cx, |page, cx| {
+            page.postgres.session.as_mut().unwrap().set_preview(preview(["changed", "quantity"]));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(width(cx), px(COLUMN_WIDTH));
+
+        let stale_query = page.update_in(cx, |page, window, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            assert!(session.open_sql(window, cx));
+            session.sql.set_result(sql::SqlMode::Run, preview(["id", "quantity"]), "SELECT 1".into(), Vec::new());
+            cx.notify();
+            key(session)
+        });
+        cx.run_until_parked();
+        assert_eq!(width(cx), px(COLUMN_WIDTH));
+        resize_with_keyboard(cx);
+        assert_eq!(width(cx), resized);
+        page.update(cx, |page, cx| {
+            page.postgres.session.as_mut().unwrap().sql.set_result(sql::SqlMode::Run, preview(["id", "quantity"]), "SELECT 2".into(), Vec::new());
+            page.resize_postgres_column(stale_query, 0, 300., cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(width(cx), resized, "same-layout reruns keep width and invalidate old resize events");
+        page.update(cx, |page, cx| {
+            page.postgres.session.as_mut().unwrap().sql.set_result(sql::SqlMode::Run, preview(["renamed", "quantity"]), "SELECT 3".into(), Vec::new());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(width(cx), px(COLUMN_WIDTH), "different SQL result columns start at their default widths");
+        let divider = cx.debug_bounds("database-column-width-0").unwrap().center();
+        cx.simulate_click(divider, gpui::Modifiers::none());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(width(cx) < px(COLUMN_WIDTH), "fitting the short server SQL result makes room for other columns");
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+        assert_eq!(width(cx), px(COLUMN_WIDTH));
+    }
+
+    #[gpui::test]
+    fn native_server_pin_first_column_survives_scroll_and_matching_documents(cx: &mut gpui::TestAppContext) {
+        use gpui::{ScrollDelta, ScrollWheelEvent, VisualTestContext, point};
+
+        let _english = crate::i18n::LangGuard::set("en");
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(900.), px(780.)));
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.chrome.panel = None;
+            window.dispatch_action(Box::new(OpenDatabaseManager), cx);
+        });
+        cx.run_until_parked();
+        let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+            Some(Page::Database(page)) => page.clone(),
+            _ => panic!("Database Manager did not open"),
+        });
+        let wide = || Preview {
+            columns: (0..12).map(|index| format!("field_{index}")).collect(),
+            rows: vec![(0..12).map(Cell::Integer).collect()],
+            more_rows: false,
+            hidden_columns: 0,
+        };
+        let data_id = page.update_in(cx, |page, window, cx| {
+            let endpoint = Endpoint::parse("reader@127.0.0.1 pin_fixture").unwrap();
+            let relation = RemoteRelation { schema: "public".into(), name: "items".into(), kind: "table".into() };
+            let catalog = RemoteCatalog { relations: vec![relation.clone()], more: false };
+            let mut session = Session::new(endpoint, None, String::new(), catalog, None, window, cx);
+            assert!(session.open_data(relation, cx));
+            session.show_data();
+            session.set_preview(wide());
+            let id = session.data.id;
+            page.postgres.session = Some(session);
+            cx.notify();
+            id
+        });
+        cx.run_until_parked();
+        let toggle = |cx: &mut VisualTestContext| {
+            let button = cx.debug_bounds("database-pin-first-column").expect("pin control");
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        let state = |cx: &mut VisualTestContext| {
+            // Read the controls from the last painted frame without drawing a new one.
+            let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some("Pin first column"))
+                .and_then(|(_, node)| node.toggled().map(|toggled| (toggled, node.description().map(str::to_owned))))
+        };
+        let unpinned = Some((accesskit::Toggled::False, None));
+        let pinned = Some((accesskit::Toggled::True, None));
+        let x = |cx: &mut VisualTestContext, cell: &'static str| cx.debug_bounds(cell).expect("painted server cell").left();
+        let verify_scroll = |cx: &mut VisualTestContext, grid: &'static str| {
+            let first = x(cx, "postgres-cell-0-0");
+            let fourth = x(cx, "postgres-cell-0-3");
+            let bounds = cx.debug_bounds(grid).unwrap();
+            cx.simulate_event(ScrollWheelEvent { position: bounds.center(), delta: ScrollDelta::Pixels(point(px(-260.), px(0.))), ..Default::default() });
+            cx.run_until_parked();
+            assert!((first - x(cx, "postgres-cell-0-0")).abs() <= px(1.));
+            assert!(fourth - x(cx, "postgres-cell-0-3") > px(200.));
+            let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+            assert_eq!(
+                tree.nodes.iter().filter(|(_, node)| node.role() == accesskit::Role::Cell && node.label() == Some("field_0: 0")).count(),
+                1,
+                "the pinned cell has exactly one accessible identity"
+            );
+        };
+        assert_eq!(state(cx), unpinned);
+        toggle(cx);
+        assert_eq!(state(cx), pinned);
+        verify_scroll(cx, "postgres-grid");
+        let sql_id = page.update_in(cx, |page, window, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            assert!(session.open_sql(window, cx));
+            session.sql.set_result(sql::SqlMode::Run, wide(), "SELECT 1".into(), Vec::new());
+            cx.notify();
+            session.sql.tab_id
+        });
+        cx.run_until_parked();
+        assert_eq!(state(cx), unpinned, "the SQL document starts with its own pin state");
+        toggle(cx);
+        verify_scroll(cx, "postgres-sql-grid");
+
+        page.update(cx, |page, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            assert!(session.select_document(data_id, DocumentKind::Data));
+            session.set_preview(wide());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(state(cx), pinned, "refreshing the same table shape keeps its pin without a space hint");
+        page.update(cx, |page, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            assert!(session.select_document(sql_id, DocumentKind::Sql));
+            session.sql.set_result(sql::SqlMode::Run, wide(), "SELECT 2".into(), Vec::new());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(state(cx), pinned, "rerunning the same SQL shape keeps its pin without a space hint");
+
+        let first_width = 600.;
+        cx.simulate_resize(gpui::size(px(1280.), px(780.)));
+        page.update(cx, |page, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            let result = session.sql.result.as_mut().unwrap().active_mut();
+            assert!(result.widths.set(&result.preview.columns, 0, first_width, COLUMN_WIDTH));
+            cx.notify();
+        });
+        let fits = |cx: &VisualTestContext| page.read_with(cx, |page, _| pin_fits(&page.postgres.session.as_ref().unwrap().sql.grid.x, first_width));
+        cx.run_until_parked();
+        assert!(fits(cx), "the wide viewport accommodates the resized pinned column");
+        assert_eq!(state(cx), pinned);
+        cx.simulate_resize(gpui::size(px(660.), px(780.)));
+        cx.run_until_parked();
+        assert!(!fits(cx), "the narrow viewport leaves too little room beside the pin");
+        assert_eq!(state(cx), Some((accesskit::Toggled::True, Some("The column will be pinned when the grid has more room.".to_owned()))));
+        cx.simulate_resize(gpui::size(px(1280.), px(780.)));
+        cx.run_until_parked();
+        assert!(fits(cx));
+        assert_eq!(state(cx), pinned, "the pin resumes without a space hint when the grid grows");
+
+        cx.simulate_resize(gpui::size(px(660.), px(780.)));
+        page.update(cx, |page, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            let mut long = wide();
+            long.rows[0][0] = Cell::Text { value: "x".repeat(180), complete: true };
+            session.sql.set_result(sql::SqlMode::Run, long, "SELECT 3".into(), Vec::new());
+            let result = session.sql.result.as_mut().unwrap().active_mut();
+            assert!(result.widths.set(&result.preview.columns, 0, COLUMN_WIDTH, COLUMN_WIDTH));
+            session.sql.grid.x.set_offset(point(px(-900.), px(0.)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(state(cx), pinned);
+        let divider = cx.debug_bounds("database-column-width-0").unwrap().center();
+        cx.simulate_click(divider, gpui::Modifiers::none());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            let session = page.postgres.session.as_ref().unwrap();
+            let result = session.sql.result.as_ref().unwrap().active();
+            let fitted = result.widths.widths(&result.preview.columns, |_| COLUMN_WIDTH)[0];
+            let scroll = &session.sql.grid.x;
+            let edge = px(fitted) + scroll.offset().x;
+            let viewport = scroll.bounds().size.width;
+            assert_eq!(fitted, 640.);
+            assert!(!pin_fits(scroll, fitted));
+            assert!(edge >= px(8.) && edge <= viewport + px(1.), "the focused divider moved outside the viewport: {edge:?} / {viewport:?}");
+        });
+
+        page.update(cx, |page, cx| {
+            let session = page.postgres.session.as_mut().unwrap();
+            let mut changed = wide();
+            changed.columns[0] = "different".into();
+            session.sql.set_result(sql::SqlMode::Run, changed, "SELECT 3".into(), Vec::new());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(state(cx), unpinned);
+        page.update(cx, |page, cx| {
+            page.postgres.session.as_mut().unwrap().sql.set_result(sql::SqlMode::Explain, wide(), "SELECT 3".into(), Vec::new());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(state(cx), None, "query plans have no pin control");
+    }
+}

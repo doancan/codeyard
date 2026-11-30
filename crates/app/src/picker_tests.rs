@@ -13,6 +13,84 @@ fn shortcut(key: &str) -> String {
 }
 
 #[gpui::test]
+fn picker_pinned_actions_stay_above_search_and_prefer_the_first_match(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (picker, cx) = cx.add_window_view(|_, cx| {
+        let items = ["Filter", "Export", "Alpha", "Order Total"].map(|label| PickItem { label: label.into(), detail: None, keys: None }).to_vec();
+        Picker::new(vec![Source::List { prefix: "", items }], "", "", Some(Pick::Item { source: 0, index: 2 }), cx).with_pinned_items(0, 2, "No matches")
+    });
+    picker.update_in(cx, |picker, window, cx| {
+        window.focus(&picker.focus_handle(cx));
+        assert_eq!(picker.a11y_view(4, window).selected, Some(2));
+    });
+    cx.simulate_input("Order Total");
+    picker.update_in(cx, |picker, window, cx| {
+        let rows = picker.a11y_view(4, window);
+        assert_eq!(rows.selected, Some(2));
+        assert_eq!(picker.visible_items(0).collect::<Vec<_>>(), vec![0, 1, 3]);
+
+        picker.set_query("Nothing here".to_owned(), cx);
+        assert_eq!(picker.labels(), ["Filter", "Export", "No matches"]);
+        assert_eq!(picker.a11y_view(4, window).selected, Some(2));
+        assert_eq!(picker.visible_items(0).collect::<Vec<_>>(), vec![0, 1]);
+    });
+}
+
+#[gpui::test]
+fn picker_many_selection_keeps_original_indices_through_filtering(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    crate::qa_workbench_tests::globals(cx);
+    let (picker, cx) = cx.add_window_view(|_, cx| {
+        let items = ["Alpha", "Beta", "Order Total"].map(|label| PickItem { label: label.into(), detail: None, keys: None }).to_vec();
+        Picker::new(vec![Source::List { prefix: "", items }], "", "", None, cx).with_many_selection([2, 2, 99])
+    });
+    picker.update_in(cx, |picker, window, cx| {
+        window.focus(&picker.focus_handle(cx));
+        assert_eq!(picker.a11y_view(3, window).checked, Some(vec![false, false, true]));
+    });
+    let results = Rc::new(RefCell::new(Vec::new()));
+    let events = results.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&picker, move |_, event, _| match event {
+            PickerEvent::ConfirmMany(indices) => events.borrow_mut().push(Some(indices.clone())),
+            PickerEvent::Dismiss => events.borrow_mut().push(None),
+            _ => {}
+        })
+    });
+
+    cx.simulate_input("Order Total");
+    assert_eq!(picker.read_with(cx, |picker, _| (picker.query().to_owned(), picker.labels())), ("Order Total".into(), vec!["Order Total".into()]));
+    cx.simulate_keystrokes("tab enter escape");
+    assert_eq!(results.borrow().as_slice(), [Some(vec![]), None]);
+
+    picker.update(cx, |picker, cx| picker.set_query("Alpha".into(), cx));
+    cx.simulate_keystrokes("tab");
+    picker.update(cx, |picker, cx| picker.set_query("Order Total".into(), cx));
+    cx.run_until_parked();
+    let row = picker.update_in(cx, |picker, window, _| {
+        let frame = picker.a11y_view(1, window).frames[0].expect("filtered row is painted");
+        let scale = window.scale_factor();
+        point(px((frame.x0 + frame.x1) as f32 / (2. * scale)), px((frame.y0 + frame.y1) as f32 / (2. * scale)))
+    });
+    cx.simulate_click(row, gpui::Modifiers::none());
+    assert_eq!(results.borrow().as_slice(), [Some(vec![]), None], "a click toggles without confirming");
+    picker.update_in(cx, |picker, window, cx| {
+        assert_eq!(picker.a11y_view(1, window).checked, Some(vec![true]));
+        picker.a11y_choose(0, true, cx);
+        assert_eq!(picker.a11y_view(1, window).checked, Some(vec![false]));
+        picker.a11y_choose(0, true, cx);
+        picker.set_query("No result".into(), cx);
+        assert!(picker.rows.is_empty());
+    });
+    cx.run_until_parked();
+    let apply = cx.debug_bounds("picker-apply").expect("Apply stays visible even if all checked items are filtered out");
+    cx.simulate_click(apply.center(), gpui::Modifiers::none());
+    assert_eq!(results.borrow().as_slice(), [Some(vec![]), None, Some(vec![0, 2])]);
+}
+
+#[gpui::test]
 fn picker_select_all_replaces_a_remote_folder_path(cx: &mut gpui::TestAppContext) {
     let (p, cx) = setup(cx, Source::Dirs { items: Vec::new(), status: "".into() }, "/home/user/");
     cx.simulate_keystrokes(&shortcut("a"));

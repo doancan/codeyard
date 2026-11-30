@@ -136,7 +136,7 @@ impl SearchEditor {
                 cx.emit(SearchEditorEvent::Changed);
             }
             FieldEvent::Submit => cx.emit(SearchEditorEvent::Preview),
-            FieldEvent::Escape => {}
+            FieldEvent::Escape | FieldEvent::SubmitAtCursor { .. } => {}
         }));
         let rows = doc.rows();
         SearchEditor {

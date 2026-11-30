@@ -12,7 +12,7 @@ use wit_parser::{Resolve, SourceMap, Stability, Type, TypeDefKind, TypeOwner};
 use super::*;
 
 /// The last released API: its WIT as committed under `released/`.
-const RELEASED: &str = "1.0.0";
+const RELEASED: &str = "1.1.0";
 
 fn released_files() -> Vec<(String, String)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("released").join(RELEASED);
@@ -226,7 +226,7 @@ fn as_version(files: Vec<(String, String)>, v: &str) -> Vec<(String, String)> {
 #[test]
 fn a_removed_function_fails_the_check() {
     let removed = edited("permissions.wit", "  @since(version = 1.0.0)\n  set: func(key: string, value: string) -> ticket;\n", "");
-    let problems = diff(&current_files(), &as_version(removed, "1.1.0"));
+    let problems = diff(&current_files(), &as_version(removed, "1.3.0"));
     assert_eq!(problems, vec!["secrets/set was removed"]);
 }
 
@@ -258,17 +258,17 @@ fn an_added_function_passes_the_check() {
 fn a_changed_signature_or_type_fails_the_check() {
     let changed = edited("permissions.wit", "  get: func(key: string) -> ticket;", "  get: func(key: string, fallback: string) -> ticket;");
     assert_eq!(
-        diff(&current_files(), &as_version(changed, "1.1.0")),
+        diff(&current_files(), &as_version(changed, "1.3.0")),
         vec!["secrets/get changed: func(key: string) -> secrets.ticket became func(key: string, fallback: string) -> secrets.ticket"]
     );
     // A new case in a released variant breaks components built against the old one.
     let case = edited("types.wit", "    timeout,\n", "    timeout,\n    busy,\n");
-    let problems = diff(&current_files(), &as_version(case, "1.1.0"));
+    let problems = diff(&current_files(), &as_version(case, "1.3.0"));
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].starts_with("types.error changed: variant"), "{problems:?}");
     // A new field in a released record, too.
     let field = edited("types.wit", "    character: u32,\n", "    character: u32,\n    offset: u32,\n");
-    assert!(diff(&current_files(), &as_version(field, "1.1.0")).iter().any(|p| p.starts_with("types.position changed")));
+    assert!(diff(&current_files(), &as_version(field, "1.3.0")).iter().any(|p| p.starts_with("types.position changed")));
 }
 
 #[test]

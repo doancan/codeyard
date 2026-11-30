@@ -464,7 +464,7 @@ fn reconnects_and_terminal_continues() {
         std::thread::spawn(move || reg.serve_connection(req_r, Killable { inner: resp_w, dead }));
         Ok(Transport::pipes(Box::new(resp_r), Box::new(req_w)))
     });
-    let host = RemoteHost::connect(connector, "pencere-1".into(), "test").unwrap();
+    let host = RemoteHost::connect(connector, "pencere-1".into(), "ssh://fixture").unwrap();
     let status = host.status_events();
     let pty = host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap();
     // Piped process like a language server: can't survive a drop, gets terminated.
@@ -503,6 +503,61 @@ fn reconnects_and_terminal_continues() {
     let again = host.proc_spawn("cat", Vec::new(), None).unwrap();
     host.proc_input(again.id, b"tekrar\n".to_vec());
     assert_eq!(again.events.recv_timeout(wait).unwrap(), PtyEvent::Output(b"tekrar\n".to_vec()));
+}
+
+#[test]
+fn automatic_ssh_reconnect_refuses_changed_hostname_or_home() {
+    crate::use_skipping_clock();
+    for (label, hostname, home, rejected) in [
+        ("ssh://fixture", "replacement", "/accounts/example", true),
+        ("ssh://fixture", "original", "/accounts/other", true),
+        ("docker://fixture", "replacement", "/accounts/other", false),
+    ] {
+        let (drop_first, first_closed) = mpsc::channel();
+        let first_closed = Mutex::new(Some(first_closed));
+        let connector: Connector = Arc::new(move || {
+            let first = first_closed.lock().unwrap().take();
+            let (req_r, req_w) = std::io::pipe().unwrap();
+            let (resp_r, mut resp_w) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                let mut req = BufReader::new(req_r);
+                let hello: Frame<Request> = proto::read_frame(&mut req).unwrap().unwrap();
+                assert!(matches!(hello.body, Request::Hello { .. }));
+                let info = HostInfo {
+                    version: proto::VERSION,
+                    os: "linux".into(),
+                    arch: "test".into(),
+                    home: if first.is_some() { "/accounts/example" } else { home }.into(),
+                    hostname: if first.is_some() { "original" } else { hostname }.into(),
+                    resumed: false,
+                };
+                proto::write_frame(&mut resp_w, &Frame { id: hello.id, body: Response::Hello(info) }).unwrap();
+                if let Some(first) = first {
+                    first.recv().unwrap();
+                } else {
+                    while let Ok(Some(Frame { id, body })) = proto::read_frame::<Request>(&mut req) {
+                        if proto::write_frame(&mut resp_w, &Frame { id, body: agent::handle(body) }).is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+            Ok(Transport::pipes(Box::new(resp_r), Box::new(req_w)))
+        });
+        let host = RemoteHost::connect(connector, "workspace".into(), label).unwrap();
+        let status = host.status_events();
+        drop_first.send(()).unwrap();
+        let wait = std::time::Duration::from_secs(10);
+        assert!(matches!(status.recv_timeout(wait).unwrap(), ConnStatus::Reconnecting { .. }));
+        let result = status.recv_timeout(wait).unwrap();
+        if rejected {
+            assert!(matches!(result, ConnStatus::Lost(ref why) if why.contains("host or account changed")), "{result:?}");
+            assert!(host.stat("/").unwrap_err().to_string().contains("host or account changed"));
+        } else {
+            assert_eq!(result, ConnStatus::Connected { resumed: false });
+            assert!(host.stat("/").is_ok());
+        }
+    }
 }
 
 #[test]

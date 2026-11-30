@@ -39,7 +39,7 @@ impl Workbench {
         items
             .into_iter()
             .map(|(panel, label, badge)| {
-                let shown = self.chrome.panel == Some(panel)
+                let shown = self.primary_side_view() == Some(panel)
                     || (panel == Panel::Containers && self.tabs.page_active && matches!(self.tabs.page, Some(Page::Containers)));
                 (panel, label, badge, shown)
             })
@@ -52,7 +52,14 @@ impl Workbench {
             self.show_containers(cx);
             return;
         }
-        self.chrome.panel = if self.chrome.panel == Some(panel) { None } else { Some(panel) };
+        if panel == Panel::Explorer && self.uses_database_explorer_layout() {
+            self.chrome.database_explorer_open = !self.chrome.database_explorer_open;
+        } else {
+            self.chrome.panel = if self.chrome.panel == Some(panel) { None } else { Some(panel) };
+            if self.database_page_active() && !self.chrome.in_secondary.contains(&panel) && !self.in_view_window(panel) {
+                self.chrome.database_explorer_open = self.chrome.panel == Some(Panel::Explorer);
+            }
+        }
         if self.view_shown(Panel::Explorer) {
             window.focus(&self.roots.primary.focus_handle(cx));
         }
@@ -72,20 +79,23 @@ impl Workbench {
     }
 
     pub(super) fn activity_bar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |(panel, label, badge, selected): (Panel, &'static str, usize, bool), cx: &mut Context<Self>| {
-            let id = super::a11y::view_part(panel);
+        let item = |(panel, label, badge, selected): (Option<Panel>, &'static str, usize, bool), cx: &mut Context<Self>| {
+            let id = panel.map_or("act-database", super::a11y::view_part);
             let name = match panel {
-                Panel::Explorer => "files",
-                Panel::Search => "search",
-                Panel::Scm => "git-branch",
-                Panel::Debug => "bug-play",
-                Panel::Testing => "flask-conical",
-                Panel::Remote => "screen-share",
-                Panel::Extensions => "blocks",
+                Some(Panel::Explorer) => "files",
+                Some(Panel::Search) => "search",
+                Some(Panel::Scm) => "git-branch",
+                Some(Panel::Debug) => "bug-play",
+                Some(Panel::Testing) => "flask-conical",
+                Some(Panel::Remote) => "screen-share",
+                Some(Panel::Extensions) => "blocks",
+                None => "file-data",
                 _ => "server",
             };
-            // Dragged onto the other side bar, the view moves there.
-            self.view_drag(panel, div().id(id), cx)
+            div()
+                .id(id)
+                // A side view can be dragged to the other side bar.
+                .when_some(panel, |element, panel| self.view_drag(panel, element, cx))
                 .debug_selector(|| id.to_string())
                 .group(id)
                 .relative()
@@ -133,7 +143,13 @@ impl Workbench {
                     )
                 })
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into())
-                .on_click(cx.listener(move |this, _, window, cx| this.activity_click(panel, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(panel) = panel {
+                        this.activity_click(panel, window, cx);
+                    } else {
+                        this.open_database_manager(window, cx);
+                    }
+                }))
         };
         // `tip`: tooltip only while the menu is closed so it can't cover the open menu's last row (native apps hide it too).
         let bottom = |id: &'static str, name: &'static str, label: SharedString, badge: Option<(u32, bool)>, tip: bool, cx: &Context<Self>| {
@@ -244,9 +260,14 @@ impl Workbench {
             .children({
                 let items = self.activity_items(cx);
                 let (own, containers): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.0 != Panel::Containers);
-                let mut out: Vec<gpui::AnyElement> = own.into_iter().map(|i| item(i, cx).into_any_element()).collect();
+                let render_panel = |(panel, label, badge, shown), cx: &mut Context<Self>| item((Some(panel), label, badge, shown), cx).into_any_element();
+                let mut out: Vec<gpui::AnyElement> = own.into_iter().map(|panel| render_panel(panel, cx)).collect();
                 out.extend(self.ext_view_activity_items(p, cx).into_iter().map(|e| e.into_any_element()));
-                out.extend(containers.into_iter().map(|i| item(i, cx).into_any_element()));
+                out.extend(containers.into_iter().map(|panel| render_panel(panel, cx)));
+                if cx.global::<Settings>().database_enabled {
+                    let shown = self.tabs.page_active && matches!(self.tabs.page, Some(Page::Database(_)));
+                    out.push(item((None, crate::i18n::t("Database Manager"), 0, shown), cx).into_any_element());
+                }
                 out
             });
         div()

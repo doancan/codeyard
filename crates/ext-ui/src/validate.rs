@@ -5,7 +5,10 @@ use std::fmt;
 
 use ext_manifest::{is_deceptive, limits};
 
-use crate::{Element, HttpsUrl, IconName, ImageSource, Key, Kind, Node, PageToken, Space};
+use crate::{
+    CODE_SUGGESTION_INSERT_BYTES, CODE_SUGGESTION_LABEL_BYTES, CODE_SUGGESTION_LIMIT, CODE_SUGGESTION_TOTAL_BYTES, Element, HttpsUrl, IconName, ImageSource,
+    Key, Kind, Node, PageToken, Space,
+};
 
 /// Reporting stops after this many problems; the first ones are enough to fix the view.
 pub const MAX_PROBLEMS: usize = 100;
@@ -64,6 +67,14 @@ impl Validator {
             self.key("the key", k);
         } else if kind.is_interactive() && !(kind == Kind::Tree && parent == Some(Kind::Tree)) {
             self.problem(format!("a {kind} needs a key"));
+        }
+        if kind == Kind::CodeSuggestions {
+            if parent != Some(Kind::CodeInput) {
+                self.problem("code-suggestions belongs directly under a code-input");
+            }
+            if node.key.is_some() {
+                self.problem("code-suggestions has no key");
+            }
         }
         self.element(&node.element);
         self.children(node, kind);
@@ -131,6 +142,12 @@ impl Validator {
             }
         }
         match &node.element {
+            Element::CodeInput { .. } if n > 1 || node.children.first().is_some_and(|child| child.kind() != Kind::CodeSuggestions) => {
+                self.problem("a code-input takes at most one code-suggestions child");
+            }
+            Element::Split {} if n != 2 => {
+                self.problem("a split needs two children, the navigator and the content");
+            }
             Element::Table { columns, .. } => {
                 for (i, row) in node.children.iter().enumerate() {
                     if row.kind() != Kind::Row {
@@ -192,10 +209,24 @@ impl Validator {
                     self.icon(i);
                 }
             }
-            Element::TextInput { label, placeholder, value, .. } => {
+            Element::TextInput { label, placeholder, value, .. } | Element::CodeInput { label, placeholder, value, .. } => {
                 self.label("the label", label);
                 self.body("the placeholder", placeholder);
                 self.body("the value", value);
+            }
+            Element::CodeSuggestions { items } => {
+                if items.len() > CODE_SUGGESTION_LIMIT {
+                    self.problem(format!("has {} suggestions; the limit is {CODE_SUGGESTION_LIMIT}", items.len()));
+                }
+                let mut bytes = 0;
+                for item in items.iter().take(CODE_SUGGESTION_LIMIT) {
+                    self.suggestion_text("a suggestion label", &item.label, CODE_SUGGESTION_LABEL_BYTES);
+                    self.suggestion_text("suggestion insertion text", &item.insert_text, CODE_SUGGESTION_INSERT_BYTES);
+                    bytes += item.label.len() + item.insert_text.len();
+                }
+                if bytes > CODE_SUGGESTION_TOTAL_BYTES {
+                    self.problem(format!("uses {bytes} bytes for suggestions; the limit is {CODE_SUGGESTION_TOTAL_BYTES}"));
+                }
             }
             Element::Checkbox { label, .. } | Element::List { label, .. } => self.label("the label", label),
             Element::Select { label, options, selected, .. } => {
@@ -270,7 +301,7 @@ impl Validator {
                     self.url(u);
                 }
             }
-            Element::Divider => {}
+            Element::Divider | Element::Split {} => {}
             Element::EmptyState { title, text, icon } => {
                 self.label("the title", title);
                 self.body("the text", text);
@@ -289,6 +320,16 @@ impl Validator {
         } else if s.chars().count() > limits::UI_LABEL_LEN {
             self.problem(format!("{what} is longer than {} characters", limits::UI_LABEL_LEN));
         } else if let Some(c) = s.chars().find(|&c| is_deceptive(c)) {
+            self.problem(format!("{what} contains the invisible or control character U+{:04X}", c as u32));
+        }
+    }
+
+    fn suggestion_text(&mut self, what: &str, text: &str, max_bytes: usize) {
+        if text.trim().is_empty() {
+            self.problem(format!("{what} is empty"));
+        } else if text.len() > max_bytes {
+            self.problem(format!("{what} is longer than {max_bytes} bytes"));
+        } else if let Some(c) = text.chars().find(|&c| is_deceptive(c) || matches!(c, '\u{2028}' | '\u{2029}')) {
             self.problem(format!("{what} contains the invisible or control character U+{:04X}", c as u32));
         }
     }

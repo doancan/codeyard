@@ -820,6 +820,20 @@ fn hover_and_completion_declare_languages_and_trigger_characters() {
 }
 
 #[test]
+fn completion_trigger_words_are_bounded_and_case_insensitive() {
+    let manifest = |words: &str| with(&format!("[code]\nentry = \"Cargo.toml\"\n[[completion]]\nlanguages = [\"sql\"]\ntrigger-words = [{words}]\n"));
+    let parsed = parse(&manifest(r#""FROM", "from", "JOIN""#)).unwrap();
+    assert_eq!(parsed.contributions.completion[0].trigger_words, ["from", "join"]);
+    for bad in [r#""""#, r#""FROM JOIN""#, r#""a.b""#, r#""FŘOM""#, r#""012""#] {
+        assert_eq!(codes(&manifest(bad)), vec![Code::BadContribution], "{bad}");
+    }
+    let long = format!(r#""{}""#, "a".repeat(33));
+    assert_eq!(codes(&manifest(&long)), vec![Code::BadContribution]);
+    let many = [r#""from""#; 17].join(", ");
+    assert_eq!(codes(&manifest(&many)), vec![Code::BadContribution]);
+}
+
+#[test]
 fn code_lenses_and_inlay_hints_declare_languages_and_start_the_extension_for_them() {
     let m = parse(&with("[code]\nentry = \"Cargo.toml\"\n[[code-lens]]\nlanguages = [\"rust\"]\n[[inlay-hints]]\nlanguages = [\"toml\", \"rust\"]\n")).unwrap();
     let c = &m.contributions;

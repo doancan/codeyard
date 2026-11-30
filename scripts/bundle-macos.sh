@@ -10,28 +10,33 @@
 # AGENTS_DIR=<dir>: the codeyard-agent-<triple> files whose SHA-256 the app records (crates/app/build.rs). The agents are
 # not put into the bundle: a server downloads them from the release of this version (or the app does and copies them over
 # ssh), so a release must publish these same files (release.yml, publish job).
-# PREBUILT=1: do not compile; bundle, sign and pack the codeyard, cyx and codeyard-exthost binaries that are already in
-# target/release (release.yml reuses the ones built from the same sources on develop, so a release only signs).
+# PREBUILT=1: use the app, helpers and database-driver notices from target/release.
+# The database companion requires macOS 13 or newer. The rest of the app retains its deployment target.
 # Licence texts (scripts/licenses.sh) go into Contents/Resources/licenses/ and the DMG's Licenses/ folder.
 # Icon source: crates/app/assets/macos/codeyard.svg (1024x1024, transparent corners).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+release_dir="${CARGO_TARGET_DIR:-target}/release"
 scripts/licenses.sh
 if [ "${PREBUILT:-0}" = 1 ]; then
-  # The three binaries are already in target/release (a release restores the ones an earlier build of the same sources made).
-  for f in codeyard cyx codeyard-exthost; do
-    [ -x "target/release/$f" ] || { echo "bundle-macos: PREBUILT=1 but target/release/$f is missing" >&2; exit 1; }
+  for f in codeyard cyx codeyard-exthost codeyard-database-driver; do
+    [ -x "$release_dir/$f" ] || { echo "bundle-macos: PREBUILT=1 but target/release/$f is missing" >&2; exit 1; }
   done
+  [ -s "$release_dir/database-driver-licenses.txt" ] || {
+    echo "bundle-macos: PREBUILT=1 but database-driver notices are missing" >&2; exit 1;
+  }
 else
   cargo build --release -q -p app -p cyx -p ext-host
+  scripts/build-database-driver.sh "$release_dir"
+  python3 scripts/database-driver-licenses.py "$release_dir/database-driver-licenses.txt"
 fi
-BIN=target/release/codeyard
+BIN="$release_dir/codeyard"
 VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c \
   'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="app"))')
-APP=target/release/Codeyard.app
-TMP=$(mktemp -d)
+APP="$release_dir/Codeyard.app"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/codeyard-bundle.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 # SVG -> 1024 px PNG (sips keeps the transparency), then the iconset sizes.
@@ -49,13 +54,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/codeyard"
 # `cyx`, the extension authors' tool: beside the app so it finds it, and linked into PATH by
 # "Extensions: Install cyx Command in PATH".
-cp target/release/cyx "$APP/Contents/MacOS/cyx"
+cp "$release_dir/cyx" "$APP/Contents/MacOS/cyx"
 # `codeyard-exthost`, which runs code extensions: the only binary with wasmtime, and the only one with a
 # hardened-runtime exception (crates/ext-host/exthost.entitlements).
-cp target/release/codeyard-exthost "$APP/Contents/MacOS/codeyard-exthost"
+cp "$release_dir/codeyard-exthost" "$APP/Contents/MacOS/codeyard-exthost"
+cp "$release_dir/codeyard-database-driver" "$APP/Contents/MacOS/codeyard-database-driver"
 cp "$TMP/Codeyard.icns" "$APP/Contents/Resources/Codeyard.icns"
 # Licence texts: inside the bundle (before signing, so the seal covers them) and again at the DMG root.
 scripts/licenses.sh copy "$APP/Contents/Resources/licenses"
+cp "$release_dir/database-driver-licenses.txt" "$APP/Contents/Resources/licenses/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -123,16 +130,18 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then sign_args+=(--timestamp); fi
 # A nested executable is signed on its own before the bundle seal (notarization checks each one).
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/cyx"
 codesign "${sign_args[@]}" --entitlements crates/ext-host/exthost.entitlements "$APP/Contents/MacOS/codeyard-exthost"
+codesign "${sign_args[@]}" --identifier com.codeyard.database-driver "$APP/Contents/MacOS/codeyard-database-driver"
 codesign "${sign_args[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 
 # DMG: the app plus an Applications link for drag-and-drop install.
-DMG=target/release/Codeyard.dmg
+DMG="$release_dir/Codeyard.dmg"
 STAGE="$TMP/dmg"
 mkdir "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 scripts/licenses.sh copy "$STAGE/Licenses"
+cp "$release_dir/database-driver-licenses.txt" "$STAGE/Licenses/"
 rm -f "$DMG"
 hdiutil create -quiet -volname Codeyard -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 [ -n "${SIGN_IDENTITY:-}" ] && codesign --timestamp --sign "$SIGN_IDENTITY" "$DMG"

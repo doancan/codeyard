@@ -261,6 +261,7 @@ impl Render for Workbench {
                 Page::Extension => self.extension_page(&p, cx),
                 Page::ExtensionInspector => self.extension_inspector(&p, cx),
                 Page::Settings(view) => view.into_any_element(),
+                Page::Database(view) => view.into_any_element(),
                 Page::Markdown(view) => view.into_any_element(),
                 Page::Shortcuts(view) => view.into_any_element(),
                 Page::LanguageServices(view) => view.into_any_element(),
@@ -279,7 +280,7 @@ impl Render for Workbench {
         // A view asked for in the primary side bar that lives in the secondary one opens there.
         self.place_views();
         self.place_window_views(window, cx);
-        let sidebar = self.chrome.panel.map(|panel| self.side_view(panel, &p, cx));
+        let sidebar = self.primary_side_view().map(|panel| self.side_view(panel, &p, cx));
         let secondary = self.chrome.secondary.map(|panel| self.side_view(panel, &p, cx));
         // While a view is dragged: drop zones over each side (at least `ZONE_MIN` wide, also where no side bar is open).
         const ZONE_MIN: f32 = 180.;
@@ -513,6 +514,25 @@ impl Render for Workbench {
                 };
                 d.children(self.menu_layer(menu_top, cx)).children(self.picker_layer(picker_top, cx))
             })
+    }
+}
+
+pub struct Tooltip(pub SharedString);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *palette(cx);
+        div()
+            .font_family(ui::UI_FONT)
+            .text_size(px(text::XS.0))
+            .px(px(theme::SPACE[4]))
+            .py(px(theme::SPACE[2]))
+            .bg(c(p.surface_raised))
+            .border_1()
+            .border_color(c(p.border))
+            .rounded(px(theme::radius::MD))
+            .text_color(c(p.text))
+            .child(self.0.clone())
     }
 }
 

@@ -326,6 +326,14 @@ impl Context {
         sys::env()
     }
 
+    /// The current SSH workspace target's opaque identity, if known.
+    ///
+    /// Returns `None` for local workspaces. Use the identifier to scope persisted
+    /// extension state.
+    pub fn workspace_host_id(&self) -> Option<String> {
+        sys::workspace_host_id()
+    }
+
     /// A setting declared in the manifest, as `T`; none when unset and without a default.
     pub fn setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         match sys::setting(key) {
@@ -670,6 +678,19 @@ impl Storage {
 
     pub fn set(&self, key: &str, value: &[u8]) -> Result<()> {
         sys::storage_set(key, value)
+    }
+
+    /// Atomically replaces a value only when it still matches the expected bytes (API 1.2).
+    ///
+    /// Pass `None` as `expected` to match a missing key and as `replacement` to delete it.
+    /// An empty slice matches a present value of length zero. `Ok(false)` means another
+    /// value was present and the store kept it. Re-read after a conflict.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid key, a replacement over the storage quota, or a storage failure.
+    pub fn compare_and_set(&self, key: &str, expected: Option<&[u8]>, replacement: Option<&[u8]>) -> Result<bool> {
+        sys::storage_compare_and_set(key, expected, replacement)
     }
 
     pub fn get_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {

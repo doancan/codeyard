@@ -78,11 +78,15 @@ pub struct State {
     /// Documents open in editors, for document watches.
     pub documents: BTreeMap<Uri, Document>,
     pub untrusted: bool,
+    pub remote_workspace: bool,
+    pub workspace_host_id: Option<String>,
+    pub workspace_folders: Option<Vec<Uri>>,
     /// The workspace's machine cannot be reached, as over an SSH connection that dropped.
     pub host_away: bool,
     pub files: BTreeMap<Uri, Vec<u8>>,
     pub http: Vec<HttpFixture>,
     pub processes: Vec<(String, Vec<String>, ProcessFixture)>,
+    pub next_processes: Vec<(String, Vec<String>, ProcessFixture)>,
     pub active: Option<Document>,
     pub selections: Vec<Range>,
     pub settings: BTreeMap<String, Option<String>>,
@@ -375,7 +379,12 @@ impl State {
             }
             Call::Spawn(c) => {
                 self.ran.push(c.clone());
-                let fixture = self.processes.iter().find(|(p, a, _)| *p == c.program && *a == c.args).map(|(_, _, f)| f.clone());
+                let matches = |(program, args, _): &(String, Vec<String>, ProcessFixture)| *program == c.program && *args == c.args;
+                let fixture = if let Some(index) = self.next_processes.iter().position(matches) {
+                    Some(self.next_processes.remove(index).2)
+                } else {
+                    self.processes.iter().find(|entry| matches(entry)).map(|(_, _, fixture)| fixture.clone())
+                };
                 match fixture {
                     Some(f) => {
                         let mut events = Vec::new();
@@ -590,9 +599,10 @@ impl Host for Shared {
     }
 
     fn env(&mut self) -> Env {
+        let state = self.0.borrow();
         Env {
             codeyard_version: "0.5.0".into(),
-            api_version: "1.1.0".into(),
+            api_version: "1.3.0".into(),
             language: "en".into(),
             theme: ThemeKind::Dark,
             platform: if cfg!(target_os = "macos") {
@@ -602,9 +612,13 @@ impl Host for Shared {
             } else {
                 Platform::Linux
             },
-            remote: false,
-            workspace_trusted: !self.0.borrow().untrusted,
+            remote: state.remote_workspace,
+            workspace_trusted: !state.untrusted,
         }
+    }
+
+    fn workspace_host_id(&mut self) -> Option<String> {
+        self.0.borrow().workspace_host_id.clone()
     }
 
     fn setting(&mut self, key: &str) -> Option<String> {
@@ -633,9 +647,28 @@ impl Host for Shared {
         self.0.borrow().storage.keys().cloned().collect()
     }
 
+    fn storage_compare_and_set(&mut self, key: &str, expected: Option<&[u8]>, replacement: Option<&[u8]>) -> Result<bool, Error> {
+        if key.is_empty() || key.len() > 120 {
+            return Err(Error::Invalid("a storage key is 1 to 120 bytes".into()));
+        }
+        if self.0.borrow().storage.get(key).map(Vec::as_slice) != expected {
+            return Ok(false);
+        }
+        if let Some(replacement) = replacement {
+            self.storage_set(key, replacement)?;
+        } else {
+            self.storage_delete(key);
+        }
+        Ok(true)
+    }
+
     fn folders(&mut self) -> Vec<Uri> {
         let s = self.0.borrow();
-        if s.permissions.as_ref().is_some_and(|p| p.read.is_empty()) { Vec::new() } else { vec![FOLDER.to_string()] }
+        if s.permissions.as_ref().is_some_and(|p| p.read.is_empty()) {
+            Vec::new()
+        } else {
+            s.workspace_folders.clone().unwrap_or_else(|| vec![FOLDER.to_string()])
+        }
     }
 
     fn every(&mut self, seconds: u32) -> u64 {

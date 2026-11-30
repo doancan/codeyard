@@ -33,6 +33,9 @@ export interface ElementProps {
   link: { label: string; url?: string | null };
   divider: Record<string, never>;
   "empty-state": { title: string; text: string; icon?: string | null };
+  split: Record<string, never>;
+  "code-input": { label: string; placeholder?: string; value?: string; disabled?: boolean };
+  "code-suggestions": { items: { label: string; insert_text: string }[] };
 }
 
 /** The kinds of element. */
@@ -43,7 +46,7 @@ export type Element = "divider" | { [K in Exclude<Kind, "divider">]: { [P in K]:
 
 /**
  * One node of a view's tree, as Codeyard reads it from `render`: the element, its key (needed on interactive elements
- * and rows, unique among siblings) and its children (on column, row, list, tree, table and empty-state).
+ * and rows, unique among siblings) and its children (on column, row, list, tree, table, empty-state, split and code-input).
  */
 export interface ViewNode {
   key?: string;
@@ -614,6 +617,64 @@ export const VIEW_SCHEMA: ViewSchema = {
         }
       ],
       "rows": false
+    },
+    {
+      "children": true,
+      "interactive": false,
+      "kind": "split",
+      "properties": [],
+      "rows": false
+    },
+    {
+      "children": true,
+      "interactive": true,
+      "kind": "code-input",
+      "properties": [
+        {
+          "name": "label",
+          "nullable": false,
+          "required": true,
+          "type": "label",
+          "what": "the label"
+        },
+        {
+          "name": "placeholder",
+          "nullable": false,
+          "required": false,
+          "type": "body",
+          "what": "the placeholder"
+        },
+        {
+          "name": "value",
+          "nullable": false,
+          "required": false,
+          "type": "body",
+          "what": "the value"
+        },
+        {
+          "name": "disabled",
+          "nullable": false,
+          "required": false,
+          "type": "bool",
+          "what": "disabled"
+        }
+      ],
+      "rows": false
+    },
+    {
+      "children": false,
+      "interactive": false,
+      "kind": "code-suggestions",
+      "properties": [
+        {
+          "name": "items",
+          "nullable": false,
+          "required": true,
+          "type": "code-suggestions",
+          "what": "the suggestions"
+        }
+      ],
+      "rows": false
     }
   ],
   "events": {
@@ -638,11 +699,21 @@ export const VIEW_SCHEMA: ViewSchema = {
     ],
     "submit": [
       "path",
-      "text"
+      "text",
+      "selection"
+    ],
+    "submit-at-cursor": [
+      "path",
+      "text",
+      "cursor"
     ]
   },
   "limits": {
     "choices": 256,
+    "codeSuggestionInsertBytes": 512,
+    "codeSuggestionLabelBytes": 256,
+    "codeSuggestionTotalBytes": 196608,
+    "codeSuggestions": 1024,
     "columns": 32,
     "depth": 32,
     "documentBytes": 65536,

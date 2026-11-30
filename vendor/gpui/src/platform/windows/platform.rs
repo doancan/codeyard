@@ -600,36 +600,8 @@ impl Platform for WindowsPlatform {
     }
 
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
-        let mut target_name = windows_credentials_target_name(url)
-            .encode_utf16()
-            .chain(Some(0))
-            .collect_vec();
-        self.foreground_executor().spawn(async move {
-            let mut credentials: *mut CREDENTIALW = std::ptr::null_mut();
-            unsafe {
-                CredReadW(
-                    PCWSTR::from_raw(target_name.as_ptr()),
-                    CRED_TYPE_GENERIC,
-                    None,
-                    &mut credentials,
-                )?
-            };
-
-            if credentials.is_null() {
-                Ok(None)
-            } else {
-                let username: String = unsafe { (*credentials).UserName.to_string()? };
-                let credential_blob = unsafe {
-                    std::slice::from_raw_parts(
-                        (*credentials).CredentialBlob,
-                        (*credentials).CredentialBlobSize as usize,
-                    )
-                };
-                let password = credential_blob.to_vec();
-                unsafe { CredFree(credentials as *const _ as _) };
-                Ok(Some((username, password)))
-            }
-        })
+        let url = url.to_string();
+        self.foreground_executor().spawn(async move { read_credentials_noninteractive(&url) })
     }
 
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
@@ -1165,5 +1137,61 @@ mod tests {
         let item = ClipboardItem::new_string_with_json_metadata("abcdef".to_string(), vec![3, 4]);
         write_to_clipboard(item.clone());
         assert_eq!(read_from_clipboard(), Some(item));
+    }
+}
+
+struct Credential(std::ptr::NonNull<CREDENTIALW>);
+
+impl Drop for Credential {
+    fn drop(&mut self) {
+        // The operating system allocated this buffer in CredReadW.
+        unsafe { CredFree(self.0.as_ptr().cast()) }
+    }
+}
+
+fn read_generic_credential(target: &[u16]) -> windows::core::Result<Option<Credential>> {
+    let mut credential = std::ptr::null_mut();
+    // Target is NUL-terminated and the receiver owns the allocation on success.
+    unsafe { CredReadW(PCWSTR::from_raw(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut credential) }?;
+    Ok(std::ptr::NonNull::new(credential).map(Credential))
+}
+
+pub(crate) fn read_credentials_noninteractive(url: &str) -> Result<Option<(String, Vec<u8>)>> {
+    let target = windows_credentials_target_name(url).encode_utf16().chain(Some(0)).collect_vec();
+    let Some(credential) = read_generic_credential(&target)? else {
+        return Ok(None);
+    };
+    // Pointers in this record remain valid until CredFree runs.
+    let record = unsafe { credential.0.as_ref() };
+    let username = unsafe { record.UserName.to_string() }?;
+    let password = if record.CredentialBlobSize == 0 {
+        Vec::new()
+    } else {
+        anyhow::ensure!(!record.CredentialBlob.is_null(), "Missing credential data");
+        unsafe { std::slice::from_raw_parts(record.CredentialBlob, record.CredentialBlobSize as usize) }.to_vec()
+    };
+    Ok(Some((username, password)))
+}
+
+pub(crate) fn delete_credentials_noninteractive(url: &str, account: &str) -> Result<()> {
+    let target = windows_credentials_target_name(url).encode_utf16().chain(Some(0)).collect_vec();
+    let credential = match read_generic_credential(&target) {
+        Ok(Some(credential)) => credential,
+        Ok(None) => anyhow::bail!("Missing credential record"),
+        Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    // SAFETY: The username belongs to the live credential allocation. Do not
+    // copy or inspect its credential blob.
+    let record = unsafe { credential.0.as_ref() };
+    anyhow::ensure!(!record.UserName.is_null(), "Missing credential account");
+    if unsafe { record.UserName.to_string() }? != account {
+        return Ok(());
+    }
+    // SAFETY: The target remains NUL-terminated and alive for this call.
+    match unsafe { CredDeleteW(PCWSTR::from_raw(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }

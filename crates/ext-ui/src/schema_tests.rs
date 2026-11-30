@@ -46,6 +46,7 @@ fn sample(ty: Type) -> Value {
         Type::Pairs => json!([{"name": "n", "value": "v"}]),
         Type::Columns => json!(["A"]),
         Type::Image => json!({"url": "https://example.com/a.png"}),
+        Type::CodeSuggestions => json!([{"label": "Orders", "insert_text": "\"orders\""}]),
     }
 }
 
@@ -140,6 +141,15 @@ fn bad(ty: Type) -> Vec<Value> {
             Value::Array((0..257).map(|_| json!({"name": "n", "value": "v"})).collect()),
         ],
         Type::Columns => vec![json!([]), json!([""]), Value::Array((0..33).map(|i| json!(format!("c{i}"))).collect())],
+        Type::CodeSuggestions => vec![
+            json!([]),
+            json!([{"label": "", "insert_text": "  "}]),
+            json!([{"label": "é".repeat(129), "insert_text": "é".repeat(257)}]),
+            json!([{"label": "a\u{202e}b", "insert_text": "line\u{2028}break"}]),
+            json!([{"label": "foo", "insert_text": "first\nsecond"}]),
+            json!([{"label": "foo"}]),
+            json!([{"label": "foo", "insert_text": "bar", "other": "x"}]),
+        ],
         Type::Image => vec![
             json!({"bytes": ""}),
             json!({"bytes": "iVBORw=="}),
@@ -180,6 +190,15 @@ fn nested(depth: usize) -> Value {
     (1..depth).fold(text("deep"), |inner, _| column(None, vec![inner]))
 }
 
+fn code_input(children: Vec<Value>) -> Value {
+    node(Some("sql"), json!({"code-input": {"label": "SQL"}}), children)
+}
+
+fn property_node(kind: Kind, fields: Map<String, Value>) -> Value {
+    let element = element(kind, fields);
+    if kind == Kind::CodeSuggestions { code_input(vec![node(None, element, vec![])]) } else { node(Some("k"), element, vec![]) }
+}
+
 /// Views that are not one element with bad properties: the tree's own rules and the shapes around it. The row, element
 /// and size caps are left to the TypeScript tests, to keep the cases small.
 fn structure() -> Vec<(&'static str, String)> {
@@ -188,6 +207,8 @@ fn structure() -> Vec<(&'static str, String)> {
     let table = |rows: Vec<Value>| node(Some("t"), json!({"table": {"label": "T", "columns": ["A", "B"]}}), rows);
     let row = |key: Option<&str>, cells: usize| node(key, json!({"row": {}}), (0..cells).map(|_| text("c")).collect());
     let tree = |key: Option<&str>, children: Vec<Value>| node(key, json!({"tree": {"label": "T"}}), children);
+    let split = |children: Vec<Value>| node(None, json!({"split": {}}), children);
+    let suggestions = || node(None, json!({"code-suggestions": {"items": [{"label": "Orders", "insert_text": "\"orders\""}]}}), vec![]);
     vec![
         // The shorthand of #182, as the old templates wrote it.
         raw("the type shorthand", r#"{"type": "column", "children": [{"type": "text", "text": "2"}, {"type": "button", "key": "add", "label": "Add one"}]}"#),
@@ -220,6 +241,15 @@ fn structure() -> Vec<(&'static str, String)> {
             column(None, vec![column(Some("x"), vec![button(Some("a"))]), column(Some("y"), vec![button(Some("a"))])]),
         ),
         v("children on a text", node(None, json!({"text": {"text": "a"}}), vec![text("b")])),
+        v("a split with two children", split(vec![text("Navigator"), text("Content")])),
+        v("a split with one child", split(vec![text("Navigator")])),
+        v("a split with three children", split(vec![text("Navigator"), text("Content"), text("Extra")])),
+        v("suggestions at the root", suggestions()),
+        v("suggestions under a column", column(None, vec![suggestions()])),
+        v("a code input holding text", code_input(vec![text("Unexpected")])),
+        v("a code input holding two lists of suggestions", code_input(vec![suggestions(), suggestions()])),
+        v("a keyed suggestion list", code_input(vec![node(Some("key"), suggestions()["element"].clone(), vec![])])),
+        v("a suggestion list holding a child", code_input(vec![node(None, suggestions()["element"].clone(), vec![text("Unexpected")])])),
         v("rows without keys", node(Some("l"), json!({"list": {"label": "L"}}), vec![text("a"), text("b")])),
         v("a table row with the wrong cells", table(vec![row(Some("r1"), 2), row(Some("r2"), 1)])),
         v("a table holding a text", table(vec![node(Some("r"), json!({"text": {"text": "a"}}), vec![])])),
@@ -256,15 +286,15 @@ fn cases() -> Value {
     };
     for kind in Kind::ALL {
         let props = full(kind);
-        push(format!("{kind} with every property"), json_text(&node(Some("k"), element(kind, props.clone()), vec![])));
+        push(format!("{kind} with every property"), json_text(&property_node(kind, props.clone())));
         if kind == Kind::Divider {
             continue;
         }
         let required: Map<String, Value> = properties(kind).iter().filter(|p| p.required).map(|p| (p.name.to_string(), sample(p.ty))).collect();
-        push(format!("{kind} with only what it needs"), json_text(&node(Some("k"), element(kind, required), vec![])));
+        push(format!("{kind} with only what it needs"), json_text(&property_node(kind, required)));
         let mut extra = props.clone();
         extra.insert("colour".into(), json!("red"));
-        push(format!("{kind} with an unknown property"), json_text(&node(Some("k"), element(kind, extra), vec![])));
+        push(format!("{kind} with an unknown property"), json_text(&property_node(kind, extra)));
         for p in properties(kind) {
             let Property { name, required, .. } = *p;
             let mut variants: Vec<(String, Option<Value>)> = bad(p.ty).into_iter().map(|b| (json_text(&b), Some(b))).collect();
@@ -282,7 +312,7 @@ fn cases() -> Value {
                 if label.len() > 60 {
                     label = format!("{}… ({} bytes)", &label[..label.char_indices().nth(40).map_or(label.len(), |(i, _)| i)], label.len());
                 }
-                push(format!("{kind}.{name} = {label}"), json_text(&node(Some("k"), element(kind, with), vec![])));
+                push(format!("{kind}.{name} = {label}"), json_text(&property_node(kind, with)));
             }
         }
     }
@@ -301,6 +331,16 @@ fn cases() -> Value {
         r#"{"change": {"path": ["n"], "value": "web"}}"#,
         r#"{"change": {"path": ["n"], "value": {"checked": "yes"}}}"#,
         r#"{"submit": {"path": ["s"], "text": "deploy"}}"#,
+        r#"{"submit": {"path": ["s"], "text": "aéz", "selection": {"start": 1, "end": 3}}}"#,
+        r#"{"submit": {"path": ["s"], "text": "aéz", "selection": null}}"#,
+        r#"{"submit": {"path": ["s"], "text": "aéz", "selection": {"start": 1}}}"#,
+        r#"{"submit": {"path": ["s"], "text": "aéz", "selection": {"start": -1, "end": 3}}}"#,
+        r#"{"submit": {"path": ["s"], "text": "aéz", "selection": {"start": 1, "end": "3"}}}"#,
+        r#"{"submit-at-cursor": {"path": ["s"], "text": "aéz", "cursor": 3}}"#,
+        r#"{"submit-at-cursor": {"path": ["s"], "text": "aéz", "cursor": 0}}"#,
+        r#"{"submit-at-cursor": {"path": ["s"], "text": "aéz"}}"#,
+        r#"{"submit-at-cursor": {"path": ["s"], "text": "aéz", "cursor": -1}}"#,
+        r#"{"submit-at-cursor": {"path": ["s"], "text": "aéz", "cursor": "3"}}"#,
         r#"{"select": {"path": ["d"], "rows": ["d1", "d2"]}}"#,
         r#"{"select": {"path": ["d"], "rows": "d1"}}"#,
         r#"{"expand": {"path": ["p"], "item": "web", "page": ""}}"#,
@@ -331,6 +371,7 @@ fn ts_type(ty: Type) -> &'static str {
         Type::Pairs => "{ name: string; value: string }[]",
         Type::Columns => "string[]",
         Type::Image => "{ bytes: string } | { url: string }",
+        Type::CodeSuggestions => "{ label: string; insert_text: string }[]",
     }
 }
 
@@ -376,7 +417,7 @@ fn typescript() -> String {
          /** An element: `{ <kind>: { properties } }`, or `\"divider\"`. */\n\
          export type Element = \"divider\" | { [K in Exclude<Kind, \"divider\">]: { [P in K]: ElementProps[K] } }[Exclude<Kind, \"divider\">];\n\n\
          /**\n * One node of a view's tree, as Codeyard reads it from `render`: the element, its key (needed on interactive elements\n\
-         \x20* and rows, unique among siblings) and its children (on column, row, list, tree, table and empty-state).\n */\n\
+         \x20* and rows, unique among siblings) and its children (on column, row, list, tree, table, empty-state, split and code-input).\n */\n\
          export interface ViewNode {\n  key?: string;\n  element: Element;\n  children?: ViewNode[];\n}\n\n\
          /** The format as data, for the mock host's check (testing/view-check.ts). */\n\
          export interface ViewSchema {\n\

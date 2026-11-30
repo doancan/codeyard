@@ -236,6 +236,7 @@ impl Workbench {
             FieldEvent::Changed => this.schedule_query(QUERY_DEBOUNCE_MS, window, cx),
             FieldEvent::Submit => this.close_query(true, window, cx),
             FieldEvent::Escape => this.close_query(false, window, cx),
+            FieldEvent::SubmitAtCursor { .. } => {}
         });
         window.focus(&field.focus_handle(cx));
         self.data.query = Some(QueryBar {

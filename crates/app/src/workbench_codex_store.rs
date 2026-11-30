@@ -7,6 +7,8 @@ use std::sync::mpsc::Receiver;
 
 use serde_json::{Value, json};
 
+use crate::agent_usage_snapshot::{Remaining, Snapshot, Window, valid_time};
+
 use super::agent_rpc::{exchange, receive, result, send};
 use super::claude_store::{Provider, Session, short_title};
 
@@ -52,6 +54,14 @@ pub(super) fn sessions(home: &Path, folder: &Path) -> io::Result<Vec<Session>> {
     if !home.is_dir() {
         return Ok(Vec::new());
     }
+    let cmd = command(home, folder)?;
+    let response = exchange(cmd, |input, responses| list_threads(input, responses, folder))?;
+    let result = result(&response)?;
+    let data = result["data"].as_array().ok_or_else(|| io::Error::other("Codex returned an invalid session list"))?;
+    Ok(session_rows(data))
+}
+
+fn command(home: &Path, folder: &Path) -> io::Result<Command> {
     let home = home.canonicalize()?;
     let program = Provider::Codex.executable().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Codex executable not found"))?;
     let mut cmd = Command::new(program);
@@ -59,13 +69,10 @@ pub(super) fn sessions(home: &Path, folder: &Path) -> io::Result<Vec<Session>> {
     for key in Provider::Codex.credentials_env() {
         cmd.env_remove(key);
     }
-    let response = exchange(cmd, |input, responses| list_threads(input, responses, folder))?;
-    let result = result(&response)?;
-    let data = result["data"].as_array().ok_or_else(|| io::Error::other("Codex returned an invalid session list"))?;
-    Ok(session_rows(data))
+    Ok(cmd)
 }
 
-fn list_threads(input: &mut ChildStdin, responses: &Receiver<Value>, folder: &Path) -> io::Result<Value> {
+fn initialize(input: &mut ChildStdin, responses: &Receiver<Value>) -> io::Result<()> {
     send(
         input,
         &json!({
@@ -75,6 +82,11 @@ fn list_threads(input: &mut ChildStdin, responses: &Receiver<Value>, folder: &Pa
     )?;
     result(&receive(responses, 1)?)?;
     send(input, &json!({"method": "initialized"}))?;
+    Ok(())
+}
+
+fn list_threads(input: &mut ChildStdin, responses: &Receiver<Value>, folder: &Path) -> io::Result<Value> {
+    initialize(input, responses)?;
     send(
         input,
         &json!({
@@ -83,6 +95,74 @@ fn list_threads(input: &mut ChildStdin, responses: &Receiver<Value>, folder: &Pa
         }),
     )?;
     receive(responses, 2)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Usage {
+    SignInRequired,
+    Unavailable,
+    Available(Snapshot),
+}
+
+/// Query the selected Codex home via its supported account API. This does not start an agent turn.
+pub(super) fn usage(home: &Path, folder: &Path) -> io::Result<Usage> {
+    if !home.is_dir() {
+        return Ok(Usage::SignInRequired);
+    }
+    exchange(command(home, folder)?, |input, responses| {
+        initialize(input, responses)?;
+        send(input, &json!({"id": 2, "method": "account/read", "params": {"refreshToken": false}}))?;
+        let response = receive(responses, 2)?;
+        let account = &result(&response)?["account"];
+        if account.is_null() {
+            return Ok(Usage::SignInRequired);
+        }
+        if account["type"] == "apiKey" {
+            return Ok(Usage::Unavailable);
+        }
+        send(input, &json!({"id": 3, "method": "account/rateLimits/read"}))?;
+        let response = receive(responses, 3)?;
+        let windows = usage_windows(result(&response)?);
+        Ok(if windows.is_empty() { Usage::Unavailable } else { Usage::Available(Snapshot::now(windows)) })
+    })
+}
+
+fn usage_windows(value: &Value) -> Vec<Window> {
+    let legacy = &value["rateLimits"];
+    let snapshot = value["rateLimitsByLimitId"].get("codex").filter(|bucket| !bucket.is_null()).unwrap_or(legacy);
+    ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|name| {
+            let window = &snapshot[name];
+            let used = window["usedPercent"].as_i64()?;
+            Some(Window {
+                remaining: Remaining::Percent((100 - used.clamp(0, 100)) as u8),
+                bucket: None,
+                duration_minutes: window["windowDurationMins"].as_u64().filter(|minutes| *minutes > 0),
+                resets_at: window["resetsAt"].as_i64().filter(|epoch| valid_time(*epoch)),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn codex_usage_prefers_its_bucket_and_preserves_a_real_zero() {
+    let sample = json!({
+        "rateLimits": {"primary": {"usedPercent": 2}},
+        "rateLimitsByLimitId": {"codex": {
+            "primary": {"usedPercent": 24, "windowDurationMins": 300, "resetsAt": 1738425600},
+            "secondary": {"usedPercent": 100, "windowDurationMins": 10080}
+        }}
+    });
+    assert_eq!(
+        usage_windows(&sample),
+        vec![
+            Window { remaining: Remaining::Percent(76), bucket: None, duration_minutes: Some(300), resets_at: Some(1738425600) },
+            Window { remaining: Remaining::Percent(0), bucket: None, duration_minutes: Some(10080), resets_at: None }
+        ]
+    );
+    assert!(usage_windows(&json!({"rateLimits": {"primary": null}})).is_empty());
 }
 
 fn session_rows(data: &[Value]) -> Vec<Session> {

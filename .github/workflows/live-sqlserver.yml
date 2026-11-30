@@ -1,0 +1,109 @@
+name: Native SQL Server acceptance
+on:
+  workflow_call:
+    outputs:
+      revision:
+        description: Exact Git revision that passed the live SQL Server fixture
+        value: ${{ jobs.live.outputs.revision }}
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.27.4'
+  GOTOOLCHAIN: local
+
+jobs:
+  live:
+    name: Live SQL Server 2022 · TLS, SELECT and reviewed row edits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      revision: ${{ steps.verified.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: extensions/database/driver/go.sum
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
+        with:
+          toolchain: '1.99.1'
+      - name: Install GPUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev libfreetype-dev libwayland-dev libvulkan-dev
+      - name: Build the companion and desktop test executable
+        id: build_sqlserver
+        run: |
+          scripts/build-database-driver.sh "$RUNNER_TEMP/sqlserver-companion"
+          cargo test --locked -p app --bin codeyard --no-run --message-format=json > "$RUNNER_TEMP/sqlserver-app-tests.jsonl"
+          app_tests=$(python3 -I - "$RUNNER_TEMP/sqlserver-app-tests.jsonl" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as report:
+              entries = (json.loads(line) for line in report)
+              binary, = [item["executable"] for item in entries if item.get("reason") == "compiler-artifact"
+                         and item["target"]["name"] == "codeyard" and item["profile"]["test"] and item["executable"]]
+          print(binary)
+          PY
+          )
+          printf 'app_tests=%s\n' "$app_tests" >> "$GITHUB_OUTPUT"
+      - name: Verify isolated SQL Server desktop workflows
+        env:
+          APP_TESTS: ${{ steps.build_sqlserver.outputs.app_tests }}
+        run: python3 -I -B scripts/test-native-sqlserver.py --desktop-mocks-only --app-tests "$APP_TESTS"
+      - name: Verify the companion and desktop against SQL Server
+        env:
+          APP_TESTS: ${{ steps.build_sqlserver.outputs.app_tests }}
+        run: |
+          set -euo pipefail
+          driver="$RUNNER_TEMP/sqlserver-companion/codeyard-database-driver"
+          digest() { sha256sum < "$1" | cut -d ' ' -f 1; }
+          driver_digest=$(digest "$driver")
+          app_tests_digest=$(digest "$APP_TESTS")
+          python3 -I -B scripts/test-native-sqlserver.py \
+            --driver "$driver" --app-tests "$APP_TESTS" --machine-policy-namespace \
+            --acceptance-receipt "$RUNNER_TEMP/sqlserver-fixture.json"
+          [[ "$(digest "$driver")" == "$driver_digest" && "$(digest "$APP_TESTS")" == "$app_tests_digest" ]]
+          native_protocol=$("$driver" --capabilities | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["native_protocol"])')
+          python3 -I -B - "$RUNNER_TEMP" "$GITHUB_SHA" "$native_protocol" "$driver_digest" "$app_tests_digest" <<'PY'
+          import json
+          from pathlib import Path
+          import runpy
+          import sys
+
+          directory, revision, native_protocol, driver_digest, app_tests_digest = sys.argv[1:]
+          directory = Path(directory)
+          with (directory / "sqlserver-fixture.json").open(encoding="utf-8") as stream:
+              receipt = json.load(stream)
+          if receipt["driver_sha256"] != driver_digest or receipt["desktop_tests_sha256"] != app_tests_digest:
+              raise SystemExit("The tested SQL Server executables differ from the built executables.")
+          receipt.update(source_revision=revision, native_protocol=int(native_protocol))
+          report = directory / "sqlserver-database-verification.json"
+          with report.open("x", encoding="utf-8") as stream:
+              json.dump(receipt, stream, indent=2)
+              stream.write("\n")
+          expected_protocol = runpy.run_path("extensions/database/scripts/verify-package.py")["NATIVE_PROTOCOL"]
+          verify_sqlserver = runpy.run_path("scripts/verify-database-release-evidence.py")["verify_sqlserver"]
+          verify_sqlserver(report, revision, expected_protocol)
+          PY
+      - name: Record the successfully tested revision
+        id: verified
+        run: |
+          revision=$(git rev-parse HEAD)
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ || "$revision" != "$GITHUB_SHA" ]]; then
+            echo '::error::The tested SQL Server revision does not match the workflow revision.'
+            exit 1
+          fi
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        with:
+          name: sqlserver-database-verification
+          path: ${{ runner.temp }}/sqlserver-database-verification.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 35

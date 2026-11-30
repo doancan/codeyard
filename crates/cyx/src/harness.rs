@@ -134,6 +134,7 @@ fn run_in(work: &Path, dir: &Path, manifest: &Manifest, exthost: &Path, wasm: &[
             },
             remote: false,
             workspace_trusted: true,
+            workspace_host_id: None,
         },
         settings,
         folders: vec![folder.clone()],

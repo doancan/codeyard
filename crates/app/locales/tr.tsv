@@ -2216,6 +2216,8 @@ Data: Convert To…	Veri: Şuna Dönüştür…
 Data: Query…	Veri: Sorgula…
 Data: Copy Path at Cursor	Veri: İmlecin Yolunu Kopyala
 Data: Decode Selection…	Veri: Seçimi Çöz…
+Database Manager	Veritabanı Yöneticisi
+Database Manager is disabled in Settings.	Veritabanı Yöneticisi, Ayarlar'da kapalı.
 debug output was dropped: the debugger could not keep up	Hata ayıklama çıktısı atıldı: hata ayıklayıcı yetişemedi
 Let programs in the terminal write to the clipboard: right after you copy in them, always, or never	Terminaldeki programların panoya yazmasına izin ver: onlarda kopyaladıktan hemen sonra, her zaman ya da hiçbir zaman
 # --- git-sync ---
@@ -2621,6 +2623,7 @@ The workspace changed. Open the source project and review its container configur
 Dev Container is ready. The current workspace or unsaved files changed, so it was not switched automatically. Connect through the Docker picker.	Geliştirme konteyneri hazır. Çalışma alanı veya kaydedilmemiş dosyalar değiştiği için otomatik geçiş yapılmadı. Docker seçicisinden bağlanın.
 Dev Container result: {}	Geliştirme konteyneri sonucu: {}
 Enable container environments (user settings only; disconnect containers before disabling)	Konteyner ortamlarını etkinleştir (yalnız kullanıcı ayarı; kapatmadan önce konteyner bağlantılarını kesin)
+Enable the native Database Manager (user settings only)	Yerleşik Veritabanı Yöneticisi'ni etkinleştir (yalnızca kullanıcı ayarı)
 Disconnect the container before disabling the container module. Your open files are kept.	Konteyner modülünü kapatmadan önce konteyner bağlantısını kesin. Açık dosyalarınız korunur.
 Docker: Open Project in Dev Container…	Docker: Projeyi Geliştirme Konteynerinde Aç…
 Docker: Rebuild Dev Container…	Docker: Geliştirme Konteynerini Yeniden Derle…
@@ -3827,6 +3830,7 @@ Not now	Şimdi değil
 Don’t ask again	Bir daha sorma
 Activity:	Etkinlik:
 Click for details.	Ayrıntılar için tıklayın.
+Click or Tab to toggle · Enter to apply	Seçimi değiştirmek için tıklayın veya Tab’a basın · Uygulamak için Enter’a basın
 Health:	Sağlık:
 Idle	Boşta
 Loading the workspace or indexing	Çalışma alanı yükleniyor veya dizinleniyor
@@ -4344,6 +4348,7 @@ Build without the default Cargo features of the package	Paketin varsayılan Carg
 Cargo profile Run, Debug and Test build with: dev, release or a profile of your own (empty: Cargo's default)	Run, Debug ve Test'in derlerken kullandığı Cargo profili: dev, release veya kendi profilin (boş: Cargo'nun varsayılanı)
 Default: {}	Varsayılan: {}
 Explain this setting	Bu ayarı açıkla
+Explain with parameters	Parametrelerle planı göster
 Folder for build output (empty: the project's own target folder)	Derleme çıktısının klasörü (boş: projenin kendi target klasörü)
 Key in settings.jsonc: {}	settings.jsonc'deki anahtar: {}
 Language & Region	Dil ve Bölge
@@ -4431,3 +4436,1060 @@ The running terminal will stop. Antigravity will use the selected Google account
 Could not open the Antigravity account: {}	Antigravity hesabı açılamadı: {}
 Could not save the Antigravity account: {}	Antigravity hesabı kaydedilemedi: {}
 Could not switch the Antigravity account: {}	Antigravity hesabı değiştirilemedi: {}
+{}% left	%{} kaldı
+Checking usage…	Kullanım kontrol ediliyor…
+Sign in to view usage	Kullanımı görmek için giriş yap
+Usage unavailable	Kullanım bilgisi alınamadı
+Check usage	Kullanımı kontrol et
+Refresh usage for all accounts	Tüm hesapların kullanımını yenile
+{0} · resets {1} UTC	{0} · yenilenme {1} UTC
+{} left	{} kaldı
+Waiting for usage	Kullanım bekleniyor
+Last updated {} UTC	Son ölçüm {} UTC
+Open /usage in the agent terminal for current limits.	Güncel limitleri görmek için ajan terminalinde /usage komutunu aç.
+Enter read-only SQL	Salt okunur SQL yazın
+SQL statement	SQL deyimi
+SQL suggestions	SQL önerileri
+Ctrl+Space for SQL suggestions	SQL önerileri için Ctrl+Boşluk
+No SQL suggestions here.	Burada SQL önerisi yok.
+Open local SQLite…	Yerel SQLite dosyası aç…
+Choose a regular SQLite file.	Normal bir SQLite dosyası seçin.
+Query results	Sorgu sonuçları
+Table	Tablo
+No tables or views	Tablo veya görünüm yok
+{} rows shown · more available	{} satır gösteriliyor · devamı var
+{} row|{} rows	{} satır
+{} more columns	{} sütun daha
+Reading SQLite…	SQLite okunuyor…
+Read-only	Salt okunur
+Read-only until saved	Kaydedilene kadar salt okunur
+Tables and views	Tablolar ve görünümler
+Hide tables and views	Tabloları ve görünümleri gizle
+Show tables and views	Tabloları ve görünümleri göster
+Find tables and views	Tablo ve görünüm ara
+No matching tables or views	Eşleşen tablo veya görünüm yok
+New SQL tab	Yeni SQL sekmesi
+Resize SQL results	SQL sonuç alanını yeniden boyutlandır
+Run SQL to see results.	Sonuçları görmek için SQL çalıştırın.
+Use one SELECT from a schema-qualified table. Combine WHERE conditions with AND or OR, and use parentheses to group them.	Şema adı belirtilen bir tablodan tek bir SELECT sorgusu çalıştırın. WHERE koşullarını AND veya OR ile birleştirin ve parantezle gruplayın.
+Close a data tab before opening another.	Yeni bir veri sekmesi açmadan önce birini kapatın.
+Close {}	{} sekmesini kapat
+Previous page	Önceki sayfa
+Next page	Sonraki sayfa
+Page {}	Sayfa {}
+Filter…	Filtrele…
+Sort…	Sırala…
+Choose a filter column	Filtrelenecek sütunu seçin
+Choose a sort column	Sıralanacak sütunu seçin
+Filter {}…	{} sütununu filtrele…
+Apply filter	Filtreyi uygula
+{} contains {}	{} içinde {} aranıyor
+Sorted ascending	Artan sıralama
+Sorted descending	Azalan sıralama
+Sort by this column	Bu sütuna göre sırala
+Copy preview as CSV	Önizlemeyi CSV olarak kopyala
+Preview copied as CSV.	Önizleme CSV olarak kopyalandı.
+Running SQL…	SQL çalıştırılıyor…
+Cancel query	Sorguyu iptal et
+Cancelling query…	Sorgu iptal ediliyor…
+Query cancelled.	Sorgu iptal edildi.
+SQL draft formatted.	SQL taslağı biçimlendirildi.
+SQL draft is already formatted.	SQL taslağı zaten biçimlendirilmiş.
+Could not format SQL: {}	SQL biçimlendirilemedi. {}
+Choose a previous query	Önceki bir sorguyu seçin
+Query plan	Sorgu planı
+Explain query	Sorgu planını göster
+Format SQL	SQL biçimlendir
+SQL history…	SQL geçmişi…
+Show results	Sonuçları göster
+Show query plan	Sorgu planına dön
+CSV file	CSV dosyası
+JSON Lines file	JSON Lines dosyası
+Export all matching rows	Eşleşen tüm satırları dışa aktar
+Export all table rows	Tablonun tüm satırlarını dışa aktar
+Run again and export query results	Sorguyu yeniden çalıştır ve sonuçları dışa aktar
+Choose a destination outside the database and its journal files.	Veritabanı ve günlük dosyaları dışında bir hedef seçin.
+Exported {} row.|Exported {} rows.	{} satır dışa aktarıldı.
+Export cancelled.	Dışa aktarma iptal edildi.
+Export…	Dışa aktar…
+Exporting data…	Veriler dışa aktarılıyor…
+Cancel export	Dışa aktarmayı iptal et
+Cancelling export…	Dışa aktarma iptal ediliyor…
+The export file already exists. Choose a new filename.	Dışa aktarma dosyası zaten var. Yeni bir dosya adı seçin.
+Inspect cell	Hücreyi incele
+Cell inspector	Hücre inceleyici
+Row {0} · Column {1} · {2}	Satır {0} · Sütun {1} · {2}
+Row {0}, {1}	Satır {0}, {1}
+SQL NULL	SQL NULL değeri
+SQL changed. Run it again to review its parameters.	SQL değişti. Parametreleri gözden geçirmek için yeniden çalıştırın.
+Empty text	Boş metin
+Empty binary value	Boş ikili değer
+Text	Metin
+Integer	Tam sayı
+Real number	Ondalıklı sayı
+Binary	İkili veri
+Copy value	Değeri kopyala
+Copy preview	Önizlemeyi kopyala
+Copy hex	Onaltılık değeri kopyala
+Close inspector	İnceleyiciyi kapat
+Only a preview is available.	Yalnızca önizleme kullanılabilir.
+Display shortened. Copy keeps the full value.	Görünüm kısaltıldı. Kopyalama tam değeri korur.
+Control characters are shown as markers.	Denetim karakterleri işaretlerle gösterilir.
+Copied to clipboard.	Panoya kopyalandı.
+Show data	Veriyi göster
+Structure	Yapı
+Copy definition	Tanımı kopyala
+Reading schema…	Şema okunuyor…
+Could not read the SQLite schema. {}	SQLite şeması okunamadı. {0}
+The selected relation is no longer available in the SQLite schema.	Seçilen tablo veya görünüm artık SQLite şemasında yok.
+Primary key {}	Birincil anahtar {0}
+Primary key	Birincil anahtar
+Hidden	Gizli
+Generated (virtual)	Üretilen (sanal)
+Generated (stored)	Üretilen (saklanan)
+Indexes	İndeksler
+Expression	İfade
+Unique	Benzersiz
+Partial index	Kısmi indeks
+Foreign keys	Yabancı anahtarlar
+Triggers	Tetikleyiciler
+Definition	Tanım
+Showing {} of {}	{1} öğeden {0} tanesi gösteriliyor
+Choose a PEM CA certificate…	PEM CA sertifikası seç…
+Choose a PEM certificate file no larger than 32 KiB.	En fazla 32 KiB boyutunda bir PEM sertifika dosyası seçin.
+Choose a saved connection to remove	Kaldırılacak kayıtlı bağlantıyı seçin
+Choose a table or view to preview its data.	Verisini önizlemek için bir tablo veya görünüm seçin.
+Choosing a CA certificate…	CA sertifikası seçiliyor…
+Codeyard saves the password in the system credential store.	Codeyard parolayı sistemin kimlik bilgisi kasasına kaydeder.
+Connection name	Bağlantı adı
+Enter a valid connection name.	Geçerli bir bağlantı adı girin.
+Foreign table	Harici tablo
+Materialized view	Somutlaştırılmış görünüm
+New PostgreSQL connection…	Yeni PostgreSQL bağlantısı…
+New SQL Server connection…	Yeni SQL Server bağlantısı…
+Reading saved connections…	Kayıtlı bağlantılar okunuyor…
+Reading the system credential store…	Sistem kimlik bilgisi kasası okunuyor…
+Remove a saved connection…	Kayıtlı bağlantıyı kaldır…
+Remove connection	Bağlantıyı kaldır
+Remove saved connection?	Kayıtlı bağlantı kaldırılsın mı?
+Save connection…	Bağlantıyı kaydet…
+Showing the first 1,000 tables and views.	İlk 1.000 tablo ve görünüm gösteriliyor.
+The password is kept in memory while connected.	Bağlantı açıkken parola bellekte tutulur.
+The system credential store could not complete the operation.	Sistem kimlik bilgisi kasası işlemi tamamlayamadı.
+Use system trust store	Sistem güven deposunu kullan
+Column suggestions are unavailable. Table suggestions are still available.	Sütun önerileri yüklenemedi. Tablo önerilerini kullanabilirsiniz.
+Data	Veri
+Results	Sonuçlar
+SQL	SQL editörü
+Apply reviewed edits?	İncelenen düzenlemeler uygulansın mı?
+Apply changes…	Değişiklikleri uygula…
+Apply or discard the staged edits before changing connections.	Bağlantıyı değiştirmeden önce hazırlanan düzenlemeleri uygulayın veya atın.
+Apply reviewed edits	İncelenen değişiklikleri uygula
+Apply {} reviewed edits to {}?	İncelenen {0} değişiklik {1} tablosuna uygulansın mı?
+Applying reviewed edits…	İncelenen düzenlemeler uygulanıyor…
+Cancel cell edit	Hücre düzenlemesini iptal et
+Choose a column to edit	Düzenlenecek sütunu seçin
+Choose a row to edit	Düzenlenecek satırı seçin
+Choose environment	Ortamı seç
+Connection environment	Bağlantı ortamı
+Edit cell…	Hücreyi düzenle…
+Edit data…	Veriyi düzenle…
+Enable reviewed row edits for {} in the {} environment for this session?	{1} ortamındaki {0} bağlantısı için bu oturumda incelemeli satır düzenleme açılsın mı?
+Enable row editing	Satır düzenlemeyi aç
+Enable row editing?	Satır düzenleme açılsın mı?
+Enter a different decimal value that fits without rounding.	Yuvarlama gerektirmeden sütuna sığan farklı bir ondalık değer girin.
+Enter a different text value that fits the column.	Sütuna sığan farklı bir metin değeri girin.
+Enter a different value of up to 1,024 bytes or choose a different cell.	En fazla 1.024 baytlık farklı bir değer girin veya başka bir hücre seçin.
+The database checks the column and primary key before you can apply the change.	Veritabanı değişiklik uygulanmadan önce sütunu ve birincil anahtarı denetler.
+The database could not prepare these edits. Check the primary key, column values, and permissions.	Veritabanı düzenlemeleri hazırlayamadı. Birincil anahtarı, sütun değerlerini ve izinleri kontrol edin.
+The database did not confirm the commit. Reload the table and verify the affected rows before editing again.	Veritabanı işlemi onaylamadı. Yeniden düzenlemeden önce tabloyu yenileyip etkilenen satırları doğrulayın.
+The database rejected the reviewed edits. Discard the draft and refresh the table to inspect its current values.	Veritabanı incelenen düzenlemeleri reddetti. Güncel değerleri görmek için taslağı atın ve tabloyu yenileyin.
+Preparing change review…	Değişiklik incelemesi hazırlanıyor…
+Preparing row transfer SQL…	Satır aktarımı SQL’i hazırlanıyor…
+Production	Üretim
+Reload table…	Tabloyu yenile…
+Reloading table data…	Tablo verileri yeniden yükleniyor…
+Replacement value	Yeni değer
+Review changes	Değişiklikleri incele
+Review or discard the 50 staged changes before adding another.	Yeni bir değişiklik eklemeden önce hazırlanan 50 değişikliği inceleyin veya kaldırın.
+Reviewed edits applied.	İncelenen değişiklikler uygulandı.
+Reviewed edits applied. Reload the table to see the new values.	İncelenen değişiklikler uygulandı. Yeni değerleri görmek için tabloyu yenileyin.
+Row guard	Satır doğrulama sorgusu
+Row {}	Satır {}
+Row {} · {}	Satır {0} · {1}
+Stage SQL NULL	SQL NULL değerini hazırla
+Stage value	Değeri hazırla
+Staged change details	Hazırlanan değişikliklerin ayrıntıları
+Staged deletion	Silinmek üzere işaretlendi
+Staged edits enabled	İncelemeli düzenleme açık
+Staged update	Güncellenmek üzere işaretlendi
+Staging	Hazırlık
+Stop editing	Düzenlemeyi kapat
+The saved connection could not be verified. Check the profile before editing.	Kayıtlı bağlantı doğrulanamadı. Düzenlemeden önce profili kontrol edin.
+Unclassified	Sınıflandırılmamış
+{} reviewed change|{} reviewed changes	{} incelenen değişiklik
+{} staged change|{} staged changes	{} hazırlanan değişiklik
+Cancel insert	Eklemeyi iptal et
+Change {} · {}	Değişiklik {0} · {1}
+Choose a column to set	Değer atanacak sütunu seçin
+Choose a row to delete	Silinecek satırı seçin
+Choose a staged change to remove	Kaldırılacak taslak değişikliği seçin
+Choose a staged insert to edit	Düzenlenecek taslak eklemeyi seçin
+Clear reviewed changes	İncelenen değişiklikleri temizle
+Compare the refreshed table with the reviewed changes before clearing them.	Temizlemeden önce yenilenen tabloyu incelenen değişikliklerle karşılaştırın.
+Delete row {}	{0}. satırı sil
+Delete row…	Satırı sil…
+Deletion is staged for review. Only complete rows without staged changes are listed.	Silme işlemi incelemeye alınır. Liste, tamamı okunmuş ve bekleyen değişikliği olmayan satırları gösterir.
+Edit staged insert…	Taslak eklemeyi düzenle…
+Enter a value of up to 1,024 bytes.	En fazla 1.024 baytlık bir değer girin.
+Insert	Ekle
+Insert row	Satır ekle
+Insert row…	Satır ekle…
+Insert · {}	Ekleme · {}
+The database validates the chosen columns when you review the insert.	Ekleme incelenirken veritabanı seçilen sütunları doğrular.
+Remove staged change…	Taslak değişikliği kaldır…
+SQL DEFAULT	SQL DEFAULT değeri
+Set column…	Sütuna değer ata…
+Stage insert	Eklemeyi hazırla
+The edit outcome is unknown. Reload the table before editing again.	Düzenleme sonucu belirsiz. Devam etmeden önce tabloyu yenileyin.
+Unspecified columns use SQL DEFAULT.	Değer atanmayan sütunlar SQL DEFAULT kullanır.
+Use SQL DEFAULT	SQL DEFAULT kullan
+{} row will be deleted.|{} rows will be deleted.	{} satır silinecek.
+Back to structure	Yapıya dön
+Check	Kontrol
+Choose a relation to compare	Karşılaştırılacak tabloyu veya görünümü seçin
+Choose a relation to inspect its structure.	Yapısını incelemek için bir tablo veya görünüm seçin.
+Column	Sütun
+Column list is incomplete.	Sütun listesi eksik.
+Compare structure…	Yapıyı karşılaştır…
+Comparing database structures…	Veritabanı yapıları karşılaştırılıyor…
+Constraint	Kısıt
+Constraint list is incomplete.	Kısıt listesi eksik.
+Constraints	Kısıtlar
+Exclusion	Dışlama
+Foreign key	Yabancı anahtar
+Generated	Üretilen
+Generation expression	Üretim ifadesi
+Identity	Kimlik sütunu
+Index	İndeks
+Index list is incomplete.	İndeks listesi eksik.
+Load the structure of the selected relation.	Seçilen tablo veya görünümün yapısını yükleyin.
+No columns reported.	Sütun bilgisi yok.
+No constraints reported.	Kısıt bilgisi yok.
+No differences in the inspected structure.	İncelenen yapı bilgilerinde fark bulunmadı.
+No indexes reported.	İndeks bilgisi yok.
+Not present	Yok
+Nullable	NULL kabul eder
+Only in source	Yalnızca kaynakta
+Only in target	Yalnızca hedefte
+Reading database structure…	Veritabanı yapısı okunuyor…
+Refresh structure	Yapıyı yenile
+Relation structure	Tablo veya görünüm yapısı
+Structure comparison	Yapı karşılaştırması
+Target	Hedef
+The server definition was shortened.	Sunucudan gelen tanım kısaltıldı.
+The structure comparison requires complete metadata for both relations.	Yapı karşılaştırması için iki nesnenin de yapı bilgileri eksiksiz olmalı.
+View definition unavailable to this connection.	Görünüm tanımına bu bağlantıyla erişilemiyor.
+{} difference|{} differences	{} fark
+Cancel database operation	Veritabanı işlemini iptal et
+Choose a database engine	Veritabanı motorunu seçin
+Connecting to the database…	Veritabanına bağlanılıyor…
+Database connection removed.	Veritabanı bağlantısı kaldırıldı.
+Database connection saved.	Veritabanı bağlantısı kaydedildi.
+Database connections	Veritabanı bağlantıları
+Database connections…	Veritabanı bağlantıları…
+Connections	Bağlantılar
+Database operation cancelled.	Veritabanı işlemi iptal edildi.
+Database operation timed out.	Veritabanı işlemi zaman aşımına uğradı.
+Database password	Veritabanı parolası
+Enter a database address in the form user@host:port database.	Veritabanı adresini user@sunucu:port veritabanı biçiminde girin.
+Loading database rows…	Veritabanı satırları yükleniyor…
+New MySQL / MariaDB connection…	Yeni MySQL / MariaDB bağlantısı…
+Reading database rows…	Veritabanı satırları okunuyor…
+Reading query plan…	Sorgu planı okunuyor…
+Removing database connection…	Veritabanı bağlantısı kaldırılıyor…
+Running query…	Sorgu çalışıyor…
+SQL completion is using a partial catalog.	SQL tamamlama, kataloğun bir bölümünü kullanıyor.
+Saved database connections could not be read.	Kayıtlı veritabanı bağlantıları okunamadı.
+Saving database connection…	Veritabanı bağlantısı kaydediliyor…
+The database connection could not be saved. Check the name and available storage.	Veritabanı bağlantısı kaydedilemedi. Adı ve kullanılabilir depolama alanını kontrol edin.
+The database driver could not complete the request.	Veritabanı sürücüsü isteği tamamlayamadı.
+The database driver is missing from this Codeyard build.	Bu Codeyard derlemesinde veritabanı sürücüsü eksik.
+The database driver is incompatible. Update or reinstall the complete Codeyard package.	Veritabanı sürücüsü uyumsuz. Codeyard paketinin tamamını güncelleyin veya yeniden kurun.
+The server rejected the request. Check the connection and database permissions.	Sunucu isteği reddetti. Bağlantıyı ve veritabanı izinlerini kontrol edin.
+The server rejected the statement. Check the SQL and connection permissions.	Sunucu ifadeyi reddetti. SQL’i ve bağlantı izinlerini kontrol edin.
+Use user@host:port database. The default port is {}.	user@sunucu:port veritabanı biçimini kullanın. Varsayılan port {}.
+{} address	{} adresi
+Copy SQL	SQL’i kopyala
+Load into SQL editor	SQL düzenleyicisine yükle
+Query history…	Sorgu geçmişi…
+Query plan from previous SQL	Önceki SQL’in sorgu planı
+Replace current SQL draft	Mevcut SQL taslağını değiştir
+Results from previous SQL	Önceki SQL’in sonuçları
+Selection query plan	Seçili SQL’in sorgu planı
+Selection results	Seçili SQL’in sonuçları
+Use previous query	Önceki sorguyu kullan
+Add filter…	Filtre ekle…
+Add sort column…	Sıralama sütunu ekle…
+Ascending	Artan
+Clear all filters	Tüm filtreleri temizle
+Clear all sorting	Tüm sıralamayı temizle
+Close a data tab before opening another table or view.	Yeni tablo veya görünüm açmadan önce bir veri sekmesini kapatın.
+Close tab {}	{} sekmesini kapat
+Descending	Azalan
+Enter up to 256 bytes of text to match anywhere in the column.	Sütunda aranacak en fazla 256 baytlık metni girin.
+Enter up to 256 bytes of text to match. Leave blank to remove this filter.	Aranacak en fazla 256 baytlık metni girin. Bu filtreyi kaldırmak için boş bırakın.
+Filter rows	Satırları filtrele
+Move earlier	Daha öne taşı
+Move later	Daha arkaya taşı
+Pending edits	Bekleyen düzenlemeler
+Refresh data	Veriyi yenile
+Remove sort column	Sıralama sütununu kaldır
+Rows must match every filter.	Satırlar tüm filtrelerle eşleşmelidir.
+Sort by column	Sütuna göre sırala
+Sort priority {} · {}	Sıralama önceliği {} · {}
+Sort rows	Satırları sırala
+Sort {} · {}	Sıralama {} · {}
+Sort {}…	{} sütununu sırala…
+A saved query with this name already exists.	Bu adla bir sorgu zaten kayıtlı.
+Choose a saved query to open	Açılacak kayıtlı sorguyu seçin
+Choose a saved query to remove	Kaldırılacak kayıtlı sorguyu seçin
+Choose a saved query to rename	Yeniden adlandırılacak kayıtlı sorguyu seçin
+Choose a saved query to update	Güncellenecek kayıtlı sorguyu seçin
+Could not access saved queries for this database.	Bu veritabanının kayıtlı sorgularına erişilemedi.
+Enter a unique name of up to 80 characters.	En fazla 80 karakterlik benzersiz bir ad girin.
+Enter a valid query name and a nonblank SQL draft.	Geçerli bir sorgu adı ve boş olmayan bir SQL taslağı girin.
+Loading saved queries…	Kayıtlı sorgular yükleniyor…
+Name saved query	Kayıtlı sorguya ad verin
+No saved queries for this database.	Bu veritabanı için kayıtlı sorgu yok.
+Open saved query…	Kayıtlı sorgu aç…
+Remove saved query	Kayıtlı sorguyu kaldır
+Remove saved query?	Kayıtlı sorgu kaldırılsın mı?
+Remove saved query…	Kayıtlı sorguyu kaldır…
+Removed saved query.	Kayıtlı sorgu kaldırıldı.
+Rename query	Sorguyu yeniden adlandır
+Rename saved query	Kayıtlı sorguyu yeniden adlandır
+Rename saved query…	Kayıtlı sorguyu yeniden adlandır…
+Renamed saved query.	Kayıtlı sorgu yeniden adlandırıldı.
+Replace the saved SQL with this draft?	Kayıtlı SQL bu taslakla değiştirilsin mi?
+Save SQL draft…	SQL taslağını kaydet…
+Save query	Sorguyu kaydet
+Saved SQL query.	SQL sorgusu kaydedildi.
+Saved connections	Kayıtlı bağlantılar
+Saved queries	Kayıtlı sorgular
+Saved queries are being updated. Try again.	Kayıtlı sorgular güncelleniyor. Tekrar deneyin.
+Saved queries…	Kayıtlı sorgular…
+The SQL draft changed. Open Saved queries again.	SQL taslağı değişti. Kayıtlı sorgular menüsünü yeniden açın.
+The saved query changed or was removed. Open Saved queries again.	Kayıtlı sorgu değişti veya kaldırıldı. Kayıtlı sorgular menüsünü yeniden açın.
+Update saved query	Kayıtlı sorguyu güncelle
+Update saved query from draft…	Kayıtlı sorguyu taslaktan güncelle…
+Updated saved query.	Kayıtlı sorgu güncellendi.
+Updating saved queries…	Kayıtlı sorgular güncelleniyor…
+A primary key is required to update or delete an existing row.	Mevcut bir satırı güncellemek veya silmek için birincil anahtar gerekir.
+Checking table editing requirements…	Tablonun düzenleme koşulları denetleniyor…
+Enable reviewed row edits on {} for {} in the {} environment?	{} tablosunda {} bağlantısı için {} ortamında incelemeli satır düzenlemeleri açılsın mı?
+Foreign key cascades can affect related rows in the same transaction.	Yabancı anahtarın zincirleme eylemleri aynı işlemde ilişkili satırları etkileyebilir.
+Row editing requires an InnoDB table without triggers and a direct TRIGGER grant on the table or database.	Satır düzenleme için tetikleyicisi olmayan bir InnoDB tablosu ve tablo ya da veritabanı üzerinde doğrudan TRIGGER yetkisi gerekir.
+A row changed before the edit was applied. Discard the draft and refresh the table.	Düzenleme uygulanmadan önce bir satır değişti. Taslağı atın ve tabloyu yenileyin.
+BLOB {} bytes · 0x{}	BLOB {} bayt · 0x{}
+Choose the SQLite value type	SQLite değer türünü seçin
+Delete row	Satırı sil
+Deletion needs a complete row and a non-NULL primary key.	Silmek için tam satır ve NULL olmayan birincil anahtar gerekir.
+Editing needs a complete, non-NULL primary key.	Düzenleme için eksiksiz ve NULL olmayan birincil anahtar gerekir.
+Enable reviewed row edits on {}?	{} tablosunda incelemeli satır düzenlemeleri açılsın mı?
+Enter a valid value of the selected type.	Seçilen türde geçerli bir değer girin.
+Enter a value different from the current cell.	Hücrenin mevcut değerinden farklı bir değer girin.
+Integer {}	Tam sayı {}
+Real	Gerçek sayı
+Real {}	Gerçek sayı {}
+Remove a change before staging more than 50.	50’den fazla değişiklik hazırlamak için önce bir değişikliği kaldırın.
+Replacement	Yeni değer
+Row editing is unavailable for this SQLite table or file.	Bu SQLite tablosunda veya dosyasında satır düzenleme kullanılamıyor.
+SQLite rejected these edits. Check the values, constraints, and file permissions.	SQLite düzenlemeleri reddetti. Değerleri, kısıtları ve dosya izinlerini kontrol edin.
+Statement	SQL ifadesi
+The insert values exceed 1 MiB.	Ekleme değerleri 1 MiB sınırını aşıyor.
+The staged values exceed 1 MiB. Remove a change and try again.	Hazırlanan değerler 1 MiB sınırını aşıyor. Bir değişikliği kaldırıp tekrar deneyin.
+The table definition changed. Discard the draft and refresh the table.	Tablo tanımı değişti. Taslağı atın ve tabloyu yenileyin.
+There are no columns with editable, complete values.	Eksiksiz ve düzenlenebilir değeri olan bir sütun yok.
+This SQLite table has features that prevent reviewed row edits.	Bu SQLite tablosunun özellikleri incelemeli satır düzenlemeye izin vermiyor.
+Hex BLOB	Onaltılık BLOB
+Enter complete byte pairs using ASCII hex digits. The maximum is 64 KiB.	ASCII onaltılık rakamlarla tam bayt çiftleri girin. Üst sınır 64 KiB.
+Enter hexadecimal bytes	Onaltılık baytları girin
+A saved connection changed. Select the comparison again.	Kayıtlı bağlantılardan biri değişti. Karşılaştırmayı yeniden seçin.
+Choose a saved target connection	Kayıtlı hedef bağlantıyı seçin
+Choose schemas	Şemaları seç
+Close schema comparison	Şema karşılaştırmasını kapat
+Column order	Sütun sırası
+Compare schemas…	Şemaları karşılaştır…
+Compare…	Karşılaştır…
+Compare database	Veritabanını karşılaştır
+Tables to include	Dahil edilecek tablolar
+Select a table to preview its changes.	Değişikliklerini önizlemek için bir tablo seçin.
+Comparing schemas…	Şemalar karşılaştırılıyor…
+Could not compare the selected schemas.	Seçilen şemalar karşılaştırılamadı.
+Definition available	Tanım mevcut
+Incomplete metadata	Eksik yapı bilgisi
+Object	Nesne
+Password for {}	{} parolası
+Reading saved comparison connections…	Karşılaştırma için kayıtlı bağlantılar okunuyor…
+Reading source and target schemas…	Kaynak ve hedef şemalar okunuyor…
+Save another connection for this database engine to compare schemas.	Şemaları karşılaştırmak için bu veritabanı motorunda bir bağlantı daha kaydedin.
+Schema comparison	Şema karşılaştırması
+Some objects or details may be hidden by connection permissions. Verify them before planning changes.	Bağlantı izinleri bazı nesneleri veya ayrıntıları gizleyebilir. Değişiklik planlamadan önce bunları doğrulayın.
+Source schema on {}	{} kaynak şeması
+Target schema on {}	{} hedef şeması
+Trigger	Tetikleyici
+Visibility unverified	Görünürlük doğrulanamadı
+Visible objects · {} source · {} target	Görünür nesneler · {} kaynakta · {} hedefte
+{} difference omitted from this view|{} differences omitted from this view	{} fark bu görünümde yer almıyor
+Back to differences	Farklara dön
+Review the changes before running this SQL on the target connection.	SQL’i hedef bağlantıda çalıştırmadan önce değişiklikleri inceleyin.
+Copied migration SQL to clipboard.	Geçiş SQL’i panoya kopyalandı.
+Copy migration SQL	Geçiş SQL’ini kopyala
+Generated migration SQL	Oluşturulan geçiş SQL’i
+Manual review	Manuel inceleme
+Metadata for this object is incomplete.	Bu nesnenin yapı bilgileri eksik.
+Migration SQL preview	Geçiş SQL’i önizlemesi
+Migration metadata is unavailable for this comparison.	Bu karşılaştırmanın geçiş yapı bilgilerine erişilemiyor.
+Each statement can commit independently in MySQL and MariaDB.	MySQL ve MariaDB’de her SQL komutu bağımsız olarak kalıcılaşabilir.
+The PostgreSQL script wraps all planned changes in one transaction.	PostgreSQL betiği planlanan tüm değişiklikleri tek işlemde çalıştırır.
+Preview migration SQL	Geçiş SQL’ini önizle
+Review object creation or removal and its dependencies.	Nesnenin oluşturulmasını veya kaldırılmasını ve bağımlılıklarını inceleyin.
+Review other changed definitions or foreign keys.	Değişen diğer tanımları veya yabancı anahtarları inceleyin.
+Review removed, reordered, or changed columns.	Kaldırılan, yeniden sıralanan veya değişen sütunları inceleyin.
+Review the change in object type.	Nesne türündeki değişikliği inceleyin.
+Review the new columns' identifiers, data types, or attributes.	Yeni sütunların adlarını, veri türlerini veya niteliklerini inceleyin.
+Schema visibility is incomplete. Other objects may require review.	Şema görünürlüğü sınırlı. Başka nesneleri de incelemek gerekebilir.
+The catalogs do not verify a standalone column append for this table.	Katalog bilgileri bu tabloya bağımsız sütun eklenebileceğini doğrulamıyor.
+This table's statements exceed the SQL preview limit.	Bu tablonun ifadeleri SQL önizleme sınırını aşıyor.
+{} planned change|{} planned changes	{} planlanan değişiklik
+{} migration item omitted from this view|{} migration items omitted from this view	{} geçiş öğesi bu görünümde yer almıyor
+
+# ---- Database relationships ----
+ER diagram	ER diyagramı
+Foreign keys point from the referencing table to the referenced table.	Oklar, yabancı anahtarı içeren tablodan başvurulan tabloya yönelir.
+Inbound foreign key	Gelen yabancı anahtar
+No foreign keys are visible for this relation.	Bu nesne için görünür yabancı anahtar yok.
+Outbound foreign key	Giden yabancı anahtar
+Self-reference	Kendi tablosuna başvuru
+Showing {} of {} foreign-key column pairs.	{} / {} yabancı anahtar sütun çifti gösteriliyor.
+Some foreign keys could not be verified with this connection.	Bu bağlantıyla bazı yabancı anahtarlar doğrulanamadı.
+The referenced table is unavailable.	Başvurulan tabloya erişilemiyor.
+Unresolved primary key column	Birincil anahtar sütunu belirlenemedi
+{} additional foreign keys are outside this diagram.	{} yabancı anahtar daha bu diyagramın dışında.
+
+# ---- Server database export ----
+Could not save the export. Check the destination and available space.	Dışa aktarılan dosya kaydedilemedi. Hedefi ve kullanılabilir alanı kontrol edin.
+Use a fixed session time zone, such as +00:00, to export MySQL or MariaDB TIMESTAMP columns.	MySQL veya MariaDB TIMESTAMP sütunlarını dışa aktarmak için +00:00 gibi sabit bir oturum saat dilimi kullanın.
+Supports binary values	İkili değerleri destekler
+
+# ---- Server database import ----
+A required destination column is missing a value.	Zorunlu bir hedef sütunun değeri eksik.
+A value is incompatible with its destination column.	Bir değer hedef sütunuyla uyumlu değil.
+Check the source and destination column mapping.	Kaynak ve hedef sütun eşlemesini kontrol edin.
+Choose a CSV or JSON Lines file.	Bir CSV veya JSON Lines dosyası seçin.
+Choose a CSV or JSON Lines file…	CSV veya JSON Lines dosyası seç…
+Choose a regular import file.	İçe aktarmak için normal bir dosya seçin.
+Choose destination…	Hedef sütunu seç…
+Confirm import	İçe aktarmayı onayla
+Could not read the import file. Check that it is still available.	İçe aktarma dosyası okunamadı. Dosyaya hâlâ erişilebildiğini kontrol edin.
+Destination for {}	{} için hedef sütun
+Destination table	Hedef tablo
+Edit mapping	Eşlemeyi düzenle
+Import outcome unconfirmed	İçe aktarma sonucu doğrulanamadı
+Import reviewed rows	İncelenen satırları içe aktar
+Import rows…	Satırları içe aktar…
+Import {} rows into {} on {} ({})?	{2} ({3}) bağlantısındaki {1} tablosuna {0} satır aktarılsın mı?
+Imported {} row. Refresh data to see the result.|Imported {} rows. Refresh data to see the result.	{} satır içe aktarıldı. Sonucu görmek için veriyi yenileyin.
+Imported {} row.|Imported {} rows.	{} satır içe aktarıldı.
+Importing rows…	Satırlar içe aktarılıyor…
+Import…	İçe aktar…
+Map import columns	İçe aktarma sütunlarını eşle
+Map {} · {}	{} sütununu eşle · {}
+Reading import file and destination columns…	Dosya ve hedef sütunlar okunuyor…
+Required destination columns to map: {}	Eşlenecek zorunlu hedef sütunlar: {}
+Return to table	Tabloya dön
+Review import	İçe aktarımı incele
+Review rows	Satırları incele
+Showing the first {} rows	İlk {} satır gösteriliyor
+Skip this field	Bu alanı atla
+The database could not complete the import.	Veritabanı içe aktarmayı tamamlayamadı.
+The destination cannot accept this import. Check the table and permissions.	Hedef içe aktarmayı kabul edemiyor. Tabloyu ve izinleri kontrol edin.
+The destination changed after review. Review the import again.	Hedef incelemeden sonra değişti. İçe aktarmayı tekrar inceleyin.
+The destination rejected a row. The import was rolled back.	Hedef bir satırı reddetti. İçe aktarma geri alındı.
+The import exceeds the supported file, row, or field limit.	İçe aktarma desteklenen dosya, satır veya alan sınırını aşıyor.
+The import file could not be parsed. Check its headers and row format.	İçe aktarma dosyası çözümlenemedi. Başlıkları ve satır biçimini kontrol edin.
+The import file exceeds 16 MiB.	İçe aktarma dosyası 16 MiB sınırını aşıyor.
+The import file must contain valid UTF-8.	İçe aktarma dosyası geçerli UTF-8 içermeli.
+The import outcome is unconfirmed. Verify the target rows before retrying.	İçe aktarma sonucu doğrulanamadı. Yeniden denemeden önce hedef satırları kontrol edin.
+The import request is invalid. Choose the file and destination again.	İçe aktarma isteği geçersiz. Dosyayı ve hedefi yeniden seçin.
+Unmapped destination columns use their database defaults.	Eşlenmemiş hedef sütunlar veritabanındaki varsayılan değerleri kullanır.
+Validating import rows…	İçe aktarılacak satırlar doğrulanıyor…
+{} Row {}, source field {}.	{} Satır {}, kaynak alan {}.
+{} Row {}.	{} Satır {}.
+{} Source field {}.	{} Kaynak alan {}.
+{} row ready to import|{} rows ready to import	{} satır içe aktarmaya hazır
+
+# ---- Local SQLite import ----
+Cancel import	İçe aktarmayı iptal et
+Cancelling import…	İçe aktarma iptal ediliyor…
+Import {} rows into {} in {}?	{2} dosyasındaki {1} tablosuna {0} satır aktarılsın mı?
+The SQLite file or table changed. Choose the import file again.	SQLite dosyası veya tablo değişti. İçe aktarılacak dosyayı yeniden seçin.
+The import review has already been used. Review the import again.	Bu içe aktarma incelemesi kullanıldı. Satırları yeniden inceleyin.
+A table reported duplicate primary key values. Comparison was stopped.	Bir tabloda yinelenen birincil anahtar değerleri bulundu. Karşılaştırma durduruldu.
+All differences	Tüm farklar
+Back to table	Tabloya dön
+Choose a table	Bir tablo seç
+Compare data…	Verileri karşılaştır…
+Compare table data	Tablo verilerini karşılaştır
+Comparing table data…	Tablo verileri karşılaştırılıyor…
+Could not read a consistent table snapshot.	Tablonun tutarlı bir anlık görüntüsü okunamadı.
+Each side shows rows visible to its connection in a separate snapshot.	Her taraf, kendi bağlantısının görebildiği satırları ayrı bir anlık görüntüde gösterir.
+No row	Satır yok
+No rows in this preview match the filter.	Önizlemede filtreye uyan satır yok.
+Only the first 1,000 visible catalog objects are listed.	Katalogda görünen ilk 1.000 nesne listelenir.
+Reading target tables…	Hedef tablolar okunuyor…
+Save another connection for this database engine to compare table data.	Tablo verilerini karşılaştırmak için bu veritabanı motoruyla başka bir bağlantı kaydedin.
+Some values differ beyond the visible preview.	Bazı değerler önizlemede görünen bölümden sonra farklılaşıyor.
+Source table · {}	Kaynak tablo · {}
+Target table on {}	{} bağlantısındaki hedef tablo
+Target table · {}	Hedef tablo · {}
+The column {} has different types on the two tables.	{} sütununun türü iki tabloda farklı.
+The selected tables have different columns.	Seçilen tabloların sütunları farklı.
+The selected tables have different primary keys.	Seçilen tabloların birincil anahtarları farklı.
+The selected tables use different database engines.	Seçilen tablolar farklı veritabanı motorları kullanıyor.
+The table could not be read. Check its name and permissions.	Tablo okunamadı. Adını ve izinlerini kontrol edin.
+The table exceeds the comparison limits. A complete snapshot is required.	Tablo karşılaştırma sınırlarını aşıyor. Tam bir anlık görüntü gerekli.
+The target connection has no accessible tables to compare.	Hedef bağlantıda karşılaştırılabilecek erişilebilir tablo yok.
+The visible rows match.	Görünen satırlar eşleşiyor.
+This table contains a column type that cannot be compared exactly.	Bu tabloda tam olarak karşılaştırılamayan bir sütun türü var.
+This table requires a complete primary key with supported types.	Bu tablo için desteklenen türlerden oluşan eksiksiz bir birincil anahtar gerekli.
+Unchanged · {}	Değişmedi · {}
+{} cell omitted from this row.|{} cells omitted from this row.	Bu satırdaki {} hücre gösterilmiyor.
+{} difference omitted from this preview.|{} differences omitted from this preview.	Bu önizlemede {} fark gösterilmiyor.
+A saved connection changed before the transfer. Compare the tables again.	Aktarımdan önce kayıtlı bir bağlantı değişti. Tabloları yeniden karşılaştırın.
+A selected row no longer matches the review or conflicts with the target. The transfer was rolled back.	Seçilen bir satır incelemeyle eşleşmiyor veya hedefle çakışıyor. Aktarım geri alındı.
+Apply selected rows	Seçilen satırları aktar
+Back to selection	Seçime dön
+Checking the selected rows and applying changes in one transaction.	Seçilen satırlar denetleniyor ve değişiklikler tek işlemde uygulanıyor.
+Compare again	Yeniden karşılaştır
+Remove row from transfer	Satırı aktarımdan çıkar
+Review row transfer	Satır aktarımını incele
+Review {} selected row|Review {} selected rows	Seçilen {} satırı incele
+Row transfer	Satır aktarımı
+Select row for transfer	Aktarılacak satırı seç
+Select up to {} rows per transfer.	Aktarım başına en fazla {} satır seçin.
+The selected rows cannot be transferred. Compare the tables again.	Seçilen satırlar aktarılamıyor. Tabloları yeniden karşılaştırın.
+The source table could not be read for transfer.	Kaynak tablo aktarım için okunamadı.
+The table structure changed or is incompatible with this transfer.	Tablo yapısı değişti veya bu aktarımla uyumsuz.
+The target did not confirm the commit. Compare the tables again to check their current data.	Hedef, işlemin kaydedildiğini doğrulamadı. Güncel verileri denetlemek için tabloları yeniden karşılaştırın.
+The target is updated only if all selected rows still match this comparison.	Hedef, seçilen tüm satırlar bu karşılaştırmayla hâlâ eşleşiyorsa güncellenir.
+The target table could not be written. Check its permissions.	Hedef tabloya yazılamadı. İzinlerini kontrol edin.
+The target table does not support transactional row transfer.	Hedef tablo, satırların tek işlemde aktarılmasını desteklemiyor.
+The transfer exceeds the supported data limits.	Aktarım, desteklenen veri sınırlarını aşıyor.
+The transfer was rejected before commit.	Aktarım kaydedilmeden önce reddedildi.
+Transfer complete · {} inserted · {} updated	Aktarım tamamlandı · {} eklendi · {} güncellendi
+Transfer could not start · {}	Aktarım başlatılamadı · {}
+Transferring selected rows…	Seçilen satırlar aktarılıyor…
+{} · Selected for transfer	{} · Aktarım için seçildi
+Apply reviewed SQL	İncelenen SQL'i uygula
+Applying reviewed SQL…	İncelenen SQL uygulanıyor…
+Back to SQL	SQL'e dön
+Checking SQL write…	SQL yazma işlemi denetleniyor…
+Confirm deletion	Silmeyi onayla
+Enter SQL	SQL girin
+No rows match the statement.	İfadeyle eşleşen satır yok.
+Review SQL write	SQL yazma işlemini incele
+Bound parameters	Bağlanan parametreler
+Review with parameters	Parametrelerle incele
+Review write…	Yazma işlemini incele…
+Reviewed SQL statement	İncelenen SQL ifadesi
+SQL write complete	SQL yazma işlemi tamamlandı
+SQL write status	SQL yazma işleminin durumu
+The SQL changed. Review the current statement before applying.	SQL değişti. Uygulamadan önce güncel ifadeyi inceleyin.
+The SQL write conflicted with current data or constraints. The transaction was rolled back.	SQL yazma işlemi güncel verilerle veya kısıtlarla çakıştı. İşlem geri alındı.
+The database did not confirm the SQL commit. Check the affected rows before running the statement again.	Veritabanı SQL işleminin kaydedildiğini doğrulamadı. İfadeyi tekrar çalıştırmadan önce etkilenen satırları denetleyin.
+The database rejected the SQL write.	Veritabanı SQL yazma işlemini reddetti.
+The statement exceeds the reviewed SQL write limits.	İfade, onaylı SQL yazma sınırlarını aşıyor.
+The target changed during review. Review the SQL statement again.	Hedef inceleme sırasında değişti. SQL ifadesini yeniden inceleyin.
+The target table could not be accessed. Check its name and permissions.	Hedef tabloya erişilemedi. Adını ve izinlerini kontrol edin.
+The target table does not support reviewed SQL writes.	Hedef tablo onaylı SQL yazma işlemlerini desteklemiyor.
+Use one supported INSERT, UPDATE, or DELETE with a schema-qualified table.	Şema adıyla nitelenmiş bir tablo üzerinde desteklenen tek bir INSERT, UPDATE veya DELETE ifadesi kullanın.
+{} row affected.|{} rows affected.	{} satır etkilendi.
+{} row to delete.|{} rows to delete.	{} satır silinecek.
+{} row to insert.|{} rows to insert.	{} satır eklenecek.
+{} row to update.|{} rows to update.	{} satır güncellenecek.
+A database connection through SSH requires verified database TLS.	SSH üzerinden veritabanı bağlantısı için doğrulanmış veritabanı TLS'i gerekir.
+Choose an SSH bastion	Bir SSH geçidi seç
+Connect directly	Doğrudan bağlan
+Connection security	Bağlantı güvenliği
+Could not open the SSH connection. Check the bastion address, trusted host key and authentication.	SSH bağlantısı açılamadı. Geçit adresini, güvenilen sunucu anahtarını ve kimlik doğrulamayı kontrol edin.
+Database connection security	Veritabanı bağlantı güvenliği
+Direct connection	Doğrudan bağlantı
+Enter an SSH alias beginning with a letter or digit. Use letters, digits, dots, hyphens or underscores.	Harf veya rakamla başlayan bir SSH takma adı girin. Harf, rakam, nokta, kısa çizgi veya alt çizgi kullanın.
+Enter an SSH alias…	SSH takma adı gir…
+Install the system OpenSSH client to connect through a bastion.	Bir SSH geçidi üzerinden bağlanmak için sistemin OpenSSH istemcisini kurun.
+Reading SSH hosts…	SSH sunucuları okunuyor…
+SSH bastion alias	SSH geçidi takma adı
+SSH bastion…	SSH geçidi…
+SSH via {}	SSH üzerinden {}
+TLS · Custom CA	TLS · Özel CA
+TLS · System trust	TLS · Sistem güveni
+Use SSH bastion	SSH geçidini kullan
+Use a host alias from your OpenSSH configuration.	OpenSSH yapılandırmanızdaki bir sunucu takma adını kullanın.
+Writes require review	Yazma işlemleri onay gerektirir
+A saved connection already uses this name.	Bu adı kullanan kayıtlı bir bağlantı var.
+Choose a Codeyard connection template…	Bir Codeyard bağlantı şablonu seç…
+Choose a valid Codeyard connection template of 32 KiB or smaller.	32 KiB veya daha küçük, geçerli bir Codeyard bağlantı şablonu seçin.
+Choose connection to export	Dışa aktarılacak bağlantıyı seç
+Choose the local environment. Development and Staging enable reviewed write actions.	Yerel ortamı seçin. Development ve Staging, onaylı yazma işlemlerine izin verir.
+Connection template exported.	Bağlantı şablonu dışa aktarıldı.
+Connection template imported.	Bağlantı şablonu içe aktarıldı.
+Environment for imported connection	İçe aktarılan bağlantının ortamı
+Export connection template…	Bağlantı şablonunu dışa aktar…
+Exporting connection template…	Bağlantı şablonu dışa aktarılıyor…
+Import connection template…	Bağlantı şablonunu içe aktar…
+Name imported connection	İçe aktarılan bağlantıyı adlandır
+Reading connection template…	Bağlantı şablonu okunuyor…
+Review connection template	Bağlantı şablonunu incele
+Shares the address, suggested environment and SSH alias. Each recipient chooses TLS trust and enters their own password.	Adres, önerilen ortam ve SSH takma adı paylaşılır. Alıcı kendi TLS güvenini seçer ve parolasını girer.
+{} · {} · {} · Suggested environment {}	{} · {} · {} · Önerilen ortam {}
+Managed database policy blocks writes for this environment.	Yönetilen veritabanı politikası bu ortamda yazma işlemlerini engelliyor.
+Managed database policy unavailable	Yönetilen veritabanı politikası okunamıyor
+Writes blocked by managed policy	Yazma işlemleri yönetilen politikayla engelleniyor
+Endpoint unlisted by managed policy	Bağlantı ucu yönetilen politikada listelenmiyor
+Managed endpoint policies disagree	Bağlantı ucu için yönetilen politikalar çelişiyor
+Managed target environment · {}	Yönetilen hedef ortamı · {}
+Profile environment differs from managed policy	Profil ortamı yönetilen politikadan farklı
+{} (managed)	{} (yönetilen)
+Applied	Uygulandı
+Back to audit history	Denetim geçmişine dön
+Commit unconfirmed	Commit doğrulanmadı
+Copy audit entry	Denetim kaydını kopyala
+Data import	Veri içe aktarma
+Database audit entry	Veritabanı denetim kaydı
+Database audit history could not be read.	Veritabanı denetim geçmişi okunamadı.
+Database audit history is unavailable. No write was started.	Veritabanı denetim geçmişine erişilemiyor. Yazma işlemi başlatılmadı.
+Database write audit history	Veritabanı yazma denetim geçmişi
+Denied by policy	Politikayla engellendi
+Finished {}	Bitiş {}
+No database write attempts recorded.	Kayıtlı veritabanı yazma denemesi yok.
+Not started	Başlatılmadı
+Operation ID {}	İşlem kimliği {}
+Reading database audit history…	Veritabanı denetim geçmişi okunuyor…
+Rejected	Reddedildi
+Row edit	Satır düzenleme
+SQL write	SQL yazma
+Started {}	Başlangıç {}
+Unfinished	Tamamlanmamış
+Write audit history…	Yazma denetim geçmişi…
+{} · {} · Endpoint {}	{} · {} · Uç {}
+Archive entries {}	Arşiv girdisi sayısı {}
+Archive {}	Arşiv {}
+Back up the open SQLite database…	Açık SQLite veritabanını yedekle…
+Cancel recovery operation	Kurtarma işlemini iptal et
+Cancelling recovery operation…	Kurtarma işlemi iptal ediliyor…
+Choose a SQLite backup…	Bir SQLite yedeği seçin…
+Choose a valid SQLite database file.	Geçerli bir SQLite veritabanı dosyası seçin.
+Could not read the source or save the SQLite copy. Check file access and available space.	Kaynak okunamadı veya SQLite kopyası kaydedilemedi. Dosya erişimini ve boş alanı kontrol edin.
+Could not save the backup. Check the destination and available space.	Yedek kaydedilemedi. Hedefi ve boş alanı kontrol edin.
+Create a new database	Yeni bir veritabanı oluştur
+Create a new database file	Yeni bir veritabanı dosyası oluştur
+Create database and restore	Veritabanını oluştur ve geri yükle
+Creating and verifying SQLite backup…	SQLite yedeği oluşturuluyor ve doğrulanıyor…
+Database restore	Veritabanı geri yükleme
+Destination {}	Hedef {}
+Environment {}	Ortam {}
+PostgreSQL will execute statements from this archive in the new database.	PostgreSQL bu arşivdeki ifadeleri yeni veritabanında çalıştıracak.
+Restore a SQLite backup…	SQLite yedeğini geri yükle…
+Restore outcome for {} is unconfirmed. Check the new database before retrying.	{} için geri yükleme sonucu doğrulanamadı. Yeniden denemeden önce yeni veritabanını kontrol edin.
+Restore requires a dedicated PostgreSQL login with CREATEDB and no elevated role privileges.	Geri yükleme için CREATEDB izni olan ve yükseltilmiş rol ayrıcalıkları bulunmayan ayrı bir PostgreSQL hesabı gerekir.
+Restored and verified SQLite database saved to {}.	Geri yüklenen ve doğrulanan SQLite veritabanı {} dosyasına kaydedildi.
+Restoring and verifying SQLite database…	SQLite veritabanı geri yükleniyor ve doğrulanıyor…
+SQLite backup and restore	SQLite yedekleme ve geri yükleme
+SQLite backup and restore…	SQLite yedekleme ve geri yükleme…
+SQLite could not copy or verify the database. Check the source file.	SQLite veritabanını kopyalayamadı veya doğrulayamadı. Kaynak dosyayı kontrol edin.
+SQLite recovery operation cancelled.	SQLite kurtarma işlemi iptal edildi.
+SQLite recovery timed out. Choose a destination and try again.	SQLite kurtarma işlemi zaman aşımına uğradı. Bir hedef seçip yeniden deneyin.
+The SQLite copy failed integrity or foreign key verification.	SQLite kopyası bütünlük veya yabancı anahtar doğrulamasını geçemedi.
+The backup file already exists. Choose a new filename.	Yedek dosyası zaten var. Yeni bir dosya adı seçin.
+The destination or a SQLite journal already exists. Choose a new filename.	Hedef dosya veya SQLite günlük dosyası zaten var. Yeni bir dosya adı seçin.
+Use lowercase letters, digits and underscores. Restore only backups from a trusted source.	Küçük harf, rakam ve alt çizgi kullanın. Güvenilir kaynaklardan alınan yedekleri geri yükleyin.
+Verified SQLite backup saved to {}.	Doğrulanan SQLite yedeği {} dosyasına kaydedildi.
+Verified archive size {} bytes	Doğrulanan arşivin boyutu {} bayt
+Database created, restore incomplete	Veritabanı oluşturuldu, geri yükleme tamamlanmadı
+Back up {} database…	{} veritabanını yedekle…
+Cancelling backup…	Yedekleme iptal ediliyor…
+Check the connection and the new database name.	Bağlantıyı ve yeni veritabanı adını kontrol edin.
+Choose a trusted server backup…	Güvenilir bir sunucu yedeği seçin…
+Choose a valid backup file for this database engine.	Bu veritabanı motoruna uygun bir yedek dosyası seçin.
+Codeyard will recreate the tables and load the archived rows in the new database.	Codeyard tabloları yeni veritabanında oluşturacak ve arşivdeki satırları yükleyecek.
+Confirm {} restore	{} geri yüklemeyi onayla
+Could not choose a backup destination.	Yedek için hedef seçilemedi.
+Could not verify or restore the backup. Check the connection and client tools.	Yedek doğrulanamadı veya geri yüklenemedi. Bağlantıyı ve istemci araçlarını kontrol edin.
+Could not verify or restore the backup. Check the connection.	Yedek doğrulanamadı veya geri yüklenemedi. Bağlantıyı kontrol edin.
+Creating and restoring database…	Veritabanı oluşturuluyor ve geri yükleniyor…
+Creating and verifying database backup…	Veritabanı yedeği oluşturuluyor ve doğrulanıyor…
+Database backup cancelled.	Veritabanı yedeklemesi iptal edildi.
+Database {} was created. The restore is incomplete. {}	{} veritabanı oluşturuldu. Geri yükleme tamamlanmadı. {}
+Enter a different database name that starts with a lowercase letter.	Küçük harfle başlayan farklı bir veritabanı adı girin.
+Install the database client tools to create a backup.	Yedek oluşturmak için veritabanı istemci araçlarını kurun.
+Install the database client tools to restore this backup.	Bu yedeği geri yüklemek için veritabanı istemci araçlarını kurun.
+New {} database name	Yeni {} veritabanı adı
+Restore requires a dedicated login with exact grants on the maintenance and new databases.	Geri yükleme, bakım ve yeni veritabanlarına özel yetkilerle sınırlandırılmış ayrı bir hesap gerektirir.
+Restore review cancelled.	Geri yükleme incelemesi iptal edildi.
+Restore {} backup…	{} yedeğini geri yükle…
+Restored {} database {} and verified {} relations.	{} veritabanı {} geri yüklendi ve {} ilişki doğrulandı.
+Review restore	Geri yüklemeyi incele
+Some database objects are outside the supported backup scope.	Bazı veritabanı nesneleri yedekleme kapsamı dışında.
+That database already exists. Choose a different name.	Bu veritabanı zaten var. Farklı bir ad seçin.
+The archive contains objects or statements outside the supported restore scope.	Arşiv, geri yükleme kapsamı dışındaki nesneleri veya ifadeleri içeriyor.
+The backup exceeds the supported size or verification limit.	Yedek desteklenen boyut veya doğrulama sınırını aşıyor.
+The backup or destination changed. Review the restore again.	Yedek veya hedef değişti. Geri yüklemeyi yeniden inceleyin.
+Use lowercase letters and digits. Restore only backups from a trusted source.	Küçük harf ve rakam kullanın. Güvenilir kaynaklardan alınan yedekleri geri yükleyin.
+Verified {} backup saved to {}.	Doğrulanan {} yedeği {} dosyasına kaydedildi.
+Verifying backup and destination…	Yedek ve hedef doğrulanıyor…
+Add a CA certificate to use MySQL or MariaDB backup and restore.	MySQL veya MariaDB yedekleme ve geri yükleme için bir CA sertifikası ekleyin.
+Another recovery operation is running. Try again when it finishes.	Başka bir kurtarma işlemi çalışıyor. Tamamlandığında yeniden deneyin.
+Back to recovery jobs	Kurtarma işlerine dön
+Backup	Yedekleme
+Backup file {}	Yedek dosyası {}
+Backup frequency	Yedekleme sıklığı
+Backup source	Yedek kaynağı
+Cancelled	İptal edildi
+Change backup folder…	Yedek klasörünü değiştir…
+Change frequency…	Sıklığı değiştir…
+Choose a SQLite database file…	Bir SQLite veritabanı dosyası seçin…
+Choose an existing SQLite file or backup folder.	Var olan bir SQLite dosyası veya yedek klasörü seçin.
+Choose the backup folder…	Yedek klasörünü seçin…
+Could not access local recovery jobs or history.	Yerel kurtarma işlerine veya geçmişine erişilemedi.
+Daily	Günlük
+Failed	Başarısız
+Follows file path	Dosya yolunu izler
+Interrupted	Kesintiye uğradı
+Job ID {}	İş kimliği {}
+Manual run	Elle çalıştırıldı
+New backup job…	Yeni yedekleme işi…
+Next backup {}	Sonraki yedekleme {}
+No recovery runs recorded.	Kayıtlı kurtarma işlemi yok.
+Outcome unconfirmed	Sonuç doğrulanamadı
+Pause job	İşi duraklat
+Reading recovery jobs…	Kurtarma işleri okunuyor…
+Recovery job	Kurtarma işi
+Recovery jobs	Kurtarma işleri
+Recovery jobs…	Kurtarma işleri…
+Recovery run	Kurtarma işlemi
+Recovery run history	Kurtarma geçmişi
+Recovery run history…	Kurtarma geçmişi…
+Remove recovery job	Kurtarma işini kaldır
+Remove recovery job…	Kurtarma işini kaldır…
+Remove this recovery job?	Bu kurtarma işi kaldırılsın mı?
+Reselect SQLite source…	SQLite kaynağını yeniden seç…
+Restore	Geri yükleme
+Resume job	İşi sürdür
+Run ID {}	İşlem kimliği {}
+Run backup now	Şimdi yedekle
+SQLite source {}	SQLite kaynağı {}
+Saved connection unavailable	Kayıtlı bağlantı kullanılamıyor
+Scheduled backups run while Codeyard is open.	Zamanlanmış yedekler Codeyard açıkken çalışır.
+Scheduled job	Zamanlanmış iş
+Succeeded	Başarılı
+The recovery job or selected path changed. Open the jobs list again.	Kurtarma işi veya seçilen yol değişti. İş listesini yeniden açın.
+This cancels future backups for this job.	Bu işin gelecekteki yedeklemeleri iptal edilir.
+This job follows the file path. Reselect the SQLite source to bind it to the current file.	Bu iş dosya yolunu izler. İşi mevcut dosyaya bağlamak için SQLite kaynağını yeniden seçin.
+Weekly	Haftalık
+{} · Connection changed	{} · Bağlantı değişti
+Scheduled database backup completed.	Zamanlanmış veritabanı yedeği tamamlandı.
+Scheduled database backup failed. Open Recovery jobs to see the run.	Zamanlanmış veritabanı yedeği başarısız oldu. İşlemi görmek için Kurtarma işleri menüsünü açın.
+The SQLite backup source changed or could not be verified. Select the source again in Recovery jobs.	SQLite yedekleme kaynağı değişti veya doğrulanamadı. Kurtarma işleri menüsünden kaynağı yeniden seçin.
+The SQLite source changed. Reselect the database file.	SQLite kaynağı değişti. Veritabanı dosyasını yeniden seçin.
+Background scheduling	Arka plan zamanlaması
+Background scheduling is off.	Arka plan zamanlaması kapalı.
+Background scheduling is on.	Arka plan zamanlaması açık.
+Background scheduling is unavailable on this platform.	Arka plan zamanlaması bu platformda kullanılamıyor.
+Background scheduling needs repair.	Arka plan zamanlamasının onarılması gerekiyor.
+Background scheduling…	Arka plan zamanlaması…
+Could not update background scheduling. Reopen Recovery jobs to check its current state.	Arka plan zamanlaması güncellenemedi. Durumu kontrol etmek için Kurtarma işleri menüsünü yeniden açın.
+Disable background scheduling	Arka plan zamanlamasını kapat
+Enable background scheduling	Arka plan zamanlamasını aç
+Repair background scheduling	Arka plan zamanlamasını onar
+Scheduled backups can run while Codeyard is closed and you are signed in.	Oturumunuz açıkken, Codeyard kapalı olsa da zamanlanmış yedekler çalışabilir.
+Scheduled backups run in Codeyard. The operating system schedule could not be checked.	Zamanlanmış yedekler Codeyard'da çalışır. İşletim sistemi zamanlaması kontrol edilemedi.
+The operating system starts due backups while you are signed in.	Oturumunuz açıkken zamanı gelen yedekleri işletim sistemi başlatır.
+Updating background scheduling…	Arka plan zamanlaması güncelleniyor…
+There are no supported changes in this comparison.	Bu karşılaştırmada desteklenen bir değişiklik yok.
+Index creation locks out writes on the affected tables until the transaction ends.	İndeks oluşturulurken ilgili tablolara yazma işlemleri, işlem sona erene kadar bekler.
+A required index name is already in use on the target.	Gerekli indeks adlarından biri hedefte zaten kullanılıyor.
+Transfer complete · {} inserted · {} updated · {} deleted	Aktarım tamamlandı · {} eklendi · {} güncellendi · {} silindi
+A foreign key can change other rows when a selected target row is deleted.	Seçilen hedef satır silindiğinde bir yabancı anahtar başka satırları değiştirebilir.
+Keep target row	Hedef satırı koru
+Select target row to delete	Silinecek hedef satırı seç
+Apply and delete {} target row|Apply and delete {} target rows	Uygula ve {} hedef satırı sil
+Deleted rows are removed from the target. Codeyard rechecks that their keys are absent from the source.	Silinen satırlar hedeften kaldırılır. Codeyard, anahtarlarının kaynakta bulunmadığını yeniden denetler.
+Delete from target	Hedeften sil
+Data actions	Veri işlemleri
+Data actions…	Veri işlemleri…
+No data preview is loaded.	Veri önizlemesi yüklenmedi.
+No rows match the current filters.	Geçerli filtrelerle eşleşen satır yok.
+No rows on this page.	Bu sayfada satır yok.
+This relation has no rows.	Bu nesnede satır yok.
+The target table has an incoming foreign key. Selected rows were not deleted.	Hedef tabloya başvuran bir yabancı anahtar var. Seçilen satırlar silinmedi.
+This target row is unavailable for selected deletion.	Bu hedef satır seçilerek silinemiyor.
+Target-only rows are kept because safe deletion could not be verified.	Güvenli silme doğrulanamadığı için yalnızca hedefte bulunan satırlar korunur.
+Codeyard could not verify safe deletion. Check the target table name and PROCESS privilege.	Codeyard silmenin güvenli olduğunu doğrulayamadı. Hedef tablonun adını ve PROCESS yetkisini kontrol edin.
+Oracle MySQL requires PROCESS and a target table with no incoming foreign keys.	Oracle MySQL için PROCESS yetkisi gerekir. Hedef tabloya başvuran yabancı anahtar bulunmamalıdır.
+Filter audit events…	Denetim olaylarını filtrele…
+Export matching events as JSON Lines…	Eşleşen olayları JSON Lines olarak dışa aktar…
+Filter audit events	Denetim olaylarını filtrele
+Filter by operation	İşleme göre filtrele
+Filter by outcome	Sonuca göre filtrele
+Filter by environment	Ortama göre filtrele
+All operations	Tüm işlemler
+All outcomes	Tüm sonuçlar
+All environments	Tüm ortamlar
+Back to audit filters	Denetim filtrelerine dön
+No audit events match these filters.	Bu filtrelerle eşleşen denetim olayı yok.
+Exported {} audit event.|Exported {} audit events.	{} denetim olayı dışa aktarıldı.
+Operation	İşlem
+Outcome	Sonuç
+Environment	Ortam
+Exporting database audit history…	Veritabanı denetim geçmişi dışa aktarılıyor…
+Existing rows receive the displayed defaults for newly added required columns.	Mevcut satırlar, yeni zorunlu sütunlar için gösterilen varsayılan değerleri alır.
+Job run history…	İşin çalıştırma geçmişi…
+Job run history	İşin çalıştırma geçmişi
+Back to recovery job	Kurtarma işine dön
+Back to job run history	İşin çalıştırma geçmişine dön
+No recovery runs recorded for this job.	Bu iş için çalıştırma kaydı yok.
+Last attempt {} · {}	Son deneme {} · {}
+Last successful backup {}	Son başarılı yedek {}
+No backup attempts recorded.	Yedekleme denemesi kaydı yok.
+No successful backup recorded.	Başarılı yedekleme kaydı yok.
+Current backup folder {}	Güncel yedek klasörü {}
+Open database object…	Veritabanı nesnesini aç…
+Open database object	Veritabanı nesnesini aç
+Refresh schema	Şemayı yenile
+Refreshing schema…	Şema yenileniyor…
+Schema refreshed.	Şema yenilendi.
+Could not refresh the database schema. {}	Veritabanı şeması yenilenemedi. {}
+The SQLite file changed while opening it. Try again.	SQLite dosyası açılırken değişti. Tekrar deneyin.
+The SQLite file changed. Open it again.	SQLite dosyası değişti. Dosyayı yeniden açın.
+The SQLite recovery source changed. Reopen the database or select the backup again.	SQLite kurtarma kaynağı değişti. Veritabanını yeniden açın veya yedeği tekrar seçin.
+Review changes…	Değişiklikleri incele…
+Back to SQL preview	SQL önizlemesine dön
+Apply schema changes	Şema değişikliklerini uygula
+Review schema changes	Şema değişikliklerini incele
+Reviewed SQL	İncelenen SQL
+The target's write policy prevents applying these changes.	Hedefin yazma politikası bu değişikliklerin uygulanmasını engelliyor.
+The target tables are busy. Compare again before applying.	Hedef tablolar meşgul. Uygulamadan önce tekrar karşılaştırın.
+The target tables are locked while the transaction applies the changes.	Değişiklikler uygulanırken hedef tablolar işlem boyunca kilitli kalır.
+The target table stays locked through one instant ALTER TABLE statement.	Hedef tablo, tek bir ALTER TABLE … ALGORITHM=INSTANT ifadesi boyunca kilitli kalır.
+The target role needs permission to inspect, lock, and alter this InnoDB table.	Hedef rolün bu InnoDB tablosunu inceleme, kilitleme ve değiştirme yetkileri olmalı.
+The target has enabled DDL event triggers. Apply the changes separately after reviewing their effects.	Hedefte etkin DDL olay tetikleyicileri var. Etkilerini inceledikten sonra değişiklikleri ayrı olarak uygulayın.
+A compared schema could not be verified. Check the connections and compare again.	Karşılaştırılan şemalardan biri doğrulanamadı. Bağlantıları kontrol edip yeniden karşılaştırın.
+The migration could not be completed. Compare the schemas again.	Şema geçişi tamamlanamadı. Şemaları yeniden karşılaştırın.
+{} schema change applied.|{} schema changes applied.	{} şema değişikliği uygulandı.
+The compared schema changed. Compare again before applying.	Karşılaştırılan şema değişti. Uygulamadan önce tekrar karşılaştırın.
+The commit could not be confirmed. Compare the target before retrying.	İşlemin tamamlandığı doğrulanamadı. Tekrar denemeden önce hedefi karşılaştırın.
+Verifying schema changes…	Şema değişiklikleri doğrulanıyor…
+Applying schema changes…	Şema değişiklikleri uygulanıyor…
+Schema migration	Şema geçişi
+The table layout changed during the scan. Compare the tables again.	Tarama sırasında tablo yapısı değişti. Tabloları yeniden karşılaştırın.
+Large tables require a primary key with supported integer columns or PostgreSQL UUID columns.	Büyük tablolar, desteklenen tamsayı sütunları veya PostgreSQL UUID sütunları içeren bir birincil anahtar gerektirir.
+A page contains more data than the comparison supports.	Bir sayfadaki veri miktarı karşılaştırma sınırını aşıyor.
+Each table is read in pages up to its initial highest key. Changes during the scan can affect the result.	Her tablo başlangıçtaki en büyük anahtara kadar sayfalar hâlinde okunur. Tarama sırasındaki değişiklikler sonucu etkileyebilir.
+Read-only comparison. The preview shows primary keys.	Salt okunur karşılaştırma. Önizleme birincil anahtarları gösterir.
+The preview shows primary keys. Transfer supports inserts and updates.	Önizleme birincil anahtarları gösterir. Aktarım ekleme ve güncellemeleri destekler.
+{} delete|{} deletes	{} silme
+{} insert|{} inserts	{} ekleme
+{} update|{} updates	{} güncelleme
+The target contains the expected rows from the previous transfer.	Hedefte önceki aktarımdan beklenen satırlar bulundu.
+The pending transfer record could not be cleared. Compare again.	Bekleyen aktarım kaydı silinemedi. Yeniden karşılaştırın.
+A previous transfer needs verification. Compare the tables again.	Önceki aktarımın doğrulanması gerekiyor. Tabloları yeniden karşılaştırın.
+The transfer recovery record could not be saved.	Aktarım kurtarma kaydı kaydedilemedi.
+The previous transfer still needs verification. Compare again to check the target.	Önceki aktarım henüz doğrulanmadı. Hedefi kontrol etmek için yeniden karşılaştırın.
+Pending row transfer	Bekleyen satır aktarımı
+Clear this recovery record after reviewing the target. The next transfer requires a fresh comparison and approval.	Hedefi inceledikten sonra bu kurtarma kaydını silin. Sonraki aktarım için yeniden karşılaştırma ve onay gerekir.
+Review recovery record	Kurtarma kaydını incele
+Keep recovery record	Kurtarma kaydını tut
+Clear recovery record	Kurtarma kaydını sil
+
+# Persistent row transfer jobs
+Review transfer job	Aktarım işini incele
+Start transfer job	Aktarım işini başlat
+Continue transfer	Aktarıma devam et
+Pause after current group	Bu grup bitince duraklat
+Review job removal	İşi kaldırmayı incele
+Keep transfer job	Aktarım işini sakla
+Discard transfer job	Aktarım işini kaldır
+Discard transfer job?	Aktarım işi kaldırılsın mı?
+Transfer job complete	Aktarım işi tamamlandı
+Transfer job paused	Aktarım işi duraklatıldı
+Transfer job stopped	Aktarım işi durdu
+Transfer needs verification	Aktarım doğrulama bekliyor
+Transfer job needs review	Aktarım işi inceleme bekliyor
+Transferring rows	Satırlar aktarılıyor
+Every group has a saved checkpoint.	Tüm grupların ilerleme noktası kaydedildi.
+Transfer all compared inserts and updates in groups of up to 50 rows. Each group commits separately.	Karşılaştırmadaki tüm ekleme ve güncellemeleri en fazla 50 satırlık gruplarla aktarın. Her grup ayrı bir işlemde uygulanır.
+Discard the saved plan and any pending record after checking the target. Confirmed changes stay in the database.	Hedefi kontrol ettikten sonra kayıtlı planı ve varsa bekleyen kaydı kaldırın. Doğrulanan değişiklikler veritabanında kalır.
+Codeyard could not confirm the current group. Compare again to check the target.	Codeyard bu grubu doğrulayamadı. Hedefi kontrol etmek için yeniden karşılaştırın.
+The remaining groups match the saved review. Continue to apply them.	Kalan gruplar onaylanan planla eşleşiyor. Uygulamak için devam edin.
+Codeyard could not verify the remaining rows against the saved review. Check the connections or discard the job and compare again.	Codeyard kalan satırların kayıtlı planla eşleştiğini doğrulayamadı. Bağlantıları kontrol edin veya işi kaldırıp yeniden karşılaştırın.
+Compare again to review the remaining groups before continuing.	Devam etmeden önce kalan grupları incelemek için yeniden karşılaştırın.
+Pausing after the current group finishes.	Bu grup tamamlanınca aktarım duraklatılacak.
+Codeyard records a checkpoint after each confirmed group.	Codeyard doğrulanan her gruptan sonra ilerleme noktasını kaydeder.
+Codeyard could not save or obtain the transfer checkpoint. Compare again to check its current state.	Codeyard aktarımın ilerleme noktasını kullanamadı. Güncel durumu görmek için yeniden karşılaştırın.
+The transfer job changed. Compare the tables again.	Aktarım işi değişti. Tabloları yeniden karşılaştırın.
+{} of {} groups confirmed · {} · {}	{} / {} grup doğrulandı · {} · {}
+Transfer jobs support up to 50,000 compared rows.	Aktarım işlerinde karşılaştırmadan gelen en fazla 50.000 satır desteklenir.
+
+# Saved transfer jobs
+Transfer jobs…	Aktarım işleri…
+Transfer jobs	Aktarım işleri
+Database jobs	Veritabanı işleri
+Database jobs…	Veritabanı işleri…
+Reading database jobs…	Veritabanı işleri okunuyor…
+Refresh database jobs	Veritabanı işlerini yenile
+Back to database jobs	Veritabanı işlerine dön
+Backup · {}	Yedekleme · {}
+Transfer · {}	Aktarım · {}
+Could not read scheduled backup jobs.	Zamanlanmış yedekleme işleri okunamadı.
+No scheduled backups or saved transfers.	Zamanlanmış yedekleme veya kayıtlı aktarım yok.
+No transfer attempt time recorded.	Aktarım denemesi zamanı kaydedilmemiş.
+No confirmed transfer time recorded.	Doğrulanmış aktarım zamanı kaydedilmemiş.
+Last transfer attempt {}	Son aktarım denemesi {}
+Last confirmed transfer {}	Son doğrulanmış aktarım {}
+Reading transfer jobs…	Aktarım işleri okunuyor…
+Removing transfer record…	Aktarım kaydı kaldırılıyor…
+Transfer record in use	Aktarım kaydı kullanımda
+Transfer status unavailable	Aktarım durumu alınamadı
+Previous transfer job · {}	Önceki aktarım işi · {}
+{} of {} groups confirmed	{} / {} grup doğrulandı
+Could not read saved transfer jobs.	Kayıtlı aktarım işleri okunamadı.
+Refresh transfer jobs	Aktarım işlerini yenile
+No saved transfer jobs.	Kayıtlı aktarım işi yok.
+Open saved transfer	Kayıtlı aktarımı aç
+Review job removal…	İşi kaldırmayı incele…
+Back to transfer jobs	Aktarım işlerine dön
+Compare the original tables to reopen this older transfer job.	Bu eski aktarım işini yeniden açmak için özgün tabloları karşılaştırın.
+The saved connections no longer match this transfer job.	Kayıtlı bağlantılar artık bu aktarım işiyle eşleşmiyor.
+Transfer job details	Aktarım işi ayrıntıları
+Remove transfer record	Aktarım kaydını kaldır
+Remove the saved record after checking the target. Confirmed changes stay in the database.	Hedefi kontrol ettikten sonra kayıtlı işi kaldırın. Doğrulanan değişiklikler veritabanında kalır.
+The transfer record changed or is in use. Refresh the list.	Aktarım kaydı değişti veya kullanımda. Listeyi yenileyin.
+The saved transfer job changed. Open Transfer jobs again.	Kayıtlı aktarım işi değişti. Aktarım işlerini yeniden açın.
+The saved connections for this transfer job changed. Open Transfer jobs again.	Bu aktarım işinin kayıtlı bağlantıları değişti. Aktarım işlerini yeniden açın.
+Open transfer job	Aktarım işini aç
+Each table applies in one instant ALTER TABLE statement. Earlier tables can commit before a later table stops.	Her tablo tek bir anlık ALTER TABLE komutuyla uygulanır. Sonraki tabloda işlem durursa önceki tabloların değişiklikleri uygulanmış olabilir.
+Migration progress could not be saved or verified. Compare the schemas again.	Şema değişikliği ilerlemesi kaydedilemedi veya doğrulanamadı. Şemaları yeniden karşılaştırın.
+Not attempted	Denenmedi
+Previous schema apply	Önceki şema uygulaması
+{} of {} tables applied.	{} / {} tabloya uygulandı.
+Applying	Uygulanıyor
+Central audit delivery is pending or unverified. Open history again to retry.	Merkezi denetim teslimi bekliyor veya doğrulanamadı. Yeniden denemek için geçmişi tekrar açın.
+Central audit delivery is up to date.	Merkezi denetim teslimi güncel.
+Central database audit delivery could not be confirmed. No write was started.	Merkezi denetim teslimi doğrulanamadı. Yazma işlemi başlatılmadı.
+Run statement	Komutu çalıştır
+Run selection	Seçimi çalıştır
+Explain selection	Seçimin planını göster
+Select one SQL statement or place the cursor in a complete statement.	Bir SQL komutu seçin veya imleci tamamlanmış bir komuta yerleştirin.
+Statement results	Komut sonuçları
+Statement query plan	Komutun sorgu planı
+Run script	Betiği çalıştır
+Run script with parameters	Betiği parametrelerle çalıştır
+Check the SQL script parameters and try again.	SQL betiğinin parametrelerini kontrol edip yeniden dene.
+Check the SQL write parameters and try again.	SQL yazma parametrelerini kontrol edip yeniden dene.
+Running SQL script…	SQL betiği çalıştırılıyor…
+Processing SQL script…	SQL betiği işleniyor…
+Script results	Betik sonuçları
+Previous result	Önceki sonuç
+Next result	Sonraki sonuç
+Result {} of {}	Sonuç {} / {}
+Run up to {} read-only SQL statements in a script.	Bir betikte en fazla {} salt okunur SQL komutu çalıştırın.
+Run with parameters	Parametrelerle çalıştır
+SQL parameters	SQL parametreleri
+Parameter type for {}	{} için parametre türü
+Boolean	Mantıksal
+Enter a signed 64-bit integer for {}.	{} için işaretli bir 64 bit tam sayı girin.
+Enter a finite number for {}.	{} için sonlu bir sayı girin.
+Enter true or false for {}.	{} için true veya false girin.
+Value for {}	{} için değer
+SQL NULL for {}	{} için SQL NULL değeri
+Each SQL parameter value must fit in 4 KiB.	Her SQL parametresi değeri en fazla 4 KiB olabilir.
+SQL parameter values must fit in 48 KiB in total.	SQL parametresi değerleri toplamda en fazla 48 KiB olabilir.
+SQL parameter values must be single-line text without tabs or control characters.	SQL parametresi değerleri sekme ve denetim karakteri içermeyen tek satırlık metin olmalıdır.
+Statement {} is unsupported in a read-only script.	{} numaralı komut salt okunur betikte desteklenmiyor.
+The server could not run statement {}.	Sunucu {} numaralı komutu çalıştıramadı.
+The database rejected the credentials. Check the username and password.	Veritabanı kimlik bilgilerini reddetti. Kullanıcı adını ve parolayı kontrol edin.
+The database account does not have permission to run this statement.	Veritabanı hesabının bu komutu çalıştırma yetkisi yok.
+The database account does not have permission to run statement {}.	Veritabanı hesabının {} numaralı komutu çalıştırma yetkisi yok.
+Could not establish verified database TLS. Check the server name and trusted CA.	Doğrulanmış TLS bağlantısı kurulamadı. Sunucu adını ve güvenilen sertifika yetkilisini kontrol edin.
+Could not reach the database server. Check the address and network connection.	Veritabanı sunucusuna ulaşılamadı. Adresi ve ağ bağlantısını kontrol edin.
+The server reported a SQL syntax error. Review the statement.	Sunucu SQL sözdizimi hatası bildirdi. Komutu gözden geçirin.
+The server reported a SQL syntax error in statement {}.	Sunucu {} numaralı komutta SQL sözdizimi hatası bildirdi.
+The database could not complete the request.	Veritabanı isteği tamamlayamadı.
+The query returned no rows.	Sorgu hiç satır döndürmedi.
+The database account does not have permission to open this database.	Veritabanı hesabının bu veritabanını açma yetkisi yok.
+Continue to export…	Dışa aktarmaya devam et…
+The export source changed. Choose the result again.	Dışa aktarma kaynağı değişti. Sonucu yeniden seçin.
+Checking database recovery tools…	Veritabanı kurtarma araçları kontrol ediliyor…
+Install PostgreSQL client tools (pg_dump and pg_restore). Use version 16 or later for system trust, or add the issuer’s CA certificate when using older tools.	PostgreSQL istemci araçlarını (pg_dump ve pg_restore) kurun. Sistem güveni için 16 veya üzeri bir sürüm kullanın. Daha eski araçlar için sertifika sağlayıcısının CA sertifikasını ekleyin.
+Install a matching client pair from one installation. MySQL 8.4 uses mysql and mysqldump. MariaDB 11.8 uses mariadb and mariadb-dump.	Sunucunuza uygun istemci çiftini aynı kurulumdan yükleyin. MySQL 8.4 için mysql ve mysqldump, MariaDB 11.8 için mariadb ve mariadb-dump gerekir.
+Add a CA certificate to use PostgreSQL backup and restore on Windows.	Windows’ta PostgreSQL yedekleme ve geri yükleme için bir CA sertifikası ekleyin.
+Choose a PEM client certificate and an unencrypted PEM private key.	PEM biçiminde bir istemci sertifikası ve şifrelenmemiş bir özel anahtar seçin.
+Choose a PEM client certificate…	PEM istemci sertifikası seç…
+Choose a PEM client private key…	PEM istemci özel anahtarı seç…
+Client certificate profiles use read-only connections.	İstemci sertifikalı profiller salt okunur bağlantı kullanır.
+Codeyard saves the password and TLS client identity in the system credential store.	Codeyard parolayı ve TLS istemci kimliğini sistem kimlik kasasında saklar.
+Direct connection with client certificate	İstemci sertifikasıyla doğrudan bağlantı
+Reading TLS client identity…	TLS istemci kimliği okunuyor…
+Server trust for client certificate	İstemci sertifikası için sunucu güveni
+Use a TLS client certificate…	TLS istemci sertifikası kullan…
+Update saved password…	Kayıtlı parolayı güncelle…
+New database password	Yeni veritabanı parolası
+Verify and save password	Parolayı doğrula ve kaydet
+The password will be verified before it is saved to the system credential store.	Parola sistem kimlik bilgisi kasasına kaydedilmeden önce doğrulanır.
+Save verified password?	Doğrulanan parola kaydedilsin mi?
+Keep for this session	Bu oturumda kullan
+Save password	Parolayı kaydet
+The saved database password was updated.	Kayıtlı veritabanı parolası güncellendi.
+This saved connection changed. Reconnect and try again.	Bu kayıtlı bağlantı değişti. Yeniden bağlanıp tekrar deneyin.
+Verifying the new password…	Yeni parola doğrulanıyor…
+Enter a different whole number in the column’s range.	Sütunun aralığında farklı bir tam sayı girin.
+Row edits require review	Satır düzenlemeleri inceleme gerektirir
+The SQL Server account lacks the permissions required to review this cell.	SQL Server hesabının bu hücreyi incelemek için gereken izinleri yok.
+The SQL Server row or table changed. Discard the staged edit and reload the table.	SQL Server satırı veya tablosu değişti. Hazırlanan değişikliği atın ve tabloyu yeniden yükleyin.
+This SQL Server table does not meet the requirements for reviewed row editing.	Bu SQL Server tablosu incelemeli satır düzenleme koşullarını karşılamıyor.
+Compare columns…	Sütunları karşılaştır…
+No differences in the compared column metadata.	Karşılaştırılan sütun bilgilerinde fark yok.
+Compares column order, types, nullability, primary-key positions, identity and generated flags, and expressions.	Sütun sırasını, türünü, NULL durumunu, birincil anahtar sırasını, kimlik ve üretilen sütun işaretlerini ve ifadeleri karşılaştırır.
+Column comparison requires complete column metadata for both tables.	Sütun karşılaştırması için iki tablonun da eksiksiz sütun bilgisi gerekir.
+Update saved TLS trust…	Kayıtlı TLS güvenini güncelle…
+Update saved TLS trust	Kayıtlı TLS güvenini güncelle
+Verify the new TLS trust for {} before saving it.	{} bağlantısı için yeni TLS güvenini kaydetmeden önce doğrula.
+Saved TLS trust updated.	Kayıtlı TLS güveni güncellendi.
+The saved connection changed. Choose it again to update TLS trust.	Kayıtlı bağlantı değişti. TLS güvenini güncellemek için bağlantıyı yeniden seç.
+Verifying TLS trust…	TLS güveni doğrulanıyor…
+Saved database connections are busy. Try again in a moment.	Kayıtlı veritabanı bağlantıları şu anda kullanımda. Biraz sonra yeniden deneyin.
+Resize column {}	{} sütununu yeniden boyutlandır
+Use Left and Right to resize. Home resets the width.	Genişliği değiştirmek için Sol ve Sağ ok tuşlarını kullanın. Home tuşu varsayılan genişliği geri getirir.
+Double-click or press Enter to fit the column to the preview.	Sütunu önizlemeye sığdırmak için çift tıklayın veya Enter tuşuna basın.
+Pin first column	İlk sütunu sabitle
+Unpin first column	İlk sütunun sabitlemesini kaldır
+The column will be pinned when the grid has more room.	Tabloda daha fazla yer açıldığında sütun sabitlenecek.
+Change saved session time zone	Kayıtlı oturum saat dilimini değiştir
+Change saved session time zone…	Kayıtlı oturum saat dilimini değiştir…
+Enter a UTC offset from -13:59 to +14:00, such as +00:00.	+00:00 gibi, -13:59 ile +14:00 arasında bir UTC ofseti girin.
+Enter an offset such as +00:00. Leave it blank to use the server default.	+00:00 gibi bir ofset girin. Sunucu varsayılanını kullanmak için boş bırakın.
+Server default	Sunucu varsayılanı
+Session time zone	Oturum saat dilimi
+Session time zone…	Oturum saat dilimi…
+Session UTC offset	Oturumun UTC ofseti
+Plan operators	Plan operatörleri
+Raw plan	Ham plan
+Visual plan	Görsel plan
+Operator	Operatör
+Estimated rows	Tahmini satır
+Estimated subtree cost	Tahmini dal maliyeti
+Level {level}	Düzey {level}
+1 operator	1 operatör
+{count} operators	{count} operatör

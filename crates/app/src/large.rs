@@ -346,6 +346,7 @@ impl LargeFileView {
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Changed => this.schedule_search(cx),
             FieldEvent::Submit => this.step(true, window, cx),
+            FieldEvent::SubmitAtCursor { .. } => {}
             FieldEvent::Escape => {
                 this.close_find(cx);
                 window.focus(&this.focus_handle);

@@ -412,6 +412,7 @@ impl Workbench {
             MenuCmd::AgentProfile(profile) => self.select_agent_profile(profile, window, cx),
             MenuCmd::AgentHistory(mode) => self.select_agent_history(mode, cx),
             MenuCmd::AgentAddAccount => self.add_agent_account_from_menu(window, cx),
+            MenuCmd::AgentRefreshUsage => self.refresh_agent_account_usage(cx),
             MenuCmd::AgentSignIn => self.sign_in_agent(window, cx),
             MenuCmd::AgentPin => self.toggle_agent_pin(&target.path, cx),
             MenuCmd::AgentCopyContext => self.copy_agent_context(&target.path, None, window, cx),
