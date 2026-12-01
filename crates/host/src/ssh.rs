@@ -404,7 +404,8 @@ pub(crate) fn target_command(alias: &str) -> Command {
             let program = native_program(engine).unwrap_or("invalid-container-engine");
             let args = ["exec", "-i", container, "sh", "-c"].map(str::to_string);
             if engine == "codeyard" {
-                let executable = std::env::current_exe().expect("current editor executable").with_file_name(program);
+                // Beside the editor; when its own path is unknown the bare name is run, and a missing program fails when it is spawned.
+                let executable = std::env::current_exe().map_or_else(|_| std::path::PathBuf::from(program), |path| path.with_file_name(program));
                 let mut cmd = Command::new(executable);
                 cmd.args(args);
                 cmd
