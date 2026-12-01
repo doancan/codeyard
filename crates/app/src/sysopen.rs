@@ -34,6 +34,25 @@ pub fn open_urls(urls: Vec<String>, cx: &mut App) {
     // `codeyard://ext/<id>/callback`: an extension's browser sign-in coming back.
     let (callbacks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with("codeyard://"));
     for u in &callbacks {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let Some(id) = u.strip_prefix("codeyard://containers/") {
+            if id.is_empty() || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+                let local = cx
+                    .active_window()
+                    .and_then(|w| w.downcast::<Workbench>())
+                    .into_iter()
+                    .chain(cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()))
+                    .find(|w| w.read(cx).is_ok_and(|wb| wb.local_runtime_page()));
+                if let Some(w) = local.or_else(|| crate::open_workbench_window(cx)) {
+                    w.update(cx, |wb, window, cx| {
+                        wb.open_runtime_link(id, cx);
+                        window.activate_window();
+                    })
+                    .ok();
+                }
+            }
+            continue;
+        }
         crate::workbench::deliver_extension_callback(u, cx);
     }
     let windows = |cx: &App| -> Vec<WindowHandle<Workbench>> { cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect() };

@@ -5671,3 +5671,30 @@ Copied a preview, not the full value.	Tam değer değil, önizlemesi kopyalandı
 The cell is NULL. Copied an empty value.	Hücre NULL. Boş bir değer kopyalandı.
 Up to {} SQL tabs can be open. Close one to open another.	En fazla {} SQL sekmesi açık olabilir. Yenisini açmak için birini kapatın.
 {} line|{} lines	{} satır
+Run with Codeyard Runtime…	Codeyard Runtime ile çalıştır…
+Start Compose Project	Compose projesini başlat
+Show Compose Services	Compose servislerini göster
+Show Compose Logs	Compose günlüklerini göster
+Stop Compose Project	Compose projesini durdur
+Image and arguments for a new local container	Yeni yerel konteyner için imaj ve argümanlar
+Open a local folder containing a Compose file.	Compose dosyası içeren yerel bir klasör açın.
+No Compose file found in this folder.	Bu klasörde Compose dosyası bulunamadı.
+Unclosed quote in container arguments.	Konteyner argümanlarında kapanmamış tırnak var.
+Codeyard Runtime is missing from this build.	Bu derlemede Codeyard Runtime bulunamadı.
+Images	İmajlar
+Volumes	Volume’lar
+Networks	Ağlar
+Working…	İşlem sürüyor…
+Check runtime	Motoru kontrol edin
+Run image…	İmaj çalıştır…
+Start runtime	Motoru başlat
+Image and command	İmaj ve komut
+Enter an image and valid arguments.	Bir imaj ve geçerli argümanlar girin.
+No log output yet.	Henüz günlük çıktısı yok.
+No standalone containers. Run an image to create one.	Bağımsız konteyner yok. Oluşturmak için bir imaj çalıştırın.
+No Compose services. Open a project with a Compose file to start its services.	Compose servisi yok. Servisleri başlatmak için Compose dosyası içeren bir proje açın.
+No images	İmaj yok
+No named volumes	Adlandırılmış volume yok
+No project networks	Proje ağı yok
+Start the local runtime to view its resources.	Kaynakları görmek için yerel motoru başlatın.
+Back to {}	{} bölümüne dön

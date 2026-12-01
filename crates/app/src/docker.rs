@@ -194,6 +194,9 @@ pub struct Command {
 }
 
 impl Command {
+    pub fn codeyard_runtime(&self) -> bool {
+        Path::new(&self.program).file_name().is_some_and(|name| name == "codeyard-runtime")
+    }
     pub fn docker(context: Option<&str>, args: &[&str]) -> Self {
         let mut all = Vec::new();
         if let Some(context) = context {
@@ -287,7 +290,8 @@ pub fn run(command: &Command, cancel: &AtomicBool, mut log: impl FnMut(String)) 
     let start = Instant::now();
     let mut stdout = Vec::new();
     let mut tail = String::new();
-    let mut pending = Vec::new();
+    let mut streams = [Vec::new(), Vec::new()];
+    let streaming = command.codeyard_runtime();
     let mut exited = None;
     let mut exit_at = None;
     loop {
@@ -297,13 +301,14 @@ pub fn run(command: &Command, cancel: &AtomicBool, mut log: impl FnMut(String)) 
         }
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok((is_stdout, bytes)) => {
-                if is_stdout {
+                if is_stdout && !streaming {
                     if stdout.len() + bytes.len() > 8 * 1024 * 1024 {
                         terminate(&mut child);
                         return Err("Command output exceeds 8 MB".into());
                     }
                     stdout.extend_from_slice(&bytes);
                 } else {
+                    let pending = &mut streams[usize::from(is_stdout)];
                     pending.extend_from_slice(&bytes);
                     while let Some(end) = pending.iter().position(|b| *b == b'\n') {
                         let line = String::from_utf8_lossy(&pending[..end]).into_owned();
@@ -312,7 +317,7 @@ pub fn run(command: &Command, cancel: &AtomicBool, mut log: impl FnMut(String)) 
                         log(line);
                     }
                     if pending.len() > 16384 {
-                        log(String::from_utf8_lossy(&pending).into_owned());
+                        log(String::from_utf8_lossy(pending).into_owned());
                         pending.clear();
                     }
                 }
@@ -342,8 +347,8 @@ pub fn run(command: &Command, cancel: &AtomicBool, mut log: impl FnMut(String)) 
             break;
         }
     }
-    if !pending.is_empty() {
-        tail = String::from_utf8_lossy(&pending).into_owned();
+    for pending in streams.iter().filter(|stream| !stream.is_empty()) {
+        tail = String::from_utf8_lossy(pending).into_owned();
         log(tail.clone());
     }
     if exited.is_some_and(|s| s.success()) {
@@ -351,6 +356,10 @@ pub fn run(command: &Command, cancel: &AtomicBool, mut log: impl FnMut(String)) 
     } else {
         if tail.is_empty() {
             tail = String::from_utf8_lossy(&stdout).lines().last().unwrap_or_default().chars().take(4096).collect();
+        }
+        if streaming {
+            let code = exited.and_then(|status| status.code()).map_or_else(|| "signal".into(), |n| n.to_string());
+            return Err(format!("Exit {code}: {tail}"));
         }
         Err(format!("{} failed: {tail}", command.program))
     }
@@ -372,6 +381,8 @@ fn terminate(child: &mut std::process::Child) {
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub local: crate::workbench::local_containers::Local,
     pub monitor: crate::container_monitor::Monitor,
     pub cancel: Option<Arc<AtomicBool>>,
     pub generation: u64,
@@ -381,6 +392,10 @@ pub struct State {
 impl State {
     pub fn cancel(&mut self) {
         self.monitor.clear();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            self.local = Default::default();
+        }
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }

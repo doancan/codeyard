@@ -22,6 +22,16 @@ container/service logs, Output and cancellation. Opening this page never starts 
 Disabling the module hides the activity button and closes its page, restoring Explorer.
 
 
+## Bundled Codeyard Runtime
+
+On Apple Silicon, the local dashboard lists standalone containers, Compose services grouped by project, cached images, named volumes and project networks. Use **Run image…** to create a managed container, or start, stop and read logs from its row. Opening the page checks the local socket. **Start runtime** starts the engine explicitly.
+
+On Apple Silicon with macOS 13 or later, choose **Container actions… → Run with Codeyard Runtime…**
+and enter `alpine echo hello`. In a local folder with a Compose file, **Start Compose Project**
+starts its services. The same menu shows services and logs and stops the project. Codeyard
+ships the VM runner, guest agent, local engine and Compose client in its macOS application.
+See the [runtime guide](../runtime/README.md) for supported operations, storage and command-line examples.
+
 ## Engine selection and prerequisites
 
 In a local workspace, Connect and service-log actions first show the engines supported on this platform,

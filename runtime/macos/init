@@ -1,0 +1,98 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev || exit 125
+power_off() { poweroff -f; }
+trap power_off EXIT
+set -eu
+stty -F /dev/hvc0 -opost
+stty -F /dev/hvc2 -opost
+exec 2>/dev/hvc2
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir /workload
+. /codeyard-args
+image=$1
+shift
+/sbin/modprobe -a loop squashfs virtio_net
+mount -t squashfs -o loop,ro /modloop-virt /.modloop
+mount -o bind /.modloop/modules /lib/modules
+if [ -f /codeyard-shared ]; then
+    /sbin/modprobe overlay
+    /sbin/modprobe virtio_rng
+    /sbin/modprobe vmw_vsock_virtio_transport
+    mkdir -p /sys/fs/cgroup /layers/alpine /run
+    mount -t cgroup2 none /sys/fs/cgroup
+    echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control
+    tar -xzf /alpine.tar.gz -C /layers/alpine
+    # pivot_root requires a mount-backed guest root; the kernel's initial
+    # ramfs cannot be used as the old root of an OCI container.
+    mkdir /shared-system
+    mount -t tmpfs tmpfs /shared-system
+    mkdir -p /shared-system/run /shared-system/tmp
+    for tree in dev proc sys layers; do
+        mkdir "/shared-system/$tree"
+        mount --rbind "/$tree" "/shared-system/$tree"
+    done
+    cp /runc /codeyard-agent /shared-system/
+    chroot /shared-system /codeyard-agent shared
+    exit 0
+fi
+/sbin/modprobe af_packet
+ip link set lo up
+if [ ! -f /codeyard-offline ]; then
+    ip link set eth0 up
+    udhcpc -q -n -i eth0 -s /codeyard-dhcp >/dev/null 2>&1
+fi
+/sbin/modprobe virtio_blk
+unpack_image() {
+    if [ -f /codeyard-image-disk ]; then
+        tar -xzpf /dev/vda -C "$1"
+    else
+        tar -xzf /alpine.tar.gz -C "$1"
+    fi
+}
+if [ -f /codeyard-root ]; then
+    . /codeyard-root
+    /sbin/modprobe ext4
+    if [ "$fresh_root" = 1 ]; then
+        LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -t ext4 "$root_device"
+    fi
+    if [ -f /codeyard-format-only ]; then
+        sync
+        printf '0\n' >/dev/hvc1
+        exit 0
+    fi
+    mkdir /container-disk
+    mount -t ext4 "$root_device" /container-disk
+    if [ ! -d /container-disk/rootfs ]; then
+        rm -rf /container-disk/preparing
+        mkdir /container-disk/preparing
+        unpack_image /container-disk/preparing
+        mv /container-disk/preparing /container-disk/rootfs
+    fi
+    mount -o bind /container-disk/rootfs /workload
+else
+    unpack_image /workload
+fi
+mkdir -p /workload/etc
+if [ -f /etc/resolv.conf ]; then cp /etc/resolv.conf /workload/etc/resolv.conf; fi
+mkdir -p /workload/proc /workload/dev /workload/sys
+mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /workload/sys
+mount -t proc proc /workload/proc
+mount -t tmpfs tmpfs /workload/dev
+for device in null zero urandom random; do
+    touch "/workload/dev/$device"
+    mount -o bind "/dev/$device" "/workload/dev/$device"
+done
+mkdir -p /workload/dev/shm
+mount -t tmpfs -o size=64m,mode=1777 tmpfs /workload/dev/shm
+ln -s /proc/self/fd /workload/dev/fd
+. /codeyard-setup
+status=0
+/codeyard-agent start "$@" </dev/null >/dev/hvc0 &
+workload=$!
+(IFS= read -r request </dev/hvc3 && [ "$request" = stop ] && kill -TERM "$workload") &
+wait "$workload" || status=$?
+sync
+printf '%s\n' "$status" >/dev/hvc1

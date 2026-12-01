@@ -54,6 +54,9 @@ mod container_monitor_glue;
 mod container_overview_glue;
 #[path = "workbench_docker.rs"]
 mod docker_glue;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "workbench_local_containers.rs"]
+pub(crate) mod local_containers;
 // --- data ---
 #[path = "workbench_ext_accounts.rs"]
 mod accounts_glue;

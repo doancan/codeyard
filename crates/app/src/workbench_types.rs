@@ -261,6 +261,10 @@ impl InputContext {
 }
 
 pub(super) enum InputPurpose {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    RuntimeCommand,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    LocalRuntimeImage,
     /// A profile name: create, duplicate or rename.
     Profile(super::settings_ui::profiles_glue::ProfileInput),
     /// `window.input-box` of a code extension: its ticket completes with the text.

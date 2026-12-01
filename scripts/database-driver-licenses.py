@@ -19,9 +19,18 @@ def collect(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--runtime", action="store_true", help="collect Linux container guest agent notices")
+    parser.add_argument("--runtime-engine", action="store_true", help="collect Codeyard Runtime host engine notices")
     args = parser.parse_args()
-    root = Path(__file__).resolve().parent.parent / "extensions" / "database" / "driver"
+    repo = Path(__file__).resolve().parent.parent
+    root = repo / ("runtime/guest" if args.runtime else "extensions/database/driver")
+    if args.runtime_engine:
+        root = repo / "runtime/engine"
     env = dict(os.environ, CGO_ENABLED="1")
+    if args.runtime:
+        env.update(CGO_ENABLED="0", GOOS="linux", GOARCH="arm64")
+    if args.runtime_engine:
+        env.update(CGO_ENABLED="0", GOOS="darwin", GOARCH="arm64")
     version = subprocess.check_output(["go", "env", "GOVERSION"], text=True, cwd=root, env=env).strip()
     goroot = subprocess.check_output(["go", "env", "GOROOT"], text=True, cwd=root, env=env).strip()
     module_format = '{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}'
@@ -35,7 +44,7 @@ def main():
         if not module_version or not module_dir:
             raise ValueError(f"Cannot locate linked Go module {name}")
         modules.append((name, module_version, Path(module_dir)))
-    sections = ["Codeyard Database Manager companion notices\n"]
+    sections = ["Codeyard Runtime guest notices\n" if args.runtime or args.runtime_engine else "Codeyard Database Manager companion notices\n"]
     for name, module_version, directory in modules:
         for notice in collect(directory):
             sections.append(f"--- {name} {module_version} / {notice.name} ---\n{notice.read_text(encoding='utf-8').rstrip()}\n")

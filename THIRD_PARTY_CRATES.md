@@ -5,7 +5,7 @@ field of each crate's `Cargo.toml`. `cargo deny check` (see `deny.toml`) enforce
 allowed licence. This list covers all target platforms, including crates that a given build does not compile.
 Crates marked vendored live in `vendor/`.
 
-902 crates.
+905 crates.
 
 | Crate | Version | Licence | |
 | --- | --- | --- | --- |
@@ -63,6 +63,7 @@ Crates marked vendored live in `vendor/`.
 | avif-serialize | 0.8.9 | BSD-3-Clause |  |
 | backtrace | 0.3.76 | MIT OR Apache-2.0 |  |
 | base64 | 0.22.1 | MIT OR Apache-2.0 |  |
+| base64 | 0.23.1 | MIT OR Apache-2.0 |  |
 | bindgen | 0.71.1 | BSD-3-Clause |  |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT |  |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT |  |
@@ -527,6 +528,7 @@ Crates marked vendored live in `vendor/`.
 | regex | 1.13.1 | MIT OR Apache-2.0 |  |
 | regex-automata | 0.4.18 | MIT OR Apache-2.0 |  |
 | regex-syntax | 0.8.11 | MIT OR Apache-2.0 |  |
+| reqwest | 0.12.28 | MIT OR Apache-2.0 |  |
 | resvg | 0.45.1 | Apache-2.0 OR MIT |  |
 | rgb | 0.8.53 | MIT |  |
 | ring | 0.17.14 | Apache-2.0 AND ISC |  |
@@ -671,6 +673,7 @@ Crates marked vendored live in `vendor/`.
 | toml_write | 0.1.2 | MIT OR Apache-2.0 |  |
 | toml_writer | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 |  |
 | tower | 0.5.3 | MIT |  |
+| tower-http | 0.6.11 | MIT |  |
 | tower-layer | 0.3.3 | MIT |  |
 | tower-service | 0.3.3 | MIT |  |
 | tracing | 0.1.44 | MIT |  |

@@ -40,6 +40,8 @@ else
     python3 scripts/database-driver-licenses.py "$release_dir/database-driver-licenses.txt"
   fi
 fi
+runtime_dir="$release_dir/runtime-build"
+scripts/build-macos-runtime.sh "$runtime_dir"
 BIN="$release_dir/codeyard"
 VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c \
   'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="app"))')
@@ -80,6 +82,12 @@ iconutil -c icns "$SET" -o "$TMP/Codeyard.icns"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/codeyard"
+cp "$runtime_dir/codeyard-compose" "$runtime_dir/codeyard-runtime-engine" "$runtime_dir/codeyard-runtime" "$APP/Contents/MacOS/"
+menu="$APP/Contents/Helpers/Codeyard Runtime.app"
+mkdir -p "$menu/Contents/MacOS"
+cp runtime/menubar/Info.plist "$menu/Contents/"
+xcrun swiftc -O -target arm64-apple-macos11 -framework AppKit runtime/menubar/main.swift -o "$menu/Contents/MacOS/codeyard-runtime-menu"
+cp -R "$runtime_dir/guest" "$APP/Contents/Resources/runtime"
 # `cyx`, the extension authors' tool: beside the app so it finds it, and linked into PATH by
 # "Extensions: Install cyx Command in PATH".
 cp "$release_dir/cyx" "$APP/Contents/MacOS/cyx"
@@ -151,6 +159,10 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 sign_args=(--force --options runtime --sign "${SIGN_IDENTITY:--}")
 if [ -n "${SIGN_IDENTITY:-}" ]; then sign_args+=(--timestamp); fi
 # A nested executable is signed on its own before the bundle seal (notarization checks each one).
+codesign "${sign_args[@]}" "$menu"
+codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-compose"
+codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-runtime-engine"
+codesign "${sign_args[@]}" --entitlements runtime/macos/virtualization.entitlements "$APP/Contents/MacOS/codeyard-runtime"
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/cyx"
 codesign "${sign_args[@]}" --entitlements crates/ext-host/exthost.entitlements "$APP/Contents/MacOS/codeyard-exthost"
 [ "${NO_DB_DRIVER:-0}" = 1 ] || codesign "${sign_args[@]}" --identifier com.codeyard.database-driver "$APP/Contents/MacOS/codeyard-database-driver"
