@@ -216,7 +216,9 @@ jobs:
   macos-tests:
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
-    timeout-minutes: 60
+    # The workspace tests take about 35 minutes; the two database verification steps after them compile the application once more
+    # (about 15 minutes) and run the native fixtures. 60 minutes cancelled the job in the middle of the last step.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
