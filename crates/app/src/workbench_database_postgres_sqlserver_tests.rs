@@ -52,8 +52,8 @@ fn sqlserver_desktop_connects_and_browses_read_only(cx: &mut gpui::TestAppContex
         })
     };
 
-    click(cx, "postgres-probe");
-    choose(cx, "New SQL Server connection");
+    page.update_in(cx, |page, window, cx| page.prompt_postgres_address(Engine::SqlServer, window, cx));
+    cx.run_until_parked();
     choose(cx, &address);
     assert_eq!(choices(cx), ["Use system trust store", "Choose a PEM CA certificate…"]);
     choose(cx, "Choose a PEM CA certificate");
@@ -1186,11 +1186,11 @@ fn sqlserver_ad_hoc_connection_retries_the_relevant_field(cx: &mut gpui::TestApp
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
     };
+    // The menu's "New SQL Server connection…" opens the connection form; the
+    // ad hoc retry path under test starts from the address prompt.
     let start = |cx: &mut VisualTestContext| {
-        let bounds = cx.debug_bounds("postgres-probe").expect("database connections button");
-        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        page.update_in(cx, |page, window, cx| page.prompt_postgres_address(Engine::SqlServer, window, cx));
         cx.run_until_parked();
-        choose(cx, "New SQL Server connection");
         choose(cx, address);
     };
     let expect_picker = |cx: &mut VisualTestContext, placeholder: &str| {

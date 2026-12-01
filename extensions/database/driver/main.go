@@ -447,10 +447,7 @@ func execute(ctx context.Context, req request) (response, error) {
 	defer cancel()
 	result, err := executeRequest(budget, req, timeout)
 	if queryPreviewTimedOut(ctx, budget, err) {
-		if nativeReadRequest(req) {
-			return response{}, errQueryPreviewTimeLimit
-		}
-		return response{}, fmt.Errorf("The SQL preview reached its %d-second time limit.", *req.QueryTimeoutSeconds)
+		return response{}, queryPreviewTimeLimitError(req)
 	}
 	return result, err
 }

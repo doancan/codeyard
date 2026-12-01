@@ -73,6 +73,34 @@ func TestSQLiteQueryPreviewAppliesCustomDeadlineAndPreservesParentCancellation(t
 	}
 }
 
+func TestQueryPreviewTimeLimitErrorMatchesReplyKind(t *testing.T) {
+	seconds := 2
+	for _, tc := range []struct {
+		engine   string
+		native   bool
+		readOnly bool
+		want     string
+	}{
+		{"mysql", true, true, "The SQL preview reached its time limit."},
+		{"postgres", true, true, "The SQL preview reached its time limit."},
+		{"mysql", false, true, "The SQL preview reached its 2-second time limit."},
+		{"mysql", true, false, "The SQL preview reached its 2-second time limit."},
+		{"sqlite", true, true, "The SQL preview reached its 2-second time limit."},
+	} {
+		req := request{Operation: "query", Source: source{Engine: tc.engine, ReadOnly: tc.readOnly}, QueryTimeoutSeconds: &seconds}
+		req.nativeInvocation = tc.native
+		err := queryPreviewTimeLimitError(req)
+		if err.Error() != tc.want || errors.Is(err, errQueryPreviewTimeLimit) != nativeReadRequest(req) {
+			t.Errorf("%s native=%v read-only=%v: %v", tc.engine, tc.native, tc.readOnly, err)
+		}
+		if nativeReadRequest(req) {
+			if code := nativeReadIssueCode(context.Background(), err); code != "timeout" {
+				t.Errorf("%s native read time limit maps to %q", tc.engine, code)
+			}
+		}
+	}
+}
+
 func TestQueryTimeoutDistinguishesPostgresAdminCancellation(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -164,7 +192,8 @@ func TestLiveNativeMySQLPreviewDeadline(t *testing.T) {
 	req.SQL = "SELECT id FROM " + table + " WHERE SLEEP(8)=0"
 	start := time.Now()
 	result, err := execute(ctx, req)
-	if err == nil || err.Error() != "The SQL preview reached its 2-second time limit." || result.Grid != nil || time.Since(start) > 5*time.Second {
+	// A native read reports the generic limit; runDriver maps it to a timeout issue.
+	if !errors.Is(err, errQueryPreviewTimeLimit) || result.Grid != nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("native deadline did not interrupt the server preview within a bounded time: %+v (%v)", result, err)
 	}
 }
