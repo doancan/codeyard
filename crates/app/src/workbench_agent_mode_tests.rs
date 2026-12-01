@@ -350,6 +350,9 @@ fn limited_agent(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpu
     let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
     // The terminal that only the panel's list held is the launcher's now.
     second.update(cx, |wb, _, _| wb.show_agent_terminal_for_test(term.clone())).unwrap();
+    // The terminal gets its real size when its window is first drawn; a resize after the message was fed would scroll it out of
+    // the visible rows, which are what the status is read from. So the window is drawn before anything is fed.
+    paint(&mut VisualTestContext::from_window(second.into(), cx));
     wait_for_the_shell(second, &term, cx);
     term.update(cx, |t, cx| t.feed_and_report_for_test(b"Claude usage limit reached. Your limit will reset at 3pm.\r\n", cx));
     wait_for_the_message(second, &term, cx);
