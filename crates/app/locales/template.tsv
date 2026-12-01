@@ -4487,6 +4487,7 @@ Use previous query
 Use system trust store	
 Use the name as typed	
 Use user@host:port database. The default port is {}.	
+Used by {}	
 User	
 User Forwarded	
 User message	
@@ -5209,6 +5210,7 @@ your words
 {} (turned off)	
 {} ({})	
 {} (“{}” failed; {} of {} items were transferred before it)	
+{} MiB on disk	
 {} Row {}, source field {}.	
 {} Row {}.	
 {} Source field {}.	
@@ -5511,5 +5513,3 @@ your words
 ★ Added to favorites: {}	
 ★ Favorites	
 ✗ {} failed	
-{} MiB on disk	
-Used by {}	
