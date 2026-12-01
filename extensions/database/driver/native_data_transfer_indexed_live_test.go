@@ -201,9 +201,10 @@ func TestLiveNativeIndexedDataTransfer(t *testing.T) {
 						got.NativeDataTransferIssue.Code != "commit_unconfirmed" || !got.ChangeOutcomeUnknown {
 						t.Fatalf("lost COMMIT acknowledgement did not report unknown: %+v", got.NativeDataTransferIssue)
 					}
-					if relay.commits.Load() != 1 || relay.connections.Load() != 3 {
-						t.Fatalf("expected two read pages and one write without retry: %d connections, %d commits",
-							relay.connections.Load(), relay.commits.Load())
+					// Only database sessions count: pgx's post-loss CancelRequest cannot run SQL.
+					if relay.commits.Load() != 1 || relay.sessions.Load() != 3 || relay.cancelRequests.Load() > 1 {
+						t.Fatalf("expected two read pages and one write without retry: %d sessions, %d cancel requests, %d commits",
+							relay.sessions.Load(), relay.cancelRequests.Load(), relay.commits.Load())
 					}
 					assertStored(strings.Repeat("x", 300)+"source tail", 1)
 					// Independent direct TLS probe reconciles both selected
