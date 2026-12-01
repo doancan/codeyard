@@ -354,7 +354,10 @@ fn limited_agent(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpu
     // the visible rows, which are what the status is read from. So the window is drawn before anything is fed.
     paint(&mut VisualTestContext::from_window(second.into(), cx));
     wait_for_the_shell(second, &term, cx);
-    term.update(cx, |t, cx| t.feed_and_report_for_test(b"Claude usage limit reached. Your limit will reset at 3pm.\r\n", cx));
+    // The message starts on a row of its own. Otherwise it follows the shell's prompt, whose length is the user's and the machine's
+    // name, and where a 57 column message wraps in the 65 columns of this terminal differs from one machine to the next: the
+    // phrases the detector looks for, one screen row at a time, ended up on different rows on some machines.
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\r\nClaude usage limit reached. Your limit will reset at 3pm.\r\n", cx));
     wait_for_the_message(second, &term, cx);
     first
         .update(cx, |wb, window, cx| {
