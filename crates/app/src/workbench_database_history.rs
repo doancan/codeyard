@@ -3,7 +3,7 @@
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 
 use super::{DatabasePage, browse};
-use crate::i18n::t;
+use crate::i18n::{t, tn};
 use crate::picker::{Pick, PickItem, Picker, PickerEvent, Source};
 
 const MAX_ENTRIES: usize = 50;
@@ -39,22 +39,38 @@ impl QueryHistory {
     }
 }
 
+/// One line for the picker: every line of the statement joined with single spaces. A long statement keeps its start
+/// and its end, so two queries that differ only further down still look different.
 pub(super) fn history_label(sql: &str) -> String {
-    let mut lines = sql.lines().map(str::trim).filter(|line| !line.is_empty());
-    let Some(line) = lines.next() else { return String::new() };
-    let mut chars = line.chars().map(|ch| match ch {
-        '\t' => ' ',
-        ch if ext_manifest::is_deceptive(ch) => '�',
-        ch => ch,
-    });
-    let mut label: String = chars.by_ref().take(MAX_LABEL_CHARS).collect();
-    if chars.next().is_some() || lines.next().is_some() {
-        if label.chars().count() == MAX_LABEL_CHARS {
-            label.pop();
+    let mut chars = Vec::new();
+    for ch in sql.chars() {
+        let ch = match ch {
+            ch if ch.is_whitespace() => ' ',
+            ch if ext_manifest::is_deceptive(ch) => '�',
+            ch => ch,
+        };
+        if ch != ' ' || chars.last().is_some_and(|last| *last != ' ') {
+            chars.push(ch);
         }
-        label.push('…');
     }
+    if chars.last() == Some(&' ') {
+        chars.pop();
+    }
+    if chars.len() <= MAX_LABEL_CHARS {
+        return chars.into_iter().collect();
+    }
+    let tail = MAX_LABEL_CHARS / 3;
+    let head = MAX_LABEL_CHARS - tail - 1;
+    let mut label: String = chars[..head].iter().collect::<String>().trim_end().to_owned();
+    label.push('…');
+    label.push_str(chars[chars.len() - tail..].iter().collect::<String>().trim_start());
     label
+}
+
+/// Picker detail for a statement written on several lines.
+pub(super) fn history_detail(sql: &str) -> Option<String> {
+    let lines = sql.lines().filter(|line| !line.trim().is_empty()).count();
+    (lines > 1).then(|| tn("{} line", "{} lines", lines, &[]))
 }
 
 impl DatabasePage {
@@ -63,7 +79,7 @@ impl DatabasePage {
             return;
         }
         let entries = self.history.entries().to_vec();
-        let items = entries.iter().map(|sql| PickItem { label: history_label(sql).into(), detail: None, keys: None }).collect();
+        let items = entries.iter().map(|sql| PickItem { label: history_label(sql).into(), detail: history_detail(sql).map(Into::into), keys: None }).collect();
         let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Choose a previous query"), "", None, cx));
         let subscription = cx.subscribe_in(&picker, window, move |this, _, event: &PickerEvent, window, cx| match event {
             PickerEvent::Confirm(Pick::Item { index, .. }) => {
@@ -125,8 +141,27 @@ mod tests {
 
     #[test]
     fn picker_label_is_single_line_safe_and_bounded_without_changing_sql() {
-        assert_eq!(history_label(" \r\n SELECT\t'🐈\u{202e}'\r\n FROM cats"), "SELECT '🐈�'…");
+        let _english = crate::i18n::LangGuard::set("en");
+        assert_eq!(history_label(" \r\n SELECT\t'🐈\u{202e}'\r\n FROM cats"), "SELECT '🐈�' FROM cats");
         assert_eq!(history_label("SELECT '茶'\r\n  "), "SELECT '茶'");
-        assert_eq!(history_label(&"🐈".repeat(MAX_LABEL_CHARS + 1)), format!("{}…", "🐈".repeat(MAX_LABEL_CHARS - 1)));
+        let label = history_label(&"🐈".repeat(MAX_LABEL_CHARS + 1));
+        assert_eq!(label.chars().count(), MAX_LABEL_CHARS);
+        assert_eq!(label, format!("{}…{}", "🐈".repeat(MAX_LABEL_CHARS - MAX_LABEL_CHARS / 3 - 1), "🐈".repeat(MAX_LABEL_CHARS / 3)));
+        assert_eq!(history_detail("SELECT 1"), None);
+        assert_eq!(history_detail("SELECT 1\r\n\r\nFROM t\nWHERE id = 3").as_deref(), Some("3 lines"));
+    }
+
+    #[test]
+    fn picker_labels_tell_apart_queries_that_differ_on_a_later_line_or_at_the_end() {
+        let first = "SELECT id, name\nFROM customers\nWHERE city = 'İstanbul'";
+        let second = "SELECT id, name\nFROM customers\nWHERE city = 'Ankara'";
+        assert_eq!(history_label(first), "SELECT id, name FROM customers WHERE city = 'İstanbul'");
+        assert_ne!(history_label(first), history_label(second));
+        let columns = (0..40).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(", ");
+        let long = |id: u32| format!("SELECT {columns}\nFROM orders\nWHERE id = {id}");
+        let (one, two) = (history_label(&long(1)), history_label(&long(2)));
+        assert!(one.starts_with("SELECT column_0, column_1") && one.contains('…') && one.ends_with("WHERE id = 1"), "{one}");
+        assert_ne!(one, two);
+        assert!(one.chars().count() <= MAX_LABEL_CHARS);
     }
 }
