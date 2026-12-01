@@ -248,6 +248,20 @@ jobs:
         run: |
           fixture=$(mktemp -d)
           trap 'rm -rf -- "$fixture"' EXIT
+          # The test binary the step above built. `-p app` would resolve the features of the dependencies differently from
+          # `--workspace` and build gpui and the whole application again (about half an hour on a hosted runner).
+          cargo test --locked --workspace --no-run --message-format=json > "$fixture/app-tests.json"
+          binary=$(python3 - "$fixture/app-tests.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as report:
+              entries = (json.loads(line) for line in report if line.startswith("{"))
+              binary, = [entry["executable"] for entry in entries
+                         if entry.get("target", {}).get("name") == "codeyard" and entry.get("profile", {}).get("test")
+                         and entry.get("executable")]
+          print(binary)
+          PY
+          )
           for scenario in \
             bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselected \
             recovery_jobs_menu_creates_queues_and_reports_a_backup \
@@ -255,7 +269,7 @@ jobs:
             native_database_backs_up_and_restores_sqlite_into_a_new_file; do
             export CODEYARD_STATE_DIR="$fixture/$scenario/state" CODEYARD_CONFIG_DIR="$fixture/$scenario/config"
             mkdir -p "$CODEYARD_STATE_DIR" "$CODEYARD_CONFIG_DIR"
-            cargo test --locked -p app --bin codeyard -- "$scenario" --test-threads=1
+            "$binary" "$scenario" --test-threads=1
           done
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -270,14 +284,15 @@ jobs:
           export CODEYARD_TEST_PG_BIN="$(brew --prefix postgresql@17)/bin"
           fixture=$(mktemp -d)
           trap 'rm -rf -- "$fixture"' EXIT
-          cargo test --locked -p app --bin codeyard --no-run --message-format=json > "$fixture/app-tests.json"
+          cargo test --locked --workspace --no-run --message-format=json > "$fixture/app-tests.json"
           binary=$(python3 - "$fixture/app-tests.json" <<'PY'
           import json
           import sys
           with open(sys.argv[1]) as report:
-              entries = (json.loads(line) for line in report)
+              entries = (json.loads(line) for line in report if line.startswith("{"))
               binary, = [entry["executable"] for entry in entries
-                         if entry.get("target", {}).get("name") == "codeyard" and entry.get("executable")]
+                         if entry.get("target", {}).get("name") == "codeyard" and entry.get("profile", {}).get("test")
+                         and entry.get("executable")]
           print(binary)
           PY
           )
@@ -293,7 +308,7 @@ jobs:
           CODEYARD_REQUIRE_TOOLS=native-database-client-certificate-fixture scripts/test-native-database-client-connection.py \
             --command "$binary" native_workspace_reads_with_a_tls_client_certificate --nocapture --test-threads=1
           "$binary" client_identity_vault_round_trips_in_scoped_macos_keychain --ignored --nocapture --test-threads=1
-          cargo build --locked -p app --bin codeyard
+          cargo build --locked --workspace --bin codeyard
           install -m 755 "$(dirname "$binary")/codeyard-database-driver" target/debug/codeyard-database-driver
           scripts/test-native-database-client-connection.py target/debug/codeyard
 
