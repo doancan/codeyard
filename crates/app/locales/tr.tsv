@@ -4544,8 +4544,9 @@ Apply filter	Filtreyi uygula
 Sorted ascending	Artan sıralama
 Sorted descending	Azalan sıralama
 Sort by this column	Bu sütuna göre sırala
-Copy preview as CSV	Önizlemeyi CSV olarak kopyala
-Preview copied as CSV.	Önizleme CSV olarak kopyalandı.
+Copy shown rows as CSV	Gösterilen satırları CSV olarak kopyala
+Copied {} row as CSV.|Copied {} rows as CSV.	{} satır CSV olarak kopyalandı.
+Copied the {} rows shown as CSV. Rows that are not loaded are not included.	Gösterilen {} satır CSV olarak kopyalandı. Yüklenmemiş satırlar dahil değildir.
 Running SQL…	SQL çalıştırılıyor…
 Cancel query	Sorguyu iptal et
 Cancelling query…	Sorgu iptal ediliyor…
@@ -5551,10 +5552,10 @@ Copy JSON	JSON'u kopyala
 Choose a related record	İlişkili kaydı seçin
 Follow foreign key…	Yabancı anahtarı izle…
 No reachable foreign-key records for this row.	Bu satırdan erişilebilen yabancı anahtar kaydı yok.
-Apply to preview a SELECT with the current search, filters, and sorting.	Geçerli arama, filtreler ve sıralamayla SELECT sorgusunu önizlemek için uygulayın.
-Choose SELECT columns	SELECT sütunlarını seçin
+Opens a SQL tab that selects these columns with the current search, filters and sorting.	Bu sütunları geçerli arama, filtreler ve sıralamayla seçen bir SQL sekmesi açar.
+Columns for the SQL query	SQL sorgusunun sütunları
 Clear the row search to build a SELECT for this wide relation.	Bu geniş tablo için SELECT oluşturmak üzere satır aramasını temizleyin.
-Preview SELECT…	SELECT önizle…
+Open as SQL…	SQL olarak aç…
 Date and time	Tarih ve saat
 Decimal	Ondalık
 Table designer	Tablo tasarımcısı
@@ -5666,3 +5667,7 @@ Could not find a free name for the pasted image in {0}	{0} içinde yapıştırı
 {} min read	{} dk okuma
 Dark	Koyu
 Light	Açık
+Copied a preview, not the full value.	Tam değer değil, önizlemesi kopyalandı.
+The cell is NULL. Copied an empty value.	Hücre NULL. Boş bir değer kopyalandı.
+Up to {} SQL tabs can be open. Close one to open another.	En fazla {} SQL sekmesi açık olabilir. Yenisini açmak için birini kapatın.
+{} line|{} lines	{} satır

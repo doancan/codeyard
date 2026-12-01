@@ -2,8 +2,15 @@
 
 use database::Relation;
 
+use crate::i18n::{t, tf};
+
 pub(super) const MAX_SQL_TABS: usize = 8;
 pub(super) const MAX_DATA_TABS: usize = 16;
+
+/// Tooltip of the New SQL tab button: at the cap the disabled button says why.
+pub(super) fn new_sql_tab_hint(enabled: bool) -> String {
+    if enabled { t("New SQL tab").into() } else { tf("Up to {} SQL tabs can be open. Close one to open another.", &[&MAX_SQL_TABS]) }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum TabKind {
