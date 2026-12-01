@@ -1021,6 +1021,7 @@ Cut
 DDL preview	
 DEV	
 Daily	
+Dark	
 Data	
 Data actions	
 Data actions…	
@@ -1472,7 +1473,6 @@ Expected “{}”
 Explain error {}	
 Explain query	
 Explain selection	
-Explain this setting	
 Explain with parameters	
 Explorer	
 Explorer (⇧⌘E)	
@@ -2044,6 +2044,7 @@ Let {} read the clipboard?
 Level {level}	
 License: {}	
 Lifecycle: {}	
+Light	
 Lightweight editing, on this machine or over SSH.	
 Limit reached	
 Limit reached · {}	

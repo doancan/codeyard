@@ -185,6 +185,22 @@ fn spacer(size: f32) -> AnyElement {
     div().flex_none().w(px((size * 0.25).round())).into_any_element()
 }
 
+/// File icon of a given theme (the Settings page previews every theme, not only the active one).
+pub fn file_icon_in(theme: IconTheme, name: &str, size: f32, p: &Palette) -> AnyElement {
+    match active_map(theme, p) {
+        Some(map) => picture(map.file_asset(name), size),
+        None => spacer(size),
+    }
+}
+
+/// Folder icon of a given theme, closed or open.
+pub fn folder_icon_in(theme: IconTheme, name: &str, open: bool, size: f32, p: &Palette) -> AnyElement {
+    match active_map(theme, p).and_then(|map| map.folder_asset(name, open)) {
+        Some(asset) => picture(asset, size),
+        None => spacer(size),
+    }
+}
+
 /// File icon, according to the active icon theme.
 pub fn file_icon_el(name: &str, size: f32, p: &Palette) -> AnyElement {
     match active_map(current(), p) {

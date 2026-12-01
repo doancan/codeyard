@@ -4336,7 +4336,6 @@ Recent Projects	Son Projeler
 Build without the default Cargo features of the package	Paketin varsayılan Cargo özellikleri olmadan derle
 Cargo profile Run, Debug and Test build with: dev, release or a profile of your own (empty: Cargo's default)	Run, Debug ve Test'in derlerken kullandığı Cargo profili: dev, release veya kendi profilin (boş: Cargo'nun varsayılanı)
 Default: {}	Varsayılan: {}
-Explain this setting	Bu ayarı açıkla
 Explain with parameters	Parametrelerle planı göster
 Folder for build output (empty: the project's own target folder)	Derleme çıktısının klasörü (boş: projenin kendi target klasörü)
 Key in settings.jsonc: {}	settings.jsonc'deki anahtar: {}
@@ -5665,3 +5664,5 @@ Could not save the pasted image in {0}: {1}	Yapıştırılan görsel {0} içine 
 Could not find a free name for the pasted image in {0}	{0} içinde yapıştırılan görsel için boş bir ad bulunamadı
 {} word|{} words	{} kelime
 {} min read	{} dk okuma
+Dark	Koyu
+Light	Açık
