@@ -291,15 +291,18 @@ fn the_first_process_on_a_remote_host_asks_once_per_session(cx: &mut TestAppCont
     assert!(!cx.has_pending_prompt());
 }
 
-fn sent_extension_frames_from(start: usize) -> Vec<ext_proto::ToHost> {
+/// The frames sent since `start` to the exthost with process id `pid`. Other tests run their own exthosts at the same time and
+/// their frames land in the same record, so only this test's process is read.
+fn sent_extension_frames_from(start: usize, pid: u32) -> Vec<ext_proto::ToHost> {
     crate::ext_runtime::SENT_FOR_TEST.lock().unwrap()[start..]
         .iter()
-        .map(|frame| ext_proto::Reader::new(frame.as_slice()).read(Instant::now()).expect("a recorded host frame"))
+        .filter(|(to, _)| *to == pid)
+        .map(|(_, frame)| ext_proto::Reader::new(frame.as_slice()).read(Instant::now()).expect("a recorded host frame"))
         .collect()
 }
 
-fn latest_extension_workspace(start: usize) -> (ext_api::value::EnvInfo, Vec<String>) {
-    sent_extension_frames_from(start)
+fn latest_extension_workspace(start: usize, pid: u32) -> (ext_api::value::EnvInfo, Vec<String>) {
+    sent_extension_frames_from(start, pid)
         .into_iter()
         .rev()
         .find_map(|frame| match frame {
@@ -321,12 +324,12 @@ fn a_running_extension_receives_environment_when_switching_hosts(cx: &mut TestAp
     wb.update(cx, |wb, cx| wb.set_root(root.to_string(), cx));
     assert_eq!(run(&wb, cx, "Probe: Echo"), "null");
     let process = wb.read_with(cx, |wb, _| wb.extension_pid_for_test("you.probe"));
-    assert!(process.is_some());
+    let pid = process.expect("the probe's exthost runs");
     let attach = |cx: &mut VisualTestContext, alias| {
         let start = crate::ext_runtime::SENT_FOR_TEST.lock().unwrap().len();
         let remote = Arc::new(Remote(Arc::new(host::local()), Arc::default()));
         wb.update_in(cx, |wb, window, cx| wb.change_extension_test_host(Some((remote, alias)), &root, window, cx));
-        let (env, folders) = latest_extension_workspace(start);
+        let (env, folders) = latest_extension_workspace(start, pid);
         assert!(env.remote);
         assert_eq!(folders, [crate::ext_broker::uri(&root)]);
         assert_eq!(wb.read_with(cx, |wb, _| wb.extension_pid_for_test("you.probe")), process);
@@ -341,13 +344,13 @@ fn a_running_extension_receives_environment_when_switching_hosts(cx: &mut TestAp
     std::fs::create_dir(&other).unwrap();
     let start = crate::ext_runtime::SENT_FOR_TEST.lock().unwrap().len();
     wb.update(cx, |wb, cx| wb.set_root(other.to_string_lossy().into_owned(), cx));
-    let (env, folders) = latest_extension_workspace(start);
+    let (env, folders) = latest_extension_workspace(start, pid);
     assert_eq!(env.workspace_host_id.as_deref(), Some(first.as_str()));
     assert_eq!(folders, [crate::ext_broker::uri(&other.to_string_lossy())]);
 
     let start = crate::ext_runtime::SENT_FOR_TEST.lock().unwrap().len();
     wb.update_in(cx, |wb, window, cx| wb.change_extension_test_host(None, &root, window, cx));
-    let (env, folders) = latest_extension_workspace(start);
+    let (env, folders) = latest_extension_workspace(start, pid);
     assert!(!env.remote);
     assert_eq!(env.workspace_host_id, None);
     assert!(folders.is_empty());
@@ -371,7 +374,8 @@ fn an_extension_starting_during_host_change_receives_environment_before_queued_w
         wb.change_extension_test_host(Some((remote, "ssh-cold-start")), &root, window, cx);
     });
     until(cx, |cx| answer(&wb, cx) == "null", "the queued command to complete");
-    let frames = sent_extension_frames_from(start);
+    let pid = wb.read_with(cx, |wb, _| wb.extension_pid_for_test("you.probe")).expect("the probe's exthost runs");
+    let frames = sent_extension_frames_from(start, pid);
     let command = frames
         .iter()
         .position(|frame| matches!(frame, ext_proto::ToHost::Handle { request: ext_api::value::Request::Command { command, .. }, .. } if command == "echo"))

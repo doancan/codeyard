@@ -32,7 +32,8 @@ def run_app(app, state, config, work, args, expected=0, *, input_text=None):
     env = os.environ.copy()
     env.update(CODEYARD_STATE_DIR=str(state), CODEYARD_CONFIG_DIR=str(config))
     if os.name == "nt":
-        root = Path(env["SystemRoot"])
+        # `os.environ` ignores the case of a name on Windows; its copy does not (the variable is `SYSTEMROOT` there).
+        root = Path(os.environ["SystemRoot"])
         # A development DLL on the runner's PATH must not hide a broken package.
         env["PATH"] = os.pathsep.join((str(root / "System32"), str(root)))
     result = subprocess.run(
