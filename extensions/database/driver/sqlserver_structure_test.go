@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -136,6 +137,36 @@ func TestSQLServerStructureReadOnlyDispatch(t *testing.T) {
 			t.Fatalf("redacted view structure: %+v, err=%v, queries=%d", got, err, call)
 		}
 	})
+}
+
+// A live SQL Server 2022 with the default SQL_Latin1_General_CP1_CI_AS database
+// collation rejected the constraint query with error 4191 ("Cannot resolve
+// collation conflict for left operation") when the foreign-key definition
+// concatenated the catalog-collated *_referential_action_desc columns with
+// database-collated names. The actions must come from the numeric codes and
+// read the same as the relationship view's wording.
+func TestSQLServerStructureForeignKeyActionsAvoidCatalogCollation(t *testing.T) {
+	if strings.Contains(sqlServerStructureConstraintQuery, "_desc") {
+		t.Fatal("constraint definitions must not concatenate catalog-collated *_desc columns")
+	}
+	for _, test := range []struct{ clause, column, fragment string }{
+		{"ON DELETE", "fk.delete_referential_action", sqlServerStructureDeleteAction},
+		{"ON UPDATE", "fk.update_referential_action", sqlServerStructureUpdateAction},
+	} {
+		if !strings.Contains(sqlServerStructureConstraintQuery, test.clause+" ' + "+test.fragment) {
+			t.Fatalf("%s must use the numeric action mapping", test.clause)
+		}
+		if !strings.HasPrefix(test.fragment, "CASE "+test.column+" WHEN ") || !strings.HasSuffix(test.fragment, " END") ||
+			strings.Contains(test.fragment, "ELSE") {
+			t.Fatalf("%s mapping must leave unknown codes NULL: %q", test.clause, test.fragment)
+		}
+		for code := range 4 {
+			want := fmt.Sprintf("WHEN %d THEN N'%s'", code, sqlServerRelationshipAction(code))
+			if !strings.Contains(test.fragment, want) {
+				t.Fatalf("%s mapping is missing %q", test.clause, want)
+			}
+		}
+	}
 }
 
 func assertSQLServerStructureArgs(t *testing.T, args []driver.NamedValue, id int64, item object) {
