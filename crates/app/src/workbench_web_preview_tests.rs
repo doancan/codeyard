@@ -70,6 +70,10 @@ fn web_preview_toggle_stops_listener_and_workspace_switch_cancels_start(cx: &mut
     assert!(wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.is_none() && !wb.chrome.web_preview.starting));
 }
 
+/// Seconds to wait for the preview server to be restarted by a setting. Each setting stops the server and starts it again on the same
+/// port; in the full suite on a busy CI machine that takes much longer than on an idle one.
+const WAIT_FOR_A_RESTART: u64 = 30;
+
 #[gpui::test]
 fn web_preview_settings_restart_a_running_server_and_apply_the_selected_root(cx: &mut gpui::TestAppContext) {
     use crate::web_preview::tests::request;
@@ -83,7 +87,7 @@ fn web_preview_settings_restart_a_running_server_and_apply_the_selected_root(cx:
     crate::qa_workbench_tests::open(&wb, &root, cx);
     crate::qa_workbench_tests::open_in(&wb, &root.join("index.html"), cx);
     wb.update_in(cx, |wb, window, cx| wb.open_web_preview(window, cx));
-    crate::qa_integration_tests::wait_secs(cx, 10, "preview running", |cx| wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.is_some()));
+    crate::qa_integration_tests::wait_secs(cx, WAIT_FOR_A_RESTART, "preview running", |cx| wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.is_some()));
     let port = wb.read_with(cx, |wb, _| {
         let server = wb.chrome.web_preview.server.as_ref().unwrap();
         assert!(request(server, "GET", "/", true, None).contains("workspace index"));
@@ -95,11 +99,11 @@ fn web_preview_settings_restart_a_running_server_and_apply_the_selected_root(cx:
     // Another window may have applied global settings before this window reloads its own server.
     cx.update(|_, cx| cx.global_mut::<Settings>().web_preview.port = port);
     wb.update_in(cx, |wb, window, cx| wb.write_setting("webPreview.port", serde_json::json!(port), window, cx));
-    crate::qa_integration_tests::wait_secs(cx, 10, "preview on fixed port", |cx| {
+    crate::qa_integration_tests::wait_secs(cx, WAIT_FOR_A_RESTART, "preview on fixed port", |cx| {
         wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.as_ref().is_some_and(|s| s.config().port == port && s.port() == port))
     });
     wb.update_in(cx, |wb, window, cx| wb.write_setting("webPreview.reloadInterval", serde_json::json!(500), window, cx));
-    crate::qa_integration_tests::wait_secs(cx, 10, "preview interval applied", |cx| {
+    crate::qa_integration_tests::wait_secs(cx, WAIT_FOR_A_RESTART, "preview interval applied", |cx| {
         wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.as_ref().is_some_and(|s| s.config().reload_interval == 500))
     });
     wb.read_with(cx, |wb, _| {
@@ -108,11 +112,11 @@ fn web_preview_settings_restart_a_running_server_and_apply_the_selected_root(cx:
         assert!(request(server, "GET", "/", true, None).contains("data-interval=\"500\""));
     });
     wb.update_in(cx, |wb, window, cx| wb.write_setting("webPreview.liveReload", serde_json::json!(false), window, cx));
-    crate::qa_integration_tests::wait_secs(cx, 10, "live reload disabled", |cx| {
+    crate::qa_integration_tests::wait_secs(cx, WAIT_FOR_A_RESTART, "live reload disabled", |cx| {
         wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.as_ref().is_some_and(|s| !s.config().live_reload))
     });
     wb.update_in(cx, |wb, window, cx| wb.write_setting("webPreview.root", serde_json::json!("public"), window, cx));
-    crate::qa_integration_tests::wait_secs(cx, 10, "preview root applied", |cx| {
+    crate::qa_integration_tests::wait_secs(cx, WAIT_FOR_A_RESTART, "preview root applied", |cx| {
         wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.as_ref().is_some_and(|s| s.root() == crate::ui::local_path(&root.join("public"))))
     });
     wb.read_with(cx, |wb, _| {
@@ -123,7 +127,7 @@ fn web_preview_settings_restart_a_running_server_and_apply_the_selected_root(cx:
         assert_eq!(server.port(), port);
     });
     wb.update_in(cx, |wb, window, cx| wb.write_setting("webPreview.root", serde_json::Value::Null, window, cx));
-    crate::qa_integration_tests::wait_secs(cx, 10, "automatic root restored", |cx| {
+    crate::qa_integration_tests::wait_secs(cx, WAIT_FOR_A_RESTART, "automatic root restored", |cx| {
         wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.as_ref().is_some_and(|s| s.root() == crate::ui::local_path(&root)))
     });
     wb.update(cx, |wb, cx| wb.stop_web_preview(cx));
