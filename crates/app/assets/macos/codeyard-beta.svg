@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Codeyard Beta — macOS app icon</title>
+  <desc>The Codeyard C and Y in white on a black rounded tile, with an orange BETA badge, so a beta build is never mistaken for the release app. Original vector artwork.</desc>
+  <defs>
+    <linearGradient id="tile" x1="180" y1="80" x2="820" y2="944" gradientUnits="userSpaceOnUse"><stop stop-color="#1C1C1E"/><stop offset=".5" stop-color="#0A0A0A"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <linearGradient id="edge" x1="512" y1="72" x2="512" y2="952" gradientUnits="userSpaceOnUse"><stop stop-color="#8E8E93" stop-opacity=".55"/><stop offset=".5" stop-color="#48484A" stop-opacity=".2"/><stop offset="1" stop-color="#636366" stop-opacity=".35"/></linearGradient>
+  </defs>
+  <rect x="72" y="82" width="880" height="880" rx="198" fill="#000" opacity=".12"/>
+  <rect x="72" y="72" width="880" height="880" rx="198" fill="url(#tile)"/>
+  <rect x="74" y="74" width="876" height="876" rx="196" stroke="url(#edge)" stroke-width="4"/>
+  <!-- C and Y, the release app's mark, shifted up to leave room for the badge -->
+  <g transform="translate(0 -40)" fill="#FFF">
+    <path d="M514 244 282 378Q268 386 268 402V622Q268 638 282 646L514 780 594 734 366 602V422L514 336 612 393 692 347 514 244Z"/>
+    <path d="M470 428 550 382 630 428 710 382 790 428 676 494V644L584 697V494L470 428Z"/>
+    <path d="M630 520 676 494V644L630 671V520Z" fill="#000" opacity=".28"/>
+  </g>
+  <!-- BETA badge: letters are strokes because the icon converter does not render SVG text -->
+  <rect x="340" y="792" width="344" height="104" rx="52" fill="#FF9F0A"/>
+  <g stroke="#000" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M392 824V864M392 824H412Q430 824 430 836Q430 848 412 848H392M412 848Q432 848 432 856Q432 864 412 864H392"/>
+    <path d="M500 824H462V864H500M462 844H494"/>
+    <path d="M528 824H568M548 824V864"/>
+    <path d="M596 864L616 824L636 864M603 850H629"/>
+  </g>
+</svg>
