@@ -175,8 +175,9 @@ def smoke_native_query(executable, work, env, source, sql):
 def installed_driver_environment():
     env = os.environ.copy()
     if os.name == "nt":
-        # The runner's GCC directory must not hide a missing runtime DLL.
-        root = Path(env["SystemRoot"])
+        # The runner's GCC directory must not hide a missing runtime DLL. `os.environ` ignores the case of a name on Windows, its
+        # copy does not (the variable is `SYSTEMROOT` there), so the root is read from `os.environ`.
+        root = Path(os.environ["SystemRoot"])
         env["PATH"] = os.pathsep.join(map(str, (root / "System32", root)))
     return env
 
