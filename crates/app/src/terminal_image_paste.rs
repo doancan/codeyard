@@ -22,19 +22,32 @@ pub fn save_remote_image(host: &dyn Host, image: Image) -> Result<String, String
     save_with(image, |extension, data| host.exec("sh", &["-c", SAVE_SCRIPT, "codeyard", extension], None, Some(data)).map_err(|e| e.to_string()))
 }
 
-fn save_with(image: Image, exec: impl FnOnce(&str, Vec<u8>) -> Result<ExecOutput, String>) -> Result<String, String> {
+/// The image of a clipboard item, when it carries one (a screenshot, "Copy Image" in a browser).
+pub fn from_clipboard(item: gpui::ClipboardItem) -> Option<Image> {
+    item.into_entries().find_map(|entry| match entry {
+        gpui::ClipboardEntry::Image(image) => Some(image),
+        _ => None,
+    })
+}
+
+/// The file extension of a clipboard image, after the size cap and a check that the bytes really are that format.
+pub fn image_extension(image: &Image) -> Result<&'static str, String> {
     if image.bytes.is_empty() || image.bytes.len() > MAX_IMAGE_BYTES {
-        return Err("Clipboard image is empty or exceeds the 32 MiB limit".into());
+        return Err(crate::i18n::t("Clipboard image is empty or exceeds the 32 MiB limit").into());
     }
     // Codex and other tools can consume these image types. Do not upload SVG or
     // unknown types as a mislabeled image.
-    let ext = match image.format {
-        ImageFormat::Png if image.bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
-        ImageFormat::Jpeg if image.bytes.starts_with(b"\xff\xd8\xff") => "jpg",
-        ImageFormat::Webp if image.bytes.starts_with(b"RIFF") && image.bytes.get(8..12) == Some(b"WEBP") => "webp",
-        ImageFormat::Gif if image.bytes.starts_with(b"GIF87a") || image.bytes.starts_with(b"GIF89a") => "gif",
-        _ => return Err("Unsupported or invalid clipboard image format".into()),
-    };
+    match image.format {
+        ImageFormat::Png if image.bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok("png"),
+        ImageFormat::Jpeg if image.bytes.starts_with(b"\xff\xd8\xff") => Ok("jpg"),
+        ImageFormat::Webp if image.bytes.starts_with(b"RIFF") && image.bytes.get(8..12) == Some(b"WEBP") => Ok("webp"),
+        ImageFormat::Gif if image.bytes.starts_with(b"GIF87a") || image.bytes.starts_with(b"GIF89a") => Ok("gif"),
+        _ => Err(crate::i18n::t("Unsupported or invalid clipboard image format").into()),
+    }
+}
+
+fn save_with(image: Image, exec: impl FnOnce(&str, Vec<u8>) -> Result<ExecOutput, String>) -> Result<String, String> {
+    let ext = image_extension(&image)?;
     let output = exec(ext, image.bytes)?;
     if !output.ok() {
         return Err(format!("Could not save clipboard image on the remote host: {}", String::from_utf8_lossy(&output.stderr).trim()));

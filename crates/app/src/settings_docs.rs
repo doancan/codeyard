@@ -142,7 +142,9 @@ pub fn reference_markdown() -> String {
         let mut rows: Vec<_> = CATALOG.iter().filter(|e| e.key.split('.').next() == Some(g)).collect();
         rows.sort_by_key(|e| e.key);
         for e in rows {
-            out.push_str(&format!("| `{}` | {} | {} | {} |\n", e.key, kind_text(&e.kind), default_text(e.key), e.about.replace('|', "\\|")));
+            let about = e.about.replace('|', "\\|");
+            let about = if e.beta { format!("**Beta.** {about}") } else { about };
+            out.push_str(&format!("| `{}` | {} | {} | {} |\n", e.key, kind_text(&e.kind), default_text(e.key), about));
         }
     }
     out.push_str("\n## File-only settings\n\n| Setting | Values | Default | What it does |\n| --- | --- | --- | --- |\n");

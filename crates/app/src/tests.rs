@@ -740,6 +740,29 @@ fn markdown_preview_follows_the_editor(cx: &mut TestAppContext) {
     assert!(matches!(&blocks(cx)[2], crate::markdown::Block::List { items, .. } if items.len() == 2));
 }
 
+/// The eye button in the file's own tab turns the preview on and off in place: no second tab appears, and the button shows the state.
+#[gpui::test]
+fn the_eye_button_toggles_the_markdown_preview_in_the_files_own_tab(cx: &mut TestAppContext) {
+    let dir = project("md-eye");
+    std::fs::write(dir.join("doc.md"), "# Başlık\n\nmerhaba\n").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    open(&wb, &dir.join("doc.md"), cx);
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn")).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "markdown-toggle-off");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("markdown", true)), "the preview is on");
+    assert!(cx.debug_bounds("markdown-toggle-on").is_some(), "the same tab now shows the button as on");
+    assert!(cx.debug_bounds("markdown-document").is_some(), "the document is drawn");
+    click(cx, "markdown-toggle-on");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("markdown", false)), "the source is back");
+    assert!(cx.debug_bounds("markdown-toggle-off").is_some());
+}
+
 /// Markdown and standalone image tabs reject the same unsafe resources.
 #[gpui::test]
 fn markdown_images_obey_the_same_pixel_limit_as_image_tabs(cx: &mut TestAppContext) {

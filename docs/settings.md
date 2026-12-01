@@ -179,7 +179,7 @@ status bar reports it.
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `modules.containers.enabled` | `true` / `false` | `false` | Enable container environments (user settings only; disconnect containers before disabling) |
-| `modules.database.enabled` | `true` / `false` | `true` | Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only) |
+| `modules.database.enabled` | `true` / `false` | `true` | **Beta.** Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only) |
 | `modules.webPreview.enabled` | `true` / `false` | `false` | Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled) |
 
 ## `ports`

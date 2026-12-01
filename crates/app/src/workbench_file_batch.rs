@@ -54,6 +54,14 @@ impl Workbench {
             self.paste_system_files(files, dir, window, cx);
             return;
         }
+        // A screenshot or "Copy Image" has no file behind it: the image itself becomes a file in the folder.
+        if files.is_empty()
+            && own.as_ref().is_none_or(|clip| clip.stamp != stamp)
+            && let Some(image) = cx.read_from_clipboard().and_then(crate::terminal_image_paste::from_clipboard)
+        {
+            self.paste_clipboard_image(image, dir, cx);
+            return;
+        }
         let Some(clip) = own else { return };
         if !Arc::ptr_eq(&clip.host, &self.remote.host) {
             self.notify(NoticeSource::Files, Notice::Error(crate::i18n::t("Copy the files again on the current host before pasting.").into()));
@@ -62,6 +70,35 @@ impl Workbench {
         }
         let op = if clip.cut { Operation::Move(dir) } else { Operation::Copy(dir) };
         self.start_file_batch(clip.paths.clone(), op, Some(clip), false, window, cx);
+    }
+
+    /// Saves a clipboard image as a new file in `dir` (on the current host) and shows it in the Explorer.
+    fn paste_clipboard_image(&mut self, image: gpui::Image, dir: String, cx: &mut Context<Self>) {
+        let host = self.remote.host.clone();
+        let root = self.root(cx);
+        let task = {
+            let (host, dir) = (host.clone(), dir.clone());
+            cx.background_executor().spawn(async move { crate::explorer_image_paste::save_into(host.as_ref(), &dir, image) })
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                let same_host = Arc::ptr_eq(&host, &this.remote.host) && this.root(cx) == root;
+                match result {
+                    Ok(path) => {
+                        if same_host {
+                            this.reload_in_trees(&dir, cx);
+                            this.roots.file_index = None;
+                        }
+                        this.notify(NoticeSource::Files, Notice::Info(crate::i18n::tf("Pasted image saved as {0}.", &[&crate::ui::file_name(&path)]).into()));
+                    }
+                    Err(e) => this.notify(NoticeSource::Files, Notice::Error(e.into())),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Files from the system clipboard: copied like the Explorer's own (a copy next to the original gets "copy" in its name),

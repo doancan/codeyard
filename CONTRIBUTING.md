@@ -93,7 +93,7 @@ House rules:
 1. **Tests with the change.** A bug fix starts with a failing test. Failure paths and the messages users see are tested as
    carefully as the happy path. Tests are hermetic: no real home directory, no network, no stray processes.
 2. **Docs with the change.** Update `docs/` for architecture or behaviour changes, add a line under *Unreleased* in
-   `CHANGELOG.md`, and regenerate the reference with `UPDATE_DOCS=1 cargo test -p app docs_reference` when settings change.
+   `CHANGELOG.md`, and regenerate the reference with `UPDATE_DOCS=1 cargo test -p app docs_reference` when settings change. A setting for a feature that is still being tested gets the **beta** badge: wrap its catalog entry in `beta(...)` (see `docs/settings-help.md`) and take it off at release.
    `scripts/docs-check.sh` fails when the documents and the code disagree.
 3. **Budgets are real.** A change that adds 10 MB or more is investigated before any budget is raised.
 4. **No new dependency without a reason.** `cargo deny` checks licences, advisories and sources and `scripts/audit.sh` (RustSec) must stay green; an accepted advisory is an explicit, justified entry in `.cargo/audit.toml`; keep `Cargo.lock` committed.

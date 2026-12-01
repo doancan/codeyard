@@ -26,7 +26,7 @@ impl Workbench {
         commands.push(MenuCmd::CutEntry);
         items.push(MenuItem::new(crate::i18n::t("Copy")).shortcut(key(&crate::tree::CopyEntry)).enabled(!is_root));
         commands.push(MenuCmd::CopyEntry);
-        items.push(MenuItem::new(crate::i18n::t("Paste")).shortcut(key(&crate::tree::PasteEntry)).enabled(self.roots.file_clip.is_some()));
+        items.push(MenuItem::new(crate::i18n::t("Paste")).shortcut(key(&crate::tree::PasteEntry)));
         commands.push(MenuCmd::PasteEntry);
         items.push(MenuItem::new(crate::i18n::t("Rename…")).shortcut(key(&crate::tree::RenameEntry)).enabled(!is_root).separator());
         commands.push(MenuCmd::Rename);
