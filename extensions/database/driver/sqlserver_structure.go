@@ -315,6 +315,19 @@ func readSQLServerStructureIndexes(ctx context.Context, db queryer, args []any) 
 	return section, rows.Err()
 }
 
+// The *_referential_action_desc catalog columns carry the fixed catalog
+// collation (Latin1_General_CI_AS_KS_WS), while object names and Unicode literals
+// carry the database collation. Concatenating both leaves the definition
+// without a collation and SQL Server rejects LEFT() on it (error 4191) on any
+// database whose default collation differs, including the server default
+// SQL_Latin1_General_CP1_CI_AS. The numeric action codes avoid that mix; an
+// unknown code yields NULL and the definition is reported as withheld.
+const sqlServerStructureDeleteAction = `CASE fk.delete_referential_action WHEN 0 THEN N'NO ACTION' WHEN 1 THEN N'CASCADE'
+	WHEN 2 THEN N'SET NULL' WHEN 3 THEN N'SET DEFAULT' END`
+
+const sqlServerStructureUpdateAction = `CASE fk.update_referential_action WHEN 0 THEN N'NO ACTION' WHEN 1 THEN N'CASCADE'
+	WHEN 2 THEN N'SET NULL' WHEN 3 THEN N'SET DEFAULT' END`
+
 // SQL Server exposes metadata about all constraints on a selectable table.
 // A foreign-key definition additionally requires read access to every column
 // it names on the referenced table, independently of that metadata visibility.
@@ -334,8 +347,8 @@ const sqlServerStructureConstraintQuery = `SELECT TOP (201) q.name,q.kind,LEFT(q
 		SELECT fk.name,'Foreign key',
 			CASE WHEN parts.total>0 AND parts.total=parts.visible AND target.type='U' AND target.is_ms_shipped=0 THEN
 				N'FOREIGN KEY (' + parts.local_names + N') REFERENCES ' + QUOTENAME(ns.name) + N'.' + QUOTENAME(target.name) +
-				N' (' + parts.target_names + N') ON DELETE ' + REPLACE(fk.delete_referential_action_desc,N'_',N' ') +
-				N' ON UPDATE ' + REPLACE(fk.update_referential_action_desc,N'_',N' ')
+				N' (' + parts.target_names + N') ON DELETE ' + ` + sqlServerStructureDeleteAction + ` +
+				N' ON UPDATE ' + ` + sqlServerStructureUpdateAction + `
 			END
 		FROM sys.foreign_keys AS fk
 		LEFT JOIN sys.objects AS target ON target.object_id=fk.referenced_object_id
