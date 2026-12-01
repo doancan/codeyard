@@ -317,6 +317,23 @@ fn wait_for_the_shell(second: gpui::WindowHandle<Workbench>, term: &Entity<crate
     }
 }
 
+/// Waits until the limit message is among the rows the detector reads. The project's status is read from the screen, so a test that
+/// asks for it must first see the screen show what it fed; if it never does, the rows say why.
+fn wait_for_the_message(second: gpui::WindowHandle<Workbench>, term: &Entity<crate::terminal::TerminalView>, cx: &mut TestAppContext) {
+    let window = VisualTestContext::from_window(second.into(), cx);
+    let started = std::time::Instant::now();
+    loop {
+        window.run_until_parked();
+        let rows = term.read_with(&window, |t, _| t.a11y_view().0);
+        if crate::agent_limits::detect(&rows).is_some() {
+            return;
+        }
+        let shown: Vec<_> = rows.iter().enumerate().filter(|(_, row)| !row.trim().is_empty()).collect();
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "the limit message never reached the screen rows: {shown:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// A second project whose agent launcher terminal shows Claude Code's limit message, listed by a first window in agent mode.
 fn limited_agent(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpui::WindowHandle<Workbench>) {
     crate::qa_workbench_tests::globals(cx);
@@ -335,6 +352,7 @@ fn limited_agent(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpu
     second.update(cx, |wb, _, _| wb.show_agent_terminal_for_test(term.clone())).unwrap();
     wait_for_the_shell(second, &term, cx);
     term.update(cx, |t, cx| t.feed_and_report_for_test(b"Claude usage limit reached. Your limit will reset at 3pm.\r\n", cx));
+    wait_for_the_message(second, &term, cx);
     first
         .update(cx, |wb, window, cx| {
             wb.toggle_agent_mode(&ToggleAgentMode, window, cx);
