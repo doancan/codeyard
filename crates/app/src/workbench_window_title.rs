@@ -1,4 +1,4 @@
-//! Workbench: the window's title, as the title bar draws it and as the Dock menu lists the windows.
+//! Workbench: the window's title, as the title bar draws it.
 
 use super::*;
 
@@ -22,15 +22,6 @@ impl Workbench {
         if title != self.title {
             window.set_window_title(&title);
             self.title = title;
-            // The Dock menu lists the open windows by title.
-            #[cfg(target_os = "macos")]
-            crate::menus::refresh_dock_windows(cx);
         }
-    }
-
-    /// The window's title as last set (the Dock menu's window rows).
-    #[cfg(target_os = "macos")]
-    pub(crate) fn window_title(&self) -> &str {
-        &self.title
     }
 }
