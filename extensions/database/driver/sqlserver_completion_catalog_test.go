@@ -31,7 +31,7 @@ func TestSQLServerCompletionCatalogFiltersUnusableSuggestions(t *testing.T) {
 					"o.is_ms_shipped=0", "s.name NOT IN (N'sys',N'INFORMATION_SCHEMA')",
 					"DB_ID()>4", "o.is_external=0", "o.is_filetable=0", "o.is_memory_optimized=0", "o.temporal_type=0",
 					"FROM sys.security_predicates", "p.target_object_id=o.object_id", "p.predicate_type=0 AND pol.is_enabled=1",
-					"c.is_hidden=0 AND c.is_computed=0", "HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name),'OBJECT','SELECT',c.name,'COLUMN')=1",
+					"c.is_hidden=0 AND c.is_computed=0", "HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name),'OBJECT','SELECT',QUOTENAME(c.name),'COLUMN')=1",
 					"ORDER BY CASE WHEN CONVERT(varbinary(256),s.name)=CONVERT(varbinary(256),@schema)",
 					"CONVERT(varbinary(256),o.name)=CONVERT(varbinary(256),@name) THEN 0 ELSE 1 END,",
 					"c.column_id,CONVERT(varbinary(256),s.name),CONVERT(varbinary(256),o.name),o.object_id",
