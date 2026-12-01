@@ -141,6 +141,10 @@ func (e *engine) resource(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 		if r.Method == "DELETE" {
+			if n.Name == "bridge" {
+				problem(w, 409, "cannot remove the default bridge")
+				return
+			}
 			for _, c := range e.containers {
 				if c.NetworkID == n.ID {
 					problem(w, 409, "network is in use")

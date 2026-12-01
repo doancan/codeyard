@@ -20,6 +20,15 @@ fetch() {
 }
 fetch "$iso" dd3cec79d32a726d40bace8fc97c2d04f58d7da9dd9084e62a817ed6228181b7
 fetch "$root" 36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4
+# Files and terminals in a local container must work even when its network is disabled.
+agent=codeyard-agent-aarch64-unknown-linux-musl
+mkdir -p "$out/agents"
+if [ -f "${AGENTS_DIR:-target/agents}/$agent" ]; then
+    cp "${AGENTS_DIR:-target/agents}/$agent" "$out/agents/$agent"
+else
+    fetch "$agent" d5a8258ea79db7d151298d1cb21959bc7d457929b7e5d2f5f26c3a04ed79aa6d "https://github.com/doancan/codeyard/releases/download/v0.13.2/$agent"
+    cp "$out/cache/$agent" "$out/agents/$agent"
+fi
 compose_base=https://github.com/docker/compose/releases/download/v5.6.0
 fetch docker-compose-v5.6.0 bd714a42b46e51757fc1121085b3096b9064e3f80d3ca5a991e33f44df4f43c9 "$compose_base/docker-compose-darwin-aarch64"
 fetch compose-LICENSE-v5.6.0 58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd https://raw.githubusercontent.com/docker/compose/v5.6.0/LICENSE
@@ -72,6 +81,7 @@ chmod 755 "$tmp/codeyard-dhcp"
 cp runtime/macos/init "$tmp/codeyard-init"
 chmod 755 "$tmp/codeyard-init"
 cp "$out/cache/$root" "$tmp/alpine.tar.gz"
+cp "$out/cache/$root" "$out/guest/alpine.tar.gz"
 (cd "$tmp" && tar --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. mkfs codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
 cat "$tmp/boot/initramfs-virt" > "$tmp/initramfs"
 padding=$(( (4 - $(stat -f %z "$tmp/initramfs") % 4) % 4 ))

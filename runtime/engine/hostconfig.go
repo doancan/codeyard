@@ -29,10 +29,8 @@ func (h *hostConfig) UnmarshalJSON(data []byte) error {
 			if v == float64(64<<20) {
 				continue
 			}
-		case "RestartPolicy":
-			if m, ok := v.(map[string]any); ok && m["Name"] == "no" {
-				delete(m, "Name")
-			}
+		case "RestartPolicy", "Init":
+			continue
 		}
 		if specified(v) {
 			return fmt.Errorf("unsupported host configuration: %s", key)

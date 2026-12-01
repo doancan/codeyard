@@ -83,9 +83,37 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
             result, _ = waiter.communicate(timeout=12)
             assert result.strip() == "42", result
         assert name not in run(client + ["ps", "-a", "--format", "{{.Names}}"]).splitlines()
+        run(client + ["pull", "busybox:1.37"])
+        registry_boot = run(client + flags + ["busybox:1.37", "cat", "/proc/sys/kernel/random/boot_id"])
+        assert registry_boot == boot, (registry_boot, boot)
+        with tempfile.TemporaryDirectory(dir=root) as dirname:
+            directory = Path(dirname)
+            (directory / "input").write_text("mounted")
+            assert run([helpers / "codeyard-runtime", "run", "-v", dirname + ":/mnt:ro",
+                                    "alpine", "sh", "-c", "cat /mnt/input; ! touch /mnt/rejected 2>/dev/null"]) == "mounted"
+            assert not (directory / "rejected").exists()
+        # Two projects can reuse service names and IP addresses independently.
+        servers = {}
+        for project in ["net-a", "net-b"]:
+            run(client + ["network", "create", project])
+            servers[project] = run(client + ["run", "-d", "--network", project, "--network-alias", "site", "busybox:1.37",
+                          "sh", "-c", 'echo "$0" >/tmp/index.html; exec httpd -f -p 8080 -h /tmp', project])
+        for project in ["net-a", "net-b"]:
+            assert run(client + ["run", "--rm", "--network", project, "alpine", "wget", "-qO-", "-T", "5",
+                                 "http://site:8080"]) == project
+        for identifier in servers.values():
+            run(client + ["rm", "-f", identifier])
+        custom = run(client + flags + ["-e", "FIRST=custom value", "--workdir", "/tmp", "--entrypoint", "sh",
+                                       "alpine", "-c", 'printf "%s:%s" "$PWD" "$FIRST"'])
+        assert custom == "/tmp:custom value", custom
         repeat = run(client + flags + ["alpine", "echo", "still-available"])
         assert repeat == "still-available", repeat
         cli = [helpers / "codeyard-runtime", "run", "--shared"]
+        run(cli + ["-v", "persist:/data", "alpine", "sh", "-c", "echo saved >/data/marker"])
+        expected = run(cli + ["-v", "persist:/data:ro", "alpine", "sh", "-c", "cat /data/marker; ! touch /data/probe 2>/dev/null"])
+        assert expected == "saved", expected
+        # A dedicated guest reads the same ext4 filesystem after the shared mount is released.
+        assert run([helpers / "codeyard-runtime", "run", "--dedicated", "-v", "persist:/data:ro", "alpine", "cat", "/data/marker"]) == "saved"
         checked = subprocess.run(cli + ["alpine", "sh", "-c", "echo ok; echo err >&2; exit 23"],
                                  env=env, capture_output=True, timeout=15)
         assert (checked.returncode, checked.stdout, checked.stderr) == (23, b"ok\n", b"err\n"), checked

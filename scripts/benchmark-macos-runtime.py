@@ -60,8 +60,7 @@ def api_run(connection, prefix, image):
 def offline_run(connection, prefix, image, shared):
     spec = {"Image": image, "Cmd": ["true"],
             "HostConfig": {"NetworkMode": "none", "AutoRemove": True}}
-    if shared:
-        spec["Labels"] = {"io.codeyard.runtime": "shared"}
+    spec["Labels"] = {"io.codeyard.runtime": "shared" if shared else "dedicated"}
     start = time.perf_counter_ns()
     created = request(connection, "POST", prefix + "/containers/create", spec)
     path = prefix + "/containers/" + created["Id"]
@@ -103,8 +102,8 @@ def benchmark(args, sock, env):
             if index >= args.warmup:
                 api_samples.append(sample)
         flags = [] if args.mode == "default" else ["--network", "none"]
-        if args.mode == "shared":
-            flags += ["--label", "io.codeyard.runtime=shared"]
+        if args.mode != "default":
+            flags += ["--label", "io.codeyard.runtime=" + ("shared" if args.mode == "shared" else "dedicated")]
         for index in range(args.warmup + args.runs):
             start = time.perf_counter_ns()
             subprocess.run(client + ["run", "--rm", *flags, args.image, "true"], env=env,

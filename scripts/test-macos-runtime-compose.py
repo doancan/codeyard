@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import subprocess
@@ -14,6 +15,7 @@ import time
 parser = argparse.ArgumentParser()
 parser.add_argument("runner", type=Path)
 parser.add_argument("--docker-client", type=Path, help="also verify an external Docker client against the bundled server")
+parser.add_argument("--shared", action="store_true", help="run the web, database and SQL client in the shared Linux VM")
 arguments = parser.parse_args()
 runner = str(arguments.runner.resolve())
 
@@ -48,6 +50,8 @@ def pg(sql):
                'exec psql -h db -U postgres -Atv ON_ERROR_STOP=1 -c "$1"', "sh", sql]
     spec = {"Image": "postgres:16-alpine", "Entrypoint": ["sh", "-c"], "Cmd": command,
             "Env": ["PGPASSWORD=codeyard-test"], "HostConfig": {"NetworkMode": "runtimecheck_default"}}
+    if arguments.shared:
+        spec["Labels"] = {"io.codeyard.runtime":"shared"}
     identifier = api("POST", "/containers/create", spec)["Id"]
     api("POST", f"/containers/{identifier}/start")
     result = api("POST", f"/containers/{identifier}/wait")
@@ -78,6 +82,9 @@ with tempfile.TemporaryDirectory(prefix="cy-compose-", dir="/tmp") as temp:
         "db": {"image": "postgres:16-alpine", "environment": {"POSTGRES_PASSWORD": "codeyard-test"},
                "volumes": ["records:/var/lib/postgresql/data"]}},
         "volumes": {"records": {}}}
+    if arguments.shared:
+        for service in config["services"].values():
+            service["labels"] = {"io.codeyard.runtime":"shared"}
     (project / "compose.yaml").write_text(json.dumps(config))
 
     def compose(*args):
@@ -102,14 +109,58 @@ with tempfile.TemporaryDirectory(prefix="cy-compose-", dir="/tmp") as temp:
         api("POST", f"/containers/{ids[1]}/start")
         assert api("POST", f"/containers/{ids[1]}/wait")["StatusCode"] == 42
         api("DELETE", "/containers/" + ids[1])
+        # Foreground 'run' is managed even after the creating window loses focus.
+        runner_env = dict(environment)
+        with subprocess.Popen([runner, "run", "--name", "cli-peer", "alpine", "sh", "-c",
+                               "trap 'exit 42' TERM; echo READY; while :; do sleep .1; done"],
+                              env=runner_env, stdout=subprocess.PIPE) as foreground:
+            try:
+                assert select.select([foreground.stdout], [], [], 30)[0], "timed out waiting for foreground container"
+                assert foreground.stdout.readline() == b"READY\n"
+                peer = next(r for r in api("GET", "/codeyard/inventory")["Containers"] if r["Name"] == "cli-peer")
+                assert peer["State"] == "running"
+                api("POST", f"/containers/{peer['ID']}/stop")
+                assert foreground.wait(timeout=15) == 42
+            finally:
+                if foreground.poll() is None:
+                    foreground.kill()
+            assert all(r["Name"] != "cli-peer" for r in api("GET", "/codeyard/inventory")["Containers"])
         compose("up", "-d")
         if arguments.docker_client:
-            client_env = dict(environment, DOCKER_HOST="unix://" + str(store / "docker.sock"))
+            client_env = dict(environment, PATH=str(arguments.docker_client.resolve().parent) + os.pathsep + environment["PATH"])
+            client_env.pop("DOCKER_HOST", None)
             client_env.pop("DOCKER_CONTEXT", None)
-            result = subprocess.run([str(arguments.docker_client.resolve()), "run", "--rm", "alpine", "echo", "client-ok"],
+            for _ in range(2):
+                subprocess.run([runner, "context"], env=client_env, timeout=15, check=True)
+            selected = subprocess.check_output([arguments.docker_client, "context", "show"], env=client_env, timeout=15)
+            assert selected.strip() == b"default", selected
+            result = subprocess.run([str(arguments.docker_client.resolve()), "--context", "codeyard", "run", "--rm", "alpine", "echo", "client-ok"],
                                     env=client_env, capture_output=True, timeout=30, check=True)
             assert result.stdout == b"client-ok\n", result
             assert all("echo client-ok" != row["Command"] for row in api("GET", "/containers/json?all=1"))
+        inventory = api("GET", "/codeyard/inventory")
+        volume = next(v for v in inventory["Volumes"] if v["Name"] == "runtimecheck_records")
+        assert volume["UsedBy"] == ["runtimecheck-db-1"] and volume["AllocatedBytes"] >= 0, volume
+        network = next(n for n in inventory["Networks"] if n["Name"] == "runtimecheck_default")
+        assert network["UsedBy"] == ["runtimecheck-db-1", "runtimecheck-web-1"], network
+        # From a directory without a Compose file, operate on the project the UI selected.
+        peer_project = "codeyardpeer"
+        peer_config = project / "peer.yaml"
+        peer_config.write_text(json.dumps({"services":{"worker":{"image":"alpine","command":["sleep","120"]}}}))
+        blank = project / "blank"
+        blank.mkdir()
+        subprocess.run([runner, "compose", "-p", peer_project, "-f", str(peer_config), "up", "-d"],
+                       env=environment, check=True, timeout=60)
+        try:
+            for action, expected_state in [("stop", "exited"), ("start", "running")]:
+                subprocess.run([runner, "compose", "--project-name", peer_project, action],
+                               cwd=blank, env=dict(environment, COMPOSE_DISABLE_ENV_FILE="1"), check=True, timeout=35)
+                rows = api("GET", "/codeyard/inventory")["Containers"]
+                assert {r["State"] for r in rows if r["Project"] == peer_project} == {expected_state}, rows
+                assert {r["State"] for r in rows if r["Project"] == "runtimecheck"} == {"running"}, rows
+        finally:
+            subprocess.run([runner, "compose", "-p", peer_project, "-f", str(peer_config), "down"],
+                           env=environment, check=True, timeout=45)
         for expected in ("online", "changed on host"):
             (site / "index.html").write_text(expected)
             deadline = time.monotonic() + 30
@@ -127,18 +178,28 @@ with tempfile.TemporaryDirectory(prefix="cy-compose-", dir="/tmp") as temp:
                 time.sleep(.2)
         pg("CREATE TABLE runtime_check (value text); INSERT INTO runtime_check VALUES ('survived')")
         compose("down")
+        stored = next(v for v in api("GET", "/codeyard/inventory")["Volumes"] if v["Name"] == "runtimecheck_records")
+        assert stored["AllocatedBytes"] > 0 and not stored.get("UsedBy"), stored
         compose("up", "-d")
         assert pg("SELECT value FROM runtime_check").strip() == "survived"
         # A stopped API container keeps its writable root until removed.
         spec = {"Image": "alpine", "Cmd": ["sh", "-c", "test -f /previous && exit 42; touch /previous"]}
         identifier = api("POST", "/containers/create", spec)["Id"]
+        def inventory_row():
+            return next(row for row in api("GET", "/codeyard/inventory")["Containers"] if row["ID"] == identifier)
+
+        assert "ExitCode" not in inventory_row()
         for status in (0, 42):
             api("POST", f"/containers/{identifier}/start")
             assert api("POST", f"/containers/{identifier}/wait")["StatusCode"] == status
+            assert inventory_row()["ExitCode"] == status
         api("DELETE", "/containers/" + identifier)
         compose("ps", "--all")
         compose("down", "--volumes")
         print("Bundled Compose, HTTP, project networking and PostgreSQL persistence passed")
+    except Exception:
+        subprocess.run([runner, "compose", "-p", "runtimecheck", "-f", str(project / "compose.yaml"), "logs", "--tail", "40"], env=environment, timeout=20)
+        raise
     finally:
         subprocess.run([runner, "shutdown"], env=environment, timeout=20, check=True)
         deadline = time.monotonic() + 20

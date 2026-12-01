@@ -17,6 +17,10 @@ func forward(port string) error {
 	if err != nil || n == 0 {
 		return fmt.Errorf("invalid guest port %q", port)
 	}
+	return forwardTo(uint32(n), "tcp4", net.JoinHostPort("127.0.0.1", port))
+}
+
+func forwardTo(n uint32, network, address string) error {
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -29,21 +33,29 @@ func forward(port string) error {
 		return err
 	}
 	for {
-		client, _, err := unix.Accept4(fd, unix.SOCK_CLOEXEC)
+		client, peer, err := unix.Accept4(fd, unix.SOCK_CLOEXEC)
 		if err == unix.EINTR {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		go bridge(client, port)
+		addr, ok := peer.(*unix.SockaddrVM)
+		if !ok || addr.CID != unix.VMADDR_CID_HOST {
+			unix.Close(client)
+			continue
+		}
+		go bridgeTo(client, network, address)
 	}
 }
 
 func bridge(fd int, port string) {
+	bridgeTo(fd, "tcp4", net.JoinHostPort("127.0.0.1", port))
+}
+func bridgeTo(fd int, network, address string) {
 	stream := os.NewFile(uintptr(fd), "vsock")
 	defer stream.Close()
-	conn, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", port), 3*time.Second)
+	conn, err := net.DialTimeout(network, address, 3*time.Second)
 	if err != nil {
 		return
 	}
@@ -51,7 +63,9 @@ func bridge(fd int, port string) {
 	done := make(chan struct{})
 	go func() {
 		io.Copy(conn, stream)
-		conn.(*net.TCPConn).CloseWrite()
+		if half, ok := conn.(interface{ CloseWrite() error }); ok {
+			half.CloseWrite()
+		}
 		close(done)
 	}()
 	io.Copy(stream, conn)

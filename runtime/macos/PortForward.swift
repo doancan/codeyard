@@ -4,11 +4,11 @@ import Virtualization
 // Listen only on loopback. Each accepted stream goes directly to this VM via vsock.
 final class PortForward {
     private let listener: DispatchSourceRead
-    let guestPort: UInt16
+    let vsockPort: UInt32
     private var connections = 0
 
     init(_ port: PublishedPort) throws {
-        guestPort = port.guest
+        vsockPort = 65536 + UInt32(port.guest)
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.ENFILE) }
         var address = sockaddr_in()
@@ -31,8 +31,8 @@ final class PortForward {
     }
 
     // The containing directory is private to this engine instance.
-    init(privateSocket path: String) throws {
-        guestPort = 65535
+    init(privateSocket path: String, vsockPort: UInt32 = 131071) throws {
+        self.vsockPort = vsockPort
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let name = Array(path.utf8CString)
@@ -62,7 +62,7 @@ final class PortForward {
             guard connections < 128 else { close(client); return }
             _ = fcntl(client, F_SETFL, 0)
             connections += 1
-            device.connect(toPort: UInt32(guestPort) + 65536) { result in
+            device.connect(toPort: vsockPort) { result in
                 guard case .success(let connection) = result else {
                     close(client)
                     self.connections -= 1

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"codeyard/runtime/shared"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
@@ -86,7 +87,10 @@ func setUser(spec string) error {
 	return syscall.Setuid(int(uid))
 }
 
-func start(args []string) error {
+func start(args []string, extra *shared.Exec) error {
+	if err := os.WriteFile("/sys/fs/cgroup/codeyard-workload/processes/cgroup.procs", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	cfg := v1.Config{Cmd: []string{"/bin/sh"}}
 	data, err := os.ReadFile(configPath)
 	if err == nil {
@@ -95,6 +99,16 @@ func start(args []string) error {
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	}
+	if extra != nil {
+		cfg.Entrypoint = nil
+		args = extra.Cmd
+		if extra.WorkingDir != "" {
+			cfg.WorkingDir = extra.WorkingDir
+		}
+		if extra.User != "" {
+			cfg.User = extra.User
+		}
 	}
 	if len(args) == 0 {
 		args = cfg.Cmd
@@ -112,6 +126,9 @@ func start(args []string) error {
 		return err
 	}
 	cfg.Env = append(cfg.Env, environment...)
+	if extra != nil {
+		cfg.Env = append(cfg.Env, extra.Env...)
+	}
 	if err := syscall.Chroot(root); err != nil {
 		return err
 	}
@@ -149,8 +166,20 @@ func start(args []string) error {
 func main() {
 	var err error
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "import-inbox":
+		err = importInbox()
+	case len(os.Args) == 2 && os.Args[1] == "control":
+		err = guestListener(nil, 131072)
+	case len(os.Args) == 2 && os.Args[1] == "exec-child":
+		var extra shared.Exec
+		err = json.Unmarshal([]byte(os.Getenv("CODEYARD_EXEC")), &extra)
+		if err == nil {
+			err = start(nil, &extra)
+		}
 	case len(os.Args) == 2 && os.Args[1] == "shared":
 		err = sharedGuest()
+	case len(os.Args) == 3 && os.Args[1] == "relay":
+		bridge(0, os.Args[2])
 	case len(os.Args) == 3 && os.Args[1] == "forward":
 		err = forward(os.Args[2])
 	case len(os.Args) == 5 && os.Args[1] == "volume":
@@ -165,7 +194,7 @@ func main() {
 		}
 
 	case len(os.Args) >= 2 && os.Args[1] == "start":
-		err = start(os.Args[2:])
+		err = start(os.Args[2:], nil)
 	default:
 		err = errors.New("invalid guest operation")
 	}

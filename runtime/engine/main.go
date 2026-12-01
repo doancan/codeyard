@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
 func run() error {
@@ -24,15 +27,22 @@ func run() error {
 		}
 		root = override
 	}
-	if len(os.Args) >= 3 && os.Args[1] == "run" && os.Args[2] == "--shared" {
-		os.Args = append([]string{os.Args[0], "shared-run"}, os.Args[3:]...)
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "shared-run" {
-		code, err := sharedCLI(root, os.Args[2:])
+	if len(os.Args) >= 2 && (os.Args[1] == "run" || os.Args[1] == "shared-run") {
+		code, err := runCLI(root, os.Args[2:], os.Args[1] == "shared-run")
 		if err != nil {
 			return err
 		}
 		os.Exit(code)
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "exec" {
+		code, err := execCLI(root, os.Args[2:])
+		if err != nil {
+			return err
+		}
+		os.Exit(code)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "context" {
+		return installContext(root)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "start" {
 		return ensureEngine(root)
@@ -68,7 +78,7 @@ func run() error {
 		return fmt.Errorf("engine did not finish shutting down")
 	}
 	if len(os.Args) == 3 && os.Args[1] == "image" {
-		record, err := pull(context.Background(), filepath.Join(root, "images"), os.Args[2], false)
+		record, err := pull(context.Background(), filepath.Join(root, "images"), os.Args[2], false, remote.WithAuthFromKeychain(authn.DefaultKeychain))
 		if err != nil {
 			return err
 		}
