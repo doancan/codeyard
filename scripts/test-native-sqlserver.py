@@ -1763,7 +1763,7 @@ def verify_row_edits(driver, reader, folder, execute, admin_password, writer_pas
     def read_rows():
         data = execute("""
 SELECT CONCAT(id,'|',quantity,'|',[qty]] --],'|',drift_marker,'|',COALESCE(note,N'<NULL>'),'|',
-              CONVERT(varchar(64),payload,2),'|',CONVERT(varchar(16),rv,2))
+              CONVERT(varchar(64),payload,2),'|',CONVERT(varchar(16),CONVERT(binary(8),rv),2))
 FROM fixture.editable ORDER BY id;
 GO
 """, reader["user"], reader["password"])
@@ -1856,7 +1856,7 @@ GO
     expect_issue(edit("review", draft(final[0], column="drift_marker", before_index=3)), "requires_review_privileges")
 
     def read_triggered():
-        return execute("SELECT CONCAT(CONVERT(varchar(16),rv,2),'|',quantity) FROM fixture.edit_triggered WHERE id=1;\nGO\n",
+        return execute("SELECT CONCAT(CONVERT(varchar(16),CONVERT(binary(8),rv),2),'|',quantity) FROM fixture.edit_triggered WHERE id=1;\nGO\n",
                        reader["user"], reader["password"]).decode("ascii").strip()
 
     triggered = read_triggered()
@@ -1875,7 +1875,7 @@ def text_edit_snapshot(execute, reader_password, table):
     require(table in {"text_editable", "desktop_text_editable"}, "Unexpected SQL Server text edit fixture")
     data = execute(f"""
 SELECT CONCAT(id,'|',COALESCE(CONVERT(varchar(48),CONVERT(varbinary(24),caption),2),'-'),'|',
-              CONVERT(varchar(48),CONVERT(varbinary(24),required_caption),2),'|',CONVERT(varchar(16),rv,2))
+              CONVERT(varchar(48),CONVERT(varbinary(24),required_caption),2),'|',CONVERT(varchar(16),CONVERT(binary(8),rv),2))
 FROM fixture.{table} ORDER BY id;
 SELECT CONVERT(varchar(16),@@DBTS,2);
 GO
@@ -1947,7 +1947,7 @@ def decimal_edit_snapshot(execute, reader_password, table):
     require(table in {"decimal_editable", "desktop_decimal_editable"}, "Unexpected SQL Server decimal edit fixture")
     lines = execute(f"""
 SELECT CONCAT(id,'|',COALESCE(CONVERT(varchar(41),amount),'-'),'|',
-              CONVERT(varchar(41),required_amount),'|',CONVERT(varchar(16),rv,2))
+              CONVERT(varchar(41),required_amount),'|',CONVERT(varchar(16),CONVERT(binary(8),rv),2))
 FROM fixture.{table} ORDER BY id;
 SELECT CONVERT(varchar(16),@@DBTS,2);
 GO
@@ -2027,7 +2027,7 @@ def batch_edit_snapshot(execute, reader_password, table):
     extra_cells = "".join(f", '|', {column}" for column in extras)
     lines = execute(f"""
 SELECT CONCAT(id,'|',quantity,'|',COALESCE(CONVERT(varchar(48),CONVERT(varbinary(24),caption),2),'-'),'|',
-              COALESCE(CONVERT(varchar(41),amount),'-'),'|',protected_quantity{extra_cells},'|',CONVERT(varchar(16),rv,2))
+              COALESCE(CONVERT(varchar(41),amount),'-'),'|',protected_quantity{extra_cells},'|',CONVERT(varchar(16),CONVERT(binary(8),rv),2))
 FROM fixture.{table} ORDER BY id;
 SELECT CONVERT(varchar(16),@@DBTS,2);
 GO
@@ -2199,7 +2199,7 @@ def verify_desktop(executable, port, folder, password):
 
 def desktop_edit_snapshot(execute, reader_password):
     data = execute("""
-SELECT CONCAT(id,'|',quantity,'|',CONVERT(varchar(16),rv,2))
+SELECT CONCAT(id,'|',quantity,'|',CONVERT(varchar(16),CONVERT(binary(8),rv),2))
 FROM fixture.desktop_editable ORDER BY id;
 SELECT CONCAT('dbts|',CONVERT(varchar(16),@@DBTS,2)) WHERE DB_NAME()=N'codeyard_fixture';
 GO
