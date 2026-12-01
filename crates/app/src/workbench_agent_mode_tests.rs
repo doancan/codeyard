@@ -296,13 +296,25 @@ fn paint(hub: &mut VisualTestContext) {
     hub.run_until_parked();
 }
 
-/// Waits until the terminal's shell has printed what it starts with. A limit message only counts among the last rows of the screen,
-/// so a prompt that arrived after the message would push it out and the project would read as running.
+/// Waits until the terminal's shell has finished printing its start-up output: the rows are not empty and have not changed for a
+/// moment. A limit message only counts among the last rows of the screen, so output that arrives after the message (a login
+/// banner, the prompt) would push it out and the project would read as running.
 fn wait_for_the_shell(second: gpui::WindowHandle<Workbench>, term: &Entity<crate::terminal::TerminalView>, cx: &mut TestAppContext) {
     let mut window = VisualTestContext::from_window(second.into(), cx);
-    crate::qa_integration_tests::wait_ticking(&mut window, "the shell's first output", |cx| {
-        term.read_with(cx, |t, _| t.a11y_view().0.iter().any(|row| !row.trim().is_empty()))
-    });
+    let (started, quiet) = (std::time::Instant::now(), std::time::Duration::from_millis(400));
+    let (mut rows, mut since) = (Vec::new(), std::time::Instant::now());
+    loop {
+        window.run_until_parked();
+        let now = term.read_with(&window, |t, _| t.a11y_view().0);
+        if now != rows {
+            rows = now;
+            since = std::time::Instant::now();
+        } else if rows.iter().any(|row| !row.trim().is_empty()) && since.elapsed() >= quiet {
+            return;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "the shell never settled: {rows:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// A second project whose agent launcher terminal shows Claude Code's limit message, listed by a first window in agent mode.
