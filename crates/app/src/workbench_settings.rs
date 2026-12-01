@@ -22,10 +22,18 @@ pub struct Entry {
     pub key: &'static str,
     pub about: &'static str,
     pub kind: Kind,
+    /// The feature behind the setting is still being tested: the Settings page shows a "beta" badge (see `docs/settings-help.md`).
+    pub beta: bool,
 }
 
 const fn e(key: &'static str, about: &'static str, kind: Kind) -> Entry {
-    Entry { key, about, kind }
+    Entry { key, about, kind, beta: false }
+}
+
+/// Marks a catalog entry as beta: `beta(e("some.key", …))`. Use it for a feature that is not finished or still being tested, and
+/// take it off when the feature is released.
+const fn beta(entry: Entry) -> Entry {
+    Entry { beta: true, ..entry }
 }
 
 /// Settings editable from the UI (theme has its own picker; arrays are in the file).
@@ -316,11 +324,11 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["once", "always", "never"]),
     ),
     e("modules.containers.enabled", crate::i18n::tr("Enable container environments (user settings only; disconnect containers before disabling)"), Kind::Bool),
-    e(
+    beta(e(
         "modules.database.enabled",
         crate::i18n::tr("Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)"),
         Kind::Bool,
-    ),
+    )),
     e(
         "modules.webPreview.enabled",
         crate::i18n::tr("Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)"),

@@ -386,6 +386,7 @@ fn manual_note(reason: &ManualReason) -> String {
         }
         ManualReason::Portable => t("This is the portable version, which can't update itself. Download the new version and replace it yourself."),
         ManualReason::OtherSystem => t("Codeyard can't update itself on this system. Download the new version yourself."),
+        ManualReason::BetaBuild => t("This is a beta build, which doesn't update itself. Download the new version yourself."),
     }
     .to_string()
 }

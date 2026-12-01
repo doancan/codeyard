@@ -14,6 +14,8 @@
 # The database companion requires macOS 13 or newer. The rest of the app retains its deployment target.
 # Licence texts (scripts/licenses.sh) go into Contents/Resources/licenses/ and the DMG's Licenses/ folder.
 # Icon source: crates/app/assets/macos/codeyard.svg (1024x1024, transparent corners).
+# BETA=1: build "Codeyard Beta.app" (own bundle id com.codeyard.app.beta, black tile, white logo, BETA badge from
+# codeyard-beta.svg, own DMG, own settings and state under codeyard-beta) so it never collides with the release Codeyard.app in the Dock, Launchpad or Launch Services.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
@@ -29,18 +31,44 @@ if [ "${PREBUILT:-0}" = 1 ]; then
   }
 else
   cargo build --release -q -p app -p cyx -p ext-host
-  scripts/build-database-driver.sh "$release_dir"
-  python3 scripts/database-driver-licenses.py "$release_dir/database-driver-licenses.txt"
+  if [ "${BETA:-0}" = 1 ] && ! command -v go >/dev/null; then
+    # A beta for the developer's own Mac does not need Go: Database Manager's companion is left out (and says so when used).
+    NO_DB_DRIVER=1
+    echo "bundle-macos: BETA=1 and Go is not installed: building without the database companion" >&2
+  else
+    scripts/build-database-driver.sh "$release_dir"
+    python3 scripts/database-driver-licenses.py "$release_dir/database-driver-licenses.txt"
+  fi
 fi
 BIN="$release_dir/codeyard"
 VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c \
   'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="app"))')
-APP="$release_dir/Codeyard.app"
+if [ "${BETA:-0}" = 1 ]; then
+  APP_NAME="Codeyard Beta"; BUNDLE_ID="com.codeyard.app.beta"; ICON_SVG="crates/app/assets/macos/codeyard-beta.svg"; URL_TYPES=""   # the codeyard:// scheme stays with the release app
+  # Own settings and state, so a beta never touches the release app's state.db or settings (LaunchServices passes this to the app;
+  # the paths are the builder's, which is who a beta build is for).
+  LS_ENV="  <key>LSEnvironment</key>
+  <dict>
+    <key>CODEYARD_STATE_DIR</key><string>$HOME/Library/Application Support/codeyard-beta</string>
+    <key>CODEYARD_CONFIG_DIR</key><string>$HOME/.config/codeyard-beta</string>
+  </dict>"
+else
+  APP_NAME="Codeyard"; BUNDLE_ID="com.codeyard.app"; ICON_SVG="crates/app/assets/macos/codeyard.svg"
+  LS_ENV=""
+  URL_TYPES="  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>$BUNDLE_ID</string>
+      <key>CFBundleURLSchemes</key><array><string>codeyard</string></array>
+    </dict>
+  </array>"
+fi
+APP="$release_dir/$APP_NAME.app"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/codeyard-bundle.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 # SVG -> 1024 px PNG (sips keeps the transparency), then the iconset sizes.
-sips -s format png crates/app/assets/macos/codeyard.svg --out "$TMP/icon.png" >/dev/null
+sips -s format png "$ICON_SVG" --out "$TMP/icon.png" >/dev/null
 SET="$TMP/Codeyard.iconset"
 mkdir "$SET"
 for s in 16 32 128 256 512; do
@@ -58,19 +86,19 @@ cp "$release_dir/cyx" "$APP/Contents/MacOS/cyx"
 # `codeyard-exthost`, which runs code extensions: the only binary with wasmtime, and the only one with a
 # hardened-runtime exception (crates/ext-host/exthost.entitlements).
 cp "$release_dir/codeyard-exthost" "$APP/Contents/MacOS/codeyard-exthost"
-cp "$release_dir/codeyard-database-driver" "$APP/Contents/MacOS/codeyard-database-driver"
+[ "${NO_DB_DRIVER:-0}" = 1 ] || cp "$release_dir/codeyard-database-driver" "$APP/Contents/MacOS/codeyard-database-driver"
 cp "$TMP/Codeyard.icns" "$APP/Contents/Resources/Codeyard.icns"
 # Licence texts: inside the bundle (before signing, so the seal covers them) and again at the DMG root.
 scripts/licenses.sh copy "$APP/Contents/Resources/licenses"
-cp "$release_dir/database-driver-licenses.txt" "$APP/Contents/Resources/licenses/"
+[ "${NO_DB_DRIVER:-0}" = 1 ] || cp "$release_dir/database-driver-licenses.txt" "$APP/Contents/Resources/licenses/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Codeyard</string>
-  <key>CFBundleDisplayName</key><string>Codeyard</string>
-  <key>CFBundleIdentifier</key><string>com.codeyard.app</string>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>codeyard</string>
   <key>CFBundleIconFile</key><string>Codeyard</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -82,13 +110,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Codeyard contributors. MIT OR Apache-2.0.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>CFBundleURLTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleURLName</key><string>com.codeyard.app</string>
-      <key>CFBundleURLSchemes</key><array><string>codeyard</string></array>
-    </dict>
-  </array>
+$URL_TYPES
+$LS_ENV
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
@@ -130,20 +153,20 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then sign_args+=(--timestamp); fi
 # A nested executable is signed on its own before the bundle seal (notarization checks each one).
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/cyx"
 codesign "${sign_args[@]}" --entitlements crates/ext-host/exthost.entitlements "$APP/Contents/MacOS/codeyard-exthost"
-codesign "${sign_args[@]}" --identifier com.codeyard.database-driver "$APP/Contents/MacOS/codeyard-database-driver"
+[ "${NO_DB_DRIVER:-0}" = 1 ] || codesign "${sign_args[@]}" --identifier com.codeyard.database-driver "$APP/Contents/MacOS/codeyard-database-driver"
 codesign "${sign_args[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 
 # DMG: the app plus an Applications link for drag-and-drop install.
-DMG="$release_dir/Codeyard.dmg"
+DMG="$release_dir/${APP_NAME// /-}.dmg"
 STAGE="$TMP/dmg"
 mkdir "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 scripts/licenses.sh copy "$STAGE/Licenses"
-cp "$release_dir/database-driver-licenses.txt" "$STAGE/Licenses/"
+[ "${NO_DB_DRIVER:-0}" = 1 ] || cp "$release_dir/database-driver-licenses.txt" "$STAGE/Licenses/"
 rm -f "$DMG"
-hdiutil create -quiet -volname Codeyard -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 [ -n "${SIGN_IDENTITY:-}" ] && codesign --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 echo "$APP"
 echo "$DMG"

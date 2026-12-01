@@ -235,6 +235,7 @@ mod web_preview;
 mod web_preview_config;
 // --- structural ---
 mod agent_usage_snapshot;
+mod explorer_image_paste;
 mod shell_quote;
 #[cfg(test)]
 mod ssh_error_tests;

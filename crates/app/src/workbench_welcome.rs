@@ -148,6 +148,7 @@ impl Workbench {
                 let view = cx.new(SettingsPage::new);
                 self.tabs._page_sub = Some(cx.subscribe_in(&view, window, |this, _, ev: &SettingsEvent, window, cx| match ev {
                     SettingsEvent::Write(key, value) => this.write_setting(key, value.clone(), window, cx),
+                    SettingsEvent::SetTheme(id) => this.choose_theme(id, window, cx),
                     SettingsEvent::PickTheme => this.select_theme(&SelectTheme, window, cx),
                     SettingsEvent::PickIconTheme => this.select_icon_theme(&SelectIconTheme, window, cx),
                     SettingsEvent::OpenJson => this.open_settings(&super::OpenSettings, window, cx),

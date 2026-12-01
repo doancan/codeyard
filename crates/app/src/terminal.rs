@@ -736,7 +736,8 @@ impl TerminalView {
             && !k.modifiers.alt
             && !k.modifiers.platform
             && self.host.is_remote()
-            && let Some(image) = cx.read_from_clipboard().filter(|item| item.text().is_none_or(|t| t.trim().is_empty())).and_then(Self::clipboard_image)
+            && let Some(image) =
+                cx.read_from_clipboard().filter(|item| item.text().is_none_or(|t| t.trim().is_empty())).and_then(crate::terminal_image_paste::from_clipboard)
         {
             cx.stop_propagation();
             self.paste_image(image, cx);
@@ -925,13 +926,6 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn clipboard_image(item: ClipboardItem) -> Option<gpui::Image> {
-        item.into_entries().find_map(|entry| match entry {
-            gpui::ClipboardEntry::Image(image) => Some(image),
-            _ => None,
-        })
-    }
-
     fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
         if self.closed.get() || self.exit.is_some() || self.error.is_some() || (self.pty.is_none() && !self.starting) {
             return;
@@ -973,7 +967,7 @@ impl TerminalView {
         // take an image in a terminal. Locally Ctrl+V is left to the program, which reads the clipboard itself.
         if (self.host.is_remote() || cfg!(unix))
             && item.text().is_none_or(|t| t.trim().is_empty())
-            && let Some(image) = Self::clipboard_image(item.clone())
+            && let Some(image) = crate::terminal_image_paste::from_clipboard(item.clone())
         {
             self.paste_image(image, cx);
             return;

@@ -278,7 +278,8 @@ fn palette_labels_are_fully_translated(cx: &mut TestAppContext) {
     // A translation can't be identical to the English (it would count as untranslated); only known Git and tool terms intentionally stay the same.
     // "SSH" and "Git" are tool names (docs/translating.md: product and tool names stay untouched): agent mode's All / Local / SSH
     // switch and its Git tab.
-    const KEPT: &[&str] = &["Terminal", "SSH", "Git", "Rebase", "Git: Pull", "Git: Push", "Git: Fetch", "Git: Stash", "Git: Commit (Amend)"];
+    // "beta" is the same word in Turkish (the badge of a setting whose feature is still being tested).
+    const KEPT: &[&str] = &["Terminal", "SSH", "Git", "beta", "Rebase", "Git: Pull", "Git: Push", "Git: Fetch", "Git: Stash", "Git: Commit (Amend)"];
     let same: Vec<&str> = tr_pairs().into_iter().filter(|(k, v)| k == v && !KEPT.contains(k)).map(|(k, _)| k).collect();
     assert!(same.is_empty(), "entries identical to English (untranslated?): {same:?}");
 }
