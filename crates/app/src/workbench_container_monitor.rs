@@ -82,6 +82,10 @@ impl Workbench {
         self.tabs.diff_active = false;
         self.tabs.large_active = false;
         self.sync_container_monitor(cx);
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.local_runtime_page() {
+            self.local_request(local_containers::Request::Refresh, cx);
+        }
 
         cx.notify();
     }

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Check engine ownership, concurrent OCI jobs and shared-guest isolation on macOS."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+parser = argparse.ArgumentParser()
+parser.add_argument("app", type=Path)
+parser.add_argument("--idle", action="store_true", help="verify the guest retires after a minute without jobs")
+parser.add_argument("--editors", action="store_true", help="also open and close two isolated editor instances")
+args = parser.parse_args()
+helpers = args.app.resolve() / "Contents/MacOS"
+docker = shutil.which("docker") or "/Applications/Docker.app/Contents/Resources/bin/docker"
+
+with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
+    root = Path(tmp)
+    store = root / "runtime"
+    env = dict(os.environ, CODEYARD_RUNTIME_STORE=str(store), DOCKER_CONFIG=tmp)
+    client = [docker, "--host", "unix://" + str(store / "docker.sock")]
+    flags = ["run", "--rm", "--network", "none", "--label", "io.codeyard.runtime=shared"]
+
+    def run(cmd):
+        return subprocess.check_output(cmd, env=env, timeout=30, text=True).strip()
+
+    editors = []
+    try:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            list(pool.map(lambda _: run([helpers / "codeyard-runtime-engine", "start"]), range(5)))
+        assert (store / "engine.log").read_text().count("listening on") == 1
+        assert "another Codeyard Runtime" not in (store / "engine.log").read_text()
+        socket_stat = (store / "docker.sock").stat()
+        name = "owner-check"
+        run(client + flags + ["--detach", "--name", name, "alpine", "sh", "-c",
+                              "trap 'exit 42' TERM; echo owner >/private-marker; echo READY; while :; do sleep .2; done"])
+        limit = time.monotonic() + 12
+        while "READY" not in run(client + ["logs", name]):
+            time.sleep(.1)
+            if time.monotonic() > limit:
+                raise AssertionError("owner not present")
+        # A peer prints its namespace IDs; verify another simultaneous job gets its own.
+        ns = 'for n in pid mnt net; do readlink "/proc/self/ns/$n"; done'
+        script = 'echo secret >/secret-marker; cat /proc/sys/kernel/random/boot_id; ' + ns + '; echo READY; sleep 4'
+        with subprocess.Popen(client + flags + ["alpine", "sh", "-c", script], env=env,
+                              text=True, stdout=subprocess.PIPE) as first:
+            boot = first.stdout.readline().strip()
+            owner_ns = [first.stdout.readline().strip() for _ in range(3)]
+            assert first.stdout.readline().strip() == "READY"
+            assert boot and run(client + flags + ["alpine", "cat", "/proc/sys/kernel/random/boot_id"]) == boot
+            second = run(client + flags + ["alpine", "sh", "-c",
+                         'test ! -e /secret-marker && test ! -e /private-marker && '
+                         'test ! -e /proc/1/root/secret-marker && '
+                         'test "$(ls /sys/class/net)" = lo && ' + ns]).splitlines()
+            assert len(second) == 3 and all(a and a != b for a, b in zip(owner_ns, second)), (owner_ns, second)
+            assert first.wait(timeout=15) == 0
+        if args.editors:
+            config = root / "config"
+            config.mkdir()
+            (config / "settings.jsonc").write_text(json.dumps({"modules.containers.enabled": True,
+                "update.check": "manual", "security.workspaceTrust.startupPrompt": "never"}))
+            for i in range(2):
+                project = root / f"project-{i}"
+                project.mkdir()
+                editor_env = dict(env, CODEYARD_CONFIG_DIR=str(config), CODEYARD_STATE_DIR=str(root / f"state-{i}"))
+                editors.append(subprocess.Popen([helpers / "codeyard", project, "--no-extensions", "--do",
+                                                 "View: Containers"], env=editor_env, stdout=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL))
+            time.sleep(2)
+            assert all(p.poll() is None for p in editors)
+            for editor in editors:
+                editor.terminate()
+                editor.wait(timeout=15)
+                assert run(client + ["inspect", "--format", "{{.State.Running}}", name]) == "true"
+        assert (store / "docker.sock").stat().st_ino == socket_stat.st_ino
+        with subprocess.Popen(client + ["wait", name], env=env, text=True, stdout=subprocess.PIPE) as waiter:
+            time.sleep(.2)
+            run(client + ["stop", name])
+            result, _ = waiter.communicate(timeout=12)
+            assert result.strip() == "42", result
+        assert name not in run(client + ["ps", "-a", "--format", "{{.Names}}"]).splitlines()
+        repeat = run(client + flags + ["alpine", "echo", "still-available"])
+        assert repeat == "still-available", repeat
+        cli = [helpers / "codeyard-runtime", "run", "--shared"]
+        checked = subprocess.run(cli + ["alpine", "sh", "-c", "echo ok; echo err >&2; exit 23"],
+                                 env=env, capture_output=True, timeout=15)
+        assert (checked.returncode, checked.stdout, checked.stderr) == (23, b"ok\n", b"err\n"), checked
+        identifier = run(cli + ["-d", "alpine", "sleep", "30"])
+        assert run(client + ["inspect", "--format", "{{.State.Running}}", identifier]) == "true"
+        run(client + ["kill", identifier])
+        if args.idle:
+            time.sleep(63)
+            assert run(cli + ["alpine", "cat", "/proc/sys/kernel/random/boot_id"]) != boot
+            assert (store / "docker.sock").stat().st_ino == socket_stat.st_ino
+        print("Shared engine, independent namespaces, root filesystems, offline network and lifecycle passed")
+    finally:
+        for editor in editors:
+            if editor.poll() is None:
+                editor.terminate()
+                editor.wait(timeout=15)
+        subprocess.run([helpers / "codeyard-runtime", "shutdown"], env=env, timeout=25, check=True)

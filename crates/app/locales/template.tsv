@@ -269,6 +269,7 @@ Back to table
 Back to the default (removes the value from settings.jsonc)	
 Back to this computer; files with unsaved changes must be saved or closed first	
 Back to transfer jobs	
+Back to {}	
 Back up the open SQLite database…	
 Back up {} database…	
 Background scheduling	
@@ -434,6 +435,7 @@ Check out
 Check out #{} as pr-{}	
 Check out detached…	
 Check out which branch, tag or commit (detached)?	
+Check runtime	
 Check that the path is right and that the drive or network share is connected.	
 Check the SQL script parameters and try again.	
 Check the SQL write parameters and try again.	
@@ -587,6 +589,7 @@ Close {}
 Closing a terminal ends the programs running in it.	
 Closing the window loses everything since the last save.	
 Code	
+Codeyard Runtime is missing from this build.	
 Codeyard already has Full Disk Access.	
 Codeyard can check for updates daily. You can change this in Settings.	
 Codeyard can't replace itself in {}: your account can't write there. Download the new version and drag it in yourself.	
@@ -1425,6 +1428,7 @@ Enter a value different from the current cell.
 Enter a value of up to 1,024 bytes.	
 Enter an SSH alias beginning with a letter or digit. Use letters, digits, dots, hyphens or underscores.	
 Enter an SSH alias…	
+Enter an image and valid arguments.	
 Enter an offset such as +00:00. Leave it blank to use the server default.	
 Enter complete byte pairs using ASCII hex digits. The maximum is 64 KiB.	
 Enter hexadecimal bytes	
@@ -1852,9 +1856,12 @@ Ignore “{}” in this session
 Ignored	
 Ignored the language server's edit to {} file outside the open folders|Ignored the language server's edit to {} files outside the open folders	
 Image	
+Image and arguments for a new local container	
+Image and command	
 Image exceeds 20 MB.	
 Image unavailable	
 Image: {}	
+Images	
 Images are not shown here.	
 Import Settings and Shortcuts from Another Editor	
 Import connection template…	
@@ -2235,6 +2242,7 @@ Network I/O total
 Network RX / TX rate	
 Network received	
 Network sent	
+Networks	
 New (untracked)	
 New Connection…	
 New File	
@@ -2271,6 +2279,8 @@ Next page
 Next result	
 Next result (F4)	
 No Cargo.toml found for this file	
+No Compose file found in this folder.	
+No Compose services. Open a project with a Compose file to start its services.	
 No Docker contexts found. Install Docker and start its engine.	
 No Rust toolchain is selected. Run `rustup default stable` in a terminal.	
 No SQL suggestions here.	
@@ -2339,6 +2349,7 @@ No foreign keys are visible for this relation.
 No forwarded port has a page to open.	
 No git changes to revert	
 No hosts in ~/.ssh/config. Add one with +.	
+No images	
 No implementations found	
 No incoming calls found	
 No indexes reported.	
@@ -2349,6 +2360,7 @@ No line comment syntax for this file type
 No lines match “{}”.	
 No log lines match the current filters.	
 No log output	
+No log output yet.	
 No longer trusting “{}”	
 No macro at the cursor	
 No matches	
@@ -2362,6 +2374,7 @@ No merge conflicts in this file.
 No merges	
 No misspelled word at the cursor.	
 No mounted storage	
+No named volumes	
 No notifications	
 No open pull requests.	
 No other account is free.	
@@ -2379,6 +2392,7 @@ No problems match the filter.
 No problems.	
 No problems. Language servers start when you open a file.	
 No profiles or shells were found on this machine.	
+No project networks	
 No projects are open here.	
 No published ports	
 No published version matches the requirement	
@@ -2407,6 +2421,7 @@ No setting matches.
 No settings folder on this machine.	
 No settings from another editor found on this machine	
 No shortcut	
+No standalone containers. Run an image to create one.	
 No subtypes found	
 No successful backup recorded.	
 No supertypes found	
@@ -2584,6 +2599,7 @@ Open a folder that is a Git repository first.
 Open a folder to debug it.	
 Open a folder to find its tests.	
 Open a folder to search in it.	
+Open a local folder containing a Compose file.	
 Open a project, connect to a host, or switch workspace	
 Open a recent file	
 Open a terminal with…	
@@ -3242,6 +3258,7 @@ Run and Debug
 Run and Debug (⌃⇧D)	
 Run backup now	
 Run command	
+Run image…	
 Run or debug	
 Run or debug on line {}	
 Run parameterized queries in a SQL tab.	
@@ -3254,6 +3271,7 @@ Run the search again
 Run this search again in the same folder	
 Run to Cursor	
 Run up to {} read-only SQL statements in a script.	
+Run with Codeyard Runtime…	
 Run with parameters	
 Run {}	
 Run {} with any arguments	
@@ -3513,6 +3531,8 @@ Shell for new terminals (empty: login shell)
 Show All	
 Show Changed Files…	
 Show Codeyard in Finder	
+Show Compose Logs	
+Show Compose Services	
 Show Errors	
 Show Information	
 Show Installed	
@@ -3661,6 +3681,7 @@ Staging is off while whitespace is ignored
 Staging is off: the file is not valid UTF-8	
 Staging…	
 Start	
+Start Compose Project	
 Start Debugging	
 Start Debugging (F5)	
 Start Web Preview before copying its URL.	
@@ -3669,7 +3690,9 @@ Start a session to sign in or open Antigravity.
 Start and Connect	
 Start and end of a slice must be numbers	
 Start language servers	
+Start runtime	
 Start search results folded or open	
+Start the local runtime to view its resources.	
 Start the new branch from…	
 Start this container?	
 Start transfer job	
@@ -3703,6 +3726,7 @@ Still staging the previous change…
 Stop	
 Stop (⇧F5)	
 Stop All Forwards	
+Stop Compose Project	
 Stop Debugging	
 Stop Forwarding	
 Stop Pre-releases	
@@ -4349,6 +4373,7 @@ Unavailable
 Unchanged	
 Unchanged · {}	
 Unclassified	
+Unclosed quote in container arguments.	
 Uncommitted changes	
 Underline misspelled words in prose files and in code comments	
 Undid commit “{0}” (the branch was at {1})	
@@ -4565,6 +4590,7 @@ Visible columns
 Visible objects · {} source · {} target	
 Visual plan	
 Volume name	
+Volumes	
 WSL Containers does not support Compose in this workflow. Choose Docker or Podman for a Compose project.	
 WSL Targets	
 WSL distribution	
@@ -4610,6 +4636,7 @@ Without one, F5 finds a configuration from the project (Cargo, Go, or the open P
 Word Wrap	
 Work	
 Workbench	
+Working…	
 Workspace	
 Workspace Trust	
 Workspace Trust is off (security.workspaceTrust.enabled).	

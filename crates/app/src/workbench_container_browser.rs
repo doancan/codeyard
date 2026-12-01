@@ -90,6 +90,10 @@ impl Workbench {
                 .child(crate::i18n::t("Container module is off. Enable modules.containers.enabled in Settings."))
                 .into_any_element();
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.local_runtime_page() {
+            return self.local_container_view(p, cx);
+        }
         let context = m
             .host
             .as_ref()
