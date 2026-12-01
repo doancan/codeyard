@@ -356,7 +356,7 @@ const sqlServerStructureConstraintQuery = `SELECT TOP (201) q.name,q.kind,LEFT(q
 		CROSS APPLY (
 			SELECT COUNT(*) AS total,
 				SUM(CASE WHEN rc.is_hidden=0 AND
-					HAS_PERMS_BY_NAME(QUOTENAME(rns.name)+N'.'+QUOTENAME(ro.name),'OBJECT','SELECT',rc.name,'COLUMN')=1
+					HAS_PERMS_BY_NAME(QUOTENAME(rns.name)+N'.'+QUOTENAME(ro.name),'OBJECT','SELECT',QUOTENAME(rc.name),'COLUMN')=1
 					THEN 1 ELSE 0 END) AS visible,
 				STRING_AGG(CONVERT(nvarchar(max),QUOTENAME(lc.name)),N', ') WITHIN GROUP (ORDER BY fc.constraint_column_id) AS local_names,
 				STRING_AGG(CONVERT(nvarchar(max),QUOTENAME(rc.name)),N', ') WITHIN GROUP (ORDER BY fc.constraint_column_id) AS target_names

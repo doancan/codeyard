@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -113,5 +114,30 @@ func TestSQLServerIdentifierUsesCodeUnitLimitAndSafeBrackets(t *testing.T) {
 	}
 	if got := sqlServerIdentifier("a].[b"); got != "[a]].[b]" {
 		t.Fatalf("identifier quoting crossed a component boundary: %q", got)
+	}
+}
+
+// HAS_PERMS_BY_NAME parses its sub-securable as an identifier. An unquoted
+// column such as "row]id" or "qty] --" yields NULL, which silently hid the
+// column from previews, completion, relationships, structure and edits.
+func TestSQLServerColumnPermissionChecksQuoteTheColumnName(t *testing.T) {
+	call := regexp.MustCompile(`HAS_PERMS_BY_NAME\((?:[^()]|\([^()]*\))*,'COLUMN'\)`)
+	quoted := regexp.MustCompile(`^HAS_PERMS_BY_NAME\(QUOTENAME\([a-z]+\.name\)\+N'\.'\+QUOTENAME\([a-z]+\.name\),'OBJECT','(SELECT|UPDATE)',QUOTENAME\([a-z]+\.name\),'COLUMN'\)$`)
+	for name, statement := range map[string]string{
+		"select permission":  sqlServerSelectPermission,
+		"relationships":      sqlServerRelationshipQuery,
+		"structure":          sqlServerStructureConstraintQuery,
+		"edit column proof":  sqlServerEditColumnProofBase,
+		"browse and catalog": sqlServerReadableRelation + sqlServerReadableStoredColumn,
+	} {
+		calls := call.FindAllString(statement, -1)
+		if len(calls) == 0 {
+			t.Fatalf("%s has no column permission check", name)
+		}
+		for _, check := range calls {
+			if !quoted.MatchString(check) {
+				t.Errorf("%s passes an unquoted column to HAS_PERMS_BY_NAME: %s", name, check)
+			}
+		}
 	}
 }
