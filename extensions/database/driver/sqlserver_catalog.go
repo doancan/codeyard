@@ -19,7 +19,7 @@ const sqlServerLocalTableJoin = `FROM sys.tables AS o JOIN sys.schemas AS s ON s
 const sqlServerUserRelations = ` WHERE o.type IN ('U','V') AND o.is_ms_shipped=0
 	AND s.name NOT IN (N'sys',N'INFORMATION_SCHEMA')`
 
-const sqlServerSelectPermission = `HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name),'OBJECT','SELECT',c.name,'COLUMN')=1`
+const sqlServerSelectPermission = `HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name),'OBJECT','SELECT',QUOTENAME(c.name),'COLUMN')=1`
 
 const sqlServerReadableStoredColumn = `c.is_hidden=0 AND c.is_computed=0 AND ` + sqlServerSelectPermission
 

@@ -43,8 +43,8 @@ LEFT JOIN sys.columns AS dc ON dc.object_id=dst.object_id AND dc.column_id=k.ref
 OUTER APPLY (SELECT COUNT(*) AS key_parts FROM sys.index_columns AS ic
 	WHERE ic.object_id=dst.object_id AND ic.index_id=f.key_index_id AND ic.key_ordinal>0) AS m
 CROSS APPLY (VALUES (CONVERT(bit,CASE WHEN sc.column_id IS NOT NULL AND dc.column_id IS NOT NULL
-	AND HAS_PERMS_BY_NAME(QUOTENAME(ss.name)+N'.'+QUOTENAME(src.name),'OBJECT','SELECT',sc.name,'COLUMN')=1
-	AND HAS_PERMS_BY_NAME(QUOTENAME(ds.name)+N'.'+QUOTENAME(dst.name),'OBJECT','SELECT',dc.name,'COLUMN')=1
+	AND HAS_PERMS_BY_NAME(QUOTENAME(ss.name)+N'.'+QUOTENAME(src.name),'OBJECT','SELECT',QUOTENAME(sc.name),'COLUMN')=1
+	AND HAS_PERMS_BY_NAME(QUOTENAME(ds.name)+N'.'+QUOTENAME(dst.name),'OBJECT','SELECT',QUOTENAME(dc.name),'COLUMN')=1
 	THEN 1 ELSE 0 END))) AS readable(allowed)
 ORDER BY f.object_id,k.constraint_column_id`
 
