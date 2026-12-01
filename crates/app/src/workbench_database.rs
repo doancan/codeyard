@@ -932,8 +932,14 @@ impl DatabasePage {
 
     fn copy_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(output) = self.tabs.active().and_then(|tab| tab.state.displayed_output()) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(csv::preview_csv(&output.snapshot.preview)));
-            self.info = Some(t("Preview copied as CSV.").into());
+            let preview = &output.snapshot.preview;
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(csv::preview_csv(preview)));
+            let rows = preview.rows.len();
+            self.info = Some(if preview.more_rows {
+                tf("Copied the {} rows shown as CSV. Rows that are not loaded are not included.", &[&rows])
+            } else {
+                tn("Copied {} row as CSV.", "Copied {} rows as CSV.", rows, &[])
+            });
             cx.notify();
         }
     }

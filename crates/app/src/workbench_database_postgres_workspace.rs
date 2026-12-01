@@ -3,7 +3,7 @@
 use database::Preview;
 use gpui::{EntityId, Pixels, ScrollHandle};
 
-use super::super::tabs::{MAX_DATA_TABS, MAX_SQL_TABS};
+use super::super::tabs::{MAX_DATA_TABS, MAX_SQL_TABS, new_sql_tab_hint};
 use super::{
     driver::{RemoteCatalog, RemoteRelation},
     *,
@@ -670,6 +670,10 @@ impl DatabasePage {
         if new_sql {
             semantic = semantic.on_entity(cx.entity().downgrade(), move |page, window, cx| page.new_postgres_sql(identity, window, cx));
         }
+        let at_cap = available && !new_sql;
+        if at_cap {
+            semantic = semantic.description(new_sql_tab_hint(false));
+        }
         let new = div()
             .id("postgres-new-sql")
             .debug_selector(|| "postgres-new-sql".into())
@@ -687,7 +691,7 @@ impl DatabasePage {
             .focus(|button| button.bg(c(p.surface_active)))
             .child(control(semantic))
             .child(icon("plus", 15., if new_sql { p.text } else { p.text_muted }))
-            .tooltip(|_, cx| cx.new(|_| Tooltip(t("New SQL tab").into())).into())
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(new_sql_tab_hint(!at_cap).into())).into())
             .when(new_sql, |element| {
                 element
                     .cursor_pointer()

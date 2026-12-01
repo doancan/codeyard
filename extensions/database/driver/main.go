@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"strconv"
@@ -779,14 +780,43 @@ func formatValue(raw any, dbType string) value {
 		return value{Kind: "text", Text: data.Format(time.RFC3339Nano)}
 	case bool:
 		return value{Kind: "text", Text: strconv.FormatBool(data)}
+	case float64:
+		return value{Kind: "text", Text: formatFloat(data, 64)}
+	case float32:
+		return value{Kind: "text", Text: formatFloat(float64(data), 32)}
 	default:
 		return value{Kind: "text", Text: fmt.Sprint(data)}
 	}
 }
 
+// formatFloat prints the shortest digits that read back as the same value, in
+// plain notation where PostgreSQL also uses it (1e-4 <= |v| < 1e15) and with
+// an exponent outside it, so 1234567.5 is not shown as 1.2345675e+06.
+func formatFloat(number float64, bits int) string {
+	switch {
+	case math.IsNaN(number):
+		return "NaN"
+	case math.IsInf(number, 1):
+		return "Infinity"
+	case math.IsInf(number, -1):
+		return "-Infinity"
+	}
+	if magnitude := math.Abs(number); magnitude == 0 || magnitude >= 1e-4 && magnitude < 1e15 {
+		return strconv.FormatFloat(number, 'f', -1, bits)
+	}
+	return strconv.FormatFloat(number, 'e', -1, bits)
+}
+
+const previewTextBytes = 192
+
 func boundedText(text string) value {
-	if len(text) > 192 || strings.ContainsRune(text, 0) {
-		return value{Kind: "truncated", Text: strings.ToValidUTF8(text[:min(len(text), 192)], "�") + "…"}
+	if len(text) > previewTextBytes || strings.ContainsRune(text, 0) {
+		end := min(len(text), previewTextBytes)
+		// Cut before a character that straddles the limit instead of through it.
+		for back := 0; back < utf8.UTFMax-1 && end < len(text) && end > 0 && !utf8.RuneStart(text[end]); back++ {
+			end--
+		}
+		return value{Kind: "truncated", Text: strings.ToValidUTF8(text[:end], "�") + "…"}
 	}
 	return value{Kind: "text", Text: strings.ToValidUTF8(text, "�")}
 }
