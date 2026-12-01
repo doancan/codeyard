@@ -728,11 +728,8 @@ impl Workbench {
             }
             (OverlayKind::Theme { ids, .. }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let id = ids[*index].clone();
-                self.theme_choice = id.clone();
-                self.persist_theme(&id);
-                self.apply_theme(&id, window, cx);
+                self.choose_theme(&id, window, cx);
                 self.close_overlay(window, cx);
-                self.warn_low_contrast(window, cx);
             }
             (OverlayKind::Theme { original, .. }, PickerEvent::Dismiss) => {
                 let original = original.clone();

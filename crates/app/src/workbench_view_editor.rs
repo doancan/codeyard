@@ -274,6 +274,11 @@ impl Workbench {
         let state = self.tabs.group(key.id).expect("layout group has state");
         let (editors, active_ix) = (&state.editors, state.active);
         let diff_here = state.diff_active || state.large_active || state.page_active;
+        // The Markdown preview is shown inside the tab of its file (the eye button toggles it), not as a tab of its own.
+        let previewed = match &state.page {
+            Some(Page::Markdown(v)) if state.page_active => Some(v.read(cx).source()),
+            _ => None,
+        };
         // Files with the same name: folder name next to it (like VS Code "main.rs  a").
         let root = self.root(cx).map(|r| format!("{}/", r.trim_end_matches('/')));
         let rels: Vec<String> = editors
@@ -344,7 +349,8 @@ impl Workbench {
             .px(px(theme::SPACE[3]))
             .children(editors.iter().enumerate().map(|(ix, ed)| {
                 let ed = ed.read(cx);
-                let active = active_ix == Some(ix) && !diff_here;
+                let previewing = previewed.as_ref() == Some(&editors[ix]);
+                let active = (active_ix == Some(ix) && !diff_here) || previewing;
                 let dirty = ed.is_dirty();
                 let (preview, pinned) = (ed.preview, ed.pinned);
                 let group: SharedString = format!("tabg-{}-{ix}", key.id).into();
@@ -417,12 +423,15 @@ impl Workbench {
                     .when(
                         active && ed.path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")),
                         |d| {
+                            let tip = if previewing { crate::i18n::t("Show the Markdown source") } else { crate::i18n::t("Read") };
                             d.child(
-                                ui::icon_button("markdown-read", "eye", crate::i18n::t("Read"), p)
+                                ui::icon_button("markdown-read", if previewing { "code" } else { "eye" }, tip, p)
+                                    .debug_selector(move || if previewing { "markdown-toggle-on" } else { "markdown-toggle-off" }.into())
+                                    .when(previewing, |b| b.bg(c(p.surface_active)))
                                     .relative()
                                     .child(tab_button(
                                         "read",
-                                        crate::i18n::t("Read").into(),
+                                        tip.into(),
                                         name.clone(),
                                         Box::new(|this, w, cx| this.open_markdown_preview(&OpenMarkdownPreview, w, cx)),
                                     ))
@@ -722,7 +731,7 @@ impl Workbench {
                         })),
                 )
             })
-            .when_some(state.page.clone().filter(|page| !matches!(page, Page::Search(_) | Page::Terminal(_))), |d, page| {
+            .when_some(state.page.clone().filter(|page| !matches!(page, Page::Search(_) | Page::Terminal(_) | Page::Markdown(_))), |d, page| {
                 let active = state.page_active;
                 let (glyph, title): (&str, String) = match &page {
                     Page::Welcome => ("rocket", crate::i18n::t("Welcome").into()),

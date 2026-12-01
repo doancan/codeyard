@@ -5654,3 +5654,14 @@ Add project	Proje ekle
 Agent mode lists up to {} projects; close one first.	Ajan modu en fazla {} projeyi listeler; önce birini kapat.
 Open {} in its own window	{} projesini kendi penceresinde aç
 {} is not a folder, or it no longer exists.	{} bir klasör değil ya da artık yok.
+Theme	Tema
+beta	beta
+Beta: this feature is still being tested. It may change, misbehave or be removed.	Beta: bu özellik hâlâ test ediliyor. Değişebilir, hatalı çalışabilir veya kaldırılabilir.
+Pasted image saved as {0}.	Yapıştırılan görsel {0} olarak kaydedildi.
+This is a beta build, which doesn't update itself. Download the new version yourself.	Bu bir beta sürümü ve kendini güncellemez. Sonraki betayı kendin indir.
+Clipboard image is empty or exceeds the 32 MiB limit	Pano görseli boş veya 32 MiB sınırını aşıyor
+Unsupported or invalid clipboard image format	Desteklenmeyen veya geçersiz pano görseli biçimi
+Could not save the pasted image in {0}: {1}	Yapıştırılan görsel {0} içine kaydedilemedi: {1}
+Could not find a free name for the pasted image in {0}	{0} içinde yapıştırılan görsel için boş bir ad bulunamadı
+{} word|{} words	{} kelime
+{} min read	{} dk okuma

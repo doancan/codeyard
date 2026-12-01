@@ -288,6 +288,43 @@ fn explorer_paste_with_nothing_to_paste_changes_nothing(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn explorer_paste_turns_a_clipboard_screenshot_into_a_file(cx: &mut TestAppContext) {
+    let dir = fresh("explorer-image-paste");
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let png = b"\x89PNG\r\n\x1a\nscreenshot".to_vec();
+    crate::system_clipboard::set_for_test(Vec::new(), 11);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone())));
+    paste_into(&wb, &dir, cx);
+    crate::qa_integration_tests::wait_ticking(cx, "the pasted image", |_| dir.join("Pasted image.png").exists());
+    assert_eq!(std::fs::read(dir.join("Pasted image.png")).unwrap(), png);
+    // A second paste never overwrites the first.
+    paste_into(&wb, &dir, cx);
+    crate::qa_integration_tests::wait_ticking(cx, "the second pasted image", |_| dir.join("Pasted image 2.png").exists());
+    assert_eq!(std::fs::read(dir.join("Pasted image.png")).unwrap(), png);
+}
+
+#[gpui::test]
+fn explorer_paste_prefers_files_over_an_image_and_ignores_unusable_images(cx: &mut TestAppContext) {
+    let dir = fresh("explorer-image-paste-other");
+    let outside = fresh("explorer-image-paste-other-outside");
+    std::fs::write(outside.join("a.txt"), "file").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    // Finder put a file and its icon (an image) on the clipboard: the file is what is pasted.
+    crate::system_clipboard::set_for_test(vec![outside.join("a.txt")], 12);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, b"\x89PNG\r\n\x1a\nicon".to_vec())));
+    paste_into(&wb, &dir, cx);
+    crate::qa_integration_tests::wait_ticking(cx, "the file", |_| dir.join("a.txt").exists());
+    assert_eq!(names(&dir), ["a.txt"]);
+    // Bytes that are not the image format they claim are refused, and nothing is written.
+    crate::system_clipboard::set_for_test(Vec::new(), 13);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, b"not a png".to_vec())));
+    paste_into(&wb, &dir, cx);
+    assert_eq!(names(&dir), ["a.txt"]);
+}
+
+#[gpui::test]
 fn explorer_filter_and_nesting_work_through_the_workbench(cx: &mut TestAppContext) {
     let dir = fresh("explorer-filter-nesting");
     for name in ["Cargo.toml", "Cargo.lock", "a.txt", "b.rs"] {

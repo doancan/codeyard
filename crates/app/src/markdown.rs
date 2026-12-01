@@ -419,6 +419,8 @@ pub struct MarkdownPreview {
     anchors: HashMap<String, gpui::ScrollAnchor>,
     source: Entity<EditorView>,
     blocks: Vec<Block>,
+    /// Words of the source as of the last parse (the header's word count and reading time).
+    words: usize,
     seen_version: u64,
     focus_handle: FocusHandle,
     _sub: gpui::Subscription,
@@ -426,6 +428,11 @@ pub struct MarkdownPreview {
     last_cost: Duration,
     last_parse: Option<Instant>,
     catchup_scheduled: bool,
+}
+
+/// Minutes to read `words` words at about 200 a minute; never less than one.
+fn reading_minutes(words: usize) -> usize {
+    words.div_ceil(200).max(1)
 }
 
 /// A document that parses slowly (≥ 20 ms) is not re-parsed until 250 ms after the last parse (an update is scheduled in between);
@@ -450,6 +457,7 @@ impl MarkdownPreview {
             anchors: HashMap::new(),
             source,
             blocks: Vec::new(),
+            words: 0,
             seen_version: u64::MAX,
             focus_handle: cx.focus_handle(),
             _sub: sub,
@@ -493,7 +501,9 @@ impl MarkdownPreview {
         }
         self.seen_version = v;
         let started = Instant::now();
-        self.blocks = parse(&self.source.read(cx).text_lines().join("\n"));
+        let text = self.source.read(cx).text_lines().join("\n");
+        self.words = text.split_whitespace().count();
+        self.blocks = parse(&text);
         self.code.clear();
         highlight_blocks(&self.blocks, "md", &mut self.code);
         self.load_images(cx);
@@ -929,7 +939,12 @@ impl Render for MarkdownPreview {
                     .py(px(theme::SPACE[3]))
                     .border_b_1()
                     .border_color(c(p.border))
-                    .child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(crate::i18n::tf("Preview of {}", &[&name])))
+                    .child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(format!(
+                        "{} · {} · {}",
+                        crate::i18n::tf("Preview of {}", &[&name]),
+                        crate::i18n::tn("{} word", "{} words", self.words, &[]),
+                        crate::i18n::tf("{} min read", &[&reading_minutes(self.words)])
+                    )))
                     .child(
                         div()
                             .relative()

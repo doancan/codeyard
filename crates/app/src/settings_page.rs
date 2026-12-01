@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{Animation, AnimationExt as _, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
 use serde_json::Value;
 
 use crate::input::{FieldEvent, TextField};
@@ -15,6 +15,8 @@ use crate::workbench::settings_ui::{CATALOG, Entry, Kind, current, parse_setting
 pub enum SettingsEvent {
     /// (key, value); `null`: revert to the default.
     Write(String, Value),
+    /// A swatch of the theme row was clicked: this theme id (or "auto").
+    SetTheme(String),
     PickTheme,
     PickIconTheme,
     OpenJson,
@@ -104,6 +106,34 @@ pub const CATEGORIES: &[&str] = &[
     "Development",
     "Remote & Security",
 ];
+
+/// The icon of a category in the list at the left (an id from `CATEGORIES`).
+pub fn category_icon(name: &str) -> &'static str {
+    match name {
+        "Commonly Used" => "star",
+        "Modified" => "pencil",
+        "Modules" => "blocks",
+        "Editor" => "code",
+        "Workbench" => "panel-left",
+        "Files" => "files",
+        "Explorer" => "folder-tree",
+        "Search" => "search",
+        "Git" => "git-branch",
+        "Terminal" => "terminal",
+        "Window" => "maximize-2",
+        "Language & Region" => "book-open",
+        "Development" => "bug-play",
+        _ => "lock",
+    }
+}
+
+/// How long the "?" explanation takes to open and to close.
+const HELP_MOTION: std::time::Duration = std::time::Duration::from_millis(180);
+
+/// What the "beta" badge means; shown as the badge's tooltip and as the last line of the setting's explanation.
+fn beta_note() -> &'static str {
+    crate::i18n::t("Beta: this feature is still being tested. It may change, misbehave or be removed.")
+}
 
 /// Keys of the "Commonly Used" category.
 const COMMON: &[&str] = &[
@@ -206,8 +236,14 @@ pub struct SettingsPage {
     /// Last committed text shown in each field; differing text is an unsaved draft.
     synced_fields: HashMap<&'static str, String>,
     errors: HashMap<&'static str, String>,
-    /// Settings whose "?" explanation is open.
+    /// Settings whose "?" explanation is on screen (opened by hovering the "?" or by clicking it).
     help_open: std::collections::HashSet<&'static str>,
+    /// Of those, the ones a click keeps open after the pointer has left the "?".
+    help_pinned: std::collections::HashSet<&'static str>,
+    /// Of those, the ones that are fading out because the pointer left; they leave `help_open` when the motion is over.
+    help_leaving: std::collections::HashSet<&'static str>,
+    /// The timer that ends each fade-out; dropping it (the pointer came back, a newer leave) cancels it.
+    help_timers: HashMap<&'static str, gpui::Task<()>>,
     /// Where each setting's row was painted in the last frame (accessibility).
     bounds: crate::painted::RowBounds<SetFrame>,
     focus_handle: FocusHandle,
@@ -319,6 +355,9 @@ impl SettingsPage {
             synced_fields: HashMap::new(),
             errors: HashMap::new(),
             help_open: Default::default(),
+            help_pinned: Default::default(),
+            help_leaving: Default::default(),
+            help_timers: HashMap::new(),
             bounds: Default::default(),
             focus_handle: cx.focus_handle(),
             _subs: subs,
@@ -327,18 +366,64 @@ impl SettingsPage {
         page
     }
 
-    /// Opens or closes the "?" explanation of a setting.
+    /// A click on the "?": a hover-opened explanation stays open (pinned); a pinned one closes at once; a closed one opens pinned.
     pub fn toggle_help(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        if !self.help_open.remove(key) {
+        if self.help_open.contains(key) && !self.help_pinned.contains(key) {
+            self.help_pinned.insert(key);
+            self.help_leaving.remove(key);
+        } else if self.help_open.remove(key) {
+            self.help_pinned.remove(key);
+            self.help_leaving.remove(key);
+            self.help_timers.remove(key);
+        } else {
             self.help_open.insert(key);
+            self.help_pinned.insert(key);
         }
         cx.notify();
+    }
+
+    /// The pointer entered or left the "?": the explanation opens, and closes again unless a click pinned it.
+    fn hover_help(&mut self, key: &'static str, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.help_leaving.remove(key);
+            self.help_timers.remove(key);
+            self.help_open.insert(key);
+        } else if self.help_open.contains(key) && !self.help_pinned.contains(key) {
+            if crate::system_prefs::motion_reduced() {
+                self.help_open.remove(key);
+            } else {
+                self.help_leaving.insert(key);
+                let timer = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(HELP_MOTION + std::time::Duration::from_millis(30)).await;
+                    this.update(cx, |this, cx| {
+                        if this.help_leaving.remove(key) {
+                            this.help_open.remove(key);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                });
+                self.help_timers.insert(key, timer);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Closes the explanations that only the pointer opened: the rows under a resting pointer change when the list does.
+    fn close_hover_help(&mut self) {
+        let pinned = &self.help_pinned;
+        self.help_open.retain(|key| pinned.contains(key));
+        self.help_leaving.clear();
+        self.help_timers.clear();
     }
 
     /// The paragraphs of the explanation: the written help (in the UI language), then the facts the page works out itself.
     fn help_text(&self, key: &str, kind: Option<Kind>, default: &Value) -> Vec<String> {
         let mut out: Vec<String> = crate::settings_help::help_for(key).map(|h| h.split('\n').map(str::to_string).collect()).unwrap_or_default();
         out.extend(crate::settings_help::facts(key, kind, default));
+        if CATALOG.iter().any(|e| e.key == key && e.beta) {
+            out.push(beta_note().to_string());
+        }
         out
     }
 
@@ -374,12 +459,14 @@ impl SettingsPage {
 
     /// Filter the page as if `q` had been typed into its search field.
     pub fn set_query(&mut self, q: &str, cx: &mut Context<Self>) {
+        self.close_hover_help();
         self.query.update(cx, |f, cx| f.set_text(q, cx));
     }
 
     /// Shows a category (the search is cleared), as clicking it does.
     pub fn select_category(&mut self, i: usize, cx: &mut Context<Self>) {
         self.category = i.min(CATEGORIES.len() - 1);
+        self.close_hover_help();
         self.query.update(cx, |q, cx| q.set_text("", cx));
         cx.notify();
     }
@@ -491,6 +578,9 @@ impl SettingsPage {
                     title: row_title(key),
                     about: {
                         let mut about = crate::i18n::t(about).to_string();
+                        if entry.is_some_and(|e| e.beta) {
+                            about = format!("{}: {about}", crate::i18n::t("beta"));
+                        }
                         if self.help_open.contains(key) {
                             about = format!("{about} {}", self.help_text(key, entry.map(|e| e.kind), &current(&Settings::default(), key)).join(" "));
                         }
@@ -547,6 +637,101 @@ impl SettingsPage {
         }
     }
 
+    /// The theme row: a swatch of every built-in theme (its own colours: background, side bar, accent, text) that applies on click,
+    /// and the button that opens the full list (user and extension themes, keyboard and screen readers).
+    fn theme_control(&self, chosen: &str, ix: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = *palette(cx);
+        static BUILTIN: std::sync::OnceLock<Vec<theme::themes::Theme>> = std::sync::OnceLock::new();
+        let themes = BUILTIN.get_or_init(theme::themes::builtin);
+        let pick = |id: &str, dark: bool| themes.iter().find(|t| t.id == id).or_else(|| themes.iter().find(|t| t.dark == dark)).map(|t| t.palette);
+        let (dark, light) = (pick("codeyard-dark", true), pick("codeyard-light", false));
+        let mut swatches: Vec<(String, String, Option<(theme::Palette, theme::Palette)>, theme::Palette)> = Vec::new();
+        if let (Some(d), Some(l)) = (dark, light) {
+            swatches.push(("auto".into(), crate::i18n::t("Auto (follow system)").into(), Some((d, l)), d));
+        }
+        swatches.extend(themes.iter().map(|t| (t.id.clone(), t.name.clone(), None, t.palette)));
+        let swatch = |i: usize, (id, name, split, pal): (String, String, Option<(theme::Palette, theme::Palette)>, theme::Palette)| {
+            let selected = id == chosen;
+            let mini = |pal: theme::Palette, w: f32| {
+                div().w(px(w)).h_full().flex().bg(c(pal.bg)).child(div().w(px(14.)).h_full().bg(c(pal.surface_raised))).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .gap(px(4.))
+                        .px(px(5.))
+                        .child(div().h(px(4.)).w(px(20.)).rounded_full().bg(c(pal.accent)))
+                        .child(div().h(px(3.)).w(px(w - 34.)).rounded_full().bg(c(pal.text)))
+                        .child(div().h(px(3.)).w(px((w - 34.) * 0.6)).rounded_full().bg(c(pal.text_muted))),
+                )
+            };
+            let face = match split {
+                Some((d, l)) => div().size_full().flex().child(mini(d, 44.).overflow_hidden()).child(mini(l, 44.).overflow_hidden()),
+                None => div().size_full().child(mini(pal, 88.)),
+            };
+            let (tip, value) = (name.clone(), id.clone());
+            div()
+                .id(("theme-swatch", ix * 100 + i))
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("theme-swatch-{id}")
+                })
+                .w(px(92.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .h(px(54.))
+                        .w_full()
+                        .rounded(px(theme::radius::MD))
+                        .overflow_hidden()
+                        .border_2()
+                        .border_color(c(if selected { p.accent } else { p.border }))
+                        .child(face),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(px(text::XXS.0))
+                        .text_color(c(if selected { p.text } else { p.text_muted }))
+                        .when(selected, |d| d.child(icon("check", 12., p.accent)))
+                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name)),
+                )
+                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone().into())).into())
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::SetTheme(value.clone()))))
+        };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(10.))
+            .child(div().w_full().flex().flex_wrap().gap(px(10.)).children(swatches.into_iter().enumerate().map(|(i, s)| swatch(i, s))))
+            .child(
+                div()
+                    .id(("set-theme", ix))
+                    .h(px(32.))
+                    .px(px(theme::SPACE[4]))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE[3]))
+                    .rounded(px(theme::radius::SM))
+                    .bg(c(p.surface_hover))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(c(p.surface_active)))
+                    .child(icon("palette", 14., p.accent))
+                    .child(div().text_size(px(text::SM.0)).child(format!("{}: {}", crate::i18n::t("Theme"), theme_label(chosen))))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::PickTheme))),
+            )
+            .into_any_element()
+    }
+
     fn entry_view(&self, key: &'static str, ix: usize, s: &Settings, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = *palette(cx);
         let entry: Option<&Entry> = CATALOG.iter().find(|e| e.key == key);
@@ -555,25 +740,7 @@ impl SettingsPage {
         let default = if key == "theme" { Value::String("auto".into()) } else { current(&Settings::default(), key) };
         let modified = now != default && !(now.is_null() && default.is_null());
         let control: gpui::AnyElement = match (key, entry.map(|e| e.kind)) {
-            ("theme", _) => div()
-                .flex()
-                .child(
-                    div()
-                        .id(("set-theme", ix))
-                        .h(px(32.))
-                        .px(px(theme::SPACE[4]))
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE[3]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_hover))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(c(p.surface_active)))
-                        .child(icon("palette", 14., p.accent))
-                        .child(div().text_size(px(text::SM.0)).child(theme_label(&shown(&now))))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::PickTheme))),
-                )
-                .into_any_element(),
+            ("theme", _) => self.theme_control(&shown(&now), ix, cx),
             (_, Some(Kind::Bool)) => {
                 let on = now.as_bool().unwrap_or(false);
                 div()
@@ -637,6 +804,8 @@ impl SettingsPage {
             _ => div().into_any_element(),
         };
         let help_open = self.help_open.contains(key);
+        let help_leaving = self.help_leaving.contains(key);
+        let beta = entry.is_some_and(|e| e.beta);
         let help_lines = if help_open { self.help_text(key, entry.map(|e| e.kind), &default) } else { Vec::new() };
         let reset = (modified || self.has_draft(key, cx)).then(|| {
             div()
@@ -681,7 +850,7 @@ impl SettingsPage {
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(text::SM.0)).child(row_title(key)))
                     .child(
                         div()
-                            .id(("help", ix))
+                            .id(SharedString::from(format!("help-{key}")))
                             .debug_selector(move || format!("setting-help-{key}"))
                             .flex_none()
                             .size(px(20.))
@@ -694,8 +863,26 @@ impl SettingsPage {
                             .when(help_open, |d| d.bg(c(p.surface_active)))
                             .child(icon("circle-help", 15., if help_open { p.accent } else { p.text_muted }))
                             .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(crate::i18n::t("Explain this setting").into())).into())
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_help(key, *hovered, cx)))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_help(key, cx))),
                     )
+                    .children(beta.then(|| {
+                        div()
+                            .id(("beta", ix))
+                            .debug_selector(move || format!("setting-beta-{key}"))
+                            .flex_none()
+                            .h(px(16.))
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(c(p.warning))
+                            .text_color(c(ui::readable_on(p.warning)))
+                            .text_size(px(text::XXS.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(crate::i18n::t("beta"))
+                            .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(beta_note().into())).into())
+                    }))
                     .children(reset),
             )
             .child(
@@ -707,22 +894,34 @@ impl SettingsPage {
                     .child(crate::i18n::t(about).to_string()),
             )
             .when(help_open, |d| {
-                d.child(
-                    div()
-                        .debug_selector(move || format!("setting-help-text-{key}"))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .p(px(theme::SPACE[5]))
-                        .rounded(px(theme::radius::MD))
-                        .bg(c(p.surface_hover))
-                        .border_l_2()
-                        .border_color(c(p.accent))
-                        .text_size(px(text::SM.0))
-                        .line_height(px(20.))
-                        .text_color(c(p.text))
-                        .children(help_lines.iter().map(|l| div().child(l.clone()))),
-                )
+                let panel = div()
+                    .debug_selector(move || format!("setting-help-text-{key}"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .p(px(theme::SPACE[5]))
+                    .rounded(px(theme::radius::MD))
+                    .bg(c(p.surface_hover))
+                    .border_l_2()
+                    .border_color(c(p.accent))
+                    .text_size(px(text::SM.0))
+                    .line_height(px(20.))
+                    .text_color(c(p.text))
+                    .children(help_lines.iter().map(|l| div().child(l.clone())));
+                if crate::system_prefs::motion_reduced() {
+                    return d.child(panel);
+                }
+                // The panel grows (and fades in) under the description, and shrinks again when the pointer leaves. The height
+                // limit is an upper estimate of the text so the end of the growth is not noticeable; at rest there is no limit.
+                let room = help_lines.iter().map(|l| (l.chars().count() as f32 / 70.).ceil().max(1.) * 20. + 6.).sum::<f32>() + 2. * theme::SPACE[5] + 8.;
+                d.child(div().overflow_hidden().child(panel).with_animation(
+                    (SharedString::from(format!("help-motion-{key}")), usize::from(help_leaving)),
+                    Animation::new(HELP_MOTION).with_easing(gpui::ease_out_quint()),
+                    move |el, t| {
+                        let t = if help_leaving { 1. - t } else { t };
+                        if t >= 1. { el } else { el.max_h(px(room * t)).opacity(t) }
+                    },
+                ))
             })
             .child(div().font_family(ui::MONO_FONT).text_size(px(text::XXS.0)).text_color(c(p.line_number)).child(key.to_string()))
             .children(
@@ -772,12 +971,13 @@ impl Render for SettingsPage {
                 .px(px(12.))
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(if compact { 8. } else { 12. }))
                 .rounded(px(theme::radius::MD))
                 .cursor_pointer()
                 .text_size(px(text::SM.0))
                 .when(active, |d| d.bg(c(p.surface_active)).text_color(c(p.text)))
                 .when(!active, |d| d.text_color(c(p.text_muted)).hover(|d| d.bg(c(p.surface_hover))))
+                .child(icon(category_icon(name), 16., if active { p.text } else { p.text_muted }))
                 .child(div().when(!compact, |d| d.flex_1()).child(category_label(name)))
                 .child(div().flex_none().text_size(px(text::XXS.0)).text_color(c(if hot { p.accent } else { p.line_number })).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| this.select_category(i, cx)))
@@ -1035,6 +1235,90 @@ mod tests {
         assert!(CATEGORIES.iter().all(|c| !c.contains("Remote & Languages")));
         let _tr = crate::i18n::LangGuard::set("tr");
         assert_eq!((category_label("Language & Region"), category_label("Development")), ("Dil ve Bölge", "Geliştirme"));
+    }
+
+    #[test]
+    fn every_category_has_an_embedded_icon() {
+        for name in CATEGORIES {
+            assert!(ui::has_icon(category_icon(name)), "{name}: no icon called {}", category_icon(name));
+        }
+        let distinct: std::collections::HashSet<_> = CATEGORIES.iter().map(|c| category_icon(c)).collect();
+        assert_eq!(distinct.len(), CATEGORIES.len(), "each category has its own icon");
+    }
+
+    /// Only a setting marked `beta(...)` in the catalog carries the badge, and its explanation tells what beta means.
+    #[gpui::test]
+    fn a_beta_setting_shows_the_badge_and_says_what_it_means(cx: &mut gpui::TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+        page.update(cx, |page, cx| page.set_query("modules.database.enabled", cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("setting-beta-modules.database.enabled").is_some(), "the badge is drawn");
+        let spoken = cx.update(|window, cx| page.read(cx).access_view(10, window, cx));
+        assert!(spoken.rows[0].about.starts_with("beta: "), "screen readers hear it: {}", spoken.rows[0].about);
+        page.update(cx, |page, cx| page.toggle_help("modules.database.enabled", cx));
+        let spoken = cx.update(|window, cx| page.read(cx).access_view(10, window, cx));
+        assert!(spoken.rows[0].about.contains("still being tested"), "{}", spoken.rows[0].about);
+        page.update(cx, |page, cx| page.set_query("modules.webPreview.enabled", cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("setting-beta-modules.webPreview.enabled").is_none(), "a released setting has no badge");
+        let beta: Vec<_> = CATALOG.iter().filter(|e| e.beta).map(|e| e.key).collect();
+        assert_eq!(beta, ["modules.database.enabled"], "adding a beta setting is a deliberate change: update this list and docs/settings-help.md");
+    }
+
+    /// Hovering the "?" opens the explanation, leaving closes it after the motion, and a click keeps it open.
+    #[gpui::test]
+    fn the_explanation_opens_on_hover_closes_on_leave_and_stays_when_clicked(cx: &mut gpui::TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+        let open = |cx: &mut gpui::VisualTestContext| page.read_with(cx, |p, _| p.help_open.contains("ui.language"));
+        page.update(cx, |page, cx| page.hover_help("ui.language", true, cx));
+        assert!(open(cx), "hovering opens it");
+        page.update(cx, |page, cx| page.hover_help("ui.language", false, cx));
+        assert!(open(cx), "it is still on screen while it fades out");
+        cx.executor().advance_clock(HELP_MOTION * 2);
+        cx.run_until_parked();
+        assert!(!open(cx), "gone once the motion is over");
+        // Hovering again during the fade-out cancels it.
+        page.update(cx, |page, cx| page.hover_help("ui.language", true, cx));
+        page.update(cx, |page, cx| page.hover_help("ui.language", false, cx));
+        page.update(cx, |page, cx| page.hover_help("ui.language", true, cx));
+        cx.executor().advance_clock(HELP_MOTION * 2);
+        cx.run_until_parked();
+        assert!(open(cx), "the pointer came back before the end of the fade-out");
+        // A click pins it: leaving no longer closes it; a second click does.
+        page.update(cx, |page, cx| page.toggle_help("ui.language", cx));
+        page.update(cx, |page, cx| page.hover_help("ui.language", false, cx));
+        cx.executor().advance_clock(HELP_MOTION * 2);
+        cx.run_until_parked();
+        assert!(open(cx), "pinned by the click");
+        page.update(cx, |page, cx| page.toggle_help("ui.language", cx));
+        assert!(!open(cx), "the second click closes it");
+    }
+
+    /// A swatch of the theme row reports the theme it shows; the "Auto" swatch reports "auto".
+    #[gpui::test]
+    fn a_theme_swatch_chooses_its_theme(cx: &mut gpui::TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+        let chosen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = chosen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&page, move |_, ev: &SettingsEvent, _| {
+                if let SettingsEvent::SetTheme(id) = ev {
+                    log.borrow_mut().push(id.clone());
+                }
+            })
+            .detach()
+        });
+        page.update(cx, |page, cx| page.set_query("theme", cx));
+        cx.run_until_parked();
+        for selector in ["theme-swatch-nord", "theme-swatch-auto"] {
+            let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("a swatch for {selector}")).center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            cx.run_until_parked();
+        }
+        assert_eq!(*chosen.borrow(), ["nord", "auto"]);
     }
 
     /// The "?" opens the explanation in the interface language, with the facts under it; a second press closes it.

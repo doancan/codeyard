@@ -286,6 +286,7 @@ Backup · {}
 Bare repository	
 Before	
 Before switching to {}	
+Beta: this feature is still being tested. It may change, misbehave or be removed.	
 Binary	
 Binary file added ({})	
 Binary file changed ({0} → {1})	
@@ -557,6 +558,7 @@ Click to sort using current values. Order stays fixed during live updates.
 Click: details · Double-click: open · Right-click: actions	
 Client certificate profiles use read-only connections.	
 Client protocol	
+Clipboard image is empty or exceeds the 32 MiB limit	
 Clone	
 Clone Git Repository…	
 Clone Repository…	
@@ -873,6 +875,7 @@ Could not delete {}.
 Could not download js-debug: {}	
 Could not establish verified database TLS. Check the server name and trusted CA.	
 Could not explain {0}: {1}	
+Could not find a free name for the pasted image in {0}	
 Could not find the home folder; type an absolute path.	
 Could not find your home folder	
 Could not format SQL: {}	
@@ -946,6 +949,7 @@ Could not save the Antigravity account: {}
 Could not save the backup. Check the destination and available space.	
 Could not save the export. Check the destination and available space.	
 Could not save the open folders of the Explorer; they will not be restored next time.	
+Could not save the pasted image in {0}: {1}	
 Could not save the report: {}	
 Could not save the theme: {}	
 Could not save the window position; it will not be restored next time.	
@@ -2646,6 +2650,7 @@ Password entered
 Password for {}	
 Paste	
 Paste {} line into the terminal?|Paste {} lines into the terminal?	
+Pasted image saved as {0}.	
 Patch applied to the working tree.	
 Patch copied. Untracked files are not part of it.	
 Path (relative to the folder, or absolute)	
@@ -4155,6 +4160,7 @@ The workspace has no extra folders.
 The {} dictionary is installed and on.	
 The {} registry's list is more than 3 days old, so a version withdrawn since may still show. Install only if you expected this.	
 The {} registry's list is more than 3 days old; versions withdrawn since may still show.	
+Theme	
 Theme skipped: {}	
 Theme “{1}”: {0} colour pair is below WCAG AA contrast ({2} on {3}: {4}:1, needs {5}:1)|Theme “{1}”: {0} colour pairs are below WCAG AA contrast, for example {2} on {3}: {4}:1, needs {5}:1	
 Theme: Open User Themes Folder	
@@ -4232,6 +4238,7 @@ This folder is not a git repository.
 This folder is not trusted, so a language server's edits are not applied.	
 This frame cannot be restarted.	
 This image is {0} × {1} pixels, too large to preview.	
+This is a beta build, which doesn't update itself. Download the new version yourself.	
 This is a development build and can't update itself. Download the new version yourself.	
 This is the portable version, which can't update itself. Download the new version and replace it yourself.	
 This job follows the file path. Reselect the SQLite source to bind it to the current file.	
@@ -4382,6 +4389,7 @@ Unstaged {} line|Unstaged {} lines
 Unstaged “{}”	
 Unstaging…	
 Unsupported encoding: the file would not be written back exactly, so it is not changed.	
+Unsupported or invalid clipboard image format	
 Unterminated quote in the Cargo test command	
 Untracked files will be deleted. This can't be undone.	
 Unwrapped lines	
@@ -4662,6 +4670,7 @@ args must be a list of texts
 at {}	
 auto	
 bad array index	
+beta	
 binary	
 binary content shown as hex	
 binary content, first {} shown as hex	
@@ -5282,6 +5291,7 @@ your words
 {} line picked|{} lines picked	
 {} match|{} matches	
 {} migration item omitted from this view|{} migration items omitted from this view	
+{} min read	
 {} minute ago|{} minutes ago	
 {} minutes ago	
 {} month ago|{} months ago	
@@ -5344,6 +5354,7 @@ your words
 {} was changed in the settings file since. Nothing was written.	
 {} was not installed from a registry	
 {} week ago|{} weeks ago	
+{} word|{} words	
 {} would conflict while the commits are rewritten: nothing was changed	
 {} year ago|{} years ago	
 {} · Color theme (opens the theme picker)	
