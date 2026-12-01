@@ -1,6 +1,6 @@
 # Settings help
 
-Every row of the Settings page has a **?** button. It opens, under the description, an explanation in the interface language and the
+Every row of the Settings page has a **?** button. It shows, in a small popup while the pointer is on it, an explanation in the interface language and the
 facts of the setting: its key in `settings.jsonc`, the values it accepts and its default. Search looks in these texts too.
 
 ## Where the text lives
@@ -33,7 +33,7 @@ No Rust code changes. A **new language** adds `help/<code>.tsv` and one `help: i
 ## Beta settings
 
 A setting whose feature is still being tested carries a **beta** badge next to its title. The badge's tooltip and the last line of the
-setting's **?** explanation say what it means: the feature may change, misbehave or be removed. Screen readers hear "beta" before the
+setting's **?** popup say what it means: the feature may change, misbehave or be removed. Screen readers hear "beta" before the
 description, and `settings.md` marks the row **Beta.**
 
 To mark a setting, wrap its entry in `CATALOG` (`workbench_settings.rs`) with `beta(...)`:
@@ -50,10 +50,13 @@ This is about a *setting*; a beta *build* of the app is `BETA=1 scripts/bundle-m
 
 - Each category in the list at the left has an icon (`category_icon` in `settings_page.rs`; a test checks that every category has its own
   embedded icon).
-- The **?** opens its explanation when the pointer enters it and closes it when the pointer leaves (180 ms; no animation with reduced
-  motion). A click pins it open until the next click.
-- The theme row shows a swatch of *Auto* and every built-in theme; the button under it opens the full picker (user and extension
-  themes, keyboard and screen readers).
+- The **?** shows its explanation as a small popup (`HelpTip`) while the pointer is on it and hides it when the pointer leaves. It is
+  plain text: no close button, nothing opens inside the page. Screen readers get the same text as part of the setting's description.
+- The theme row shows a *Dark* and a *Light* preview and every built-in theme as a dot with its name. Pointing at a theme shows it in the
+  preview of its kind; a click applies it (`SettingsEvent::SetTheme`). The button under them opens the full picker (user and
+  extension themes, keyboard and screen readers). The dots have one width so the names line up in columns.
+- The file icon row (`workbench.iconTheme`) shows a card per icon set with a small file tree drawn in that set's icons
+  (`icon_theme::file_icon_in` / `folder_icon_in`); a click writes the setting.
 
 ## Categories
 
