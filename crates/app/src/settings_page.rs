@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{Animation, AnimationExt as _, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
 use serde_json::Value;
 
 use crate::input::{FieldEvent, TextField};
@@ -127,9 +127,6 @@ pub fn category_icon(name: &str) -> &'static str {
     }
 }
 
-/// How long the "?" explanation takes to open and to close.
-const HELP_MOTION: std::time::Duration = std::time::Duration::from_millis(180);
-
 /// What the "beta" badge means; shown as the badge's tooltip and as the last line of the setting's explanation.
 fn beta_note() -> &'static str {
     crate::i18n::t("Beta: this feature is still being tested. It may change, misbehave or be removed.")
@@ -236,14 +233,8 @@ pub struct SettingsPage {
     /// Last committed text shown in each field; differing text is an unsaved draft.
     synced_fields: HashMap<&'static str, String>,
     errors: HashMap<&'static str, String>,
-    /// Settings whose "?" explanation is on screen (opened by hovering the "?" or by clicking it).
-    help_open: std::collections::HashSet<&'static str>,
-    /// Of those, the ones a click keeps open after the pointer has left the "?".
-    help_pinned: std::collections::HashSet<&'static str>,
-    /// Of those, the ones that are fading out because the pointer left; they leave `help_open` when the motion is over.
-    help_leaving: std::collections::HashSet<&'static str>,
-    /// The timer that ends each fade-out; dropping it (the pointer came back, a newer leave) cancels it.
-    help_timers: HashMap<&'static str, gpui::Task<()>>,
+    /// The theme whose swatch the pointer is on: the Dark or Light preview of the theme row shows it.
+    theme_hover: Option<String>,
     /// Where each setting's row was painted in the last frame (accessibility).
     bounds: crate::painted::RowBounds<SetFrame>,
     focus_handle: FocusHandle,
@@ -316,6 +307,103 @@ fn shown(v: &Value) -> String {
     }
 }
 
+/// The paragraphs of the "?" popup: the written help (in the UI language), then the facts the page works out itself.
+fn help_lines(key: &str, kind: Option<Kind>, default: &Value) -> Vec<String> {
+    let mut out: Vec<String> = crate::settings_help::help_for(key).map(|h| h.split('\n').map(str::to_string).collect()).unwrap_or_default();
+    out.extend(crate::settings_help::facts(key, kind, default));
+    if CATALOG.iter().any(|e| e.key == key && e.beta) {
+        out.push(beta_note().to_string());
+    }
+    out
+}
+
+/// The small popup that shows while the pointer is on a setting's "?": plain text, no close button, gone when the pointer leaves.
+struct HelpTip(Vec<String>);
+
+impl Render for HelpTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *palette(cx);
+        div()
+            .font_family(ui::UI_FONT)
+            .max_w(px(380.))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE[2]))
+            .px(px(theme::SPACE[5]))
+            .py(px(theme::SPACE[4]))
+            .bg(c(p.surface_raised))
+            .border_1()
+            .border_color(c(p.border))
+            .rounded(px(theme::radius::MD))
+            .text_size(px(text::XS.0))
+            .line_height(px(18.))
+            .text_color(c(p.text))
+            .children(self.0.iter().map(|l| div().child(l.clone())))
+    }
+}
+
+/// The built-in themes, parsed once (they are drawn on every frame of the theme row).
+fn builtin_themes() -> &'static [theme::themes::Theme] {
+    static BUILTIN: std::sync::OnceLock<Vec<theme::themes::Theme>> = std::sync::OnceLock::new();
+    BUILTIN.get_or_init(theme::themes::builtin)
+}
+
+/// The ids of the themes the Dark and Light previews show: the chosen theme in its own kind (the Codeyard theme of the other kind
+/// beside it), and a hovered theme in its kind instead.
+fn preview_ids(themes: &[theme::themes::Theme], chosen: &str, hovered: Option<&str>) -> (String, String) {
+    let find = |id: &str| themes.iter().find(|t| t.id == id);
+    let (mut dark, mut light) = ("codeyard-dark".to_string(), "codeyard-light".to_string());
+    for t in [chosen, hovered.unwrap_or("")].into_iter().filter_map(find) {
+        if t.dark { dark = t.id.clone() } else { light = t.id.clone() }
+    }
+    (dark, light)
+}
+
+/// A small picture of the workbench in a theme's colours: side bar, tab, lines of code, a selection and the status bar.
+fn theme_preview(pal: &theme::Palette) -> gpui::Div {
+    let bar = |w: f32, color: u32| div().h(px(5.)).w(px(w)).rounded_full().bg(c(color));
+    let code = |parts: &[(f32, u32)]| div().flex().items_center().gap(px(4.)).children(parts.iter().map(|(w, color)| bar(*w, *color)));
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(c(pal.bg))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .child(
+                    div()
+                        .w(px(44.))
+                        .h_full()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .bg(c(pal.surface_raised))
+                        .child(bar(26., pal.text))
+                        .child(bar(20., pal.text_muted))
+                        .child(bar(24., pal.text_muted))
+                        .child(bar(16., pal.text_muted)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(7.))
+                        .p(px(10.))
+                        .child(div().h(px(14.)).w(px(54.)).rounded(px(3.)).bg(c(pal.surface_active)))
+                        .child(code(&[(24., pal.syntax_keyword), (38., pal.syntax_function), (14., pal.text)]))
+                        .child(div().rounded(px(2.)).bg(c(pal.selection)).child(code(&[(14., pal.text), (46., pal.syntax_string), (22., pal.text_muted)])))
+                        .child(code(&[(18., pal.syntax_keyword), (30., pal.text), (34., pal.syntax_string)]))
+                        .child(code(&[(42., pal.syntax_function), (20., pal.text_muted)])),
+                ),
+        )
+        .child(div().h(px(10.)).w_full().flex_none().bg(c(pal.accent)))
+}
+
 impl SettingsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextField::new(crate::i18n::tr("Search settings"), cx));
@@ -354,77 +442,13 @@ impl SettingsPage {
             fields,
             synced_fields: HashMap::new(),
             errors: HashMap::new(),
-            help_open: Default::default(),
-            help_pinned: Default::default(),
-            help_leaving: Default::default(),
-            help_timers: HashMap::new(),
+            theme_hover: None,
             bounds: Default::default(),
             focus_handle: cx.focus_handle(),
             _subs: subs,
         };
         page.sync_fields(cx);
         page
-    }
-
-    /// A click on the "?": a hover-opened explanation stays open (pinned); a pinned one closes at once; a closed one opens pinned.
-    pub fn toggle_help(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        if self.help_open.contains(key) && !self.help_pinned.contains(key) {
-            self.help_pinned.insert(key);
-            self.help_leaving.remove(key);
-        } else if self.help_open.remove(key) {
-            self.help_pinned.remove(key);
-            self.help_leaving.remove(key);
-            self.help_timers.remove(key);
-        } else {
-            self.help_open.insert(key);
-            self.help_pinned.insert(key);
-        }
-        cx.notify();
-    }
-
-    /// The pointer entered or left the "?": the explanation opens, and closes again unless a click pinned it.
-    fn hover_help(&mut self, key: &'static str, hovered: bool, cx: &mut Context<Self>) {
-        if hovered {
-            self.help_leaving.remove(key);
-            self.help_timers.remove(key);
-            self.help_open.insert(key);
-        } else if self.help_open.contains(key) && !self.help_pinned.contains(key) {
-            if crate::system_prefs::motion_reduced() {
-                self.help_open.remove(key);
-            } else {
-                self.help_leaving.insert(key);
-                let timer = cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(HELP_MOTION + std::time::Duration::from_millis(30)).await;
-                    this.update(cx, |this, cx| {
-                        if this.help_leaving.remove(key) {
-                            this.help_open.remove(key);
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                self.help_timers.insert(key, timer);
-            }
-        }
-        cx.notify();
-    }
-
-    /// Closes the explanations that only the pointer opened: the rows under a resting pointer change when the list does.
-    fn close_hover_help(&mut self) {
-        let pinned = &self.help_pinned;
-        self.help_open.retain(|key| pinned.contains(key));
-        self.help_leaving.clear();
-        self.help_timers.clear();
-    }
-
-    /// The paragraphs of the explanation: the written help (in the UI language), then the facts the page works out itself.
-    fn help_text(&self, key: &str, kind: Option<Kind>, default: &Value) -> Vec<String> {
-        let mut out: Vec<String> = crate::settings_help::help_for(key).map(|h| h.split('\n').map(str::to_string).collect()).unwrap_or_default();
-        out.extend(crate::settings_help::facts(key, kind, default));
-        if CATALOG.iter().any(|e| e.key == key && e.beta) {
-            out.push(beta_note().to_string());
-        }
-        out
     }
 
     /// Fill the fields from the current settings (when the settings file changes).
@@ -459,14 +483,12 @@ impl SettingsPage {
 
     /// Filter the page as if `q` had been typed into its search field.
     pub fn set_query(&mut self, q: &str, cx: &mut Context<Self>) {
-        self.close_hover_help();
         self.query.update(cx, |f, cx| f.set_text(q, cx));
     }
 
     /// Shows a category (the search is cleared), as clicking it does.
     pub fn select_category(&mut self, i: usize, cx: &mut Context<Self>) {
         self.category = i.min(CATEGORIES.len() - 1);
-        self.close_hover_help();
         self.query.update(cx, |q, cx| q.set_text("", cx));
         cx.notify();
     }
@@ -581,9 +603,7 @@ impl SettingsPage {
                         if entry.is_some_and(|e| e.beta) {
                             about = format!("{}: {about}", crate::i18n::t("beta"));
                         }
-                        if self.help_open.contains(key) {
-                            about = format!("{about} {}", self.help_text(key, entry.map(|e| e.kind), &current(&Settings::default(), key)).join(" "));
-                        }
+                        about = format!("{about} {}", help_lines(key, entry.map(|e| e.kind), &current(&Settings::default(), key)).join(" "));
                         if self.has_draft(key, cx) {
                             about = format!("{about} {}", crate::i18n::t("Press Enter to apply"));
                         }
@@ -637,85 +657,117 @@ impl SettingsPage {
         }
     }
 
-    /// The theme row: a swatch of every built-in theme (its own colours: background, side bar, accent, text) that applies on click,
-    /// and the button that opens the full list (user and extension themes, keyboard and screen readers).
-    fn theme_control(&self, chosen: &str, ix: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// The theme row: a Dark and a Light preview, then every built-in theme as a dot with its name. Pointing at a theme shows it in the
+    /// preview of its kind (a light theme in Light, a dark one in Dark); a click applies it. The button under them opens the full
+    /// picker (user and extension themes, keyboard and screen readers).
+    fn theme_control(&self, chosen: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = *palette(cx);
-        static BUILTIN: std::sync::OnceLock<Vec<theme::themes::Theme>> = std::sync::OnceLock::new();
-        let themes = BUILTIN.get_or_init(theme::themes::builtin);
-        let pick = |id: &str, dark: bool| themes.iter().find(|t| t.id == id).or_else(|| themes.iter().find(|t| t.dark == dark)).map(|t| t.palette);
-        let (dark, light) = (pick("codeyard-dark", true), pick("codeyard-light", false));
-        let mut swatches: Vec<(String, String, Option<(theme::Palette, theme::Palette)>, theme::Palette)> = Vec::new();
-        if let (Some(d), Some(l)) = (dark, light) {
-            swatches.push(("auto".into(), crate::i18n::t("Auto (follow system)").into(), Some((d, l)), d));
-        }
-        swatches.extend(themes.iter().map(|t| (t.id.clone(), t.name.clone(), None, t.palette)));
-        let swatch = |i: usize, (id, name, split, pal): (String, String, Option<(theme::Palette, theme::Palette)>, theme::Palette)| {
-            let selected = id == chosen;
-            let mini = |pal: theme::Palette, w: f32| {
-                div().w(px(w)).h_full().flex().bg(c(pal.bg)).child(div().w(px(14.)).h_full().bg(c(pal.surface_raised))).child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .gap(px(4.))
-                        .px(px(5.))
-                        .child(div().h(px(4.)).w(px(20.)).rounded_full().bg(c(pal.accent)))
-                        .child(div().h(px(3.)).w(px(w - 34.)).rounded_full().bg(c(pal.text)))
-                        .child(div().h(px(3.)).w(px((w - 34.) * 0.6)).rounded_full().bg(c(pal.text_muted))),
-                )
-            };
-            let face = match split {
-                Some((d, l)) => div().size_full().flex().child(mini(d, 44.).overflow_hidden()).child(mini(l, 44.).overflow_hidden()),
-                None => div().size_full().child(mini(pal, 88.)),
-            };
-            let (tip, value) = (name.clone(), id.clone());
+        let themes = builtin_themes();
+        let (dark_id, light_id) = preview_ids(themes, chosen, self.theme_hover.as_deref());
+        let chosen_dark = themes.iter().find(|t| t.id == chosen).map(|t| t.dark);
+        let card = |id: &str, dark: bool| {
+            let theme = themes.iter().find(|t| t.id == id);
+            let selected = chosen_dark == Some(dark);
+            let pal = theme.map_or(if dark { theme::DARK } else { theme::LIGHT }, |t| t.palette);
+            let name = theme.map_or_else(String::new, |t| t.name.clone());
             div()
-                .id(("theme-swatch", ix * 100 + i))
-                .debug_selector({
-                    let id = id.clone();
-                    move || format!("theme-swatch-{id}")
-                })
-                .w(px(92.))
+                .debug_selector(move || if dark { "theme-card-dark" } else { "theme-card-light" }.to_string())
+                .w(px(252.))
                 .flex_none()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
-                .cursor_pointer()
+                .gap(px(6.))
                 .child(
                     div()
-                        .h(px(54.))
+                        .h(px(132.))
                         .w_full()
                         .rounded(px(theme::radius::MD))
                         .overflow_hidden()
                         .border_2()
                         .border_color(c(if selected { p.accent } else { p.border }))
-                        .child(face),
+                        .child(theme_preview(&pal)),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.))
-                        .text_size(px(text::XXS.0))
-                        .text_color(c(if selected { p.text } else { p.text_muted }))
-                        .when(selected, |d| d.child(icon("check", 12., p.accent)))
-                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name)),
+                        .gap(px(6.))
+                        .text_size(px(text::XS.0))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(c(p.text)).child(if dark {
+                            crate::i18n::t("Dark")
+                        } else {
+                            crate::i18n::t("Light")
+                        }))
+                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(c(p.text_muted)).child(name)),
                 )
-                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone().into())).into())
+        };
+        let chip = |id: String, name: String, pal: Option<theme::Palette>| {
+            let selected = id == chosen;
+            let (hover_id, value) = (id.clone(), id.clone());
+            div()
+                .id(SharedString::from(format!("theme-chip-{id}")))
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("theme-chip-{id}")
+                })
+                // Every dot has the same width, so the names line up in columns whatever their length.
+                .w(px(168.))
+                .flex_none()
+                .h(px(28.))
+                .px(px(theme::SPACE[4]))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(theme::radius::MD))
+                .cursor_pointer()
+                .text_size(px(text::XS.0))
+                .when(selected, |d| d.bg(c(p.surface_active)).text_color(c(p.text)))
+                .when(!selected, |d| d.text_color(c(p.text_muted)).hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text))))
+                .child(match pal {
+                    Some(pal) => div()
+                        .flex_none()
+                        .size(px(12.))
+                        .rounded_full()
+                        .bg(c(pal.bg))
+                        .border_1()
+                        .border_color(c(pal.border))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(px(6.)).rounded_full().bg(c(pal.accent))),
+                    None => div()
+                        .flex_none()
+                        .size(px(12.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .flex()
+                        .child(div().w(px(6.)).h_full().bg(c(0x1f2428)))
+                        .child(div().w(px(6.)).h_full().bg(c(0xf6f8fa))),
+                })
+                .child(div().min_w_0().flex_1().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.theme_hover = Some(hover_id.clone());
+                    } else if this.theme_hover.as_deref() == Some(hover_id.as_str()) {
+                        this.theme_hover = None;
+                    }
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::SetTheme(value.clone()))))
         };
+        let mut chips = vec![chip("auto".into(), crate::i18n::t("Auto (follow system)").into(), None)];
+        chips.extend(themes.iter().map(|t| chip(t.id.clone(), t.name.clone(), Some(t.palette))));
         div()
             .w_full()
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(10.))
-            .child(div().w_full().flex().flex_wrap().gap(px(10.)).children(swatches.into_iter().enumerate().map(|(i, s)| swatch(i, s))))
+            .gap(px(14.))
+            .child(div().w_full().flex().gap(px(16.)).child(card(&dark_id, true)).child(card(&light_id, false)))
+            .child(div().w_full().flex().flex_wrap().gap(px(4.)).children(chips))
             .child(
                 div()
-                    .id(("set-theme", ix))
+                    .id("set-theme")
                     .h(px(32.))
                     .px(px(theme::SPACE[4]))
                     .flex()
@@ -732,6 +784,72 @@ impl SettingsPage {
             .into_any_element()
     }
 
+    /// The file icon row: a card per icon set showing a small file tree in that set's icons (folders, then files by language), so the
+    /// choice is made by looking. Cards have one size and sit in columns; a click writes the setting.
+    fn icon_theme_control(&self, chosen: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::icon_theme::{ALL, file_icon_in, folder_icon_in};
+        let p = *palette(cx);
+        let chosen = crate::icon_theme::IconTheme::from_setting(chosen);
+        const FILES: [&str; 6] = ["main.rs", "index.ts", "package.json", "README.md", "Cargo.toml", ".gitignore"];
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .children(ALL.iter().enumerate().map(|(oi, set)| {
+                let set = *set;
+                let selected = set == chosen;
+                let value = set.id().to_string();
+                let row = |icon: gpui::AnyElement, name: &'static str, muted: bool| {
+                    div()
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon)
+                        .child(div().text_size(px(text::XS.0)).text_color(c(if muted { p.text_muted } else { p.text })).whitespace_nowrap().child(name))
+                };
+                div()
+                    .id((SharedString::from("icon-card"), oi))
+                    .debug_selector(move || format!("icon-card-{}", set.id()))
+                    .relative()
+                    .child(crate::painted::probe(&self.bounds, SetFrame::Option("workbench.iconTheme", oi)))
+                    .w(px(200.))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .h(px(172.))
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .p(px(12.))
+                            .rounded(px(theme::radius::MD))
+                            .bg(c(p.surface))
+                            .border_2()
+                            .border_color(c(if selected { p.accent } else { p.border }))
+                            .hover(|d| d.border_color(c(if selected { p.accent } else { p.border_input })))
+                            .child(row(folder_icon_in(set, "src", true, 16., &p), "src", false))
+                            .children(FILES.iter().map(|name| div().pl(px(14.)).child(row(file_icon_in(set, name, 16., &p), name, true)))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(text::XS.0))
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(c(p.text)).child(set.label()))
+                            .when(selected, |d| d.child(icon("check", 12., p.accent))),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Write("workbench.iconTheme".into(), Value::String(value.clone())))))
+            }))
+            .into_any_element()
+    }
+
     fn entry_view(&self, key: &'static str, ix: usize, s: &Settings, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = *palette(cx);
         let entry: Option<&Entry> = CATALOG.iter().find(|e| e.key == key);
@@ -740,7 +858,7 @@ impl SettingsPage {
         let default = if key == "theme" { Value::String("auto".into()) } else { current(&Settings::default(), key) };
         let modified = now != default && !(now.is_null() && default.is_null());
         let control: gpui::AnyElement = match (key, entry.map(|e| e.kind)) {
-            ("theme", _) => self.theme_control(&shown(&now), ix, cx),
+            ("theme", _) => self.theme_control(&shown(&now), cx),
             (_, Some(Kind::Bool)) => {
                 let on = now.as_bool().unwrap_or(false);
                 div()
@@ -762,6 +880,7 @@ impl SettingsPage {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Write(key.to_string(), Value::Bool(!on)))))
                     .into_any_element()
             }
+            ("workbench.iconTheme", _) => self.icon_theme_control(now.as_str().unwrap_or_default(), cx),
             (_, Some(Kind::Choice(opts))) => div()
                 .flex()
                 .flex_wrap()
@@ -803,10 +922,8 @@ impl SettingsPage {
             },
             _ => div().into_any_element(),
         };
-        let help_open = self.help_open.contains(key);
-        let help_leaving = self.help_leaving.contains(key);
         let beta = entry.is_some_and(|e| e.beta);
-        let help_lines = if help_open { self.help_text(key, entry.map(|e| e.kind), &default) } else { Vec::new() };
+        let (help_kind, help_default) = (entry.map(|e| e.kind), default.clone());
         let reset = (modified || self.has_draft(key, cx)).then(|| {
             div()
                 .id(("reset", ix))
@@ -858,13 +975,12 @@ impl SettingsPage {
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .cursor_pointer()
                             .hover(|d| d.bg(c(p.surface_hover)))
-                            .when(help_open, |d| d.bg(c(p.surface_active)))
-                            .child(icon("circle-help", 15., if help_open { p.accent } else { p.text_muted }))
-                            .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(crate::i18n::t("Explain this setting").into())).into())
-                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_help(key, *hovered, cx)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_help(key, cx))),
+                            .child(icon("circle-help", 15., p.text_muted))
+                            .tooltip(move |_, cx| {
+                                let lines = help_lines(key, help_kind, &help_default);
+                                cx.new(|_| HelpTip(lines)).into()
+                            }),
                     )
                     .children(beta.then(|| {
                         div()
@@ -893,36 +1009,6 @@ impl SettingsPage {
                     .text_color(c(p.text_muted))
                     .child(crate::i18n::t(about).to_string()),
             )
-            .when(help_open, |d| {
-                let panel = div()
-                    .debug_selector(move || format!("setting-help-text-{key}"))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .p(px(theme::SPACE[5]))
-                    .rounded(px(theme::radius::MD))
-                    .bg(c(p.surface_hover))
-                    .border_l_2()
-                    .border_color(c(p.accent))
-                    .text_size(px(text::SM.0))
-                    .line_height(px(20.))
-                    .text_color(c(p.text))
-                    .children(help_lines.iter().map(|l| div().child(l.clone())));
-                if crate::system_prefs::motion_reduced() {
-                    return d.child(panel);
-                }
-                // The panel grows (and fades in) under the description, and shrinks again when the pointer leaves. The height
-                // limit is an upper estimate of the text so the end of the growth is not noticeable; at rest there is no limit.
-                let room = help_lines.iter().map(|l| (l.chars().count() as f32 / 70.).ceil().max(1.) * 20. + 6.).sum::<f32>() + 2. * theme::SPACE[5] + 8.;
-                d.child(div().overflow_hidden().child(panel).with_animation(
-                    (SharedString::from(format!("help-motion-{key}")), usize::from(help_leaving)),
-                    Animation::new(HELP_MOTION).with_easing(gpui::ease_out_quint()),
-                    move |el, t| {
-                        let t = if help_leaving { 1. - t } else { t };
-                        if t >= 1. { el } else { el.max_h(px(room * t)).opacity(t) }
-                    },
-                ))
-            })
             .child(div().font_family(ui::MONO_FONT).text_size(px(text::XXS.0)).text_color(c(p.line_number)).child(key.to_string()))
             .children(
                 source_note(key, cx)
@@ -1144,388 +1230,5 @@ impl Render for SettingsPage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui::test]
-    fn settings_reflow_with_pane_width_and_zoom(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| page.set_query("terminal font", cx));
-        for scale in [1., 2.] {
-            cx.update(|_, cx| cx.set_ui_scale(scale));
-            for width in [480., 800., 1280.] {
-                cx.simulate_resize(gpui::size(px(width), px(1000.)));
-                cx.run_until_parked();
-                let pane = cx.debug_bounds("settings-page").expect("settings pane");
-                assert_eq!(page.read_with(cx, |page, _| page.compact), pane.size.width < px(760.));
-                let view = page.update_in(cx, |page, window, cx| page.access_view(256, window, cx));
-                let search = view.search_bounds.expect("visible search");
-                let physical_width = cx.update(|window, _| f64::from(pane.size.width / px(1.)) * f64::from(window.scale_factor()));
-                assert!(search.x0 >= 0. && search.x1 <= physical_width + 0.5, "search fits at {width}/{scale}: {search:?}");
-                for bounds in view.button_bounds {
-                    let b = bounds.expect("utility action visible");
-                    assert!(b.x0 >= 0. && b.x1 <= physical_width + 0.5, "utility fits at {width}/{scale}: {b:?}");
-                }
-                let description = cx.debug_bounds("setting-description-terminal.fontSize").expect("description");
-                let control = cx.debug_bounds("setting-control-terminal.fontSize").expect("control");
-                assert!(control.top() >= description.bottom(), "controls sit below readable descriptions");
-                assert!(control.left() >= pane.left() && control.right() <= pane.right(), "control stays within pane: {control:?}");
-                assert!(control.bottom() <= pane.bottom(), "first control is visible at {width}/{scale}: {control:?}");
-                let list = cx.debug_bounds("settings-list").expect("settings list");
-                assert!(list.size.height >= px(180.), "header leaves useful content space at {width}/{scale}: {list:?}");
-                let nav = cx.debug_bounds("settings-categories").expect("categories");
-                if pane.size.width < px(760.) {
-                    assert!(nav.size.height < px(70.), "compact categories form a horizontal strip");
-                } else {
-                    assert_eq!(nav.size.width, px(208.));
-                }
-            }
-        }
-    }
-
-    #[gpui::test]
-    fn compact_settings_keep_content_space_with_workbench_chrome_at_two_hundred_percent(cx: &mut gpui::TestAppContext) {
-        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
-        cx.update(|_, cx| cx.set_ui_scale(2.));
-        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
-        wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Preferences: Open Settings", window, cx));
-        cx.run_until_parked();
-        let pane = cx.debug_bounds("settings-page").expect("settings pane");
-        let list = cx.debug_bounds("settings-list").expect("scrollable settings");
-        assert!(list.size.height >= px(120.), "the header leaves scrollable content in a short pane: {pane:?} {list:?}");
-        let page = wb.read_with(cx, |wb, _| wb.settings_page_for_test().unwrap());
-        let view = page.update_in(cx, |page, window, cx| page.access_view(256, window, cx));
-        for b in view.button_bounds {
-            let b = b.expect("utility action stays visible");
-            assert!(b.width() >= 24. && b.height() >= 24., "usable utility action: {b:?}");
-        }
-    }
-
-    #[test]
-    fn container_module_is_findable_without_search() {
-        assert_eq!(category_of("modules.containers.enabled"), "Modules");
-        assert!(CATEGORIES.contains(&"Modules"));
-        assert!(COMMON.contains(&"modules.containers.enabled"));
-        assert!(COMMON.contains(&"modules.database.enabled"));
-        assert!(COMMON.contains(&"modules.webPreview.enabled"));
-    }
-
-    /// The interface language and spelling (languages people write) and language servers, schemas and Rust builds (programming
-    /// languages) are in different categories, each translated.
-    #[gpui::test]
-    fn writing_languages_and_programming_languages_have_their_own_categories(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        let keys_of = |cx: &mut gpui::VisualTestContext, name: &str| {
-            page.update(cx, |page, cx| {
-                page.category = CATEGORIES.iter().position(|c| *c == name).unwrap();
-                cx.notify();
-            });
-            page.read_with(cx, |page, cx| page.visible_keys(cx))
-        };
-        let region = keys_of(cx, "Language & Region");
-        assert!(region.contains(&"ui.language") && region.contains(&"spelling.enabled"), "{region:?}");
-        assert!(!region.contains(&"lsp.enabled"), "{region:?}");
-        let programming = keys_of(cx, "Development");
-        for key in ["lsp.enabled", "json.validate.enable", "http.runOn", "rust.profile", "rust.testRunner", "rust.inlayHints.types"] {
-            assert!(programming.contains(&key), "{key} in {programming:?}");
-        }
-        assert!(!programming.contains(&"ui.language"), "{programming:?}");
-        assert!(CATEGORIES.iter().all(|c| !c.contains("Remote & Languages")));
-        let _tr = crate::i18n::LangGuard::set("tr");
-        assert_eq!((category_label("Language & Region"), category_label("Development")), ("Dil ve Bölge", "Geliştirme"));
-    }
-
-    #[test]
-    fn every_category_has_an_embedded_icon() {
-        for name in CATEGORIES {
-            assert!(ui::has_icon(category_icon(name)), "{name}: no icon called {}", category_icon(name));
-        }
-        let distinct: std::collections::HashSet<_> = CATEGORIES.iter().map(|c| category_icon(c)).collect();
-        assert_eq!(distinct.len(), CATEGORIES.len(), "each category has its own icon");
-    }
-
-    /// Only a setting marked `beta(...)` in the catalog carries the badge, and its explanation tells what beta means.
-    #[gpui::test]
-    fn a_beta_setting_shows_the_badge_and_says_what_it_means(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| page.set_query("modules.database.enabled", cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("setting-beta-modules.database.enabled").is_some(), "the badge is drawn");
-        let spoken = cx.update(|window, cx| page.read(cx).access_view(10, window, cx));
-        assert!(spoken.rows[0].about.starts_with("beta: "), "screen readers hear it: {}", spoken.rows[0].about);
-        page.update(cx, |page, cx| page.toggle_help("modules.database.enabled", cx));
-        let spoken = cx.update(|window, cx| page.read(cx).access_view(10, window, cx));
-        assert!(spoken.rows[0].about.contains("still being tested"), "{}", spoken.rows[0].about);
-        page.update(cx, |page, cx| page.set_query("modules.webPreview.enabled", cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("setting-beta-modules.webPreview.enabled").is_none(), "a released setting has no badge");
-        let beta: Vec<_> = CATALOG.iter().filter(|e| e.beta).map(|e| e.key).collect();
-        assert_eq!(beta, ["modules.database.enabled"], "adding a beta setting is a deliberate change: update this list and docs/settings-help.md");
-    }
-
-    /// Hovering the "?" opens the explanation, leaving closes it after the motion, and a click keeps it open.
-    #[gpui::test]
-    fn the_explanation_opens_on_hover_closes_on_leave_and_stays_when_clicked(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        let open = |cx: &mut gpui::VisualTestContext| page.read_with(cx, |p, _| p.help_open.contains("ui.language"));
-        page.update(cx, |page, cx| page.hover_help("ui.language", true, cx));
-        assert!(open(cx), "hovering opens it");
-        page.update(cx, |page, cx| page.hover_help("ui.language", false, cx));
-        assert!(open(cx), "it is still on screen while it fades out");
-        cx.executor().advance_clock(HELP_MOTION * 2);
-        cx.run_until_parked();
-        assert!(!open(cx), "gone once the motion is over");
-        // Hovering again during the fade-out cancels it.
-        page.update(cx, |page, cx| page.hover_help("ui.language", true, cx));
-        page.update(cx, |page, cx| page.hover_help("ui.language", false, cx));
-        page.update(cx, |page, cx| page.hover_help("ui.language", true, cx));
-        cx.executor().advance_clock(HELP_MOTION * 2);
-        cx.run_until_parked();
-        assert!(open(cx), "the pointer came back before the end of the fade-out");
-        // A click pins it: leaving no longer closes it; a second click does.
-        page.update(cx, |page, cx| page.toggle_help("ui.language", cx));
-        page.update(cx, |page, cx| page.hover_help("ui.language", false, cx));
-        cx.executor().advance_clock(HELP_MOTION * 2);
-        cx.run_until_parked();
-        assert!(open(cx), "pinned by the click");
-        page.update(cx, |page, cx| page.toggle_help("ui.language", cx));
-        assert!(!open(cx), "the second click closes it");
-    }
-
-    /// A swatch of the theme row reports the theme it shows; the "Auto" swatch reports "auto".
-    #[gpui::test]
-    fn a_theme_swatch_chooses_its_theme(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        let chosen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let log = chosen.clone();
-        cx.update(|_, cx| {
-            cx.subscribe(&page, move |_, ev: &SettingsEvent, _| {
-                if let SettingsEvent::SetTheme(id) = ev {
-                    log.borrow_mut().push(id.clone());
-                }
-            })
-            .detach()
-        });
-        page.update(cx, |page, cx| page.set_query("theme", cx));
-        cx.run_until_parked();
-        for selector in ["theme-swatch-nord", "theme-swatch-auto"] {
-            let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("a swatch for {selector}")).center();
-            cx.simulate_click(at, gpui::Modifiers::none());
-            cx.run_until_parked();
-        }
-        assert_eq!(*chosen.borrow(), ["nord", "auto"]);
-    }
-
-    /// The "?" opens the explanation in the interface language, with the facts under it; a second press closes it.
-    #[gpui::test]
-    fn the_question_mark_opens_and_closes_the_explanation_in_the_ui_language(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| page.set_query("ui.language", cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("setting-help-ui.language").is_some(), "every row has the button");
-        assert!(cx.debug_bounds("setting-help-text-ui.language").is_none(), "closed at first");
-        page.update(cx, |page, cx| page.toggle_help("ui.language", cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("setting-help-text-ui.language").is_some());
-        let spoken = cx.update(|window, cx| page.read(cx).access_view(50, window, cx));
-        assert!(spoken.rows[0].about.contains("The language of menus") && spoken.rows[0].about.contains("Default: "), "{}", spoken.rows[0].about);
-        {
-            let _tr = crate::i18n::LangGuard::set("tr");
-            let spoken = cx.update(|window, cx| page.read(cx).access_view(50, window, cx));
-            assert!(spoken.rows[0].about.contains("Menülerin") && spoken.rows[0].about.contains("Varsayılan: "), "{}", spoken.rows[0].about);
-        }
-        page.update(cx, |page, cx| page.toggle_help("ui.language", cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("setting-help-text-ui.language").is_none());
-    }
-
-    /// The real click on the "?" button (not a call of the toggle) opens the explanation and a second click closes it.
-    #[gpui::test]
-    fn clicking_the_question_mark_toggles_the_explanation(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| page.set_query("ui.language", cx));
-        cx.run_until_parked();
-        let click = |cx: &mut gpui::VisualTestContext| {
-            let at = cx.debug_bounds("setting-help-ui.language").expect("the button is drawn").center();
-            cx.simulate_click(at, gpui::Modifiers::none());
-            cx.run_until_parked();
-        };
-        click(cx);
-        assert!(cx.debug_bounds("setting-help-text-ui.language").is_some(), "the first click opens it");
-        assert_eq!(page.read_with(cx, |p, _| p.help_open.len()), 1);
-        click(cx);
-        // The registry of painted bounds keeps the last frame's entry until the next paint: the state is what counts.
-        assert_eq!(page.read_with(cx, |p, _| p.help_open.len()), 0, "the second click closes it");
-    }
-
-    /// The help is searched too: a word that only the written explanation has finds the setting.
-    #[gpui::test]
-    fn search_finds_a_setting_by_its_help_text(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| page.set_query("nextest installed", cx));
-        assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"rust.testRunner"));
-    }
-
-    #[gpui::test]
-    fn container_module_toggle_appears_first_and_has_a_translated_category(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        let keys = page.read_with(cx, |page, cx| page.visible_keys(cx));
-        assert_eq!(keys.first().copied(), Some("modules.containers.enabled"));
-        page.update(cx, |page, cx| {
-            page.category = CATEGORIES.iter().position(|name| *name == "Modules").unwrap();
-            cx.notify();
-        });
-        assert_eq!(
-            page.read_with(cx, |page, cx| page.visible_keys(cx)),
-            [
-                "modules.containers.enabled",
-                "modules.database.enabled",
-                "modules.webPreview.enabled",
-                "webPreview.port",
-                "webPreview.host",
-                "webPreview.liveReload",
-                "webPreview.reloadInterval",
-                "webPreview.root"
-            ]
-        );
-        let _tr = crate::i18n::LangGuard::set("tr");
-        assert_eq!(category_label("Modules"), "Modüller");
-        page.update(cx, |page, cx| page.set_query("konteyner", cx));
-        assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"modules.containers.enabled"));
-        page.update(cx, |page, cx| page.set_query("veritabanı yöneticisi", cx));
-        assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"modules.database.enabled"));
-        page.update(cx, |page, cx| page.set_query("yenile", cx));
-        assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"webPreview.liveReload"));
-    }
-
-    #[test]
-    fn titles_are_readable() {
-        assert_eq!(title_of("editor.fontSize"), "Editor: Font Size");
-        assert_eq!(title_of("workbench.statusBar.visible"), "Workbench › Status Bar: Visible");
-        assert_eq!(title_of("theme"), "Theme");
-        assert_eq!(title_of("files.autoSaveDelay"), "Files: Auto Save Delay");
-    }
-
-    #[test]
-    fn every_catalog_entry_lands_in_a_category() {
-        for e in CATALOG {
-            assert!(CATEGORIES.contains(&category_of(e.key)), "{}", e.key);
-        }
-        for k in COMMON {
-            assert!(*k == "theme" || CATALOG.iter().any(|e| e.key == *k), "{k} is missing");
-        }
-    }
-
-    #[test]
-    fn modified_means_different_from_the_default() {
-        let d = Settings::default();
-        assert!(!SettingsPage::is_modified(&d, "editor.minimap.enabled"));
-        let mut s = d.clone();
-        s.minimap = !d.minimap;
-        assert!(SettingsPage::is_modified(&s, "editor.minimap.enabled"));
-        assert!(!SettingsPage::is_modified(&s, "editor.wordWrap"));
-        assert_eq!(SettingsPage::category_count("Modified", &d), 0);
-        assert_eq!(SettingsPage::category_count("Modified", &s), 1);
-        s.theme = "nord".into();
-        assert!(SettingsPage::is_modified(&s, "theme"));
-        assert_eq!(SettingsPage::category_count("Modified", &s), 2);
-    }
-
-    #[test]
-    fn category_counts_add_up_to_the_catalog() {
-        let s = Settings::default();
-        let total: usize = CATEGORIES.iter().filter(|c| **c != "Commonly Used" && **c != "Modified").map(|c| SettingsPage::category_count(c, &s)).sum();
-        assert_eq!(total, CATALOG.len() + 1, "every setting (and the theme) is in exactly one category");
-        assert_eq!(SettingsPage::category_count("Commonly Used", &s), COMMON.len());
-    }
-
-    #[test]
-    fn theme_labels_are_readable() {
-        assert_eq!(theme_label("auto"), "Auto (follow system)");
-        assert_eq!(theme_label("codeyard-light"), "Codeyard Light");
-        assert_eq!(theme_label("user:mine"), "user:mine");
-    }
-
-    #[test]
-    fn search_looks_at_key_title_and_description() {
-        assert!(matches_query("editor.fontSize", "Font size of the editor", "font"));
-        assert!(matches_query("editor.minimap.enabled", "Show the minimap", "MINIMAP"));
-        assert!(matches_query("files.autoSave", "Save files automatically", "automatic"));
-        assert!(!matches_query("editor.fontSize", "Font size", "terminal"));
-        assert!(matches_query("x.y", "", "  "));
-    }
-
-    #[test]
-    fn settings_search_combines_words_across_fields_in_any_order() {
-        assert!(matches_query("terminal.fontSize", "Font size of the terminal", "terminal font"));
-        assert!(matches_query("terminal.fontSize", "Font size of the terminal", " SIZE\tterminal  font "));
-        assert!(matches_query("files.autoSaveDelay", "Delay for afterDelay (ms)", "files delay"));
-        assert!(!matches_query("terminal.fontSize", "Font size of the terminal", "terminal minimap"));
-        let _tr = crate::i18n::LangGuard::set("tr");
-        assert!(matches_query("terminal.fontSize", "Font size of the terminal", "terminal boyutu"));
-    }
-
-    #[gpui::test]
-    fn modified_search_filters_the_actual_settings_and_combines_with_words(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        cx.update(|_, cx| cx.global_mut::<Settings>().terminal_font_size = 18.);
-        for query in ["@modified", "@modified terminal font", " FONT\t@MODIFIED terminal "] {
-            page.update(cx, |page, cx| page.set_query(query, cx));
-            assert_eq!(page.read_with(cx, |page, cx| page.visible_keys(cx)), ["terminal.fontSize"], "{query}");
-        }
-        page.update(cx, |page, cx| page.set_query("@modified minimap", cx));
-        assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).is_empty());
-        page.update(cx, |page, cx| page.set_query("terminal font", cx));
-        assert_eq!(page.read_with(cx, |page, cx| page.visible_keys(cx)).first(), Some(&"terminal.fontSize"));
-    }
-
-    #[gpui::test]
-    fn settings_reload_preserves_drafts_and_updates_untouched_fields(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| page.fields["editor.fontSize"].update(cx, |f, cx| f.set_text("18", cx)));
-        cx.update(|_, cx| {
-            let settings = cx.global_mut::<Settings>();
-            settings.minimap = !settings.minimap;
-            settings.terminal_font_size = 22.;
-        });
-        page.update(cx, |page, cx| page.sync_fields(cx));
-        page.read_with(cx, |page, cx| {
-            assert_eq!(page.fields["editor.fontSize"].read(cx).text(), "18");
-            assert!(page.has_draft("editor.fontSize", cx));
-            assert_eq!(page.fields["terminal.fontSize"].read(cx).text(), "22");
-            assert!(!page.has_draft("terminal.fontSize", cx));
-        });
-        // An acknowledged save makes that field clean; future changes can sync normally.
-        cx.update(|_, cx| cx.global_mut::<Settings>().editor_font_size = 18.);
-        page.update(cx, |page, cx| page.sync_fields(cx));
-        assert!(!page.read_with(cx, |page, cx| page.has_draft("editor.fontSize", cx)));
-        cx.update(|_, cx| cx.global_mut::<Settings>().editor_font_size = 20.);
-        page.update(cx, |page, cx| page.sync_fields(cx));
-        assert_eq!(page.read_with(cx, |page, cx| page.fields["editor.fontSize"].read(cx).text().to_string()), "20");
-    }
-
-    #[gpui::test]
-    fn explicit_settings_reset_discards_unsaved_drafts(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-        page.update(cx, |page, cx| {
-            page.fields["editor.fontSize"].update(cx, |f, cx| f.set_text("invalid draft", cx));
-            page.sync_fields(cx);
-            assert_eq!(page.fields["editor.fontSize"].read(cx).text(), "invalid draft");
-            page.discard_drafts();
-            page.sync_fields(cx);
-            assert_eq!(page.fields["editor.fontSize"].read(cx).text(), shown(&current(cx.global::<Settings>(), "editor.fontSize")));
-        });
-    }
-}
+#[path = "settings_page_tests.rs"]
+mod tests;
