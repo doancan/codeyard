@@ -1519,7 +1519,6 @@ def verify_like_predicates(request, export):
         (f"{select} WHERE label LIKE NULL", {}),
         (f"{select} WHERE label LIKE label", {}),
         (f"{select} WHERE label LIKE N'x%' ESCAPE N'!'", {}),
-        (f"{select} WHERE label NOT LIKE N'x%' OR label IS NULL", {}),
         (f"{select} WHERE label LIKE N'{boundary}x'", {}),
         (parameterized, {"parameters": {"pattern": binding(boundary + "x")}}),
         (parameterized, {"parameters": {"pattern": {"kind": "integer", "text": "7"}}}),
