@@ -12,10 +12,13 @@ case "$1" in
   mysql)
     db_server_image=mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
     db_admin=mysql
+    db_daemon=mysqld
     ;;
   mariadb)
     db_server_image=mariadb:11.8@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
     db_admin=mariadb
+    # MariaDB 11 images no longer ship the mysql-named binaries.
+    db_daemon=mariadbd
     ;;
   *)
     echo 'Choose mysql or mariadb for the live driver fixtures.' >&2
@@ -100,8 +103,8 @@ db_server_id=$(docker run -d --publish 127.0.0.1::3306 \
     chown mysql:mysql /tmp/server.key /tmp/server.pem /tmp/ca.pem
     chmod 600 /tmp/server.key
     # Trigger tests create objects through the database-scoped fixture role.
-    exec docker-entrypoint.sh mysqld --skip-log-bin --ssl-ca=/tmp/ca.pem --ssl-cert=/tmp/server.pem --ssl-key=/tmp/server.key
-  ')
+    exec docker-entrypoint.sh "$1" --skip-log-bin --ssl-ca=/tmp/ca.pem --ssl-cert=/tmp/server.pem --ssl-key=/tmp/server.key
+  ' bash "$db_daemon")
 
 wait_ready() {
   for ((db_attempt = 0; db_attempt < 90; db_attempt++)); do

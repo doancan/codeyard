@@ -216,7 +216,6 @@ Apply schema changes
 Apply search	
 Apply selected rows	
 Apply the Rust setup to settings.jsonc?	
-Apply to preview a SELECT with the current search, filters, and sorting.	
 Apply {0} {1}	
 Applying	
 Applying reviewed SQL…	
@@ -472,7 +471,6 @@ Cherry-pick in progress
 Cherry-pick stopped and was undone: {}	
 Cherry-picked {}	
 Choose	
-Choose SELECT columns	
 Choose a CSV or JSON Lines file.	
 Choose a CSV or JSON Lines file…	
 Choose a Codeyard connection template…	
@@ -642,6 +640,7 @@ Column where lines wrap with wordWrapColumn or bounded
 Column {0}: {1}	
 Column {}	
 Columns	
+Columns for the SQL query	
 Columns…	
 Command	
 Command Palette	
@@ -785,13 +784,16 @@ Convert indentation to tabs
 Convert to…	
 Converted to {}	
 Copied	
+Copied a preview, not the full value.	
 Copied migration SQL to clipboard.	
 Copied the notification	
+Copied the {} rows shown as CSV. Rows that are not loaded are not included.	
 Copied to clipboard.	
 Copied {}	
 Copied {} item ({}) to {}|Copied {} items ({}) to {}	
 Copied {} item.|Copied {} items.	
 Copied {} problem|Copied {} problems	
+Copied {} row as CSV.|Copied {} rows as CSV.	
 Copied {}.	
 Copied “{}” ({}) to {}	
 Copied: {}	
@@ -830,8 +832,8 @@ Copy migration SQL
 Copy notification	
 Copy path	
 Copy preview	
-Copy preview as CSV	
 Copy recent messages	
+Copy shown rows as CSV	
 Copy text selected with the mouse: while Claude Code or Codex runs, always, or never	
 Copy the files again on the current host before pasting.	
 Copy the full hash	
@@ -2589,6 +2591,7 @@ Open a view in a side bar first.
 Open a view in the side bar first.	
 Open an HTML file or a project folder to start Web Preview.	
 Open as Hex	
+Open as SQL…	
 Open database object	
 Open database object…	
 Open files	
@@ -2619,6 +2622,7 @@ Open {} in its own window
 Open ~/.ssh/config	
 Open “{}”	
 Opening…	
+Opens a SQL tab that selects these columns with the current search, filters and sorting.	
 Opens the rust-analyzer status page	
 Operation	
 Operation ID {}	
@@ -2755,9 +2759,7 @@ Preview
 Preview HTML in your browser	
 Preview Markdown	
 Preview Replace	
-Preview SELECT…	
 Preview URL copied.	
-Preview copied as CSV.	
 Preview migration SQL	
 Preview of {}	
 Preview port (0: choose a free port automatically)	
@@ -3881,6 +3883,7 @@ The branch {} is checked out in another worktree, so its commits cannot be rewri
 The build failed. See Output and Problems for the compiler errors.	
 The bundled service catalogue is invalid. Reinstall Codeyard before retrying.	
 The catalogs do not verify a standalone column append for this table.	
+The cell is NULL. Copied an empty value.	
 The changes are too large for one patch.	
 The changes could not be read.	
 The checked-out commit changed while you were asked. Nothing was pushed: try again.	
@@ -4396,6 +4399,7 @@ Untracked files will be deleted. This can't be undone.
 Unwrapped lines	
 Up and Down move, Space selects, Enter opens, Left and Right fold, {}Enter applies, Escape discards. Nothing is written before Apply Selected.	
 Up to date: the latest release is {}	
+Up to {} SQL tabs can be open. Close one to open another.	
 Up to {} editors can be in windows of their own.	
 Update	
 Update Now	
@@ -5290,6 +5294,7 @@ your words
 {} left	
 {} license	
 {} line picked|{} lines picked	
+{} line|{} lines	
 {} match|{} matches	
 {} migration item omitted from this view|{} migration items omitted from this view	
 {} min read	

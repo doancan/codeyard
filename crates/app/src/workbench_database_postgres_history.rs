@@ -1,7 +1,7 @@
 //! Exact history of successful SQL runs for one server session.
 
 use super::*;
-use crate::workbench::database_glue::history::{QueryHistory, history_label};
+use crate::workbench::database_glue::history::{QueryHistory, history_detail, history_label};
 
 pub(in crate::workbench::database_glue::postgres) struct History {
     queries: QueryHistory,
@@ -130,7 +130,7 @@ impl DatabasePage {
         if entries.is_empty() {
             return;
         }
-        let items = entries.iter().map(|sql| pick_item(&history_label(sql), None)).collect();
+        let items = entries.iter().map(|sql| pick_item(&history_label(sql), history_detail(sql))).collect();
         let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Choose a previous query"), "", None, cx));
         self.set_postgres_history_picker(
             picker,

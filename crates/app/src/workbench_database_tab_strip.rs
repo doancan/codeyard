@@ -10,6 +10,8 @@ impl DatabasePage {
         add.disabled = !enabled;
         if enabled {
             add = add.on_entity(cx.entity().downgrade(), Self::new_sql);
+        } else {
+            add = add.description(tabs::new_sql_tab_hint(false));
         }
         div()
             .id("sqlite-tab-strip")
@@ -113,7 +115,7 @@ impl DatabasePage {
                     .focus(|element| element.bg(c(p.surface_active)))
                     .child(control(add))
                     .child(icon("plus", 15., if enabled { p.text } else { p.text_muted }))
-                    .tooltip(|_, cx| cx.new(|_| Tooltip(t("New SQL tab").into())).into())
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(tabs::new_sql_tab_hint(enabled).into())).into())
                     .when(enabled, |element| {
                         element
                             .cursor_pointer()

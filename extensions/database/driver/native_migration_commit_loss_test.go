@@ -87,8 +87,12 @@ func TestLiveNativePostgresMigrationCommitAcknowledgementLoss(t *testing.T) {
 	if result.NativeMigration != nil || result.NativeMigrationIssue == nil || result.NativeMigrationIssue.Code != "commit_unconfirmed" || !result.ChangeOutcomeUnknown {
 		t.Fatalf("acknowledgement loss must report an unconfirmed commit: %+v", result)
 	}
-	if relay.commits.Load() != 1 || relay.connections.Load() != 2 {
-		t.Fatalf("expected just review and apply with one committed write, connections=%d commits=%d", relay.connections.Load(), relay.commits.Load())
+	// pgx sends a CancelRequest on its own connection after a session breaks
+	// mid-query. That cleanup may or may not reach the relay before this check,
+	// and it can never run SQL, so only database sessions are counted here.
+	if relay.commits.Load() != 1 || relay.sessions.Load() != 2 || relay.cancelRequests.Load() > 1 {
+		t.Fatalf("expected just review and apply with one committed write, sessions=%d cancel requests=%d commits=%d",
+			relay.sessions.Load(), relay.cancelRequests.Load(), relay.commits.Load())
 	}
 	after, err := readNativeSchemaSnapshot(ctx, db, "postgres", targetSchema)
 	if err != nil || !nativeMigrationPostimage(desired, after, []string{"items", "quota"}) {
@@ -101,10 +105,16 @@ func TestLiveNativePostgresMigrationCommitAcknowledgementLoss(t *testing.T) {
 }
 
 type migrationCommitLossRelay struct {
-	port        uint16
-	connections atomic.Int32
-	commits     atomic.Int32
+	port           uint16
+	sessions       atomic.Int32
+	cancelRequests atomic.Int32
+	commits        atomic.Int32
 }
+
+const (
+	postgresProtocolV3      = 196608   // 3.0 StartupMessage
+	postgresCancelRequestID = 80877102 // CancelRequest
+)
 
 func startMigrationCommitLossRelay(t *testing.T, cfg source) *migrationCommitLossRelay {
 	t.Helper()
@@ -129,7 +139,6 @@ func startMigrationCommitLossRelay(t *testing.T, cfg source) *migrationCommitLos
 				finished <- err
 				return
 			}
-			relay.connections.Add(1)
 			err = relay.forward(client, cfg, tlsConfig)
 			client.Close()
 			if err != nil {
@@ -153,16 +162,33 @@ func startMigrationCommitLossRelay(t *testing.T, cfg source) *migrationCommitLos
 }
 
 func (relay *migrationCommitLossRelay) forward(client net.Conn, cfg source, tlsConfig *tls.Config) error {
+	deadline := time.Now().Add(10 * time.Second)
+	if err := client.SetDeadline(deadline); err != nil {
+		return err
+	}
+	startup, err := readMigrationPacket(client, 0)
+	if err != nil {
+		return err
+	}
+	if len(startup) < 8 {
+		return errors.New("PostgreSQL startup frame has no protocol code")
+	}
+	switch binary.BigEndian.Uint32(startup[4:8]) {
+	case postgresCancelRequestID:
+		// The session it names is already gone, so there is nothing to forward.
+		relay.cancelRequests.Add(1)
+		return nil
+	case postgresProtocolV3:
+		relay.sessions.Add(1)
+	default:
+		return fmt.Errorf("unexpected PostgreSQL startup code %d", binary.BigEndian.Uint32(startup[4:8]))
+	}
 	backend, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))), 5*time.Second)
 	if err != nil {
 		return err
 	}
 	defer backend.Close()
-	deadline := time.Now().Add(10 * time.Second)
 	if err := backend.SetDeadline(deadline); err != nil {
-		return err
-	}
-	if err := client.SetDeadline(deadline); err != nil {
 		return err
 	}
 	// Negotiate PostgreSQL SSL before beginning the verified upstream TLS session.
@@ -178,10 +204,6 @@ func (relay *migrationCommitLossRelay) forward(client net.Conn, cfg source, tlsC
 	}
 	server := tls.Client(backend, tlsConfig)
 	if err := server.Handshake(); err != nil {
-		return err
-	}
-	startup, err := readMigrationPacket(client, 0)
-	if err != nil {
 		return err
 	}
 	if _, err := server.Write(startup); err != nil {

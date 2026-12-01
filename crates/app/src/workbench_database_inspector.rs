@@ -184,20 +184,45 @@ pub(super) fn row_panel(
         .into_any_element()
 }
 
+/// What a cell copy put on the clipboard, so the notice can say it truthfully.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Copied {
+    Value,
+    /// A shortened value or one with control-character markers.
+    Preview,
+    /// SQL NULL: an empty string, which a spreadsheet pastes as a blank cell.
+    Null,
+}
+
+impl Copied {
+    pub(super) fn notice(self) -> &'static str {
+        match self {
+            Self::Value => t("Copied to clipboard."),
+            Self::Preview => t("Copied a preview, not the full value."),
+            Self::Null => t("The cell is NULL. Copied an empty value."),
+        }
+    }
+}
+
 impl Inspection<'_> {
-    pub(super) fn copy_text(&self) -> Option<String> {
+    pub(super) fn copy(&self) -> (String, Copied) {
         if let Some((text, complete)) = self.text() {
             // A NUL terminates plain text on some clipboards, including CF_UNICODETEXT on Windows.
             let mut value = text.replace('\0', "␀");
             if !complete {
                 value.push('…');
             }
-            return Some(value);
+            let kind = if complete && !text.contains('\0') { Copied::Value } else { Copied::Preview };
+            return (value, kind);
         }
         if let Some((bytes, length)) = self.binary() {
-            return Some(hex(bytes, length > bytes.len(), false));
+            let clipped = length > bytes.len();
+            return (hex(bytes, clipped, false), if clipped { Copied::Preview } else { Copied::Value });
         }
-        (!matches!(self.cell, Cell::Null)).then(|| super::cell_text(self.cell))
+        match self.cell {
+            Cell::Null => (String::new(), Copied::Null),
+            cell => (super::cell_text(cell), Copied::Value),
+        }
     }
 
     fn copy_label(&self) -> Option<&str> {
@@ -452,20 +477,23 @@ mod tests {
     #[test]
     fn inspector_preserves_exact_or_marks_preview_text_and_null() {
         let cell = Cell::Text { value: "first line".into(), complete: false };
-        assert_eq!(inspection(&cell, None).copy_text().as_deref(), Some("first line…"));
+        let copy = |exact| inspection(&cell, exact).copy();
+        assert_eq!(copy(None), ("first line…".into(), Copied::Preview));
         let exact = "a\r\nb\tc";
-        assert_eq!(inspection(&cell, Some(ExactCell::Text(exact))).copy_text().as_deref(), Some(exact));
-        assert_eq!(inspection(&cell, Some(ExactCell::Text("a\0b"))).copy_text().as_deref(), Some("a␀b"));
-        assert_eq!(inspection(&cell, Some(ExactCell::Text(""))).copy_text().as_deref(), Some(""));
-        assert!(inspection(&Cell::Null, None).copy_text().is_none());
+        assert_eq!(copy(Some(ExactCell::Text(exact))), (exact.into(), Copied::Value));
+        assert_eq!(copy(Some(ExactCell::Text("a\0b"))), ("a␀b".into(), Copied::Preview));
+        assert_eq!(copy(Some(ExactCell::Text(""))), (String::new(), Copied::Value));
+        assert_eq!(inspection(&Cell::Text { value: "whole".into(), complete: true }, None).copy(), ("whole".into(), Copied::Value));
+        assert_eq!(inspection(&Cell::Null, None).copy(), (String::new(), Copied::Null));
+        assert_eq!(inspection(&Cell::Integer(-7), None).copy(), ("-7".into(), Copied::Value));
         assert_eq!(visible("a\nb\r\u{202e}", 10, true), ("a\nb␍�".into(), false, true));
     }
 
     #[test]
     fn inspector_copy_hex_uses_exact_bytes_when_available() {
         let cell = Cell::Blob { prefix: vec![0, 1], length: 3 };
-        assert_eq!(inspection(&cell, None).copy_text().as_deref(), Some("0x0001…"));
-        assert_eq!(inspection(&cell, Some(ExactCell::Blob(&[0, 1, 255]))).copy_text().as_deref(), Some("0x0001ff"));
+        assert_eq!(inspection(&cell, None).copy(), ("0x0001…".into(), Copied::Preview));
+        assert_eq!(inspection(&cell, Some(ExactCell::Blob(&[0, 1, 255]))).copy(), ("0x0001ff".into(), Copied::Value));
         assert_eq!(hex(&[0; 17], false, true), format!("0x{}\n00", "00".repeat(16)));
     }
 }

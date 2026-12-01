@@ -36,6 +36,8 @@ fn sqlite_grid_pin_state(cx: &mut gpui::VisualTestContext) -> Option<bool> {
 mod grid_fit;
 #[path = "workbench_database_preview_tests.rs"]
 mod preview;
+#[path = "workbench_database_quality_tests.rs"]
+mod quality;
 
 #[gpui::test]
 fn database_catalog_releases_explorer_space_without_changing_the_editor_layout(cx: &mut gpui::TestAppContext) {

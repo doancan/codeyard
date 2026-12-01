@@ -23,6 +23,13 @@ impl Fixture {
         Self { _directory: directory, path, connection }
     }
 
+    /// Closes the connection and returns what keeps the file alive. Windows cannot rename a file that a connection holds open.
+    fn release(self) -> (tempfile::TempDir, PathBuf) {
+        let Self { _directory, path, connection } = self;
+        drop(connection);
+        (_directory, path)
+    }
+
     fn original(&self, relation: &Relation, row: usize) -> BTreeMap<String, EditValue> {
         let snapshot = sqlite_inspectable_relation_page(&self.path, relation, &BrowseRequest::default()).unwrap();
         snapshot.preview.columns.iter().enumerate().map(|(column, name)| (name.clone(), EditValue::from_preview(&snapshot, row, column).unwrap())).collect()
@@ -199,13 +206,14 @@ fn review_rejects_schema_change_and_a_byte_identical_replacement_file() {
     assert!(sqlite_apply_edits(&fixture.path, &review).is_err());
 
     let review = sqlite_plan_edits(&fixture.path, &relation, &[edit()]).unwrap();
-    let copy = fixture.path.with_extension("copy");
-    fs::copy(&fixture.path, &copy).unwrap();
-    let original = fixture.path.with_extension("old");
-    fs::rename(&fixture.path, &original).unwrap();
-    fs::rename(copy, &fixture.path).unwrap();
-    assert!(sqlite_apply_edits(&fixture.path, &review).is_err());
-    for path in [&fixture.path, &original] {
+    let (_directory, path) = fixture.release();
+    let copy = path.with_extension("copy");
+    fs::copy(&path, &copy).unwrap();
+    let original = path.with_extension("old");
+    fs::rename(&path, &original).unwrap();
+    fs::rename(copy, &path).unwrap();
+    assert!(sqlite_apply_edits(&path, &review).is_err());
+    for path in [&path, &original] {
         let connection = Connection::open(path).unwrap();
         let stored: String = connection.query_row("SELECT label FROM records WHERE id=1", [], |row| row.get(0)).unwrap();
         assert_eq!(stored, "original");

@@ -27,6 +27,16 @@ func requestedQueryTimeout(req request) (time.Duration, error) {
 	return time.Duration(seconds) * time.Second, nil
 }
 
+// queryPreviewTimeLimitError reports a preview stopped by its own limit. Native
+// read replies turn the sentinel into a "timeout" issue code that the app
+// matches, so they never carry the per-request wording.
+func queryPreviewTimeLimitError(req request) error {
+	if nativeReadRequest(req) {
+		return errQueryPreviewTimeLimit
+	}
+	return fmt.Errorf("The SQL preview reached its %d-second time limit.", *req.QueryTimeoutSeconds)
+}
+
 func queryPreviewTimedOut(parent, budget context.Context, err error) bool {
 	if parent.Err() != nil {
 		return false
