@@ -300,7 +300,7 @@ fn paint(hub: &mut VisualTestContext) {
 /// moment. A limit message only counts among the last rows of the screen, so output that arrives after the message (a login
 /// banner, the prompt) would push it out and the project would read as running.
 fn wait_for_the_shell(second: gpui::WindowHandle<Workbench>, term: &Entity<crate::terminal::TerminalView>, cx: &mut TestAppContext) {
-    let mut window = VisualTestContext::from_window(second.into(), cx);
+    let window = VisualTestContext::from_window(second.into(), cx);
     let (started, quiet) = (std::time::Instant::now(), std::time::Duration::from_millis(400));
     let (mut rows, mut since) = (Vec::new(), std::time::Instant::now());
     loop {
