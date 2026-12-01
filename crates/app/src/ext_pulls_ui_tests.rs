@@ -89,7 +89,7 @@ fn until(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestCo
 fn frames_contain(needle: &str) -> bool {
     let frames = crate::ext_runtime::SENT_FOR_TEST.lock().unwrap();
     let has = |b: &[u8]| b.windows(needle.len()).any(|w| w == needle.as_bytes());
-    frames.iter().any(|f| has(f)) || has(&frames.concat())
+    frames.iter().any(|(_, f)| has(f)) || has(&frames.iter().flat_map(|(_, f)| f.iter().copied()).collect::<Vec<u8>>())
 }
 
 fn labels(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
