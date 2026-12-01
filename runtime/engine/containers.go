@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"codeyard/runtime/shared"
 )
 
 type binding struct {
@@ -25,6 +27,11 @@ type mount struct {
 	ReadOnly             bool
 }
 type hostConfig struct {
+	Init          bool
+	RestartPolicy struct {
+		Name              string
+		MaximumRetryCount int
+	}
 	PortBindings                           map[string][]binding
 	Binds                                  []string
 	Mounts                                 []mount
@@ -44,6 +51,7 @@ type spec struct {
 }
 type container struct {
 	ID, Name, Status     string
+	Backend              string `json:",omitempty"`
 	Created              time.Time
 	Started, Finished    time.Time
 	ExitCode             int
@@ -51,22 +59,32 @@ type container struct {
 	ImageID              string
 	NetworkID, IPAddress string
 	Aliases              []string
+	control              string
+	lastSample           shared.Sample
 	signal               func(os.Signal) error
 	done                 chan struct{}
 	changed              chan struct{}
 }
 
 type engine struct {
+	buildMu      sync.Mutex
 	shuttingDown bool
 	shared       sharedMachine
+	volumeMu     sync.Mutex
+	leases       map[string]*volumeLease
 	stop         func()
 	mu           sync.Mutex
 	root, runner string
+	execs        map[string]*execSession
 	containers   map[string]*container
 	networks     map[string]*projectNetwork
 }
 
 func makeID() string { var bytes [32]byte; rand.Read(bytes[:]); return hex.EncodeToString(bytes[:]) }
+func (c *container) sharedGuest() bool {
+	return c.Backend == "shared" || c.Spec.Labels["io.codeyard.runtime"] == "shared"
+}
+
 func (e *engine) path(c *container, file string) string {
 	return filepath.Join(e.root, "containers", c.ID, file)
 }
@@ -134,9 +152,17 @@ func (e *engine) load() error {
 	return nil
 }
 
+func (s *spec) buildxWorker() bool {
+	ref, err := imageRef(s.Image)
+	return err == nil && s.HostConfig.Privileged && strings.HasPrefix(ref, "index.docker.io/moby/buildkit:")
+}
 func (s *spec) arguments() ([]string, error) {
 	h := s.HostConfig
-	if s.Tty || s.OpenStdin || h.Privileged || h.ReadonlyRootfs || len(h.CapAdd)+len(h.CapDrop)+len(h.Devices)+len(h.SecurityOpt) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
+	builder := s.buildxWorker()
+	if (h.Init && !builder) || (h.RestartPolicy.Name != "" && h.RestartPolicy.Name != "no" && !(builder && h.RestartPolicy.Name == "unless-stopped")) || h.RestartPolicy.MaximumRetryCount != 0 {
+		return nil, fmt.Errorf("unsupported init or restart policy")
+	}
+	if s.Tty || s.OpenStdin || h.Privileged && !builder || h.ReadonlyRootfs || len(h.CapAdd)+len(h.CapDrop)+len(h.Devices)+len(h.SecurityOpt) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
 		return nil, fmt.Errorf("unsupported container isolation, device or interactive option")
 	}
 	if s.Healthcheck != nil && len(s.Healthcheck.Test) > 0 && s.Healthcheck.Test[0] != "NONE" {
@@ -213,7 +239,7 @@ func (e *engine) start(c *container) error {
 	if err != nil {
 		return err
 	}
-	if c.Spec.Labels["io.codeyard.runtime"] == "shared" {
+	if c.sharedGuest() {
 		return e.startShared(c)
 	}
 	args = append(args, c.ImageID)
@@ -233,7 +259,24 @@ func (e *engine) start(c *container) error {
 			life.Close()
 		}
 	}()
-	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1")
+	controlDir, err := os.MkdirTemp("/tmp", "cy-guest-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cmd.Process == nil {
+			os.RemoveAll(controlDir)
+		}
+	}()
+	c.control = filepath.Join(controlDir, "control.sock")
+	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_CONTROL="+c.control)
+	inbox := e.path(c, "inbox")
+	if _, err := os.Stat(inbox); err == nil {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_INBOX="+inbox)
+	}
+	if c.Spec.buildxWorker() {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_BUILDER=1")
+	}
 	overrides, err := json.Marshal(map[string]any{"Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir})
 	if err != nil {
 		return err
@@ -287,6 +330,7 @@ func (e *engine) start(c *container) error {
 	c.signal = cmd.Process.Signal
 	go func() {
 		err := cmd.Wait()
+		os.RemoveAll(controlDir)
 		life.Close()
 		file.Close()
 		e.mu.Lock()
@@ -353,10 +397,20 @@ func (e *engine) stream(c *container, w io.Writer, follow bool, stop <-chan stru
 }
 
 func (e *engine) remove(c *container) error {
+	if c.sharedGuest() && !c.Spec.HostConfig.AutoRemove {
+		if err := os.RemoveAll(filepath.Join(e.root, "shared-roots", c.ID)); err != nil {
+			return err
+		}
+	}
 	if err := os.RemoveAll(e.path(c, "")); err != nil {
 		return err
 	}
 	delete(e.containers, c.ID)
+	for id, s := range e.execs {
+		if s.container == c.ID {
+			delete(e.execs, id)
+		}
+	}
 	if c.Status == "created" {
 		c.Status = "exited"
 		c.ExitCode = 125

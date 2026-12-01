@@ -5698,3 +5698,8 @@ No named volumes	Adlandırılmış volume yok
 No project networks	Proje ağı yok
 Start the local runtime to view its resources.	Kaynakları görmek için yerel motoru başlatın.
 Back to {}	{} bölümüne dön
+Completed (exit 0)	Tamamlandı (çıkış kodu 0)
+Exited with code {}	Çıkış kodu {} ile sonlandı
+Start workspace Compose project	Açık klasördeki Compose projesini başlat
+{} MiB on disk	Diskte {} MiB
+Used by {}	Kullanan container’lar: {}

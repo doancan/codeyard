@@ -18,25 +18,56 @@ shift
 mount -t squashfs -o loop,ro /modloop-virt /.modloop
 mount -o bind /.modloop/modules /lib/modules
 if [ -f /codeyard-shared ]; then
+    /sbin/modprobe af_packet
+    /sbin/modprobe -a nf_tables nft_nat nft_masq nft_ct
+    ip link set eth0 up
+    mkdir -p /etc
+    udhcpc -q -n -i eth0 -s /codeyard-dhcp >/dev/null 2>&1 || true
+    /sbin/modprobe bridge
+    /sbin/modprobe veth
     /sbin/modprobe overlay
     /sbin/modprobe virtio_rng
     /sbin/modprobe vmw_vsock_virtio_transport
-    mkdir -p /sys/fs/cgroup /layers/alpine /run
+    /sbin/modprobe virtiofs
+    mkdir -p /layers
+    mount -t tmpfs tmpfs /layers
+    mkdir -p /sys/fs/cgroup /layers/alpine /layers/cache /images /run
+    mount -t virtiofs -o ro,nodev,nosuid,noexec codeyard-images /images
+    mount -t tmpfs -o size=384m,nodev,nosuid tmpfs /layers/cache
+    mkdir /binds /volume-disks /root-disks
+    mount -t virtiofs -o nodev,nosuid,noexec codeyard-roots /root-disks
+    slot=0
+    while [ "$slot" -lt 16 ]; do
+        mkdir "/binds/$slot"
+        mount -t virtiofs -o nodev,nosuid "codeyard-bind-$slot" "/binds/$slot"
+        slot=$((slot + 1))
+    done
+    mount -t virtiofs -o nodev,nosuid,noexec codeyard-volumes /volume-disks
+    /sbin/modprobe ext4
     mount -t cgroup2 none /sys/fs/cgroup
     echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control
     tar -xzf /alpine.tar.gz -C /layers/alpine
     # pivot_root requires a mount-backed guest root; the kernel's initial
     # ramfs cannot be used as the old root of an OCI container.
+    mkdir -p /dev/pts
+    mount -t devpts devpts /dev/pts -o mode=0620,ptmxmode=0666
     mkdir /shared-system
     mount -t tmpfs tmpfs /shared-system
     mkdir -p /shared-system/run /shared-system/tmp
-    for tree in dev proc sys layers; do
+    for tree in dev proc sys layers images volume-disks binds root-disks; do
         mkdir "/shared-system/$tree"
         mount --rbind "/$tree" "/shared-system/$tree"
     done
+    ln -s /layers/alpine/bin /shared-system/bin
+    cp -a /layers/alpine/lib /shared-system/lib
+    mkdir -p /shared-system/lib/modules /shared-system/sbin
+    mount --bind /lib/modules /shared-system/lib/modules
+    ln -s /bin/busybox /shared-system/sbin/modprobe
+    if [ -f /etc/resolv.conf ]; then cp /etc/resolv.conf /shared-system/resolv.conf; fi
     cp /runc /codeyard-agent /shared-system/
-    chroot /shared-system /codeyard-agent shared
-    exit 0
+    # runc exec joins the container mount namespace. Give that namespace a
+    # mount-backed system root before any containers start.
+    exec /bin/busybox switch_root /shared-system /codeyard-agent shared
 fi
 /sbin/modprobe af_packet
 ip link set lo up

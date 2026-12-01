@@ -44,9 +44,38 @@ struct Row {
     name: String,
     detail: String,
     state: String,
+    exit_code: Option<i32>,
     project: String,
     #[serde(default)]
     ports: Vec<String>,
+    allocated_bytes: Option<u64>,
+    memory_bytes: Option<u64>,
+    #[serde(default)]
+    supports_exec: bool,
+    #[serde(rename = "CPUPercent")]
+    cpu_percent: Option<f64>,
+    #[serde(default)]
+    used_by: Vec<String>,
+}
+
+impl Row {
+    fn usage(&self) -> Option<String> {
+        let memory = self.memory_bytes?;
+        let ram = format!("{:.1} MiB RAM", memory as f64 / 1_048_576.0);
+        Some(match self.cpu_percent {
+            Some(cpu) => format!("{cpu:.1}% CPU · {ram}"),
+            None => ram,
+        })
+    }
+
+    fn state_label(&self) -> String {
+        match (self.state.as_str(), self.exit_code) {
+            ("created", _) => crate::i18n::t("Not started").into(),
+            ("exited", Some(0)) => crate::i18n::t("Completed (exit 0)").into(),
+            ("exited", Some(code)) => crate::i18n::tf("Exited with code {}", &[&code]),
+            _ => super::container_browser_glue::state_label(&self.state),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -56,7 +85,7 @@ pub struct Local {
     section: Section,
     navigation: u64,
     linked_container: Option<String>,
-    logs: Option<(String, String)>,
+    logs: Option<(String, LogTail)>,
     error: Option<String>,
     working: bool,
     task: Option<gpui::Task<()>>,
@@ -66,10 +95,11 @@ pub struct Local {
 pub(super) enum Request {
     Refresh,
     Boot,
+    Project(String, &'static str),
     Create(Vec<String>),
     Start(String),
     Stop(String),
-    Logs(String),
+    Logs(String, Option<LogTail>),
 }
 
 const ENGINE: &str = "http://localhost";
@@ -84,25 +114,39 @@ fn response(result: reqwest::Result<reqwest::blocking::Response>) -> Result<reqw
     Err(format!("{status} {detail}"))
 }
 
-fn recent_logs(mut stream: impl Read) -> Result<String, String> {
-    let mut recent = std::collections::VecDeque::new();
-    let mut header = [0u8; 8];
-    let mut bytes = [0u8; 8192];
-    while stream.read(&mut header[..1]).map_err(|e| e.to_string())? != 0 {
-        stream.read_exact(&mut header[1..]).map_err(|e| e.to_string())?;
-        let mut remaining = u32::from_be_bytes(header[4..].try_into().unwrap()) as usize;
-        while remaining > 0 {
-            let count = remaining.min(bytes.len());
-            stream.read_exact(&mut bytes[..count]).map_err(|e| e.to_string())?;
-            recent.extend(&bytes[..count]);
-            recent.drain(..recent.len().saturating_sub(65536));
-            remaining -= count;
-        }
-    }
-    Ok(crate::container_logs::clean(&String::from_utf8_lossy(recent.make_contiguous())))
+#[derive(Clone, Default)]
+pub(super) struct LogTail {
+    bytes: std::collections::VecDeque<u8>,
+    offset: u64,
+    text: String,
 }
 
-type Snapshot = (Option<Inventory>, Option<(String, String)>);
+impl LogTail {
+    fn append(&mut self, mut stream: impl Read) -> Result<(), String> {
+        let initial = self.offset;
+        let recent = &mut self.bytes;
+        let mut header = [0u8; 8];
+        let mut bytes = [0u8; 8192];
+        while stream.read(&mut header[..1]).map_err(|e| e.to_string())? != 0 {
+            stream.read_exact(&mut header[1..]).map_err(|e| e.to_string())?;
+            let mut remaining = u32::from_be_bytes(header[4..].try_into().unwrap()) as usize;
+            self.offset += 8 + remaining as u64;
+            while remaining > 0 {
+                let count = remaining.min(bytes.len());
+                stream.read_exact(&mut bytes[..count]).map_err(|e| e.to_string())?;
+                recent.extend(&bytes[..count]);
+                recent.drain(..recent.len().saturating_sub(65536));
+                remaining -= count;
+            }
+        }
+        if self.offset != initial {
+            self.text = crate::container_logs::clean(&String::from_utf8_lossy(recent.make_contiguous()));
+        }
+        Ok(())
+    }
+}
+
+type Snapshot = (Option<Inventory>, Option<(String, LogTail)>);
 
 fn request(action: Request) -> Result<Snapshot, String> {
     let root = std::env::var_os("CODEYARD_RUNTIME_STORE")
@@ -124,15 +168,40 @@ fn request(action: Request) -> Result<Snapshot, String> {
     let mut logs = None;
     match action {
         Request::Refresh | Request::Boot => {}
+        Request::Project(project, action) => {
+            // Compose can start and stop existing services by project label alone.
+            let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("codeyard-runtime");
+            let output = std::process::Command::new(helper)
+                .args(["compose", "--project-name", &project, action])
+                .env_remove("COMPOSE_FILE")
+                .env("COMPOSE_DISABLE_ENV_FILE", "1")
+                .current_dir(directory.path())
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+            }
+        }
         Request::Start(id) => {
             response(client.post(format!("{ENGINE}/containers/{id}/start")).send())?;
         }
         Request::Stop(id) => {
             response(client.post(format!("{ENGINE}/containers/{id}/stop")).send())?;
         }
-        Request::Logs(id) => {
-            let res = response(client.get(format!("{ENGINE}/containers/{id}/logs?stdout=1&stderr=1")).send())?;
-            logs = Some((id, recent_logs(res)?));
+        Request::Logs(id, previous) => {
+            let mut tail = previous.unwrap_or_default();
+            let res =
+                client.get(format!("{ENGINE}/containers/{id}/logs?stdout=1&stderr=1&codeyard-offset={}", tail.offset)).send().map_err(|e| e.to_string())?;
+            if res.status() != reqwest::StatusCode::NOT_FOUND {
+                let res = response(Ok(res))?;
+                let start = res.headers().get("X-Codeyard-Log-Offset").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
+                if start != Some(tail.offset) {
+                    tail = LogTail::default();
+                }
+                tail.append(res)?;
+                logs = Some((id, tail));
+            }
         }
         Request::Create(args) => {
             let (image, cmd) = args.split_first().ok_or("Missing image name")?;
@@ -193,7 +262,7 @@ impl Workbench {
         let refresh = matches!(action, Request::Refresh);
         let creating = matches!(action, Request::Create(_));
         let navigation = local.navigation;
-        local.working = !refresh;
+        local.working = !refresh && !matches!(action, Request::Logs(_, Some(_)));
         let work = cx.background_executor().spawn(async move { request(action) });
         local.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -221,14 +290,17 @@ impl Workbench {
                     && let Some(row) = local.inventory.as_ref().and_then(|inventory| inventory.containers.iter().find(|r| r.id == id))
                 {
                     local.section = if row.project.is_empty() { Section::Containers } else { Section::Compose };
-                    this.local_request(Request::Logs(id), cx);
+                    this.local_request(Request::Logs(id, None), cx);
                     return;
                 }
+                let interval = if local.logs.is_some() { 1 } else { 4 };
                 local.timer = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    cx.background_executor().timer(Duration::from_secs(interval)).await;
                     let _ = this.update(cx, |this, cx| {
                         if this.tabs.page_active && matches!(this.tabs.page, Some(Page::Containers)) {
-                            this.local_request(Request::Refresh, cx);
+                            let action =
+                                this.remote.docker.local.logs.as_ref().map_or(Request::Refresh, |(id, tail)| Request::Logs(id.clone(), Some(tail.clone())));
+                            this.local_request(action, cx);
                         }
                     });
                 }));
@@ -262,7 +334,7 @@ impl Workbench {
         );
         if !local.working {
             if section == Section::Compose {
-                let label = crate::i18n::t("Start Compose Project");
+                let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
             } else {
                 let label = crate::i18n::t("Run image…");
@@ -355,11 +427,7 @@ impl Workbench {
             list = list
                 .child(crumb.child(icon("chevron-right", 12., p.text_muted)).child(row.name.clone()))
                 .child(div().mt(px(16.)).text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
-                .child(div().py(px(8.)).text_size(px(text::SM.0)).text_color(c(p.text_muted)).child(format!(
-                    "{} · {}",
-                    row.detail,
-                    super::container_browser_glue::state_label(&row.state)
-                )));
+                .child(div().py(px(8.)).text_size(px(text::SM.0)).text_color(c(p.text_muted)).child(format!("{} · {}", row.detail, row.state_label())));
             let copy = crate::i18n::t("Copy container ID");
             let identifier = id.clone();
             let mut metadata = div().flex().flex_wrap().items_center().gap(px(8.)).child(control(
@@ -371,8 +439,32 @@ impl Workbench {
                 cx,
                 move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(identifier.clone())),
             ));
+            if row.supports_exec {
+                let terminal_id = id.clone();
+                let label = crate::i18n::t("Terminal");
+                metadata = metadata.child(control("runtime-terminal".into(), label, label.into(), false, p, cx, move |w, win, cx| {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let launch = crate::terminal::Launch {
+                            shell: Some(exe.with_file_name("codeyard-runtime").to_string_lossy().into_owned()),
+                            args: Some(vec!["exec".into(), "-it".into(), terminal_id.clone(), "/bin/sh".into()]),
+                            ..Default::default()
+                        };
+                        w.new_terminal_launch(None, launch, win, cx);
+                    }
+                }));
+                let alias = format!("container-runtime:codeyard/{id}");
+                let label = crate::i18n::t("Open files");
+                metadata = metadata.child(control("runtime-files".into(), label, label.into(), false, p, cx, move |w, win, cx| {
+                    if !w.refuse_if_dirty(cx) {
+                        w.connect(alias.clone(), win, cx);
+                    }
+                }));
+            }
             if !row.ports.is_empty() {
                 metadata = metadata.child(row.ports.join(" · "));
+            }
+            if let Some(usage) = row.usage() {
+                metadata = metadata.child(usage);
             }
             list = list.child(metadata);
             let again = crate::i18n::t("Refresh");
@@ -385,12 +477,12 @@ impl Workbench {
                     false,
                     p,
                     cx,
-                    move |w, _, cx| w.local_request(Request::Logs(identifier.clone()), cx),
+                    move |w, _, cx| w.local_request(Request::Logs(identifier.clone(), None), cx),
                 )))
-                .child(div().p(px(12.)).rounded(px(4.)).bg(c(p.surface)).text_size(px(text::SM.0)).child(if logs.is_empty() {
+                .child(div().p(px(12.)).rounded(px(4.)).bg(c(p.surface)).text_size(px(text::SM.0)).child(if logs.text.is_empty() {
                     crate::i18n::t("No log output yet.").to_owned()
                 } else {
-                    logs.clone()
+                    logs.text.clone()
                 }));
         } else if let Some(data) = &local.inventory {
             let rows = match section {
@@ -421,7 +513,27 @@ impl Workbench {
             {
                 if section == Section::Compose && previous != row.project {
                     previous = &row.project;
-                    list = list.child(div().py(px(8.)).text_size(px(text::SM.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(previous.to_owned()));
+                    let mut group = div()
+                        .py(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().text_size(px(text::SM.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(previous.to_owned()));
+                    if !local.working {
+                        for (action, label) in [("start", crate::i18n::t("Start")), ("stop", crate::i18n::t("Stop"))] {
+                            let project = row.project.clone();
+                            group = group.child(control(
+                                format!("runtime-project-{action}-{project}"),
+                                label,
+                                format!("{label} {project}"),
+                                false,
+                                p,
+                                cx,
+                                move |w, _, cx| w.local_request(Request::Project(project.clone(), action), cx),
+                            ));
+                        }
+                    }
+                    list = list.child(group);
                 }
                 count += 1;
                 let glyph = match section {
@@ -450,6 +562,16 @@ impl Workbench {
                 if !row.ports.is_empty() {
                     line = line.child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(row.ports.join(" · ")));
                 }
+                if let Some(usage) = row.usage() {
+                    line = line.child(div().text_size(px(text::XS.0)).child(usage));
+                }
+                if let Some(size) = row.allocated_bytes {
+                    let mib = format!("{:.1}", size as f64 / 1048576.0);
+                    line = line.child(div().text_size(px(text::XS.0)).child(crate::i18n::tf("{} MiB on disk", &[&mib])));
+                }
+                if !row.used_by.is_empty() {
+                    line = line.child(div().text_size(px(text::XS.0)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])));
+                }
                 if section == Section::Images && !local.working {
                     let name = row.name.clone();
                     let label = crate::i18n::t("Run");
@@ -459,12 +581,7 @@ impl Workbench {
                 }
                 if !row.state.is_empty() {
                     let running = row.state == "running";
-                    line = line.child(
-                        div()
-                            .text_size(px(text::XS.0))
-                            .text_color(c(if running { p.success } else { p.text_muted }))
-                            .child(super::container_browser_glue::state_label(&row.state)),
-                    );
+                    line = line.child(div().text_size(px(text::XS.0)).text_color(c(if running { p.success } else { p.text_muted })).child(row.state_label()));
                     if !local.working {
                         let label = if running { crate::i18n::t("Stop") } else { crate::i18n::t("Start") };
                         let id = row.id.clone();
@@ -474,7 +591,7 @@ impl Workbench {
                         let (id, name) = (row.id.clone(), row.name.clone());
                         let label = crate::i18n::t("Logs");
                         line = line.child(control(format!("runtime-logs-{id}"), label, format!("{} · {}", name, label), false, p, cx, move |w, _, cx| {
-                            w.local_request(Request::Logs(id.clone()), cx)
+                            w.local_request(Request::Logs(id.clone(), None), cx)
                         }));
                     }
                 }
@@ -513,10 +630,13 @@ mod tests {
             frames.extend((payload.len() as u32).to_be_bytes());
             frames.extend(payload);
         }
-        let logs = recent_logs(frames.as_slice()).unwrap();
+        let mut tail = LogTail::default();
+        tail.append(frames.as_slice()).unwrap();
+        assert_eq!(tail.offset, frames.len() as u64);
+        let logs = tail.text;
         assert_eq!(logs.len(), 65536);
         assert!(logs.ends_with("stderr"));
-        assert!(recent_logs(&frames[..frames.len() - 1]).is_err());
+        assert!(LogTail::default().append(&frames[..frames.len() - 1]).is_err());
     }
 
     #[gpui::test]
@@ -541,7 +661,12 @@ mod tests {
         press(cx, "runtime-image-alpine:3.22.8");
         wb.update_in(cx, |w, win, cx| {
             w.close_overlay(win, cx);
-            w.finish_input(InputPurpose::LocalRuntimeImage, "alpine sh -c 'echo panel-verified; sleep 90'".into(), win, cx);
+            w.finish_input(
+                InputPurpose::LocalRuntimeImage,
+                "alpine sh -c 'echo panel-file >/tmp/panel.txt; echo panel-verified; sleep 3; echo live-verified; sleep 180'".into(),
+                win,
+                cx,
+            );
         });
         crate::qa_integration_tests::wait_secs(cx, 15, "created container", |cx| {
             wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|i| i.containers.len() == 1))
@@ -553,11 +678,15 @@ mod tests {
             cx,
             15,
             "guest output",
-            |_| matches!(request(Request::Logs(id.clone())),Ok((_,Some((_,s)))) if s.contains("panel-verified")),
+            |_| matches!(request(Request::Logs(id.clone(), None)),Ok((_,Some((_,s)))) if s.text.contains("panel-verified")),
         );
         press(cx, &format!("runtime-logs-{id}"));
         crate::qa_integration_tests::wait_secs(cx, 5, "container logs", |cx| {
-            wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.contains("panel-verified")))
+            wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("panel-verified")))
+        });
+        crate::qa_integration_tests::wait_secs(cx, 10, "automatic log update", |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("live-verified")))
         });
         press(cx, "runtime-back");
         press(cx, &label);
@@ -567,6 +696,31 @@ mod tests {
         press(cx, &label);
         crate::qa_integration_tests::wait_secs(cx, 15, "container restarted", |cx| {
             wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].state == "running")
+        });
+        press(cx, &format!("runtime-logs-{id}"));
+        crate::qa_integration_tests::wait_secs(cx, 10, "terminal available", |cx| cx.debug_bounds("runtime-terminal").is_some());
+        press(cx, "runtime-terminal");
+        let terminal = wb.read_with(cx, |w, _| w.terminals.last().unwrap().clone());
+        crate::qa_integration_tests::type_line(cx, "cat /tmp/panel.txt");
+        crate::qa_integration_tests::wait_secs(cx, 15, "shell inside selected container", |cx| {
+            terminal.read_with(cx, |t, _| t.screen_text().lines().any(|l| l.trim() == "panel-file"))
+        });
+        wb.update(cx, |w, cx| {
+            w.chrome.panel_open = false;
+            cx.notify();
+        });
+        press(cx, "runtime-files");
+        crate::qa_integration_tests::wait_secs(cx, 90, "container filesystem connected", |cx| {
+            wb.read_with(cx, |w, _| {
+                if let Conn::Failed { message, .. } = &w.remote.conn {
+                    panic!("container connection failed: {message}");
+                }
+                matches!(&w.remote.conn, Conn::Connected{alias} if alias==&format!("container-runtime:codeyard/{id}"))
+            })
+        });
+        wb.update_in(cx, |w, win, cx| w.open_file_in_root("/tmp/panel.txt".into(), win, cx));
+        crate::qa_integration_tests::wait_secs(cx, 15, "container file opened", |cx| {
+            wb.read_with(cx, |w, cx| w.active_editor().is_some_and(|ed| ed.read(cx).text() == "panel-file\n"))
         });
     }
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/go-containerregistry/pkg/name"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -132,6 +134,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, object{"Version": "0.1.0", "ApiVersion": apiVersion, "MinAPIVersion": "1.44", "Os": "linux", "Arch": "arm64", "Platform": object{"Name": "Codeyard Runtime"}})
 	case path == "/info" && method == "GET":
 		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": "aarch64", "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": 1, "MemTotal": 1024 << 20})
+	case path == "/auth" && method == "POST":
+		registryLogin(w, r)
+	case path == "/build" && method == "POST":
+		e.buildImage(w, r)
+	case path == "/images/load" && method == "POST":
+		e.loadArchive(w, r)
 	case path == "/images/create" && method == "POST":
 		image := q.Get("fromImage")
 		if tag := q.Get("tag"); tag != "" {
@@ -141,12 +149,53 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				image += ":" + tag
 			}
 		}
-		record, err := pull(r.Context(), filepath.Join(e.root, "images"), image, true)
+		auth, err := registryAuth(r.Header.Get("X-Registry-Auth"))
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		record, err := pull(r.Context(), filepath.Join(e.root, "images"), image, true, auth)
 		if err != nil {
 			problem(w, 502, err)
 			return
 		}
 		reply(w, 200, object{"status": "Image ready", "id": record.ID})
+	case strings.HasPrefix(path, "/images/") && method == "POST" && (strings.HasSuffix(path, "/tag") || strings.HasSuffix(path, "/push")):
+		source := strings.TrimPrefix(path, "/images/")
+		split := strings.LastIndexByte(source, '/')
+		source, action := source[:split], source[split+1:]
+		repo := source
+		if action == "tag" {
+			repo = q.Get("repo")
+		}
+		if tag := q.Get("tag"); tag != "" {
+			repo += ":" + tag
+		}
+		target, err := name.NewTag(repo)
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		dir := filepath.Join(e.root, "images")
+		if action == "tag" {
+			if err := tagImage(dir, source, target); err != nil {
+				problem(w, 400, err)
+				return
+			}
+			w.WriteHeader(201)
+			return
+		}
+		auth, err := registryAuth(r.Header.Get("X-Registry-Auth"))
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		digest, err := pushImage(r.Context(), dir, target, auth)
+		if err != nil {
+			problem(w, 502, err)
+			return
+		}
+		reply(w, 200, object{"status": digest, "aux": object{"Digest": digest, "Tag": target.TagStr()}})
 	case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/json") && method == "GET":
 		image := strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/json")
 		record, err := readImage(filepath.Join(e.root, "images"), image)
@@ -188,6 +237,30 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c := &container{ID: id, Name: name, Status: "created", Spec: s, ImageID: img.ID, Created: time.Now().UTC(), done: make(chan struct{}), changed: make(chan struct{})}
+		c.Backend = s.Labels["io.codeyard.runtime"]
+		if s.buildxWorker() {
+			c.Backend = "dedicated"
+		}
+		if c.Backend == "" {
+			c.Backend = "shared"
+			// Preserve connectivity when adding a service to a pre-upgrade project.
+			netName := s.HostConfig.NetworkMode
+			for k := range s.NetworkingConfig.EndpointsConfig {
+				netName = k
+			}
+			if n := e.network(netName); n != nil && n.Name != "bridge" {
+				for _, peer := range e.containers {
+					if peer.NetworkID == n.ID && !peer.sharedGuest() {
+						c.Backend = "dedicated"
+						break
+					}
+				}
+			}
+		}
+		if c.Backend != "shared" && c.Backend != "dedicated" {
+			problem(w, 400, "unknown Codeyard runtime mode")
+			return
+		}
 		if err = e.assignNetwork(c); err != nil {
 			problem(w, 400, err)
 			return
@@ -223,6 +296,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			result = append(result, object{"Id": c.ID, "Names": []string{"/" + c.Name}, "Image": c.Spec.Image, "ImageID": c.ImageID, "Created": c.Created.Unix(), "State": c.Status, "Status": c.Status, "Labels": c.Spec.Labels, "Command": strings.Join(c.Spec.Cmd, " "), "Ports": portSummary(c), "Mounts": mountSummary(c), "NetworkSettings": object{"Networks": e.networksFor(c)}})
 		}
 		reply(w, 200, result)
+	case strings.HasPrefix(path, "/exec/"):
+		e.execAction(w, r, strings.TrimPrefix(path, "/exec/"))
 	case strings.HasPrefix(path, "/containers/"):
 		key, action, _ := strings.Cut(strings.TrimPrefix(path, "/containers/"), "/")
 		e.containerAction(w, r, key, action)
@@ -240,6 +315,33 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		return
 	}
 	switch r.Method + " " + action {
+	case "POST rename":
+		defer e.mu.Unlock()
+		next := r.URL.Query().Get("name")
+		if !validName.MatchString(next) {
+			problem(w, 400, "invalid container name")
+			return
+		}
+		if other := e.lookup(next); other != nil && other != c {
+			problem(w, 409, "container name already in use")
+			return
+		}
+		previous := c.Name
+		c.Name = next
+		if err := e.save(c); err != nil {
+			c.Name = previous
+			problem(w, 500, err)
+			return
+		}
+		if n := e.networks[c.NetworkID]; n != nil {
+			if err := e.writeHosts(n); err != nil {
+				c.Name = previous
+				_ = e.save(c)
+				problem(w, 500, err)
+				return
+			}
+		}
+		w.WriteHeader(204)
 	case "GET json":
 		defer e.mu.Unlock()
 		reply(w, 200, object{"Id": c.ID, "Name": "/" + c.Name, "Created": c.Created, "Image": c.ImageID, "Config": c.Spec, "HostConfig": c.Spec.HostConfig,
@@ -319,8 +421,62 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			return
 		}
 		w.WriteHeader(204)
-	case "GET logs":
+	case "PUT archive":
+		defer e.mu.Unlock()
+		if c.Status == "running" || c.sharedGuest() {
+			problem(w, 409, "offline archive import requires a stopped dedicated container")
+			return
+		}
+		if err := e.queueArchive(c, r); err != nil {
+			problem(w, 400, err)
+			return
+		}
+		w.WriteHeader(200)
+	case "POST exec":
+		defer e.mu.Unlock()
+		e.createExec(w, r, c)
+	case "GET stats":
+		if c.Status != "running" {
+			e.mu.Unlock()
+			problem(w, 409, "stats require a running container")
+			return
+		}
+		id, name, control := c.ID, c.Name, c.control
 		e.mu.Unlock()
+		e.containerStats(w, r, id, name, control)
+	case "GET logs":
+		path := e.path(c, "log")
+		e.mu.Unlock()
+		if offset := r.URL.Query().Get("codeyard-offset"); offset != "" {
+			start, err := strconv.ParseInt(offset, 10, 64)
+			if err != nil || start < 0 {
+				problem(w, 400, "invalid log offset")
+				return
+			}
+			file, err := os.Open(path)
+			if os.IsNotExist(err) {
+				w.Header().Set("X-Codeyard-Log-Offset", "0")
+				w.WriteHeader(200)
+				return
+			}
+			if err != nil {
+				problem(w, 500, err)
+				return
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil {
+				problem(w, 500, err)
+				return
+			}
+			if start > info.Size() {
+				start = 0
+			}
+			w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
+			w.Header().Set("X-Codeyard-Log-Offset", strconv.FormatInt(start, 10))
+			_, _ = io.Copy(w, io.NewSectionReader(file, start, info.Size()-start))
+			return
+		}
 		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
 		follow := r.URL.Query().Get("follow")
 		_ = e.stream(c, w, follow == "1" || follow == "true", r.Context().Done())
@@ -396,6 +552,7 @@ func serve(root string, args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	e.stop = cancel
+
 	go func() { <-ctx.Done(); server.Close() }()
 	fmt.Fprintln(os.Stderr, "Codeyard Runtime listening on", path)
 	stopMenu := startMenu(exe, root, path)

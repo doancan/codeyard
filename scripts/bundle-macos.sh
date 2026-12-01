@@ -88,6 +88,7 @@ mkdir -p "$menu/Contents/MacOS"
 cp runtime/menubar/Info.plist "$menu/Contents/"
 xcrun swiftc -O -target arm64-apple-macos11 -framework AppKit runtime/menubar/main.swift -o "$menu/Contents/MacOS/codeyard-runtime-menu"
 cp -R "$runtime_dir/guest" "$APP/Contents/Resources/runtime"
+cp -R "$runtime_dir/agents" "$APP/Contents/Resources/agents"
 # `cyx`, the extension authors' tool: beside the app so it finds it, and linked into PATH by
 # "Extensions: Install cyx Command in PATH".
 cp "$release_dir/cyx" "$APP/Contents/MacOS/cyx"

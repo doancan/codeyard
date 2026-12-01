@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boot actual guests and check the same executable used by the Containers panel."""
 import argparse
+import atexit
 import os
 import http.client
 from pathlib import Path
@@ -17,7 +18,17 @@ parser.add_argument("--registry", action="store_true", help="also pull an image 
 args = parser.parse_args()
 runner = str(args.runner.resolve())
 store = tempfile.TemporaryDirectory(prefix="cy-runtime-", dir="/tmp")
-environment = dict(os.environ, CODEYARD_RUNTIME_STORE=store.name, PATH="/usr/bin:/bin")
+docker_config = Path(store.name, "docker-config")
+docker_config.mkdir()
+environment = dict(os.environ, DOCKER_CONFIG=str(docker_config), CODEYARD_RUNTIME_STORE=store.name, PATH="/usr/bin:/bin")
+
+
+def cleanup():
+    subprocess.run([runner, "shutdown"], env=environment, timeout=25, check=True)
+    store.cleanup()
+
+
+atexit.register(cleanup)
 
 
 def run(*arguments, timeout=30):
@@ -70,7 +81,7 @@ with tempfile.TemporaryDirectory() as directory:
                     time.sleep(.2)
         finally:
             service.terminate()
-            service.wait(timeout=10)
+            service.wait(timeout=20)
 
 name = "codeyard-test-" + uuid.uuid4().hex
 volume = Path(store.name) / "volumes" / name
@@ -80,5 +91,6 @@ try:
 finally:
     if volume.is_dir():
         shutil.rmtree(volume)
-store.cleanup()
+cleanup()
+atexit.unregister(cleanup)
 print("Codeyard Runtime guest checks passed")

@@ -42,7 +42,7 @@ final class Volume {
 
     // Publish only a completely formatted, never-mounted filesystem. The lock
     // also serializes first use by independent engine and runner processes.
-    private static func cloneEmptyRoot(in store: URL, to destination: URL) throws -> Bool {
+    static func cloneEmptyRoot(in store: URL, to destination: URL) throws -> Bool {
         let files = FileManager.default
         let cache = store.appendingPathComponent("root-templates")
         try files.createDirectory(at: cache, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -71,7 +71,7 @@ final class Volume {
         formatter.executableURL = Bundle.main.executableURL
         formatter.arguments = ["prepare-root-template", staging.path]
         var environment = ProcessInfo.processInfo.environment
-        for key in ["CODEYARD_RUNTIME_MANAGED", "CODEYARD_RUNTIME_ROOT_VOLUME", "CODEYARD_RUNTIME_OVERRIDES", "CODEYARD_RUNTIME_IP", "CODEYARD_RUNTIME_HOSTS"] {
+        for key in ["CODEYARD_RUNTIME_MANAGED", "CODEYARD_RUNTIME_ROOT_VOLUME", "CODEYARD_RUNTIME_OVERRIDES", "CODEYARD_RUNTIME_IP", "CODEYARD_RUNTIME_HOSTS", "CODEYARD_RUNTIME_CONTROL", "CODEYARD_RUNTIME_BUILDER", "CODEYARD_RUNTIME_INBOX", "CODEYARD_RUNTIME_NETWORK_NONE"] {
             environment.removeValue(forKey: key)
         }
         formatter.environment = environment

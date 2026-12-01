@@ -42,15 +42,11 @@ func (e *engine) network(name string) *projectNetwork {
 
 func (e *engine) assignNetwork(c *container) error {
 	name := c.Spec.HostConfig.NetworkMode
-	if c.Spec.Labels["io.codeyard.runtime"] == "shared" {
-		spec := c.Spec
-		h := spec.HostConfig
-		if name != "none" || !h.AutoRemove || len(h.Binds)+len(h.Mounts)+len(h.PortBindings)+len(spec.NetworkingConfig.EndpointsConfig) != 0 ||
-			len(spec.Env)+len(spec.Entrypoint) != 0 || spec.User != "" || spec.WorkingDir != "" ||
-			c.ImageID != bundledAlpineID {
-			return fmt.Errorf("shared mode supports temporary bundled Alpine containers with --rm --network none, without custom environment, user, mounts, entrypoint or working directory")
+	if c.sharedGuest() {
+		if _, err := sharedVolumes(c); err != nil {
+			return err
 		}
-		return nil
+
 	}
 	points := c.Spec.NetworkingConfig.EndpointsConfig
 	if len(points) > 1 {
@@ -66,7 +62,10 @@ func (e *engine) assignNetwork(c *container) error {
 		return nil
 	}
 	if name == "" || name == "default" || name == "bridge" {
-		return nil
+		if !c.sharedGuest() {
+			return nil
+		}
+		name = "bridge"
 	}
 	n := e.network(name)
 	if n == nil {
@@ -98,6 +97,9 @@ func (e *engine) assignNetwork(c *container) error {
 }
 
 func (e *engine) writeHosts(n *projectNetwork) error {
+	if n.Name == "bridge" {
+		return os.MkdirAll(filepath.Join(e.root, "networks", n.ID), 0755)
+	}
 	var rows []string
 	for _, c := range e.containers {
 		if c.NetworkID == n.ID {
@@ -107,6 +109,9 @@ func (e *engine) writeHosts(n *projectNetwork) error {
 	sort.Strings(rows)
 	dir := filepath.Join(e.root, "networks", n.ID, "dns")
 	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(dir, ".hosts-")
@@ -222,6 +227,16 @@ func (e *engine) loadNetworks() error {
 		if err := e.writeHosts(&n); err != nil {
 			return err
 		}
+	}
+	if e.network("bridge") == nil {
+		n := &projectNetwork{ID: digestName("codeyard default bridge"), Name: "bridge", Driver: "bridge", Scope: "local"}
+		if err := e.writeHosts(n); err != nil {
+			return err
+		}
+		if err := atomicJSON(filepath.Join(dir, n.ID, "network.json"), n); err != nil {
+			return err
+		}
+		e.networks[n.ID] = n
 	}
 	return nil
 }

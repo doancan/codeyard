@@ -708,6 +708,7 @@ Comparing contents… {0} of {1}
 Comparing database structures…	
 Comparing schemas…	
 Comparing table data…	
+Completed (exit 0)	
 Compose project	
 Compound “{}” has no configurations	
 Configure Tasks…	
@@ -1466,6 +1467,7 @@ Exclusion
 Existing custom server commands are preserved. Services start only in trusted folders. Closing this tab cancels an installation that has not reached activation.	
 Existing rows receive the displayed defaults for newly added required columns.	
 Exit	
+Exited with code {}	
 Expand	
 Expand All Files	
 Expand All Inside	
@@ -3696,6 +3698,7 @@ Start the local runtime to view its resources.
 Start the new branch from…	
 Start this container?	
 Start transfer job	
+Start workspace Compose project	
 Started with --no-extensions: no extension is loaded.	
 Started {}	
 Starting preview…	
@@ -5508,3 +5511,5 @@ your words
 ★ Added to favorites: {}	
 ★ Favorites	
 ✗ {} failed	
+{} MiB on disk	
+Used by {}	

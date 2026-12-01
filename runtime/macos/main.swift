@@ -15,7 +15,7 @@ let resources = runner.lastPathComponent == "MacOS"
     : runner.appendingPathComponent("guest")
 if #unavailable(macOS 13) { fail("Codeyard Runtime requires macOS 13 or later") }
 let engine = runner.appendingPathComponent("codeyard-runtime-engine")
-if ["serve", "compose", "shutdown", "shared-run"].contains(CommandLine.arguments.dropFirst().first ?? "") || Array(CommandLine.arguments.dropFirst().prefix(2)) == ["run", "--shared"] {
+if ["serve", "compose", "context", "exec", "shutdown", "shared-run"].contains(CommandLine.arguments.dropFirst().first ?? "") || (CommandLine.arguments.dropFirst().first == "run" && ProcessInfo.processInfo.environment["CODEYARD_RUNTIME_MANAGED"] != "1") {
     execv(engine.path, CommandLine.unsafeArgv)
     fail("could not start the Codeyard Runtime API server")
 }
@@ -64,10 +64,15 @@ final class Guest: NSObject, VZVirtualMachineDelegate {
 
 do {
     let arguments = Array(CommandLine.arguments.dropFirst())
+    if arguments.count == 3 && arguments[0] == "clone-empty-disk" {
+        let cloned = try Volume.cloneEmptyRoot(in: URL(fileURLWithPath: arguments[1]), to: URL(fileURLWithPath: arguments[2]))
+        finish(cloned ? 0 : 2)
+    }
     let preparingTemplate = arguments.count == 2 && arguments[0] == "prepare-root-template"
     let shared = arguments.count == 2 && arguments[0] == "shared-guest"
     var options = try RunOptions((preparingTemplate || shared) ? ["run", "alpine", "true"] : arguments)
     var forwarders = try options.ports.map(PortForward.init)
+    if let path = ProcessInfo.processInfo.environment["CODEYARD_RUNTIME_CONTROL"] { forwarders.append(try PortForward(privateSocket: path, vsockPort: 131072)) }
     if shared { forwarders.append(try PortForward(privateSocket: arguments[1])) }
     let initrd = scratch.appendingPathComponent("initramfs")
     try files.copyItem(at: resources.appendingPathComponent("initramfs"), to: initrd)
@@ -132,11 +137,23 @@ do {
         }
         setup += "/codeyard-agent volume " + device + " " + quote(share.destination) + (share.readOnly ? " ro\n" : " rw\n")
     }
+    if environment["CODEYARD_RUNTIME_CONTROL"] != nil {
+        setup += "mount -t cgroup2 none /sys/fs/cgroup\necho '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control\nmkdir -p /sys/fs/cgroup/codeyard-workload/processes\n"
+        setup += "/sbin/modprobe vmw_vsock_virtio_transport\nmkdir -p /dev/pts; mount -t devpts devpts /dev/pts -o mode=0620,ptmxmode=0666\n/codeyard-agent control &\n"
+    }
+    if environment["CODEYARD_RUNTIME_BUILDER"] == "1" {
+        setup += "mount -t cgroup2 none /workload/sys/fs/cgroup\n"
+        setup += "mkdir -p /workload/dev/pts; mount -t devpts devpts /workload/dev/pts -o mode=0620,ptmxmode=0666\n"
+        setup += "ln -sf pts/ptmx /workload/dev/ptmx\n"
+    }
     if !options.ports.isEmpty {
         setup += "/sbin/modprobe vmw_vsock_virtio_transport\n"
         for port in Set(options.ports.map(\.guest)) {
             setup += "/codeyard-agent forward \(port) &\n"
         }
+    }
+    if environment["CODEYARD_RUNTIME_INBOX"] != nil {
+        setup += "/sbin/modprobe virtiofs\nmkdir /inbox; mount -t virtiofs -o nodev,nosuid,noexec codeyard-inbox /inbox\n/codeyard-agent import-inbox\numount /inbox\n"
     }
     let offline = environment["CODEYARD_RUNTIME_NETWORK_NONE"] == "1" || shared
     if offline { try archive.write(contentsOf: entry("codeyard-offline", Data())) }
@@ -165,13 +182,33 @@ do {
     config.memorySize = 1024 * 1024 * 1024
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
-    config.networkDevices = offline ? [] : [network]
+    config.networkDevices = offline && !shared ? [] : [network]
     if projectIP != nil {
         let device = VZVirtioNetworkDeviceConfiguration()
         device.attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: FileHandle(fileDescriptor: 3, closeOnDealloc: true))
         config.networkDevices.append(device)
     }
     if !forwarders.isEmpty { config.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
+    if #available(macOS 12, *), shared, let store = environment["CODEYARD_RUNTIME_STORE"] {
+        let images = URL(fileURLWithPath: store).appendingPathComponent("images")
+        try files.createDirectory(at: images, withIntermediateDirectories: true)
+        let device = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-images")
+        device.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: images, readOnly: true))
+        let volumeURL = URL(fileURLWithPath: store).appendingPathComponent("volumes")
+        try files.createDirectory(at: volumeURL, withIntermediateDirectories: true)
+        let volumesDevice = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-volumes")
+        volumesDevice.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: volumeURL, readOnly: false))
+        let rootsURL = URL(fileURLWithPath: store).appendingPathComponent("shared-roots")
+        try files.createDirectory(at: rootsURL, withIntermediateDirectories: true)
+        let rootsDevice = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-roots")
+        rootsDevice.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: rootsURL, readOnly: false))
+        config.directorySharingDevices = [device, volumesDevice, rootsDevice]
+        for slot in 0..<16 {
+            let binds = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-bind-\(slot)")
+            binds.share = VZMultipleDirectoryShare(directories: [:])
+            config.directorySharingDevices.append(binds)
+        }
+    }
     if !options.shares.isEmpty {
         if #available(macOS 12, *) {
             config.directorySharingDevices = options.shares.enumerated().map { index, share in
@@ -180,6 +217,11 @@ do {
                 return device
             }
         } else { fail("directory sharing requires macOS 12 or later") }
+    }
+    if #available(macOS 12, *), let inbox = environment["CODEYARD_RUNTIME_INBOX"] {
+        let upload = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-inbox")
+        upload.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: inbox), readOnly: false))
+        config.directorySharingDevices.append(upload)
     }
     if !imageDisk.isEmpty {
         let disk = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: imageDisk), readOnly: true)
@@ -212,6 +254,33 @@ do {
     try config.validate()
     let machine = VZVirtualMachine(configuration: config)
     let guest = try Guest(FileHandle(forReadingFrom: status))
+    var bindWatcher: DispatchSourceFileSystemObject?
+    if #available(macOS 12, *), shared {
+        let devices = machine.directorySharingDevices.compactMap { $0 as? VZVirtioFileSystemDevice }.filter { $0.tag.hasPrefix("codeyard-bind-") }
+        let directory = URL(fileURLWithPath: arguments[1]).deletingLastPathComponent().appendingPathComponent("binds")
+        let fd = open(directory.path, O_EVTONLY)
+        guard fd >= 0 else { fail("could not watch container binds") }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        struct Bind: Decodable { let path: String; let readOnly: Bool; let key: String }
+        var applied = [String: String]()
+        source.setEventHandler {
+            for device in devices {
+                let slot = String(device.tag.dropFirst("codeyard-bind-".count))
+                let path = directory.appendingPathComponent(slot)
+                if let data = try? Data(contentsOf: path), let bind = try? JSONDecoder().decode(Bind.self, from: data) {
+                    if applied[slot] != bind.key {
+                        device.share = VZMultipleDirectoryShare(directories: [bind.key: VZSharedDirectory(url: URL(fileURLWithPath: bind.path), readOnly: bind.readOnly)])
+                        applied[slot] = bind.key
+                    }
+                } else if applied.removeValue(forKey: slot) != nil {
+                    device.share = VZMultipleDirectoryShare(directories: [:])
+                }
+            }
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        bindWatcher = source
+    }
     machine.delegate = guest
     machine.start { result in
         try? files.removeItem(at: scratch)
@@ -223,7 +292,7 @@ do {
             finish(125)
         }
     }
-    withExtendedLifetime((machine, guest, forwarders, signals, volumes)) { dispatchMain() }
+    withExtendedLifetime((machine, guest, forwarders, signals, volumes, bindWatcher)) { dispatchMain() }
 } catch {
     fputs("codeyard-runtime: \(error.localizedDescription)\n", stderr)
     finish(125)

@@ -5,7 +5,7 @@ Containers**. Open **Container actions…** and choose **Run with Codeyard
 Runtime…** to run an image such as `alpine echo hello`. Choose **Start Compose
 Project** in a folder containing a Compose file to start its services.
 **Show Compose Services**, **Show Compose Logs**, and **Stop Compose Project**
-operate on that project. Command output appears in Output.
+operate on that project. In the Compose inventory, each project row has its own Start and Stop controls. Command output appears in Output.
 
 ## Command line
 
@@ -27,47 +27,33 @@ codeyard-runtime shutdown
 ```
 
 Compose starts the local daemon on demand. To use an existing Docker client,
-start the API in the foreground with `codeyard-runtime serve` or use the daemon
-started by Compose. The socket is private to the current user.
+register the socket with `codeyard-runtime context`. This starts the engine and
+preserves the currently selected Docker context. The socket is private to the current user.
 
 ```sh
-docker -H "unix://$HOME/Library/Application Support/Codeyard/runtime/docker.sock" run --rm alpine echo hello
+codeyard-runtime context
+docker --context codeyard run --rm alpine echo hello
 ```
 
-## Multiple windows and the shared guest preview
+## Multiple windows and the shared guest
 
-Editor windows for the same runtime store connect to one per-user background
-engine over its private Unix socket. Closing an editor leaves API-managed
-containers running. Stopping a container from another window affects the same
-container. Different runtime stores have independent engines and inventories.
-The macOS app displays one Codeyard Runtime menu bar item per running store.
-It lists managed containers, groups Compose services by project, opens their
-details in Codeyard and stops individual containers. Opening the menu reads
-engine metadata while an idle guest stays asleep. Shutting down the runtime
-asks for confirmation and checks that the running container list still matches.
-Quitting the editor keeps the menu available.
+Editor windows for the same store use one per-user background engine and one macOS menu bar item. Closing the editor leaves containers running. The menu shows the current inventory, opens container details in Codeyard, and can stop containers or shut down the engine.
 
-Short offline jobs can opt into one warm Linux VM per engine. The guest opens
-the bundled Alpine image once. Each job uses runc, a private writable OverlayFS
-layer, separate PID, mount and network namespaces, a 128 MiB memory limit, a
-128-process limit and a 64 MiB temporary writable layer. The guest is released
-after one minute without a job. These jobs share a Linux kernel. The dedicated
-VM path remains the default for general workloads including Compose projects.
+New containers and Compose projects use a shared Linux VM by default. A project with existing dedicated containers keeps using the dedicated backend. To select a dedicated VM explicitly, use `codeyard-runtime run --dedicated` or the Docker label `io.codeyard.runtime=dedicated`.
+
+The shared guest uses runc and a private writable OverlayFS root for each container. Short-lived, auto-removed jobs have a 64 MiB temporary writable layer. Retained containers have a persistent ext4 upper layer. The guest caches up to 384 MiB of unpacked registry images in memory and shuts down after one minute without a workload. Each container currently has a 128 MiB memory limit and a 128-process limit.
+
+Each project bridge has its own Linux network namespace. Service names and aliases resolve within the project, outgoing IPv4 traffic uses NAT and published TCP ports listen on macOS loopback. Bind mounts expose individual host directories through VirtioFS. Named volumes share an ext4 disk between containers in the guest. A dedicated VM can attach the same disk after the shared guest releases its last mount.
 
 ```sh
-codeyard-runtime run --shared alpine echo hello
-codeyard-runtime run --shared -d alpine sleep 300
+codeyard-runtime run -d --name web -p 8080:80 busybox:1.37 httpd -f -p 80
+codeyard-runtime run --network none alpine echo offline
+codeyard-runtime run --dedicated alpine echo dedicated
 ```
 
-The detached command prints the container ID. It appears in the local Containers
-panel in every window using this store and is automatically removed on exit.
-In the editor's **Run with Codeyard Runtime…** command, enter
-`--shared -d alpine sleep 300`. With a Docker CLI connected to Codeyard, the
-equivalent command is `docker run --rm -d --network none --label
-io.codeyard.runtime=shared alpine sleep 300`. This preview accepts the bundled
-Alpine image, a command and arguments, with loopback networking and ephemeral
-storage. Use the dedicated mode for published ports, custom environments,
-named volumes, host mounts or a persistent writable root.
+The detached command prints the container ID, which appears in every editor window using this store. The existing `run --shared` shorthand selects the shared guest with offline networking unless a network is supplied explicitly.
+
+The container detail view refreshes logs automatically. Running containers report CPU, memory and process counts through the stats API. The inventory shows allocated disk space and which containers use each image, volume and project network.
 
 ## Execution and storage
 
@@ -78,28 +64,27 @@ Go engine downloads Linux arm64 images and stores verified, flattened image
 layers as a read-only disk. Linux performs all extraction. The offline Alpine
 image is available as `alpine` and `alpine:3.22.8`.
 
-Foreground `run` has an ephemeral writable root. API-managed containers retain
+Foreground `run` registers a managed container and automatically removes it at exit.
+Its logs, running state and stop action are available to other windows and API clients.
+Use `run -d --name NAME IMAGE COMMAND` to detach. API-managed containers retain
 their own ext4 disk until removed. On APFS, the first new managed root in a
 runtime store prepares an empty 2 GiB ext4 template in a short-lived Linux VM.
 The runner publishes it after formatting succeeds. Each new root gets a private
 copy-on-write clone. Filesystems without clone support use the sparse disk and
-guest formatting path. Existing roots reopen directly. Named volumes use separate 2 GiB sparse ext4
-disks and can be attached to one running VM at a time. Bind mounts share an
+guest formatting path. Existing roots reopen directly. Named volumes use separate 2 GiB sparse ext4 disks. Bind mounts share an
 explicit absolute host directory over VirtioFS. The runtime store defaults to
 `~/Library/Application Support/Codeyard/runtime`. Set `CODEYARD_RUNTIME_STORE`
 to an absolute directory to use a separate store.
 
-A VM has one CPU, 1 GiB of memory and an outbound NAT interface. Published TCP
+A dedicated VM has one CPU, 1 GiB of memory and an outbound NAT interface. Published TCP
 ports bind to IPv4 loopback. Each Compose project network has a separate
 Ethernet switch, with service names and aliases supplied via a read-only hosts
 file.
 
-The Docker API subset covers public image pulls and inspection, container
-creation, start, logs, wait, stop and removal, project networks, and named
+The Docker API subset covers image pulls and inspection, container
+creation, start, logs, wait, stop and removal, registry authentication, image tagging and push, project networks, and named
 volumes. Compose projects using prebuilt Linux arm64 images can use these
-operations. BuildKit, Dockerfile builds, interactive TTYs, exec into a running
-container, custom IPAM and multiple networks per container are outside this
-version's coverage.
+operations. The Compose client can build Linux arm64 images from Dockerfiles. The Engine build endpoint runs upstream BuildKit inside a managed VM with persistent cache. An external Compose client with buildx can use its docker-container builder and load the resulting images directly into Codeyard. Run `codeyard-runtime exec -it NAME /bin/sh` for an interactive shell, or choose **Terminal** or **Open files** in the container detail view. Custom IPAM and multiple networks per container remain unsupported.
 
 ## Build and test
 
@@ -109,6 +94,7 @@ On Apple Silicon with Xcode Command Line Tools:
 scripts/build-macos-runtime.sh
 python3 scripts/test-macos-runtime.py target/codeyard-runtime/codeyard-runtime --registry
 python3 scripts/test-macos-runtime-compose.py target/codeyard-runtime/codeyard-runtime
+python3 scripts/test-macos-runtime-build.py target/codeyard-runtime/codeyard-runtime
 ```
 
 The build verifies the Alpine archives and Compose release against pinned
@@ -151,12 +137,20 @@ Measured on 2026-12-01 with an Apple M4 Pro, macOS 27.0.1 and Docker CLI 29.9.1.
 
 | Engine and raw samples | Engine API p50 (ms) | p99 (ms) | Docker CLI p50 (ms) | p99 (ms) |
 |---|---:|---:|---:|---:|
-| [Codeyard Runtime, APFS template](../perf/runtime-codeyard-template-macos.json) | 784.6 | 803.9 | 829.3 | 883.7 |
-| [Codeyard Runtime, before template](../perf/runtime-codeyard-macos.json) | 3903.3 | 3935.6 | 3950.2 | 3983.9 |
-| [Docker Desktop 4.96.0 (243774)](../perf/runtime-docker-desktop-macos.json) | 127.1 | 142.4 | 182.0 | 237.4 |
+| [Codeyard Runtime, shared VM](../perf/runtime-codeyard-shared-default-macos.json) | 29.83 | 42.80 | 82.10 | 88.04 |
+| [Kiri 0.3.0](../perf/runtime-kiri-macos.json) | 28.50 | 47.17 | 41.02 | 90.01 |
+| [Docker Desktop 4.96.0 (243774)](../perf/runtime-docker-desktop-macos.json) | 127.10 | 142.52 | 192.59 | 203.11 |
 
-The first API lifecycle in the fresh template-enabled store took 4880 ms, including
-one-time template generation. Subsequent containers still boot a separate Linux VM.
+The three engines above ran sequentially with the same benchmark. Kiri ran from
+its release disk image with a separate data store and Docker socket. Its own
+published results use a separate measurement setup. On Codeyard, the median
+API wait for the Alpine process was 20.0 ms. Individual request samples are
+included in the linked JSON.
+
+Earlier dedicated-VM measurements on this Mac are available for the
+[APFS template](../perf/runtime-codeyard-template-macos.json) and
+[pre-template engine](../perf/runtime-codeyard-macos.json). Their API medians
+were 784.6 ms and 3903.3 ms respectively.
 
 Both offline modes below used the same bundled Apple Silicon build, Docker client,
 image, loopback-only network and automatic removal. Each API measurement

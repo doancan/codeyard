@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -78,4 +79,31 @@ func compose(root string, args []string) error {
 	os.Unsetenv("DOCKER_TLS_VERIFY")
 	os.Setenv("DOCKER_HOST", "unix://"+socket)
 	return syscall.Exec(plugin, append([]string{plugin}, args...), os.Environ())
+}
+
+// Register the socket without changing which engine the user's CLI selects by default.
+func installContext(root string) error {
+	cli, err := exec.LookPath("docker")
+	if err != nil {
+		cli = "/Applications/Docker.app/Contents/Resources/bin/docker"
+		if _, err := os.Stat(cli); err != nil {
+			return fmt.Errorf("install the Docker CLI to register the codeyard context")
+		}
+	}
+	if err := ensureEngine(root); err != nil {
+		return err
+	}
+	endpoint := "unix://" + filepath.Join(root, "docker.sock")
+	cmd := exec.Command(cli, "context", "create", "codeyard", "--description", "Codeyard Runtime", "--docker", "host="+endpoint)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		current, inspectErr := exec.Command(cli, "context", "inspect", "codeyard", "--format", "{{.Endpoints.docker.Host}}").Output()
+		if inspectErr != nil {
+			return fmt.Errorf("create Docker context: %s: %w", strings.TrimSpace(string(output)), err)
+		}
+		if strings.TrimSpace(string(current)) != endpoint {
+			return fmt.Errorf("existing codeyard Docker context points to %s", strings.TrimSpace(string(current)))
+		}
+	}
+	fmt.Println("docker --context codeyard")
+	return nil
 }

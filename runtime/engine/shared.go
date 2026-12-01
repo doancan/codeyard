@@ -1,14 +1,9 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +21,7 @@ type sharedMachine struct {
 	socket string
 	idle   *time.Timer
 	active int
+	binds  [16]bindSlot
 	closed bool
 }
 
@@ -42,6 +38,10 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 	if m.cmd == nil {
 		dir, err := os.MkdirTemp("/tmp", "cy-shared-")
 		if err != nil {
+			return nil, err
+		}
+		if err := os.Mkdir(filepath.Join(dir, "binds"), 0700); err != nil {
+			os.RemoveAll(dir)
 			return nil, err
 		}
 		m.socket = filepath.Join(dir, "guest.sock")
@@ -136,16 +136,102 @@ func (m *sharedMachine) close() {
 }
 
 func (e *engine) startShared(c *container) error {
+	img, err := readImage(filepath.Join(e.root, "images"), c.ImageID)
+	if err != nil {
+		return err
+	}
+	user := c.Spec.User
+	if user == "" {
+		user = img.Config.User
+	}
+	args := c.Spec.Cmd
+	if len(args) == 0 && len(c.Spec.Entrypoint) == 0 {
+		args = img.Config.Cmd
+	}
+	entrypoint := c.Spec.Entrypoint
+	if entrypoint == nil {
+		entrypoint = img.Config.Entrypoint
+	}
+	wd := c.Spec.WorkingDir
+	if wd == "" {
+		wd = img.Config.WorkingDir
+	}
+	req := shared.Request{ID: c.ID, User: user, Args: append(append([]string{}, entrypoint...), args...), Env: append(append([]string{}, img.Config.Env...), c.Spec.Env...), WorkingDir: wd}
+	if img.Disk != "" {
+		req.Image = img.ID
+	}
+	if !c.Spec.HostConfig.AutoRemove {
+		req.RootID = c.ID
+		dir := filepath.Join(e.root, "shared-roots", c.ID)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		disk := filepath.Join(dir, "ext4.disk")
+		if _, err := os.Stat(disk); os.IsNotExist(err) {
+			if err := e.formatVolume(disk); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+	}
 	file, err := os.OpenFile(e.path(c, "log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
-	conn, err := e.shared.acquire(e)
+	volumes, err := sharedVolumes(c)
 	if err != nil {
 		file.Close()
 		return err
 	}
-	cleanup := func() { conn.Close(); file.Close(); e.shared.release() }
+	if c.NetworkID != "" {
+		req.Network, req.Address = c.NetworkID, c.IPAddress
+		if n := e.networks[c.NetworkID]; n != nil && n.Name != "bridge" {
+			req.ProjectDNS = true
+			volumes = append(volumes, shared.Volume{Bind: true, Name: filepath.Join(e.root, "networks", c.NetworkID, "dns"), Target: "/run/codeyard-network", ReadOnly: true})
+		}
+	}
+	release, err := e.lockVolumes(volumes)
+	if err != nil {
+		file.Close()
+		return err
+	}
+	req.Volumes = volumes
+	conn, err := e.shared.acquire(e)
+	if err != nil {
+		file.Close()
+		release()
+		return err
+	}
+	unregister, err := e.shared.registerBinds(req.Volumes)
+	if err != nil {
+		conn.Close()
+		file.Close()
+		e.shared.release()
+		release()
+		return err
+	}
+	closePorts, err := e.shared.listenPorts(c)
+	if err != nil {
+		conn.Close()
+		file.Close()
+		unregister()
+		e.shared.release()
+		release()
+		return err
+	}
+	cleanup := func() {
+		closePorts()
+		conn.Close()
+		file.Close()
+		unregister()
+		e.shared.release()
+		release()
+	}
+	if c.Status == "exited" {
+		c.done = make(chan struct{})
+	}
+	c.Finished = time.Time{}
 	c.Status = "running"
 	c.Started = time.Now().UTC()
 	if err = e.save(c); err != nil {
@@ -153,12 +239,8 @@ func (e *engine) startShared(c *container) error {
 		cleanup()
 		return err
 	}
-	args := c.Spec.Cmd
-	if len(args) == 0 {
-		args = []string{"/bin/sh"}
-	}
 	enc := json.NewEncoder(conn)
-	if err = enc.Encode(shared.Request{Args: args}); err != nil {
+	if err = enc.Encode(req); err != nil {
 		cleanup()
 		e.finish(c, 125)
 		return err
@@ -169,7 +251,6 @@ func (e *engine) startShared(c *container) error {
 		return enc.Encode(shared.Signal{Kill: sig == syscall.SIGKILL})
 	}
 	go func() {
-		defer cleanup()
 		dec := json.NewDecoder(conn)
 		var lock sync.Mutex
 		notify := func() { e.mu.Lock(); defer e.mu.Unlock(); close(c.changed); c.changed = make(chan struct{}) }
@@ -191,109 +272,10 @@ func (e *engine) startShared(c *container) error {
 				break
 			}
 		}
+		cleanup()
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.finish(c, code)
 	}()
 	return nil
-}
-
-// sharedCLI uses the same inventory and lifetime rules as any other API client.
-func sharedCLI(root string, args []string) (int, error) {
-	detached := len(args) > 0 && args[0] == "-d"
-	if detached {
-		args = args[1:]
-	}
-	if len(args) < 2 || args[0] != "alpine" && args[0] != "alpine:3.22.8" {
-		return 125, fmt.Errorf("usage: shared-run [-d] alpine COMMAND [ARG ...]")
-	}
-	if err := ensureEngine(root); err != nil {
-		return 125, err
-	}
-	client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(root, "docker.sock"))
-	}}}
-	request := func(method, path string, body io.Reader) (*http.Response, error) {
-		req, err := http.NewRequest(method, "http://localhost"+path, body)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		res, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		if res.StatusCode/100 != 2 {
-			defer res.Body.Close()
-			msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-			return nil, fmt.Errorf("%s %s: %s", method, path, msg)
-		}
-		return res, nil
-	}
-	data, err := json.Marshal(spec{Image: args[0], Cmd: args[1:], Labels: map[string]string{"io.codeyard.runtime": "shared"}, HostConfig: hostConfig{AutoRemove: true, NetworkMode: "none"}})
-	if err != nil {
-		return 125, err
-	}
-	res, err := request("POST", "/containers/create", bytes.NewReader(data))
-	if err != nil {
-		return 125, err
-	}
-	var created struct{ ID string }
-	err = json.NewDecoder(res.Body).Decode(&created)
-	res.Body.Close()
-	if err != nil {
-		return 125, err
-	}
-	path := "/containers/" + created.ID
-	started := false
-	defer func() {
-		if !started {
-			if res, err := request("DELETE", path, nil); err == nil {
-				res.Body.Close()
-			}
-		}
-	}()
-	var wait, logs *http.Response
-	if !detached {
-		wait, err = request("POST", path+"/wait", nil)
-		if err != nil {
-			return 125, err
-		}
-		defer wait.Body.Close()
-		logs, err = request("GET", path+"/logs?follow=1&stdout=1&stderr=1", nil)
-		if err != nil {
-			return 125, err
-		}
-		defer logs.Body.Close()
-	}
-	res, err = request("POST", path+"/start", nil)
-	if err != nil {
-		return 125, err
-	}
-	res.Body.Close()
-	started = true
-	if detached {
-		fmt.Println(created.ID)
-		return 0, nil
-	}
-	for {
-		var header [8]byte
-		_, err := io.ReadFull(logs.Body, header[:])
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return 125, err
-		}
-		out := os.Stdout
-		if header[0] == 2 {
-			out = os.Stderr
-		}
-		if _, err := io.CopyN(out, logs.Body, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
-			return 125, err
-		}
-	}
-	var status struct{ StatusCode int }
-	err = json.NewDecoder(wait.Body).Decode(&status)
-	return status.StatusCode, err
 }
