@@ -69,7 +69,7 @@ const sqlServerEditTableProof = `SELECT o.object_id,CONVERT(varchar(33),o.create
 const sqlServerEditColumnProofBase = `SELECT c.name,c.column_id,c.system_type_id,c.user_type_id,c.max_length,c.precision,c.scale,c.is_nullable,c.is_identity,
 	CAST(CASE WHEN c.is_hidden=0 AND c.is_computed=0 AND c.generated_always_type=0 AND c.encryption_type IS NULL AND c.is_masked=0 THEN 1 ELSE 0 END AS bit),
 	CAST(CASE WHEN ` + sqlServerSelectPermission + ` THEN 1 ELSE 0 END AS bit),
-	CAST(CASE WHEN HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name),'OBJECT','UPDATE',c.name,'COLUMN')=1 THEN 1 ELSE 0 END AS bit),
+	CAST(CASE WHEN HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name),'OBJECT','UPDATE',QUOTENAME(c.name),'COLUMN')=1 THEN 1 ELSE 0 END AS bit),
 	CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS k JOIN sys.indexes AS i ON i.object_id=k.object_id AND i.index_id=k.index_id
 	 WHERE k.object_id=c.object_id AND k.column_id=c.column_id AND k.key_ordinal>0 AND i.is_primary_key=1 AND i.is_disabled=0) THEN 1 ELSE 0 END AS bit),
 	CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS k WHERE k.object_id=c.object_id AND k.column_id=c.column_id AND k.index_id>0) THEN 1 ELSE 0 END AS bit)
