@@ -30,6 +30,31 @@ works out from the setting itself (`settings_help.rs`), so the **?** works for e
 No Rust code changes. A **new language** adds `help/<code>.tsv` and one `help: include_str!(…)` in its `i18n::LANGUAGES` entry
 (see [translating.md](translating.md)); the text of the facts (`Default: …`) is translated in the language's own `<code>.tsv`.
 
+## Beta settings
+
+A setting whose feature is still being tested carries a **beta** badge next to its title. The badge's tooltip and the last line of the
+setting's **?** explanation say what it means: the feature may change, misbehave or be removed. Screen readers hear "beta" before the
+description, and `settings.md` marks the row **Beta.**
+
+To mark a setting, wrap its entry in `CATALOG` (`workbench_settings.rs`) with `beta(...)`:
+
+```rust
+beta(e("myFeature.enabled", crate::i18n::tr("Enable my feature"), Kind::Bool)),
+```
+
+Take the wrapper off when the feature is released. A test (`a_beta_setting_shows_the_badge_and_says_what_it_means`) lists the beta
+keys, so adding or removing one is a deliberate edit of that list. Then run `UPDATE_DOCS=1 cargo test -p app docs_reference`.
+This is about a *setting*; a beta *build* of the app is `BETA=1 scripts/bundle-macos.sh` (see [releasing.md](releasing.md)).
+
+## The list, the **?** and the theme row
+
+- Each category in the list at the left has an icon (`category_icon` in `settings_page.rs`; a test checks that every category has its own
+  embedded icon).
+- The **?** opens its explanation when the pointer enters it and closes it when the pointer leaves (180 ms; no animation with reduced
+  motion). A click pins it open until the next click.
+- The theme row shows a swatch of *Auto* and every built-in theme; the button under it opens the full picker (user and extension
+  themes, keyboard and screen readers).
+
 ## Categories
 
 The page groups settings by what they are about; the category of a key is decided in `settings_page::category_of`.

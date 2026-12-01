@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings: every category in the list has an icon, and the **?** of a setting opens its explanation when the pointer rests on it and closes it, smoothly, when the pointer leaves (a click keeps it open; reduced motion skips the animation). A setting whose feature is still being tested carries a **beta** badge that says so; the Database Manager switch is the first. Developers mark one with `beta(...)` in the settings catalog (see `docs/settings-help.md`).
+- Settings: the theme row shows a swatch of every built-in theme and *Auto* (its background, side bar, accent and text colours); one click applies it. The button for the full list, with user and extension themes, stays.
+- Markdown: the eye button in the file's own tab turns the preview on and off in place (no second tab); *Cmd+Shift+V* and *Esc* do the same. The preview header shows the word count and reading time.
+- `BETA=1 scripts/bundle-macos.sh` builds *Codeyard Beta.app* (own bundle id, black tile with the white logo and a BETA badge, own DMG), so a beta build is never mistaken for the installed Codeyard.
+
 ### Fixed
+
+- Explorer: **Paste** pastes an image from the clipboard (a screenshot, *Copy Image* in a browser) as a new file, *Pasted image.png*, *Pasted image 2.png*…, on this computer and on an SSH host. The Paste item of the context menu was grayed out unless the copy was made in the Explorer itself; it is now always enabled, so files copied in Finder and images can be pasted from it. On Linux, an image copied after an Explorer copy is not noticed (the file manager clipboard has no change counter there): copy the image again after clearing the Explorer copy, or paste the file.
 
 - Agent mode: *Cmd+Alt+Down / Up* walk the projects while a terminal has the keyboard (the terminal's *previous / next command* took them). A project that waits, runs or fails in a terminal other than its main one now shows in the list, and the tab that waits is the one shown when you walk to it. A launcher session that ends with an error is *Failed* (under *Needs you*) instead of *Done*. Stepping over a project no longer answers what it asks. *New Terminal* and *Focus Next / Previous Terminal* act on the project shown; a new terminal, a closing right panel and a changed filter leave the keyboard in a terminal that is on screen. The pull request panel follows a project that reconnects or changes folder.
 - Agents: a project picked with *Choose project…* is dropped when the window opens another workspace, so the tab follows the workspace again. *Continue with <account>…* is no longer offered for shared history (the conversation is already shared), and *Transfer context to…* is now *Copy context and open <CLI>…*, disabled for a CLI that is not installed.

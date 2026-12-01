@@ -1152,6 +1152,7 @@ fn a_copy_that_cannot_update_itself_says_why(cx: &mut TestAppContext) {
         (ManualReason::ReadOnlyFolder(PathBuf::from("/Applications")), "can't replace itself in /Applications: your account can't write there"),
         (ManualReason::Portable, "portable version"),
         (ManualReason::OtherSystem, "can't update itself on this system"),
+        (ManualReason::BetaBuild, "beta build"),
     ];
     for (reason, text) in reasons {
         let (wb, cx, fake) = rig(cx);

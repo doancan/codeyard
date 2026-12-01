@@ -143,6 +143,15 @@ impl Workbench {
         }
     }
 
+    /// Makes `id` the theme: remembered, applied, and a warning when its colours are low contrast. The picker's confirmation and the
+    /// swatches of the Settings page both end here.
+    pub(super) fn choose_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_choice = id.to_string();
+        self.persist_theme(id);
+        self.apply_theme(id, window, cx);
+        self.warn_low_contrast(window, cx);
+    }
+
     pub(super) fn select_theme(&mut self, _: &SelectTheme, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() {
             return;
