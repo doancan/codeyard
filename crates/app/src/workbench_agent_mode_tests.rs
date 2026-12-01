@@ -289,6 +289,22 @@ fn token_counts_are_short() {
     assert_eq!(short_tokens(1_340_000), "1.3M");
 }
 
+/// Draws a new frame. The test platform keeps the last frame's `debug_bounds` of a selector once it was drawn, and changing a global
+/// (the limits) does not ask for a frame, so a test that asks for bounds after such a change must draw first.
+fn paint(hub: &mut VisualTestContext) {
+    hub.simulate_resize(gpui::size(px(1301.), px(801.)));
+    hub.run_until_parked();
+}
+
+/// Waits until the terminal's shell has printed what it starts with. A limit message only counts among the last rows of the screen,
+/// so a prompt that arrived after the message would push it out and the project would read as running.
+fn wait_for_the_shell(second: gpui::WindowHandle<Workbench>, term: &Entity<crate::terminal::TerminalView>, cx: &mut TestAppContext) {
+    let mut window = VisualTestContext::from_window(second.into(), cx);
+    crate::qa_integration_tests::wait_ticking(&mut window, "the shell's first output", |cx| {
+        term.read_with(cx, |t, _| t.a11y_view().0.iter().any(|row| !row.trim().is_empty()))
+    });
+}
+
 /// A second project whose agent launcher terminal shows Claude Code's limit message, listed by a first window in agent mode.
 fn limited_agent(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpui::WindowHandle<Workbench>) {
     crate::qa_workbench_tests::globals(cx);
@@ -305,6 +321,7 @@ fn limited_agent(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpu
     let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
     // The terminal that only the panel's list held is the launcher's now.
     second.update(cx, |wb, _, _| wb.show_agent_terminal_for_test(term.clone())).unwrap();
+    wait_for_the_shell(second, &term, cx);
     term.update(cx, |t, cx| t.feed_and_report_for_test(b"Claude usage limit reached. Your limit will reset at 3pm.\r\n", cx));
     first
         .update(cx, |wb, window, cx| {
@@ -348,7 +365,7 @@ fn a_limit_message_marks_the_account_and_the_bar_offers_the_other_one(cx: &mut T
 fn marking_the_account_available_ends_the_limit_though_the_message_is_still_on_screen(cx: &mut TestAppContext) {
     let (first, second) = limited_agent(cx);
     let mut hub = VisualTestContext::from_window(first.into(), cx);
-    hub.run_until_parked();
+    paint(&mut hub);
     assert!(hub.debug_bounds("agent-mode-limit").is_some());
     first.update(&mut hub, |wb, _, cx| wb.mark_agent_account(false, cx)).unwrap();
     hub.run_until_parked();
@@ -365,12 +382,21 @@ fn marking_the_account_available_ends_the_limit_though_the_message_is_still_on_s
 
 #[gpui::test]
 fn with_no_other_account_free_the_bar_says_so(cx: &mut TestAppContext) {
-    let (first, _second) = limited_agent(cx);
+    let (first, second) = limited_agent(cx);
     let mut hub = VisualTestContext::from_window(first.into(), cx);
     hub.update(|_, cx| (0..3).for_each(|profile| cx.default_global::<Limits>().mark_by_hand("claude", profile, now_secs())));
-    hub.run_until_parked();
+    paint(&mut hub);
     assert!(hub.debug_bounds("agent-mode-limit").is_some());
-    assert!(hub.debug_bounds("agent-mode-continue").is_none(), "every other account is limited too");
+    // The bar offers `best_other`. A selector that was drawn once keeps its bounds in the test platform, and a frame between the
+    // project's limit and the three marks may have drawn the button, so absence is asked of the reading the bar is built from.
+    let offered = first
+        .update(&mut hub, |wb, window, cx| {
+            let peer = wb.agent_mode_peers(window, cx).into_iter().find(|p| p.id == second.window_id()).expect("listed");
+            let agent = peer.agent.expect("an agent session");
+            (peer.limit.is_some(), cx.global::<Limits>().best_other(agent.provider.key(), agent.profile, agent.profile_count, now_secs(), &|_| None))
+        })
+        .unwrap();
+    assert_eq!(offered, (true, None), "the project is limited and every other account is limited too");
 }
 
 #[gpui::test]
