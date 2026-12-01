@@ -70,7 +70,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         page.a11y_picker().unwrap().update(cx, |picker, cx| {
             assert_eq!(picker.labels()[0], "code");
             picker.a11y_choose(0, true, cx);
-            assert_eq!(picker.a11y_view(2, window).checked.unwrap()[0], false);
+            assert!(!picker.a11y_view(2, window).checked.unwrap()[0]);
             picker.a11y_apply(cx);
         });
     });
