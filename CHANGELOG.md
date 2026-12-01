@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Database Manager: ⌘C (Ctrl+C) on a NULL cell copied nothing and left the older clipboard in place; it now copies an empty value and says the cell is NULL. Copying a shortened value says it copied a preview instead of *Copied to clipboard.*
+- Database Manager: the SQL history list shows each query on one line with its start and end and its line count, so queries that differ further down no longer look the same. At 8 SQL tabs the dimmed **New SQL tab** button says to close one first.
+- Database Manager: PostgreSQL, MySQL and SQL Server floating-point values show as `1234567.5` instead of `1.2345675e+06`, and a long text preview no longer ends in `�` when the 192-byte cut fell inside a Turkish or CJK character.
+- Database Manager: *Preview SELECT…* is now **Open as SQL…** and *Copy preview as CSV* is **Copy shown rows as CSV**; its status says how many rows were copied and when rows that are not loaded were left out.
 - macOS Dock menu: the open windows were listed twice, once by macOS (with a check mark) and once by Codeyard. Codeyard's own list is gone; the menu keeps New Window, Open Folder…, Connect to SSH Host…, Recent Projects and Settings….
 - Explorer: **Paste** pastes an image from the clipboard (a screenshot, *Copy Image* in a browser) as a new file, *Pasted image.png*, *Pasted image 2.png*…, on this computer and on an SSH host. The Paste item of the context menu was grayed out unless the copy was made in the Explorer itself; it is now always enabled, so files copied in Finder and images can be pasted from it. On Linux, an image copied after an Explorer copy is not noticed (the file manager clipboard has no change counter there): copy the image again after clearing the Explorer copy, or paste the file.
 

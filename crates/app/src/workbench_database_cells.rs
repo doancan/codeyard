@@ -178,9 +178,9 @@ impl DatabasePage {
     }
 
     pub(super) fn copy_inspected_cell(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.tabs.active().and_then(|tab| tab.state.displayed_output()).and_then(Output::inspection).and_then(|cell| cell.copy_text()) {
+        if let Some((text, copied)) = self.tabs.active().and_then(|tab| tab.state.displayed_output()).and_then(Output::inspection).map(|cell| cell.copy()) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            self.info = Some(t("Copied to clipboard.").into());
+            self.info = Some(copied.notice().into());
             cx.notify();
         }
     }

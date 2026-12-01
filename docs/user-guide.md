@@ -2405,7 +2405,7 @@ Use **Inspect row** to see the selected row as a form or as JSON. JSON identifie
 values that are only available as previews. Choose **Follow foreign key…** to
 open a related record in a read-only SQL tab when the required key values are
 available in the loaded row.
-On SQLite, PostgreSQL, MySQL and MariaDB, **Preview SELECT…** builds a read-only
+On SQLite, PostgreSQL, MySQL and MariaDB, **Open as SQL…** builds a read-only
 query from the chosen columns and the table’s current search, filters and sort order.
 The SQL and preview open in a new tab. **Design table…** drafts `CREATE TABLE`
 SQL for the connected database. Enter the table and column names, then choose
@@ -2735,7 +2735,8 @@ view or schema name across both open and collapsed groups. Exact object names
 appear above partial matches, and Enter opens the first match. Each table and view opens a
 data tab. Returning to that tab restores its page, filters, sort order and
 structure. Choose **New SQL tab** for an independent draft and result. You can
-keep up to 16 data tabs and 8 SQL tabs per connection.
+keep up to 16 data tabs and 8 SQL tabs per connection. At 8 SQL tabs the **New SQL tab**
+button is dimmed and its tooltip says to close one first.
 
 In a narrow workspace, **Tables and views** folds or reopens the catalog. The
 open list fits up to three rows and scrolls when more are available. A search
@@ -3301,8 +3302,8 @@ Data tabs show up to 100 rows per page. **Filter…** searches for literal text 
 the selected column, with SQLite's ASCII case-insensitive matching. Select a
 column header to cycle its sort direction. Filters and sorting apply before
 paging. Changes to the file can shift rows between pages, and views may have
-ties in their ordering. **Copy preview as CSV** copies the currently loaded rows
-and visible columns. **Cancel query** stops a running SQL statement and keeps
+ties in their ordering. **Copy shown rows as CSV** copies the currently loaded rows
+and visible columns; the status says when more rows exist that were not copied. **Cancel query** stops a running SQL statement and keeps
 the previous successful results.
 
 For a writable SQLite file, choose **Edit data** in a table's data tab to
@@ -3353,6 +3354,8 @@ Inspection uses the original result. A clipped text or binary value can be
 copied in full when it fits the 64 KiB per-cell and 1 MiB per-result retention
 limits. Binary values copy as hex. The inspector labels incomplete values as
 previews. Plain-text copies show embedded NUL characters as `␀`.
+⌘C (Ctrl+C) copies the selected cell. The status says when the copy is only a
+preview, and a NULL cell copies an empty value, so a spreadsheet pastes a blank cell.
 
 **Export…** writes all rows matching the current data tab filter and preserves
 the sort order. For a query result, it re-runs the statement that produced
@@ -3365,8 +3368,9 @@ Use JSON Lines for binary SQLite values, which are encoded as base64 in a
 Use **Explain query** to see SQLite's estimated plan without executing the
 statement. The plan and query results stay available in the same tab.
 **Format SQL** formats the draft as one undoable edit. **SQL history** holds
-the last 50 unique successful queries for the open database in memory. Pick an
-entry to open a new SQL tab with that text, then run it when ready.
+the last 50 unique successful queries for the open database in memory. Each entry
+shows the whole statement on one line, with its start and end when it is long, and
+how many lines it has. Pick an entry to open a new SQL tab with that text, then run it when ready.
 
 ## Remote (SSH)
 

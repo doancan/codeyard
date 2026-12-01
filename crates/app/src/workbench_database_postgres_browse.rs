@@ -60,7 +60,7 @@ impl Toolbar {
             Self::Next => ("postgres-page-next", t("Next page")),
             Self::Search => ("postgres-browse-search", t("Search rows…")),
             Self::Columns => ("postgres-browse-columns", t("Columns…")),
-            Self::BuildSelect => ("postgres-browse-build-select", t("Preview SELECT…")),
+            Self::BuildSelect => ("postgres-browse-build-select", t("Open as SQL…")),
             Self::Filter => ("postgres-browse-filter", t("Filter…")),
             Self::Sort => ("postgres-browse-sort", t("Sort…")),
             Self::Refresh => ("postgres-browse-refresh", t("Refresh data")),
@@ -613,7 +613,9 @@ impl DatabasePage {
         let items = columns.iter().map(|name| PickItem { label: display_text(name).into(), detail: None, keys: None }).collect();
         let (title, message) = match edit {
             ColumnEdit::Visibility => (t("Visible columns"), t("Choose columns to show in the grid. Leave at least one selected.")),
-            ColumnEdit::Select => (t("Choose SELECT columns"), t("Apply to preview a SELECT with the current search, filters, and sorting.")),
+            ColumnEdit::Select => {
+                (t("Columns for the SQL query"), t("Opens a SQL tab that selects these columns with the current search, filters and sorting."))
+            }
         };
         let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", None, cx).with_many_selection(visible).with_message(message));
         self.open_browse_picker(
