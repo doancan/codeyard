@@ -1009,6 +1009,7 @@ Create scratch file
 Create tag	
 Create the folder first, or check that the path is right.	
 Create {}	
+Created	
 Created branch {0} at {1}	
 Created {}	
 Creating and restoring database…	
@@ -5219,7 +5220,6 @@ your words
 {} (turned off)	
 {} ({})	
 {} (“{}” failed; {} of {} items were transferred before it)	
-{} MiB on disk	
 {} Row {}, source field {}.	
 {} Row {}.	
 {} Source field {}.	
@@ -5354,6 +5354,7 @@ your words
 {} of {}	
 {} of {} groups confirmed	
 {} of {} groups confirmed · {} · {}	
+{} of {} running	
 {} of {} tables applied.	
 {} open	
 {} outgoing call|{} outgoing calls	

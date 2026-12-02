@@ -17,6 +17,15 @@ enum Section {
 }
 
 impl Section {
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Containers => "runtime-cube",
+            Self::Compose | Self::Images => "runtime-stack",
+            Self::Volumes => "runtime-volume",
+            Self::Networks => "runtime-network",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Containers => crate::i18n::t("Containers"),
@@ -24,6 +33,36 @@ impl Section {
             Self::Images => crate::i18n::t("Images"),
             Self::Volumes => crate::i18n::t("Volumes"),
             Self::Networks => crate::i18n::t("Networks"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum InventoryColumn {
+    #[default]
+    Name,
+    State,
+    Ports,
+    Size,
+    Created,
+}
+impl InventoryColumn {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => crate::i18n::t("Name"),
+            Self::State => crate::i18n::t("Status"),
+            Self::Ports => crate::i18n::t("Ports"),
+            Self::Size => crate::i18n::t("Disk size"),
+            Self::Created => crate::i18n::t("Created"),
+        }
+    }
+    fn compare(self, a: &Row, b: &Row) -> std::cmp::Ordering {
+        match self {
+            Self::Name => a.name.cmp(&b.name),
+            Self::State => a.state.cmp(&b.state),
+            Self::Ports => a.ports.cmp(&b.ports),
+            Self::Size => a.allocated_bytes.cmp(&b.allocated_bytes),
+            Self::Created => a.created.cmp(&b.created),
         }
     }
 }
@@ -46,6 +85,8 @@ struct Row {
     detail: String,
     state: String,
     exit_code: Option<i32>,
+    #[serde(default)]
+    created: String,
     project: String,
     #[serde(default)]
     service: String,
@@ -93,6 +134,12 @@ impl Row {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Location {
+    section: Section,
+    detail: Option<(String, bool)>,
+}
+
 #[derive(Default)]
 pub struct Local {
     form: Option<CreateForm>,
@@ -100,6 +147,15 @@ pub struct Local {
     checked: bool,
     section: Section,
     navigation: u64,
+    folded: Option<bool>,
+    sort: InventoryColumn,
+    descending: bool,
+    width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
+    overview: bool,
+    back: Vec<Location>,
+    forward: Vec<Location>,
+    running_filter: Option<bool>,
+    collapsed_projects: std::collections::HashSet<String>,
     linked_container: Option<String>,
     logs: Option<(String, LogTail)>,
     paused: bool,
@@ -108,6 +164,22 @@ pub struct Local {
     working: bool,
     task: Option<gpui::Task<()>>,
     timer: Option<gpui::Task<()>>,
+}
+
+impl Local {
+    fn location(&self) -> Location {
+        Location { section: self.section, detail: self.logs.as_ref().map(|(id, _)| (id.clone(), self.overview)) }
+    }
+    fn remember(&mut self) {
+        let current = self.location();
+        if self.back.last() != Some(&current) {
+            if self.back.len() == 64 {
+                self.back.remove(0);
+            }
+            self.back.push(current);
+        }
+        self.forward.clear();
+    }
 }
 
 struct CreateForm {
@@ -307,7 +379,7 @@ fn control(
     act: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let el = super::container_monitor_glue::button(SharedString::from(id.clone()), label, p)
-        .when(active, |d| d.bg(c(p.surface_active)).text_color(c(p.accent)))
+        .when(active, |d| d.bg(c(0x0d6efd)).text_color(c(0xffffff)))
         .debug_selector({
             let id = id.clone();
             move || id.clone()
@@ -315,7 +387,54 @@ fn control(
     click_on(el, Control::button(crate::i18n::t("Containers"), id, accessible, |_, _| {}), cx, move |w, _, window, cx| act(w, window, cx))
 }
 
+fn icon_action(
+    id: String,
+    glyph: &'static str,
+    label: String,
+    color: u32,
+    p: &Palette,
+    cx: &Context<Workbench>,
+    act: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let selector = id.clone();
+    let tip = label.clone();
+    let el = div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || selector.clone())
+        .size(px(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|d| d.bg(c(p.surface_hover)))
+        .child(icon(glyph, 15., color))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into());
+    click_on(el, Control::button(crate::i18n::t("Containers"), id, label, |_, _| {}), cx, move |w, _, win, cx| act(w, win, cx))
+}
+
 impl Workbench {
+    fn runtime_history(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let local = &mut self.remote.docker.local;
+        let current = local.location();
+        let (source, dest) = if forward { (&mut local.forward, &mut local.back) } else { (&mut local.back, &mut local.forward) };
+        let Some(target) = source.pop() else { return };
+        dest.push(current);
+        local.navigation += 1;
+        local.section = target.section;
+        local.logs = None;
+        local.form = None;
+        local.running_filter = None;
+        if let Some((id, overview)) = target.detail
+            && local.inventory.as_ref().is_some_and(|i| i.containers.iter().any(|r| r.id == id))
+        {
+            local.overview = overview;
+            self.local_request(Request::Logs(id, None), cx);
+        }
+        cx.notify();
+    }
+
     fn open_create_form(&mut self, image: &str, window: &mut Window, cx: &mut Context<Self>) {
         let mut field = |hint: &str| cx.new(|cx| TextField::new(hint, cx).with_tab_stop());
         let form = CreateForm {
@@ -427,6 +546,18 @@ impl Workbench {
     }
 
     pub(super) fn local_container_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let light = ui::luminance_is_light(p.bg);
+        let (bg, side, panel, raised, line, ink, muted) = if light {
+            (0xf5f7fa, 0xedf0f5, 0xffffff, 0xf3f5f9, 0xdde3eb, 0x0f1419, 0x5e6773)
+        } else {
+            (0x0f1419, 0x121920, 0x171d24, 0x1e252d, 0x2a313a, 0xf2f0eb, 0x98a1ac)
+        };
+        let p =
+            &Palette { bg, surface: panel, surface_active: raised, surface_hover: raised, border: line, text: ink, text_muted: muted, accent: 0x0d6efd, ..*p };
+        let observed = self.remote.docker.local.width.clone();
+        let entity = cx.entity().downgrade();
+        let width = observed.get();
+        let narrow = width > px(0.) && width < px(700.);
         let local = &self.remote.docker.local;
         let online = local.inventory.is_some();
         let section = local.section;
@@ -441,25 +572,81 @@ impl Workbench {
         } else {
             crate::i18n::t("Loading…")
         };
-        let mut head = div().flex().flex_wrap().items_center().gap(px(8.)).child(
-            div()
-                .flex_1()
-                .min_w(px(160.))
-                .child(div().text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Codeyard Runtime")) // i18n-keep: product name
-                .child(
-                    div()
-                        .text_size(px(text::XS.0))
-                        .text_color(c(if local.error.is_some() {
-                            p.warning
-                        } else if online {
-                            p.success
-                        } else {
-                            p.text_muted
-                        }))
-                        .child(status),
-                ),
+        let folded = local.folded.unwrap_or(narrow);
+        let listing = local.form.is_none() && local.logs.is_none();
+        let containers = matches!(section, Section::Containers | Section::Compose);
+        let mut strip = div().h(px(44.)).flex_none().px(px(12.)).flex().items_center().gap(px(8.)).bg(c(side)).border_b_1().border_color(c(line)).child(
+            icon_action("runtime-sidebar".into(), "panel-left", crate::i18n::t("Toggle Sidebar").into(), muted, p, cx, move |w, _, cx| {
+                w.remote.docker.local.folded = Some(!folded);
+                cx.notify();
+            }),
         );
-        if !local.working {
+        for (forward, glyph, label, enabled) in [
+            (false, "chevron-left", crate::i18n::t("Back"), !local.back.is_empty()),
+            (true, "chevron-right", crate::i18n::t("Forward"), !local.forward.is_empty()),
+        ] {
+            if enabled && !local.working {
+                strip = strip.child(icon_action(format!("runtime-history-{forward}"), glyph, label.into(), muted, p, cx, move |w, _, cx| {
+                    w.runtime_history(forward, cx)
+                }));
+            } else {
+                strip = strip.child(div().size(px(28.)).flex().items_center().justify_center().opacity(0.4).child(icon(glyph, 15., muted)));
+            }
+        }
+        strip = strip.child(div().flex_1());
+        if listing && let Some(field) = self.remote.docker.monitor.browser.field.clone() {
+            strip = strip.child(div().w(px(290.)).min_w_0().child(super::container_monitor_glue::search_field("runtime-search", field, p, cx)));
+        }
+        strip = strip.child(icon_action("container-tools".into(), "sliders", crate::i18n::t("Container actions…").into(), muted, p, cx, |w, win, cx| {
+            w.open_container_tools(win, cx)
+        }));
+        let title = if local.form.is_some() { crate::i18n::t("Run image…") } else { section.label() };
+        let mut head = div()
+            .min_h(px(62.))
+            .px(px(18.))
+            .py(px(8.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex_1().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+        if listing
+            && containers
+            && let Some(data) = &local.inventory
+        {
+            let mut filters = div().flex().p(px(2.)).rounded(px(7.)).border_1().border_color(c(line)).bg(c(panel));
+            for (filter, label) in [(None, crate::i18n::t("All")), (Some(true), crate::i18n::t("Running")), (Some(false), crate::i18n::t("Stopped"))] {
+                let count = data
+                    .containers
+                    .iter()
+                    .filter(|row| (section == Section::Containers) == row.project.is_empty() && filter.is_none_or(|r| r == (row.state == "running")))
+                    .count();
+                let key = format!("runtime-filter-{filter:?}");
+                let el = div()
+                    .id(SharedString::from(key.clone()))
+                    .rounded(px(5.))
+                    .px(px(7.))
+                    .py(px(3.))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when(filter == local.running_filter, |d| d.bg(c(raised)))
+                    .child(label)
+                    .child(div().text_color(c(muted)).child(count.to_string()));
+                filters = filters.child(click_on(
+                    el,
+                    Control::button(crate::i18n::t("Containers"), key, label, |_, _| {}).selected(filter == local.running_filter),
+                    cx,
+                    move |w, _, _, cx| {
+                        w.remote.docker.local.running_filter = filter;
+                        cx.notify();
+                    },
+                ));
+            }
+            head = head.child(filters);
+        }
+        if listing && !local.working {
             if section == Section::Compose {
                 let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
@@ -469,14 +656,22 @@ impl Workbench {
                     w.open_create_form("alpine", window, cx);
                 }));
             }
-            if !online && local.checked {
-                let label = crate::i18n::t("Start runtime");
-                head = head.child(control("runtime-boot".into(), label, label.into(), false, p, cx, |w, _, cx| w.local_request(Request::Boot, cx)));
-            }
         }
-        let label = crate::i18n::t("Container actions…");
-        head = head.child(control("container-tools".into(), label, label.into(), false, p, cx, |w, win, cx| w.open_container_tools(win, cx)));
-        let mut tabs = div().flex().flex_wrap().gap(px(4.));
+        let mut tabs = div()
+            .w(px(if folded { 48. } else { 212. }))
+            .flex_none()
+            .h_full()
+            .px(px(if folded { 5. } else { 12. }))
+            .py(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .bg(c(side))
+            .border_r_1()
+            .border_color(c(line));
+        if !folded {
+            tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER"));
+        }
         for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks] {
             let key = format!("runtime-tab-{}", tab as usize);
             let count = local.inventory.as_ref().map(|i| match tab {
@@ -493,49 +688,128 @@ impl Workbench {
                     move || k.clone()
                 })
                 .cursor_pointer()
-                .px(px(9.))
-                .py(px(8.))
+                .h(px(31.))
+                .px(px(8.))
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .border_b_2()
-                .border_color(c(if section == tab { p.accent } else { p.border }))
-                .text_color(c(if section == tab { p.text } else { p.text_muted }))
-                .text_size(px(text::SM.0))
-                .hover(|s| s.bg(c(p.surface_hover)))
-                .child(tab.label())
-                .when_some(count, |d, n| d.child(div().text_size(px(text::XS.0)).child(n.to_string())));
+                .gap(px(9.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(c(if section == tab { line } else { side }))
+                .when(section == tab, |d| d.bg(c(raised)))
+                .text_color(c(if section == tab { ink } else { muted }))
+                .hover(|d| d.bg(c(raised)))
+                .child(icon(tab.glyph(), 17., if section == tab { if light { 0x0d6efd } else { 0x6ea8fe } } else { muted }))
+                .when(!folded, |d| d.child(div().flex_1().child(tab.label())).when_some(count, |d, n| d.child(div().text_color(c(muted)).child(n.to_string()))))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(tab.label().into())).into());
             tabs = tabs.child(click_on(
                 el,
                 Control::button(crate::i18n::t("Containers"), key, tab.label().to_string(), |_, _| {}).selected(tab == section),
                 cx,
                 move |w, _, _, cx| {
+                    if w.remote.docker.local.section != tab || w.remote.docker.local.logs.is_some() {
+                        w.remote.docker.local.remember();
+                    }
                     w.remote.docker.local.form = None;
                     w.remote.docker.local.section = tab;
+                    w.remote.docker.local.running_filter = None;
+                    w.remote.docker.local.sort = InventoryColumn::Name;
+                    w.remote.docker.local.descending = false;
                     w.remote.docker.local.navigation += 1;
                     w.remote.docker.local.logs = None;
                     cx.notify();
                 },
             ));
         }
-        let mut view = div()
-            .id("container-dashboard")
-            .debug_selector(|| "container-dashboard".into())
-            .size_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .bg(c(p.bg))
-            .text_color(c(p.text))
-            .child(div().p(px(16.)).flex().flex_col().gap(px(14.)).border_b_1().border_color(c(p.border)).child(head).child(tabs));
-        if let Some(last) = local.last_update {
-            view = view
-                .child(div().px(px(16.)).text_xs().text_color(c(p.text_muted)).child(crate::i18n::tf("Last updated {} s ago", &[&last.elapsed().as_secs()])));
+        let state_color = if local.error.is_some() {
+            p.warning
+        } else if online {
+            0x3fb68b
+        } else {
+            muted
+        };
+        let dot = || div().size(px(8.)).flex_none().rounded_full().bg(c(state_color));
+        let mut engine =
+            div().flex().flex_col().gap(px(8.)).rounded(px(12.)).border_1().border_color(c(line)).bg(c(panel)).p(px(if folded { 8. } else { 12. })).child(
+                div().flex().flex_wrap().items_center().gap(px(6.)).child(dot()).when(!folded, |d| {
+                    d.child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child("Codeyard Runtime")).child(div().text_color(c(muted)).child(status))
+                }),
+            );
+        if !folded && let Some(data) = &local.inventory {
+            let running = data.containers.iter().filter(|r| r.state == "running").count();
+            engine = engine.child(div().flex().child(div().flex_1().text_color(c(muted)).child(crate::i18n::t("Running"))).child(running.to_string()));
+            if let Some(bytes) = data.containers.iter().filter_map(|r| r.memory_bytes).reduce(u64::saturating_add) {
+                engine = engine.child(
+                    div()
+                        .flex()
+                        .child(div().flex_1().text_color(c(muted)).child(crate::i18n::t("Memory")))
+                        .child(format!("{:.1} MiB", bytes as f64 / 1048576.)),
+                );
+            }
         }
+        if !online && local.checked && !local.working {
+            let label = crate::i18n::t("Start runtime");
+            engine = if folded {
+                engine.child(icon_action("runtime-boot".into(), "play", label.into(), p.accent, p, cx, |w, _, cx| w.local_request(Request::Boot, cx)))
+            } else {
+                engine.child(control("runtime-boot".into(), label, label.into(), true, p, cx, |w, _, cx| w.local_request(Request::Boot, cx)))
+            };
+        }
+        tabs = tabs.child(div().flex_1()).child(engine);
+        let footer = div()
+            .h(px(25.))
+            .flex_none()
+            .px(px(12.))
+            .border_t_1()
+            .border_color(c(line))
+            .bg(c(side))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .text_size(px(11.))
+            .text_color(c(muted))
+            .child(dot())
+            .child("Codeyard Runtime")
+            .child(status)
+            .child(div().flex_1())
+            .when_some(local.last_update, |d, last| d.child(crate::i18n::tf("Last updated {} s ago", &[&last.elapsed().as_secs()])));
+        let shell = |content: gpui::Div| {
+            div()
+                .id("container-dashboard")
+                .debug_selector(|| "container-dashboard".into())
+                .size_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .bg(c(bg))
+                .text_color(c(ink))
+                .text_size(px(12.))
+                .relative()
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, cx| {
+                            if observed.replace(bounds.size.width) != bounds.size.width {
+                                cx.defer(move |cx| {
+                                    entity.update(cx, |_, cx| cx.notify()).ok();
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(strip)
+                .child(div().flex_1().min_h_0().flex().child(tabs).child(content))
+                .child(footer)
+                .into_any_element()
+        };
+        let mut view = div().flex_1().min_w_0().min_h_0().flex().flex_col().child(head);
         if let Some(error) = &local.error {
             view = view.child(div().px(px(16.)).py(px(8.)).text_color(c(p.warning)).child(error.clone()));
         }
-        let mut list = div().id("runtime-inventory").flex_1().min_h_0().overflow_y_scroll().p(px(16.));
+        let mut list = div().id("runtime-inventory").flex_1().min_h_0().overflow_y_scroll().px(px(18.)).pb(px(16.));
         if let Some(form) = &local.form {
             for (id, label, field) in [
                 ("runtime-image", crate::i18n::t("Image"), &form.image),
@@ -549,12 +823,23 @@ impl Workbench {
                 let semantic = Control::new(crate::i18n::t("Containers"), id, accesskit::Role::TextInput, label)
                     .focus(focus.clone())
                     .on_press(move |win, _| win.focus(&focus));
-                list = list.child(div().relative().py(px(3.)).child(crate::a11y_controls::control(semantic)).child(label).child(field.clone()));
+                list = list.child(
+                    div()
+                        .relative()
+                        .max_w(px(620.))
+                        .py(px(5.))
+                        .child(crate::a11y_controls::control(semantic))
+                        .child(div().pb(px(3.)).font_weight(gpui::FontWeight::SEMIBOLD).child(label))
+                        .child(div().border_1().border_color(c(line)).rounded(px(6.)).bg(c(panel)).px(px(8.)).py(px(4.)).child(field.clone())),
+                );
             }
             if !local.working {
                 let run = crate::i18n::t("Run");
                 let cancel = crate::i18n::t("Cancel");
-                list = list
+                let buttons = div()
+                    .flex()
+                    .gap(px(8.))
+                    .py(px(8.))
                     .child(control("runtime-create".into(), run, run.into(), true, p, cx, |w, _, cx| {
                         if let Some(form) = &w.remote.docker.local.form {
                             match form.spec(cx) {
@@ -567,8 +852,9 @@ impl Workbench {
                         w.remote.docker.local.form = None;
                         cx.notify();
                     }));
+                list = list.child(buttons);
             }
-            return view.child(list).into_any_element();
+            return shell(view.child(list));
         }
         if let Some((id, logs)) = &local.logs
             && let Some(row) = local.inventory.as_ref().and_then(|i| i.containers.iter().find(|r| r.id == *id))
@@ -582,6 +868,7 @@ impl Workbench {
                 p,
                 cx,
                 |w, _, cx| {
+                    w.remote.docker.local.remember();
                     w.remote.docker.local.navigation += 1;
                     w.remote.docker.local.logs = None;
                     cx.notify()
@@ -590,10 +877,48 @@ impl Workbench {
             if !row.project.is_empty() {
                 crumb = crumb.child(icon("chevron-right", 12., p.text_muted)).child(row.project.clone());
             }
-            list = list
-                .child(crumb.child(icon("chevron-right", 12., p.text_muted)).child(row.name.clone()))
-                .child(div().mt(px(16.)).text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
-                .child(div().py(px(8.)).text_size(px(text::SM.0)).text_color(c(p.text_muted)).child(format!("{} · {}", row.detail, row.state_label())));
+            view = div().min_w_0().min_h_0().flex_1().flex().flex_col().child(
+                div()
+                    .min_h(px(62.))
+                    .px(px(18.))
+                    .flex()
+                    .items_center()
+                    .child(crumb.child(icon("chevron-right", 12., muted)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))),
+            );
+            if let Some(error) = &local.error {
+                view = view.child(div().px(px(18.)).text_color(c(p.warning)).child(error.clone()));
+            }
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pb(px(10.))
+                    .child(div().size(px(40.)).flex().items_center().justify_center().bg(c(raised)).rounded(px(10.)).child(icon("runtime-cube", 21., muted)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
+                            .child(div().text_color(c(muted)).child(row.detail.clone())),
+                    )
+                    .child(div().text_color(c(if row.state == "running" { p.success } else { muted })).child(row.state_label())),
+            );
+            let mut detail_tabs = div().flex().flex_wrap().items_center().gap(px(5.)).pb(px(8.)).border_b_1().border_color(c(line));
+            for (overview, label) in [(true, crate::i18n::t("Overview")), (false, crate::i18n::t("Logs"))] {
+                detail_tabs = detail_tabs.child(control(
+                    format!("runtime-detail-{overview}"),
+                    label,
+                    label.into(),
+                    local.overview == overview,
+                    p,
+                    cx,
+                    move |w, _, cx| {
+                        w.remote.docker.local.overview = overview;
+                        cx.notify();
+                    },
+                ));
+            }
             let copy = crate::i18n::t("Copy container ID");
             let identifier = id.clone();
             let mut metadata = div().flex().flex_wrap().items_center().gap(px(8.)).child(control(
@@ -608,7 +933,7 @@ impl Workbench {
             if row.supports_exec {
                 let terminal_id = id.clone();
                 let label = crate::i18n::t("Terminal");
-                metadata = metadata.child(control("runtime-terminal".into(), label, label.into(), false, p, cx, move |w, win, cx| {
+                detail_tabs = detail_tabs.child(control("runtime-terminal".into(), label, label.into(), false, p, cx, move |w, win, cx| {
                     if let Ok(exe) = std::env::current_exe() {
                         let launch = crate::terminal::Launch {
                             shell: Some(exe.with_file_name("codeyard-runtime").to_string_lossy().into_owned()),
@@ -620,7 +945,7 @@ impl Workbench {
                 }));
                 let alias = format!("container-runtime:codeyard/{id}");
                 let label = crate::i18n::t("Open files");
-                metadata = metadata.child(control("runtime-files".into(), label, label.into(), false, p, cx, move |w, win, cx| {
+                detail_tabs = detail_tabs.child(control("runtime-files".into(), label, label.into(), false, p, cx, move |w, win, cx| {
                     if !w.refuse_if_dirty(cx) {
                         w.connect(alias.clone(), win, cx);
                     }
@@ -649,7 +974,30 @@ impl Workbench {
             if let Some(usage) = row.usage() {
                 metadata = metadata.child(usage);
             }
-            list = list.child(metadata);
+            list = list.child(detail_tabs);
+            if local.overview {
+                let mut facts = div().flex().flex_col().mt(px(12.)).rounded(px(8.)).p(px(12.)).bg(c(panel)).border_1().border_color(c(line));
+                for (label, value) in [
+                    (crate::i18n::t("Image"), row.detail.clone()),
+                    (crate::i18n::t("Container ID"), id.clone()),
+                    (crate::i18n::t("Ports"), row.ports.join(", ")),
+                    (crate::i18n::t("Mounts"), row.mounts.join(", ")),
+                    (crate::i18n::t("Disk size"), row.allocated_bytes.map(|b| format!("{:.1} MiB", b as f64 / 1048576.)).unwrap_or_default()),
+                ] {
+                    if !value.is_empty() {
+                        facts = facts.child(
+                            div()
+                                .py(px(4.))
+                                .flex()
+                                .gap(px(10.))
+                                .child(div().w(px(112.)).text_color(c(muted)).child(label))
+                                .child(div().min_w_0().flex_1().font_family(ui::MONO_FONT).child(value)),
+                        );
+                    }
+                }
+                return shell(view.child(list.child(facts).child(metadata)));
+            }
+
             let pause = if local.paused { crate::i18n::t("Resume log updates") } else { crate::i18n::t("Pause log updates") };
             list = list.child(control("runtime-log-follow".into(), pause, pause.into(), local.paused, p, cx, |w, _, cx| {
                 let local = &mut w.remote.docker.local;
@@ -677,11 +1025,17 @@ impl Workbench {
                     cx,
                     move |w, _, cx| w.local_request(Request::Logs(identifier.clone(), None), cx),
                 )))
-                .child(div().p(px(12.)).rounded(px(4.)).bg(c(p.surface)).text_size(px(text::SM.0)).child(if logs.text.is_empty() {
-                    crate::i18n::t("No log output yet.").to_owned()
-                } else {
-                    logs.text.clone()
-                }));
+                .child(
+                    div()
+                        .p(px(12.))
+                        .border_1()
+                        .border_color(c(line))
+                        .rounded(px(8.))
+                        .bg(c(p.surface))
+                        .font_family(ui::MONO_FONT)
+                        .text_size(px(11.))
+                        .child(if logs.text.is_empty() { crate::i18n::t("No log output yet.").to_owned() } else { logs.text.clone() }),
+                );
         } else if let Some(data) = &local.inventory {
             let rows = match section {
                 Section::Containers | Section::Compose => &data.containers,
@@ -690,114 +1044,271 @@ impl Workbench {
                 Section::Networks => &data.networks,
             };
             let query = self.remote.docker.monitor.browser.query.trim().to_lowercase();
-            if let Some(field) = self.remote.docker.monitor.browser.field.clone() {
-                view = view.child(div().px(px(16.)).pt(px(12.)).max_w(px(520.)).child(super::container_monitor_glue::search_field(
-                    "runtime-search",
-                    field,
-                    p,
-                    cx,
-                )));
+            let compact = narrow || (width > px(0.) && width < px(950.) && !folded);
+            let cell = |value: String, w: f32| div().w(px(w)).min_w_0().truncate().child(value);
+            let mut columns = div()
+                .px(px(10.))
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .bg(c(raised))
+                .border_b_1()
+                .border_color(c(line))
+                .text_size(px(11.))
+                .text_color(c(muted));
+            let show_created = containers && width >= px(if folded { 730. } else { 950. });
+            for (column, width, visible) in [
+                (InventoryColumn::Name, 0., true),
+                (InventoryColumn::State, 96., containers),
+                (InventoryColumn::Ports, 112., containers && !compact),
+                (InventoryColumn::Size, 68., !compact),
+                (InventoryColumn::Created, 88., show_created),
+            ] {
+                if !visible {
+                    continue;
+                }
+                let label = column.label();
+                let key = format!("runtime-sort-{}", column as u8);
+                let el = div()
+                    .id(SharedString::from(key.clone()))
+                    .debug_selector({
+                        let key = key.clone();
+                        move || key.clone()
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .when_else(width == 0., |d| d.flex_1().min_w_0(), |d| d.w(px(width)))
+                    .child(label)
+                    .when(local.sort == column, |d| d.child(icon(if local.descending { "chevron-down" } else { "chevron-up" }, 10., muted)));
+                columns = columns.child(click_on(el, Control::button(crate::i18n::t("Containers"), key, label, |_, _| {}), cx, move |w, _, _, cx| {
+                    let local = &mut w.remote.docker.local;
+                    local.descending =
+                        if local.sort == column { !local.descending } else { matches!(column, InventoryColumn::Size | InventoryColumn::Created) };
+                    local.sort = column;
+                    cx.notify();
+                }));
             }
+            if containers || section == Section::Images {
+                columns = columns.child(cell(crate::i18n::t("Actions").into(), 64.));
+            }
+            let mut table = div().border_1().border_color(c(line)).rounded(px(9.)).overflow_hidden().child(columns);
             let mut previous = "";
             let mut count = 0;
-            for row in rows
+            let mut visible: Vec<_> = rows
                 .iter()
                 .filter(|r| match section {
                     Section::Containers => r.project.is_empty(),
                     Section::Compose => !r.project.is_empty(),
                     _ => true,
                 })
+                .filter(|r| !containers || local.running_filter.is_none_or(|running| running == (r.state == "running")))
                 .filter(|r| query.is_empty() || [&r.name, &r.detail, &r.project].iter().any(|s| s.to_lowercase().contains(&query)))
-            {
+                .collect();
+            visible.sort_by(|a, b| {
+                let group = if section == Section::Compose { a.project.cmp(&b.project) } else { std::cmp::Ordering::Equal };
+                group
+                    .then_with(|| {
+                        let order = local.sort.compare(a, b);
+                        if local.descending { order.reverse() } else { order }
+                    })
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            for row in visible {
                 if section == Section::Compose && previous != row.project {
                     previous = &row.project;
+                    let project = row.project.clone();
+                    let collapsed = local.collapsed_projects.contains(&project);
+                    let collapse = if collapsed { crate::i18n::t("Expand") } else { crate::i18n::t("Collapse") };
+                    let members = data.containers.iter().filter(|r| r.project == row.project);
+                    let total = members.clone().count();
+                    let running = members.filter(|r| r.state == "running").count();
                     let mut group = div()
-                        .py(px(8.))
+                        .min_h(px(42.))
+                        .px(px(6.))
+                        .bg(c(panel))
+                        .border_b_1()
+                        .border_color(c(line))
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().flex_1().text_size(px(text::SM.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(previous.to_owned()));
+                        .child(icon_action(
+                            format!("runtime-fold-{project}"),
+                            if collapsed { "chevron-right" } else { "chevron-down" },
+                            format!("{collapse} {project}"),
+                            muted,
+                            p,
+                            cx,
+                            move |w, _, cx| {
+                                let hidden = &mut w.remote.docker.local.collapsed_projects;
+                                if !hidden.remove(&project) {
+                                    hidden.insert(project.clone());
+                                }
+                                cx.notify();
+                            },
+                        ))
+                        .child(icon("runtime-stack", 18., muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(previous.to_owned()))
+                                .child(div().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("{} of {} running", &[&running, &total]))),
+                        );
                     if !local.working {
                         for (action, label) in [("start", crate::i18n::t("Start")), ("stop", crate::i18n::t("Stop"))] {
                             let project = row.project.clone();
-                            group = group.child(control(
+                            if (action == "start" && running == total) || (action == "stop" && running == 0) {
+                                continue;
+                            }
+                            group = group.child(icon_action(
                                 format!("runtime-project-{action}-{project}"),
-                                label,
+                                if action == "start" { "play" } else { "square" },
                                 format!("{label} {project}"),
-                                false,
+                                if action == "start" { p.success } else { p.danger },
                                 p,
                                 cx,
                                 move |w, _, cx| w.local_request(Request::Project(project.clone(), action), cx),
                             ));
                         }
                     }
-                    list = list.child(group);
+                    table = table.child(group);
                 }
                 count += 1;
-                let glyph = match section {
-                    Section::Containers | Section::Compose => "container",
-                    Section::Images => "blocks",
-                    Section::Volumes => "file-data",
-                    Section::Networks => "git-branch",
-                };
-                let mut line = div()
-                    .child(icon(glyph, 16., p.text_muted))
-                    .min_h(px(50.))
-                    .py(px(6.))
+                if section == Section::Compose && local.collapsed_projects.contains(&row.project) {
+                    continue;
+                }
+                let tile = div()
+                    .size(px(30.))
+                    .flex_none()
                     .flex()
-                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c(line))
+                    .bg(c(raised))
+                    .child(icon(if containers { "runtime-cube" } else { section.glyph() }, 16., muted));
+                let mut name =
+                    div().flex_1().min_w_0().flex().items_center().gap(px(8.)).when(section == Section::Compose, |d| d.pl(px(15.))).child(tile).child(
+                        div()
+                            .min_w_0()
+                            .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
+                            .child(div().truncate().text_size(px(11.)).text_color(c(muted)).child(row.detail.clone())),
+                    );
+                if !row.used_by.is_empty() {
+                    name =
+                        name.child(div().truncate().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])));
+                }
+                let name = if containers && !local.working {
+                    let id = row.id.clone();
+                    let key = format!("runtime-inspect-{id}");
+                    click_on(
+                        name.id(SharedString::from(key.clone()))
+                            .debug_selector({
+                                let key = key.clone();
+                                move || key.clone()
+                            })
+                            .cursor_pointer(),
+                        Control::button(crate::i18n::t("Containers"), key, row.name.clone(), |_, _| {}),
+                        cx,
+                        move |w, _, _, cx| {
+                            w.remote.docker.local.remember();
+                            w.remote.docker.local.overview = true;
+                            w.local_request(Request::Logs(id.clone(), None), cx);
+                        },
+                    )
+                    .into_any_element()
+                } else {
+                    name.into_any_element()
+                };
+                let mut entry = div()
+                    .min_h(px(44.))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .flex()
                     .items_center()
                     .gap(px(8.))
                     .border_b_1()
-                    .border_color(c(p.border))
-                    .child(
+                    .border_color(c(line))
+                    .bg(c(panel))
+                    .hover(|d| d.bg(c(raised)))
+                    .child(name);
+                let running = row.state == "running";
+                if containers {
+                    entry = entry.child(
                         div()
-                            .flex_1()
-                            .min_w(px(130.))
-                            .child(div().text_size(px(text::SM.0)).child(row.name.clone()))
-                            .child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(row.detail.clone())),
+                            .w(px(96.))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(div().size(px(6.)).flex_none().rounded_full().bg(c(if running {
+                                0x3fb68b
+                            } else if row.exit_code.is_some_and(|e| e != 0) {
+                                p.warning
+                            } else {
+                                muted
+                            })))
+                            .child(div().truncate().child(row.state_label())),
                     );
-                if !row.ports.is_empty() {
-                    line = line.child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(row.ports.join(" · ")));
-                }
-
-                if let Some(usage) = row.usage() {
-                    line = line.child(div().text_size(px(text::XS.0)).child(usage));
-                }
-                if let Some(size) = row.allocated_bytes {
-                    let mib = format!("{:.1}", size as f64 / 1048576.0);
-                    line = line.child(div().text_size(px(text::XS.0)).child(crate::i18n::tf("{} MiB on disk", &[&mib])));
-                }
-                if !row.used_by.is_empty() {
-                    line = line.child(div().text_size(px(text::XS.0)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])));
-                }
-                if section == Section::Images && !local.working {
-                    let name = row.name.clone();
-                    let label = crate::i18n::t("Run");
-                    line = line.child(control(format!("runtime-image-{}", row.name), label, format!("{label} {name}"), false, p, cx, move |w, win, cx| {
-                        w.open_create_form(&name, win, cx);
-                    }));
-                }
-                if !row.state.is_empty() {
-                    let running = row.state == "running";
-                    line = line.child(div().text_size(px(text::XS.0)).text_color(c(if running { p.success } else { p.text_muted })).child(row.state_label()));
-                    if !local.working {
-                        let label = if running { crate::i18n::t("Stop") } else { crate::i18n::t("Start") };
-                        let id = row.id.clone();
-                        line = line.child(control(format!("runtime-toggle-{id}"), label, format!("{} {}", label, row.name), false, p, cx, move |w, _, cx| {
-                            w.local_request(if running { Request::Stop(id.clone()) } else { Request::Start(id.clone()) }, cx)
-                        }));
-                        let (id, name) = (row.id.clone(), row.name.clone());
-                        let label = crate::i18n::t("Logs");
-                        line = line.child(control(format!("runtime-logs-{id}"), label, format!("{} · {}", name, label), false, p, cx, move |w, _, cx| {
-                            w.local_request(Request::Logs(id.clone(), None), cx)
-                        }));
+                    if !compact {
+                        entry = entry.child(cell(if row.ports.is_empty() { "—".into() } else { row.ports.join(", ") }, 112.));
                     }
                 }
-                list = list.child(line);
+                if !compact {
+                    entry = entry.child(cell(row.allocated_bytes.map_or_else(|| "—".into(), |v| format!("{:.1} MiB", v as f64 / 1048576.)), 68.));
+                }
+                if show_created {
+                    entry = entry.child(cell(row.created.get(..10).unwrap_or("—").to_owned(), 88.));
+                }
+                let mut actions = div().w(px(64.)).flex().justify_end().items_center().gap(px(3.));
+                if section == Section::Images && !local.working {
+                    let name = row.name.clone();
+                    actions = actions.child(icon_action(
+                        format!("runtime-image-{name}"),
+                        "play",
+                        format!("{} {name}", crate::i18n::t("Run")),
+                        p.success,
+                        p,
+                        cx,
+                        move |w, win, cx| w.open_create_form(&name, win, cx),
+                    ));
+                }
+                if containers && !local.working {
+                    let id = row.id.clone();
+                    let action = if running { crate::i18n::t("Stop") } else { crate::i18n::t("Start") };
+                    actions = actions.child(icon_action(
+                        format!("runtime-toggle-{id}"),
+                        if running { "square" } else { "play" },
+                        format!("{action} {}", row.name),
+                        if running { p.danger } else { p.success },
+                        p,
+                        cx,
+                        move |w, _, cx| w.local_request(if running { Request::Stop(id.clone()) } else { Request::Start(id.clone()) }, cx),
+                    ));
+                    let id = row.id.clone();
+                    actions = actions.child(icon_action(
+                        format!("runtime-logs-{id}"),
+                        "list",
+                        format!("{} · {}", row.name, crate::i18n::t("Logs")),
+                        muted,
+                        p,
+                        cx,
+                        move |w, _, cx| {
+                            w.remote.docker.local.remember();
+                            w.remote.docker.local.overview = false;
+                            w.local_request(Request::Logs(id.clone(), None), cx)
+                        },
+                    ));
+                }
+                table = table.child(entry.when(containers || section == Section::Images, |d| d.child(actions)));
+            }
+            if count > 0 {
+                list = list.child(table);
             }
             if count == 0 {
-                let message = if !query.is_empty() {
+                let message = if !query.is_empty() || (containers && local.running_filter.is_some()) {
                     crate::i18n::t("No matches")
                 } else {
                     match section {
@@ -808,12 +1319,22 @@ impl Workbench {
                         Section::Networks => crate::i18n::t("No project networks"),
                     }
                 };
-                list = list.child(div().text_color(c(p.text_muted)).child(message));
+                list = list.child(
+                    div()
+                        .min_h(px(180.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .child(icon(section.glyph(), 32., muted))
+                        .child(div().text_color(c(muted)).child(message)),
+                );
             }
         } else if local.checked && local.error.is_none() {
             list = list.child(crate::i18n::t("Start the local runtime to view its resources."));
         }
-        view.child(list).into_any_element()
+        shell(view.child(list))
     }
 }
 
@@ -858,6 +1379,10 @@ mod tests {
         crate::qa_integration_tests::wait_secs(cx, 15, "engine started", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.inventory.is_some()));
         press(cx, "runtime-tab-2");
         assert!(cx.debug_bounds("runtime-image-alpine:3.22.8").is_some());
+        press(cx, "runtime-history-false");
+        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.section == Section::Containers));
+        press(cx, "runtime-history-true");
+        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.section == Section::Images));
         press(cx, "runtime-image-alpine:3.22.8");
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -882,6 +1407,23 @@ mod tests {
             assert!(local.form.is_none());
             assert_eq!(local.inventory.as_ref().unwrap().containers[0].state, "created");
         });
+        press(cx, "runtime-sort-0");
+        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.descending));
+        cx.simulate_resize(gpui::size(px(650.), px(650.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        let width = wb.read_with(cx, |w, _| w.remote.docker.local.width.get());
+        assert!(width > px(0.) && width < px(700.), "panel measured {width:?}");
+        assert!(cx.debug_bounds("runtime-tab-0").unwrap().size.width < px(65.), "sidebar should show icons at compact widths");
+        press(cx, &format!("runtime-inspect-{id}"));
+        crate::qa_integration_tests::wait_secs(cx, 5, "container overview", |cx| {
+            wb.read_with(cx, |w, _| w.remote.docker.local.overview && w.remote.docker.local.logs.is_some())
+        });
+        press(cx, "runtime-back");
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        cx.run_until_parked();
         drop(listener);
         press(cx, &label);
         crate::qa_integration_tests::wait_secs(cx, 15, "retry started the original container", |cx| {

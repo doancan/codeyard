@@ -5700,7 +5700,6 @@ Back to {}	{} bölümüne dön
 Completed (exit 0)	Tamamlandı (çıkış kodu 0)
 Exited with code {}	Çıkış kodu {} ile sonlandı
 Start workspace Compose project	Açık klasördeki Compose projesini başlat
-{} MiB on disk	Diskte {} MiB
 Used by {}	Kullanan container’lar: {}
 Enter ports as HOST:CONTAINER.	Portları ANA_MAKİNE:CONTAINER biçiminde girin.
 Enter environment variables as KEY=value.	Ortam değişkenlerini ANAHTAR=değer biçiminde girin.
@@ -5712,3 +5711,5 @@ Environment variables	Ortam değişkenleri
 Mounts	Bağlamalar
 Open in browser	Tarayıcıda aç
 Container {} was created. Check its status and retry Start if needed. {}	{} container’ı oluşturuldu. Durumunu kontrol edin ve gerekirse Başlat’ı tekrar deneyin. {}
+Created	Oluşturulma
+{} of {} running	{1} container’dan {0} tanesi çalışıyor
