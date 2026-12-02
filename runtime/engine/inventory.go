@@ -9,12 +9,14 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Only publish metadata needed by the workbench. Container specifications may
 // include environment variables and registry credentials.
 type inventoryRow struct {
 	ID, Name, Detail, State, Project string
+	Created                          string   `json:",omitempty"`
 	Service                          string   `json:",omitempty"`
 	SupportsExec                     bool     `json:",omitempty"`
 	ExitCode                         *int     `json:",omitempty"`
@@ -52,7 +54,7 @@ func (e *engine) inventory() (inventory, error) {
 		} else if c.Status == "running" && c.control != "" {
 			dedicated[c.ID] = c.control
 		}
-		row := inventoryRow{SupportsExec: c.Status == "running", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.Status, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
+		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.Status, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
 		imageUsers[c.ImageID] = append(imageUsers[c.ImageID], c.Name)
 		for _, ep := range c.endpoints() {
 			networkUsers[ep.NetworkID] = append(networkUsers[ep.NetworkID], c.Name)

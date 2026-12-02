@@ -248,6 +248,10 @@ macro_rules! icons {
 }
 
 const ICONS: &[(&str, &[u8])] = icons![
+    "runtime-cube",
+    "runtime-stack",
+    "runtime-volume",
+    "runtime-network",
     "activity",
     "alert",
     "arrow-down",
@@ -257,6 +261,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "check",
     "circle-help",
     "chevron-down",
+    "chevron-left",
     "chevron-right",
     "chevron-up",
     "circle-x",
