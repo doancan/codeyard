@@ -263,7 +263,9 @@ fn sqlserver_desktop_connects_and_browses_read_only(cx: &mut gpui::TestAppContex
     page.read_with(cx, |page, _| {
         let session = page.postgres.session.as_ref().expect("SQL Server session");
         assert!(session.sql_active());
-        let input = "SELECT * FROM fi";
+        // The list is capped at a dozen entries, in name order: the fixture database holds more tables than that, so the prefix
+        // names the table and not only its schema.
+        let input = "SELECT * FROM fixture.ev";
         let suggestions = session.completion.suggestions(input, input.len(), true);
         assert!(
             suggestions.iter().any(|item| item.insertion == "[fixture].[events]"),
