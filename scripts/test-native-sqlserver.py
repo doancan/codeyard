@@ -1866,7 +1866,17 @@ GO
     expect_issue(edit("review", blocked, item={**relation, "name": "edit_triggered"}), "unsupported")
     require(read_rows() == final and read_triggered() == triggered, "Refused SQL Server operations changed the verified rows")
     verify_text_row_edits(edit, expect_issue, execute, reader["password"])
-    verify_decimal_row_edits(edit, expect_issue, execute, reader["password"])
+    try:
+        verify_decimal_row_edits(edit, expect_issue, execute, reader["password"])
+    except Exception:
+        stats_sql = """SET NOCOUNT ON;
+SELECT CONCAT(qs.execution_count, ' x ', LEFT(REPLACE(REPLACE(st.text,CHAR(13),' '),CHAR(10),' '),150))
+FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+WHERE st.text LIKE N'%decimal_editable%' AND st.text LIKE N'%UPDATE%' AND st.text NOT LIKE N'%dm_exec_query_stats%';
+GO
+"""
+        print("DBTS-STATS", execute(stats_sql, "sa", admin_password, database="codeyard_fixture").decode("utf-8", "replace").replace("\n", " | "), flush=True)
+        raise
     verify_batch_row_edits(edit, expect_issue, execute, reader["password"])
     return True
 
