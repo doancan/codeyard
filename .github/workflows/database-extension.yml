@@ -151,9 +151,10 @@ jobs:
   native-database:
     name: Native database · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # The Windows build of the workspace takes longer than twenty minutes; the job was cancelled in "Verify native companion" at
-    # exactly that mark on every run.
-    timeout-minutes: 45
+    # The Windows run reaches "Verify native companion" and then stops producing output in
+    # scripts/test-packaged-postgres-recovery.py --exercise-cancellation (a hang, not a slow step): a longer limit only keeps the
+    # runner busy, so the limit stays at twenty minutes.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
