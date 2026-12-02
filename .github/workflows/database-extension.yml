@@ -151,7 +151,9 @@ jobs:
   native-database:
     name: Native database · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The Windows build of the workspace takes longer than twenty minutes; the job was cancelled in "Verify native companion" at
+    # exactly that mark on every run.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
