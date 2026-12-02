@@ -5711,3 +5711,4 @@ Showing the latest 64 KiB of output.	Çıktının son 64 KiB bölümü gösteril
 Environment variables	Ortam değişkenleri
 Mounts	Bağlamalar
 Open in browser	Tarayıcıda aç
+Container {} was created. Check its status and retry Start if needed. {}	{} container’ı oluşturuldu. Durumunu kontrol edin ve gerekirse Başlat’ı tekrar deneyin. {}
