@@ -24,24 +24,26 @@ type Input struct {
 	Data []byte
 	EOF  bool
 }
+type Attachment struct{ Network, Address string }
 type Request struct {
-	ProjectDNS bool      `json:",omitempty"`
-	Exec       *Exec     `json:",omitempty"`
-	Resize     string    `json:",omitempty"`
-	Size       [2]uint16 `json:",omitempty"`
-	Stats      []string  `json:",omitempty"`
-	User       string    `json:",omitempty"`
-	ID         string    `json:",omitempty"`
-	Forward    uint16    `json:",omitempty"`
-	Network    string    `json:",omitempty"`
-	Address    string    `json:",omitempty"`
-	RootID     string    `json:",omitempty"`
-	Volumes    []Volume  `json:",omitempty"`
-	Image      string    `json:",omitempty"`
-	Args       []string
-	Env        []string `json:",omitempty"`
-	WorkingDir string   `json:",omitempty"`
-	Ping       bool
+	AdditionalNetworks []Attachment `json:",omitempty"`
+	ProjectDNS         bool         `json:",omitempty"`
+	Exec               *Exec        `json:",omitempty"`
+	Resize             string       `json:",omitempty"`
+	Size               [2]uint16    `json:",omitempty"`
+	Stats              []string     `json:",omitempty"`
+	User               string       `json:",omitempty"`
+	ID                 string       `json:",omitempty"`
+	Forward            uint16       `json:",omitempty"`
+	Network            string       `json:",omitempty"`
+	Address            string       `json:",omitempty"`
+	RootID             string       `json:",omitempty"`
+	Volumes            []Volume     `json:",omitempty"`
+	Image              string       `json:",omitempty"`
+	Args               []string
+	Env                []string `json:",omitempty"`
+	WorkingDir         string   `json:",omitempty"`
+	Ping               bool
 }
 
 type Event struct {

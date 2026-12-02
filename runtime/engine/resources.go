@@ -59,6 +59,16 @@ func (e *engine) resource(w http.ResponseWriter, r *http.Request, path string) {
 				return
 			}
 			n := &projectNetwork{ID: makeID(), Name: request.Name, Labels: request.Labels, Driver: "bridge", Scope: "local"}
+			used := map[int]bool{}
+			for _, peer := range e.networks {
+				used[peer.Subnet] = true
+			}
+			for n.Subnet = 1; used[n.Subnet]; n.Subnet++ {
+			}
+			if n.Subnet > 255 {
+				problem(w, 409, "no project subnet available")
+				return
+			}
 			if err := e.writeHosts(n); err != nil {
 				problem(w, 500, err)
 				return
@@ -146,9 +156,11 @@ func (e *engine) resource(w http.ResponseWriter, r *http.Request, path string) {
 				return
 			}
 			for _, c := range e.containers {
-				if c.NetworkID == n.ID {
-					problem(w, 409, "network is in use")
-					return
+				for _, ep := range c.endpoints() {
+					if ep.NetworkID == n.ID {
+						problem(w, 409, "network is in use")
+						return
+					}
 				}
 			}
 			if err := os.RemoveAll(filepath.Join(e.root, "networks", n.ID)); err != nil {

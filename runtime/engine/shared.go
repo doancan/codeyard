@@ -186,9 +186,14 @@ func (e *engine) startShared(c *container) error {
 	}
 	if c.NetworkID != "" {
 		req.Network, req.Address = c.NetworkID, c.IPAddress
-		if n := e.networks[c.NetworkID]; n != nil && n.Name != "bridge" {
+		dns := filepath.Join(e.root, "networks", c.NetworkID, "dns")
+		for _, ep := range c.AdditionalNetworks {
+			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{Network: ep.NetworkID, Address: ep.IPAddress})
+			dns = e.path(c, "dns")
+		}
+		if n := e.networks[c.NetworkID]; n != nil && (n.Name != "bridge" || len(c.AdditionalNetworks) > 0) {
 			req.ProjectDNS = true
-			volumes = append(volumes, shared.Volume{Bind: true, Name: filepath.Join(e.root, "networks", c.NetworkID, "dns"), Target: "/run/codeyard-network", ReadOnly: true})
+			volumes = append(volumes, shared.Volume{Bind: true, Name: dns, Target: "/run/codeyard-network", ReadOnly: true})
 		}
 	}
 	release, err := e.lockVolumes(volumes)

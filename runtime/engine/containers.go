@@ -59,6 +59,7 @@ type container struct {
 	ImageID              string
 	NetworkID, IPAddress string
 	Aliases              []string
+	AdditionalNetworks   []endpoint `json:",omitempty"`
 	control              string
 	lastSample           shared.Sample
 	signal               func(os.Signal) error
@@ -418,8 +419,5 @@ func (e *engine) remove(c *container) error {
 		close(c.changed)
 		c.changed = make(chan struct{})
 	}
-	if n := e.networks[c.NetworkID]; n != nil {
-		return e.writeHosts(n)
-	}
-	return nil
+	return e.updateHosts(c)
 }

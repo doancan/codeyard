@@ -5688,7 +5688,6 @@ Working…	İşlem sürüyor…
 Check runtime	Motoru kontrol edin
 Run image…	İmaj çalıştır…
 Start runtime	Motoru başlat
-Image and command	İmaj ve komut
 Enter an image and valid arguments.	Bir imaj ve geçerli argümanlar girin.
 No log output yet.	Henüz günlük çıktısı yok.
 No standalone containers. Run an image to create one.	Bağımsız konteyner yok. Oluşturmak için bir imaj çalıştırın.
@@ -5703,3 +5702,12 @@ Exited with code {}	Çıkış kodu {} ile sonlandı
 Start workspace Compose project	Açık klasördeki Compose projesini başlat
 {} MiB on disk	Diskte {} MiB
 Used by {}	Kullanan container’lar: {}
+Enter ports as HOST:CONTAINER.	Portları ANA_MAKİNE:CONTAINER biçiminde girin.
+Enter environment variables as KEY=value.	Ortam değişkenlerini ANAHTAR=değer biçiminde girin.
+Last updated {} s ago	Son güncelleme {} sn önce
+Resume log updates	Günlük takibini sürdür
+Pause log updates	Günlük takibini duraklat
+Showing the latest 64 KiB of output.	Çıktının son 64 KiB bölümü gösteriliyor.
+Environment variables	Ortam değişkenleri
+Mounts	Bağlamalar
+Open in browser	Tarayıcıda aç

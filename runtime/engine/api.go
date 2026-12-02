@@ -244,15 +244,17 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.Backend == "" {
 			c.Backend = "shared"
 			// Preserve connectivity when adding a service to a pre-upgrade project.
-			netName := s.HostConfig.NetworkMode
-			for k := range s.NetworkingConfig.EndpointsConfig {
-				netName = k
+			names := []string{s.HostConfig.NetworkMode}
+			for name := range s.NetworkingConfig.EndpointsConfig {
+				names = append(names, name)
 			}
-			if n := e.network(netName); n != nil && n.Name != "bridge" {
-				for _, peer := range e.containers {
-					if peer.NetworkID == n.ID && !peer.sharedGuest() {
-						c.Backend = "dedicated"
-						break
+			for _, name := range names {
+				if n := e.network(name); n != nil && n.Name != "bridge" {
+					for _, peer := range e.containers {
+						if peer.NetworkID == n.ID && !peer.sharedGuest() {
+							c.Backend = "dedicated"
+							break
+						}
 					}
 				}
 			}
@@ -277,12 +279,10 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		e.containers[id] = c
-		if n := e.networks[c.NetworkID]; n != nil {
-			if err = e.writeHosts(n); err != nil {
-				e.remove(c)
-				problem(w, 500, err)
-				return
-			}
+		if err = e.updateHosts(c); err != nil {
+			e.remove(c)
+			problem(w, 500, err)
+			return
 		}
 		reply(w, 201, object{"Id": id, "Warnings": []string{}})
 	case path == "/containers/json" && method == "GET":
@@ -333,13 +333,12 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			problem(w, 500, err)
 			return
 		}
-		if n := e.networks[c.NetworkID]; n != nil {
-			if err := e.writeHosts(n); err != nil {
-				c.Name = previous
-				_ = e.save(c)
-				problem(w, 500, err)
-				return
-			}
+		if err := e.updateHosts(c); err != nil {
+			c.Name = previous
+			_ = e.save(c)
+			_ = e.updateHosts(c)
+			problem(w, 500, err)
+			return
 		}
 		w.WriteHeader(204)
 	case "GET json":
