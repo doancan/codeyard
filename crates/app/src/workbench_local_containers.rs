@@ -214,7 +214,11 @@ impl LogTail {
     }
 }
 
-type Snapshot = (Option<Inventory>, Option<(String, LogTail)>);
+struct Snapshot {
+    inventory: Result<Option<Inventory>, String>,
+    logs: Option<(String, LogTail)>,
+    start_error: Option<String>,
+}
 
 fn request(action: Request) -> Result<Snapshot, String> {
     let root = std::env::var_os("CODEYARD_RUNTIME_STORE")
@@ -230,10 +234,11 @@ fn request(action: Request) -> Result<Snapshot, String> {
         }
     }
     if matches!(action, Request::Refresh) && !socket.try_exists().map_err(|e| e.to_string())? {
-        return Ok((None, None));
+        return Ok(Snapshot { inventory: Ok(None), logs: None, start_error: None });
     }
     let client = Client::builder().no_proxy().unix_socket(socket).timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
     let mut logs = None;
+    let mut start_error = None;
     match action {
         Request::Refresh | Request::Boot => {}
         Request::Project(project, action) => {
@@ -281,11 +286,15 @@ fn request(action: Request) -> Result<Snapshot, String> {
             }
             let created = response(Ok(res))?.json::<serde_json::Value>().map_err(|e| e.to_string())?;
             let id = created["Id"].as_str().ok_or("Missing container ID")?;
-            response(client.post(format!("{ENGINE}/containers/{id}/start")).send())?;
+            if let Err(error) = response(client.post(format!("{ENGINE}/containers/{id}/start")).send()) {
+                let name = if spec.name.is_empty() { id } else { &spec.name };
+                start_error = Some(crate::i18n::tf("Container {} was created. Check its status and retry Start if needed. {}", &[&name, &error]));
+            }
         }
     }
-    let data = response(client.get(format!("{ENGINE}/codeyard/inventory")).send())?.json().map_err(|e| e.to_string())?;
-    Ok((Some(data), logs))
+    let inventory =
+        response(client.get(format!("{ENGINE}/codeyard/inventory")).send()).and_then(|res| res.json::<Inventory>().map(Some).map_err(|e| e.to_string()));
+    Ok(Snapshot { inventory, logs, start_error })
 }
 
 fn control(
@@ -355,10 +364,23 @@ impl Workbench {
         local.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if let Ok(Snapshot { start_error: Some(message), .. }) = &result {
+                    this.notify(NoticeSource::App, Notice::Error(message.clone().into()));
+                }
                 let local = &mut this.remote.docker.local;
                 local.working = false;
                 local.checked = true;
-                match result {
+                let refreshed = result.and_then(|snapshot| {
+                    if creating {
+                        local.form = None;
+                        if local.navigation == navigation {
+                            local.logs = None;
+                            local.section = Section::Containers;
+                        }
+                    }
+                    snapshot.inventory.map(|inventory| (inventory, snapshot.logs))
+                });
+                match refreshed {
                     Ok((inventory, logs)) => {
                         if inventory.is_some() {
                             local.last_update = Some(std::time::Instant::now());
@@ -370,13 +392,9 @@ impl Workbench {
                         if local.logs.as_ref().is_some_and(|(id, _)| !local.inventory.as_ref().is_some_and(|i| i.containers.iter().any(|r| &r.id == id))) {
                             local.logs = None;
                         }
-                        if creating {
-                            local.form = None;
-                            local.section = Section::Containers;
-                        }
                         local.error = None;
                     }
-                    Err(e) => local.error = Some(e),
+                    Err(error) => local.error = Some(error),
                 }
                 if let Some(id) = local.linked_container.take()
                     && let Some(row) = local.inventory.as_ref().and_then(|inventory| inventory.containers.iter().find(|r| r.id == id))
@@ -843,7 +861,6 @@ mod tests {
         press(cx, "runtime-image-alpine:3.22.8");
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        drop(listener);
         wb.update(cx, |w, cx| {
             let form = w.remote.docker.local.form.as_ref().unwrap();
             form.name.update(cx, |f,cx| f.set_text("panel-web",cx));
@@ -860,12 +877,25 @@ mod tests {
         });
         let id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].id.clone());
         let label = format!("runtime-toggle-{id}");
+        wb.read_with(cx, |w, _| {
+            let local = &w.remote.docker.local;
+            assert!(local.form.is_none());
+            assert_eq!(local.inventory.as_ref().unwrap().containers[0].state, "created");
+        });
+        drop(listener);
+        press(cx, &label);
+        crate::qa_integration_tests::wait_secs(cx, 15, "retry started the original container", |cx| {
+            wb.read_with(cx, |w, _| {
+                let rows = &w.remote.docker.local.inventory.as_ref().unwrap().containers;
+                rows.len() == 1 && rows[0].id == id && rows[0].state == "running"
+            })
+        });
         // The Engine reports a running VM before the guest has emitted its first log.
         crate::qa_integration_tests::wait_secs(
             cx,
             15,
             "guest output",
-            |_| matches!(request(Request::Logs(id.clone(), None)),Ok((_,Some((_,s)))) if s.text.contains("panel-verified")),
+            |_| matches!(request(Request::Logs(id.clone(), None)),Ok(Snapshot{logs: Some((_,s)),..}) if s.text.contains("panel-verified")),
         );
         assert_eq!(reqwest::blocking::get(format!("http://127.0.0.1:{port}")).unwrap().text().unwrap().trim(), "panel-http");
         press(cx, &format!("runtime-logs-{id}"));
