@@ -2020,7 +2020,8 @@ def verify_decimal_row_edits(edit, expect_issue, execute, reader_password):
         expected = list(rows[0])
         expected[index], expected[3] = after, next_counter
         require(next_counter == counter + 1 and changed == [tuple(expected), rows[1]],
-                "SQL Server reviewed decimal edit rounded the value or changed neighboring data")
+                "SQL Server reviewed decimal edit rounded the value or changed neighboring data: "
+                f"{column}={after!r} counter {counter!r} -> {next_counter!r}; got {changed!r}; expected {[tuple(expected), rows[1]]!r}")
         expect_issue(edit("apply", approved, item=relation), "stale")
         require(snapshot() == (changed, next_counter), "Replayed SQL Server decimal edit advanced rowversion")
         rows, counter = changed, next_counter
