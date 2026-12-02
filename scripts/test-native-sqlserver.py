@@ -1936,7 +1936,12 @@ def verify_text_row_edits(edit, expect_issue, execute, reader_password):
         result = edit("apply", approved, item=relation)
         require(result.get("native_sqlserver_edit") == {"applied": True}, "SQL Server did not confirm the reviewed text edit")
         changed, next_counter = snapshot()
-        require(next_counter == counter + 1 and changed == [(1, text_bytes(after), rows[0][2], next_counter), rows[1]],
+        # One update takes one row version, except for an empty string: go-mssqldb declares a zero-length string parameter as
+        # nvarchar(max) and SQL Server updates the row through its LOB path, which takes two (measured on SQL Server 2022: the
+        # same UPDATE with a sized parameter or an inline literal takes one). The row version of the edited row is still the
+        # counter, its neighbor is untouched and a replay advances nothing (checked below), so the step is exact for each value.
+        step = 2 if after == "" else 1
+        require(next_counter == counter + step and changed == [(1, text_bytes(after), rows[0][2], next_counter), rows[1]],
                 "SQL Server reviewed text edit changed neighboring bytes or did not preserve the exact nullable value")
         expect_issue(edit("apply", approved, item=relation), "stale")
         require(snapshot() == (changed, next_counter), "Replayed SQL Server text edit advanced rowversion")
