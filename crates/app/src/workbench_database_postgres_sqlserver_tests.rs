@@ -265,7 +265,11 @@ fn sqlserver_desktop_connects_and_browses_read_only(cx: &mut gpui::TestAppContex
         assert!(session.sql_active());
         let input = "SELECT * FROM fi";
         let suggestions = session.completion.suggestions(input, input.len(), true);
-        assert!(suggestions.iter().any(|item| item.insertion == "[fixture].[events]"));
+        assert!(
+            suggestions.iter().any(|item| item.insertion == "[fixture].[events]"),
+            "the completion catalog offers {:?}",
+            suggestions.iter().map(|item| item.insertion.as_str()).collect::<Vec<_>>()
+        );
         for projection in ["SELECT la", "SELECT TOP 1 la", "SELECT TOP (1) la"] {
             let input = format!("{projection} FROM [fixture].[events]");
             let suggestions = session.completion.suggestions(&input, projection.len(), true);
