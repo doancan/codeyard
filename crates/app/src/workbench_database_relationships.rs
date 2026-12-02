@@ -103,7 +103,8 @@ pub(in super::super) fn sqlite_edges(schema: &database::SchemaInventory) -> Vec<
                             .map(|column| column.name.clone()),
                         (None, None) => None,
                     };
-                    (pair.from.clone(), name)
+                    let source_name = source.columns.iter().find(|column| column.name.eq_ignore_ascii_case(&pair.from));
+                    (source_name.map_or(&pair.from, |column| &column.name).clone(), name)
                 })
                 .collect();
             edges.push(Edge {
@@ -175,21 +176,29 @@ fn draw_edge(index: usize, edge: &Edge, focal: &Node, p: &Palette) -> gpui::Div 
             div()
                 .flex()
                 .items_center()
-                .gap(px(5.))
                 .child(node_card(&edge.from, &edge.from == focal, p))
-                .child(div().flex_none().px(px(3.)).text_color(c(p.text_muted)).child("→"))
+                .child(div().w(px(20.)).h(px(1.)).bg(c(p.accent)))
+                .child(div().text_color(c(p.accent)).child("▸"))
                 .child(node_card(&edge.to, &edge.to == focal, p)),
         )
         .when(!edge.target_visible, |row| row.child(note(t("The referenced table is unavailable."), p)))
         .children(edge.columns.iter().take(MAX_MAPPINGS_SHOWN).enumerate().map(|(position, (from, to))| {
+            let source = quoted_label(from);
             let target = to.as_deref().map_or_else(|| t("Unresolved primary key column").into(), quoted_label);
-            let mapping = format!("{} → {target}", quoted_label(from));
-            note(mapping.clone(), p).relative().child(control(Control::text(
-                t("Database Manager"),
-                format!("database-er-key-{index}-{position}"),
-                accesskit::Role::Label,
-                mapping,
-            )))
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .font_family(ui::MONO_FONT)
+                .child(control(Control::text(
+                    t("Database Manager"),
+                    format!("database-er-key-{index}-{position}"),
+                    accesskit::Role::Label,
+                    format!("{source} → {target}"),
+                )))
+                .child(div().flex_1().min_w_0().px(px(7.)).child(source))
+                .child(div().w(px(28.)).text_color(c(p.text_muted)).child("→"))
+                .child(div().flex_1().min_w_0().px(px(7.)).child(target))
         }))
         .when(edge.columns.len() > MAX_MAPPINGS_SHOWN, |row| {
             row.child(note(tf("Showing {} of {} foreign-key column pairs.", &[&MAX_MAPPINGS_SHOWN, &edge.columns.len()]), p))
@@ -206,7 +215,8 @@ fn node_card(node: &Node, focal: bool, p: &Palette) -> gpui::Div {
         .border_color(c(if focal { p.accent } else { p.border }))
         .bg(c(p.surface))
         .p(px(6.))
-        .child(div().truncate().child(node.label()))
+        .child(div().text_xs().text_color(c(p.text_muted)).truncate().child(safe_label(&node.schema)))
+        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(safe_label(&node.name)))
 }
 
 fn note(text: impl Into<gpui::SharedString>, p: &Palette) -> gpui::Div {
@@ -239,7 +249,7 @@ mod tests {
                 r#"
                 CREATE TABLE "Parent.""key" ("Part One" INTEGER, "Part Two" INTEGER, PRIMARY KEY ("Part Two", "Part One"));
                 CREATE TABLE "Child.Table" (id INTEGER PRIMARY KEY, x INTEGER, y INTEGER, prior INTEGER,
-                    FOREIGN KEY (x, y) REFERENCES "parent.""key" ON UPDATE CASCADE,
+                    FOREIGN KEY (X, Y) REFERENCES "parent.""key" ON UPDATE CASCADE,
                     FOREIGN KEY (prior) REFERENCES "Child.Table"(id),
                     FOREIGN KEY (x) REFERENCES "Not Created"(id));
                 "#,
