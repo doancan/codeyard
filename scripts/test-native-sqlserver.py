@@ -619,7 +619,9 @@ WHERE r.session_id={waiter} AND r.blocking_session_id={blocker} AND r.database_i
 
             # Keep the lock held while independently checking the canceled request disappeared on the server.
             deadline = time.monotonic() + 4
-            while observe(f"SELECT session_id FROM sys.dm_exec_requests WHERE session_id={waiter};"):
+            # SQL Server reuses the lowest free session id, so the observing connection can inherit the waiter's id once the
+            # waiter is gone and would then see its own request.
+            while observe(f"SELECT session_id FROM sys.dm_exec_requests WHERE session_id={waiter} AND session_id<>@@SPID;"):
                 require(time.monotonic() < deadline, f"{route}: blocked request remained active after cancellation")
                 time.sleep(0.1)
             require(observe(holder_sql) == str(blocker).encode("ascii"),
