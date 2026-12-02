@@ -1432,9 +1432,11 @@ Enter an SSH alias…
 Enter an image and valid arguments.	
 Enter an offset such as +00:00. Leave it blank to use the server default.	
 Enter complete byte pairs using ASCII hex digits. The maximum is 64 KiB.	
+Enter environment variables as KEY=value.	
 Enter hexadecimal bytes	
 Enter installs or retries. Escape cancels while installation is running.	
 Enter password…	
+Enter ports as HOST:CONTAINER.	
 Enter read-only SQL	
 Enter stages the picked lines	
 Enter the remote as: name url	
@@ -1446,6 +1448,7 @@ Enter up to 256 bytes of text to match. Leave blank to remove this filter.
 Enter: path branch	
 Environment	
 Environment for imported connection	
+Environment variables	
 Environment {}	
 Error	
 Error code {}	
@@ -1859,7 +1862,6 @@ Ignored
 Ignored the language server's edit to {} file outside the open folders|Ignored the language server's edit to {} files outside the open folders	
 Image	
 Image and arguments for a new local container	
-Image and command	
 Image exceeds 20 MB.	
 Image unavailable	
 Image: {}	
@@ -2035,6 +2037,7 @@ Last transfer attempt {}
 Last trap	
 Last trap: {}	
 Last updated {} UTC	
+Last updated {} s ago	
 Later	
 Latest 300 lines; refreshed with resource snapshots.	
 Launch Profile…	
@@ -2196,6 +2199,7 @@ Most files Compare: Folders… reads on each side before it stops and says so
 Most files a structural search reads and parses	
 Mount paths are shown as reported by the engine. Volume and bind-mount sizes are not included in container disk usage.	
 Mounted storage	
+Mounts	
 Mounts: {}	
 Mouse wheel and trackpad scroll speed multiplier	
 Move	
@@ -2618,6 +2622,7 @@ Open in Browser
 Open in Integrated Terminal	
 Open in New Window	
 Open in a Search Editor tab	
+Open in browser	
 Open keybindings.jsonc	
 Open local SQLite…	
 Open notebook…	
@@ -2688,6 +2693,7 @@ Pause (F6)
 Pause after current group	
 Pause animation (Space)	
 Pause job	
+Pause log updates	
 Pause the program first (a breakpoint or ⏸): the variable has to be in scope.	
 Pause updates	
 Paused	
@@ -3180,6 +3186,7 @@ Result {} of {}
 Results	
 Results from previous SQL	
 Resume job	
+Resume log updates	
 Resume updates	
 Retry	
 Retry Failed Forwards	
@@ -3584,6 +3591,7 @@ Showing the first 1,000 tables and views.
 Showing the first 100,000 files of a very large folder	
 Showing the first {} rows	
 Showing the last successful snapshot.	
+Showing the latest 64 KiB of output.	
 Showing the latest {} commits.	
 Showing {0} of {1} problems	
 Showing {0} of {1} problems: {2} errors, {3} warnings, {4} information	

@@ -272,7 +272,7 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 	config["hostname"] = id
 	linux := config["linux"].(map[string]any)
 	if req.Network != "" {
-		ns, release, err := attachNetwork(req.ID, req.Network, req.Address)
+		ns, release, err := attachNetwork(req.ID, req.Network, req.Address, req.AdditionalNetworks)
 		if err != nil {
 			return 125, err
 		}

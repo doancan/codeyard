@@ -79,6 +79,7 @@ def offline_run(connection, prefix, image, shared):
 
 def summary(values):
     return {"p50": statistics.median(values),
+            "p95": sorted(values)[math.ceil(.95 * len(values)) - 1],
             "p99": sorted(values)[math.ceil(.99 * len(values)) - 1]}
 
 
@@ -111,9 +112,25 @@ def benchmark(args, sock, env):
             elapsed = (time.perf_counter_ns() - start) / 1e6
             if index >= args.warmup:
                 cli_samples.append(elapsed)
+        idle = {}
+        if args.idle:
+            # Only measure our private engine. The VM retires after 60 seconds.
+            boot = [str(args.app.resolve() / "Contents/MacOS/codeyard-runtime"), "run", "--shared",
+                    args.image, "cat", "/proc/sys/kernel/random/boot_id"]
+            before = subprocess.check_output(boot, env=env, text=True, timeout=30)
+            connection.close()
+            time.sleep(65)
+            peers = subprocess.check_output(["lsof", "-t", str(sock)], text=True).split()
+            rss = sum(int(subprocess.check_output(["ps", "-o", "rss=", "-p", pid])) for pid in set(peers))
+            sample = (api_run(connection, prefix, args.image) if args.mode == "default"
+                      else offline_run(connection, prefix, args.image, args.mode == "shared"))
+            after = subprocess.check_output(boot, env=env, text=True, timeout=30)
+            if before == after:
+                raise RuntimeError("shared guest did not retire")
+            idle = {"post_idle_api_ms": sample["total"], "idle_socket_owner_rss_kib": rss}
     finally:
         connection.close()
-    return {"engine": version.get("Platform", {}).get("Name"), "version": version["Version"],
+    return {**idle, "engine": version.get("Platform", {}).get("Name"), "version": version["Version"],
             "api_version": prefix, "cli": cli_version, "macos": platform.mac_ver()[0],
             "chip": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
             "image": args.image, "warmup_per_path": args.warmup, "runs_per_path": args.runs,
@@ -132,7 +149,10 @@ def main():
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--idle", action="store_true", help="also measure the private engine after guest retirement")
     args = parser.parse_args()
+    if args.idle and (not args.app or args.mode == "offline"):
+        parser.error("--idle requires --app and a shared guest")
     if args.runs < 1 or args.warmup < 0:
         parser.error("runs must be positive and warmup nonnegative")
     with tempfile.TemporaryDirectory(prefix="cy-bench-", dir="/tmp") as temp:

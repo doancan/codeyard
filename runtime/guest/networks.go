@@ -1,6 +1,7 @@
 package main
 
 import (
+	"codeyard/runtime/shared"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -49,8 +50,12 @@ func newNetworkNS(role string) (*networkNS, error) {
 		}
 		ns := &networkNS{fd: fd}
 		ns.handle, err = netlink.NewHandle(unix.NETLINK_ROUTE)
-		if err == nil && role == "router" {
-			err = os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0600)
+		if err == nil {
+			forwarding := "0"
+			if role == "router" {
+				forwarding = "1"
+			}
+			err = os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(forwarding), 0600)
 		}
 		if err == nil {
 			var link netlink.Link
@@ -95,18 +100,49 @@ var bridges = map[string]*projectBridge{}
 
 var activeNet = map[string]*networkNS{}
 
-func attachNetwork(container, id, addr string) (string, func(), error) {
-	ip := net.ParseIP(addr).To4()
-	if ip == nil {
-		return "", nil, fmt.Errorf("invalid project IP: %s", addr)
-	}
+func attachNetwork(container, id, addr string, extra []shared.Attachment) (string, func(), error) {
 	projectMu.Lock()
 	defer projectMu.Unlock()
+	ns, err := newNetworkNS("container")
+	if err != nil {
+		return "", nil, err
+	}
+	var releases []func()
+	cleanup := func() {
+		ns.close()
+		for _, f := range releases {
+			f()
+		}
+	}
+	for i, ep := range append([]shared.Attachment{{Network: id, Address: addr}}, extra...) {
+		release, err := attachInterface(ns, ep.Network, ep.Address, i)
+		if err != nil {
+			cleanup()
+			return "", nil, err
+		}
+		releases = append(releases, release)
+	}
+	activeNet[container] = ns
+	release := func() {
+		projectMu.Lock()
+		defer projectMu.Unlock()
+		delete(activeNet, container)
+		cleanup()
+	}
+	return fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), ns.fd), release, nil
+}
+
+func attachInterface(ns *networkNS, id, addr string, index int) (func(), error) {
+	ip := net.ParseIP(addr).To4()
+	if ip == nil {
+		return nil, fmt.Errorf("invalid project IP: %s", addr)
+	}
+	gateway := net.IPv4(ip[0], ip[1], ip[2], 1)
 	b := bridges[id]
 	if b == nil {
 		ns, err := newNetworkNS("router")
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 		link := &netlink.Bridge{LinkAttrs: netlink.LinkAttrs{Name: "br0"}}
 		if err = ns.handle.LinkAdd(link); err == nil {
@@ -114,12 +150,12 @@ func attachNetwork(container, id, addr string) (string, func(), error) {
 		}
 		if err != nil {
 			ns.close()
-			return "", nil, err
+			return nil, err
 		}
 		b = &projectBridge{ns: ns, bridge: link}
-		if err = connectUplink(b); err != nil {
+		if err = connectUplink(b, gateway); err != nil {
 			ns.close()
-			return "", nil, fmt.Errorf("project uplink: %w", err)
+			return nil, fmt.Errorf("project uplink: %w", err)
 		}
 		bridges[id] = b
 	}
@@ -142,15 +178,11 @@ func attachNetwork(container, id, addr string) (string, func(), error) {
 		})
 		b.idle = timer
 	}
-	ns, err := newNetworkNS("container")
-	if err != nil {
-		releaseBridge()
-		return "", nil, err
-	}
+	iface := fmt.Sprintf("eth%d", index)
 	var token [5]byte
-	_, err = rand.Read(token[:])
+	_, err := rand.Read(token[:])
 	linkName := "v" + hex.EncodeToString(token[:])
-	link := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: linkName}, PeerName: "eth0", PeerNamespace: netlink.NsFd(int(ns.fd))}
+	link := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: linkName}, PeerName: iface, PeerNamespace: netlink.NsFd(int(ns.fd))}
 	if err == nil {
 		err = b.ns.handle.LinkAdd(link)
 	}
@@ -162,29 +194,23 @@ func attachNetwork(container, id, addr string) (string, func(), error) {
 	}
 	if err == nil {
 		var eth netlink.Link
-		eth, err = ns.handle.LinkByName("eth0")
+		eth, err = ns.handle.LinkByName(iface)
 		if err == nil {
 			err = ns.handle.AddrAdd(eth, &netlink.Addr{IPNet: &net.IPNet{IP: ip, Mask: net.CIDRMask(24, 32)}})
 		}
 		if err == nil {
 			err = ns.handle.LinkSetUp(eth)
 		}
-		if err == nil {
-			err = ns.handle.RouteAdd(&netlink.Route{LinkIndex: eth.Attrs().Index, Gw: net.IPv4(172, 29, 0, 1)})
+		if err == nil && index == 0 {
+			err = ns.handle.RouteAdd(&netlink.Route{LinkIndex: eth.Attrs().Index, Gw: gateway})
 		}
 	}
 	if err != nil {
-		ns.close()
 		releaseBridge()
-		return "", nil, fmt.Errorf("connect project bridge: %w", err)
+		return nil, fmt.Errorf("connect project bridge: %w", err)
 	}
 	b.uses++
-	activeNet[container] = ns
-	return fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), ns.fd), func() {
-		projectMu.Lock()
-		defer projectMu.Unlock()
-		delete(activeNet, container)
-		ns.close()
+	return func() {
 		b.uses--
 		releaseBridge()
 	}, nil

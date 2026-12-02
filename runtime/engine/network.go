@@ -22,6 +22,7 @@ type projectNetwork struct {
 	Name          string
 	Labels        map[string]string
 	Driver, Scope string
+	Subnet        int `json:",omitempty"`
 	ports         map[string]*os.File
 	macs          map[string]string
 }
@@ -46,68 +47,163 @@ func (e *engine) assignNetwork(c *container) error {
 		if _, err := sharedVolumes(c); err != nil {
 			return err
 		}
-
 	}
 	points := c.Spec.NetworkingConfig.EndpointsConfig
-	if len(points) > 1 {
-		return fmt.Errorf("one project network per container is supported")
-	}
-	for key := range points {
-		name = key
-	}
-	if name == "none" {
-		if len(c.Spec.HostConfig.PortBindings) > 0 || len(points) > 0 {
-			return fmt.Errorf("network none cannot be combined with ports or project networks")
+	if len(points) <= 1 {
+		for key := range points {
+			name = key
 		}
+		switch name {
+		case "none":
+			if len(c.Spec.HostConfig.PortBindings) > 0 || len(points) > 0 {
+				return fmt.Errorf("network none cannot be combined with ports or project networks")
+			}
+			return nil
+		case "", "default", "bridge":
+			if !c.sharedGuest() {
+				return nil
+			}
+			name = "bridge"
+		}
+		ep, err := e.allocateEndpoint(name, points[name])
+		if err == nil {
+			c.NetworkID, c.IPAddress, c.Aliases = ep.NetworkID, ep.IPAddress, ep.Aliases
+		}
+		return err
+	}
+	if !c.sharedGuest() || name == "none" {
+		return fmt.Errorf("multiple networks require a networked shared guest")
+	}
+	names := make([]string, 0, len(points))
+	for k := range points {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	// Give the requested primary network the default route. Compose may use its ID.
+	if primary := e.network(name); primary != nil {
+		for i, k := range names {
+			if e.network(k) == primary {
+				names[0], names[i] = names[i], names[0]
+				break
+			}
+		}
+	}
+	seen := map[int]bool{}
+	for i, key := range names {
+		ep, err := e.allocateEndpoint(key, points[key])
+		if err != nil {
+			return err
+		}
+		subnet := e.networks[ep.NetworkID].Subnet
+		if seen[subnet] {
+			return fmt.Errorf("project networks have overlapping subnets")
+		}
+		seen[subnet] = true
+		if i == 0 {
+			c.NetworkID, c.IPAddress, c.Aliases = ep.NetworkID, ep.IPAddress, ep.Aliases
+		} else {
+			c.AdditionalNetworks = append(c.AdditionalNetworks, ep)
+		}
+	}
+	return nil
+}
+
+func (c *container) endpoints() []endpoint {
+	if c.NetworkID == "" {
 		return nil
 	}
-	if name == "" || name == "default" || name == "bridge" {
-		if !c.sharedGuest() {
-			return nil
-		}
-		name = "bridge"
-	}
+	return append([]endpoint{{c.NetworkID, c.IPAddress, c.Aliases}}, c.AdditionalNetworks...)
+}
+
+func (e *engine) allocateEndpoint(name string, requested *endpoint) (endpoint, error) {
 	n := e.network(name)
 	if n == nil {
-		return fmt.Errorf("no such project network: %s", name)
+		return endpoint{}, fmt.Errorf("no such project network: %s", name)
+	}
+	ep := endpoint{NetworkID: n.ID}
+	if requested != nil {
+		for _, alias := range requested.Aliases {
+			if !validName.MatchString(alias) {
+				return ep, fmt.Errorf("invalid network alias %q", alias)
+			}
+		}
+		ep.Aliases = requested.Aliases
 	}
 	used := map[string]bool{}
 	for _, other := range e.containers {
-		if other.NetworkID == n.ID {
-			used[other.IPAddress] = true
+		for _, p := range other.endpoints() {
+			if p.NetworkID == n.ID {
+				used[p.IPAddress] = true
+			}
 		}
 	}
 	for i := 2; i < 255; i++ {
-		ip := fmt.Sprintf("172.29.0.%d", i)
+		ip := fmt.Sprintf("172.29.%d.%d", n.Subnet, i)
 		if !used[ip] {
-			c.NetworkID = n.ID
-			c.IPAddress = ip
-			if p := points[name]; p != nil {
-				for _, alias := range p.Aliases {
-					if !validName.MatchString(alias) {
-						return fmt.Errorf("invalid network alias %q", alias)
-					}
-				}
-				c.Aliases = append([]string{}, p.Aliases...)
-			}
-			return nil
+			ep.IPAddress = ip
+			return ep, nil
 		}
 	}
-	return fmt.Errorf("project network is full")
+	return ep, fmt.Errorf("project network is full")
+}
+
+func (e *engine) updateHosts(c *container) error {
+	for _, p := range c.endpoints() {
+		if n := e.networks[p.NetworkID]; n != nil {
+			if err := e.writeHosts(n); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (e *engine) writeHosts(n *projectNetwork) error {
 	if n.Name == "bridge" {
-		return os.MkdirAll(filepath.Join(e.root, "networks", n.ID), 0755)
+		if err := os.MkdirAll(filepath.Join(e.root, "networks", n.ID), 0755); err != nil {
+			return err
+		}
+	} else if err := writeHostsFile(filepath.Join(e.root, "networks", n.ID, "dns"), e.hostRows(map[string]bool{n.ID: true})); err != nil {
+		return err
 	}
+	for _, c := range e.containers {
+		if len(c.AdditionalNetworks) == 0 {
+			continue
+		}
+		ids := map[string]bool{}
+		for _, ep := range c.endpoints() {
+			if network := e.networks[ep.NetworkID]; network != nil && network.Name != "bridge" {
+				ids[ep.NetworkID] = true
+			}
+		}
+		if ids[n.ID] {
+			if err := writeHostsFile(e.path(c, "dns"), e.hostRows(ids)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *engine) hostRows(ids map[string]bool) []string {
 	var rows []string
 	for _, c := range e.containers {
-		if c.NetworkID == n.ID {
-			rows = append(rows, c.IPAddress+" "+strings.Join(append([]string{c.Name, c.ID[:12]}, c.Aliases...), " "))
+		for _, ep := range c.endpoints() {
+			if ids[ep.NetworkID] {
+				names := append([]string{c.Name, c.ID[:12]}, ep.Aliases...)
+				svc, project := c.Spec.Labels["com.docker.compose.service"], c.Spec.Labels["com.docker.compose.project"]
+				if validName.MatchString(svc) && validName.MatchString(project) {
+					names = append(names, svc+"."+project+".codeyard")
+				}
+				rows = append(rows, ep.IPAddress+" "+strings.Join(names, " "))
+			}
 		}
 	}
 	sort.Strings(rows)
-	dir := filepath.Join(e.root, "networks", n.ID, "dns")
+	return rows
+}
+
+func writeHostsFile(dir string, rows []string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}

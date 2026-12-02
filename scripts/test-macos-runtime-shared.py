@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
         return subprocess.check_output(cmd, env=env, timeout=30, text=True).strip()
 
     editors = []
+    foreground = None
     try:
         with ThreadPoolExecutor(max_workers=5) as pool:
             list(pool.map(lambda _: run([helpers / "codeyard-runtime-engine", "start"]), range(5)))
@@ -61,21 +62,23 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
         if args.editors:
             config = root / "config"
             config.mkdir()
-            (config / "settings.jsonc").write_text(json.dumps({"modules.containers.enabled": True,
+            (config / "settings.jsonc").write_text(json.dumps({"modules.containers.enabled": True, "ui.language": "en",
                 "update.check": "manual", "security.workspaceTrust.startupPrompt": "never"}))
+            foreground = subprocess.Popen([helpers / "codeyard-runtime", "run", "--name", "visible-job",
+                                           "alpine", "sleep", "45"], env=env)
             for i in range(2):
                 project = root / f"project-{i}"
                 project.mkdir()
                 editor_env = dict(env, CODEYARD_CONFIG_DIR=str(config), CODEYARD_STATE_DIR=str(root / f"state-{i}"))
                 editors.append(subprocess.Popen([helpers / "codeyard", project, "--no-extensions", "--do",
-                                                 "View: Containers"], env=editor_env, stdout=subprocess.DEVNULL,
-                                                stderr=subprocess.DEVNULL))
-            time.sleep(2)
-            assert all(p.poll() is None for p in editors)
+                                                 "View: Containers;ax-check:Stop visible-job;ax-done"], env=editor_env,
+                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
             for editor in editors:
-                editor.terminate()
-                editor.wait(timeout=15)
+                output, _ = editor.communicate(timeout=25)
+                assert "Developer accessibility steps verified." in output, output
                 assert run(client + ["inspect", "--format", "{{.State.Running}}", name]) == "true"
+            run(client + ["stop", "visible-job"])
+            foreground.wait(timeout=15)
         assert (store / "docker.sock").stat().st_ino == socket_stat.st_ino
         with subprocess.Popen(client + ["wait", name], env=env, text=True, stdout=subprocess.PIPE) as waiter:
             time.sleep(.2)
@@ -126,7 +129,7 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
             assert (store / "docker.sock").stat().st_ino == socket_stat.st_ino
         print("Shared engine, independent namespaces, root filesystems, offline network and lifecycle passed")
     finally:
-        for editor in editors:
+        for editor in [*editors, *([foreground] if foreground else [])]:
             if editor.poll() is None:
                 editor.terminate()
                 editor.wait(timeout=15)

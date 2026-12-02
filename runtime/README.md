@@ -84,7 +84,7 @@ file.
 The Docker API subset covers image pulls and inspection, container
 creation, start, logs, wait, stop and removal, registry authentication, image tagging and push, project networks, and named
 volumes. Compose projects using prebuilt Linux arm64 images can use these
-operations. The Compose client can build Linux arm64 images from Dockerfiles. The Engine build endpoint runs upstream BuildKit inside a managed VM with persistent cache. An external Compose client with buildx can use its docker-container builder and load the resulting images directly into Codeyard. Run `codeyard-runtime exec -it NAME /bin/sh` for an interactive shell, or choose **Terminal** or **Open files** in the container detail view. Custom IPAM and multiple networks per container remain unsupported.
+operations. The Compose client can build Linux arm64 images from Dockerfiles. The Engine build endpoint runs upstream BuildKit inside a managed VM with persistent cache. An external Compose client with buildx can use its docker-container builder and load the resulting images directly into Codeyard. Run `codeyard-runtime exec -it NAME /bin/sh` for an interactive shell, or choose **Terminal** or **Open files** in the container detail view. Shared containers can join multiple Compose bridges at creation. On each attached project network, services resolve by alias and by `<service>.<project>.codeyard`. These names resolve inside the guest. For published ports, the detail view opens `http://<service>.<project>.localhost:<port>` in browsers with localhost subdomain support. The numeric loopback binding is also displayed. Dedicated containers use a single network. Custom IPAM is unsupported.
 
 ## Build and test
 
@@ -95,6 +95,7 @@ scripts/build-macos-runtime.sh
 python3 scripts/test-macos-runtime.py target/codeyard-runtime/codeyard-runtime --registry
 python3 scripts/test-macos-runtime-compose.py target/codeyard-runtime/codeyard-runtime
 python3 scripts/test-macos-runtime-build.py target/codeyard-runtime/codeyard-runtime
+python3 scripts/test-macos-runtime-networks.py target/codeyard-runtime/codeyard-runtime
 ```
 
 The build verifies the Alpine archives and Compose release against pinned
@@ -131,7 +132,9 @@ running `run --rm alpine:3.22.8 true` against the same socket. Both paths use th
 engine's default networking. Engine startup and image pulls precede the
 measurements. Each path has three warm-ups and 30 sequential timed runs by
 default. The JSON includes all samples in milliseconds, per-request API timings,
-the median and the nearest-rank p99 (the slowest sample for 30 runs).
+the median and nearest-rank p95 and p99. With 30 timed runs, p99 is the slowest sample.
+
+Pass `--idle` with a private app bundle to record the socket owner’s resident memory after the shared guest retires and the first lifecycle that wakes it. The [December 2 M4 Pro baseline](../perf/runtime-codeyard-shared-idle-macos.json) includes one fresh-store sample, one wake-up and 30 warm runs per path.
 
 Measured on 2026-12-01 with an Apple M4 Pro, macOS 27.0.1 and Docker CLI 29.9.1.
 

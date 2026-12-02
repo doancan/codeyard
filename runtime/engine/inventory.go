@@ -15,8 +15,10 @@ import (
 // include environment variables and registry credentials.
 type inventoryRow struct {
 	ID, Name, Detail, State, Project string
+	Service                          string   `json:",omitempty"`
 	SupportsExec                     bool     `json:",omitempty"`
 	ExitCode                         *int     `json:",omitempty"`
+	Mounts                           []string `json:",omitempty"`
 	Ports                            []string `json:",omitempty"`
 	UsedBy                           []string `json:",omitempty"`
 	CPUPercent                       *float64 `json:",omitempty"`
@@ -50,10 +52,17 @@ func (e *engine) inventory() (inventory, error) {
 		} else if c.Status == "running" && c.control != "" {
 			dedicated[c.ID] = c.control
 		}
-		row := inventoryRow{SupportsExec: c.Status == "running", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.Status, Project: c.Spec.Labels["com.docker.compose.project"]}
+		row := inventoryRow{SupportsExec: c.Status == "running", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.Status, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
 		imageUsers[c.ImageID] = append(imageUsers[c.ImageID], c.Name)
-		networkUsers[c.NetworkID] = append(networkUsers[c.NetworkID], c.Name)
+		for _, ep := range c.endpoints() {
+			networkUsers[ep.NetworkID] = append(networkUsers[ep.NetworkID], c.Name)
+		}
 		for _, m := range mountSummary(c) {
+			binding := m["Source"].(string) + " → " + m["Destination"].(string)
+			if m["RW"] == false {
+				binding += " (ro)"
+			}
+			row.Mounts = append(row.Mounts, binding)
 			if name, ok := m["Name"].(string); ok {
 				volumeUsers[name] = append(volumeUsers[name], c.Name)
 			}

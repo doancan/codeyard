@@ -7,8 +7,10 @@ import (
 
 func (e *engine) networksFor(c *container) object {
 	networks := object{}
-	if n := e.networks[c.NetworkID]; n != nil {
-		networks[n.Name] = object{"NetworkID": n.ID, "IPAddress": c.IPAddress, "IPPrefixLen": 24, "Aliases": c.Aliases}
+	for _, ep := range c.endpoints() {
+		if n := e.networks[ep.NetworkID]; n != nil {
+			networks[n.Name] = object{"NetworkID": n.ID, "IPAddress": ep.IPAddress, "IPPrefixLen": 24, "Aliases": ep.Aliases}
+		}
 	}
 	return networks
 }

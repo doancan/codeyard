@@ -1,6 +1,7 @@
 //! Local runtime inventory. Opening the page only reads from the private engine socket.
 use super::*;
 use crate::a11y_controls::{Control, click_on};
+use crate::input::TextField;
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use std::io::Read;
@@ -47,7 +48,11 @@ struct Row {
     exit_code: Option<i32>,
     project: String,
     #[serde(default)]
+    service: String,
+    #[serde(default)]
     ports: Vec<String>,
+    #[serde(default)]
+    mounts: Vec<String>,
     allocated_bytes: Option<u64>,
     memory_bytes: Option<u64>,
     #[serde(default)]
@@ -59,6 +64,16 @@ struct Row {
 }
 
 impl Row {
+    fn web_url(&self, port: u16) -> String {
+        let dns_label =
+            |s: &str| !s.is_empty() && s.len() <= 63 && !s.starts_with('-') && !s.ends_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if dns_label(&self.service) && dns_label(&self.project) {
+            format!("http://{}.{}.localhost:{port}", self.service, self.project)
+        } else {
+            format!("http://127.0.0.1:{port}")
+        }
+    }
+
     fn usage(&self) -> Option<String> {
         let memory = self.memory_bytes?;
         let ram = format!("{:.1} MiB RAM", memory as f64 / 1_048_576.0);
@@ -80,23 +95,66 @@ impl Row {
 
 #[derive(Default)]
 pub struct Local {
+    form: Option<CreateForm>,
     inventory: Option<Inventory>,
     checked: bool,
     section: Section,
     navigation: u64,
     linked_container: Option<String>,
     logs: Option<(String, LogTail)>,
+    paused: bool,
+    last_update: Option<std::time::Instant>,
     error: Option<String>,
     working: bool,
     task: Option<gpui::Task<()>>,
     timer: Option<gpui::Task<()>>,
 }
 
+struct CreateForm {
+    image: Entity<TextField>,
+    command: Entity<TextField>,
+    name: Entity<TextField>,
+    ports: Entity<TextField>,
+    env: Entity<TextField>,
+    mounts: Entity<TextField>,
+}
+
+pub(super) struct CreateSpec {
+    image: String,
+    name: String,
+    body: serde_json::Value,
+}
+
+impl CreateForm {
+    fn spec(&self, cx: &App) -> Result<CreateSpec, String> {
+        let image = self.image.read(cx).text().trim().to_owned();
+        if image.is_empty() {
+            return Err(crate::i18n::t("Enter an image and valid arguments.").into());
+        }
+        let words = |field: &Entity<TextField>| shell_words::split(field.read(cx).text()).map_err(|e| e.to_string());
+        let mut ports = std::collections::BTreeMap::<String, Vec<serde_json::Value>>::new();
+        for pair in words(&self.ports)? {
+            let port = |s: &str| s.parse::<u16>().ok().filter(|&n| n != 0);
+            let Some((host, guest)) = pair.split_once(':').and_then(|(h, g)| Some((port(h)?, port(g)?))) else {
+                return Err(crate::i18n::t("Enter ports as HOST:CONTAINER.").into());
+            };
+            ports.entry(format!("{guest}/tcp")).or_default().push(serde_json::json!({"HostIp":"127.0.0.1", "HostPort":host.to_string()}));
+        }
+        let env = words(&self.env)?;
+        if env.iter().any(|entry| !entry.split_once('=').is_some_and(|(key, _)| !key.is_empty())) {
+            return Err(crate::i18n::t("Enter environment variables as KEY=value.").into());
+        }
+        let body =
+            serde_json::json!({"Image":image, "Cmd":words(&self.command)?, "Env":env, "HostConfig":{"PortBindings":ports, "Binds":words(&self.mounts)?}});
+        Ok(CreateSpec { image, name: self.name.read(cx).text().trim().into(), body })
+    }
+}
+
 pub(super) enum Request {
     Refresh,
     Boot,
     Project(String, &'static str),
-    Create(Vec<String>),
+    Create(CreateSpec),
     Start(String),
     Stop(String),
     Logs(String, Option<LogTail>),
@@ -116,7 +174,8 @@ fn response(result: reqwest::Result<reqwest::blocking::Response>) -> Result<reqw
 
 #[derive(Clone, Default)]
 pub(super) struct LogTail {
-    bytes: std::collections::VecDeque<u8>,
+    bytes: std::collections::VecDeque<(u8, u8)>,
+    truncated: bool,
     offset: u64,
     text: String,
 }
@@ -134,13 +193,22 @@ impl LogTail {
             while remaining > 0 {
                 let count = remaining.min(bytes.len());
                 stream.read_exact(&mut bytes[..count]).map_err(|e| e.to_string())?;
-                recent.extend(&bytes[..count]);
+                recent.extend(bytes[..count].iter().map(|byte| (header[0], *byte)));
+                self.truncated |= recent.len() > 65536;
                 recent.drain(..recent.len().saturating_sub(65536));
                 remaining -= count;
             }
         }
         if self.offset != initial {
-            self.text = crate::container_logs::clean(&String::from_utf8_lossy(recent.make_contiguous()));
+            self.text.clear();
+            for run in recent.make_contiguous().chunk_by(|a, b| a.0 == b.0) {
+                if !self.text.is_empty() && !self.text.ends_with('\n') {
+                    self.text.push('\n');
+                }
+                self.text.push_str(if run[0].0 == 2 { "[stderr] " } else { "[stdout] " });
+                let bytes: Vec<_> = run.iter().map(|(_, byte)| *byte).collect();
+                self.text.push_str(&crate::container_logs::clean(&String::from_utf8_lossy(&bytes)));
+            }
         }
         Ok(())
     }
@@ -203,10 +271,9 @@ fn request(action: Request) -> Result<Snapshot, String> {
                 logs = Some((id, tail));
             }
         }
-        Request::Create(args) => {
-            let (image, cmd) = args.split_first().ok_or("Missing image name")?;
-            let body = serde_json::json!({"Image":image,"Cmd":cmd});
-            let create = || client.post(format!("{ENGINE}/containers/create")).json(&body).send();
+        Request::Create(spec) => {
+            let image = &spec.image;
+            let create = || client.post(format!("{ENGINE}/containers/create")).query(&[("name", &spec.name)]).json(&spec.body).send();
             let mut res = create().map_err(|e| e.to_string())?;
             if res.status() == reqwest::StatusCode::NOT_FOUND {
                 response(client.post(format!("{ENGINE}/images/create")).query(&[("fromImage", image)]).timeout(Duration::from_secs(300)).send())?;
@@ -240,6 +307,22 @@ fn control(
 }
 
 impl Workbench {
+    fn open_create_form(&mut self, image: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut field = |hint: &str| cx.new(|cx| TextField::new(hint, cx).with_tab_stop());
+        let form = CreateForm {
+            image: field("alpine"),
+            command: field("echo hello"),
+            name: field("web"),
+            ports: field("8080:80"),
+            env: field("MODE=dev"),
+            mounts: field("records:/data"),
+        };
+        form.image.update(cx, |f, cx| f.set_text(image, cx));
+        window.focus(&form.image.focus_handle(cx));
+        self.remote.docker.local.form = Some(form);
+        cx.notify();
+    }
+
     pub(crate) fn open_runtime_link(&mut self, id: &str, cx: &mut Context<Self>) {
         let local = &mut self.remote.docker.local;
         local.navigation += 1;
@@ -260,6 +343,11 @@ impl Workbench {
         let local = &mut self.remote.docker.local;
         local.timer = None;
         let refresh = matches!(action, Request::Refresh);
+        if let Request::Logs(id, None) = &action
+            && local.logs.as_ref().is_none_or(|(current, _)| current != id)
+        {
+            local.paused = false;
+        }
         let creating = matches!(action, Request::Create(_));
         let navigation = local.navigation;
         local.working = !refresh && !matches!(action, Request::Logs(_, Some(_)));
@@ -272,6 +360,9 @@ impl Workbench {
                 local.checked = true;
                 match result {
                     Ok((inventory, logs)) => {
+                        if inventory.is_some() {
+                            local.last_update = Some(std::time::Instant::now());
+                        }
                         local.inventory = inventory;
                         if (!refresh && local.navigation == navigation) || local.inventory.is_none() {
                             local.logs = logs;
@@ -280,6 +371,7 @@ impl Workbench {
                             local.logs = None;
                         }
                         if creating {
+                            local.form = None;
                             local.section = Section::Containers;
                         }
                         local.error = None;
@@ -298,8 +390,14 @@ impl Workbench {
                     cx.background_executor().timer(Duration::from_secs(interval)).await;
                     let _ = this.update(cx, |this, cx| {
                         if this.tabs.page_active && matches!(this.tabs.page, Some(Page::Containers)) {
-                            let action =
-                                this.remote.docker.local.logs.as_ref().map_or(Request::Refresh, |(id, tail)| Request::Logs(id.clone(), Some(tail.clone())));
+                            let action = this
+                                .remote
+                                .docker
+                                .local
+                                .logs
+                                .as_ref()
+                                .filter(|_| !this.remote.docker.local.paused)
+                                .map_or(Request::Refresh, |(id, tail)| Request::Logs(id.clone(), Some(tail.clone())));
                             this.local_request(action, cx);
                         }
                     });
@@ -330,7 +428,18 @@ impl Workbench {
                 .flex_1()
                 .min_w(px(160.))
                 .child(div().text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Codeyard Runtime")) // i18n-keep: product name
-                .child(div().text_size(px(text::XS.0)).text_color(c(if online { p.success } else { p.text_muted })).child(status)),
+                .child(
+                    div()
+                        .text_size(px(text::XS.0))
+                        .text_color(c(if local.error.is_some() {
+                            p.warning
+                        } else if online {
+                            p.success
+                        } else {
+                            p.text_muted
+                        }))
+                        .child(status),
+                ),
         );
         if !local.working {
             if section == Section::Compose {
@@ -339,7 +448,7 @@ impl Workbench {
             } else {
                 let label = crate::i18n::t("Run image…");
                 head = head.child(control("runtime-run".into(), label, label.into(), true, p, cx, |w, window, cx| {
-                    w.show_input(InputPurpose::LocalRuntimeImage, crate::i18n::t("Run"), crate::i18n::t("Image and command"), "alpine echo hello", window, cx);
+                    w.open_create_form("alpine", window, cx);
                 }));
             }
             if !online && local.checked {
@@ -383,6 +492,7 @@ impl Workbench {
                 Control::button(crate::i18n::t("Containers"), key, tab.label().to_string(), |_, _| {}).selected(tab == section),
                 cx,
                 move |w, _, _, cx| {
+                    w.remote.docker.local.form = None;
                     w.remote.docker.local.section = tab;
                     w.remote.docker.local.navigation += 1;
                     w.remote.docker.local.logs = None;
@@ -400,10 +510,48 @@ impl Workbench {
             .bg(c(p.bg))
             .text_color(c(p.text))
             .child(div().p(px(16.)).flex().flex_col().gap(px(14.)).border_b_1().border_color(c(p.border)).child(head).child(tabs));
+        if let Some(last) = local.last_update {
+            view = view
+                .child(div().px(px(16.)).text_xs().text_color(c(p.text_muted)).child(crate::i18n::tf("Last updated {} s ago", &[&last.elapsed().as_secs()])));
+        }
         if let Some(error) = &local.error {
             view = view.child(div().px(px(16.)).py(px(8.)).text_color(c(p.warning)).child(error.clone()));
         }
         let mut list = div().id("runtime-inventory").flex_1().min_h_0().overflow_y_scroll().p(px(16.));
+        if let Some(form) = &local.form {
+            for (id, label, field) in [
+                ("runtime-image", crate::i18n::t("Image"), &form.image),
+                ("runtime-command", crate::i18n::t("Command"), &form.command),
+                ("runtime-name", crate::i18n::t("Name"), &form.name),
+                ("runtime-ports", crate::i18n::t("Ports"), &form.ports),
+                ("runtime-env", crate::i18n::t("Environment variables"), &form.env),
+                ("runtime-mounts", crate::i18n::t("Mounts"), &form.mounts),
+            ] {
+                let focus = field.focus_handle(cx);
+                let semantic = Control::new(crate::i18n::t("Containers"), id, accesskit::Role::TextInput, label)
+                    .focus(focus.clone())
+                    .on_press(move |win, _| win.focus(&focus));
+                list = list.child(div().relative().py(px(3.)).child(crate::a11y_controls::control(semantic)).child(label).child(field.clone()));
+            }
+            if !local.working {
+                let run = crate::i18n::t("Run");
+                let cancel = crate::i18n::t("Cancel");
+                list = list
+                    .child(control("runtime-create".into(), run, run.into(), true, p, cx, |w, _, cx| {
+                        if let Some(form) = &w.remote.docker.local.form {
+                            match form.spec(cx) {
+                                Ok(spec) => w.local_request(Request::Create(spec), cx),
+                                Err(message) => w.notify(NoticeSource::App, Notice::Error(message.into())),
+                            }
+                        }
+                    }))
+                    .child(control("runtime-create-cancel".into(), cancel, cancel.into(), false, p, cx, |w, _, cx| {
+                        w.remote.docker.local.form = None;
+                        cx.notify();
+                    }));
+            }
+            return view.child(list).into_any_element();
+        }
         if let Some((id, logs)) = &local.logs
             && let Some(row) = local.inventory.as_ref().and_then(|i| i.containers.iter().find(|r| r.id == *id))
         {
@@ -461,12 +609,44 @@ impl Workbench {
                 }));
             }
             if !row.ports.is_empty() {
-                metadata = metadata.child(row.ports.join(" · "));
+                for port in &row.ports {
+                    metadata = metadata.child(port.clone());
+                    if row.state == "running"
+                        && let Some(number) = port.strip_prefix("127.0.0.1:").and_then(|p| p.split_once(" → ")).and_then(|(p, _)| p.parse::<u16>().ok())
+                    {
+                        let url = row.web_url(number);
+                        metadata = metadata.child(control(
+                            format!("runtime-open-{number}"),
+                            crate::i18n::t("Open in browser"),
+                            url.clone(),
+                            false,
+                            p,
+                            cx,
+                            move |_, _, cx| cx.open_url(&url),
+                        ));
+                    }
+                }
             }
+            metadata = metadata.children(row.mounts.iter().cloned());
             if let Some(usage) = row.usage() {
                 metadata = metadata.child(usage);
             }
             list = list.child(metadata);
+            let pause = if local.paused { crate::i18n::t("Resume log updates") } else { crate::i18n::t("Pause log updates") };
+            list = list.child(control("runtime-log-follow".into(), pause, pause.into(), local.paused, p, cx, |w, _, cx| {
+                let local = &mut w.remote.docker.local;
+                local.paused = !local.paused;
+                if local.paused {
+                    local.navigation += 1;
+                } else if let Some((id, tail)) = &local.logs {
+                    let action = Request::Logs(id.clone(), Some(tail.clone()));
+                    w.local_request(action, cx);
+                }
+                cx.notify();
+            }));
+            if logs.truncated {
+                list = list.child(crate::i18n::t("Showing the latest 64 KiB of output."));
+            }
             let again = crate::i18n::t("Refresh");
             let identifier = id.clone();
             list = list
@@ -562,6 +742,7 @@ impl Workbench {
                 if !row.ports.is_empty() {
                     line = line.child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(row.ports.join(" · ")));
                 }
+
                 if let Some(usage) = row.usage() {
                     line = line.child(div().text_size(px(text::XS.0)).child(usage));
                 }
@@ -576,7 +757,7 @@ impl Workbench {
                     let name = row.name.clone();
                     let label = crate::i18n::t("Run");
                     line = line.child(control(format!("runtime-image-{}", row.name), label, format!("{label} {name}"), false, p, cx, move |w, win, cx| {
-                        w.show_input(InputPurpose::LocalRuntimeImage, label, crate::i18n::t("Image and command"), &name, win, cx);
+                        w.open_create_form(&name, win, cx);
                     }));
                 }
                 if !row.state.is_empty() {
@@ -634,8 +815,9 @@ mod tests {
         tail.append(frames.as_slice()).unwrap();
         assert_eq!(tail.offset, frames.len() as u64);
         let logs = tail.text;
-        assert_eq!(logs.len(), 65536);
-        assert!(logs.ends_with("stderr"));
+        assert!(tail.truncated);
+        assert!(logs.starts_with("[stdout] "));
+        assert!(logs.ends_with("[stderr] stderr"));
         assert!(LogTail::default().append(&frames[..frames.len() - 1]).is_err());
     }
 
@@ -659,15 +841,20 @@ mod tests {
         press(cx, "runtime-tab-2");
         assert!(cx.debug_bounds("runtime-image-alpine:3.22.8").is_some());
         press(cx, "runtime-image-alpine:3.22.8");
-        wb.update_in(cx, |w, win, cx| {
-            w.close_overlay(win, cx);
-            w.finish_input(
-                InputPurpose::LocalRuntimeImage,
-                "alpine sh -c 'echo panel-file >/tmp/panel.txt; echo panel-verified; sleep 3; echo live-verified; sleep 180'".into(),
-                win,
-                cx,
-            );
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        wb.update(cx, |w, cx| {
+            let form = w.remote.docker.local.form.as_ref().unwrap();
+            form.name.update(cx, |f,cx| f.set_text("panel-web",cx));
+            form.env.update(cx, |f,cx| f.set_text("WEB_MARK=panel-http",cx));
+            form.mounts.update(cx, |f,cx| f.set_text("panel-data:/data",cx));
+            form.ports.update(cx, |f,cx| f.set_text(&format!("{port}:80"),cx));
+            form.command.update(cx, |field, cx| {
+                field.set_text("sh -c 'echo $WEB_MARK >/data/index.html; (printf \"HTTP/1.0 200 OK\\r\\n\\r\\n\"; cat /data/index.html) | nc -l -p 80 >/dev/null & echo panel-file >/tmp/panel.txt; echo panel-verified; sleep 3; echo live-verified; sleep 180'", cx)
+            });
         });
+        press(cx, "runtime-create");
         crate::qa_integration_tests::wait_secs(cx, 15, "created container", |cx| {
             wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|i| i.containers.len() == 1))
         });
@@ -680,6 +867,7 @@ mod tests {
             "guest output",
             |_| matches!(request(Request::Logs(id.clone(), None)),Ok((_,Some((_,s)))) if s.text.contains("panel-verified")),
         );
+        assert_eq!(reqwest::blocking::get(format!("http://127.0.0.1:{port}")).unwrap().text().unwrap().trim(), "panel-http");
         press(cx, &format!("runtime-logs-{id}"));
         crate::qa_integration_tests::wait_secs(cx, 5, "container logs", |cx| {
             wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("panel-verified")))
@@ -687,6 +875,15 @@ mod tests {
         crate::qa_integration_tests::wait_secs(cx, 10, "automatic log update", |cx| {
             cx.executor().advance_clock(Duration::from_secs(1));
             wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("live-verified")))
+        });
+        press(cx, "runtime-log-follow");
+        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.paused));
+        press(cx, "runtime-log-follow");
+        crate::qa_integration_tests::wait_secs(cx, 5, "resumed log stream", |cx| {
+            wb.read_with(cx, |w, _| {
+                let local = &w.remote.docker.local;
+                !local.paused && local.logs.as_ref().is_some_and(|(_, t)| t.text.matches("live-verified").count() == 1)
+            })
         });
         press(cx, "runtime-back");
         press(cx, &label);
@@ -722,5 +919,12 @@ mod tests {
         crate::qa_integration_tests::wait_secs(cx, 15, "container file opened", |cx| {
             wb.read_with(cx, |w, cx| w.active_editor().is_some_and(|ed| ed.read(cx).text() == "panel-file\n"))
         });
+        let client = Client::builder().unix_socket(store.join("docker.sock")).build().unwrap();
+        response(client.post(format!("{ENGINE}/containers/{id}/stop")).send()).unwrap();
+        response(client.delete(format!("{ENGINE}/containers/{id}")).send()).unwrap();
+        let runtime = std::env::current_exe().unwrap().with_file_name("codeyard-runtime");
+        let out = std::process::Command::new(runtime).args(["run", "-v", "panel-data:/data:ro", "alpine", "cat", "/data/index.html"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout, b"panel-http\n");
     }
 }
