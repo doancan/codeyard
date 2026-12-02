@@ -913,9 +913,12 @@ fn native_sqlite_follows_a_composite_foreign_key_from_the_row_inspector(cx: &mut
     assert!(cx.debug_bounds("database-schema-er").is_some());
     cx.simulate_input("children");
     cx.run_until_parked();
+    let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some(r#"→ "main"."parents""#)));
     click(cx, "database-er-link-1");
     let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
     assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Heading && node.label() == Some("\"main\".\"parents\"")));
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some(r#"← "main"."children""#)));
     click(cx, "database-schema-er-close");
 }
 

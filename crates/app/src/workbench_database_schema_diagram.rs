@@ -170,23 +170,70 @@ impl Diagram {
                 let table = &data.tables[index];
                 let mut graph = Graph::new(table.node.clone(), data.limited);
                 let mut related = Vec::new();
+                let mut foreign_columns = std::collections::HashSet::new();
                 for edge in data.edges.iter().filter(|edge| edge.from == table.node || edge.to == table.node) {
                     graph.add(edge.clone());
+                    if edge.from == table.node {
+                        foreign_columns.extend(edge.columns.iter().map(|(name, _)| name.as_str()));
+                    }
                     let next = if edge.from == table.node { &edge.to } else { &edge.from };
-                    if next != &table.node && !related.contains(&next) {
-                        related.push(next);
+                    if next != &table.node {
+                        let outbound = edge.from == table.node;
+                        if let Some((_, inbound_seen, outbound_seen)) = related.iter_mut().find(|(node, _, _)| *node == next) {
+                            *inbound_seen |= !outbound;
+                            *outbound_seen |= outbound;
+                        } else {
+                            related.push((next, !outbound, outbound));
+                        }
                     }
                 }
-                panel
-                    .child(div().flex().flex_col().gap(px(4.)).pb(px(10.)).children(table.columns.iter().map(|(column, kind, key)| {
-                        let field = format!("{column} · {kind}");
-                        div().font_family(ui::MONO_FONT).child(if *key { format!("{field} · PK") } else { field })
-                    })))
-                    .child(div().flex().flex_wrap().gap(px(5.)).pb(px(8.)).children(related.into_iter().filter_map(|node| {
+                let entity = div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .flex_1()
+                    .border_1()
+                    .border_color(c(p.border))
+                    .rounded(px(theme::radius::SM))
+                    .overflow_hidden()
+                    .bg(c(p.surface))
+                    .child(
+                        div().px(px(10.)).py(px(8.)).border_l_2().border_color(c(p.accent)).font_weight(gpui::FontWeight::SEMIBOLD).child(table.node.label()),
+                    )
+                    .children(table.columns.iter().map(|(column, kind, primary)| {
+                        let keys = match (*primary, foreign_columns.contains(column.as_str())) {
+                            (true, true) => "PK FK",
+                            (true, false) => "PK",
+                            (false, true) => "FK",
+                            _ => "",
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .py(px(4.))
+                            .border_t_1()
+                            .border_color(c(p.border))
+                            .font_family(ui::MONO_FONT)
+                            .child(div().w(px(40.)).flex_none().text_xs().text_color(c(p.accent)).child(keys))
+                            .child(div().min_w_0().flex_1().child(column.clone()))
+                            .child(div().text_color(c(p.text_muted)).child(kind.clone()))
+                    }));
+                let neighbors: Vec<_> = related
+                    .into_iter()
+                    .filter_map(|(node, inbound, outbound)| {
+                        let direction = if inbound && outbound {
+                            "↔"
+                        } else if outbound {
+                            "→"
+                        } else {
+                            "←"
+                        };
                         let index = data.tables.iter().position(|candidate| &candidate.node == node)?;
                         Some(inspector_button(
                             format!("database-er-link-{index}"),
-                            &format!("→ {}", node.label()),
+                            &format!("{direction} {}", node.label()),
                             &self.link_focus[index],
                             false,
                             p,
@@ -203,8 +250,19 @@ impl Diagram {
                                 }
                             },
                         ))
-                    })))
-                    .child(relationships::diagram(&graph, p))
+                    })
+                    .collect();
+                let map = div()
+                    .flex()
+                    .items_center()
+                    .pb(px(12.))
+                    .when(compact, |map| map.flex_col().items_start())
+                    .child(entity.when(compact, |card| card.flex_none().w_full()))
+                    .when(!neighbors.is_empty(), |map| {
+                        map.child(div().bg(c(p.border)).when_else(compact, |line| line.ml(px(16.)).w(px(1.)).h(px(12.)), |line| line.w(px(18.)).h(px(1.))))
+                            .child(div().min_w_0().flex().flex_col().gap(px(6.)).pl(px(8.)).border_l_1().border_color(c(p.border)).children(neighbors))
+                    });
+                panel.child(map).child(relationships::diagram(&graph, p))
             });
         div().flex().flex_1().min_h_0().min_w_0().when(compact, |pane| pane.flex_col()).child(table_list).child(detail).into_any_element()
     }
