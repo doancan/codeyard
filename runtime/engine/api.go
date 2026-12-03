@@ -540,7 +540,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
-		if c.Backend == "native" && c.Spec.HostConfig.NetworkMode != "none" {
+		if c.Backend == "native" && c.Spec.HostConfig.NetworkMode != "none" && c.Spec.HostConfig.NetworkMode != "host" {
 			if c.NetworkID == "" {
 				problem(w, 400, "native networking requires none or a bridge")
 				return
