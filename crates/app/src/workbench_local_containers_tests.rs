@@ -764,6 +764,7 @@ fn usb_page_attaches_and_releases_a_test_peripheral(cx: &mut gpui::TestAppContex
 #[ignore = "requires disposable runtime store and authenticated self-signed CODEYARD_TEST_REGISTRY fixture"]
 fn images_panel_configures_private_registry(cx: &mut gpui::TestAppContext) {
     let host = std::env::var("CODEYARD_TEST_REGISTRY").unwrap();
+    let rule = std::env::var("CODEYARD_TEST_REGISTRY_RULE").unwrap_or_else(|_| host.clone());
     let password = std::env::var("CODEYARD_TEST_REGISTRY_PASSWORD").unwrap();
     let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
     assert!(!store.join("daemon.json").exists());
@@ -804,14 +805,14 @@ fn images_panel_configures_private_registry(cx: &mut gpui::TestAppContext) {
     press(cx, "registries-apply");
     crate::qa_integration_tests::wait_secs(cx, 15, "invalid entry", |cx| cx.debug_bounds("registries-error").is_some());
     assert!(!login());
-    edit(cx, &host);
+    edit(cx, &rule);
     press(cx, "registries-apply");
     press(cx, "registries-close");
     press(cx, "registries-open");
     crate::qa_integration_tests::wait_secs(cx, 15, "settings reloaded", |cx| cx.debug_bounds("registries-apply").is_some());
     wb.update(cx, |w, cx| {
         let fields = w.remote.docker.local.registries.as_ref().unwrap().fields.as_ref().unwrap();
-        assert_eq!(fields[1].read(cx).text(), host.as_str());
+        assert_eq!(fields[1].read(cx).text(), rule.as_str());
     });
     assert!(login());
     edit(cx, "");

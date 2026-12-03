@@ -42,7 +42,7 @@ impl Workbench {
                 match result {
                     Ok(settings) => {
                         let fields = form.fields.get_or_insert_with(|| {
-                            ["https://cache.example.org", "registry.lan:5000"].map(|hint| cx.new(|cx| TextField::new(hint, cx).with_tab_stop()))
+                            ["https://cache.example.org", "registry.lan:5000, 10.0.0.0/8"].map(|hint| cx.new(|cx| TextField::new(hint, cx).with_tab_stop()))
                         });
                         for (field, list) in fields.iter().zip([&settings.mirrors, &settings.insecure]) {
                             field.update(cx, |f, cx| f.set_text(&list.join(", "), cx));
