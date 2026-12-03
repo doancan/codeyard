@@ -918,6 +918,21 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     );
     press(cx, layer_button);
     check_layers(cx);
+    press(cx, "runtime-tab-2");
+    press(cx, "image-inspect-alpine:3.22.8");
+    press(cx, "image-scan");
+    crate::qa_integration_tests::wait_secs(cx, 120, "bundled Alpine scan report", |cx| cx.debug_bounds("open-scan-0").is_some());
+    let bundled_id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().images.iter().find(|row| row.bundled).unwrap().id.clone());
+    let dir = store.join("scans").join(bundled_id.trim_start_matches("sha256:"));
+    let file = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+    let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(file).unwrap()).unwrap();
+    let target = &report["source"]["target"];
+    assert_ne!(target["imageID"].as_str().unwrap(), bundled_id);
+    let digest = &target["layers"][0]["digest"];
+    assert!(report["matches"].as_array().unwrap().iter().any(|m| m["artifact"]["locations"][0]["layerID"] == *digest));
+    let labels = layer_labels(cx);
+    assert!(!labels.is_empty());
+    assert!(labels.iter().all(|s| s.ends_with(" · Layer 1")));
 }
 
 #[gpui::test]
