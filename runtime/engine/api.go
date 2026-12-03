@@ -1043,6 +1043,25 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		}
 		_ = e.stream(c, w, options.follow, r.Context().Done())
 	case "POST attach":
+		file, err := os.Open(e.path(c, "log"))
+		if err == nil && r.URL.Query().Get("logs") != "1" {
+			_, err = file.Seek(0, io.SeekEnd)
+		}
+		if err != nil {
+			if file != nil {
+				file.Close()
+			}
+			e.mu.Unlock()
+			problem(w, 500, err)
+			return
+		}
+		defer file.Close()
+		end := waitFor(&c.nextExit).ready
+		var input *io.PipeWriter
+		if r.URL.Query().Get("stdin") == "1" && c.Spec.OpenStdin {
+			input = c.inputPipe().writer
+		}
+		once := c.Spec.StdinOnce
 		e.mu.Unlock()
 		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
@@ -1053,7 +1072,19 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		if err := rw.Flush(); err != nil {
 			return
 		}
-		_ = e.stream(c, conn, true, r.Context().Done())
+		stop := r.Context().Done()
+		if input != nil {
+			// The client's write-half close ends stdin. Keep its read half
+			// attached until the workload has emitted its final output.
+			stop = nil
+			go func() {
+				io.Copy(input, rw.Reader)
+				if once {
+					input.Close()
+				}
+			}()
+		}
+		_ = e.streamLog(c, file, conn, true, stop, end)
 	default:
 		e.mu.Unlock()
 		problem(w, 501, "unsupported container action: "+action)
