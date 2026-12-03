@@ -46,6 +46,8 @@ type domainRouter struct {
 	mu           sync.Mutex
 	ports        domainPorts
 	active       map[uint16]domainEndpoint
+	dns          *domainDNS
+	dnsError     string
 	startupError string
 }
 
@@ -249,9 +251,14 @@ func startDomainRouter(e *engine) (*domainRouter, error) {
 		d.startupError = err.Error()
 		fmt.Fprintln(os.Stderr, "restore domain router:", err)
 	}
+	d.restoreDNS()
 	d.admin = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if r.URL.Path == "/domains/dns" {
+			d.dnsAdmin(w, r)
+			return
+		}
 		if r.URL.Path == "/registries" {
 			registryAdmin(e.root, w, r)
 			return
@@ -297,11 +304,15 @@ func (d *domainRouter) close() {
 	d.admin.Close()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.dns.close()
 	for _, ep := range d.active {
 		ep.close()
 	}
 }
 func domainsCLI(root string, args []string) error {
+	if len(args) > 0 && args[0] == "dns" {
+		return domainsDNSCLI(root, args[1:])
+	}
 	method := "GET"
 	var ports domainPorts
 	if len(args) > 0 {
