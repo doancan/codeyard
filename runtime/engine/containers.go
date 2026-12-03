@@ -122,7 +122,7 @@ type container struct {
 	uplink                            *nativeUplink
 	nextExit, notRunning, removed     *waitResult
 	prepared                          *waitResult
-	domain                            *domainRoute
+	domains                           map[string]*domainRoute
 	https                             map[string]*httpsService
 	HTTPSPorts                        map[string]int `json:",omitempty"`
 	Paused                            bool           `json:"-"`
