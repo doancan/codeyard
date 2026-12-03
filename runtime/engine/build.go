@@ -26,6 +26,7 @@ const builderImage = "moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4
 
 func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	quiet := q.Get("q") == "1" || q.Get("q") == "true"
 	if q.Get("remote") != "" {
 		problem(w, 400, "send the build context as a tar archive")
 		return
@@ -163,9 +164,14 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	send := func(msg object) { lock.Lock(); defer lock.Unlock(); writer.Encode(msg); w.(http.Flusher).Flush() }
 	fail := func(err error) {
 		recordFailure(err)
+		if quiet && len(history.log) > 0 {
+			send(object{"stream": string(history.log)})
+		}
 		send(object{"error": err.Error(), "errorDetail": object{"message": err.Error()}})
 	}
-	send(object{"stream": "Building with Codeyard Runtime and BuildKit\n"})
+	if !quiet {
+		send(object{"stream": "Building with Codeyard Runtime and BuildKit\n"})
+	}
 	e.buildMu.Lock()
 	defer e.buildMu.Unlock()
 	if err := r.Context().Err(); err != nil {
@@ -257,7 +263,9 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 				diagnostic = strings.TrimSpace(line)
 			}
 			history.logLine(line)
-			send(object{"stream": line})
+			if !quiet {
+				send(object{"stream": line})
+			}
 		}
 		if err != nil {
 			break
@@ -285,5 +293,10 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		e.imageEvent(record, "tag", tag.Name())
 	}
 	history.setOutput(record.ID, img)
-	send(object{"stream": "Successfully built " + strings.TrimPrefix(record.ID, "sha256:")[:12] + "\n", "aux": object{"ID": record.ID}})
+	message := "Successfully built " + strings.TrimPrefix(record.ID, "sha256:")[:12]
+	if quiet {
+		message = record.ID
+	}
+	send(object{"stream": message + "\n"})
+	send(object{"aux": object{"ID": record.ID}})
 }
