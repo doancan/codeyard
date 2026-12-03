@@ -1,0 +1,37 @@
+import ApplicationServices
+import Foundation
+func attr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value
+}
+guard AXIsProcessTrusted(), CommandLine.arguments.count > 2, let pid = Int32(CommandLine.arguments[1]) else {
+    print("This probe requires Accessibility access, a menu helper PID and expected labels.")
+    exit(2)
+}
+let app = AXUIElementCreateApplication(pid)
+let expected = Set(CommandLine.arguments.dropFirst(2))
+func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, "AXChildren") as? [AXUIElement] ?? [] }
+guard let raw = attr(app, "AXExtrasMenuBar") else { print("No status menu bar"); exit(2) }
+let bar = raw as! AXUIElement
+guard let item = children(bar).first else { print("No status item"); exit(2) }
+// Opening a tracking menu may outlast the AX request even when the press succeeded.
+AXUIElementSetMessagingTimeout(item, 0.5)
+let clicked = AXUIElementPerformAction(item, "AXPress" as CFString)
+guard clicked == .success || clicked == .cannotComplete else { print("Could not open menu: \(clicked.rawValue)"); exit(2) }
+for _ in 0..<40 {
+    if let menu = children(item).first {
+        let titles = Set(children(menu).compactMap { attr($0, "AXTitle") as? String })
+        if expected.isSubset(of: titles) {
+            AXUIElementPerformAction(menu, "AXCancel" as CFString)
+            print(expected.sorted().joined(separator: ", "))
+            exit(0)
+        }
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+}
+if let menu = children(item).first {
+    print(children(menu).compactMap { attr($0, "AXTitle") as? String })
+    AXUIElementPerformAction(menu, "AXCancel" as CFString)
+}
+exit(1)
