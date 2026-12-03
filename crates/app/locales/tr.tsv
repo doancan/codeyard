@@ -5786,3 +5786,7 @@ HTTP port	HTTP portu
 HTTPS port	HTTPS portu
 Choose two different ports between 1 and 65535.	1 ile 65535 arasında iki farklı port seçin.
 Copy CA certificate path	CA sertifikasının yolunu kopyala
+Registry settings	Registry ayarları
+Registry mirrors (in order)	Registry aynaları (sırasıyla)
+Registries allowed to use unverified TLS or HTTP	Doğrulanmamış TLS veya HTTP kullanmasına izin verilen registry adresleri
+Separate entries with commas.	Girdileri virgülle ayırın.

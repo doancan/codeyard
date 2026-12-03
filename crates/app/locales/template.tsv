@@ -3043,6 +3043,9 @@ Refresh usage for all accounts
 Refreshing schema…	
 Regex, Ignore Case	
 Regex, Match Case	
+Registries allowed to use unverified TLS or HTTP	
+Registry mirrors (in order)	
+Registry settings	
 Regular expression	
 Regular expression (⌥R)	
 Reinstall	
@@ -3565,6 +3568,7 @@ Send a request first.
 Send this request?	
 Sending {} {}…	
 Sep	
+Separate entries with commas.	
 Served folder (empty: automatic; relative to the workspace, or an absolute path on the active host)	
 Server binding	
 Server default	
