@@ -183,6 +183,7 @@ class Tray:
         self.menu.append(Gtk.SeparatorMenuItem())
         self.item(self.menu, tr("Open containers in Codeyard", "Container’ları Codeyard’da aç"),
                   lambda: self.open_editor(""))
+        self.item(self.menu, tr("Stop runtime and keep menu…", "Motoru durdur ve menüyü açık tut…"), lambda: self.shutdown(hold=True))
         self.item(self.menu, tr("Shut down runtime…", "Runtime’ı kapat…"), self.shutdown)
         self.menu.show_all()
 
@@ -211,22 +212,23 @@ class Tray:
             return False
         self.call(lambda: request(path, "POST", body), finished)
 
-    def shutdown(self):
+    def shutdown(self, hold=False):
         def confirm(rows, error):
             if error:
                 self.alert(error)
                 return False
             ids = [row["Id"] for row in rows]
-            dlg = Gtk.MessageDialog(title="Codeyard Runtime", text=tr("Shut down Codeyard Runtime?", "Codeyard Runtime kapatılsın mı?"))
+            title = tr("Stop Codeyard Runtime?", "Codeyard Runtime durdurulsun mu?") if hold else tr("Shut down Codeyard Runtime?", "Codeyard Runtime kapatılsın mı?")
+            dlg = Gtk.MessageDialog(title="Codeyard Runtime", text=title)
             dlg.format_secondary_text(tr(f"Running containers that will stop: {len(ids)}.",
                                          f"{len(ids)} çalışan container duracak."))
             dlg.add_button(tr("Cancel", "Vazgeç"), Gtk.ResponseType.CANCEL)
-            dlg.add_button(tr("Shut down", "Kapat"), Gtk.ResponseType.OK)
+            dlg.add_button(tr("Stop runtime", "Motoru durdur") if hold else tr("Shut down", "Kapat"), Gtk.ResponseType.OK)
             dlg.set_default_response(Gtk.ResponseType.CANCEL)
             def respond(dialog, answer):
                 dialog.destroy()
                 if answer == Gtk.ResponseType.OK:
-                    self.perform("/codeyard/shutdown?confirm=1", ids)
+                    self.perform("/codeyard/shutdown?confirm=1" + ("&hold=1" if hold else ""), ids)
             dlg.connect("response", respond)
             dlg.show()
             return False

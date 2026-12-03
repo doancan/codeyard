@@ -15,6 +15,22 @@ let press = labels.first == "--press"
 let expected = Set(press ? Array(labels.dropFirst()) : Array(labels))
 guard !press || expected.count == 1 else { exit(2) }
 func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, "AXChildren") as? [AXUIElement] ?? [] }
+if labels.first == "--button", let title = labels.dropFirst().first {
+    func button(in element: AXUIElement) -> AXUIElement? {
+        if attr(element, "AXRole") as? String == "AXButton", attr(element, "AXTitle") as? String == title { return element }
+        for child in children(element) {
+            if let found = button(in: child) { return found }
+        }
+        return nil
+    }
+    for _ in 0..<40 {
+        for window in attr(app, "AXWindows") as? [AXUIElement] ?? [] {
+            if let found = button(in: window), AXUIElementPerformAction(found, "AXPress" as CFString) == .success { exit(0) }
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    exit(1)
+}
 guard let raw = attr(app, "AXExtrasMenuBar") else { print("No status menu bar"); exit(2) }
 let bar = raw as! AXUIElement
 guard let item = children(bar).first else { print("No status item"); exit(2) }
