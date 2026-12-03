@@ -1,5 +1,13 @@
 //! Local runtime inventory. Opening the page only reads from the private engine socket.
 use super::*;
+#[path = "workbench_runtime_batch.rs"]
+mod batch;
+#[path = "workbench_runtime_image.rs"]
+mod image_detail;
+#[path = "workbench_runtime_panes.rs"]
+mod panes;
+#[path = "workbench_runtime_project.rs"]
+mod project;
 use crate::a11y_controls::{Control, click_on};
 use crate::input::TextField;
 use reqwest::blocking::Client;
@@ -74,6 +82,7 @@ struct Inventory {
     images: Vec<Row>,
     volumes: Vec<Row>,
     networks: Vec<Row>,
+    build_cache_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -91,13 +100,27 @@ struct Row {
     #[serde(default)]
     service: String,
     #[serde(default)]
+    compose_files: Vec<String>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
     ports: Vec<String>,
     #[serde(default)]
     mounts: Vec<String>,
     allocated_bytes: Option<u64>,
     memory_bytes: Option<u64>,
+    #[serde(default, rename = "OOMKilled")]
+    oom_killed: bool,
     #[serde(default)]
     supports_exec: bool,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    bundled: bool,
+    #[serde(default)]
+    command: Vec<String>,
+    #[serde(default)]
+    working_dir: String,
     #[serde(rename = "CPUPercent")]
     cpu_percent: Option<f64>,
     #[serde(default)]
@@ -125,6 +148,12 @@ impl Row {
     }
 
     fn state_label(&self) -> String {
+        if self.paused {
+            return crate::i18n::t("Paused").into();
+        }
+        if self.oom_killed {
+            return crate::i18n::t("Killed by the memory limit").into();
+        }
         match (self.state.as_str(), self.exit_code) {
             ("created", _) => crate::i18n::t("Not started").into(),
             ("exited", Some(0)) => crate::i18n::t("Completed (exit 0)").into(),
@@ -136,18 +165,30 @@ impl Row {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Location {
+    image: Option<String>,
     section: Section,
     detail: Option<(String, bool)>,
+    project: Option<(String, project::Tab)>,
 }
 
 #[derive(Default)]
 pub struct Local {
+    image_history: Option<image_detail::History>,
+    panes: panes::Panes,
+    image: Option<String>,
+    project: Option<(String, project::Tab)>,
+    project_config: Option<project::Config>,
+    config_task: Option<gpui::Task<()>>,
+    project_output: Option<(String, String)>,
+    project_task: Option<gpui::Task<()>>,
     form: Option<CreateForm>,
     inventory: Option<Inventory>,
     checked: bool,
     section: Section,
     navigation: u64,
     folded: Option<bool>,
+    selected: std::collections::HashSet<String>,
+    samples: std::collections::HashMap<String, std::collections::VecDeque<(Option<f64>, u64)>>,
     sort: InventoryColumn,
     descending: bool,
     width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
@@ -168,7 +209,12 @@ pub struct Local {
 
 impl Local {
     fn location(&self) -> Location {
-        Location { section: self.section, detail: self.logs.as_ref().map(|(id, _)| (id.clone(), self.overview)) }
+        Location {
+            image: self.image.clone(),
+            section: self.section,
+            project: self.project.clone(),
+            detail: self.logs.as_ref().map(|(id, _)| (id.clone(), self.overview)),
+        }
     }
     fn remember(&mut self) {
         let current = self.location();
@@ -188,6 +234,7 @@ struct CreateForm {
     name: Entity<TextField>,
     ports: Entity<TextField>,
     env: Entity<TextField>,
+    memory: Entity<TextField>,
     mounts: Entity<TextField>,
 }
 
@@ -207,23 +254,42 @@ impl CreateForm {
         let mut ports = std::collections::BTreeMap::<String, Vec<serde_json::Value>>::new();
         for pair in words(&self.ports)? {
             let port = |s: &str| s.parse::<u16>().ok().filter(|&n| n != 0);
+            let (pair, protocol) = pair.rsplit_once('/').unwrap_or((&pair, "tcp"));
+            if !matches!(protocol, "tcp" | "udp") {
+                return Err(crate::i18n::t("Use tcp or udp for the port protocol.").into());
+            }
             let Some((host, guest)) = pair.split_once(':').and_then(|(h, g)| Some((port(h)?, port(g)?))) else {
                 return Err(crate::i18n::t("Enter ports as HOST:CONTAINER.").into());
             };
-            ports.entry(format!("{guest}/tcp")).or_default().push(serde_json::json!({"HostIp":"127.0.0.1", "HostPort":host.to_string()}));
+            ports.entry(format!("{guest}/{protocol}")).or_default().push(serde_json::json!({"HostIp":"127.0.0.1", "HostPort":host.to_string()}));
         }
         let env = words(&self.env)?;
         if env.iter().any(|entry| !entry.split_once('=').is_some_and(|(key, _)| !key.is_empty())) {
             return Err(crate::i18n::t("Enter environment variables as KEY=value.").into());
         }
-        let body =
+        let mut body =
             serde_json::json!({"Image":image, "Cmd":words(&self.command)?, "Env":env, "HostConfig":{"PortBindings":ports, "Binds":words(&self.mounts)?}});
+        let limit = self.memory.read(cx).text().trim();
+        if !limit.is_empty() {
+            let bytes = limit
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n >= 6)
+                .and_then(|n| n.checked_mul(1 << 20))
+                .ok_or_else(|| crate::i18n::t("Enter a whole memory limit of at least 6 MiB.").to_owned())?;
+            body["HostConfig"]["Memory"] = bytes.into();
+        }
         Ok(CreateSpec { image, name: self.name.read(cx).text().trim().into(), body })
     }
 }
 
 pub(super) enum Request {
     Refresh,
+    Batch(Vec<batch::Item>),
+    ClearBuildCache,
+    ImageHistory(String),
+    PullImage(String, String),
+    RemoveImage(String, String),
     Boot,
     Project(String, &'static str),
     Create(CreateSpec),
@@ -287,87 +353,42 @@ impl LogTail {
 }
 
 struct Snapshot {
+    image_history: Option<image_detail::History>,
     inventory: Result<Option<Inventory>, String>,
     logs: Option<(String, LogTail)>,
-    start_error: Option<String>,
+    action_error: Option<String>,
 }
 
-fn request(action: Request) -> Result<Snapshot, String> {
+fn runtime_socket() -> Result<std::path::PathBuf, String> {
     let root = std::env::var_os("CODEYARD_RUNTIME_STORE")
         .map(std::path::PathBuf::from)
         .or_else(|| dirs::data_dir().map(|p| p.join("Codeyard/runtime")))
         .ok_or("Missing runtime directory")?;
-    let socket = root.join("docker.sock");
-    if matches!(action, Request::Boot | Request::Create(_)) {
-        let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("codeyard-runtime-engine");
-        let out = std::process::Command::new(helper).arg("start").output().map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).into_owned());
-        }
-    }
-    if matches!(action, Request::Refresh) && !socket.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Snapshot { inventory: Ok(None), logs: None, start_error: None });
-    }
-    let client = Client::builder().no_proxy().unix_socket(socket).timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
-    let mut logs = None;
-    let mut start_error = None;
-    match action {
-        Request::Refresh | Request::Boot => {}
-        Request::Project(project, action) => {
-            // Compose can start and stop existing services by project label alone.
-            let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("codeyard-runtime");
-            let output = std::process::Command::new(helper)
-                .args(["compose", "--project-name", &project, action])
-                .env_remove("COMPOSE_FILE")
-                .env("COMPOSE_DISABLE_ENV_FILE", "1")
-                .current_dir(directory.path())
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !output.status.success() {
-                return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-            }
-        }
-        Request::Start(id) => {
-            response(client.post(format!("{ENGINE}/containers/{id}/start")).send())?;
-        }
-        Request::Stop(id) => {
-            response(client.post(format!("{ENGINE}/containers/{id}/stop")).send())?;
-        }
-        Request::Logs(id, previous) => {
-            let mut tail = previous.unwrap_or_default();
-            let res =
-                client.get(format!("{ENGINE}/containers/{id}/logs?stdout=1&stderr=1&codeyard-offset={}", tail.offset)).send().map_err(|e| e.to_string())?;
-            if res.status() != reqwest::StatusCode::NOT_FOUND {
-                let res = response(Ok(res))?;
-                let start = res.headers().get("X-Codeyard-Log-Offset").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
-                if start != Some(tail.offset) {
-                    tail = LogTail::default();
-                }
-                tail.append(res)?;
-                logs = Some((id, tail));
-            }
-        }
-        Request::Create(spec) => {
-            let image = &spec.image;
-            let create = || client.post(format!("{ENGINE}/containers/create")).query(&[("name", &spec.name)]).json(&spec.body).send();
-            let mut res = create().map_err(|e| e.to_string())?;
-            if res.status() == reqwest::StatusCode::NOT_FOUND {
-                response(client.post(format!("{ENGINE}/images/create")).query(&[("fromImage", image)]).timeout(Duration::from_secs(300)).send())?;
-                res = create().map_err(|e| e.to_string())?;
-            }
-            let created = response(Ok(res))?.json::<serde_json::Value>().map_err(|e| e.to_string())?;
-            let id = created["Id"].as_str().ok_or("Missing container ID")?;
-            if let Err(error) = response(client.post(format!("{ENGINE}/containers/{id}/start")).send()) {
-                let name = if spec.name.is_empty() { id } else { &spec.name };
-                start_error = Some(crate::i18n::tf("Container {} was created. Check its status and retry Start if needed. {}", &[&name, &error]));
-            }
-        }
-    }
-    let inventory =
-        response(client.get(format!("{ENGINE}/codeyard/inventory")).send()).and_then(|res| res.json::<Inventory>().map(Some).map_err(|e| e.to_string()));
-    Ok(Snapshot { inventory, logs, start_error })
+    Ok(root.join("docker.sock"))
 }
+
+fn engine_client() -> Result<Client, String> {
+    Client::builder().no_proxy().unix_socket(runtime_socket()?).timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())
+}
+
+fn read_log_tail(client: &Client, id: &str, previous: Option<LogTail>) -> Result<Option<LogTail>, String> {
+    let mut tail = previous.unwrap_or_default();
+    let res = client.get(format!("{ENGINE}/containers/{id}/logs?stdout=1&stderr=1&codeyard-offset={}", tail.offset)).send().map_err(|e| e.to_string())?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let res = response(Ok(res))?;
+    let start = res.headers().get("X-Codeyard-Log-Offset").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
+    if start != Some(tail.offset) {
+        tail = LogTail::default();
+    }
+    tail.append(res)?;
+    Ok(Some(tail))
+}
+#[path = "workbench_runtime_request.rs"]
+mod transport;
+#[cfg(test)]
+use transport::request;
 
 fn control(
     id: String,
@@ -422,7 +443,12 @@ impl Workbench {
         let Some(target) = source.pop() else { return };
         dest.push(current);
         local.navigation += 1;
+        local.config_task = None;
+        local.selected.clear();
         local.section = target.section;
+        local.project = target.project;
+        local.image = target.image.filter(|name| local.inventory.as_ref().is_some_and(|inventory| inventory.images.iter().any(|row| &row.name == name)));
+        local.panes = Default::default();
         local.logs = None;
         local.form = None;
         local.running_filter = None;
@@ -443,6 +469,7 @@ impl Workbench {
             name: field("web"),
             ports: field("8080:80"),
             env: field("MODE=dev"),
+            memory: field("128"),
             mounts: field("records:/data"),
         };
         form.image.update(cx, |f, cx| f.set_text(image, cx));
@@ -454,95 +481,19 @@ impl Workbench {
     pub(crate) fn open_runtime_link(&mut self, id: &str, cx: &mut Context<Self>) {
         let local = &mut self.remote.docker.local;
         local.navigation += 1;
+        local.panes = Default::default();
         local.logs = None;
         local.section = Section::Containers;
+        local.project = None;
+        local.config_task = None;
+        local.selected.clear();
+        local.image = None;
         local.linked_container = (!id.is_empty()).then(|| id.to_owned());
         self.show_containers(cx);
     }
 
     pub(crate) fn local_runtime_page(&self) -> bool {
         !self.remote.host.is_remote() && self.remote.docker.monitor.host.is_none() && matches!(self.remote.conn, Conn::Local)
-    }
-
-    pub(super) fn local_request(&mut self, action: Request, cx: &mut Context<Self>) {
-        if !cx.global::<Settings>().docker_enabled || !self.local_runtime_page() || self.remote.docker.local.working {
-            return;
-        }
-        let local = &mut self.remote.docker.local;
-        local.timer = None;
-        let refresh = matches!(action, Request::Refresh);
-        if let Request::Logs(id, None) = &action
-            && local.logs.as_ref().is_none_or(|(current, _)| current != id)
-        {
-            local.paused = false;
-        }
-        let creating = matches!(action, Request::Create(_));
-        let navigation = local.navigation;
-        local.working = !refresh && !matches!(action, Request::Logs(_, Some(_)));
-        let work = cx.background_executor().spawn(async move { request(action) });
-        local.task = Some(cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(Snapshot { start_error: Some(message), .. }) = &result {
-                    this.notify(NoticeSource::App, Notice::Error(message.clone().into()));
-                }
-                let local = &mut this.remote.docker.local;
-                local.working = false;
-                local.checked = true;
-                let refreshed = result.and_then(|snapshot| {
-                    if creating {
-                        local.form = None;
-                        if local.navigation == navigation {
-                            local.logs = None;
-                            local.section = Section::Containers;
-                        }
-                    }
-                    snapshot.inventory.map(|inventory| (inventory, snapshot.logs))
-                });
-                match refreshed {
-                    Ok((inventory, logs)) => {
-                        if inventory.is_some() {
-                            local.last_update = Some(std::time::Instant::now());
-                        }
-                        local.inventory = inventory;
-                        if (!refresh && local.navigation == navigation) || local.inventory.is_none() {
-                            local.logs = logs;
-                        }
-                        if local.logs.as_ref().is_some_and(|(id, _)| !local.inventory.as_ref().is_some_and(|i| i.containers.iter().any(|r| &r.id == id))) {
-                            local.logs = None;
-                        }
-                        local.error = None;
-                    }
-                    Err(error) => local.error = Some(error),
-                }
-                if let Some(id) = local.linked_container.take()
-                    && let Some(row) = local.inventory.as_ref().and_then(|inventory| inventory.containers.iter().find(|r| r.id == id))
-                {
-                    local.section = if row.project.is_empty() { Section::Containers } else { Section::Compose };
-                    this.local_request(Request::Logs(id, None), cx);
-                    return;
-                }
-                let interval = if local.logs.is_some() { 1 } else { 4 };
-                local.timer = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(interval)).await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.tabs.page_active && matches!(this.tabs.page, Some(Page::Containers)) {
-                            let action = this
-                                .remote
-                                .docker
-                                .local
-                                .logs
-                                .as_ref()
-                                .filter(|_| !this.remote.docker.local.paused)
-                                .map_or(Request::Refresh, |(id, tail)| Request::Logs(id.clone(), Some(tail.clone())));
-                            this.local_request(action, cx);
-                        }
-                    });
-                }));
-                cx.notify();
-            });
-        }));
-        cx.notify();
     }
 
     pub(super) fn local_container_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -573,7 +524,7 @@ impl Workbench {
             crate::i18n::t("Loading…")
         };
         let folded = local.folded.unwrap_or(narrow);
-        let listing = local.form.is_none() && local.logs.is_none();
+        let listing = local.form.is_none() && local.logs.is_none() && local.project.is_none() && local.image.is_none();
         let containers = matches!(section, Section::Containers | Section::Compose);
         let mut strip = div().h(px(44.)).flex_none().px(px(12.)).flex().items_center().gap(px(8.)).bg(c(side)).border_b_1().border_color(c(line)).child(
             icon_action("runtime-sidebar".into(), "panel-left", crate::i18n::t("Toggle Sidebar").into(), muted, p, cx, move |w, _, cx| {
@@ -648,6 +599,18 @@ impl Workbench {
         }
         if listing && !local.working {
             if section == Section::Compose {
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                if let Some(file) = self.active_root(cx).and_then(|r| {
+                    ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"]
+                        .iter()
+                        .map(|f| std::path::Path::new(&r).join(f))
+                        .find(|f| f.is_file())
+                }) {
+                    let label = crate::i18n::t("Open workspace Compose project");
+                    head = head.child(control("runtime-workspace-project".into(), label, label.into(), false, p, cx, move |w, win, cx| {
+                        w.load_runtime_project(None, vec![file.clone()], win, cx)
+                    }));
+                }
                 let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
             } else {
@@ -656,6 +619,12 @@ impl Workbench {
                     w.open_create_form("alpine", window, cx);
                 }));
             }
+        }
+        if listing
+            && !local.working
+            && let Some(data) = &local.inventory
+        {
+            head = self.runtime_batch_controls(head, section, data, p, cx);
         }
         let mut tabs = div()
             .w(px(if folded { 48. } else { 212. }))
@@ -670,7 +639,7 @@ impl Workbench {
             .border_r_1()
             .border_color(c(line));
         if !folded {
-            tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER"));
+            tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER")); // i18n-keep: product name
         }
         for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks] {
             let key = format!("runtime-tab-{}", tab as usize);
@@ -708,15 +677,24 @@ impl Workbench {
                 Control::button(crate::i18n::t("Containers"), key, tab.label().to_string(), |_, _| {}).selected(tab == section),
                 cx,
                 move |w, _, _, cx| {
-                    if w.remote.docker.local.section != tab || w.remote.docker.local.logs.is_some() {
+                    if w.remote.docker.local.section != tab
+                        || w.remote.docker.local.logs.is_some()
+                        || w.remote.docker.local.project.is_some()
+                        || w.remote.docker.local.image.is_some()
+                    {
                         w.remote.docker.local.remember();
                     }
                     w.remote.docker.local.form = None;
+                    w.remote.docker.local.selected.clear();
+                    w.remote.docker.local.config_task = None;
                     w.remote.docker.local.section = tab;
+                    w.remote.docker.local.image = None;
+                    w.remote.docker.local.project = None;
                     w.remote.docker.local.running_filter = None;
                     w.remote.docker.local.sort = InventoryColumn::Name;
                     w.remote.docker.local.descending = false;
                     w.remote.docker.local.navigation += 1;
+                    w.remote.docker.local.panes = Default::default();
                     w.remote.docker.local.logs = None;
                     cx.notify();
                 },
@@ -733,7 +711,7 @@ impl Workbench {
         let mut engine =
             div().flex().flex_col().gap(px(8.)).rounded(px(12.)).border_1().border_color(c(line)).bg(c(panel)).p(px(if folded { 8. } else { 12. })).child(
                 div().flex().flex_wrap().items_center().gap(px(6.)).child(dot()).when(!folded, |d| {
-                    d.child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child("Codeyard Runtime")).child(div().text_color(c(muted)).child(status))
+                    d.child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child("Codeyard Runtime")).child(div().text_color(c(muted)).child(status)) // i18n-keep: product name
                 }),
             );
         if !folded && let Some(data) = &local.inventory {
@@ -744,7 +722,7 @@ impl Workbench {
                     div()
                         .flex()
                         .child(div().flex_1().text_color(c(muted)).child(crate::i18n::t("Memory")))
-                        .child(format!("{:.1} MiB", bytes as f64 / 1048576.)),
+                        .child(format!("{:.1} MiB", bytes as f64 / 1048576.)), // i18n-keep: standard binary unit
                 );
             }
         }
@@ -770,7 +748,7 @@ impl Workbench {
             .text_size(px(11.))
             .text_color(c(muted))
             .child(dot())
-            .child("Codeyard Runtime")
+            .child("Codeyard Runtime") // i18n-keep: product name
             .child(status)
             .child(div().flex_1())
             .when_some(local.last_update, |d, last| d.child(crate::i18n::tf("Last updated {} s ago", &[&last.elapsed().as_secs()])));
@@ -805,6 +783,18 @@ impl Workbench {
                 .child(footer)
                 .into_any_element()
         };
+        if let Some(row) = local.image.as_ref().and_then(|n| local.inventory.as_ref()?.images.iter().find(|r| &r.name == n))
+            && section == Section::Images
+            && local.form.is_none()
+        {
+            return shell(self.runtime_image_view(row, p, cx));
+        }
+        if let Some((name, tab)) = &local.project
+            && local.logs.is_none()
+            && local.form.is_none()
+        {
+            return shell(self.runtime_project_view(name, *tab, p, cx));
+        }
         let mut view = div().flex_1().min_w_0().min_h_0().flex().flex_col().child(head);
         if let Some(error) = &local.error {
             view = view.child(div().px(px(16.)).py(px(8.)).text_color(c(p.warning)).child(error.clone()));
@@ -816,6 +806,7 @@ impl Workbench {
                 ("runtime-command", crate::i18n::t("Command"), &form.command),
                 ("runtime-name", crate::i18n::t("Name"), &form.name),
                 ("runtime-ports", crate::i18n::t("Ports"), &form.ports),
+                ("runtime-memory", crate::i18n::t("Memory limit (MiB)"), &form.memory),
                 ("runtime-env", crate::i18n::t("Environment variables"), &form.env),
                 ("runtime-mounts", crate::i18n::t("Mounts"), &form.mounts),
             ] {
@@ -870,6 +861,7 @@ impl Workbench {
                 |w, _, cx| {
                     w.remote.docker.local.remember();
                     w.remote.docker.local.navigation += 1;
+                    w.remote.docker.local.panes = Default::default();
                     w.remote.docker.local.logs = None;
                     cx.notify()
                 },
@@ -910,10 +902,11 @@ impl Workbench {
                     format!("runtime-detail-{overview}"),
                     label,
                     label.into(),
-                    local.overview == overview,
+                    local.panes.active.is_none() && local.overview == overview,
                     p,
                     cx,
                     move |w, _, cx| {
+                        w.remote.docker.local.panes.active = None;
                         w.remote.docker.local.overview = overview;
                         cx.notify();
                     },
@@ -933,16 +926,26 @@ impl Workbench {
             if row.supports_exec {
                 let terminal_id = id.clone();
                 let label = crate::i18n::t("Terminal");
-                detail_tabs = detail_tabs.child(control("runtime-terminal".into(), label, label.into(), false, p, cx, move |w, win, cx| {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let launch = crate::terminal::Launch {
-                            shell: Some(exe.with_file_name("codeyard-runtime").to_string_lossy().into_owned()),
-                            args: Some(vec!["exec".into(), "-it".into(), terminal_id.clone(), "/bin/sh".into()]),
-                            ..Default::default()
-                        };
-                        w.new_terminal_launch(None, launch, win, cx);
-                    }
-                }));
+                detail_tabs = detail_tabs.child(control(
+                    "runtime-terminal".into(),
+                    label,
+                    label.into(),
+                    local.panes.active == Some(panes::Tab::Terminal),
+                    p,
+                    cx,
+                    move |w, win, cx| w.runtime_terminal_tab(&terminal_id, win, cx),
+                ));
+                let file_id = id.clone();
+                let label = crate::i18n::t("Files");
+                detail_tabs = detail_tabs.child(control(
+                    "runtime-file-tab".into(),
+                    label,
+                    label.into(),
+                    local.panes.active == Some(panes::Tab::Files),
+                    p,
+                    cx,
+                    move |w, _, cx| w.runtime_files_tab(&file_id, "/".into(), true, cx),
+                ));
                 let alias = format!("container-runtime:codeyard/{id}");
                 let label = crate::i18n::t("Open files");
                 detail_tabs = detail_tabs.child(control("runtime-files".into(), label, label.into(), false, p, cx, move |w, win, cx| {
@@ -955,6 +958,7 @@ impl Workbench {
                 for port in &row.ports {
                     metadata = metadata.child(port.clone());
                     if row.state == "running"
+                        && !port.ends_with("/udp")
                         && let Some(number) = port.strip_prefix("127.0.0.1:").and_then(|p| p.split_once(" → ")).and_then(|(p, _)| p.parse::<u16>().ok())
                     {
                         let url = row.web_url(number);
@@ -968,6 +972,20 @@ impl Workbench {
                             move |_, _, cx| cx.open_url(&url),
                         ));
                     }
+                    if row.state == "running" && port.ends_with("/tcp") {
+                        let selector = match port.split_once(" → ") {
+                            Some((host, _)) => host.strip_prefix("127.0.0.1:"),
+                            None => Some(port.as_str()),
+                        };
+                        if let Some(selector) = selector {
+                            let selector = selector.to_owned();
+                            let cid = id.clone();
+                            let https = crate::i18n::t("Open local HTTPS");
+                            metadata = metadata.child(control(format!("runtime-https-{selector}"), https, format!("{https} {selector}"), false, p, cx, move |w, _, cx| {
+                                w.open_runtime_https(cid.clone(), selector.clone(), cx)
+                            }));
+                        }
+                    }
                 }
             }
             metadata = metadata.children(row.mounts.iter().cloned());
@@ -975,6 +993,17 @@ impl Workbench {
                 metadata = metadata.child(usage);
             }
             list = list.child(detail_tabs);
+            if local.panes.id == *id && row.supports_exec {
+                match local.panes.active {
+                    Some(panes::Tab::Terminal) => {
+                        if let Some(t) = &local.panes.terminal {
+                            return shell(view.child(list.flex().flex_col().child(div().flex_1().min_h(px(180.)).child(t.clone()))));
+                        }
+                    }
+                    Some(panes::Tab::Files) => return shell(view.child(list.child(self.runtime_file_browser(id, p, cx)))),
+                    None => {}
+                }
+            }
             if local.overview {
                 let mut facts = div().flex().flex_col().mt(px(12.)).rounded(px(8.)).p(px(12.)).bg(c(panel)).border_1().border_color(c(line));
                 for (label, value) in [
@@ -993,6 +1022,21 @@ impl Workbench {
                                 .child(div().w(px(112.)).text_color(c(muted)).child(label))
                                 .child(div().min_w_0().flex_1().font_family(ui::MONO_FONT).child(value)),
                         );
+                    }
+                }
+                if let Some(history) = local.samples.get(id) {
+                    for (label, cpu) in [(crate::i18n::t("CPU history"), true), (crate::i18n::t("Memory history"), false)] {
+                        let values: Vec<_> = history.iter().map(|(pct, bytes)| if cpu { *pct } else { Some(*bytes as f64 / 1048576.) }).collect();
+                        let peak = values.iter().flatten().copied().fold(0.0, f64::max);
+                        if values.iter().all(Option::is_none) {
+                            continue;
+                        }
+                        let unit = if cpu { "%" } else { " MiB" };
+                        let mut graph = div().flex().items_end().gap(px(1.)).h(px(30.));
+                        for value in values {
+                            graph = graph.child(div().w(px(3.)).h(px(value.map_or(0., |v| 1. + 28. * (v / peak.max(0.01)) as f32))).bg(c(p.accent)));
+                        }
+                        facts = facts.child(div().mt(px(8.)).child(format!("{label} · {} {peak:.1}{unit}", crate::i18n::t("Peak"))).child(graph));
                     }
                 }
                 return shell(view.child(list.child(facts).child(metadata)));
@@ -1057,6 +1101,9 @@ impl Workbench {
                 .border_color(c(line))
                 .text_size(px(11.))
                 .text_color(c(muted));
+            if containers {
+                columns = columns.child(div().w(px(28.)).flex_none());
+            }
             let show_created = containers && width >= px(if folded { 730. } else { 950. });
             for (column, width, visible) in [
                 (InventoryColumn::Name, 0., true),
@@ -1153,7 +1200,26 @@ impl Workbench {
                         .child(
                             div()
                                 .flex_1()
-                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(previous.to_owned()))
+                                .child({
+                                    let project = previous.to_owned();
+                                    let key = format!("runtime-open-project-{project}");
+                                    click_on(
+                                        div()
+                                            .id(SharedString::from(key.clone()))
+                                            .cursor_pointer()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child(project.clone()),
+                                        Control::button("Compose", key, project.clone(), |_, _| {}),
+                                        cx,
+                                        move |w, _, _, cx| {
+                                            let local = &mut w.remote.docker.local;
+                                            local.remember();
+                                            local.config_task = None;
+                                            local.project = Some((project.clone(), project::Tab::Structure));
+                                            cx.notify();
+                                        },
+                                    )
+                                })
                                 .child(div().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("{} of {} running", &[&running, &total]))),
                         );
                     if !local.working {
@@ -1201,7 +1267,9 @@ impl Workbench {
                     name =
                         name.child(div().truncate().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])));
                 }
-                let name = if containers && !local.working {
+                let name = if section == Section::Images {
+                    image_detail::image_link(name, row, cx)
+                } else if containers && !local.working {
                     let id = row.id.clone();
                     let key = format!("runtime-inspect-{id}");
                     click_on(
@@ -1234,6 +1302,25 @@ impl Workbench {
                     .border_color(c(line))
                     .bg(c(panel))
                     .hover(|d| d.bg(c(raised)))
+                    .when(containers, |d| {
+                        let id = row.id.clone();
+                        let selected = local.selected.contains(&id);
+                        d.child(icon_action(
+                            format!("runtime-select-{id}"),
+                            if selected { "check" } else { "square" },
+                            format!("{} {}", crate::i18n::t("Select"), row.name),
+                            if selected { p.accent } else { muted },
+                            p,
+                            cx,
+                            move |w, _, cx| {
+                                let set = &mut w.remote.docker.local.selected;
+                                if !set.remove(&id) {
+                                    set.insert(id.clone());
+                                }
+                                cx.notify();
+                            },
+                        ))
+                    })
                     .child(name);
                 let running = row.state == "running";
                 if containers {
@@ -1339,164 +1426,5 @@ impl Workbench {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn framed_logs_keep_recent_output_and_reject_partial_records() {
-        let mut frames = Vec::new();
-        for (stream, payload) in [(1u8, vec![b'a'; 65536]), (2, b"stderr".to_vec())] {
-            frames.extend([stream, 0, 0, 0]);
-            frames.extend((payload.len() as u32).to_be_bytes());
-            frames.extend(payload);
-        }
-        let mut tail = LogTail::default();
-        tail.append(frames.as_slice()).unwrap();
-        assert_eq!(tail.offset, frames.len() as u64);
-        let logs = tail.text;
-        assert!(tail.truncated);
-        assert!(logs.starts_with("[stdout] "));
-        assert!(logs.ends_with("[stderr] stderr"));
-        assert!(LogTail::default().append(&frames[..frames.len() - 1]).is_err());
-    }
-
-    #[gpui::test]
-    #[ignore = "requires packaged runtime helpers beside the test executable and a disposable CODEYARD_RUNTIME_STORE"]
-    fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
-        let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").expect("set a disposable runtime store"));
-        assert!(!store.join("docker.sock").exists());
-        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
-        cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
-        wb.update(cx, |w, cx| w.open_container_dashboard(cx));
-        crate::qa_integration_tests::wait_secs(cx, 5, "offline state", |cx| cx.debug_bounds("runtime-boot").is_some());
-        assert!(!store.join("docker.sock").exists());
-        let press = |cx: &mut gpui::VisualTestContext, id: &str| {
-            let button = cx.debug_bounds(Box::leak(id.to_owned().into_boxed_str())).unwrap_or_else(|| panic!("missing {id}")).center();
-            cx.simulate_click(button, gpui::Modifiers::none());
-            cx.run_until_parked();
-        };
-        press(cx, "runtime-boot");
-        crate::qa_integration_tests::wait_secs(cx, 15, "engine started", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.inventory.is_some()));
-        press(cx, "runtime-tab-2");
-        assert!(cx.debug_bounds("runtime-image-alpine:3.22.8").is_some());
-        press(cx, "runtime-history-false");
-        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.section == Section::Containers));
-        press(cx, "runtime-history-true");
-        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.section == Section::Images));
-        press(cx, "runtime-image-alpine:3.22.8");
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        wb.update(cx, |w, cx| {
-            let form = w.remote.docker.local.form.as_ref().unwrap();
-            form.name.update(cx, |f,cx| f.set_text("panel-web",cx));
-            form.env.update(cx, |f,cx| f.set_text("WEB_MARK=panel-http",cx));
-            form.mounts.update(cx, |f,cx| f.set_text("panel-data:/data",cx));
-            form.ports.update(cx, |f,cx| f.set_text(&format!("{port}:80"),cx));
-            form.command.update(cx, |field, cx| {
-                field.set_text("sh -c 'echo $WEB_MARK >/data/index.html; (printf \"HTTP/1.0 200 OK\\r\\n\\r\\n\"; cat /data/index.html) | nc -l -p 80 >/dev/null & echo panel-file >/tmp/panel.txt; echo panel-verified; sleep 3; echo live-verified; sleep 180'", cx)
-            });
-        });
-        press(cx, "runtime-create");
-        crate::qa_integration_tests::wait_secs(cx, 15, "created container", |cx| {
-            wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|i| i.containers.len() == 1))
-        });
-        let id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].id.clone());
-        let label = format!("runtime-toggle-{id}");
-        wb.read_with(cx, |w, _| {
-            let local = &w.remote.docker.local;
-            assert!(local.form.is_none());
-            assert_eq!(local.inventory.as_ref().unwrap().containers[0].state, "created");
-        });
-        press(cx, "runtime-sort-0");
-        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.descending));
-        cx.simulate_resize(gpui::size(px(650.), px(650.)));
-        for _ in 0..2 {
-            cx.update(|window, cx| window.draw(cx).clear());
-            cx.run_until_parked();
-        }
-        let width = wb.read_with(cx, |w, _| w.remote.docker.local.width.get());
-        assert!(width > px(0.) && width < px(700.), "panel measured {width:?}");
-        assert!(cx.debug_bounds("runtime-tab-0").unwrap().size.width < px(65.), "sidebar should show icons at compact widths");
-        press(cx, &format!("runtime-inspect-{id}"));
-        crate::qa_integration_tests::wait_secs(cx, 5, "container overview", |cx| {
-            wb.read_with(cx, |w, _| w.remote.docker.local.overview && w.remote.docker.local.logs.is_some())
-        });
-        press(cx, "runtime-back");
-        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
-        cx.run_until_parked();
-        drop(listener);
-        press(cx, &label);
-        crate::qa_integration_tests::wait_secs(cx, 15, "retry started the original container", |cx| {
-            wb.read_with(cx, |w, _| {
-                let rows = &w.remote.docker.local.inventory.as_ref().unwrap().containers;
-                rows.len() == 1 && rows[0].id == id && rows[0].state == "running"
-            })
-        });
-        // The Engine reports a running VM before the guest has emitted its first log.
-        crate::qa_integration_tests::wait_secs(
-            cx,
-            15,
-            "guest output",
-            |_| matches!(request(Request::Logs(id.clone(), None)),Ok(Snapshot{logs: Some((_,s)),..}) if s.text.contains("panel-verified")),
-        );
-        assert_eq!(reqwest::blocking::get(format!("http://127.0.0.1:{port}")).unwrap().text().unwrap().trim(), "panel-http");
-        press(cx, &format!("runtime-logs-{id}"));
-        crate::qa_integration_tests::wait_secs(cx, 5, "container logs", |cx| {
-            wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("panel-verified")))
-        });
-        crate::qa_integration_tests::wait_secs(cx, 10, "automatic log update", |cx| {
-            cx.executor().advance_clock(Duration::from_secs(1));
-            wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("live-verified")))
-        });
-        press(cx, "runtime-log-follow");
-        assert!(wb.read_with(cx, |w, _| w.remote.docker.local.paused));
-        press(cx, "runtime-log-follow");
-        crate::qa_integration_tests::wait_secs(cx, 5, "resumed log stream", |cx| {
-            wb.read_with(cx, |w, _| {
-                let local = &w.remote.docker.local;
-                !local.paused && local.logs.as_ref().is_some_and(|(_, t)| t.text.matches("live-verified").count() == 1)
-            })
-        });
-        press(cx, "runtime-back");
-        press(cx, &label);
-        crate::qa_integration_tests::wait_secs(cx, 20, "container stopped", |cx| {
-            wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].state == "exited")
-        });
-        press(cx, &label);
-        crate::qa_integration_tests::wait_secs(cx, 15, "container restarted", |cx| {
-            wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].state == "running")
-        });
-        press(cx, &format!("runtime-logs-{id}"));
-        crate::qa_integration_tests::wait_secs(cx, 10, "terminal available", |cx| cx.debug_bounds("runtime-terminal").is_some());
-        press(cx, "runtime-terminal");
-        let terminal = wb.read_with(cx, |w, _| w.terminals.last().unwrap().clone());
-        crate::qa_integration_tests::type_line(cx, "cat /tmp/panel.txt");
-        crate::qa_integration_tests::wait_secs(cx, 15, "shell inside selected container", |cx| {
-            terminal.read_with(cx, |t, _| t.screen_text().lines().any(|l| l.trim() == "panel-file"))
-        });
-        wb.update(cx, |w, cx| {
-            w.chrome.panel_open = false;
-            cx.notify();
-        });
-        press(cx, "runtime-files");
-        crate::qa_integration_tests::wait_secs(cx, 90, "container filesystem connected", |cx| {
-            wb.read_with(cx, |w, _| {
-                if let Conn::Failed { message, .. } = &w.remote.conn {
-                    panic!("container connection failed: {message}");
-                }
-                matches!(&w.remote.conn, Conn::Connected{alias} if alias==&format!("container-runtime:codeyard/{id}"))
-            })
-        });
-        wb.update_in(cx, |w, win, cx| w.open_file_in_root("/tmp/panel.txt".into(), win, cx));
-        crate::qa_integration_tests::wait_secs(cx, 15, "container file opened", |cx| {
-            wb.read_with(cx, |w, cx| w.active_editor().is_some_and(|ed| ed.read(cx).text() == "panel-file\n"))
-        });
-        let client = Client::builder().unix_socket(store.join("docker.sock")).build().unwrap();
-        response(client.post(format!("{ENGINE}/containers/{id}/stop")).send()).unwrap();
-        response(client.delete(format!("{ENGINE}/containers/{id}")).send()).unwrap();
-        let runtime = std::env::current_exe().unwrap().with_file_name("codeyard-runtime");
-        let out = std::process::Command::new(runtime).args(["run", "-v", "panel-data:/data:ro", "alpine", "cat", "/data/index.html"]).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.stdout, b"panel-http\n");
-    }
-}
+#[path = "workbench_local_containers_tests.rs"]
+mod tests;

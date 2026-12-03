@@ -158,6 +158,7 @@ Agents: Mark Account as Limited
 All	
 All Branches	
 All conflicts are resolved	
+All data in these volumes will be permanently deleted.	
 All differences	
 All environments	
 All levels	
@@ -212,6 +213,7 @@ Apply changes
 Apply filter	
 Apply or discard the staged edits before changing connections.	
 Apply reviewed SQL	
+Apply saved Compose files	
 Apply schema changes	
 Apply search	
 Apply selected rows	
@@ -288,6 +290,7 @@ Before
 Before switching to {}	
 Beta: this feature is still being tested. It may change, misbehave or be removed.	
 Binary	
+Binary file	
 Binary file added ({})	
 Binary file changed ({0} → {1})	
 Binary file deleted ({})	
@@ -325,6 +328,7 @@ Building the tests…
 Building…	
 Built-in	
 CPU	
+CPU history	
 CPU usage	
 CPU: {}. 100% equals one CPU core.	
 CSV file	
@@ -536,12 +540,16 @@ Choose the backup folder…
 Choose the local environment. Development and Staging enable reviewed write actions.	
 Choose…	
 Choosing a CA certificate…	
+Clean up untagged images	
+Clean up unused networks	
+Clean up unused volumes	
 Clear	
 Clear Output	
 Clear Terminal	
 Clear all filters	
 Clear all notifications	
 Clear all sorting	
+Clear build cache	
 Clear filter	
 Clear filters	
 Clear recovery record	
@@ -709,6 +717,7 @@ Comparing database structures…
 Comparing schemas…	
 Comparing table data…	
 Completed (exit 0)	
+Compose file	
 Compose project	
 Compound “{}” has no configurations	
 Configure Tasks…	
@@ -1137,6 +1146,7 @@ Delete from the right
 Delete row	
 Delete row {}	
 Delete row…	
+Delete selected	
 Delete tag {} on the remote?	
 Delete tag {}?	
 Delete the profile “{}”?	
@@ -1145,6 +1155,7 @@ Delete which branch?
 Delete which tag on the remote?	
 Delete which tag?	
 Delete {}	
+Delete {} MiB of local BuildKit cache?	
 Delete “{0}” from {1}?	
 Delete “{}” permanently?	
 Deleted	
@@ -1160,6 +1171,7 @@ Deletion needs a complete row and a non-NULL primary key.
 Denials	
 Denied by policy	
 Deny	
+Depends on {}	
 Deprecated	
 Deprecated by its publisher.	
 Deprecated by its publisher: use {} instead.	
@@ -1429,6 +1441,7 @@ Enter a valid table name and distinct column names to preview DDL.
 Enter a valid value of the selected type.	
 Enter a value different from the current cell.	
 Enter a value of up to 1,024 bytes.	
+Enter a whole memory limit of at least 6 MiB.	
 Enter an SSH alias beginning with a letter or digit. Use letters, digits, dots, hyphens or underscores.	
 Enter an SSH alias…	
 Enter an image and valid arguments.	
@@ -1863,8 +1876,10 @@ Ignore “{}” in this session
 Ignored	
 Ignored the language server's edit to {} file outside the open folders|Ignored the language server's edit to {} files outside the open folders	
 Image	
+Image ID	
 Image and arguments for a new local container	
 Image exceeds 20 MB.	
+Image history	
 Image unavailable	
 Image: {}	
 Images	
@@ -2014,6 +2029,7 @@ Keymap preset from an installed extension, as publisher.name/label (empty: Codey
 Keymap preset: {}	
 Kill All Terminals	
 Kill Terminal	
+Killed by the memory limit	
 Label	
 Labels	
 Language	
@@ -2102,6 +2118,7 @@ Loading the workspace or indexing
 Loading {}…	
 Loading…	
 Local	
+Local HTTPS certificate authority: {}	
 Local History could not keep a copy of the file you saved. {}	
 Local History has nothing to delete.	
 Local History is not available in this window.	
@@ -2156,6 +2173,8 @@ Maximize Panel
 Maximize window	
 May	
 Memory	
+Memory history	
+Memory limit (MiB)	
 Memory usage (%)	
 Memory: {0} ({1})	
 Menu bar	
@@ -2626,6 +2645,7 @@ Open in New Window
 Open in a Search Editor tab	
 Open in browser	
 Open keybindings.jsonc	
+Open local HTTPS	
 Open local SQLite…	
 Open notebook…	
 Open on GitHub	
@@ -2635,6 +2655,7 @@ Open saved query…
 Open saved transfer	
 Open settings.jsonc	
 Open the active file with…	
+Open the folder containing this project's Compose files.	
 Open the source folder on this computer to create a Dev Container. Remote Docker contexts support attaching to existing containers.	
 Open this link in your browser?	
 Open this project with Docker: Open Project in Dev Container first.	
@@ -2642,6 +2663,7 @@ Open this search's folder on its host to run it again.
 Open to the Side	
 Open transfer job	
 Open which worktree?	
+Open workspace Compose project	
 Open worktree in this window	
 Open {} in its own window	
 Open ~/.ssh/config	
@@ -2672,6 +2694,7 @@ Panel: below the editor
 Panel: left of the editor	
 Panel: right of the editor	
 Parameter type for {}	
+Parent folder	
 Parents: {}	
 Partial index	
 Passphrase	
@@ -2703,6 +2726,7 @@ Paused on entry
 Paused on exception: {}	
 Pausing after the current group finishes.	
 Payload	
+Peak	
 Pending edits	
 Pending row transfer	
 Permalink copied.	
@@ -2851,6 +2875,7 @@ Publishing branch…
 Pull	
 Pull (Rebase)	
 Pull Requests: Show…	
+Pull again	
 Pull also fetches all tags	
 Pull failed: {}	
 Pull from…	
@@ -2904,6 +2929,7 @@ Read and write
 Read and write the clipboard	
 Read files that can hold passwords and keys	
 Read only	
+Read saved Compose configuration	
 Read the clipboard	
 Read {}	
 Read-only	
@@ -3041,6 +3067,7 @@ Remove from Favorites
 Remove from Recent	
 Remove from recent	
 Remove from the workspace file	
+Remove image	
 Remove it from Recent?	
 Remove key	
 Remove recovery job	
@@ -3458,6 +3485,7 @@ Secondary Side Bar
 Secondary side bar: {}	
 Seconds between background fetches	
 Security	
+Select	
 Select All	
 Select All Occurrences	
 Select Default Profile…	
@@ -3704,6 +3732,7 @@ Start and end of a slice must be numbers
 Start language servers	
 Start runtime	
 Start search results folded or open	
+Start selected	
 Start the local runtime to view its resources.	
 Start the new branch from…	
 Start this container?	
@@ -3746,6 +3775,7 @@ Stop Pre-releases
 Stop Web Preview	
 Stop a search after this many matches	
 Stop editing	
+Stop selected	
 Stop terminal	
 Stopped	
 Stopped.	
@@ -4278,6 +4308,7 @@ This folder is already a git repository.
 This folder is not a git repository.	
 This folder is not trusted, so a language server's edits are not applied.	
 This frame cannot be restarted.	
+This image has no recorded history.	
 This image is {0} × {1} pixels, too large to preview.	
 This is a beta build, which doesn't update itself. Download the new version yourself.	
 This is a development build and can't update itself. Download the new version yourself.	
@@ -4495,6 +4526,7 @@ Use one supported INSERT, UPDATE, or DELETE with a schema-qualified table.
 Use password	
 Use previous query	
 Use system trust store	
+Use tcp or udp for the port protocol.	
 Use the name as typed	
 Use user@host:port database. The default port is {}.	
 Used by {}	
@@ -4650,6 +4682,7 @@ Without one, F5 finds a configuration from the project (Cargo, Go, or the open P
 Word Wrap	
 Work	
 Workbench	
+Working directory	
 Working…	
 Workspace	
 Workspace Trust	

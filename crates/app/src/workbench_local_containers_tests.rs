@@ -1,0 +1,416 @@
+use super::*;
+
+#[test]
+fn framed_logs_keep_recent_output_and_reject_partial_records() {
+    let mut frames = Vec::new();
+    for (stream, payload) in [(1u8, vec![b'a'; 65536]), (2, b"stderr".to_vec())] {
+        frames.extend([stream, 0, 0, 0]);
+        frames.extend((payload.len() as u32).to_be_bytes());
+        frames.extend(payload);
+    }
+    let mut tail = LogTail::default();
+    tail.append(frames.as_slice()).unwrap();
+    assert_eq!(tail.offset, frames.len() as u64);
+    let logs = tail.text;
+    assert!(tail.truncated);
+    assert!(logs.starts_with("[stdout] "));
+    assert!(logs.ends_with("[stderr] stderr"));
+    assert!(LogTail::default().append(&frames[..frames.len() - 1]).is_err());
+}
+
+#[gpui::test]
+#[ignore = "requires packaged runtime helpers beside the test executable and a disposable CODEYARD_RUNTIME_STORE"]
+fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").expect("set a disposable runtime store"));
+    assert!(!store.join("docker.sock").exists());
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    crate::qa_integration_tests::wait_secs(cx, 5, "offline state", |cx| cx.debug_bounds("runtime-boot").is_some());
+    assert!(!store.join("docker.sock").exists());
+    let press = |cx: &mut gpui::VisualTestContext, id: &str| {
+        let button = cx.debug_bounds(Box::leak(id.to_owned().into_boxed_str())).unwrap_or_else(|| panic!("missing {id}")).center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-boot");
+    crate::qa_integration_tests::wait_secs(cx, 15, "engine started", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.inventory.is_some()));
+    press(cx, "runtime-tab-2");
+    assert!(cx.debug_bounds("runtime-image-alpine:3.22.8").is_some());
+    press(cx, "runtime-history-false");
+    assert!(wb.read_with(cx, |w, _| w.remote.docker.local.section == Section::Containers));
+    press(cx, "runtime-history-true");
+    assert!(wb.read_with(cx, |w, _| w.remote.docker.local.section == Section::Images));
+    press(cx, "image-inspect-alpine:3.22.8");
+    assert_eq!(wb.read_with(cx, |w, _| w.remote.docker.local.image.clone()).as_deref(), Some("alpine:3.22.8"));
+    press(cx, "image-history");
+    crate::qa_integration_tests::wait_secs(cx, 10, "image history displayed", |cx| cx.debug_bounds("image-history-result").is_some());
+    press(cx, "image-run");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    wb.update(cx, |w, cx| {
+        let form = w.remote.docker.local.form.as_ref().unwrap();
+        form.name.update(cx, |f,cx| f.set_text("panel-web",cx));
+        form.memory.update(cx, |f,cx| f.set_text("64",cx));
+        form.env.update(cx, |f,cx| f.set_text("WEB_MARK=panel-http",cx));
+        form.mounts.update(cx, |f,cx| f.set_text("panel-data:/data",cx));
+        form.ports.update(cx, |f,cx| f.set_text(&format!("{port}:80"),cx));
+        form.command.update(cx, |field, cx| {
+            field.set_text("sh -c 'echo $WEB_MARK >/data/index.html; (printf \"HTTP/1.0 200 OK\\r\\n\\r\\n\"; cat /data/index.html) | nc -l -p 80 >/dev/null & echo panel-file >/tmp/panel.txt; echo panel-verified; sleep 3; echo live-verified; sleep 180'", cx)
+        });
+    });
+    press(cx, "runtime-create");
+    crate::qa_integration_tests::wait_secs(cx, 15, "created container", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|i| i.containers.len() == 1))
+    });
+    let id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].id.clone());
+    let label = format!("runtime-toggle-{id}");
+    wb.read_with(cx, |w, _| {
+        let local = &w.remote.docker.local;
+        assert!(local.form.is_none());
+        let failed = &local.inventory.as_ref().unwrap().containers[0];
+        assert_eq!(failed.state, "exited");
+        assert_eq!(failed.exit_code, Some(125));
+    });
+    press(cx, "runtime-sort-0");
+    assert!(wb.read_with(cx, |w, _| w.remote.docker.local.descending));
+    cx.simulate_resize(gpui::size(px(650.), px(650.)));
+    for _ in 0..2 {
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+    }
+    let width = wb.read_with(cx, |w, _| w.remote.docker.local.width.get());
+    assert!(width > px(0.) && width < px(700.), "panel measured {width:?}");
+    assert!(cx.debug_bounds("runtime-tab-0").unwrap().size.width < px(65.), "sidebar should show icons at compact widths");
+    press(cx, &format!("runtime-inspect-{id}"));
+    crate::qa_integration_tests::wait_secs(cx, 5, "container overview", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.overview && w.remote.docker.local.logs.is_some())
+    });
+    press(cx, "runtime-back");
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    drop(listener);
+    press(cx, &label);
+    crate::qa_integration_tests::wait_secs(cx, 15, "retry started the original container", |cx| {
+        wb.read_with(cx, |w, _| {
+            let rows = &w.remote.docker.local.inventory.as_ref().unwrap().containers;
+            rows.len() == 1 && rows[0].id == id && rows[0].state == "running"
+        })
+    });
+    // The Engine reports a running VM before the guest has emitted its first log.
+    crate::qa_integration_tests::wait_secs(
+        cx,
+        15,
+        "guest output",
+        |_| matches!(request(Request::Logs(id.clone(), None)),Ok(Snapshot{logs: Some((_,s)),..}) if s.text.contains("panel-verified")),
+    );
+    assert_eq!(reqwest::blocking::get(format!("http://127.0.0.1:{port}")).unwrap().text().unwrap().trim(), "panel-http");
+    press(cx, &format!("runtime-logs-{id}"));
+    crate::qa_integration_tests::wait_secs(cx, 5, "container logs", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("panel-verified")))
+    });
+    crate::qa_integration_tests::wait_secs(cx, 10, "automatic log update", |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("live-verified")))
+    });
+    press(cx, "runtime-log-follow");
+    assert!(wb.read_with(cx, |w, _| w.remote.docker.local.paused));
+    press(cx, "runtime-log-follow");
+    crate::qa_integration_tests::wait_secs(cx, 5, "resumed log stream", |cx| {
+        wb.read_with(cx, |w, _| {
+            let local = &w.remote.docker.local;
+            !local.paused && local.logs.as_ref().is_some_and(|(_, t)| t.text.matches("live-verified").count() == 1)
+        })
+    });
+    press(cx, "runtime-back");
+    press(cx, &label);
+    crate::qa_integration_tests::wait_secs(cx, 20, "container stopped", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].state == "exited")
+    });
+    press(cx, &label);
+    crate::qa_integration_tests::wait_secs(cx, 15, "container restarted", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers[0].state == "running")
+    });
+    press(cx, &format!("runtime-logs-{id}"));
+    crate::qa_integration_tests::wait_secs(cx, 10, "terminal available", |cx| cx.debug_bounds("runtime-terminal").is_some());
+    press(cx, "runtime-terminal");
+    let terminal = wb.read_with(cx, |w, _| w.remote.docker.local.panes.terminal.as_ref().unwrap().clone());
+    crate::qa_integration_tests::type_line(cx, "cat /tmp/panel.txt");
+    crate::qa_integration_tests::wait_secs(cx, 15, "shell inside selected container", |cx| {
+        terminal.read_with(cx, |t, _| t.screen_text().lines().any(|l| l.trim() == "panel-file"))
+    });
+    wb.update(cx, |w, cx| {
+        w.chrome.panel_open = false;
+        cx.notify();
+    });
+    press(cx, "runtime-file-tab");
+    crate::qa_integration_tests::wait_secs(cx, 30, "container directory loaded", |cx| cx.debug_bounds("runtime-file-/tmp").is_some());
+    press(cx, "runtime-file-/tmp");
+    crate::qa_integration_tests::wait_secs(cx, 30, "container directory loaded", |cx| cx.debug_bounds("runtime-file-/tmp/panel.txt").is_some());
+    press(cx, "runtime-file-/tmp/panel.txt");
+    crate::qa_integration_tests::wait_secs(cx, 10, "embedded file preview", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.panes.preview_text() == Some("panel-file\n"))
+    });
+    press(cx, "runtime-files");
+    crate::qa_integration_tests::wait_secs(cx, 90, "container filesystem connected", |cx| {
+        wb.read_with(cx, |w, _| {
+            if let Conn::Failed { message, .. } = &w.remote.conn {
+                panic!("container connection failed: {message}");
+            }
+            matches!(&w.remote.conn, Conn::Connected{alias} if alias==&format!("container-runtime:codeyard/{id}"))
+        })
+    });
+    wb.update_in(cx, |w, win, cx| w.open_file_in_root("/tmp/panel.txt".into(), win, cx));
+    crate::qa_integration_tests::wait_secs(cx, 15, "container file opened", |cx| {
+        wb.read_with(cx, |w, cx| w.active_editor().is_some_and(|ed| ed.read(cx).text() == "panel-file\n"))
+    });
+    let client = Client::builder().unix_socket(store.join("docker.sock")).build().unwrap();
+    response(client.post(format!("{ENGINE}/containers/{id}/stop")).send()).unwrap();
+    response(client.delete(format!("{ENGINE}/containers/{id}")).send()).unwrap();
+    let runtime = std::env::current_exe().unwrap().with_file_name("codeyard-runtime");
+    let out = std::process::Command::new(runtime).args(["run", "-v", "panel-data:/data:ro", "alpine", "cat", "/data/index.html"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.stdout, b"panel-http\n");
+}
+#[gpui::test]
+#[ignore = "requires packaged runtime helpers and a disposable CODEYARD_RUNTIME_STORE"]
+fn runtime_project_and_batch_controls_use_the_selected_project(cx: &mut gpui::TestAppContext) {
+    let _language = crate::i18n::LangGuard::set("en");
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.join("docker.sock").exists());
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let file = root.join("compose.yaml");
+    let initial = "name: panelproject\nservices:\n  db:\n    image: alpine\n    command: [sh, -c, 'echo panel-db; sleep 180']\n";
+    std::fs::write(&file, initial).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    crate::qa_workbench_tests::open(&wb, &root, cx);
+    wb.update_in(cx, |w, win, cx| {
+        cx.global_mut::<Settings>().docker_enabled = true;
+        w.trust_roots(&[root.to_string_lossy().into_owned()], "panelproject", win, cx);
+        w.open_container_dashboard(cx);
+    });
+    let press = |cx: &mut gpui::VisualTestContext, key: &str| {
+        let selector = &*Box::leak(key.to_owned().into_boxed_str());
+        crate::qa_integration_tests::wait_secs(cx, 5, "runtime control visible", |cx| cx.debug_bounds(selector).is_some());
+        let button = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-boot");
+    crate::qa_integration_tests::wait_secs(cx, 15, "runtime online", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.inventory.is_some()));
+    press(cx, "runtime-tab-1");
+    press(cx, "runtime-workspace-project");
+    crate::qa_integration_tests::wait_secs(cx, 10, "unstarted project loaded", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.project.as_ref().is_some_and(|(n, _)| n == "panelproject"))
+    });
+    press(cx, "project-tab-2");
+    press(cx, &format!("project-file-{}", file.display()));
+    crate::qa_integration_tests::wait_secs(cx, 5, "compose source opened", |cx| {
+        wb.read_with(cx, |w, cx| w.active_editor().is_some_and(|e| e.read(cx).text() == initial))
+    });
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input(&format!("{initial}  api:\n    image: alpine\n    depends_on: [db]\n    command: [sh, -c, 'echo panel-api; sleep 180']\n"));
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("depends_on"));
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    press(cx, "project-apply");
+    let wait_count = |cx: &mut gpui::VisualTestContext, wanted: usize| {
+        crate::qa_integration_tests::wait_secs(cx, 45, "project has expected running services", |cx| {
+            cx.executor().advance_clock(Duration::from_secs(4));
+            wb.read_with(cx, |w, _| {
+                w.remote
+                    .docker
+                    .local
+                    .inventory
+                    .as_ref()
+                    .is_some_and(|i| i.containers.iter().filter(|r| r.project == "panelproject" && r.state == "running").count() == wanted)
+            })
+        });
+    };
+    wait_count(cx, 2);
+    wb.update(cx, |w, cx| {
+        w.chrome.panel_open = false;
+        cx.notify();
+    });
+    press(cx, "project-tab-3");
+    crate::qa_integration_tests::wait_secs(cx, 10, "logs from both services", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.project_output.as_ref().is_some_and(|(_, s)| s.contains("panel-api") && s.contains("panel-db")))
+    });
+    press(cx, "project-back");
+    let ids = wb.read_with(cx, |w, _| {
+        let data = w.remote.docker.local.inventory.as_ref().unwrap();
+        assert_eq!(data.containers.iter().find(|r| r.service == "api").unwrap().depends_on, ["db"]);
+        data.containers.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+    });
+    for id in &ids {
+        press(cx, &format!("runtime-select-{id}"));
+    }
+    press(cx, "runtime-batch-1");
+    cx.simulate_prompt_answer("Stop selected");
+    wait_count(cx, 0);
+    press(cx, "runtime-batch-2");
+    cx.simulate_prompt_answer("Cancel");
+    assert_eq!(wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers.len()), 2);
+    press(cx, "runtime-batch-2");
+    cx.simulate_prompt_answer("Delete selected");
+    crate::qa_integration_tests::wait_secs(cx, 15, "selected containers removed", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().containers.is_empty())
+    });
+    press(cx, "runtime-tab-4");
+    press(cx, "runtime-batch-4");
+    cx.simulate_prompt_answer("Clean up unused networks");
+    crate::qa_integration_tests::wait_secs(cx, 10, "only the default network remains", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().networks.iter().all(|n| n.name == "bridge"))
+    });
+}
+
+#[gpui::test]
+fn untagged_image_actions_follow_container_usage(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let id = format!("sha256:{}", "a".repeat(64));
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| {
+        w.tabs.page = Some(Page::Containers);
+        w.tabs.page_active = true;
+        let local = &mut w.remote.docker.local;
+        local.section = Section::Images;
+        local.image = Some(id.clone());
+        let row = serde_json::from_value(serde_json::json!({
+            "ID": id, "Name": id, "Detail":"linux/arm64", "Project":"", "State":"", "UsedBy":["web"]
+        })).unwrap();
+        local.inventory = Some(Inventory { images: vec![row], ..Default::default() });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-run").is_some());
+    assert!(cx.debug_bounds("image-pull").is_none());
+    assert!(cx.debug_bounds("image-remove").is_none());
+    wb.update(cx, |w, cx| {
+        w.remote.docker.local.inventory.as_mut().unwrap().images[0].used_by.clear();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-remove").is_some());
+}
+
+#[gpui::test]
+#[ignore = "requires runtime helpers, Docker CLI and a disposable CODEYARD_RUNTIME_STORE"]
+fn cleanup_rechecks_untagged_images_after_preview(cx: &mut gpui::TestAppContext) {
+    let _language = crate::i18n::LangGuard::set("en");
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.exists());
+    request(Request::Boot).unwrap();
+    let docker = |args: &[&str]| {
+        let out = std::process::Command::new("docker").arg("-H").arg(format!("unix://{}/docker.sock", store.display())).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let source = docker(&["run", "-d", "--label", "io.codeyard.runtime=shared", "alpine", "sleep", "180"]);
+    let snapshot = |version: &str| {
+        docker(&["exec", &source, "sh", "-c", "echo \"$0\" >/version", version]);
+        docker(&["commit", &source, "snapshot:current"])
+    };
+    let held = snapshot("held");
+    let holder = docker(&["create", &held, "true"]);
+    let retagged = snapshot("retagged");
+    let unused = snapshot("unused");
+    let current = snapshot("current");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    wb.update(cx, |w, cx| {
+        cx.global_mut::<Settings>().docker_enabled = true;
+        w.open_container_dashboard(cx);
+        w.remote.docker.local.section = Section::Images;
+    });
+    let button = "runtime-batch-5";
+    crate::qa_integration_tests::wait_secs(cx, 15, "image cleanup available", |cx| cx.debug_bounds(button).is_some());
+    let press = |cx: &mut gpui::VisualTestContext| {
+        let center = cx.debug_bounds(button).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx);
+    let (_, preview) = cx.pending_prompt().expect("cleanup preview");
+    assert!(preview.contains(&unused) && preview.contains(&retagged));
+    assert!(!preview.contains(&held) && !preview.contains(&current));
+    cx.simulate_prompt_answer("Cancel");
+    assert_eq!(docker(&["image", "inspect", "-f", "{{.Id}}", &unused]), unused);
+    press(cx);
+    docker(&["tag", &retagged, "snapshot:keep"]);
+    cx.simulate_prompt_answer("Clean up untagged images");
+    crate::qa_integration_tests::wait_secs(cx, 15, "batch result refreshed", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|data| data.images.iter().all(|r| r.id != unused)))
+    });
+    let remaining = wb.read_with(cx, |w, _| {
+        w.remote.docker.local.inventory.as_ref().unwrap().images.iter()
+            .filter(|row| row.name == row.id && row.used_by.is_empty()).map(|row| row.id.clone()).collect::<Vec<_>>()
+    });
+    assert!(remaining.is_empty(), "unexpected cleanup candidates {remaining:?}; held={held} retagged={retagged} current={current}");
+
+    assert_eq!(docker(&["image", "inspect", "-f", "{{.Id}}", "snapshot:keep"]), retagged);
+    assert_eq!(docker(&["image", "inspect", "-f", "{{.Id}}", "snapshot:current"]), current);
+    assert_eq!(docker(&["inspect", "-f", "{{.Image}}", &holder]), held);
+    assert_eq!(docker(&["run", "--rm", "--network", "none", &held, "cat", "/version"]), "held");
+}
+
+#[gpui::test]
+#[ignore = "requires packaged runtime helpers, docker CLI and a disposable CODEYARD_RUNTIME_STORE"]
+fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.join("docker.sock").exists());
+    let engine = std::env::current_exe().unwrap().with_file_name("codeyard-runtime-engine");
+    assert!(std::process::Command::new(&engine).arg("start").status().unwrap().success());
+    let output = std::process::Command::new("docker")
+        .args([
+            "-H",
+            &format!("unix://{}/docker.sock", store.display()),
+            "run",
+            "-d",
+            "--name",
+            "ui-web",
+            "--expose",
+            "8080",
+            "alpine",
+            "sh",
+            "-ec",
+            r#"while true; do printf 'HTTP/1.0 200 OK\r\n\r\nui-web\n' | nc -l -p 8080 >/dev/null; done"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let id = String::from_utf8(output.stdout).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let inspect = Box::leak(format!("runtime-inspect-{}", id.trim()).into_boxed_str());
+    for button in [&*inspect, "runtime-https-8080/tcp"] {
+        crate::qa_integration_tests::wait_secs(cx, 15, "container control visible", |cx| cx.debug_bounds(button).is_some());
+        let center = cx.debug_bounds(button).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    crate::qa_integration_tests::wait_secs(cx, 10, "local HTTPS URL opened", |cx| cx.opened_url().is_some());
+    let url = cx.opened_url().unwrap();
+    let port = url.strip_prefix("https://ui-web.localhost:").unwrap().parse::<u16>().unwrap();
+    let response = std::process::Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "5",
+            "--noproxy",
+            "*",
+            "--resolve",
+            &format!("ui-web.localhost:{port}:127.0.0.1"),
+            "--cacert",
+        ])
+        .arg(store.join("https-ca/ca.pem"))
+        .arg(url)
+        .output()
+        .unwrap();
+    assert!(response.status.success(), "{}", String::from_utf8_lossy(&response.stderr));
+    assert_eq!(response.stdout, b"ui-web\n");
+    assert!(std::process::Command::new(engine).arg("shutdown").status().unwrap().success());
+}
