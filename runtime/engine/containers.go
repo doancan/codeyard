@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,6 +150,7 @@ type container struct {
 	NetworkDetached                   bool            `json:",omitempty"`
 	AdditionalNetworks                []endpoint      `json:",omitempty"`
 	trunk                             *projectTrunk
+	stopBridgeLoopback                func()
 	control                           string
 	lastSample                        shared.Sample
 	signal                            func(os.Signal) error
@@ -682,8 +682,8 @@ func (e *engine) start(c *container) (err error) {
 	} else if c.Spec.HostConfig.NetworkMode == "host" {
 		startVMLoopback(c.control, func() string { return c.ID }, c.done)
 		go publishVMHostPorts(c.control, c.ID, c.done)
-	} else if runtime.GOOS == "darwin" && e.implicitBridge(c) != nil && c.Spec.Labels[machineLabel] == "" && os.Getenv("CODEYARD_BRIDGE_HOST_LOOPBACK") != "off" {
-		go exposeHostLoopback(c.control, func() string { return c.ID }, c.done, "tcp4", true)
+	} else {
+		e.syncBridgeLoopback(c)
 	}
 	go func() {
 		err := cmd.Wait()
@@ -719,6 +719,7 @@ func (e *engine) releaseFileBinds(c *container) {
 
 // Caller holds the engine lock through the exit notification and auto-removal.
 func (e *engine) finish(c *container, code int) {
+	c.closeBridgeLoopback()
 	e.releaseFileBinds(c)
 	c.boundPorts = nil
 	c.runningNetworkOwner = nil

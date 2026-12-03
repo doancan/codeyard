@@ -146,7 +146,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge
 				if !ok {
 					return
 				}
-				peer, err := net.DialTimeout(network, net.JoinHostPort(address, strconv.Itoa(int(port))), 3*time.Second)
+				peer, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, net.JoinHostPort(address, strconv.Itoa(int(port))))
 				if err != nil {
 					return
 				}

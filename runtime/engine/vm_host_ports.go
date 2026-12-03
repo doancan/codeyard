@@ -35,7 +35,7 @@ func (s localService) close() {
 
 func startVMLoopback(socket string, participant func() string, done <-chan struct{}) {
 	for _, network := range []string{"tcp4", "tcp6", "udp4", "udp6"} {
-		go exposeHostLoopback(socket, participant, done, network, false)
+		go exposeHostLoopback(socket, participant, done, network)
 	}
 }
 

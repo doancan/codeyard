@@ -73,7 +73,7 @@ func hostLoopbackPorts(network string, known map[string]uint16) ([]uint16, error
 	return slices.Compact(ports), nil
 }
 
-func exposeHostLoopback(socket string, participant func() string, done <-chan struct{}, network string, bridge bool) {
+func exposeHostLoopback(socket string, participant func() string, done <-chan struct{}, network string) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return
 	}
@@ -87,14 +87,7 @@ func exposeHostLoopback(socket string, participant func() string, done <-chan st
 		}
 	}()
 	if runtime.GOOS == "darwin" || network != "tcp4" {
-		for ctx.Err() == nil {
-			serveLoopbackTunnel(ctx, socket, participant(), network, bridge)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-		}
+		runLoopbackTunnel(ctx, socket, participant, network, false)
 		return
 	}
 	tick := time.NewTicker(time.Second)
@@ -167,5 +160,41 @@ func (e *engine) joinHostLoopback(vm *sharedMachine, socket, id string) func() {
 				vm.loopback = nil
 			}
 		}
+	}
+}
+
+func runLoopbackTunnel(ctx context.Context, socket string, participant func() string, network string, bridge bool) {
+	for ctx.Err() == nil {
+		serveLoopbackTunnel(ctx, socket, participant(), network, bridge)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// Called under the engine lock. A bridge without external attachments must
+// release the private channel even if a workload retains an established socket.
+func (e *engine) syncBridgeLoopback(c *container) {
+	if runtime.GOOS != "darwin" || c.Backend == "native" || !c.supportsWorkloadControls() || c.Spec.Labels[machineLabel] != "" ||
+		c.joinsNetwork() || c.Spec.HostConfig.NetworkMode == "host" || c.Spec.HostConfig.NetworkMode == "none" ||
+		os.Getenv("CODEYARD_BRIDGE_HOST_LOOPBACK") == "off" || !e.needsEgress(c, c.endpoints()) || c.stopBridgeLoopback != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	socket := c.control
+	go func() {
+		defer close(stopped)
+		runLoopbackTunnel(ctx, socket, func() string { return c.ID }, "tcp4", true)
+	}()
+	c.stopBridgeLoopback = func() { cancel(); <-stopped }
+}
+
+func (c *container) closeBridgeLoopback() {
+	if c.stopBridgeLoopback != nil {
+		c.stopBridgeLoopback()
+		c.stopBridgeLoopback = nil
 	}
 }
