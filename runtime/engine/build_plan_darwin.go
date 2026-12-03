@@ -21,3 +21,20 @@ func plannerRSS(pid int) (uint64, error) {
 }
 
 func peakPlannerRSS(usage *syscall.Rusage) uint64 { return uint64(usage.Maxrss) }
+
+//go:cgo_import_dynamic planner_sandbox_init sandbox_init "/usr/lib/libSystem.B.dylib"
+
+var sandboxInitAddress uintptr
+
+//go:linkname plannerLibcall syscall.syscall
+func plannerLibcall(fn, a1, a2, a3 uintptr) (uintptr, uintptr, syscall.Errno)
+
+var plannerProfile = []byte("(version 1)(deny default)\x00")
+
+func confineNativePlanner() error {
+	result, _, errno := plannerLibcall(sandboxInitAddress, uintptr(unsafe.Pointer(&plannerProfile[0])), 0, 0)
+	if result != 0 {
+		return fmt.Errorf("enter planner sandbox: %w", errno)
+	}
+	return nil
+}

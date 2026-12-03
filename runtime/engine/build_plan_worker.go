@@ -19,7 +19,7 @@ const nativePlanMemory = 1 << 30
 type planMessage struct {
 	Stage           int
 	Image           string
-	Done            bool
+	Done, Ready     bool
 	Log             []string
 	Error, Fallback string
 }
@@ -31,6 +31,12 @@ type planBaseReply struct {
 
 func serveNativePlan(in io.Reader, out io.Writer) error {
 	reader, writer := json.NewDecoder(in), json.NewEncoder(out)
+	if err := confineNativePlanner(); err != nil {
+		return writer.Encode(planMessage{Done: true, Error: err.Error()})
+	}
+	if err := writer.Encode(planMessage{Ready: true}); err != nil {
+		return err
+	}
 	var input nativePlanInput
 	if err := reader.Decode(&input); err != nil {
 		return err
@@ -131,9 +137,7 @@ func superviseNativePlan(ctx context.Context, input nativePlanInput, lookup func
 	// Allow JSON escaping of the complete 4 MiB Dockerfile and diagnostics.
 	reader.Buffer(make([]byte, 4096), 64<<20)
 	lookups := 0
-	if err := writer.Encode(input); err != nil {
-		return plan, err
-	}
+	started := false
 	for {
 		var msg planMessage
 		if !reader.Scan() {
@@ -145,6 +149,13 @@ func superviseNativePlan(ctx context.Context, input nativePlanInput, lookup func
 		if err := json.Unmarshal(reader.Bytes(), &msg); err != nil {
 			return plan, err
 		}
+		if !started && msg.Ready {
+			started = true
+			if err := writer.Encode(input); err != nil {
+				return plan, err
+			}
+			continue
+		}
 		if msg.Done {
 			plan.Log = msg.Log
 			received = true
@@ -154,10 +165,13 @@ func superviseNativePlan(ctx context.Context, input nativePlanInput, lookup func
 			if msg.Fallback != "" {
 				return plan, &buildKitFallback{reason: msg.Fallback}
 			}
+			if !started {
+				return plan, fmt.Errorf("planner exited before confinement")
+			}
 			return plan, nil
 		}
 		lookups++
-		if msg.Image == "" || msg.Stage < 0 || msg.Stage >= 10000 || lookups > 512 {
+		if !started || msg.Image == "" || msg.Stage < 0 || msg.Stage >= 10000 || lookups > 512 {
 			return plan, fmt.Errorf("invalid planner lookup")
 		}
 		triggers, err := lookup(child, msg.Stage, msg.Image)

@@ -1,9 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +18,19 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "native-plan-worker" {
 		main()
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "test-plan-confinement" {
+		probe := plannerProbeReader(func(buf []byte) (int, error) {
+			if err := checkPlannerConfinement(os.Args[2], os.Args[3]); err != nil {
+				return 0, err
+			}
+			return os.Stdin.Read(buf)
+		})
+		if err := serveNativePlan(probe, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	os.Exit(m.Run())
@@ -67,5 +86,59 @@ func TestNativePlannerCancelsContendedImageLookup(t *testing.T) {
 	}, nativePlanTime, nativePlanMemory)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel during image lookup: %v", err)
+	}
+}
+
+// Exercise the worker at its first request read, after it has installed the policy.
+type plannerProbeReader func([]byte) (int, error)
+
+func (p plannerProbeReader) Read(b []byte) (int, error) { return p(b) }
+
+func checkPlannerConfinement(path, address string) error {
+	if _, err := os.ReadFile(path); !os.IsPermission(err) {
+		return fmt.Errorf("read fixture: %v", err)
+	}
+	if err := os.WriteFile(path+".new", []byte("new"), 0600); !os.IsPermission(err) {
+		return fmt.Errorf("create file: %v", err)
+	}
+	conn, err := net.DialTimeout("tcp4", address, time.Second)
+	if err == nil {
+		conn.Close()
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("connect to local listener: %v", err)
+	}
+	return nil
+}
+
+func TestNativePlannerConfinement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "readable")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "test-plan-confinement", path, listener.Addr().String())
+	cmd.Env = []string{"GOMAXPROCS=1"}
+	input, err := json.Marshal(nativePlanInput{Data: []byte("FROM scratch"), Remaining: nativeTextLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin = bytes.NewReader(input)
+	output, err := cmd.CombinedOutput()
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	var ready, done planMessage
+	if err != nil || decoder.Decode(&ready) != nil || !ready.Ready || decoder.Decode(&done) != nil || !done.Done || done.Error != "" {
+		t.Fatalf("planner confinement: %s (%v)", output, err)
+	}
+	if _, err := os.Stat(path + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected file after planner exit: %v", err)
 	}
 }
