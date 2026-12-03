@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Desktop status item for the engine that owns the supplied Docker socket."""
+import fcntl
 import hashlib
 import http.client
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -54,6 +56,8 @@ class Tray:
     def __init__(self):
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.pending = False
+        self.stop_marker = Path(os.environ["CODEYARD_RUNTIME_STORE"]) / "engine-stopped.json"
+        self.held = None
         self.rows = None
         self.vm_status = None
         self.menu = Gtk.Menu()
@@ -80,8 +84,23 @@ class Tray:
         self.menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, timestamp)
 
     def owner_closed(self, *_):
-        Gtk.main_quit()
+        try:
+            self.held = self.stop_marker.open()
+        except FileNotFoundError:
+            Gtk.main_quit()
+            return False
+        self.render(None)
         return False
+
+    def start_engine(self):
+        engine = Path(sys.argv[0]).resolve().with_name("codeyard-runtime-engine")
+
+        def start():
+            result = subprocess.run([engine, "engine", "start"], capture_output=True, text=True)
+            if result.returncode:
+                raise ValueError(result.stderr.strip())
+
+        self.call(start, lambda _, error: self.alert(error) if error else False)
 
     def call(self, task, complete):
         def worker():
@@ -93,6 +112,14 @@ class Tray:
         self.pool.submit(worker)
 
     def refresh(self):
+        if self.held is not None:
+            try:
+                if os.path.samestat(os.fstat(self.held.fileno()), self.stop_marker.stat()):
+                    return True
+            except FileNotFoundError:
+                pass
+            Gtk.main_quit()
+            return False
         if not self.pending:
             self.pending = True
             self.call(lambda: (request("/containers/json"), request("/codeyard/engine-status")), self.updated)
@@ -100,6 +127,8 @@ class Tray:
 
     def updated(self, result, error):
         self.pending = False
+        if self.held is not None:
+            return False
         rows, vm_status = result if result else ([], None)
         entries = None if error else sorted(
             ((r.get("Labels") or {}).get("com.docker.compose.project", ""),
@@ -121,6 +150,12 @@ class Tray:
     def render(self, entries):
         for child in self.menu.get_children():
             child.destroy()
+        if self.held is not None:
+            self.item(self.menu, tr("Runtime stopped", "Motor durduruldu")).set_sensitive(False)
+            self.item(self.menu, tr("Start runtime", "Motoru başlat"), self.start_engine)
+            self.item(self.menu, tr("Quit menu", "Menüden çık"), Gtk.main_quit)
+            self.menu.show_all()
+            return
         if entries is None:
             summary = tr("Runtime unavailable", "Runtime’a ulaşılamıyor")
         elif entries:
@@ -199,5 +234,7 @@ class Tray:
 
 
 if __name__ == "__main__" and Gtk.init_check()[0]:
-    tray = Tray()
-    Gtk.main()
+    with (Path(os.environ["CODEYARD_RUNTIME_STORE"]) / "desktop-menu.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        tray = Tray()
+        Gtk.main()
