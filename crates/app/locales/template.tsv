@@ -1902,6 +1902,7 @@ Image ID
 Image and arguments for a new local container	
 Image exceeds 20 MB.	
 Image history	
+Image layers	
 Image pull ended before completion	
 Image ready	
 Image reference	
@@ -4372,6 +4373,7 @@ This folder is already a git repository.
 This folder is not a git repository.	
 This folder is not trusted, so a language server's edits are not applied.	
 This frame cannot be restarted.	
+This image has no filesystem layers.	
 This image has no recorded history.	
 This image is {0} × {1} pixels, too large to preview.	
 This is a beta build, which doesn't update itself. Download the new version yourself.	

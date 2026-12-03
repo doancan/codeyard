@@ -325,7 +325,7 @@ func buildNative(root string, args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	record.ImageID = result.ID
+	record.setOutput(result.ID, img)
 	fmt.Println(result.ID)
 	return nil
 }

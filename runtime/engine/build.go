@@ -286,6 +286,6 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		}
 		e.imageEvent(record, "tag", tag.Name())
 	}
-	history.ImageID = record.ID
+	history.setOutput(record.ID, img)
 	send(object{"stream": "Successfully built " + strings.TrimPrefix(record.ID, "sha256:")[:12] + "\n", "aux": object{"ID": record.ID}})
 }

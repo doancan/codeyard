@@ -6,6 +6,7 @@ pub(super) struct Build {
     #[serde(rename = "ID")]
     pub(super) id: String,
     builder: String,
+    layers: Option<Vec<Layer>>,
     #[serde(default)]
     has_log: bool,
     dockerfile: String,
@@ -18,6 +19,13 @@ pub(super) struct Build {
     pub(super) image_id: String,
     #[serde(default)]
     error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Layer {
+    digest: String,
+    size: u64,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +118,29 @@ pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &
         }
         if !build.error.is_empty() {
             row = row.child(div().text_color(c(p.warning)).child(build.error.clone()));
+        }
+        if let Some(layers) = &build.layers {
+            let expanded = workbench.remote.docker.local.build_layers.as_ref() == Some(&build.id);
+            let id = build.id.clone();
+            let label = crate::i18n::t("Image layers");
+            row = row.child(control(format!("build-layers-{id}"), label, format!("{label} · {title}"), expanded, p, cx, move |w, _, cx| {
+                w.remote.docker.local.build_layers = (!expanded).then(|| id.clone());
+                cx.notify();
+            }));
+            if expanded {
+                if layers.is_empty() {
+                    row = row.child(crate::i18n::t("This image has no filesystem layers."));
+                }
+                for (index, layer) in layers.iter().enumerate() {
+                    let text = format!("{} · {} B · {}", index + 1, layer.size, layer.digest);
+                    row = row.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(
+                        crate::i18n::t("Builds"),
+                        format!("layer-{}-{index}", build.id),
+                        accesskit::Role::Label,
+                        text,
+                    )));
+                }
+            }
         }
         if build.has_log {
             let log = workbench.remote.docker.local.build_log.as_ref().filter(|(id, _)| id == &build.id);

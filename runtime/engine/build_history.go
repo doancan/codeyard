@@ -10,9 +10,17 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
+type buildLayer struct {
+	Digest string
+	Size   int64
+}
+
 type buildRecord struct {
+	Layers                                   *[]buildLayer `json:",omitempty"`
 	ID, Builder, Dockerfile, Platform, State string
 	Tags                                     []string
 	Started, Finished                        time.Time
@@ -59,6 +67,21 @@ func buildLogPath(root, id string) string {
 type buildLog struct {
 	Output    string
 	Truncated bool
+}
+
+// Record the exact manifest at build time: a tag can move, and images can be removed.
+func (b *buildRecord) setOutput(id string, img v1.Image) {
+	b.ImageID = id
+	m, err := img.Manifest()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "record build layers:", err)
+		return
+	}
+	layers := make([]buildLayer, 0, len(m.Layers))
+	for _, l := range m.Layers {
+		layers = append(layers, buildLayer{Digest: l.Digest.String(), Size: l.Size})
+	}
+	b.Layers = &layers
 }
 
 func newBuildRecord(builder, dockerfile, platform string) buildRecord {
