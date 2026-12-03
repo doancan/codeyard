@@ -95,7 +95,14 @@ for backend in dedicated shared; do
                 result=$(names -a --filter "id=$id" --filter "network=$network")
                 if [[ $network == "$mode" ]]; then test "$result" = "$name"; else test -z "$result"; fi
             done
+            curl -fsS --unix-socket "$store/docker.sock" http://localhost/codeyard/inventory |
+                python3 -c 'import json,sys
+bridge = next(n for n in json.load(sys.stdin)["Networks"] if n["Name"] == "bridge")
+assert bridge.get("UsedBy", []).count(sys.argv[1]) == int(sys.argv[2] == "bridge")' "$name" "$mode"
+            member=$(docker network inspect -f "{{with index .Containers \"$id\"}}{{.Name}}{{end}}" bridge)
+            if [[ $mode == bridge && $state == running ]]; then test "$member" = "$name"; else test -z "$member"; fi
             if [[ $mode == bridge ]]; then
+                test "$(docker inspect -f '{{(index .NetworkSettings.Networks "bridge").NetworkID}}' "$id")" = "$bridge"
                 test "$(names -a --filter "id=$id" --filter "network=${bridge:0:12}")" = "$name"
             fi
         done

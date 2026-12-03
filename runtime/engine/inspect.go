@@ -22,6 +22,9 @@ func (e *engine) networkDetails(n *projectNetwork) any {
 		if c.Status != "running" {
 			continue
 		}
+		if n.Name == "bridge" && e.implicitBridge(c) == n {
+			members[c.ID] = object{"Name": c.Name, "EndpointID": endpointID(c.ID, n.ID)}
+		}
 		for _, ep := range c.endpoints() {
 			if ep.NetworkID == n.ID {
 				members[c.ID] = object{"Name": c.Name, "EndpointID": endpointID(c.ID, n.ID),
@@ -39,6 +42,9 @@ func (e *engine) networkDetails(n *projectNetwork) any {
 
 func (e *engine) networksFor(c *container) object {
 	networks := object{}
+	if bridge := e.implicitBridge(c); bridge != nil {
+		networks[bridge.Name] = object{"NetworkID": bridge.ID, "EndpointID": endpointID(c.ID, bridge.ID)}
+	}
 	for _, ep := range c.endpoints() {
 		if n := e.networks[ep.NetworkID]; n != nil {
 			prefix, gw := n.pool()

@@ -111,6 +111,15 @@ func (c *container) joinsNetwork() bool {
 	return strings.HasPrefix(c.Spec.HostConfig.NetworkMode, "container:")
 }
 
+// Standalone dedicated VMs reach the default bridge through the VM NAT device.
+func (e *engine) implicitBridge(c *container) *projectNetwork {
+	mode := c.Spec.HostConfig.NetworkMode
+	if c.Backend == "dedicated" && !c.sharedGuest() && c.DefaultNAT && mode != "host" && mode != "none" && !c.joinsNetwork() {
+		return e.network("bridge")
+	}
+	return nil
+}
+
 func (e *engine) assignNetwork(c *container) error {
 	name := c.Spec.HostConfig.NetworkMode
 	if c.sharedGuest() {

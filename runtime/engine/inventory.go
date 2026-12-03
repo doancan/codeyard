@@ -105,6 +105,9 @@ func (e *engine) inventory() (inventory, error) {
 			sort.Strings(row.DependsOn)
 		}
 		imageUsers[c.ImageID] = append(imageUsers[c.ImageID], c.Name)
+		if bridge := e.implicitBridge(c); bridge != nil {
+			networkUsers[bridge.ID] = append(networkUsers[bridge.ID], c.Name)
+		}
 		for _, ep := range c.endpoints() {
 			networkUsers[ep.NetworkID] = append(networkUsers[ep.NetworkID], c.Name)
 		}
