@@ -44,14 +44,14 @@ func TestRegistryBuildUsesCurrentNetwork(t *testing.T) {
 	for _, tc := range []struct {
 		network string
 		allowed bool
-	}{{"10.0.0.0/8", true}, {"10.3.0.0/16", false}} {
+	}{{"10.0.0.0/8", true}, {"10.3.0.0/16", false}, {host, true}, {"10.2.3.4:5001", false}} {
 		cfg := registrySettings{Insecure: []string{tc.network}}
 		origins, err := cfg.buildkitOrigins(root)
 		if err != nil {
 			t.Fatal(err)
 		}
 		config, err := cfg.buildkitConfig(origins)
-		if err != nil || strings.Contains(config, `[registry."10.2.3.4:5000"]`) != tc.allowed || strings.Contains(config, "http = true") != tc.allowed || strings.Contains(config, tc.network) {
+		if err != nil || strings.Contains(config, `[registry."10.2.3.4:5000"]`) != tc.allowed || strings.Contains(config, "http = true") != tc.allowed || strings.Contains(tc.network, "/") && strings.Contains(config, tc.network) {
 			t.Fatalf("unexpected config: %s, %v", config, err)
 		}
 	}
@@ -83,6 +83,24 @@ func TestRegistryNetworkIPv6TLS(t *testing.T) {
 		}
 		if rule != "::1/128" && err == nil {
 			t.Fatalf("unexpected success for %s", rule)
+		}
+	}
+}
+
+func TestBuildKitUsesObservedHTTPForExactRegistryHostname(t *testing.T) {
+	const host = "registry.internal:5000"
+	root := t.TempDir()
+	if err := rememberRegistryOrigin(root, registryOriginTransport{host: host, scheme: "http"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{host, "10.0.0.0/8", "registry.internal:5001"} {
+		cfg := registrySettings{Insecure: []string{rule}}
+		origins, err := cfg.buildkitOrigins(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (origins[host] == "http") != (rule == host) {
+			t.Fatalf("unexpected origins for %s: %v", rule, origins)
 		}
 	}
 }

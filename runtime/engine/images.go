@@ -551,6 +551,11 @@ func pushImage(ctx context.Context, dir string, target name.Tag, auth remote.Opt
 	if err != nil {
 		return record, "", err
 	}
+	if origin, ok := base.(registryOriginTransport); ok {
+		if err := rememberRegistryOrigin(filepath.Dir(dir), origin); err != nil {
+			return record, digest.String(), fmt.Errorf("pushed %s but could not record registry transport: %w", target.Name(), err)
+		}
+	}
 	if record.Manifest != "" {
 		// Track the manifest/tag pair. A concurrent retag must
 		// not turn the replacement image into a registry-backed source.

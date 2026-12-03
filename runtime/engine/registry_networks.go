@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Check the entire prefix. A private first address alone does not make the
@@ -42,11 +41,11 @@ func registryAddress(host string) netip.Addr {
 	return ip.Unmap()
 }
 
-// BuildKit needs concrete registry authorities. Remember the IP and port of
-// successful pulls, and recheck the current policy before every build.
+// BuildKit needs the concrete registry and transport used by a successful
+// transfer. Recheck the current registry policy before every build.
 func rememberRegistryOrigin(root string, origin registryOriginTransport) error {
-	if !registryAddress(origin.host).IsValid() {
-		return nil
+	if err := validateRegistryHost(origin.host); err != nil {
+		return err
 	}
 	dir := filepath.Join(root, "registry-origins")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -57,14 +56,7 @@ func rememberRegistryOrigin(root string, origin registryOriginTransport) error {
 
 func (cfg registrySettings) buildkitOrigins(root string) (map[string]string, error) {
 	hosts := map[string]string{}
-	hasNetwork := false
-	for _, entry := range cfg.Insecure {
-		if strings.Contains(entry, "/") {
-			hasNetwork = true
-			break
-		}
-	}
-	if !hasNetwork {
+	if len(cfg.Insecure) == 0 {
 		return hosts, nil
 	}
 	dir := filepath.Join(root, "registry-origins")
@@ -77,7 +69,7 @@ func (cfg registrySettings) buildkitOrigins(root string) (map[string]string, err
 	}
 	for _, entry := range entries {
 		host := entry.Name()
-		if !entry.Type().IsRegular() || !registryAddress(host).IsValid() || !cfg.allowsPrivate(host) {
+		if !entry.Type().IsRegular() || validateRegistryHost(host) != nil || !cfg.allowsPrivate(host) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, host))
