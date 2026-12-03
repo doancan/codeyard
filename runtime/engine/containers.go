@@ -280,7 +280,13 @@ func (e *engine) load() error {
 			}
 		}
 		// Older dedicated records have no endpoint for the implicit NAT uplink.
-		if !c.sharedGuest() && c.NetworkID == "" && !c.NetworkDetached && c.Spec.HostConfig.NetworkMode != "none" && c.supportsWorkloadControls() {
+		if c.Backend == "native" {
+			// Earlier engines also applied the dedicated migration to native
+			// host and peer modes and could persist an unwanted NAT uplink.
+			if c.Spec.HostConfig.NetworkMode == "host" || c.joinsNetwork() {
+				c.DefaultNAT = false
+			}
+		} else if !c.sharedGuest() && c.NetworkID == "" && !c.NetworkDetached && c.Spec.HostConfig.NetworkMode != "none" && c.supportsWorkloadControls() {
 			c.DefaultNAT = true
 		}
 		if c.Status == "running" {

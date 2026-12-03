@@ -53,7 +53,16 @@ docker network create private >/dev/null
 if docker network connect private "$cid"; then exit 1; fi
 docker restart -t 0 "$cid" >/dev/null
 test "$(docker exec "$cid" readlink /proc/self/ns/net)" = "$(readlink /proc/self/ns/net)"
-docker rm -f "$cid" >/dev/null
+sidecar=$(docker create --network "container:$cid" alpine sleep 90)
+docker stop -t 0 "$cid" >/dev/null
+"$bundle/codeyard-runtime-engine" shutdown
+"$bundle/codeyard-runtime-engine" start
+docker start "$cid" "$sidecar" >/dev/null
+for id in "$cid" "$sidecar"; do
+    test "$(docker exec "$id" readlink /proc/self/ns/net)" = "$(readlink /proc/self/ns/net)"
+    test "$(docker exec "$id" cat /etc/resolv.conf)" = "$(cat /etc/resolv.conf)"
+done
+docker rm -f "$sidecar" "$cid" >/dev/null
 export HOST_TEST_PORT
 HOST_TEST_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 cat > "$tmp/compose.yaml" <<'YAML'
