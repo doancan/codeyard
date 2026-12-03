@@ -19,6 +19,15 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
     let mut action_error = None;
     match action {
         Request::Refresh | Request::Boot => {}
+        Request::Usb { id, port, attach } => {
+            action_error = response(
+                client
+                    .post(format!("{ENGINE}/containers/{id}/codeyard-usb"))
+                    .query(&[("action", if attach { "attach" } else { "detach" }), ("port", &port)])
+                    .send(),
+            )
+            .err();
+        }
         Request::Cluster(action) => match action.execute() {
             Ok(output) => {
                 if let cluster::Action::Pods(id) = action {

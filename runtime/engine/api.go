@@ -632,7 +632,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 	}
 	switch r.Method + " " + action {
 	case "POST codeyard-usb":
-		if runtime.GOOS != "linux" || c.Backend == "native" || c.sharedGuest() || !c.supportsWorkloadControls() || c.Status != "running" || c.control == "" {
+		if !c.supportsUSB() {
 			e.mu.Unlock()
 			problem(w, 409, "USB changes require a running dedicated Linux application container")
 			return

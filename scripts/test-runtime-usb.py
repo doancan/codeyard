@@ -53,8 +53,11 @@ def verify(launcher, tmp):
         for port in ("1-1", "1-2"):
             (bus / port / "idVendor").write_text("1234\n")
             (bus / port / "idProduct").write_text("5678\n")
+        (bus / "1-1" / "bDeviceClass").write_text("00\n")
+        (bus / "1-2" / "bDeviceClass").write_text("09\n")
         (bus / "1-1" / "product").write_text("Serial adapter\n")
         devices = runpy.run_path(str(launcher))["usb_devices"](bus)
+        assert [row["attachable"] for row in devices] == [True, False]
         assert [(row["id"], row["name"]) for row in devices] == [("1-1", "Serial adapter"), ("1-2", "")]
 
 

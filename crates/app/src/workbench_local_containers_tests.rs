@@ -639,3 +639,78 @@ fn kubernetes_page_manages_a_real_cluster(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 30, "cluster deleted", |cx| cx.debug_bounds("cluster-start").is_some());
     assert!(!store.join("kubernetes/kubeconfig").exists());
 }
+
+#[gpui::test]
+#[ignore = "requires a packaged runtime and a disposable CODEYARD_RUNTIME_STORE"]
+fn usb_page_lists_host_devices_with_the_engine_stopped(cx: &mut gpui::TestAppContext) {
+    assert!(!runtime_socket().unwrap().exists());
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, key: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 10, key, |cx| cx.debug_bounds(key).is_some());
+        let point = cx.debug_bounds(key).unwrap().center();
+        cx.simulate_click(point, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-7");
+    press(cx, "usb-refresh");
+    crate::qa_integration_tests::wait_secs(cx, 10, "USB enumeration", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.usb.devices.is_some()));
+    let out = std::process::Command::new(host::codeyard_runtime_helper("codeyard-runtime")).args(["usb", "list", "--json"]).output().unwrap();
+    let expected: Vec<usb::Device> = serde_json::from_slice(&out.stdout).unwrap();
+    for device in expected {
+        assert!(cx.debug_bounds(Box::leak(format!("usb-device-{}", device.id).into_boxed_str())).is_some());
+    }
+    assert!(!runtime_socket().unwrap().exists());
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[ignore = "requires an explicitly designated disposable USB test peripheral and a dedicated Linux runtime"]
+fn usb_page_attaches_and_releases_a_test_peripheral(cx: &mut gpui::TestAppContext) {
+    let port = std::env::var("CODEYARD_TEST_USB_PORT").unwrap();
+    let dev = std::path::Path::new("/sys/bus/usb/devices").join(&port);
+    let vendor = std::fs::read_to_string(dev.join("idVendor")).unwrap();
+    let product = std::fs::read_to_string(dev.join("idProduct")).unwrap();
+    let engine = host::codeyard_runtime_helper("codeyard-runtime-engine");
+    let run = |args: &[&str]| std::process::Command::new(&engine).args(args).output().unwrap();
+    assert!(!runtime_socket().unwrap().exists());
+    let out = run(&["run", "--dedicated", "-d", "--network", "none", "alpine", "sleep", "900"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let id = String::from_utf8(out.stdout).unwrap();
+    let id = id.trim();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    crate::qa_integration_tests::wait_secs(cx, 90, "dedicated guest ready", |_| run(&["exec", id, "true"]).status.success());
+    let descriptor = || {
+        run(&[
+            "exec",
+            id,
+            "sh",
+            "-c",
+            r#"for d in /sys/bus/usb/devices/*; do test "$(cat "$d/idVendor" 2>/dev/null)" = "$1" && test "$(cat "$d/idProduct")" = "$2" || continue; node=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$d/busnum")" "$(cat "$d/devnum")"); od -An -tx1 -N18 "$node"; exit $?; done; exit 1"#,
+            "sh",
+            vendor.trim(),
+            product.trim(),
+        ])
+    };
+    assert!(!descriptor().status.success());
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, key: String| {
+        let key = &*Box::leak(key.into_boxed_str());
+        crate::qa_integration_tests::wait_secs(cx, 15, key, |cx| cx.debug_bounds(key).is_some());
+        let point = cx.debug_bounds(key).unwrap().center();
+        cx.simulate_click(point, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-7".into());
+    press(cx, format!("usb-select-{port}"));
+    press(cx, format!("usb-attach-{port}-{id}"));
+    crate::qa_integration_tests::wait_secs(cx, 15, "device descriptor in guest", |_| {
+        let out = descriptor();
+        out.status.success() && String::from_utf8_lossy(&out.stdout).split_whitespace().count() == 18
+    });
+    press(cx, format!("usb-detach-{port}"));
+    crate::qa_integration_tests::wait_secs(cx, 15, "device released", |_| !descriptor().status.success());
+    assert!(run(&["exec", id, "true"]).status.success());
+}

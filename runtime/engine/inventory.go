@@ -2,6 +2,7 @@ package main
 
 import (
 	"codeyard/runtime/shared"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,6 +13,8 @@ import (
 // Only publish metadata needed by the workbench. Container specifications may
 // include environment variables and registry credentials.
 type inventoryRow struct {
+	USBTarget                        bool     `json:",omitempty"`
+	USBPorts                         []string `json:",omitempty"`
 	ID, Name, Detail, State, Project string
 	Created                          string   `json:",omitempty"`
 	Command                          []string `json:",omitempty"`
@@ -66,6 +69,9 @@ func (e *engine) inventory() (inventory, error) {
 		result.Builds = []buildRecord{}
 	}
 	volumeUsers, networkUsers, imageUsers := map[string][]string{}, map[string][]string{}, map[string][]string{}
+	e.usbMu.Lock()
+	owners := maps.Clone(e.usbOwners)
+	e.usbMu.Unlock()
 	e.mu.Lock()
 	var active []string
 	dedicated := map[string]string{}
@@ -79,6 +85,14 @@ func (e *engine) inventory() (inventory, error) {
 			dedicated[c.ID] = c.control
 		}
 		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running" && !c.Paused && (c.sharedGuest() || c.control != ""), ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.state(), Paused: c.Paused, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
+		if row.USBTarget = c.supportsUSB(); row.USBTarget {
+			for port, owner := range owners {
+				if owner == c.done {
+					row.USBPorts = append(row.USBPorts, port)
+				}
+			}
+			sort.Strings(row.USBPorts)
+		}
 		if row.Project != "" {
 			for _, file := range strings.Split(c.Spec.Labels["com.docker.compose.project.config_files"], ",") {
 				if file != "" {

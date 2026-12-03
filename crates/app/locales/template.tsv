@@ -238,7 +238,10 @@ Ask whether to trust a folder when it opens: once, every time, or never
 Asking the source control provider…	
 Assistant response	
 At most {} extra folders fit in one workspace.	
+Attach	
+Attach device…	
 Attach to a native process	
+Attach to {}	
 Attention	
 Aug	
 Auto (follow system)	
@@ -1187,6 +1190,7 @@ Destination table
 Destination {}	
 Destination: {0} on {1}. Existing files are never overwritten.	
 Destination: {}	
+Detach device	
 Dev Container configuration: {}	
 Dev Container is ready. The current workspace or unsaved files changed, so it was not switched automatically. Connect through the Docker picker.	
 Dev Container result: {}	
@@ -1221,6 +1225,7 @@ Discard transfer job?
 Disconnect	
 Disconnect from {}	
 Disconnect the container before disabling the container module. Your open files are kept.	
+Disconnected USB device	
 Discovering containers…	
 Disk I/O total	
 Disk and network activity	
@@ -2327,6 +2332,7 @@ No Rust toolchain is selected. Run `rustup default stable` in a terminal.
 No SQL suggestions here.	
 No SSH host connected	
 No SSH hosts yet. Use Remote: Add SSH Host…	
+No USB devices	
 No WSL distributions found.	
 No active debug session.	
 No audit events match these filters.	
@@ -3023,6 +3029,7 @@ Refresh Tests
 Refresh data	
 Refresh database jobs	
 Refresh details	
+Refresh devices	
 Refresh schema	
 Refresh structure	
 Refresh the browser when saved preview files change	
@@ -4440,6 +4447,7 @@ Type the host and the client id, separated by a space.
 Type {} to install it.	
 TypeScript {} · TypeScript Language Server {} · HTML/CSS {}	
 UI font of the whole window (empty: system font)	
+USB device	
 Unavailable	
 Unchanged	
 Unchanged · {}	

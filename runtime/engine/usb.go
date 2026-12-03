@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,10 @@ import (
 
 // Linux names physical USB ports by bus and downstream port chain.
 var usbPortName = regexp.MustCompile(`^[1-9][0-9]*-[1-9][0-9]*(\.[1-9][0-9]*)*$`)
+
+func (c *container) supportsUSB() bool {
+	return runtime.GOOS == "linux" && c.Backend != "native" && !c.sharedGuest() && c.supportsWorkloadControls() && c.Status == "running" && c.control != ""
+}
 
 type monitorMessage struct {
 	Greeting json.RawMessage `json:"QMP"`
