@@ -131,7 +131,12 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	if network == "host" {
 		flags += " --allow-insecure-entitlement network.host"
 	}
-	config, err := settings.buildkitConfig()
+	origins, err := settings.buildkitOrigins(e.root)
+	if err != nil {
+		reject(500, err)
+		return
+	}
+	config, err := settings.buildkitConfig(origins)
 	if err != nil {
 		reject(400, err)
 		return

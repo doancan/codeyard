@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,7 +63,7 @@ func (cfg registrySettings) mirrors() ([]*url.URL, error) {
 }
 
 // BuildKit configures the transport by host, separately from mirror order.
-func (cfg registrySettings) buildkitConfig() (string, error) {
+func (cfg registrySettings) buildkitConfig(origins map[string]string) (string, error) {
 	mirrors, err := cfg.mirrors()
 	if err != nil {
 		return "", err
@@ -95,8 +96,18 @@ func (cfg registrySettings) buildkitConfig() (string, error) {
 		}
 	}
 	config.WriteString("]\n")
+	if origins == nil {
+		origins = map[string]string{}
+	}
 	for _, entry := range cfg.Insecure {
-		host := strings.ToLower(entry)
+		if !strings.Contains(entry, "/") {
+			host := strings.ToLower(entry)
+			if _, ok := origins[host]; !ok {
+				origins[host] = "https"
+			}
+		}
+	}
+	for _, host := range slices.Sorted(maps.Keys(origins)) {
 		if _, exists := schemes[host]; exists {
 			continue
 		}
@@ -104,8 +115,10 @@ func (cfg registrySettings) buildkitConfig() (string, error) {
 		if err != nil || origin.Hostname() == "" || origin.Host != host || !cfg.allowsPrivate(host) {
 			continue
 		}
-		schemes[host] = "https"
 		fmt.Fprintf(&tables, "[registry.%q]\n  insecure = true\n", host)
+		if origins[host] == "http" {
+			tables.WriteString("  http = true\n")
+		}
 	}
 	config.WriteString(tables.String())
 	return config.String(), nil
@@ -167,5 +180,19 @@ func (cfg registrySettings) allowsPrivate(host string) bool {
 	case "docker.io", "index.docker.io", "registry-1.docker.io", "auth.docker.io":
 		return false
 	}
-	return slices.ContainsFunc(cfg.Insecure, func(entry string) bool { return strings.EqualFold(entry, host) })
+	ip := registryAddress(host)
+	for _, entry := range cfg.Insecure {
+		if !strings.Contains(entry, "/") {
+			if strings.EqualFold(entry, host) {
+				return true
+			}
+			continue
+		}
+		if ip.IsValid() {
+			if prefix, err := registryNetwork(entry); err == nil && prefix.Contains(ip) {
+				return true
+			}
+		}
+	}
+	return false
 }
