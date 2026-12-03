@@ -175,7 +175,7 @@ pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &
             w.remote.docker.local.build_security = if expanded { None } else { Some(id.clone()) };
             cx.notify();
             if !expanded && let Some(image_id) = &image_id {
-                w.load_scan(image_id.clone(), false, cx);
+                w.load_scan(image_id.clone(), scan::ScanRequest::Latest, cx);
             }
         }));
         if expanded {

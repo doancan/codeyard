@@ -818,8 +818,32 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let scanned: Vec<_> = std::fs::read_dir(store.join("scans")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(scanned, [std::ffi::OsString::from(id.trim_start_matches("sha256:"))]);
     let folder = store.join("scans").join(&scanned[0]);
-    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path().join("report.json");
+    let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path().join("report.json");
     let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(file).unwrap()).unwrap();
+    // Older releases stored one JSON file per scan. Give the older result
+    // a distinct package so changing only the heading cannot pass this test.
+    let old =
+        serde_json::json!({"matches":[{"vulnerability":{"id":"historical-advisory","severity":"Low"},"artifact":{"name":"previous-package","version":"1"}}]});
+    std::fs::write(folder.join("20200101T000000.000000000Z-legacy.json"), old.to_string()).unwrap();
+    press(cx, "scan-history");
+    crate::qa_integration_tests::wait_secs(cx, 10, "both scans listed", |cx| cx.debug_bounds("view-findings-1").is_some());
+    press(cx, "view-findings-1");
+    crate::qa_integration_tests::wait_secs(cx, 10, "older scan and its finding selected", |cx| {
+        cx.update(|w, a| {
+            let nodes = crate::a11y_controls::snapshot(w, a);
+            nodes.iter().any(|n| n.label == "Scan from 2020-01-01 00:00:00.000 UTC · 1 match")
+                && nodes.iter().any(|n| n.label == "Low · historical-advisory · previous-package 1")
+        })
+    });
+    press(cx, "view-findings-0");
+    let latest_heading = format!("Latest scan · {} matches", report["matches"].as_array().unwrap().len());
+    crate::qa_integration_tests::wait_secs(cx, 10, "latest findings restored", |cx| {
+        cx.update(|w, a| {
+            let nodes = crate::a11y_controls::snapshot(w, a);
+            nodes.iter().any(|n| n.label == latest_heading) && nodes.iter().all(|n| !n.label.contains("previous-package"))
+        })
+    });
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
     let severity = ["Critical", "High", "Medium", "Low", "Negligible"];
     let first = report["matches"]
         .as_array()

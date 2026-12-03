@@ -5824,3 +5824,8 @@ Downloads folder unavailable	İndirilenler klasörüne erişilemiyor
 Save SBOM to Downloads	SBOM’u İndirilenler’e kaydet
 SBOM saved to {}	SBOM şuraya kaydedildi: {}
 {} matches · {} with a fix	{} bulgu · {} tanesi için düzeltme var
+This scan is no longer available.	Bu tarama artık mevcut değil.
+Scan from {} · {} matches	{} tarihli tarama · {} bulgu
+View findings	Bulguları görüntüle
+Showing findings	Bulgular gösteriliyor
+Scan from {} · 1 match	{} tarihli tarama · 1 bulgu
