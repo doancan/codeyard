@@ -7,7 +7,7 @@ pub(super) struct Build {
     pub(super) id: String,
     builder: String,
     layers: Option<Vec<Layer>>,
-    base_layer_count: Option<usize>,
+    pub(super) base_layer_count: Option<usize>,
     #[serde(default)]
     has_log: bool,
     dockerfile: String,
@@ -182,7 +182,7 @@ pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &
             if build.image_id.is_empty() {
                 row = row.child(div().debug_selector(|| "build-without-output".to_owned()).child(crate::i18n::t("This build produced no image to scan.")));
             } else if output.is_some() {
-                row = row.child(workbench.runtime_scan_view(&build.image_id, crate::i18n::t("Builds"), p, cx));
+                row = row.child(workbench.runtime_scan_view(&build.image_id, crate::i18n::t("Builds"), build.base_layer_count, p, cx));
             } else {
                 row = row.child(
                     div().debug_selector(|| "build-output-removed".to_owned()).child(crate::i18n::t("The output image is no longer in the local store.")),

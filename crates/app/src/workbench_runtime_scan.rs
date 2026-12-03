@@ -11,6 +11,7 @@ pub(super) struct Scan {
 
 struct Reports {
     history: Vec<ReportEntry>,
+    layers: Vec<String>,
     fixable_count: usize,
     findings: Vec<Finding>,
 }
@@ -56,6 +57,32 @@ impl Vulnerability {
 struct Package {
     name: String,
     version: String,
+    locations: Option<Vec<Location>>,
+}
+
+#[derive(Deserialize)]
+struct Location {
+    #[serde(rename = "layerID")]
+    layer_id: Option<String>,
+}
+
+impl Package {
+    fn layer_numbers(&self, layers: &[String]) -> Vec<usize> {
+        let mut numbers: Vec<_> = self
+            .locations
+            .iter()
+            .flatten()
+            .filter_map(|loc| {
+                let id = loc.layer_id.as_deref().filter(|id| !id.is_empty())?;
+                let mut matches = layers.iter().enumerate().filter(|(_, digest)| digest.as_str() == id);
+                let (index, _) = matches.next()?;
+                matches.next().is_none().then_some(index + 1)
+            })
+            .collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers
+    }
 }
 
 fn reports(id: &str, run: bool) -> Result<Reports, String> {
@@ -69,13 +96,20 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
     }
     let history: Vec<ReportEntry> = serde_json::from_slice(&invoke(&["scan", "--history", "--json", id])?).map_err(|e| e.to_string())?;
     let mut findings = Vec::new();
+    let mut layers = Vec::new();
     if let Some(latest) = history.first() {
         #[derive(Deserialize)]
         struct Report {
             matches: Vec<Finding>,
+            source: Option<serde_json::Value>,
         }
         let file = std::fs::File::open(&latest.path).map_err(|e| e.to_string())?;
         let report: Report = serde_json::from_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+        if let Some(target) = report.source.as_ref().and_then(|s| s.get("target")).filter(|t| t["imageID"].as_str() == Some(id)) {
+            if let Some(entries) = target["layers"].as_array() {
+                layers = entries.iter().map(|entry| entry["digest"].as_str().unwrap_or_default().to_owned()).collect();
+            }
+        }
         findings = report.matches;
         findings.sort_by_key(|f| match f.vulnerability.severity.as_str() {
             "Critical" => 0,
@@ -87,7 +121,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
         });
     }
     let fixable_count = findings.iter().filter(|f| !f.vulnerability.fix_versions().is_empty()).count();
-    Ok(Reports { history, fixable_count, findings })
+    Ok(Reports { history, layers, fixable_count, findings })
 }
 
 impl Workbench {
@@ -114,7 +148,7 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(super) fn runtime_scan_view(&self, id: &str, surface: &'static str, p: &Palette, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn runtime_scan_view(&self, id: &str, surface: &'static str, base_layers: Option<usize>, p: &Palette, cx: &Context<Self>) -> gpui::Div {
         let mut view = div().flex().flex_col().gap(px(6.));
         let scan = self.remote.docker.local.scans.get(id);
         if scan.is_some_and(|s| s.task.is_some()) {
@@ -181,6 +215,14 @@ impl Workbench {
             if !versions.is_empty() {
                 package.push_str(" · ");
                 package.push_str(&crate::i18n::tf("Fixed in {}", &[&versions.join(", ")]));
+            }
+            for number in f.artifact.layer_numbers(&data.layers) {
+                package.push_str(" · ");
+                package.push_str(&crate::i18n::tf("Layer {}", &[&number]));
+                if let Some(base) = base_layers.filter(|&n| n <= data.layers.len()) {
+                    package.push_str(" · ");
+                    package.push_str(if number <= base { crate::i18n::t("From the base image") } else { crate::i18n::t("Added by this build") });
+                }
             }
             let text = format!("{} · {} · {package}", f.vulnerability.severity, f.vulnerability.id);
             let key = format!("scan-match-{i}");
