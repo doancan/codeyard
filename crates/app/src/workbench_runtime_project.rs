@@ -131,7 +131,7 @@ impl Workbench {
                     w.remote.docker.local.project = None;
                     cx.notify();
                 }))
-                .child(div().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(project.to_owned())),
+                .child(div().text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(project.to_owned())),
         );
         let mut tabs = div().flex().flex_wrap().gap(px(6.));
         for (target, label) in [
@@ -234,7 +234,7 @@ impl Workbench {
                 body = body
                     .child(control("project-refresh-logs".into(), label, label.into(), false, p, cx, move |w, _, cx| w.read_project_logs(name.clone(), cx)));
                 let text = local.project_output.as_ref().filter(|(n, _)| n == project).map(|(_, s)| s.as_str()).unwrap_or(crate::i18n::t("Loading…"));
-                body = body.child(div().font_family(ui::MONO_FONT).text_size(px(11.)).child(text.to_owned()));
+                body = body.child(div().font_family(ui::MONO_FONT).text_size(px(text::XXS.0)).child(text.to_owned()));
             }
         }
         page.child(body)
