@@ -1,6 +1,7 @@
 package main
 
 import (
+	"codeyard/runtime/shared"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -12,6 +13,8 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,12 +28,15 @@ import (
 
 // The helper owns the sockets for one control connection. Closing the host
 // stream releases the listeners and terminates all of its active relays.
-func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, tunnel, ipv6 bool) {
+func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, tunnel, ipv6, udp bool) {
 	gateway := hostGateway()
 	if tunnel {
 		gateway = "control"
 		if ipv6 {
 			gateway = "control6"
+		}
+		if udp {
+			gateway += "-udp"
 		}
 	} else if net.ParseIP(gateway).To4() == nil {
 		return
@@ -74,6 +80,8 @@ func hostLoopback(gateway string) error {
 	dialHost := func(port uint16) (net.Conn, error) {
 		return net.DialTimeout("tcp4", net.JoinHostPort(gateway, strconv.Itoa(int(port))), 3*time.Second)
 	}
+	udp := strings.HasSuffix(gateway, "-udp")
+	gateway = strings.TrimSuffix(gateway, "-udp")
 	ipv6 := gateway == "control6"
 	if gateway == "control" || ipv6 {
 		session, err := yamux.Client(struct {
@@ -108,6 +116,13 @@ func hostLoopback(gateway string) error {
 	if ipv6 {
 		network, local, relay, name = "tcp6", "::1", "fd63:7964::2", "codeyard_host_loopback6"
 	}
+	if udp {
+		network = strings.Replace(network, "tcp", "udp", 1)
+		name += "_udp"
+		if ipv6 {
+			relay = "fd63:7964::3"
+		}
+	}
 	lock, err := os.OpenFile("/run/"+name+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -130,7 +145,12 @@ func hostLoopback(gateway string) error {
 		}
 		return optionErr
 	}}
-	active := map[uint16]net.Listener{}
+	type relaySocket struct {
+		io.Closer
+		port uint16
+	}
+	active := map[uint16]*relaySocket{}
+	var localUDP atomic.Pointer[map[uint16]bool]
 	defer func() {
 		for _, l := range active {
 			l.Close()
@@ -144,6 +164,13 @@ func hostLoopback(gateway string) error {
 				return nil
 			}
 			return err
+		}
+		if udp {
+			bound, err := localDatagramPorts(network)
+			if err != nil {
+				return err
+			}
+			localUDP.Store(&bound)
 		}
 		if firewall == nil {
 			if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
@@ -168,7 +195,7 @@ func hostLoopback(gateway string) error {
 					return err
 				}
 			}
-			firewall, table, mapping, err = loopbackFirewall(name, local, relay, ipv6)
+			firewall, table, mapping, err = loopbackFirewall(name, local, relay, ipv6, udp)
 			if err != nil {
 				return err
 			}
@@ -185,18 +212,38 @@ func hostLoopback(gateway string) error {
 				continue
 			}
 			port := strconv.Itoa(int(p))
+			dial := func() (net.Conn, error) { return dialHost(p) }
+			if udp {
+				socket, err := listen.ListenPacket(context.Background(), network, net.JoinHostPort(relay, "0"))
+				if err != nil {
+					continue
+				}
+				l := socket.(*net.UDPConn)
+				active[p] = &relaySocket{l, uint16(l.LocalAddr().(*net.UDPAddr).Port)}
+				go shared.ServeUDPPeers(l, func() bool { return (*localUDP.Load())[p] }, func(isLocal bool) (net.Conn, error) {
+					if isLocal {
+						return dialGuestLocal(network, net.JoinHostPort(local, port))
+					}
+					stream, err := dial()
+					if err != nil {
+						return nil, err
+					}
+					return shared.DatagramStream{Conn: stream}, nil
+				})
+				continue
+			}
 			l, err := listen.Listen(context.Background(), network, net.JoinHostPort(relay, "0"))
 			if err != nil {
 				continue
 			}
-			active[p] = l
-			go relayHostListener(l, func() (net.Conn, error) { return dialHost(p) }, network, net.JoinHostPort(local, port))
+			active[p] = &relaySocket{l, uint16(l.Addr().(*net.TCPAddr).Port)}
+			go relayHostListener(l, dial, network, net.JoinHostPort(local, port))
 		}
 		firewall.FlushSet(mapping)
 		entries := make([]nftables.SetElement, 0, len(wanted))
 		for port := range wanted {
 			if l := active[port]; l != nil {
-				to := uint16(l.Addr().(*net.TCPAddr).Port)
+				to := l.port
 				entries = append(entries, nftables.SetElement{Key: binaryutil.BigEndian.PutUint16(port), Val: binaryutil.BigEndian.PutUint16(to)})
 			}
 		}
@@ -223,7 +270,7 @@ func hostLoopback(gateway string) error {
 
 // Match original loopback destinations in one kernel map. All relay sockets
 // listen on an alternate address and ephemeral port, leaving real ports free.
-func loopbackFirewall(name, local, relay string, ipv6 bool) (*nftables.Conn, *nftables.Table, *nftables.Set, error) {
+func loopbackFirewall(name, local, relay string, ipv6, udp bool) (*nftables.Conn, *nftables.Table, *nftables.Set, error) {
 	fw, err := nftables.New()
 	if err != nil {
 		return nil, nil, nil, err
@@ -249,11 +296,15 @@ func loopbackFirewall(name, local, relay string, ipv6 bool) (*nftables.Conn, *nf
 	if err := fw.AddSet(mapping, nil); err != nil {
 		return nil, nil, nil, err
 	}
+	transport := byte(unix.IPPROTO_TCP)
+	if udp {
+		transport = unix.IPPROTO_UDP
+	}
 	fw.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(relayMark)},
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{transport}},
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: uint32(len(from))},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: from},
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
@@ -320,4 +371,32 @@ func relayHostListener(l net.Listener, dialHost func() (net.Conn, error), networ
 			client.Close()
 		}
 	}
+}
+
+// Include bound and connected sockets. A UDP server may connect to its first peer.
+func localDatagramPorts(network string) (map[uint16]bool, error) {
+	path, address := "/proc/net/udp", "0100007F"
+	if network == "udp6" {
+		path, address = "/proc/net/udp6", "00000000000000000000000001000000"
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	bound := map[uint16]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		ip, port, ok := strings.Cut(fields[1], ":")
+		if !ok || (ip != address && strings.Trim(ip, "0") != "") {
+			continue
+		}
+		n, err := strconv.ParseUint(port, 16, 16)
+		if err == nil {
+			bound[uint16(n)] = true
+		}
+	}
+	return bound, nil
 }

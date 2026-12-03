@@ -7,9 +7,11 @@ import (
 	"time"
 )
 
+const maxDatagramSize = 65527 // IPv6 payload length minus the UDP header.
+
 // Preserve UDP packet boundaries (including empty datagrams) across a stream socket.
 func WriteDatagram(w io.Writer, p []byte) error {
-	if len(p) > 65507 {
+	if len(p) > maxDatagramSize {
 		return io.ErrShortBuffer
 	}
 	header := [2]byte{}
@@ -36,7 +38,7 @@ func ReadDatagram(r io.Reader, buf []byte) (int, error) {
 func RelayDatagrams(peer net.Conn, input io.Reader, output io.Writer) error {
 	go func() {
 		defer peer.Close()
-		buf := make([]byte, 65507)
+		buf := make([]byte, maxDatagramSize)
 		for {
 			n, err := ReadDatagram(input, buf)
 			if err != nil {
@@ -47,7 +49,7 @@ func RelayDatagrams(peer net.Conn, input io.Reader, output io.Writer) error {
 			}
 		}
 	}()
-	buf := make([]byte, 65507)
+	buf := make([]byte, maxDatagramSize)
 	for {
 		peer.SetReadDeadline(time.Now().Add(time.Minute))
 		n, err := peer.Read(buf)
@@ -58,4 +60,15 @@ func RelayDatagrams(peer net.Conn, input io.Reader, output io.Writer) error {
 			return err
 		}
 	}
+}
+
+// DatagramStream presents length-prefixed UDP packets on a reliable stream as datagrams.
+type DatagramStream struct{ net.Conn }
+
+func (s DatagramStream) Read(buf []byte) (int, error) { return ReadDatagram(s.Conn, buf) }
+func (s DatagramStream) Write(buf []byte) (int, error) {
+	if err := WriteDatagram(s.Conn, buf); err != nil {
+		return 0, err
+	}
+	return len(buf), nil
 }

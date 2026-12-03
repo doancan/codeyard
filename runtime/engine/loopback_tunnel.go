@@ -22,44 +22,69 @@ import (
 
 // lsof field output includes the owner, so the engine's own VM port
 // forwards can be excluded without probing or opening any service.
-func tunnelLoopbackPorts(ctx context.Context, ipv6 bool) ([]uint16, error) {
+func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]uint16) ([]uint16, error) {
 	if runtime.GOOS == "linux" {
-		return hostLoopbackPorts(ipv6)
+		return hostLoopbackPorts(network, known)
 	}
 	family, loopback := "-i4TCP", "127.0.0.1"
-	if ipv6 {
+	if strings.HasSuffix(network, "6") {
 		family, loopback = "-i6TCP", "::1"
 	}
-	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", family, "-sTCP:LISTEN", "-Fpn").Output()
+	args := []string{"-nP", family, "-sTCP:LISTEN", "-Fpn"}
+	udp := strings.HasPrefix(network, "udp")
+	if udp {
+		args = []string{"-nP", strings.ReplaceAll(family, "TCP", "UDP"), "-Fpfn"}
+	}
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", args...).Output()
 	var status *exec.ExitError
 	if err != nil && !(errors.As(err, &status) && status.ExitCode() == 1 && len(out) == 0 && len(status.Stderr) == 0) {
 		return nil, err
 	}
 	var own bool
+	var process, key string
+	next := map[string]uint16{}
 	var ports []uint16
 	for line := range strings.SplitSeq(string(out), "\n") {
 		if pid, ok := strings.CutPrefix(line, "p"); ok {
+			process = pid
 			own = pid == strconv.Itoa(os.Getpid())
+			continue
+		}
+		if fd, ok := strings.CutPrefix(line, "f"); ok {
+			key = process + "/" + fd
 			continue
 		}
 		name, ok := strings.CutPrefix(line, "n")
 		if own || !ok {
 			continue
 		}
-		host, port, err := net.SplitHostPort(name)
+		address, _, connected := strings.Cut(name, "->")
+		host, port, err := net.SplitHostPort(address)
 		if err != nil || (host != loopback && host != "*") {
 			continue
 		}
 		n, err := strconv.ParseUint(port, 10, 16)
 		if err == nil && n != 0 {
+			if connected && known[key] != uint16(n) {
+				continue
+			}
+			if udp {
+				next[key] = uint16(n)
+			}
 			ports = append(ports, uint16(n))
+		}
+	}
+	if udp {
+		clear(known)
+		for key, port := range next {
+			known[key] = port
 		}
 	}
 	slices.Sort(ports)
 	return slices.Compact(ports), nil
 }
 
-func serveLoopbackTunnel(ctx context.Context, socket, id string, ipv6 bool) {
+func serveLoopbackTunnel(ctx context.Context, socket, id, network string) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return
@@ -68,7 +93,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id string, ipv6 bool) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	// Binary yamux frames immediately follow the JSON object.
-	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: true, HostLoopbackTunnel: true, ForwardIPv6: ipv6})
+	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: true, HostLoopbackTunnel: true, ForwardIPv6: strings.HasSuffix(network, "6"), UDP: strings.HasPrefix(network, "udp")})
 	if err != nil {
 		return
 	}
@@ -87,9 +112,9 @@ func serveLoopbackTunnel(ctx context.Context, socket, id string, ipv6 bool) {
 		return
 	}
 	defer updates.Close()
-	network, address := "tcp4", "127.0.0.1"
-	if ipv6 {
-		network, address = "tcp6", "::1"
+	address := "127.0.0.1"
+	if strings.HasSuffix(network, "6") {
+		address = "::1"
 	}
 	var mu sync.RWMutex
 	var allowed []uint16
@@ -128,6 +153,10 @@ func serveLoopbackTunnel(ctx context.Context, socket, id string, ipv6 bool) {
 				defer peer.Close()
 				stop := context.AfterFunc(ctx, func() { peer.Close() })
 				defer stop()
+				if strings.HasPrefix(network, "udp") {
+					shared.RelayDatagrams(peer, stream, stream)
+					return
+				}
 				done := make(chan struct{})
 				go func() { io.Copy(peer, stream); peer.(*net.TCPConn).CloseWrite(); close(done) }()
 				io.Copy(stream, peer)
@@ -138,8 +167,9 @@ func serveLoopbackTunnel(ctx context.Context, socket, id string, ipv6 bool) {
 	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	known := map[string]uint16{}
 	for {
-		ports, err := tunnelLoopbackPorts(ctx, ipv6)
+		ports, err := tunnelLoopbackPorts(ctx, network, known)
 		if err == nil {
 			mu.Lock()
 			allowed = ports
