@@ -4,6 +4,8 @@ use super::*;
 mod batch;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
+#[path = "workbench_runtime_scan.rs"]
+mod scan;
 #[path = "workbench_runtime_panes.rs"]
 mod panes;
 #[path = "workbench_runtime_project.rs"]
@@ -173,6 +175,7 @@ struct Location {
 
 #[derive(Default)]
 pub struct Local {
+    scans: std::collections::HashMap<String, scan::Scan>,
     image_history: Option<image_detail::History>,
     panes: panes::Panes,
     image: Option<String>,

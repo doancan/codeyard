@@ -5746,3 +5746,9 @@ Local HTTPS certificate authority: {}	Yerel HTTPS sertifika yetkilisi: {}
 Use tcp or udp for the port protocol.	Port protokolü olarak tcp veya udp kullanın.
 Image history	İmaj geçmişi
 This image has no recorded history.	Bu imajın kayıtlı geçmişi yok.
+Scan image	İmajı tara
+Scan history	Tarama geçmişi
+Open scan report	Tarama raporunu aç
+Loading scan results…	Tarama sonuçları yükleniyor…
+No scans yet.	Henüz tarama yok.
+Latest scan · {} matches	Son tarama · {} eşleşme
