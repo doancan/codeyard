@@ -87,3 +87,27 @@ func TestMultiTagPublicationPreservesExistingTagOnStagingFailure(t *testing.T) {
 		t.Fatal("changed existing reference", err)
 	}
 }
+
+func TestBuildSelectorKeepsBackendArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		name string
+		rest []string
+	}{
+		{[]string{"--build-arg", "X=1", "--builder", "native", "-q", "."}, "native", []string{"--build-arg", "X=1", "-q", "."}},
+		{[]string{"-q", ".", "--builder=buildkit"}, "buildkit", []string{"-q", "."}},
+		{[]string{"-qt", "--builder=native", "--label", "--builder", "."}, "", []string{"-qt", "--builder=native", "--label", "--builder", "."}},
+		{[]string{"--builder", "native", "--builder=buildkit", "--", "--builder"}, "buildkit", []string{"--", "--builder"}},
+		{[]string{"-tapp", "--builder=native", "."}, "native", []string{"-tapp", "."}},
+	} {
+		name, rest, err := buildArguments(tc.args)
+		if err != nil || name != tc.name || !slices.Equal(rest, tc.rest) {
+			t.Errorf("%q: got %q, %q, %v", tc.args, name, rest, err)
+		}
+	}
+	for _, args := range [][]string{{"-q", "--builder"}, {"-q", "--builder="}, {"-q", "--builder", "other"}} {
+		if _, _, err := buildArguments(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}

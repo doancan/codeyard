@@ -93,22 +93,69 @@ type buildKitFallback struct {
 
 func (f *buildKitFallback) Error() string { return f.reason }
 
-func buildCLI(root string, args []string) error {
-	var name string
-	if len(args) > 0 && (args[0] == "--builder" || strings.HasPrefix(args[0], "--builder=")) {
-		if args[0] == "--builder" {
-			if len(args) < 2 {
-				return fmt.Errorf("--builder requires native or buildkit")
+// Extract only the runtime's selector. Both backends parse their own remaining
+// flags, including option values that happen to look like a selector.
+func buildArguments(args []string) (string, []string, error) {
+	var builder string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		key, value, inline := strings.Cut(arg, "=")
+		if key == "--builder" {
+			if !inline {
+				i++
+				if i == len(args) {
+					return "", nil, fmt.Errorf("--builder requires native or buildkit")
+				}
+				value = args[i]
 			}
-			name, args = args[1], args[2:]
-		} else {
-			name, args = strings.TrimPrefix(args[0], "--builder="), args[1:]
+			if err := validateBuilder(value); err != nil {
+				return "", nil, err
+			}
+			builder = value
+			continue
 		}
-		if err := validateBuilder(name); err != nil {
-			return err
+		rest = append(rest, arg)
+		if !inline && i+1 < len(args) && buildFlagTakesValue(key) {
+			i++
+			rest = append(rest, args[i])
 		}
-	} else {
-		var err error
+	}
+	return builder, rest, nil
+}
+
+func buildFlagTakesValue(key string) bool {
+	if !strings.HasPrefix(key, "-") {
+		return false
+	}
+	name := strings.TrimPrefix(strings.TrimPrefix(key, "-"), "-")
+	switch name {
+	case "tag", "file", "build-arg", "iidfile", "platform", "target", "label", "network",
+		"add-host", "cache-from", "cgroup-parent", "cpu-period", "cpu-quota", "cpu-shares",
+		"cpuset-cpus", "cpuset-mems", "isolation", "memory", "memory-swap", "security-opt", "shm-size", "ulimit":
+		return true
+	}
+	// Docker permits short options to be combined (e.g. -qt TAG).
+	if strings.HasPrefix(key, "--") {
+		return false
+	}
+	switch strings.TrimLeft(name, "qh") {
+	case "c", "f", "m", "t":
+		return true
+	}
+	return false
+}
+
+func buildCLI(root string, args []string) error {
+	name, args, err := buildArguments(args)
+	if err != nil {
+		return err
+	}
+	if name == "" {
 		name, err = selectedBuilder(root)
 		if err != nil {
 			return err

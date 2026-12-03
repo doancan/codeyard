@@ -34,7 +34,7 @@ filesystem and Compose client. Public registry pulls require internet access.
 
 `codeyard-runtime run` uses the local image when it matches the requested platform (from `--platform` or `DOCKER_DEFAULT_PLATFORM`) and pulls on a cache miss (`--pull=missing`). Use `--pull=always` to refresh a registry tag before starting, or `--pull=never` for offline runs that must use a local image.
 
-The runtime CLI defaults to BuildKit. Use `codeyard-runtime builder use native` or `codeyard-runtime builder use buildkit` to save a choice for the current store. Run `codeyard-runtime builder status` to read it. The **Builds** page shows the same selection under **Default CLI builder** and lets you change it. For one build, place `--builder native` or `--builder buildkit` immediately after `codeyard-runtime build`. Docker and Compose builds keep using their existing builders.
+The runtime CLI defaults to BuildKit. Use `codeyard-runtime builder use native` or `codeyard-runtime builder use buildkit` to save a choice for the current store. Run `codeyard-runtime builder status` to read it. The **Builds** page shows the same selection under **Default CLI builder** and lets you change it. For one build, pass `--builder native` or `--builder buildkit` among the build options. For example, `codeyard-runtime build -t app:dev --builder native .` uses the native builder for that invocation. Docker and Compose builds keep using their existing builders.
 
 The [build pull regression test](../scripts/test-runtime-build-pull-refresh.sh) moves a registry tag between two builds that use the same Dockerfile and cache. It checks the resolved manifest digest and runs both output images offline to verify their contents.
 
