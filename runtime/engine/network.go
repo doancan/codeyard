@@ -320,6 +320,22 @@ func (e *engine) writeContainerHosts(c *container) error {
 	if c.sharedGuest() {
 		dir = filepath.Join(e.root, "shared-roots", c.ID, "dns")
 	}
+	if c.Backend == "native" {
+		// runc bind-mounts this inode read-only; keep it stable across peer changes.
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(filepath.Join(dir, "hosts"), os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		body := []byte("127.0.0.1 localhost\n::1 localhost\n" + strings.Join(rows, "\n") + "\n")
+		if _, err = f.WriteAt(body, 0); err != nil {
+			return err
+		}
+		return f.Truncate(int64(len(body)))
+	}
 	return writeHostsFile(dir, rows)
 }
 

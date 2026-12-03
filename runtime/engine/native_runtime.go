@@ -35,8 +35,11 @@ func validateNativeContainer(c *container, image imageRecord) error {
 		return fmt.Errorf("native containers require a matching Linux host and image architecture")
 	}
 	h := c.Spec.HostConfig
-	if h.NetworkMode != "none" || len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 || len(h.PortBindings) > 0 || h.PublishAllPorts || h.Configured() || len(h.ExtraHosts) > 0 || c.Spec.Domainname != "" {
-		return fmt.Errorf("native workloads currently require --network none without network overrides")
+	if h.NetworkMode == "none" && len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 {
+		return fmt.Errorf("network none cannot be combined with project networks")
+	}
+	if h.Configured() || len(h.ExtraHosts) > 0 {
+		return fmt.Errorf("native networking does not support DNS overrides")
 	}
 	if (!c.archiveRootOnly() || len(c.Spec.Volumes) > 0) && os.Geteuid() != 0 {
 		return fmt.Errorf("native ext4 volume attachment requires a privileged Linux engine")
@@ -194,6 +197,7 @@ func (e *engine) nativeBundle(c *container) (string, error) {
 	spec.Process.Terminal = false
 	spec.Root.Readonly = c.Spec.HostConfig.ReadonlyRootfs
 	spec.Hostname = c.Spec.Hostname
+	spec.Domainname = c.Spec.Domainname
 	spec.Process.Args = append(slices.Clone(c.Spec.Entrypoint), c.Spec.Cmd...)
 	drop, err := shared.CapabilityMask(c.Spec.HostConfig.CapDrop)
 	if err != nil {
@@ -289,7 +293,7 @@ func (e *engine) reapNative(c *container) error {
 	return nil
 }
 
-func (e *engine) startNative(c *container) error {
+func (e *engine) startNative(c *container) (result error) {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("native containers require a Linux host")
 	}
@@ -322,6 +326,19 @@ func (e *engine) startNative(c *container) error {
 		spec.Linux.Resources = &oci.LinuxResources{}
 	}
 	spec.Linux.Resources.CPU, spec.Linux.Resources.Memory, spec.Linux.Resources.Pids = limits.CPU, limits.Memory, limits.Pids
+	for i, ns := range spec.Linux.Namespaces {
+		if ns.Type == oci.NetworkNamespace {
+			spec.Linux.Namespaces[i].Path = ""
+			if c.NetworkID != "" {
+				spec.Linux.Namespaces[i].Path = "/proc/self/ns/net"
+			}
+		}
+	}
+	hostsPath := e.path(c, "dns/hosts")
+	spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Source == hostsPath && m.Destination == "/etc/hosts" })
+	if c.NetworkID != "" {
+		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: hostsPath, Destination: "/etc/hosts", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+	}
 	if err := atomicJSON(configPath, spec); err != nil {
 		return err
 	}
@@ -342,6 +359,41 @@ func (e *engine) startNative(c *container) error {
 	defer notifyReady.Close()
 	cmd.ExtraFiles = []*os.File{lease, notifyReady}
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_STORE="+e.root)
+	var closeNetwork func()
+	if c.NetworkID != "" {
+		cmd.Args = append(cmd.Args, "network")
+		isolateNativeNetwork(cmd)
+		closeNetwork, err = e.wire(c, cmd)
+		if err != nil {
+			return err
+		}
+		defer cmd.ExtraFiles[len(cmd.ExtraFiles)-1].Close()
+		defer func() {
+			if result != nil {
+				closeNetwork()
+			}
+		}()
+	}
+	controlDir, err := os.MkdirTemp("/tmp", "cy-oci-exec-")
+	if err != nil {
+		return err
+	}
+	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir, "CODEYARD_NATIVE_FORWARD_ADDRESS="+c.IPAddress)
+	defer func() {
+		if result != nil {
+			os.RemoveAll(controlDir)
+		}
+	}()
+	socket := filepath.Join(controlDir, "exec.sock")
+	closePorts, err := e.listenPublishedPorts(c, socket, false)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if result != nil {
+			closePorts()
+		}
+	}()
 	life, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -367,6 +419,11 @@ func (e *engine) startNative(c *container) error {
 	cmd.Stdout = logWriter{1, file, &mu, notify}
 	cmd.Stderr = logWriter{2, file, &mu, notify}
 	c.Status = "running"
+	if err := e.updatePeerHosts(c); err != nil {
+		file.Close()
+		life.Close()
+		return err
+	}
 	c.Started = time.Now().UTC()
 	c.Finished = time.Time{}
 	if err = e.save(c); err == nil {
@@ -378,8 +435,8 @@ func (e *engine) startNative(c *container) error {
 		return err
 	}
 	notifyReady.Close()
-	var socket string
-	if err := json.NewDecoder(io.LimitReader(ready, 4096)).Decode(&socket); err != nil || socket == "" {
+	var startedSocket string
+	if err := json.NewDecoder(io.LimitReader(ready, 4096)).Decode(&startedSocket); err != nil || socket != startedSocket {
 		life.Close()
 		go func() { cmd.Wait(); file.Close() }()
 		return fmt.Errorf("native process failed to start; inspect container logs for %s", c.ID)
@@ -401,9 +458,13 @@ func (e *engine) startNative(c *container) error {
 		}
 		return err
 	}
+	e.restoreHTTPS(c)
+	e.workloadResourceEvents(c, true)
 	e.emit(c, "start")
 	go func() {
 		err := cmd.Wait()
+		closePorts()
+		os.RemoveAll(controlDir)
 		file.Close()
 		life.Close()
 		code := 0
@@ -415,6 +476,9 @@ func (e *engine) startNative(c *container) error {
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if closeNetwork != nil {
+			closeNetwork()
+		}
 		if err := e.reapNative(c); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			code = 125
@@ -426,7 +490,7 @@ func (e *engine) startNative(c *container) error {
 
 // The owning Engine closes stdin on exit. Queue signals received while runc
 // is creating its namespaces and terminate the workload on lost ownership.
-func superviseNative(root, id string) (int, error) {
+func superviseNative(root, id string, network bool) (int, error) {
 	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" {
 		return 125, fmt.Errorf("invalid container ID")
 	}
@@ -443,6 +507,13 @@ func superviseNative(root, id string) (int, error) {
 		return 125, err
 	}
 	defer os.Remove(pidfile)
+	if network {
+		release, err := startNativeInterfaces()
+		if err != nil {
+			return 125, err
+		}
+		defer release()
+	}
 	socket, closeSocket, err := nativeExecListener(root, id)
 	if err != nil {
 		return 125, err

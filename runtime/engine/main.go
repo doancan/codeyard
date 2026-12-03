@@ -88,8 +88,8 @@ func run() error {
 	} else if !filepath.IsAbs(root) {
 		return fmt.Errorf("CODEYARD_RUNTIME_STORE must be an absolute directory")
 	}
-	if len(os.Args) == 3 && os.Args[1] == "native-supervise" {
-		code, err := superviseNative(root, os.Args[2])
+	if (len(os.Args) == 3 || len(os.Args) == 4 && os.Args[3] == "network") && os.Args[1] == "native-supervise" {
+		code, err := superviseNative(root, os.Args[2], len(os.Args) == 4)
 		if err != nil {
 			return err
 		}
