@@ -2,6 +2,8 @@
 use super::*;
 #[path = "workbench_runtime_batch.rs"]
 mod batch;
+#[path = "workbench_runtime_builds.rs"]
+mod builds;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
 #[path = "workbench_runtime_panes.rs"]
@@ -26,13 +28,14 @@ enum Section {
     Images,
     Volumes,
     Networks,
+    Builds,
 }
 
 impl Section {
     fn glyph(self) -> &'static str {
         match self {
             Self::Containers => "runtime-cube",
-            Self::Compose | Self::Images => "runtime-stack",
+            Self::Compose | Self::Images | Self::Builds => "runtime-stack",
             Self::Volumes => "runtime-volume",
             Self::Networks => "runtime-network",
         }
@@ -45,6 +48,7 @@ impl Section {
             Self::Images => crate::i18n::t("Images"),
             Self::Volumes => crate::i18n::t("Volumes"),
             Self::Networks => crate::i18n::t("Networks"),
+            Self::Builds => crate::i18n::t("Builds"),
         }
     }
 }
@@ -86,6 +90,9 @@ struct Inventory {
     images: Vec<Row>,
     volumes: Vec<Row>,
     networks: Vec<Row>,
+    #[serde(default)]
+    builds: Vec<builds::Build>,
+    build_history_error: Option<String>,
     build_cache_bytes: Option<u64>,
 }
 
@@ -621,7 +628,7 @@ impl Workbench {
                 }
                 let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
-            } else {
+            } else if section != Section::Builds {
                 if section == Section::Images && local.inventory.is_some() && local.pull.task.is_none() && local.pull.reference.is_none() {
                     let label = crate::i18n::t("Pull image…");
                     head = head.child(control("pull-open".into(), label, label.into(), true, p, cx, |w, win, cx| {
@@ -658,7 +665,7 @@ impl Workbench {
         if !folded {
             tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER")); // i18n-keep: product name
         }
-        for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks] {
+        for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks, Section::Builds] {
             let key = format!("runtime-tab-{}", tab as usize);
             let count = local.inventory.as_ref().map(|i| match tab {
                 Section::Containers => i.containers.iter().filter(|c| c.project.is_empty()).count(),
@@ -666,6 +673,7 @@ impl Workbench {
                 Section::Images => i.images.len(),
                 Section::Volumes => i.volumes.len(),
                 Section::Networks => i.networks.len(),
+                Section::Builds => i.builds.len(),
             });
             let el = div()
                 .id(SharedString::from(key.clone()))
@@ -1112,6 +1120,7 @@ impl Workbench {
                 Section::Images => &data.images,
                 Section::Volumes => &data.volumes,
                 Section::Networks => &data.networks,
+                Section::Builds => return shell(view.child(list.child(builds::history(data, &self.remote.docker.monitor.browser.query, p, cx)))),
             };
             let query = self.remote.docker.monitor.browser.query.trim().to_lowercase();
             let compact = narrow || (width > px(0.) && width < px(950.) && !folded);
@@ -1294,7 +1303,7 @@ impl Workbench {
                         name.child(div().truncate().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])));
                 }
                 let name = if section == Section::Images {
-                    image_detail::image_link(name, row, cx)
+                    image_detail::image_link(name, row, format!("image-inspect-{}", row.name), cx)
                 } else if containers && !local.working {
                     let id = row.id.clone();
                     let key = format!("runtime-inspect-{id}");
@@ -1430,6 +1439,7 @@ impl Workbench {
                         Section::Images => crate::i18n::t("No images"),
                         Section::Volumes => crate::i18n::t("No named volumes"),
                         Section::Networks => crate::i18n::t("No project networks"),
+                        Section::Builds => crate::i18n::t("No builds yet."),
                     }
                 };
                 list = list.child(

@@ -78,35 +78,53 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		ref, _ := name.NewTag("codeyard-build:" + makeID()[:12])
 		tags = append(tags, ref)
 	}
+	history := newBuildRecord("BuildKit", dockerfile, platform)
+	for _, tag := range tags {
+		history.Tags = append(history.Tags, tag.Name())
+	}
+	var buildErr error
+	defer func() {
+		if buildErr == nil {
+			buildErr = r.Context().Err()
+		}
+		history.finish(e.root, buildErr)
+	}()
+	recordFailure := func(err error) {
+		buildErr = err
+		if r.Context().Err() != nil {
+			buildErr = r.Context().Err()
+		}
+	}
+	reject := func(code int, err error) { recordFailure(err); problem(w, code, err) }
 	temp, err := os.MkdirTemp(e.root, ".build-")
 	if err != nil {
-		problem(w, 500, err)
+		reject(500, err)
 		return
 	}
 	defer os.RemoveAll(temp)
 	input, output := filepath.Join(temp, "input"), filepath.Join(temp, "output")
 	if err := os.Mkdir(input, 0700); err != nil {
-		problem(w, 500, err)
+		reject(500, err)
 		return
 	}
 	if err := os.Mkdir(output, 0700); err != nil {
-		problem(w, 500, err)
+		reject(500, err)
 		return
 	}
 	if header := r.Header.Get("X-Registry-Config"); header != "" {
 		cfg, err := buildCredentials(header)
 		if err != nil {
-			problem(w, 400, err)
+			reject(400, err)
 			return
 		}
 		if err := os.WriteFile(filepath.Join(input, "config.json"), cfg, 0600); err != nil {
-			problem(w, 500, err)
+			reject(500, err)
 			return
 		}
 	}
 	mirrors, err := pullMirrors(filepath.Join(e.root, "images"))
 	if err != nil {
-		problem(w, 400, err)
+		reject(400, err)
 		return
 	}
 	flags := "--oci-worker-snapshotter=native --oci-worker-net=host"
@@ -116,18 +134,18 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	if len(mirrors) != 0 {
 		config, err := buildkitMirrors(mirrors)
 		if err != nil {
-			problem(w, 400, err)
+			reject(400, err)
 			return
 		}
 		if err := os.WriteFile(filepath.Join(input, "buildkitd.toml"), []byte(config), 0600); err != nil {
-			problem(w, 500, err)
+			reject(500, err)
 			return
 		}
 		flags += " --config=/codeyard-input/buildkitd.toml"
 	}
 	f, err := os.Create(filepath.Join(input, "context.tar"))
 	if err != nil {
-		problem(w, 500, err)
+		reject(500, err)
 		return
 	}
 	_, err = io.Copy(f, r.Body)
@@ -136,14 +154,17 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		err = cerr
 	}
 	if err != nil {
-		problem(w, 400, err)
+		reject(400, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	writer := json.NewEncoder(w)
 	var lock sync.Mutex
 	send := func(msg object) { lock.Lock(); defer lock.Unlock(); writer.Encode(msg); w.(http.Flusher).Flush() }
-	fail := func(err error) { send(object{"error": err.Error(), "errorDetail": object{"message": err.Error()}}) }
+	fail := func(err error) {
+		recordFailure(err)
+		send(object{"error": err.Error(), "errorDetail": object{"message": err.Error()}})
+	}
 	send(object{"stream": "Building with Codeyard Runtime and BuildKit\n"})
 	e.buildMu.Lock()
 	defer e.buildMu.Unlock()
@@ -220,9 +241,13 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	}
 	wr.Close()
 	lines := bufio.NewReader(rd)
+	var diagnostic string
 	for {
 		line, err := lines.ReadString('\n')
 		if len(line) > 0 {
+			if strings.HasPrefix(line, "error: ") {
+				diagnostic = strings.TrimSpace(line)
+			}
 			send(object{"stream": line})
 		}
 		if err != nil {
@@ -230,7 +255,11 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := cmd.Wait(); err != nil {
-		fail(fmt.Errorf("BuildKit failed: %w", err))
+		if diagnostic != "" {
+			fail(fmt.Errorf("BuildKit failed: %w: %s", err, diagnostic))
+		} else {
+			fail(fmt.Errorf("BuildKit failed: %w", err))
+		}
 		return
 	}
 	img, err := tarball.ImageFromPath(filepath.Join(output, "image.tar"), nil)
@@ -251,5 +280,6 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		}
 		e.imageEvent(record, "tag", tag.Name())
 	}
+	history.ImageID = record.ID
 	send(object{"stream": "Successfully built " + strings.TrimPrefix(record.ID, "sha256:")[:12] + "\n", "aux": object{"ID": record.ID}})
 }

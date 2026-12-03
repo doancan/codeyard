@@ -1,0 +1,91 @@
+use super::*;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct Build {
+    #[serde(rename = "ID")]
+    pub(super) id: String,
+    builder: String,
+    dockerfile: String,
+    platform: String,
+    pub(super) state: String,
+    tags: Option<Vec<String>>,
+    finished: String,
+    duration_ms: u64,
+    #[serde(default, rename = "ImageID")]
+    pub(super) image_id: String,
+    #[serde(default)]
+    error: String,
+}
+
+pub(super) fn history(data: &Inventory, query: &str, p: &Palette, cx: &Context<Workbench>) -> gpui::Div {
+    let mut page = div().flex().flex_col().gap(px(8.));
+    if let Some(error) = &data.build_history_error {
+        return page.child(div().text_color(c(p.warning)).child(error.clone()));
+    }
+    let query = query.trim().to_lowercase();
+    let mut count = 0;
+    for build in &data.builds {
+        let name = build.tags.as_deref().unwrap_or_default().join(", ");
+        let state = match build.state.as_str() {
+            "succeeded" => crate::i18n::t("Succeeded"),
+            "failed" => crate::i18n::t("Failed"),
+            "cancelled" => crate::i18n::t("Cancelled"),
+            state => state,
+        };
+        if ![&name, &build.id, &build.image_id, &build.dockerfile, &build.platform, &build.builder, state, &build.error]
+            .iter()
+            .any(|s| s.to_lowercase().contains(&query))
+        {
+            continue;
+        }
+        count += 1;
+        let title = if name.is_empty() { build.dockerfile.clone() } else { name };
+        let key = format!("build-record-{}", build.id);
+        let finished = build.finished.split('.').next().unwrap_or(&build.finished).trim_end_matches('Z').replace('T', " ");
+        let mut row = div()
+            .debug_selector(move || key.clone())
+            .p(px(10.))
+            .border_b_1()
+            .border_color(c(p.border))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_color(c(if build.state == "failed" { p.warning } else { p.text_muted })).child(state.to_owned())),
+            )
+            .child(div().text_color(c(p.text_muted)).child(format!(
+                "{} · {} · {} · {finished} UTC · {:.1} s",
+                build.builder,
+                build.platform,
+                build.dockerfile,
+                build.duration_ms as f64 / 1000.0
+            )));
+        if !build.image_id.is_empty() {
+            if let Some(image) = data.images.iter().find(|image| image.id == build.image_id) {
+                row = row.child(image_detail::image_link(
+                    div().text_color(c(p.accent)).child(build.image_id.clone()),
+                    image,
+                    format!("build-image-{}", build.id),
+                    cx,
+                ));
+            } else {
+                row = row.child(build.image_id.clone());
+            }
+        }
+        if !build.error.is_empty() {
+            row = row.child(div().text_color(c(p.warning)).child(build.error.clone()));
+        }
+        page = page.child(row);
+    }
+    if count == 0 {
+        page = page.child(if query.is_empty() { crate::i18n::t("No builds yet.") } else { crate::i18n::t("No matches") });
+    }
+    page
+}

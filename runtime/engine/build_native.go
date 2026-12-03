@@ -91,6 +91,17 @@ func buildNative(root string, args []string) (resultErr error) {
 		}
 		target = ref
 	}
+	history := newBuildRecord("Native", *dockerfile, *platform)
+	if target != nil {
+		history.Tags = []string{target.Name()}
+	}
+	defer func() {
+		failure := resultErr
+		if ctx.Err() != nil && failure != nil {
+			failure = ctx.Err()
+		}
+		history.finish(root, failure)
+	}()
 	context, err := os.OpenRoot(flags.Arg(0))
 	if err != nil {
 		return err
@@ -308,6 +319,7 @@ func buildNative(root string, args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
+	history.ImageID = result.ID
 	fmt.Println(result.ID)
 	return nil
 }

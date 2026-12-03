@@ -326,6 +326,7 @@ Build for target
 Build without the default Cargo features of the package	
 Building the tests…	
 Building…	
+Builds	
 Built-in	
 CPU	
 CPU history	
@@ -2331,6 +2332,7 @@ No block comment syntax for this file type
 No bookmarks in this file (⌥⌘K adds one)	
 No bookmarks yet: ⌥⌘K toggles one on the cursor's line.	
 No breakpoints: F9 or a click in the gutter adds one.	
+No builds yet.	
 No change here to revert	
 No change here to stage	
 No changed files.	
