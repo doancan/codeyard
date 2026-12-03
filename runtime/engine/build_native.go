@@ -14,11 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/empty"
-	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
 	"github.com/moby/buildkit/frontend/dockerfile/shell"
@@ -210,10 +207,6 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 			lock.Close()
 		}
 	}()
-	type stageBase struct {
-		ref   string
-		image imageRecord
-	}
 	bases := make(map[int]stageBase)
 	lookup := func(ctx context.Context, id int, ref string) ([]string, error) {
 		if err := openStore(ctx); err != nil {
@@ -258,150 +251,35 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 	if err := openStore(ctx); err != nil {
 		return err
 	}
-	chain, wanted := plan.Stages, plan.Wanted
-	globals := shell.EnvsFromSlice(plan.GlobalEnv)
-	lex := nativeExpansion(plan.Escape, &plan.Remaining)
-
-	results := make(map[int]nativeStageResult)
-	var img v1.Image
-	var worker *nativeRunWorker
-	defer func() {
-		if worker != nil {
-			resultErr = errors.Join(resultErr, worker.close())
-		}
-	}()
-	var layerDir string
-	defer func() {
-		if layerDir != "" {
-			os.RemoveAll(layerDir)
-		}
-	}()
+	chain := plan.Stages
+	layerDir, err := os.MkdirTemp(dir, ".build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(layerDir)
+	target := chain[len(chain)-1].id
+	execution := nativeStageExecution{
+		plan: &plan, target: target, platform: *platform, globals: shell.EnvsFromSlice(plan.GlobalEnv),
+		overrides: overrides, bases: bases, dir: dir, layerDir: layerDir, dockerfile: *dockerfile,
+		buildContext: buildContext, log: &stageBuildLog{record: &record, output: runOutput},
+		idleWorkers: make(chan *nativeRunWorker, nativeStageLimit),
+	}
+	maxID := target
 	for _, stage := range chain {
-		record.logMessage(fmt.Sprintf("line %d: %s", stage.from.StartLine, stage.from.Original))
-		var changed dockerImageConfig
-		var expansion []string
-		var baseLayers int
-		switch {
-		case stage.parent >= 0:
-			parent := results[stage.parent]
-			img = parent.image
-			// The OCI config includes environment, labels, history and layer
-			// identifiers. Its serialized size is the unit for inherited metadata.
-			raw, err := img.RawConfigFile()
-			if err != nil {
-				return err
-			}
-			if err := lex.charge(int64(len(raw)) + textBytes(parent.env)); err != nil {
-				return fmt.Errorf("line %d: %w", stage.from.StartLine, err)
-			}
-			changed = parent.changed
-			changed.Config = *changed.Config.DeepCopy()
-			expansion = slices.Clone(parent.env)
-			baseLayers = parent.baseLayers
-		case stage.base == "scratch":
-			platform := stage.platform
-			if platform == "" {
-				platform = wanted
-			}
-			img, err = mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: strings.TrimPrefix(platform, "linux/"), RootFS: v1.RootFS{Type: "layers", DiffIDs: []v1.Hash{}}})
-			if err != nil {
-				return err
-			}
-		default:
-			base := bases[stage.id].image
-			img, err = cachedOCIImage(dir, base)
-			if err != nil {
-				return err
-			}
-			changed = base.dockerConfig()
-			expansion = changed.Env
-		}
-		changed.OnBuild = nil
-		cfg, err := img.ConfigFile()
-		if err != nil {
-			return err
-		}
-		if stage.parent < 0 {
-			baseLayers = len(cfg.RootFS.DiffIDs)
-		}
-		cfg = cfg.DeepCopy()
-		actual := cfg.OS + "/" + cfg.Architecture
-		if stage.platform != "" && stage.platform != actual {
-			return fmt.Errorf("line %d: FROM requires %s but base %s is %s", stage.from.StartLine, stage.platform, stage.base, actual)
-		}
-		if stage.id == chain[len(chain)-1].id && *platform != "" && actual != wanted {
-			return fmt.Errorf("target requires %s but base %s is %s", wanted, stage.base, actual)
-		}
-		cmdSet := false
-		for _, node := range stage.nodes {
-			record.logMessage(fmt.Sprintf("line %d: %s", node.StartLine, node.Original))
-			cmd := plan.commands[node]
-			history := v1.History{CreatedBy: node.Original, EmptyLayer: true}
-			if strings.EqualFold(node.Value, "COPY") || strings.EqualFold(node.Value, "RUN") {
-				if layerDir == "" {
-					layerDir, err = os.MkdirTemp(dir, ".build-")
-					if err != nil {
-						return err
-					}
-				}
-				var layer v1.Layer
-				switch instruction := cmd.(type) {
-				case *instructions.CopyCommand:
-					err = instruction.Expand(func(word string) (string, error) {
-						return lex.word(word, shell.EnvsFromSlice(expansion))
-					})
-					if err == nil {
-						var source v1.Image
-						source, err = stage.copySource(dir, instruction.From, results)
-						if err == nil {
-							layer, err = nativeCopyLayer(buildContext, *dockerfile, instruction, img, source, changed.WorkingDir, layerDir)
-						}
-					}
-				case *instructions.RunCommand:
-					if worker == nil {
-						worker, err = startNativeRunWorker(ctx)
-					}
-					if err == nil {
-						layer, err = worker.layer(ctx, instruction, img, cfg, changed, expansion, layerDir, runOutput)
-					}
-				}
-				if err != nil {
-					return fmt.Errorf("line %d: %s: %w", node.StartLine, node.Value, err)
-				}
-				img, err = mutate.AppendLayers(img, layer)
-				if err != nil {
-					return err
-				}
-				diff, err := layer.DiffID()
-				if err != nil {
-					return err
-				}
-				cfg.RootFS.DiffIDs = append(cfg.RootFS.DiffIDs, diff)
-				history.EmptyLayer = false
-			} else {
-				changes := commitChanges{escape: plan.Escape, commands: []instructions.Command{cmd}}
-				expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals, &cmdSet, lex)
-				if err != nil {
-					return err
-				}
-			}
-			cfg.Created = v1.Time{Time: time.Now().UTC()}
-			history.Created = cfg.Created
-			cfg.History = append(cfg.History, history)
-		}
-		img, err = withDockerConfig(img, cfg, changed)
-		if err != nil {
-			return err
-		}
-		results[stage.id] = nativeStageResult{img, changed, expansion, baseLayers}
+		maxID = max(maxID, stage.id)
 	}
-	if worker != nil {
-		err := worker.close()
-		worker = nil
-		if err != nil {
-			return err
-		}
+	results := make([]nativeStageResult, maxID+1)
+	err = runNativeStages(ctx, chain, func(ctx context.Context, stage nativeStage) error {
+		return execution.run(ctx, stage, results)
+	})
+	close(execution.idleWorkers)
+	for worker := range execution.idleWorkers {
+		err = errors.Join(err, worker.close())
 	}
+	if err != nil {
+		return err
+	}
+	img := results[target].image
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -410,7 +288,7 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 		return err
 	}
 	record.setOutput(result.ID, img)
-	baseLayers := results[chain[len(chain)-1].id].baseLayers
+	baseLayers := results[target].baseLayers
 	record.BaseLayerCount = &baseLayers
 	if *iidFile != "" {
 		if err := atomicWrite(*iidFile, []byte(result.ID)); err != nil {
@@ -442,6 +320,7 @@ func nativePlatformArgs(target, stage string, overrides map[string]string) []str
 
 type nativeStage struct {
 	id               int
+	deps             []int
 	sources          map[string]int
 	from             *parser.Node
 	platform         string
@@ -458,7 +337,7 @@ type nativeStageResult struct {
 	baseLayers int
 }
 
-func (stage nativeStage) copySource(dir, from string, results map[int]nativeStageResult) (v1.Image, error) {
+func (stage nativeStage) copySource(dir, from string, results []nativeStageResult) (v1.Image, error) {
 	if from == "" {
 		return nil, nil
 	}
@@ -593,7 +472,8 @@ func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex dockerfileExpan
 			}
 		}
 		slices.Sort(deps)
-		for _, dep := range slices.Compact(deps) {
+		stage.deps = slices.Compact(deps)
+		for _, dep := range stage.deps {
 			if err := visit(dep); err != nil {
 				return err
 			}
