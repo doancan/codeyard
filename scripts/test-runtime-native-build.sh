@@ -145,3 +145,32 @@ echo 'COPY assets/private /private' >> "$tmp/context/Copy"
 if "$runtime" build-native -f Copy -t native-copy:test "$tmp/context"; then exit 1; fi
 test "$(docker image inspect -f '{{.Id}}' native-copy:test)" = "$copied"
 echo 'Native COPY directory, exclusions, permissions and inherited OCI layers verified'
+
+cat >"$tmp/context/Run" <<'DOCKERFILE'
+FROM alpine:3.22.8
+ARG VERSION=dev
+ENV PRODUCT=codeyard
+ENTRYPOINT ["/bin/false"]
+COPY assets/nested/message /tmp/input
+RUN --network=none mkdir /product && printf '%s-%s:' "$PRODUCT" "$VERSION" >/product/output && cat /tmp/input >>/product/output && rm /tmp/input
+RUN ["sh","-ec","test ! -e /tmp/input && chmod 0444 /product/output"]
+ENTRYPOINT ["sh","-ec"]
+CMD ["test ! -e /tmp/input && test -z \"${VERSION:-}\" && test \"$(stat -c %a /product/output)\" = 444 && cat /product/output"]
+DOCKERFILE
+built=$("$runtime" build-native --build-arg VERSION=release -f Run -t native-run:test "$tmp/context")
+test "$("$runtime" run --network none "$built")" = codeyard-release:offline
+test "$(docker image inspect -f '{{len .RootFS.Layers}}' "$built")" = 4
+echo 'RUN exit 23' >> "$tmp/context/Run"
+if "$runtime" build-native -f Run -t native-run:test "$tmp/context"; then exit 1; fi
+test "$(docker image inspect -f '{{.Id}}' native-run:test)" = "$built"
+echo 'Native shell and exec RUN instructions, build arguments, deletions, permissions and failed retag verified'
+if [[ ${2:-} == --cross-platform ]]; then
+    cat > "$tmp/context/X86Run" <<'DOCKERFILE'
+FROM busybox:1.37
+RUN --network=none od -An -tu1 -j18 -N2 /bin/busybox >/machine
+CMD ["cat","/machine"]
+DOCKERFILE
+    image=$("$runtime" build-native --platform linux/amd64 -f X86Run "$tmp/context")
+    test "$("$runtime" run --platform linux/amd64 --network none "$image" | xargs)" = '62 0'
+    echo 'Native builder executed an amd64 RUN step'
+fi

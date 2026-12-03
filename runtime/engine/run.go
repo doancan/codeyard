@@ -327,24 +327,30 @@ func runCLI(root string, args []string, shared bool) (int, error) {
 		case <-finished:
 		}
 	}()
-	for {
-		var header [8]byte
-		_, err := io.ReadFull(logs.Body, header[:])
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return 125, err
-		}
-		out := os.Stdout
-		if header[0] == 2 {
-			out = os.Stderr
-		}
-		if _, err := io.CopyN(out, logs.Body, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
-			return 125, err
-		}
+	if err := copyContainerLogs(logs.Body, os.Stdout, os.Stderr); err != nil {
+		return 125, err
 	}
 	var status struct{ StatusCode int }
 	err = json.NewDecoder(wait.Body).Decode(&status)
 	return status.StatusCode, err
+}
+
+func copyContainerLogs(logs io.Reader, stdout, stderr io.Writer) error {
+	for {
+		var header [8]byte
+		_, err := io.ReadFull(logs, header[:])
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out := stdout
+		if header[0] == 2 {
+			out = stderr
+		}
+		if _, err := io.CopyN(out, logs, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
+			return err
+		}
+	}
 }
