@@ -68,7 +68,7 @@ func (c *container) cancelRetry() {
 
 func (e *engine) scheduleRetry(c *container) {
 	policy := c.Spec.HostConfig.RestartPolicy
-	if !policy.retries(c.ExitCode, c.RestartCount) || c.ManuallyStopped || c.restarting || e.shuttingDown {
+	if !policy.retries(c.ExitCode, c.RestartCount) || c.ManuallyStopped || c.restarting || e.shuttingDown.Load() {
 		return
 	}
 	if c.retryDelay == 0 {
@@ -84,7 +84,7 @@ func (e *engine) scheduleRetry(c *container) {
 			return
 		}
 		c.retry = nil // The timer fired. Keep waiters registered through the next run.
-		if e.shuttingDown || e.containers[c.ID] != c {
+		if e.shuttingDown.Load() || e.containers[c.ID] != c {
 			return
 		}
 		c.RestartCount++

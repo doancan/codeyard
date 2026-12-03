@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -197,13 +195,20 @@ func run() error {
 		return ensureEngine(root)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "shutdown" {
-		socket := filepath.Join(root, "docker.sock")
-		if _, err := os.Stat(socket); os.IsNotExist(err) {
+		starter, err := lockEngineStart(root)
+		if os.IsNotExist(err) {
 			return nil
 		}
-		client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}}}
+		if err != nil {
+			return err
+		}
+		defer starter.Close()
+		socket := filepath.Join(root, "docker.sock")
+		if _, err := os.Stat(socket); os.IsNotExist(err) {
+			return waitForEngineOwner(root, nil)
+		}
+		client := socketHTTP(socket, 5*time.Second)
+		defer client.CloseIdleConnections()
 		res, err := client.Post("http://localhost/codeyard/shutdown", "", nil)
 		if err != nil {
 			return err
@@ -212,19 +217,7 @@ func run() error {
 		if res.StatusCode != 204 {
 			return fmt.Errorf("shutdown: %s", res.Status)
 		}
-		lock, err := os.Open(filepath.Join(root, "engine.lock"))
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		deadline := time.Now().Add(20 * time.Second)
-		for time.Now().Before(deadline) {
-			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-				return nil
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		return fmt.Errorf("engine did not finish shutting down")
+		return waitForEngineOwner(root, nil)
 	}
 	if len(os.Args) == 3 && os.Args[1] == "image" {
 		lock, err := lockImages(root, false)

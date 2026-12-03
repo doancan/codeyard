@@ -1,8 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,22 +23,24 @@ func ensureEngine(root string) error {
 	if err != nil {
 		return err
 	}
+	client := socketHTTP(socket, time.Second)
+	defer client.CloseIdleConnections()
 	ready := func() bool {
-		conn, err := net.DialTimeout("unix", socket, 150*time.Millisecond)
+		res, err := client.Head("http://localhost/_ping")
 		if err != nil {
 			return false
 		}
-		conn.Close()
-		return true
+		res.Body.Close()
+		return res.StatusCode == http.StatusOK
 	}
 	if !ready() {
-		// Concurrent editors may see a cold store at the same time.
-		starter, err := os.OpenFile(filepath.Join(root, "start.lock"), os.O_CREATE|os.O_RDWR, 0600)
+		starter, err := lockEngineStart(root)
 		if err != nil {
 			return err
 		}
 		defer starter.Close()
-		if err = syscall.Flock(int(starter.Fd()), syscall.LOCK_EX); err != nil {
+		// The old listener can disappear while its guests are still saving state.
+		if err := waitForEngineOwner(root, ready); err != nil {
 			return err
 		}
 		if ready() {
@@ -66,6 +69,46 @@ func ensureEngine(root string) error {
 	}
 	return nil
 }
+
+// Serialize a CLI shutdown with launches until the old store owner has finished.
+func lockEngineStart(root string) (*os.File, error) {
+	file, err := os.OpenFile(filepath.Join(root, "start.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// A foreground server (for example a login item) may become ready while we wait.
+func waitForEngineOwner(root string, ready func() bool) error {
+	lock, err := os.Open(filepath.Join(root, "engine.lock"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if err == nil || ready != nil && ready() {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for the current engine to release its store")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func runBundledClient(root, name string, args []string) error {
 	if err := ensureEngine(root); err != nil {
 		return err
