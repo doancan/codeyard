@@ -186,9 +186,10 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		return err
 	}
 	nodes := tree.AST.Children
+	instructionCount := len(nodes)
 	// Count the entire Dockerfile before expanding ARGs or selecting a target.
 	const maxInstructions = 100_000
-	if len(nodes) > maxInstructions {
+	if instructionCount > maxInstructions {
 		return fmt.Errorf("Dockerfile has %d instructions; maximum is %d", len(nodes), maxInstructions)
 	}
 	const maxStages = 10_000
@@ -228,41 +229,47 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	// Check the entire reachable graph before a RUN can change anything.
 	commands := make(map[*parser.Node]instructions.Command)
 	imageLookups := 0
+	prepare := func(stage nativeStage, node *parser.Node) error {
+		reason := func(detail string) error { return requireBuildKit(fmt.Sprintf("line %d: %s", node.StartLine, detail)) }
+		switch strings.ToUpper(node.Value) {
+		case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "ONBUILD", "STOPSIGNAL", "USER":
+		default:
+			return reason(node.Value)
+		}
+		if len(node.Heredocs) > 0 {
+			return reason("heredoc")
+		}
+		command, err := instructions.ParseCommand(node)
+		if err != nil {
+			return err
+		}
+		switch c := command.(type) {
+		case *instructions.RunCommand:
+			if len(c.CmdLine) == 0 {
+				return fmt.Errorf("line %d: missing command", node.StartLine)
+			}
+			if detail := unsupportedRunOption(c); detail != "" {
+				return reason(detail)
+			}
+		case *instructions.CopyCommand:
+			if _, internal := stage.sources[c.From]; c.From != "" && !internal {
+				imageLookups++
+			}
+			if unsupportedCopyOptions(c) {
+				return reason("COPY options")
+			}
+		}
+		commands[node] = command
+		return nil
+	}
 	for _, stage := range chain {
 		if stage.parent < 0 && stage.base != "scratch" {
 			imageLookups++
 		}
 		for _, node := range stage.nodes {
-			reason := func(detail string) error { return requireBuildKit(fmt.Sprintf("line %d: %s", node.StartLine, detail)) }
-			switch strings.ToUpper(node.Value) {
-			case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
-			default:
-				return reason(node.Value)
-			}
-			if len(node.Heredocs) > 0 {
-				return reason("heredoc")
-			}
-			command, err := instructions.ParseCommand(node)
-			if err != nil {
+			if err := prepare(stage, node); err != nil {
 				return err
 			}
-			switch c := command.(type) {
-			case *instructions.RunCommand:
-				if len(c.CmdLine) == 0 {
-					return fmt.Errorf("line %d: missing command", node.StartLine)
-				}
-				if detail := unsupportedRunOption(c); detail != "" {
-					return reason(detail)
-				}
-			case *instructions.CopyCommand:
-				if _, internal := stage.sources[c.From]; c.From != "" && !internal {
-					imageLookups++
-				}
-				if unsupportedCopyOptions(c) {
-					return reason("COPY options")
-				}
-			}
-			commands[node] = command
 		}
 	}
 
@@ -279,6 +286,58 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	dir := filepath.Join(root, "images")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
+	}
+
+	// Resolve inherited instructions under the same store lock used by execution.
+	// Triggers may require another frontend, so inspect all of them before RUN.
+	bases := make(map[int]imageRecord)
+	declared := make(map[int][]string)
+	for i := range chain {
+		stage := &chain[i]
+		triggers := declared[stage.parent]
+		if stage.parent < 0 && stage.base != "scratch" {
+			base, err := readImage(dir, stage.base)
+			if err != nil {
+				return fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
+			}
+			bases[stage.id] = base
+			triggers = base.Config.OnBuild
+		}
+		for _, node := range stage.nodes {
+			if cmd, ok := commands[node].(*instructions.OnbuildCommand); ok {
+				declared[stage.id] = append(declared[stage.id], cmd.Expression)
+			}
+		}
+		if len(triggers) == 0 {
+			continue
+		}
+		instructionCount += len(triggers)
+		if instructionCount > maxInstructions {
+			return fmt.Errorf("Dockerfile has %d instructions including ONBUILD triggers; maximum is %d", instructionCount, maxInstructions)
+		}
+		var inherited []*parser.Node
+		for _, trigger := range triggers {
+			parsed, err := parser.Parse(strings.NewReader(trigger))
+			if err != nil {
+				return fmt.Errorf("parse ONBUILD trigger: %w", err)
+			}
+			if len(parsed.AST.Children) != 1 {
+				return fmt.Errorf("ONBUILD trigger must contain one instruction")
+			}
+			node := parsed.AST.Children[0]
+			node.StartLine = stage.from.StartLine
+			if strings.EqualFold(node.Value, "ONBUILD") {
+				return fmt.Errorf("nested ONBUILD trigger")
+			}
+			if err := prepare(*stage, node); err != nil {
+				return err
+			}
+			if cmd, ok := commands[node].(*instructions.CopyCommand); ok && cmd.From != "" {
+				return requireBuildKit("ONBUILD COPY --from adds a build dependency")
+			}
+			inherited = append(inherited, node)
+		}
+		stage.nodes = append(inherited, stage.nodes...)
 	}
 
 	results := make(map[int]nativeStageResult)
@@ -318,13 +377,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 				return err
 			}
 		default:
-			base, err := readImage(dir, stage.base)
-			if err != nil {
-				return fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
-			}
-			if len(base.Config.OnBuild) > 0 {
-				return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build --builder buildkit")
-			}
+			base := bases[stage.id]
 			img, err = cachedOCIImage(dir, base)
 			if err != nil {
 				return err
@@ -332,6 +385,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 			changed = base.dockerConfig()
 			expansion = changed.Env
 		}
+		changed.OnBuild = nil
 		cfg, err := img.ConfigFile()
 		if err != nil {
 			return err

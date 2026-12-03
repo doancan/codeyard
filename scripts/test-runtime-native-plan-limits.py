@@ -66,6 +66,9 @@ def main(runtime):
             out.write("COPY --from=missing-overflow:test /marker /over\n")
         result = subprocess.run(build, env=env, capture_output=True, text=True)
         assert result.returncode and "513 image lookups; maximum is 512" in result.stderr and not iid.exists()
+        dockerfile.write_text("FROM scratch AS parent\nONBUILD LABEL triggered=yes\nFROM parent AS chosen\nFROM scratch\n" + "LABEL unused=yes\n" * 99996)
+        result = subprocess.run(build, env=env, capture_output=True, text=True)
+        assert result.returncode and "100001 instructions including ONBUILD triggers" in result.stderr and not iid.exists()
         print("Native builds passed at the stage, instruction and image lookup limits and rejected each overflow")
 
 
