@@ -228,9 +228,11 @@ Open **Containers → USB** to list host devices, search by port, name or vendor
 
 Run `codeyard-runtime usb list` to see the host port, vendor/product IDs and product name of connected USB devices. Use `usb list --json` for the same fields as a JSON array. The port identifier is the macOS USB location ID or the Linux sysfs device name. Enumeration runs on the host and works while the Engine is stopped.
 
-Dedicated application VMs use an xHCI controller on Linux and on Apple Silicon with macOS 15 or newer. The guest can read USB descriptors through `/dev/bus/usb`. On macOS the controller currently exposes its virtual root hubs. Physical host-device capture on macOS 27 requires an AccessoryAccess-enabled, signed foreground app and a handoff to the VM process. This integration is pending.
+Dedicated application VMs use an xHCI controller on Linux and on Apple Silicon with macOS 15 or newer. On macOS the guest can enumerate the controller's virtual root hubs. Physical forwarding through Apple's Virtualization framework on macOS 27 still needs a foreground app provisioned for USB access and an integration with the running VM. macOS rejects an ad-hoc executable signed with the restricted entitlement. [Apple’s Claim USB Accessory documentation](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.accessory-access.usb)
 
 On Linux, use `codeyard-runtime usb attach PORT CONTAINER` with a running dedicated application container. Choose a peripheral port from `usb list` and pass the container name or ID. The guest exposes its assigned device node under `/dev/bus/usb`. The host account running the Engine needs read/write access to the USB device. Run `codeyard-runtime usb detach PORT CONTAINER` to return it to the host. Stopping the VM releases its devices.
+
+Applications can claim a USB interface and transfer data through its `/dev/bus/usb` node. An emulated FTDI adapter was tested with a bulk write and a matching bulk read inside a running Linux arm64 container. Programs that open `/dev/ttyUSB0` or `/dev/ttyACM0` also need a kernel serial driver. The bundled ARM64 guest kernel has both `CONFIG_USB_SERIAL` and `CONFIG_USB_ACM` disabled.
 
 ## Native Linux containers
 
