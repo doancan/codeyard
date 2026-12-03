@@ -886,21 +886,6 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 				problem(w, 409, err)
 				return
 			}
-			if c.Backend == "native" {
-				e.mu.Unlock()
-				defer release()
-				if !export && !c.archiveRootOnly() {
-					problem(w, 501, "offline file access for native containers with persistent volumes is unavailable")
-					return
-				}
-				bundle, err := e.nativeBundle(c)
-				if err != nil {
-					problem(w, 500, err)
-					return
-				}
-				nativeBundleFiles(w, r, bundle, preserveOwner, export)
-				return
-			}
 			if !export {
 				err = e.preparePendingVolumes(c)
 			}
@@ -908,6 +893,21 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			defer release()
 			if err != nil {
 				problem(w, 409, err)
+				return
+			}
+			if c.Backend == "native" {
+				bundle, err := e.nativeBundle(c)
+				if err != nil {
+					problem(w, 500, err)
+					return
+				}
+				if !export && !c.archiveRootOnly() {
+					serveFileArchive(w, r, preserveOwner, func(method, file string, in io.Reader, out io.Writer) (bool, error) {
+						return nativeVolumeTransfer(r.Context(), bundle, method, file, in, out)
+					})
+				} else {
+					nativeBundleFiles(w, r, bundle, preserveOwner, export)
+				}
 				return
 			}
 			status, err := e.withOfflineArchive(r.Context(), c, export, func(req shared.Request, socket string) error {

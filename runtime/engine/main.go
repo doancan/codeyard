@@ -35,6 +35,26 @@ func runtimeHelp() {
 }
 
 func run() error {
+	if len(os.Args) == 5 && os.Args[1] == "native-volume-archive" {
+		err := nativeVolumeArchive(os.Args[2], os.Args[3], os.Args[4])
+		if err == os.ErrNotExist {
+			os.Exit(44)
+		}
+		return err
+	}
+	if len(os.Args) == 4 && os.Args[1] == "native-archive-view" {
+		if err := syscall.Fchdir(3); err != nil {
+			return err
+		}
+		if err := syscall.Chroot("."); err != nil {
+			return err
+		}
+		syscall.Close(3)
+		if err := os.Chdir("/"); err != nil {
+			return err
+		}
+		return fsarchive.Process(os.Args[2], os.Args[3])
+	}
 	if len(os.Args) == 4 && os.Args[1] == "native-offline-archive" {
 		return nativeOfflineArchive(os.Args[2], os.Args[3])
 	}
