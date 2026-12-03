@@ -261,7 +261,7 @@ impl InputContext {
 }
 
 pub(super) enum InputPurpose {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     RuntimeCommand,
     /// A profile name: create, duplicate or rename.
     Profile(super::settings_ui::profiles_glue::ProfileInput),

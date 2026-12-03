@@ -34,7 +34,7 @@ pub fn open_urls(urls: Vec<String>, cx: &mut App) {
     // `codeyard://ext/<id>/callback`: an extension's browser sign-in coming back.
     let (callbacks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with("codeyard://"));
     for u in &callbacks {
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
         if let Some(id) = u.strip_prefix("codeyard://containers/") {
             if id.is_empty() || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
                 let local = cx

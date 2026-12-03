@@ -25,7 +25,6 @@ struct Service {
 }
 
 impl Workbench {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn load_runtime_project(&mut self, name: Option<String>, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.require_trust(window, cx, move |w, _, cx| {
             let local = &mut w.remote.docker.local;
@@ -34,9 +33,7 @@ impl Workbench {
                     .background_executor()
                     .spawn(async move {
                         let mut cmd = crate::docker::Command::docker(None, &[]);
-                        cmd.program = std::env::current_exe()
-                            .map_err(|e| e.to_string())?
-                            .with_file_name("codeyard-runtime")
+                        cmd.program = host::codeyard_runtime_helper("codeyard-runtime")
                             .canonicalize()
                             .map_err(|e| e.to_string())?
                             .with_file_name("codeyard-compose")
@@ -156,7 +153,6 @@ impl Workbench {
         let mut body = div().id("project-content").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.));
         match tab {
             Tab::Structure | Tab::Services => {
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 if let Some(files) = resolved.filter(|f| !f.is_empty()) {
                     let label = crate::i18n::t("Read saved Compose configuration");
                     let name = project.to_owned();
@@ -215,7 +211,6 @@ impl Workbench {
                                 .child(path),
                         );
                     }
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     {
                         let apply = crate::i18n::t("Apply saved Compose files");
                         let name = project.to_owned();

@@ -38,7 +38,7 @@ struct Package {
 }
 
 fn reports(id: &str, run: bool) -> Result<Reports, String> {
-    let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("codeyard-runtime-engine");
+    let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
     let invoke = |args: &[&str]| {
         let out = std::process::Command::new(&helper).args(args).output().map_err(|e| e.to_string())?;
         if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
