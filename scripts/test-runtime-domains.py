@@ -149,6 +149,48 @@ c.request("GET", "/")
 r = c.getresponse()
 assert r.status == 200 and r.read().strip() == body.encode()
 """, host, str(https), authority, body)
+            if args.linux_system_dns and Path("/usr/sbin/update-ca-certificates").is_file():
+                # Bind private Debian-family CA directories over their system paths
+                # for every trust operation and client probe in this namespace.
+                private = Path(store) / "system-trust"
+                private.mkdir()
+                for name, path in (("anchors", "/usr/local/share/ca-certificates"), ("certs", "/etc/ssl/certs")):
+                    shutil.copytree(path, private / name, symlinks=True)
+                (private / "hooks").mkdir()
+                run(*prefix, "sh", "-ecu", """
+mount --bind "$1/anchors" /usr/local/share/ca-certificates
+mount --bind "$1/certs" /etc/ssl/certs
+mount --bind "$1/hooks" /etc/ca-certificates/update.d
+cli=$2
+port=$3
+unset CURL_CA_BUNDLE SSL_CERT_DIR SSL_CERT_FILE
+probe() {
+    curl -q --noproxy '*' --fail --silent --show-error --max-time 5 "https://$1:$port/"
+}
+expect_body() {
+    body=$(probe "$1")
+    test "$body" = "$2"
+}
+reject() {
+    status=0
+    probe "$1" >/dev/null || status=$?
+    test "$status" -eq 60
+}
+reject one.localhost
+reject one.codeyard.local
+"$cli" domains trust codeyard.local
+expect_body one.codeyard.local dedicated
+expect_body api.demo.codeyard.local shared
+reject one.localhost
+"$cli" domains trust
+expect_body one.localhost dedicated
+"$cli" domains untrust codeyard.local
+reject one.codeyard.local
+expect_body api.demo.localhost shared
+"$cli" domains untrust
+reject api.demo.localhost
+""", "sh", str(private), str(cli), str(https))
+                print("System TLS independently trusted and removed both zones, using DNS and live VM responses")
             if args.linux_resolved:
                 print("systemd-resolved returned loopback A/AAAA and both VMs served HTTPS with Codeyard DNS off")
                 run(cli, "domains", "dns", str(dns))
