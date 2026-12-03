@@ -272,6 +272,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		record.logMessage(fmt.Sprintf("line %d: %s", stage.from.StartLine, stage.from.Original))
 		var changed dockerImageConfig
 		var expansion []string
+		var baseLayers int
 		switch {
 		case stage.parent >= 0:
 			parent := results[stage.parent]
@@ -279,6 +280,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 			changed = parent.changed
 			changed.Config = *changed.Config.DeepCopy()
 			expansion = slices.Clone(parent.env)
+			baseLayers = parent.baseLayers
 		case stage.base == "scratch":
 			platform := stage.platform
 			if platform == "" {
@@ -306,6 +308,9 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		cfg, err := img.ConfigFile()
 		if err != nil {
 			return err
+		}
+		if stage.parent < 0 {
+			baseLayers = len(cfg.RootFS.DiffIDs)
 		}
 		cfg = cfg.DeepCopy()
 		actual := cfg.OS + "/" + cfg.Architecture
@@ -377,7 +382,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		if err != nil {
 			return err
 		}
-		results[stage.id] = nativeStageResult{img, changed, expansion}
+		results[stage.id] = nativeStageResult{img, changed, expansion, baseLayers}
 	}
 	if worker != nil {
 		err := worker.close()
@@ -394,6 +399,8 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		return err
 	}
 	record.setOutput(result.ID, img)
+	baseLayers := results[chain[len(chain)-1].id].baseLayers
+	record.BaseLayerCount = &baseLayers
 	if *iidFile != "" {
 		if err := atomicWrite(*iidFile, []byte(result.ID)); err != nil {
 			return fmt.Errorf("write image ID file: %w", err)
@@ -433,9 +440,10 @@ type nativeStage struct {
 }
 
 type nativeStageResult struct {
-	image   v1.Image
-	changed dockerImageConfig
-	env     []string
+	image      v1.Image
+	changed    dockerImageConfig
+	env        []string
+	baseLayers int
 }
 
 func (stage nativeStage) copySource(dir, from string, results map[int]nativeStageResult) (v1.Image, error) {

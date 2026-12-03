@@ -7,6 +7,7 @@ pub(super) struct Build {
     pub(super) id: String,
     builder: String,
     layers: Option<Vec<Layer>>,
+    base_layer_count: Option<usize>,
     #[serde(default)]
     has_log: bool,
     dockerfile: String,
@@ -132,7 +133,11 @@ pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &
                     row = row.child(crate::i18n::t("This image has no filesystem layers."));
                 }
                 for (index, layer) in layers.iter().enumerate() {
-                    let text = format!("{} · {} B · {}", index + 1, layer.size, layer.digest);
+                    let mut text = format!("{} · {} B · {}", index + 1, layer.size, layer.digest);
+                    if let Some(count) = build.base_layer_count.filter(|&n| n <= layers.len()) {
+                        let origin = if index < count { crate::i18n::t("From the base image") } else { crate::i18n::t("Added by this build") };
+                        text = format!("{origin} · {text}");
+                    }
                     row = row.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(
                         crate::i18n::t("Builds"),
                         format!("layer-{}-{index}", build.id),
