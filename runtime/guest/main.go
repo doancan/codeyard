@@ -278,11 +278,11 @@ func main() {
 		}
 		if err = syscall.Chroot(dir); err == nil {
 			if err = os.Chdir("/"); err == nil {
-				err = fsarchive.Process(os.Args[2], os.Args[3])
+				err = processWorkloadPath(os.Args[2], os.Args[3])
 			}
 		}
 	case len(os.Args) == 4 && os.Args[1] == "archive-path":
-		err = fsarchive.Process(os.Args[2], os.Args[3])
+		err = processWorkloadPath(os.Args[2], os.Args[3])
 	case len(os.Args) == 2 && os.Args[1] == "export-root":
 		err = exportRoot()
 	case len(os.Args) == 2 && os.Args[1] == "setup-project-networks":
@@ -490,4 +490,11 @@ func bindIntoRoot(directory, source, target string, readOnly bool) error {
 		return syscall.Mount("", fmt.Sprintf("/proc/self/fd/%d", mounted.Fd()), "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY, "")
 	}
 	return nil
+}
+
+func processWorkloadPath(method, file string) error {
+	if method == "browse" {
+		return browseWorkload(file)
+	}
+	return fsarchive.Process(method, file)
 }

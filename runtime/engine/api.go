@@ -119,6 +119,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/events" && method == "GET":
 		e.streamEvents(w, r)
+	case path == "/codeyard/files" && method == "GET":
+		e.browseFiles(w, r)
 	case path == "/codeyard/import-volume" && method == "POST":
 		e.publishImportedVolume(w, r)
 	case path == "/codeyard/inventory" && method == "GET":
