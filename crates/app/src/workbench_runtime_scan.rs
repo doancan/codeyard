@@ -13,6 +13,7 @@ struct Reports {
     history: Vec<ReportEntry>,
     layers: Vec<String>,
     instructions: Vec<String>,
+    matches_build_image: bool,
     fixable_count: usize,
     findings: Vec<Finding>,
 }
@@ -86,10 +87,11 @@ impl Package {
     }
 }
 
-fn layer_instructions(encoded: &str, image_id: &str, layers: &[String]) -> Option<Vec<String>> {
+fn verified_layer_instructions(encoded: &str, image_id: &str, layers: &[String]) -> Option<Vec<String>> {
     #[derive(Deserialize)]
     struct Config {
         rootfs: RootFs,
+        #[serde(default)]
         history: Vec<Step>,
     }
     #[derive(Deserialize)]
@@ -113,7 +115,7 @@ fn layer_instructions(encoded: &str, image_id: &str, layers: &[String]) -> Optio
         return None;
     }
     let instructions: Vec<_> = config.history.into_iter().filter(|step| !step.empty_layer).map(|step| step.created_by).collect();
-    (instructions.len() == layers.len()).then_some(instructions)
+    Some(if instructions.len() == layers.len() { instructions } else { Vec::new() })
 }
 
 fn reports(id: &str, run: bool) -> Result<Reports, String> {
@@ -129,6 +131,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
     let mut findings = Vec::new();
     let mut layers = Vec::new();
     let mut instructions = Vec::new();
+    let mut matches_build_image = false;
     if let Some(latest) = history.first() {
         #[derive(Deserialize)]
         struct Report {
@@ -137,10 +140,18 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
         }
         let file = std::fs::File::open(&latest.path).map_err(|e| e.to_string())?;
         let report: Report = serde_json::from_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
-        if let Some(target) = report.source.as_ref().and_then(|s| s.get("target")).filter(|t| t["imageID"].as_str() == Some(id)) {
-            if let Some(entries) = target["layers"].as_array() {
-                layers = entries.iter().map(|entry| entry["digest"].as_str().unwrap_or_default().to_owned()).collect();
-                instructions = target["config"].as_str().and_then(|raw| layer_instructions(raw, id, &layers)).unwrap_or_default();
+        if let Some(target) = report.source.as_ref().and_then(|s| s.get("target"))
+            && let Some(config_id) = target["imageID"].as_str()
+            && let Some(entries) = target["layers"].as_array()
+        {
+            let digests: Vec<_> = entries.iter().map(|entry| entry["digest"].as_str().unwrap_or_default().to_owned()).collect();
+            let verified = target["config"].as_str().and_then(|raw| verified_layer_instructions(raw, config_id, &digests));
+            matches_build_image = config_id == id;
+            // The bundled runtime ID can differ from the exported config ID.
+            // In that case only use layer evidence verified inside this report.
+            if matches_build_image || verified.is_some() {
+                layers = digests;
+                instructions = verified.unwrap_or_default();
             }
         }
         findings = report.matches;
@@ -154,7 +165,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
         });
     }
     let fixable_count = findings.iter().filter(|f| !f.vulnerability.fix_versions().is_empty()).count();
-    Ok(Reports { history, layers, instructions, fixable_count, findings })
+    Ok(Reports { history, layers, instructions, matches_build_image, fixable_count, findings })
 }
 
 impl Workbench {
@@ -252,7 +263,7 @@ impl Workbench {
             for number in f.artifact.layer_numbers(&data.layers) {
                 package.push_str(" · ");
                 package.push_str(&crate::i18n::tf("Layer {}", &[&number]));
-                if let Some(base) = base_layers.filter(|&n| n <= data.layers.len()) {
+                if let Some(base) = base_layers.filter(|&n| data.matches_build_image && n <= data.layers.len()) {
                     package.push_str(" · ");
                     package.push_str(if number <= base { crate::i18n::t("From the base image") } else { crate::i18n::t("Added by this build") });
                 }
