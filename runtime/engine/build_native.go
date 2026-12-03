@@ -44,6 +44,7 @@ func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[s
 func buildNative(root string, args []string) error {
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
 	tag := flags.String("t", "", "output image tag")
+	platform := flags.String("platform", os.Getenv("DOCKER_DEFAULT_PLATFORM"), "target Linux image platform")
 	selected := flags.String("target", "", "named build stage to produce")
 	dockerfile := flags.String("f", "Dockerfile", "Dockerfile relative to the context")
 	overrides := make(map[string]string)
@@ -69,7 +70,7 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	if flags.NArg() != 1 || !filepath.IsLocal(*dockerfile) {
-		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--build-arg NAME[=VALUE]] DIRECTORY")
+		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	}
 	var target name.Reference
 	if *tag != "" {
@@ -115,7 +116,11 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	nodes := tree.AST.Children
-	var globalEnv []string
+	wanted, err := normalPlatform(*platform)
+	if err != nil {
+		return err
+	}
+	globalEnv := nativePlatformArgs(wanted, *selected, overrides)
 	lex := shell.NewLex(tree.EscapeToken)
 	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
 		cmd, err := instructions.ParseCommand(nodes[0])
@@ -146,6 +151,14 @@ func buildNative(root string, args []string) error {
 	base, err := readImage(dir, baseName)
 	if err != nil {
 		return fmt.Errorf("resolve local FROM %q: %w", baseName, err)
+	}
+	if *platform != "" && base.platform() != wanted {
+		return fmt.Errorf("target requires %s but local base %s is %s", wanted, baseName, base.platform())
+	}
+	for _, stage := range chain {
+		if stage.platform != "" && stage.platform != base.platform() {
+			return fmt.Errorf("line %d: FROM requires %s but local base %s is %s", stage.from.StartLine, stage.platform, baseName, base.platform())
+		}
 	}
 	if len(base.Config.OnBuild) > 0 {
 		return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build")
@@ -200,11 +213,31 @@ func buildNative(root string, args []string) error {
 	return nil
 }
 
+// Built-in platform arguments are available to FROM, and after ARG inside a stage.
+func nativePlatformArgs(target, stage string, overrides map[string]string) []string {
+	if stage == "" {
+		stage = "default"
+	}
+	buildArch := defaultImageArch()
+	values := []string{
+		"BUILDPLATFORM=linux/" + buildArch, "BUILDOS=linux", "BUILDARCH=" + buildArch, "BUILDVARIANT=", "BUILDOSVERSION=",
+		"TARGETPLATFORM=" + target, "TARGETOS=linux", "TARGETARCH=" + strings.TrimPrefix(target, "linux/"), "TARGETVARIANT=", "TARGETOSVERSION=", "TARGETSTAGE=" + stage,
+	}
+	for i, entry := range values {
+		key, _, _ := strings.Cut(entry, "=")
+		if v, ok := overrides[key]; ok {
+			values[i] = key + "=" + v
+		}
+	}
+	return values
+}
+
 type nativeStage struct {
-	from   *parser.Node
-	base   string
-	parent int
-	nodes  []*parser.Node
+	from     *parser.Node
+	platform string
+	base     string
+	parent   int
+	nodes    []*parser.Node
 }
 
 // FROM can inherit a previous stage. Build only ancestors of the selected
@@ -240,7 +273,7 @@ func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGe
 			}
 			names[from.Name] = len(stages)
 		}
-		stages = append(stages, nativeStage{from: node, base: base, parent: parent})
+		stages = append(stages, nativeStage{from: node, base: base, parent: parent, platform: from.Platform})
 	}
 	if len(stages) == 0 {
 		return nil, fmt.Errorf("native build requires a FROM instruction")
@@ -259,8 +292,21 @@ func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGe
 		if stage.base == "" {
 			return nil, fmt.Errorf("line %d: FROM expanded to an empty image reference", stage.from.StartLine)
 		}
-		if len(stage.from.Flags) > 0 {
+		if len(stage.from.Flags) > 0 && (len(stage.from.Flags) != 1 || stage.platform == "") {
 			return nil, fmt.Errorf("line %d: FROM flags require codeyard-runtime build", stage.from.StartLine)
+		}
+		if stage.platform != "" {
+			p, _, err := lex.ProcessWord(stage.platform, globals)
+			if err != nil {
+				return nil, err
+			}
+			if p == "" {
+				return nil, fmt.Errorf("line %d: FROM platform expanded to an empty value", stage.from.StartLine)
+			}
+			stage.platform, err = normalPlatform(p)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", stage.from.StartLine, err)
+			}
 		}
 		chain = append(chain, stage)
 	}

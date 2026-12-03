@@ -4,7 +4,7 @@ bundle=$(cd "${1:?supply a runtime bundle directory}" && pwd)
 runtime="$bundle/codeyard-runtime"
 tmp=$(mktemp -d)
 export CODEYARD_RUNTIME_STORE="$tmp/store" DOCKER_HOST="unix://$tmp/store/docker.sock"
-unset DOCKER_CONTEXT
+unset DOCKER_CONTEXT DOCKER_DEFAULT_PLATFORM
 trap '"$runtime" shutdown >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 mkdir "$tmp/context"
 cat >"$tmp/context/Dockerfile" <<'DOCKERFILE'
@@ -93,3 +93,35 @@ for image in (a,b):
 PY
 docker history --no-trunc --format '{{.CreatedBy}}' "$child" | grep -F 'ENV NAME=child'
 echo 'Native build arguments, named targets, inherited filesystem and configuration, and failed retag verified'
+
+cat >"$tmp/context/Platform" <<'DOCKERFILE'
+ARG BASE=alpine:3.22.8
+FROM --platform=$TARGETPLATFORM ${BASE} AS root
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETSTAGE
+ENV EXPECTED=$TARGETOS/$TARGETARCH/$TARGETSTAGE
+FROM root AS application
+CMD ["sh","-c","echo \"$EXPECTED\"; od -An -tu1 -j18 -N2 /bin/busybox"]
+DOCKERFILE
+image=$(DOCKER_DEFAULT_PLATFORM=linux/amd64 "$runtime" build-native --platform linux/arm64/v8 --target application -f Platform "$tmp/context")
+test "$(docker image inspect -f '{{.Architecture}}' "$image")" = arm64
+output=$("$runtime" run --network none --platform linux/arm64 "$image")
+test "$(echo "$output" | head -1)" = linux/arm64/application
+test "$(echo "$output" | tail -1 | xargs)" = '183 0'
+if DOCKER_DEFAULT_PLATFORM=linux/amd64 "$runtime" build-native -f Platform -t native-check:local "$tmp/context"; then exit 1; fi
+cat >"$tmp/context/WrongPlatform" <<'DOCKERFILE'
+FROM alpine:3.22.8 AS base
+FROM --platform=linux/amd64 base
+DOCKERFILE
+if "$runtime" build-native -f WrongPlatform -t native-check:local "$tmp/context"; then exit 1; fi
+test "$(docker image inspect -f '{{.Id}}' native-check:local)" = "$original"
+if [[ ${2:-} == --cross-platform ]]; then
+    docker pull --platform linux/amd64 busybox:1.37 >/dev/null
+    image=$("$runtime" build-native --platform linux/amd64 --build-arg BASE=busybox:1.37 -f Platform "$tmp/context")
+    test "$(docker image inspect -f '{{.Architecture}}' "$image")" = amd64
+    output=$("$runtime" run --network none --platform linux/amd64 "$image")
+    test "$(echo "$output" | head -1)" = linux/amd64/default
+    test "$(echo "$output" | tail -1 | xargs)" = '62 0'
+fi
+echo 'Native build platform selection and executable architecture verified'
