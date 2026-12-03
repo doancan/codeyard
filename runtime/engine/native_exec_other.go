@@ -23,3 +23,9 @@ func nativeHealthCommand(args []string) error {
 }
 
 func nativeMountNFS(target string) error { return fmt.Errorf("native NFS requires Linux") }
+
+func nativeHostAddress() string { return "" }
+
+func nativeIsolatedHosts(bundle, path string, entries []string) error {
+	return fmt.Errorf("native hosts require Linux")
+}

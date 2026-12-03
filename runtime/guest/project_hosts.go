@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"codeyard/runtime/shared"
 	"context"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func (h *projectHosts) refresh() error {
 	if h.gateway != "" && (h.keepNAT || bytes.Count(contents, []byte("\n")) > 2) && !bytes.Contains(contents, []byte(" host.docker.internal\n")) {
 		contents = append(contents, []byte(h.gateway+" host.docker.internal\n")...)
 	}
-	extra, err := extraHostRows(h.extraHosts, h.gateway)
+	extra, err := shared.ExtraHostRows(h.extraHosts, h.gateway)
 	if err != nil {
 		return err
 	}

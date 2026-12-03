@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"syscall"
 
 	"github.com/vishvananda/netlink"
@@ -60,23 +59,6 @@ func dedicatedExtraHosts() ([]string, error) {
 	return cfg.CodeyardExtraHosts, err
 }
 
-func extraHostRows(entries []string, gateway string) (string, error) {
-	var out strings.Builder
-	for _, entry := range entries {
-		name, address, err := shared.SplitExtraHost(entry)
-		if err != nil {
-			return "", err
-		}
-		if address == "host-gateway" {
-			if gateway == "" {
-				return "", fmt.Errorf("no host gateway available for %s", name)
-			}
-			address = gateway
-		}
-		fmt.Fprintf(&out, "%s %s\n", address, name)
-	}
-	return out.String(), nil
-}
 // Overlay the image's hosts file for this boot only. A later user mount on
 // /etc takes precedence and exporting the underlying image omits the gateway.
 func mountHostGateway() error {
@@ -85,7 +67,7 @@ func mountHostGateway() error {
 	if err != nil {
 		return err
 	}
-	extra, err := extraHostRows(entries, gateway)
+	extra, err := shared.ExtraHostRows(entries, gateway)
 	if err != nil {
 		return err
 	}

@@ -30,3 +30,21 @@ func SplitExtraHost(value string) (string, string, error) {
 	}
 	return name, ip.String(), nil
 }
+
+func ExtraHostRows(entries []string, gateway string) (string, error) {
+	var out strings.Builder
+	for _, entry := range entries {
+		name, address, err := SplitExtraHost(entry)
+		if err != nil {
+			return "", err
+		}
+		if address == "host-gateway" {
+			if gateway == "" {
+				return "", fmt.Errorf("no host gateway available for %s", name)
+			}
+			address = gateway
+		}
+		fmt.Fprintf(&out, "%s %s\n", address, name)
+	}
+	return out.String(), nil
+}

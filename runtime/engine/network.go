@@ -322,6 +322,17 @@ func (e *engine) writeContainerHosts(c *container) error {
 		dir = filepath.Join(e.root, "shared-roots", c.ID, "dns")
 	}
 	if c.Backend == "native" {
+		var gateway string
+		if c.Spec.HostConfig.NetworkMode != "none" {
+			gateway = nativeHostAddress()
+			if gateway != "" && len(c.endpoints()) > 0 {
+				rows = append(rows, gateway+" host.docker.internal")
+			}
+		}
+		extra, err := shared.ExtraHostRows(c.Spec.HostConfig.ExtraHosts, gateway)
+		if err != nil {
+			return err
+		}
 		// runc bind-mounts this inode read-only; keep it stable across peer changes.
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
@@ -331,7 +342,7 @@ func (e *engine) writeContainerHosts(c *container) error {
 			return err
 		}
 		defer f.Close()
-		body := []byte("127.0.0.1 localhost\n::1 localhost\n" + strings.Join(rows, "\n") + "\n")
+		body := []byte(extra + "127.0.0.1 localhost\n::1 localhost\n" + strings.Join(rows, "\n") + "\n")
 		if _, err = f.WriteAt(body, 0); err != nil {
 			return err
 		}
