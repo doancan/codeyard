@@ -26,6 +26,20 @@ def main(runtime):
 
         # Mix an older single-file report with new atomic report directories.
         prior_path = Path(previous[0]["path"])
+        matches = json.loads(prior_path.read_bytes())["matches"]
+        levels = ["Critical", "High", "Medium", "Low", "Negligible"]
+        ordered = sorted(matches, key=lambda m: levels.index(m["vulnerability"]["severity"])
+                         if m["vulnerability"]["severity"] in levels else len(levels))
+        lines = plain.decode().splitlines()
+        if ordered:
+            header = next(i for i, line in enumerate(lines) if line.startswith("SEVERITY "))
+            assert lines[header].split() == ["SEVERITY", "VULNERABILITY", "PACKAGE", "TYPE", "INSTALLED", "FIXED", "IN"]
+            expected = []
+            for m in ordered:
+                v, a = m["vulnerability"], m["artifact"]
+                expected.append([v["severity"], v["id"], a["name"], a["type"], a["version"],
+                                 ", ".join(v.get("fix", {}).get("versions") or []) or "-"])
+            assert [re.split(r" {2,}", line) for line in lines[header + 1:lines.index("Report: " + str(prior_path))]] == expected
         legacy_path = prior_path.parent.parent / "20200101T000000.000000000Z-1.json"
         legacy_path.write_text(json.dumps({"matches": []}))
 

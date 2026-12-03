@@ -11,7 +11,9 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
@@ -46,15 +48,18 @@ type scanSummary struct {
 	Severities map[string]int `json:"severities"`
 }
 
-func summarizeScan(source io.Reader) (*scanSummary, error) {
-	var result struct {
-		Matches []struct {
-			Vulnerability struct {
-				Severity string
-				Fix      struct{ Versions []string }
-			}
-		}
+type scanFinding struct {
+	Artifact      struct{ Name, Type, Version string }
+	Vulnerability struct {
+		ID, Severity string
+		Fix          struct{ Versions []string }
 	}
+}
+
+type scanFindings []scanFinding
+
+func readScanFindings(source io.Reader) (scanFindings, error) {
+	var result struct{ Matches scanFindings }
 	decoder := json.NewDecoder(source)
 	if err := decoder.Decode(&result); err != nil {
 		return nil, fmt.Errorf("read Grype report: %w", err)
@@ -65,8 +70,12 @@ func summarizeScan(source io.Reader) (*scanSummary, error) {
 	if result.Matches == nil {
 		return nil, errors.New("Grype report is missing matches")
 	}
-	summary := &scanSummary{Total: len(result.Matches), Severities: map[string]int{}}
-	for _, m := range result.Matches {
+	return result.Matches, nil
+}
+
+func (findings scanFindings) summary() *scanSummary {
+	summary := &scanSummary{Total: len(findings), Severities: map[string]int{}}
+	for _, m := range findings {
 		severity := m.Vulnerability.Severity
 		if severity == "" {
 			severity = "Unknown"
@@ -76,7 +85,57 @@ func summarizeScan(source io.Reader) (*scanSummary, error) {
 			summary.Fixable++
 		}
 	}
-	return summary, nil
+	return summary
+}
+
+func scanText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, value)
+}
+
+func severityRank(level string) int {
+	switch level {
+	case "Critical":
+		return 0
+	case "High":
+		return 1
+	case "Medium":
+		return 2
+	case "Low":
+		return 3
+	case "Negligible":
+		return 4
+	default:
+		return 5
+	}
+}
+
+func (findings scanFindings) printTable(out io.Writer) error {
+	if len(findings) == 0 {
+		return nil
+	}
+	sort.SliceStable(findings, func(i, j int) bool {
+		return severityRank(findings[i].Vulnerability.Severity) < severityRank(findings[j].Vulnerability.Severity)
+	})
+	table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(table, "SEVERITY\tVULNERABILITY\tPACKAGE\tTYPE\tINSTALLED\tFIXED IN")
+	for _, m := range findings {
+		v, a := m.Vulnerability, m.Artifact
+		severity := v.Severity
+		if severity == "" {
+			severity = "Unknown"
+		}
+		fixed := strings.Join(v.Fix.Versions, ", ")
+		if fixed == "" {
+			fixed = "-"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", scanText(severity), scanText(v.ID), scanText(a.Name), scanText(a.Type), scanText(a.Version), scanText(fixed))
+	}
+	return table.Flush()
 }
 
 func historySummary(path string, grouped bool) *scanSummary {
@@ -92,8 +151,11 @@ func historySummary(path string, grouped bool) *scanSummary {
 		return nil
 	}
 	defer file.Close()
-	summary, _ := summarizeScan(file)
-	return summary
+	findings, err := readScanFindings(file)
+	if err != nil {
+		return nil
+	}
+	return findings.summary()
 }
 
 // Full IDs keep previous reports accessible after a tag moves or is removed.
@@ -325,10 +387,11 @@ func scanCLI(root string, args []string) error {
 		return err
 	}
 	defer file.Close()
-	summary, err := summarizeScan(file)
+	findings, err := readScanFindings(file)
 	if err != nil {
 		return err
 	}
+	summary := findings.summary()
 	if err := atomicJSON(filepath.Join(output, "summary.json"), summary); err != nil {
 		return err
 	}
@@ -344,7 +407,7 @@ func scanCLI(root string, args []string) error {
 		_, err = io.Copy(os.Stdout, file)
 		return err
 	}
-	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", reference, hash, summary.Total)
+	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", scanText(reference), hash, summary.Total)
 	counts := summary.Severities
 	var severities []string
 	for level := range counts {
@@ -352,7 +415,10 @@ func scanCLI(root string, args []string) error {
 	}
 	sort.Strings(severities)
 	for _, level := range severities {
-		fmt.Printf("  %s: %d\n", level, counts[level])
+		fmt.Printf("  %s: %d\n", scanText(level), counts[level])
+	}
+	if err := findings.printTable(os.Stdout); err != nil {
+		return err
 	}
 	fmt.Println("Report:", filepath.Join(dest, "report.json"))
 	fmt.Println("SBOM:", filepath.Join(dest, "sbom.cdx.json"))
