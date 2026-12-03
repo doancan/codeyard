@@ -22,6 +22,7 @@ struct Reports {
 #[derive(Deserialize)]
 struct ReportEntry {
     path: PathBuf,
+    sbom: Option<PathBuf>,
     created: String,
 }
 
@@ -324,14 +325,18 @@ impl Workbench {
             view = view.child(row);
         }
         for (i, entry) in data.history.iter().enumerate() {
-            let label = crate::i18n::t("Open scan report");
-            let accessible = format!("{label} {}", entry.created);
-            let path = entry.path.clone();
-            let button = control(format!("open-scan-{i}"), label, accessible, false, p, cx, move |w, win, cx| match host::try_local() {
-                Ok(local) => w.open_file_on(Arc::new(local), path.to_string_lossy().into_owned(), win, cx),
-                Err(err) => w.notify(NoticeSource::App, Notice::Error(err.to_string().into())),
-            });
-            view = view.child(div().flex().flex_wrap().gap(px(8.)).child(button).child(entry.created.clone()));
+            let mut row = div().flex().flex_wrap().gap(px(8.));
+            for (key, label, path) in
+                [("open-scan", crate::i18n::t("Open scan report"), Some(&entry.path)), ("open-sbom", crate::i18n::t("Open SBOM"), entry.sbom.as_ref())]
+            {
+                let Some(path) = path.cloned() else { continue };
+                let accessible = format!("{label} {}", entry.created);
+                row = row.child(control(format!("{key}-{i}"), label, accessible, false, p, cx, move |w, win, cx| match host::try_local() {
+                    Ok(local) => w.open_file_on(Arc::new(local), path.to_string_lossy().into_owned(), win, cx),
+                    Err(err) => w.notify(NoticeSource::App, Notice::Error(err.to_string().into())),
+                }));
+            }
+            view = view.child(row.child(entry.created.clone()));
         }
         view
     }
