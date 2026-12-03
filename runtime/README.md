@@ -225,6 +225,19 @@ Dedicated application VMs use an xHCI controller on Linux and on Apple Silicon w
 
 On Linux, use `codeyard-runtime usb attach PORT CONTAINER` with a running dedicated application container. Choose a peripheral port from `usb list` and pass the container name or ID. The guest exposes its assigned device node under `/dev/bus/usb`. The host account running the Engine needs read/write access to the USB device. Run `codeyard-runtime usb detach PORT CONTAINER` to return it to the host. Stopping the VM releases its devices.
 
+## Native Linux containers
+
+On Linux, install `runc` and `umoci` to run a local image directly on the host kernel. The image architecture must match the host. For example, on Linux ARM64:
+
+```sh
+codeyard-runtime run --native alpine:3.22.8 uname -m
+docker --context codeyard run --rm --network none --label io.codeyard.runtime=native alpine:3.22.8 id
+```
+
+The CLI selects an isolated network namespace for `--native`. Each container keeps its writable filesystem across stops and restarts. The native backend supports logs, signals, pause and resume, restart policies, read-only roots, tmpfs, and CPU, memory and PID limits. Resource controls require a delegated cgroup. An unprivileged engine uses a rootless OCI bundle and requires user namespaces.
+
+Use a VM backend for bridge networking, published ports, persistent mounts, health checks, exec, filesystem archives and process statistics.
+
 ## Linux QEMU runtime
 
 On Linux the native Engine serves the Docker socket and starts a dedicated QEMU guest for each workload by default. Select `codeyard-runtime run --shared` or the Docker label `io.codeyard.runtime=shared` to run multiple containers in one guest. Shared containers have separate writable roots and can attach the same named volume concurrently. For shared directory bind mounts on Linux, install `diod` on the host. Each attachment uses a private virtio serial stream. Both read-write and read-only directory mounts work while other containers are running, including with `--network none`. The default socket is under `$XDG_DATA_HOME/Codeyard/runtime` or `~/.local/share/Codeyard/runtime`. Set `CODEYARD_RUNTIME_STORE` to select another store.

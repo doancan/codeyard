@@ -48,6 +48,10 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 		case "--read-only":
 			s.HostConfig.ReadonlyRootfs = true
 			continue
+		case "--native":
+			shared = false
+			s.Labels = map[string]string{"io.codeyard.runtime": "native"}
+			continue
 		case "--dedicated":
 			shared = false
 			s.Labels = map[string]string{"io.codeyard.runtime": "dedicated"}
@@ -204,6 +208,9 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 	s.Image = args[0]
 	if len(args) > 1 {
 		s.Cmd = args[1:]
+	}
+	if s.Labels["io.codeyard.runtime"] == "native" && s.HostConfig.NetworkMode == "" {
+		s.HostConfig.NetworkMode = "none"
 	}
 	if shared {
 		s.Labels = map[string]string{"io.codeyard.runtime": "shared"}
