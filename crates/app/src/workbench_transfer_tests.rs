@@ -31,7 +31,7 @@ fn a_filename_containing_cancelled_cannot_hide_a_transfer_error(cx: &mut TestApp
         items.push(root.join("cancelled-project.txt"));
     }
     let run = TransferRun::new("two files".into(), true);
-    let error = execute(&job, Arc::new(host::local()), &run).unwrap_err();
+    let error = execute(&job, &run).unwrap_err();
     assert!(error.partial.is_some(), "an ordinary failure must retain the completed item count");
     let (wb, cx) = setup(cx);
     wb.update(cx, |wb, cx| wb.finish_transfer(&job, Err(error), cx));
@@ -44,7 +44,7 @@ fn a_user_cancelled_transfer_still_reports_cancellation(cx: &mut TestAppContext)
     let (root, job) = copy_job("transfer-user-cancelled");
     let run = TransferRun::new("one file".into(), true);
     run.cancel.store(true, Ordering::Relaxed);
-    let result = execute(&job, Arc::new(host::local()), &run);
+    let result = execute(&job, &run);
     let (wb, cx) = setup(cx);
     wb.update(cx, |wb, cx| wb.finish_transfer(&job, result, cx));
     assert!(wb.read_with(cx, |wb, _| matches!(&wb.notice(), Some(Notice::Info(message)) if message.as_ref() == "Transfer cancelled.")));

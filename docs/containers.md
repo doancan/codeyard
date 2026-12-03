@@ -32,6 +32,8 @@ starts its services. The same menu shows services and logs and stops the project
 ships the VM runner, guest agent, local engine and Compose client in its macOS application.
 See the [runtime guide](../runtime/README.md) for supported operations, storage and command-line examples.
 
+In a running container’s **Files** tab, use **Download…** beside a file and choose a local folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt.
+
 ## Engine selection and prerequisites
 
 In a local workspace, Connect and service-log actions first show the engines supported on this platform,

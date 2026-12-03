@@ -178,6 +178,12 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
         });
         cx.debug_bounds("runtime-file-/tmp/panel.txt").is_some()
     });
+    let downloads = tempfile::tempdir().unwrap();
+    press(cx, "runtime-download-/tmp/panel.txt");
+    cx.simulate_path_selection(Some(vec![downloads.path().to_owned()]));
+    crate::qa_integration_tests::wait_secs(cx, 15, "download from selected container", |_| {
+        std::fs::read(downloads.path().join("panel.txt")).is_ok_and(|bytes| bytes == b"panel-file\n")
+    });
     press(cx, "runtime-file-/tmp/panel.txt");
     crate::qa_integration_tests::wait_secs(cx, 10, "embedded file preview", |cx| {
         wb.read_with(cx, |w, _| w.remote.docker.local.panes.preview_text() == Some("panel-file\n"))

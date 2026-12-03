@@ -500,7 +500,13 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let job = super::transfer::Job::Download { alias: alias.into(), remote: remote.to_string_lossy().into_owned(), is_dir, local_dir: local_dir.into() };
+        let job = super::transfer::Job::Download {
+            source: self.remote.host.clone(),
+            alias: alias.into(),
+            remote: remote.to_string_lossy().into_owned(),
+            is_dir,
+            local_dir: local_dir.into(),
+        };
         self.begin(job, window, cx);
     }
 
