@@ -38,8 +38,8 @@ func validateNativeContainer(c *container, image imageRecord) error {
 	if h.NetworkMode == "none" && len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 {
 		return fmt.Errorf("network none cannot be combined with project networks")
 	}
-	if h.Configured() || len(h.ExtraHosts) > 0 {
-		return fmt.Errorf("native networking does not support DNS overrides")
+	if len(h.ExtraHosts) > 0 {
+		return fmt.Errorf("native networking does not support extra host entries")
 	}
 	if (!c.archiveRootOnly() || len(c.Spec.Volumes) > 0) && os.Geteuid() != 0 {
 		return fmt.Errorf("native ext4 volume attachment requires a privileged Linux engine")
@@ -326,18 +326,31 @@ func (e *engine) startNative(c *container) (result error) {
 		spec.Linux.Resources = &oci.LinuxResources{}
 	}
 	spec.Linux.Resources.CPU, spec.Linux.Resources.Memory, spec.Linux.Resources.Pids = limits.CPU, limits.Memory, limits.Pids
+	networked := c.NetworkID != "" || c.NetworkDetached || c.DefaultNAT
 	for i, ns := range spec.Linux.Namespaces {
 		if ns.Type == oci.NetworkNamespace {
 			spec.Linux.Namespaces[i].Path = ""
-			if c.NetworkID != "" || c.NetworkDetached {
+			if networked {
 				spec.Linux.Namespaces[i].Path = "/proc/self/ns/net"
 			}
 		}
 	}
 	hostsPath := e.path(c, "dns/hosts")
 	spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Source == hostsPath && m.Destination == "/etc/hosts" })
-	if c.NetworkID != "" || c.NetworkDetached {
+	if networked {
 		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: hostsPath, Destination: "/etc/hosts", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+	}
+	if c.DefaultNAT || c.Spec.HostConfig.Configured() {
+		resolver := e.path(c, "native-resolv.conf")
+		defaults := ""
+		if c.DefaultNAT {
+			defaults = "nameserver 10.239.0.3\n" // libslirp DNS on the reserved 10.239.0.0/24 uplink.
+		}
+		if err := os.WriteFile(resolver, c.Spec.HostConfig.DNSConfig.ResolverFile(defaults), 0644); err != nil {
+			return err
+		}
+		spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Destination == "/etc/resolv.conf" })
+		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: resolver, Destination: "/etc/resolv.conf", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	}
 	if err := atomicJSON(configPath, spec); err != nil {
 		return err
@@ -360,7 +373,7 @@ func (e *engine) startNative(c *container) (result error) {
 	cmd.ExtraFiles = []*os.File{lease, notifyReady}
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_STORE="+e.root)
 	var closeNetwork func()
-	if c.NetworkID != "" || c.NetworkDetached {
+	if networked {
 		cmd.Args = append(cmd.Args, "network")
 		isolateNativeNetwork(cmd)
 		closeNetwork, err = e.wire(c, cmd)
@@ -378,7 +391,7 @@ func (e *engine) startNative(c *container) (result error) {
 	if err != nil {
 		return err
 	}
-	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir)
+	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir, "CODEYARD_NATIVE_WAIT_UPLINK="+strconv.FormatBool(c.DefaultNAT))
 	defer func() {
 		if result != nil {
 			os.RemoveAll(controlDir)
@@ -434,6 +447,21 @@ func (e *engine) startNative(c *container) (result error) {
 		life.Close()
 		return err
 	}
+	var stopUplink func()
+	if c.DefaultNAT {
+		stopUplink, err = startNativeUplink(cmd.Process.Pid, life)
+		if err != nil {
+			life.Close()
+			cmd.Wait()
+			file.Close()
+			return err
+		}
+		defer func() {
+			if result != nil {
+				stopUplink()
+			}
+		}()
+	}
 	notifyReady.Close()
 	var startedSocket string
 	if err := json.NewDecoder(io.LimitReader(ready, 4096)).Decode(&startedSocket); err != nil || socket != startedSocket {
@@ -463,6 +491,9 @@ func (e *engine) startNative(c *container) (result error) {
 	e.emit(c, "start")
 	go func() {
 		err := cmd.Wait()
+		if stopUplink != nil {
+			stopUplink()
+		}
 		closePorts()
 		os.RemoveAll(controlDir)
 		file.Close()
@@ -501,6 +532,12 @@ func superviseNative(root, id string, network bool) (int, error) {
 	}
 	syscall.CloseOnExec(4)
 	defer ready.Close()
+	if network && os.Getenv("CODEYARD_NATIVE_WAIT_UPLINK") == "true" {
+		var gate [1]byte
+		if _, err := io.ReadFull(os.Stdin, gate[:]); err != nil || gate[0] != 1 {
+			return 125, fmt.Errorf("native network setup did not complete")
+		}
+	}
 	dir := filepath.Join(root, "containers", id)
 	pidfile := filepath.Join(dir, "native.pid")
 	if err := os.Remove(pidfile); err != nil && !os.IsNotExist(err) {

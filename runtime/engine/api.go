@@ -530,7 +530,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, ep := range c.endpoints() {
-				if !e.networks[ep.NetworkID].Internal {
+				if n := e.networks[ep.NetworkID]; !n.Internal && !(n.Name == "bridge" && c.DefaultNAT) {
 					problem(w, 400, "native project bridges currently require an internal network")
 					return
 				}

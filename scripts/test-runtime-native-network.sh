@@ -10,6 +10,39 @@ docker network create --internal --subnet 172.26.42.0/24 app >/dev/null
 docker network create --internal --ipv6 --subnet fd42:1234::/64 private >/dev/null
 image=alpine:3.22.8
 native=(--label io.codeyard.runtime=native)
+# Serve HTTP outside the workload namespace, using an engine-host address
+# reached through its default route. No public service is needed for this check.
+host_ip=$(ip -4 route get 192.0.2.1 | awk '{for(i=1;i<NF;i++) if($i=="src") print $(i+1); exit}')
+python3 - "$tmp" "$host_ip" <<'PYHTTP' &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import sys
+class Endpoint(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"outbound")
+    def log_message(self, *args):
+        pass
+with HTTPServer((sys.argv[2], 0), Endpoint) as server:
+    Path(sys.argv[1], "http-port").write_text(str(server.server_port))
+    server.serve_forever()
+PYHTTP
+http_pid=$!
+trap 'kill "$http_pid" 2>/dev/null || true; wait "$http_pid" 2>/dev/null || true; "$runtime" shutdown >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+for i in {1..50}; do [ -s "$tmp/http-port" ] && break; sleep .1; done
+url="http://$host_ip:$(cat "$tmp/http-port")/"
+for mode in implicit explicit; do
+    network=()
+    if [ "$mode" = explicit ]; then network=(--network bridge); fi
+    test "$(docker run --rm "${native[@]}" "${network[@]}" "$image" wget -T 4 -qO- "$url")" = outbound
+done
+server=$(docker run -d "${native[@]}" "$image" nc -lk -p 8084 -e cat)
+server_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "bridge").IPAddress}}' "$server")
+test "$(docker run --rm "${native[@]}" "$image" sh -ec 'echo bridge | nc -w 2 "$1" 8084' sh "$server_ip")" = bridge
+docker rm -f "$server" >/dev/null
+docker run --rm "${native[@]}" --dns 192.0.2.53 --dns-search testing.local --dns-option ndots:2 "$image" sh -ec '
+    test "$(cat /etc/resolv.conf)" = "$(printf "nameserver 192.0.2.53\nsearch testing.local\noptions ndots:2\n")"'
 reader=$(docker run -d "${native[@]}" --network app "$image" sleep 90)
 web=$(docker run -d "${native[@]}" --name web --network app --network-alias api --ip 172.26.42.20 \
     -p 127.0.0.1::8080 -p 127.0.0.1::8081/udp "$image" sh -ec 'nc -u -l -p 8081 -e cat & exec nc -lk -p 8080 -e cat')
@@ -103,3 +136,23 @@ PYTLS
 done
 docker rm -f "$site" >/dev/null
 docker rm -f "$reader" >/dev/null
+
+# Verify loss of either side of the uplink with an engine owned by this test.
+"$runtime" shutdown
+"$(dirname "$runtime")/codeyard-runtime-engine" serve >"$tmp/engine.log" 2>&1 &
+engine_pid=$!
+for i in {1..100}; do docker version >/dev/null 2>&1 && break; sleep .1; done
+id=$(docker run -d "${native[@]}" "$image" sleep 120)
+uplink=$(pgrep -P "$engine_pid" -x slirp4netns)
+kill -TERM "$uplink"
+test "$(timeout 15 docker wait "$id")" = 137
+docker start "$id" >/dev/null
+test "$(docker exec "$id" wget -T 4 -qO- "$url")" = outbound
+uplink=$(pgrep -P "$engine_pid" -x slirp4netns)
+kill -KILL "$engine_pid"
+wait "$engine_pid" || true
+for i in {1..100}; do [ ! -e "/proc/$uplink" ] && break; sleep .1; done
+test ! -e "/proc/$uplink"
+"$runtime" start
+test "$(docker inspect -f '{{.State.Status}}' "$id")" = exited
+docker rm "$id" >/dev/null

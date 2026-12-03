@@ -62,7 +62,7 @@ func nativeRootTransfer(ctx context.Context, root *os.File, method, path string,
 func runNativeTransfer(cmd *exec.Cmd, in io.Reader, out io.Writer) (bool, error) {
 	result := &archiveOutput{Writer: out}
 	cmd.Stdin, cmd.Stdout = in, result
-	var msg boundedArchiveError
+	var msg nativeErrorOutput
 	cmd.Stderr = &msg
 	err := cmd.Run()
 	var exited *exec.ExitError
@@ -73,13 +73,6 @@ func runNativeTransfer(cmd *exec.Cmd, in io.Reader, out io.Writer) (bool, error)
 		return result.started, fmt.Errorf("native filesystem operation: %w: %s", err, []byte(msg))
 	}
 	return result.started, nil
-}
-
-type boundedArchiveError []byte
-
-func (w *boundedArchiveError) Write(p []byte) (int, error) {
-	*w = append(*w, p[:min(len(p), 8192-len(*w))]...)
-	return len(p), nil
 }
 
 // Bind only the persistent root. Its submounts (proc, dev, tmpfs, etc.) are

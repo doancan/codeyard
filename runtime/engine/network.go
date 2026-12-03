@@ -126,13 +126,14 @@ func (e *engine) assignNetwork(c *container) error {
 			}
 			return nil
 		case "", "default", "bridge":
-			if !c.sharedGuest() {
+			if !c.sharedGuest() && c.Backend != "native" {
 				if ep := requested; ep != nil && (len(ep.Aliases) > 0 || ep.IPAMConfig != nil && (ep.IPAMConfig.IPv4Address != "" || ep.IPAMConfig.IPv6Address != "")) {
 					return fmt.Errorf("dedicated static addresses and aliases require a project bridge")
 				}
 				c.DefaultNAT = c.supportsWorkloadControls()
 				return nil
 			}
+			c.DefaultNAT = c.Backend == "native"
 			name = "bridge"
 		}
 		ep, err := e.allocateEndpoint(name, requested)

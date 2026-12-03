@@ -242,7 +242,9 @@ A privileged Linux engine can attach ordinary named and anonymous local volumes 
 
 With a privileged Linux engine, iproute2 and `/dev/net/tun`, native containers can join an internal project bridge (`docker network create --internal NAME`). Peers on that network, including VM workloads, can use container names and aliases. TCP and UDP port publishing and local HTTPS are available on these bridges. Use `docker network connect` and `docker network disconnect` to change internal bridge membership while the workload runs. Port forwarding follows the remaining primary interface. Disconnecting the last bridge leaves the workload isolated across restarts until another bridge is attached.
 
-Use a VM backend for outbound networking, host-directory and NFS mounts, health checks and process statistics.
+On the default bridge, a privileged native engine uses `slirp4netns` for outbound IPv4 and DNS. Install `slirp4netns` alongside iproute2 to use this mode. Docker selects it when a native container has no network option. For the runtime CLI, select it with `codeyard-runtime run --native --network bridge IMAGE COMMAND`. Each container receives its own uplink before the application starts. Docker DNS server, search and option settings are supported.
+
+Use a VM backend for outbound networking on custom project bridges, host-directory and NFS mounts, health checks and process statistics.
 
 ## Linux QEMU runtime
 

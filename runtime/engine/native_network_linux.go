@@ -42,7 +42,7 @@ func (links *nativeLinks) primaryAddress() (string, context.Context) {
 }
 
 func (links *nativeLinks) change(action string, a *shared.Attachment) error {
-	if a == nil || a.Tag == 0 || a.Tag > 4094 || !a.Internal {
+	if a == nil || a.Tag == 0 || a.Tag > 4094 {
 		return fmt.Errorf("invalid native project attachment")
 	}
 	links.mu.Lock()
