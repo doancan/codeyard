@@ -11,8 +11,8 @@ import (
 )
 
 type servicePort struct {
-	number uint16
-	udp    bool
+	number    uint16
+	udp, ipv6 bool
 }
 
 type serviceTarget struct {
@@ -43,13 +43,16 @@ func publishVMHostPorts(socket, container string, done <-chan struct{}) {
 		for _, port := range result.ListeningTCP {
 			ports[servicePort{number: port}] = serviceTarget{container: container}
 		}
+		for _, port := range result.ListeningTCP6 {
+			ports[servicePort{number: port, ipv6: true}] = serviceTarget{container: container}
+		}
 		// A datagram server may connect its bound socket to a client. Keep
 		// that socket reachable, but do not publish outbound connected clients.
 		current := make(map[uint64]uint16, len(result.UDPSockets))
 		for _, s := range result.UDPSockets {
 			if !s.Connected || knownUDP[s.Inode] == s.Port {
 				current[s.Inode] = s.Port
-				ports[servicePort{number: s.Port, udp: true}] = serviceTarget{container: container}
+				ports[servicePort{number: s.Port, udp: true, ipv6: s.IPv6}] = serviceTarget{container: container}
 			}
 		}
 		knownUDP = current
@@ -95,21 +98,26 @@ func publishGuestServices(socket string, done <-chan struct{}, interval time.Dur
 			if target == (serviceTarget{}) || active[port].listener != nil {
 				continue
 			}
+			family, loopback := "4", net.IPv4(127, 0, 0, 1)
+			if port.ipv6 {
+				family, loopback = "6", net.IPv6loopback
+			}
+			req := shared.Request{Forward: port.number, ID: target.container, ServiceIP: target.clusterIP, ForwardIPv6: port.ipv6, UDP: port.udp}
 			if port.udp {
-				ln, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port.number)})
+				ln, err := net.ListenUDP("udp"+family, &net.UDPAddr{IP: loopback, Port: int(port.number)})
 				if err == nil {
 					active[port] = localService{target: target, listener: ln}
-					go serveUDP(ln, socket, target.container, port.number)
+					go serveUDP(ln, socket, req)
 				}
 				continue
 			}
-			ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port.number))))
+			ln, err := net.Listen("tcp"+family, net.JoinHostPort(loopback.String(), strconv.Itoa(int(port.number))))
 			if err != nil {
 				continue
 			}
 			serviceCtx, closeService := context.WithCancel(ctx)
 			active[port] = localService{target, ln, closeService}
-			go serveGuestTCPPort(serviceCtx, ln, socket, shared.Request{Forward: port.number, ID: target.container, ServiceIP: target.clusterIP})
+			go serveGuestTCPPort(serviceCtx, ln, socket, req)
 		}
 	}
 }

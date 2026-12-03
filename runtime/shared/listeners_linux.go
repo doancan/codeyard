@@ -9,11 +9,15 @@ import (
 	"strings"
 )
 
-// WorkloadListeners reports IPv4 TCP and UDP sockets reachable through the guest's
+// WorkloadListeners reports TCP and UDP sockets reachable through the guest's
 // loopback relay. Match socket inodes to the workload even in a shared netns.
 func WorkloadListeners(dir string) (reply ControlReply) {
 	sockets := map[string]bool{}
-	listeners := map[string]uint16{}
+	type listener struct {
+		port uint16
+		ipv6 bool
+	}
+	listeners := map[string]listener{}
 	datagrams := map[string]UDPSocket{}
 	namespaces := map[string]bool{}
 	err := walkWorkloadProcesses(dir, func(proc *os.Root, _ string) error {
@@ -22,8 +26,12 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 			return err
 		}
 		if !namespaces[ns] {
-			for _, proto := range []string{"tcp", "udp"} {
+			for _, proto := range []string{"tcp", "udp", "tcp6", "udp6"} {
+				ipv6 := strings.HasSuffix(proto, "6")
 				table, err := proc.ReadFile("net/" + proto)
+				if ipv6 && os.IsNotExist(err) {
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -33,7 +41,12 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 						continue
 					}
 					address, port, ok := strings.Cut(fields[1], ":")
-					if !ok || (address != "00000000" && address != "0100007F") {
+					if !ok {
+						continue
+					}
+					switch address {
+					case "00000000", "0100007F", "00000000000000000000000000000000", "00000000000000000000000001000000":
+					default:
 						continue
 					}
 					n, err := strconv.ParseUint(port, 16, 16)
@@ -41,12 +54,12 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 						continue
 					}
 					switch {
-					case proto == "tcp" && fields[3] == "0A":
-						listeners[fields[9]] = uint16(n)
-					case proto == "udp":
+					case strings.HasPrefix(proto, "tcp") && fields[3] == "0A":
+						listeners[fields[9]] = listener{uint16(n), ipv6}
+					case strings.HasPrefix(proto, "udp"):
 						inode, err := strconv.ParseUint(fields[9], 10, 64)
 						if err == nil && inode != 0 {
-							datagrams[fields[9]] = UDPSocket{Port: uint16(n), Inode: inode, Connected: fields[2] != "00000000:0000"}
+							datagrams[fields[9]] = UDPSocket{IPv6: ipv6, Port: uint16(n), Inode: inode, Connected: strings.Trim(fields[2], "0:") != ""}
 						}
 					}
 				}
@@ -77,7 +90,11 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 	}
 	for inode, port := range listeners {
 		if sockets[inode] {
-			reply.ListeningTCP = append(reply.ListeningTCP, port)
+			if port.ipv6 {
+				reply.ListeningTCP6 = append(reply.ListeningTCP6, port.port)
+			} else {
+				reply.ListeningTCP = append(reply.ListeningTCP, port.port)
+			}
 		}
 	}
 	for inode, socket := range datagrams {
@@ -85,6 +102,8 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 			reply.UDPSockets = append(reply.UDPSockets, socket)
 		}
 	}
+	slices.Sort(reply.ListeningTCP6)
+	reply.ListeningTCP6 = slices.Compact(reply.ListeningTCP6)
 	slices.Sort(reply.ListeningTCP)
 	reply.ListeningTCP = slices.Compact(reply.ListeningTCP)
 	return

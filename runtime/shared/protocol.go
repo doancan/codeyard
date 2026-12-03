@@ -81,16 +81,18 @@ type Change struct {
 	Kind int
 }
 type UDPSocket struct {
+	IPv6      bool `json:",omitempty"`
 	Port      uint16
 	Inode     uint64
 	Connected bool `json:",omitempty"`
 }
 type ControlReply struct {
-	UDPSockets   []UDPSocket `json:",omitempty"`
-	ListeningTCP []uint16    `json:",omitempty"`
-	Changes      []Change
-	Error        string
-	Processes    [][]string
+	ListeningTCP6 []uint16    `json:",omitempty"`
+	UDPSockets    []UDPSocket `json:",omitempty"`
+	ListeningTCP  []uint16    `json:",omitempty"`
+	Changes       []Change
+	Error         string
+	Processes     [][]string
 }
 
 // ArchivePutOwned extracts the numeric ownership recorded in each tar header.
@@ -121,6 +123,7 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	ForwardIPv6          bool     `json:",omitempty"`
 	NetworkPeer          string   `json:",omitempty"`
 	HostsOwner           string   `json:",omitempty"`
 	ExtraHosts           []string `json:",omitempty"`
