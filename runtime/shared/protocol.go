@@ -42,6 +42,7 @@ type Input struct {
 	EOF  bool
 }
 type Attachment struct {
+	MacAddress                string `json:",omitempty"`
 	OmitBridgeIPv4            bool   `json:",omitempty"`
 	IsolatePeers              bool   `json:",omitempty"`
 	MTU                       int    `json:",omitempty"`
@@ -159,6 +160,7 @@ type Request struct {
 	Hostname, Domainname string
 	DNSConfig
 	Internal           bool         `json:",omitempty"`
+	MacAddress         string       `json:",omitempty"`
 	ProjectTag         uint16       `json:",omitempty"`
 	IPv6CIDR           string       `json:",omitempty"`
 	SeedVolume         *Volume      `json:",omitempty"`

@@ -179,8 +179,11 @@ func addNativeInterface(a shared.Attachment) (result error) {
 	if err != nil || !addr.Is4() {
 		return fmt.Errorf("invalid native IPv4 endpoint %q", a.Address)
 	}
-	mac := shared.ProjectMAC(net.IP(addr.AsSlice())).String()
-	if err := nativeIP("link", "set", name, "address", mac, "up"); err != nil {
+	mac, err := shared.EndpointMAC(net.IP(addr.AsSlice()), a.MacAddress)
+	if err != nil {
+		return err
+	}
+	if err := nativeIP("link", "set", name, "address", mac.String(), "up"); err != nil {
 		return err
 	}
 	if err := nativeIP("addr", "add", fmt.Sprintf("%s/%d", a.Address, a.Prefix), "dev", name); err != nil {

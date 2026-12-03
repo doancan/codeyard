@@ -59,7 +59,11 @@ func addDedicatedPort(ep shared.Attachment) error {
 	if err != nil {
 		return err
 	}
-	link := &netlink.Vlan{LinkAttrs: netlink.LinkAttrs{MTU: ep.MTU, Name: fmt.Sprintf("eth%d", ep.Tag), ParentIndex: parent.Attrs().Index, HardwareAddr: shared.ProjectMAC(ip)}, VlanId: int(ep.Tag)}
+	mac, err := shared.EndpointMAC(ip, ep.MacAddress)
+	if err != nil {
+		return err
+	}
+	link := &netlink.Vlan{LinkAttrs: netlink.LinkAttrs{MTU: ep.MTU, Name: fmt.Sprintf("eth%d", ep.Tag), ParentIndex: parent.Attrs().Index, HardwareAddr: mac}, VlanId: int(ep.Tag)}
 	if err = netlink.LinkAdd(link); err != nil {
 		return err
 	}

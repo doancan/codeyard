@@ -432,7 +432,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			return 125, ctx.Err()
 		}
 	}
-	ns, release, err := attachNetwork(req.ID, req.NetworkPeer, req.HostNetwork, shared.Attachment{OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
+	ns, release, err := attachNetwork(req.ID, req.NetworkPeer, req.HostNetwork, shared.Attachment{MacAddress: req.MacAddress, OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
 	if err != nil {
 		return 125, err
 	}

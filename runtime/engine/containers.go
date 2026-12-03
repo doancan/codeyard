@@ -79,6 +79,7 @@ type hostConfig struct {
 	SecurityOpt                            []string
 }
 type spec struct {
+	MacAddress   string              `json:",omitempty"`
 	ExposedPorts map[string]struct{} `json:",omitempty"`
 	Volumes      map[string]struct{} `json:",omitempty"`
 	StopSignal   string              `json:",omitempty"`
@@ -152,6 +153,7 @@ type container struct {
 	ImageID                           string
 	NetworkID, IPAddress, IPv6Address string
 	Aliases                           []string
+	MacAddress                        string          `json:",omitempty"`
 	RequestedAddresses                *addressRequest `json:",omitempty"`
 	DefaultNAT                        bool            `json:",omitempty"`
 	NetworkDetached                   bool            `json:",omitempty"`

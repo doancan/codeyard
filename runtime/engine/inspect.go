@@ -1,11 +1,9 @@
 package main
 
 import (
-	"codeyard/runtime/shared"
 	"crypto/sha256"
 	"fmt"
 	"maps"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +26,7 @@ func (e *engine) networkDetails(n *projectNetwork) any {
 		for _, ep := range c.endpoints() {
 			if ep.NetworkID == n.ID {
 				members[c.ID] = object{"Name": c.Name, "EndpointID": endpointID(c.ID, n.ID),
-					"MacAddress":  shared.ProjectMAC(net.ParseIP(ep.IPAddress)).String(),
+					"MacAddress":  ep.hardwareAddress(),
 					"IPv4Address": fmt.Sprintf("%s/%d", ep.IPAddress, prefix.Bits()), "IPv6Address": ep.ipv6CIDR(n)}
 			}
 		}
@@ -48,7 +46,7 @@ func (e *engine) networksFor(c *container) object {
 	for _, ep := range c.endpoints() {
 		if n := e.networks[ep.NetworkID]; n != nil {
 			prefix, gw := n.pool()
-			settings := object{"NetworkID": n.ID, "IPAddress": ep.IPAddress, "IPPrefixLen": prefix.Bits(), "Gateway": gw.String(), "Aliases": ep.Aliases, "EndpointID": endpointID(c.ID, n.ID), "MacAddress": shared.ProjectMAC(net.ParseIP(ep.IPAddress)).String()}
+			settings := object{"NetworkID": n.ID, "IPAddress": ep.IPAddress, "IPPrefixLen": prefix.Bits(), "Gateway": gw.String(), "Aliases": ep.Aliases, "EndpointID": endpointID(c.ID, n.ID), "MacAddress": ep.hardwareAddress()}
 			if ep.IPAMConfig != nil {
 				settings["IPAMConfig"] = ep.IPAMConfig
 			}
