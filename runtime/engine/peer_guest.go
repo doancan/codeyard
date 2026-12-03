@@ -95,13 +95,19 @@ func (e *engine) prepareGuestImage(c *container, img imageRecord) error {
 	return err
 }
 
-func groupCompatible(c *container) error {
+func (e *engine) groupCompatible(c *container) error {
 	if c.Spec.buildxWorker() || c.Spec.Labels[machineLabel] != "" || c.Spec.Labels[clusterLabel] == "1" {
 		return fmt.Errorf("a dedicated peer VM requires application containers")
 	}
 	for _, m := range c.mounts() {
 		if m.Type == "volume" {
-			return fmt.Errorf("named volumes cannot yet be attached to a dedicated peer VM")
+			resolved, err := e.resolveVolumeMount(m)
+			if err != nil {
+				return err
+			}
+			if resolved.Type == "volume" && resolved.nfs == nil {
+				return fmt.Errorf("local ext4 volumes cannot yet be attached to a dedicated peer VM")
+			}
 		}
 	}
 	_, err := sharedVolumes(c.Spec.HostConfig)
@@ -109,14 +115,14 @@ func groupCompatible(c *container) error {
 }
 
 func (e *engine) assignDedicatedPeer(c, peer *container) error {
-	if err := groupCompatible(c); err != nil {
+	if err := e.groupCompatible(c); err != nil {
 		return err
 	}
 	if peer.PeerGroup != "" {
 		c.PeerGroup = peer.PeerGroup
 		return nil
 	}
-	if err := groupCompatible(peer); err != nil {
+	if err := e.groupCompatible(peer); err != nil {
 		return err
 	}
 	if peer.Status != "created" || peer.archiveDone != nil {
