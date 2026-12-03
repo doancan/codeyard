@@ -65,7 +65,7 @@ func (r buildSourceRequest) dockerfileAliases(contexts map[string]string, src io
 	env := nativePlatformArgs(r.platform, target, overrides)
 	lex := shell.NewLex(tree.EscapeToken)
 	for _, arg := range args {
-		env, err = buildArgEnv(&arg, env, overrides, nil, lex)
+		env, err = buildArgEnv(&arg, env, overrides, nil, dockerfileExpansion{lex: lex})
 		if err != nil {
 			return err
 		}

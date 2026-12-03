@@ -26,12 +26,12 @@ import (
 )
 
 // ARG declarations update the expansion environment without changing image ENV.
-func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[string]string, globals shell.EnvGetter, lex *shell.Lex) ([]string, error) {
+func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[string]string, globals shell.EnvGetter, lex dockerfileExpansion) ([]string, error) {
 	for _, arg := range command.Args {
 		value, found := overrides[arg.Key]
 		if !found && arg.Value != nil {
 			var err error
-			value, _, err = lex.ProcessWord(*arg.Value, shell.EnvsFromSlice(env))
+			value, err = lex.word(*arg.Value, shell.EnvsFromSlice(env))
 			if err != nil {
 				return nil, err
 			}
@@ -40,14 +40,22 @@ func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[s
 			value, found = globals.Get(arg.Key)
 		}
 		if found {
-			env = imageEnvironment(env, []string{arg.Key + "=" + value})
+			var err error
+			env, err = lex.environment(env, []string{arg.Key + "=" + value})
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return env, nil
 }
 
 // Build from a local base, starting a guest only when a reachable step executes RUN.
-func buildNative(root string, args []string, allowBuildKit bool) (resultErr error) {
+func buildNative(root string, args []string, allowBuildKit bool) error {
+	return buildNativeWithTextLimit(root, args, allowBuildKit, nativeTextLimit)
+}
+
+func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, remaining int64) (resultErr error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
@@ -207,7 +215,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		return err
 	}
 	globalEnv := nativePlatformArgs(wanted, *selected, overrides)
-	lex := shell.NewLex(tree.EscapeToken)
+	lex := dockerfileExpansion{shell.NewLex(tree.EscapeToken), &remaining}
 	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
 		record.logMessage(fmt.Sprintf("line %d: %s", nodes[0].StartLine, nodes[0].Original))
 		cmd, err := instructions.ParseCommand(nodes[0])
@@ -420,6 +428,15 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		case stage.parent >= 0:
 			parent := results[stage.parent]
 			img = parent.image
+			// The OCI config includes environment, labels, history and layer
+			// identifiers. Its serialized size is the unit for inherited metadata.
+			raw, err := img.RawConfigFile()
+			if err != nil {
+				return err
+			}
+			if err := lex.charge(int64(len(raw)) + textBytes(parent.env)); err != nil {
+				return fmt.Errorf("line %d: %w", stage.from.StartLine, err)
+			}
 			changed = parent.changed
 			changed.Config = *changed.Config.DeepCopy()
 			expansion = slices.Clone(parent.env)
@@ -474,8 +491,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 				switch instruction := cmd.(type) {
 				case *instructions.CopyCommand:
 					err = instruction.Expand(func(word string) (string, error) {
-						value, _, err := lex.ProcessWord(word, shell.EnvsFromSlice(expansion))
-						return value, err
+						return lex.word(word, shell.EnvsFromSlice(expansion))
 					})
 					if err == nil {
 						var source v1.Image
@@ -507,7 +523,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 				history.EmptyLayer = false
 			} else {
 				changes := commitChanges{escape: tree.EscapeToken, commands: []instructions.Command{cmd}}
-				expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals, &cmdSet)
+				expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals, &cmdSet, lex)
 				if err != nil {
 					return err
 				}
@@ -568,13 +584,14 @@ func nativePlatformArgs(target, stage string, overrides map[string]string) []str
 }
 
 type nativeStage struct {
-	id       int
-	sources  map[string]int
-	from     *parser.Node
-	platform string
-	base     string
-	parent   int
-	nodes    []*parser.Node
+	id               int
+	sources          map[string]int
+	from             *parser.Node
+	platform         string
+	platformResolved bool
+	base             string
+	parent           int
+	nodes            []*parser.Node
 }
 
 type nativeStageResult struct {
@@ -604,7 +621,7 @@ type nativeStageGraph struct {
 	target int
 }
 
-func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex *shell.Lex) (*nativeStageGraph, error) {
+func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex dockerfileExpansion) (*nativeStageGraph, error) {
 	var stages []nativeStage
 	names := make(map[string]int)
 	for _, node := range nodes {
@@ -621,7 +638,7 @@ func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvG
 			return nil, err
 		}
 		from := parsed.(*instructions.Stage)
-		base, _, err := lex.ProcessWord(from.BaseName, globals)
+		base, err := lex.word(from.BaseName, globals)
 		if err != nil {
 			return nil, err
 		}
@@ -652,7 +669,7 @@ func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvG
 }
 
 // Include sources introduced by inherited triggers before ordering dependencies.
-func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inherited map[int][]*parser.Node) ([]nativeStage, error) {
+func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex dockerfileExpansion, inherited map[int][]*parser.Node) ([]nativeStage, error) {
 	var chain []nativeStage
 	done := make(map[int]bool)
 	var visit func(int) error
@@ -671,8 +688,8 @@ func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inh
 		if len(stage.from.Flags) > 0 && (len(stage.from.Flags) != 1 || stage.platform == "") {
 			return fmt.Errorf("line %d: FROM flags require codeyard-runtime build --builder buildkit", stage.from.StartLine)
 		}
-		if stage.platform != "" {
-			p, _, err := lex.ProcessWord(stage.platform, globals)
+		if stage.platform != "" && !stage.platformResolved {
+			p, err := lex.word(stage.platform, globals)
 			if err != nil {
 				return err
 			}
@@ -683,6 +700,8 @@ func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inh
 			if err != nil {
 				return fmt.Errorf("line %d: %w", stage.from.StartLine, err)
 			}
+			g.stages[i].platform = stage.platform
+			g.stages[i].platformResolved = true
 		}
 		if triggers := inherited[i]; len(triggers) > 0 {
 			stage.nodes = append(triggers, stage.nodes...)
