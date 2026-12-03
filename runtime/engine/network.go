@@ -64,6 +64,7 @@ func (n *projectNetwork) mtu() int {
 
 type addressRequest struct{ IPv4Address, IPv6Address string }
 type endpoint struct {
+	MacAddress                        string          `json:",omitempty"`
 	IPAMConfig                        *addressRequest `json:",omitempty"`
 	NetworkID, IPAddress, IPv6Address string
 	Aliases                           []string
@@ -128,12 +129,15 @@ func (e *engine) assignNetwork(c *container) error {
 		}
 	}
 	points := c.Spec.NetworkingConfig.EndpointsConfig
+	if c.Spec.MacAddress != "" && (name == "none" || name == "host" || c.joinsNetwork()) {
+		return fmt.Errorf("a MAC address requires a bridge endpoint")
+	}
 	if name == "host" {
 		if !c.supportsWorkloadControls() || c.Spec.Labels[machineLabel] != "" {
 			return fmt.Errorf("host networking requires an application container")
 		}
 		for key, ep := range points {
-			if key != "host" || ep != nil && (ep.IPAMConfig != nil || len(ep.Aliases) > 0) {
+			if key != "host" || ep != nil && (ep.IPAMConfig != nil || ep.MacAddress != "" || len(ep.Aliases) > 0) {
 				return fmt.Errorf("host networking cannot be combined with project endpoints")
 			}
 		}
@@ -164,7 +168,7 @@ func (e *engine) assignNetwork(c *container) error {
 		for key := range points {
 			name = key
 		}
-		requested := points[name]
+		requested := primaryEndpoint(points[name], c.Spec.MacAddress)
 		if n, _ := e.resolveNetwork(name); n != nil && n.Name == "bridge" {
 			name = "bridge"
 		}
@@ -176,7 +180,7 @@ func (e *engine) assignNetwork(c *container) error {
 			return nil
 		case "", "default", "bridge":
 			if !c.sharedGuest() && c.Backend != "native" {
-				if ep := requested; ep != nil && (len(ep.Aliases) > 0 || ep.IPAMConfig != nil && (ep.IPAMConfig.IPv4Address != "" || ep.IPAMConfig.IPv6Address != "")) {
+				if ep := requested; ep != nil && (ep.MacAddress != "" || len(ep.Aliases) > 0 || ep.IPAMConfig != nil && (ep.IPAMConfig.IPv4Address != "" || ep.IPAMConfig.IPv6Address != "")) {
 					return fmt.Errorf("dedicated static addresses and aliases require a project bridge")
 				}
 				c.DefaultNAT = c.supportsWorkloadControls()
@@ -187,7 +191,7 @@ func (e *engine) assignNetwork(c *container) error {
 		}
 		ep, err := e.allocateEndpoint(name, requested)
 		if err == nil {
-			c.RequestedAddresses = ep.IPAMConfig
+			c.RequestedAddresses, c.MacAddress = ep.IPAMConfig, ep.MacAddress
 			c.NetworkID, c.IPAddress, c.IPv6Address, c.Aliases = ep.NetworkID, ep.IPAddress, ep.IPv6Address, ep.Aliases
 		}
 		return err
@@ -215,7 +219,11 @@ func (e *engine) assignNetwork(c *container) error {
 	}
 	var seen []*projectNetwork
 	for i, key := range names {
-		ep, err := e.allocateEndpoint(key, points[key])
+		requested := points[key]
+		if i == 0 {
+			requested = primaryEndpoint(requested, c.Spec.MacAddress)
+		}
+		ep, err := e.allocateEndpoint(key, requested)
 		if err != nil {
 			return err
 		}
@@ -230,7 +238,7 @@ func (e *engine) assignNetwork(c *container) error {
 		}
 		seen = append(seen, subnet)
 		if i == 0 {
-			c.RequestedAddresses = ep.IPAMConfig
+			c.RequestedAddresses, c.MacAddress = ep.IPAMConfig, ep.MacAddress
 			c.NetworkID, c.IPAddress, c.IPv6Address, c.Aliases = ep.NetworkID, ep.IPAddress, ep.IPv6Address, ep.Aliases
 		} else {
 			c.AdditionalNetworks = append(c.AdditionalNetworks, ep)
@@ -243,7 +251,27 @@ func (c *container) endpoints() []endpoint {
 	if c.NetworkID == "" {
 		return nil
 	}
-	return append([]endpoint{{IPAMConfig: c.RequestedAddresses, NetworkID: c.NetworkID, IPAddress: c.IPAddress, IPv6Address: c.IPv6Address, Aliases: c.Aliases}}, c.AdditionalNetworks...)
+	return append([]endpoint{{MacAddress: c.MacAddress, IPAMConfig: c.RequestedAddresses, NetworkID: c.NetworkID, IPAddress: c.IPAddress, IPv6Address: c.IPv6Address, Aliases: c.Aliases}}, c.AdditionalNetworks...)
+}
+
+// Older Docker API clients supply the primary MAC in Config instead of EndpointsConfig.
+func primaryEndpoint(ep *endpoint, legacy string) *endpoint {
+	if legacy == "" || ep != nil && ep.MacAddress != "" {
+		return ep
+	}
+	var result endpoint
+	if ep != nil {
+		result = *ep
+	}
+	result.MacAddress = legacy
+	return &result
+}
+
+func (ep endpoint) hardwareAddress() string {
+	if ep.MacAddress != "" {
+		return ep.MacAddress
+	}
+	return shared.ProjectMAC(net.ParseIP(ep.IPAddress)).String()
 }
 
 func (ep endpoint) ipv6CIDR(n *projectNetwork) string {
@@ -265,6 +293,13 @@ func (e *engine) allocateEndpoint(name string, requested *endpoint) (endpoint, e
 				return ep, fmt.Errorf("invalid network alias %q", alias)
 			}
 		}
+		if requested.MacAddress != "" {
+			mac, err := shared.EndpointMAC(nil, requested.MacAddress)
+			if err != nil {
+				return ep, err
+			}
+			ep.MacAddress = mac.String()
+		}
 		ep.Aliases = requested.Aliases
 		ep.IPAMConfig = requested.IPAMConfig
 	}
@@ -272,6 +307,16 @@ func (e *engine) allocateEndpoint(name string, requested *endpoint) (endpoint, e
 	for _, other := range e.containers {
 		for _, p := range other.endpoints() {
 			if p.NetworkID == n.ID {
+				if ep.MacAddress != "" && ep.MacAddress == p.hardwareAddress() {
+					return ep, fmt.Errorf("MAC address %s is already allocated on %s", ep.MacAddress, n.Name)
+				}
+				// A custom address can occupy a future IP-derived default.
+				if ep.MacAddress == "" && strings.HasPrefix(p.MacAddress, "02:cd:") {
+					mac, err := net.ParseMAC(p.MacAddress)
+					if err == nil {
+						used[net.IP(mac[2:]).String()] = true
+					}
+				}
 				used[p.IPAddress] = true
 				used[p.IPv6Address] = true
 			}
@@ -598,7 +643,7 @@ func (e *engine) wire(c *container, cmd *exec.Cmd) (func(), error) {
 		}
 		t.attach(n, tag)
 		prefix, _ := n.pool()
-		attachments = append(attachments, shared.Attachment{MTU: n.mtu(), Internal: n.Internal, IPv6CIDR: ep.ipv6CIDR(n), Address: ep.IPAddress, Prefix: prefix.Bits(), Tag: tag})
+		attachments = append(attachments, shared.Attachment{MacAddress: ep.MacAddress, MTU: n.mtu(), Internal: n.Internal, IPv6CIDR: ep.ipv6CIDR(n), Address: ep.IPAddress, Prefix: prefix.Bits(), Tag: tag})
 	}
 	if err := e.writeContainerHosts(c); err != nil {
 		closePort()

@@ -300,6 +300,10 @@ func (ns *networkNS) attachInterface(ep shared.Attachment) error {
 	if ip == nil {
 		return fmt.Errorf("invalid project IP: %s", addr)
 	}
+	mac, macErr := shared.EndpointMAC(ip, ep.MacAddress)
+	if macErr != nil {
+		return macErr
+	}
 	gateway := net.IPv4(ip[0], ip[1], ip[2], 1)
 	if ep.Gateway != "" {
 		gateway = net.ParseIP(ep.Gateway).To4()
@@ -384,7 +388,7 @@ func (ns *networkNS) attachInterface(ep shared.Attachment) error {
 	if err == nil {
 		eth, err = ns.handle.LinkByName(iface)
 		if err == nil {
-			err = ns.handle.LinkSetHardwareAddr(eth, shared.ProjectMAC(ip))
+			err = ns.handle.LinkSetHardwareAddr(eth, mac)
 		}
 		if err == nil {
 			err = ns.handle.AddrAdd(eth, &netlink.Addr{IPNet: &net.IPNet{IP: ip, Mask: net.CIDRMask(prefix, 32)}})

@@ -12,9 +12,9 @@ import (
 
 func (c *container) setEndpoints(points []endpoint) {
 	c.NetworkID, c.IPAddress, c.IPv6Address, c.Aliases, c.AdditionalNetworks = "", "", "", nil, nil
-	c.RequestedAddresses = nil
+	c.RequestedAddresses, c.MacAddress = nil, ""
 	if len(points) != 0 {
-		c.RequestedAddresses = points[0].IPAMConfig
+		c.RequestedAddresses, c.MacAddress = points[0].IPAMConfig, points[0].MacAddress
 		c.NetworkID, c.IPAddress, c.IPv6Address, c.Aliases = points[0].NetworkID, points[0].IPAddress, points[0].IPv6Address, points[0].Aliases
 		c.AdditionalNetworks = points[1:]
 	}
@@ -128,7 +128,7 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 		}
 		if err == nil {
 			egress := e.needsEgress(c, after)
-			op := shared.Control{NoEgress: !egress, Action: action, Last: len(after) == 0 && !c.DefaultNAT, Attachment: &shared.Attachment{OmitBridgeIPv4: n.omitBridgeIPv4(), IsolatePeers: n.isolatePeers(), MTU: n.mtu(), Internal: n.Internal, Tag: tag,
+			op := shared.Control{NoEgress: !egress, Action: action, Last: len(after) == 0 && !c.DefaultNAT, Attachment: &shared.Attachment{MacAddress: ep.MacAddress, OmitBridgeIPv4: n.omitBridgeIPv4(), IsolatePeers: n.isolatePeers(), MTU: n.mtu(), Internal: n.Internal, Tag: tag,
 				IPv6CIDR: ep.ipv6CIDR(n), Network: n.ID, Address: ep.IPAddress, Prefix: prefix.Bits(), Gateway: gw.String(),
 			}}
 			_, err = e.controlWorkload(c, op)
