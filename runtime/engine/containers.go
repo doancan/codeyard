@@ -56,6 +56,7 @@ func (m mount) subpath() string {
 
 type hostConfig struct {
 	ConsoleSize [2]uint16
+	VolumesFrom []string          `json:",omitempty"`
 	Links       []string          `json:",omitempty"`
 	ExtraHosts  []string          `json:",omitempty"`
 	Tmpfs       map[string]string `json:",omitempty"`
@@ -120,6 +121,7 @@ type container struct {
 	runningNetworkOwner               *container // Original owner of a joined namespace for this run.
 	fileKeys                          []string
 	PendingVolumeMounts               []mount         `json:",omitempty"`
+	InheritedMounts                   map[string]bool `json:",omitempty"`
 	AnonymousVolumes                  map[string]bool `json:",omitempty"`
 	Health                            *healthState    `json:",omitempty"`
 	HealthShell                       []string        `json:",omitempty"`
