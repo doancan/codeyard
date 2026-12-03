@@ -13,7 +13,7 @@ import (
 )
 
 // Each loopback peer keeps one connected guest UDP socket, preserving its source port across packets.
-func serveUDP(listener *net.UDPConn, socket, id string, port uint16) {
+func serveUDP(listener *net.UDPConn, socket string, request shared.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var mu sync.Mutex
@@ -39,7 +39,7 @@ func serveUDP(listener *net.UDPConn, socket, id string, port uint16) {
 				stop := context.AfterFunc(ctx, func() { conn.Close() })
 				defer stop()
 				conn.SetDeadline(time.Now().Add(3 * time.Second))
-				if json.NewEncoder(conn).Encode(shared.Request{ID: id, Forward: port, UDP: true}) != nil {
+				if json.NewEncoder(conn).Encode(request) != nil {
 					return
 				}
 				var ready [1]byte

@@ -144,7 +144,7 @@ func (e *engine) listenPublishedPorts(c *container, socket string, dedicated boo
 				}
 				resolved[private][i] = binding{HostIP: b.HostIP, HostPort: strconv.Itoa(ln.LocalAddr().(*net.UDPAddr).Port)}
 				listeners = append(listeners, ln)
-				go serveUDP(ln, socket, c.ID, uint16(port))
+				go serveUDP(ln, socket, shared.Request{ID: c.ID, Forward: uint16(port), UDP: true})
 				continue
 			}
 			ln, err := net.Listen("tcp4", net.JoinHostPort(b.HostIP, b.HostPort))
