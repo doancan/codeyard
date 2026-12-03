@@ -65,6 +65,13 @@ func engineStatus(root string, args []string) (int, error) {
 	code := 0
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 		result.Engine, result.engineActivity, code = "offline", nil, 1
+		stopped, err := engineStopped(root)
+		if err != nil {
+			return 0, err
+		}
+		if stopped {
+			result.Engine = "stopped"
+		}
 	} else if err != nil {
 		return 0, err
 	}

@@ -39,9 +39,9 @@ func (policy restartPolicy) retries(code, count int) bool {
 }
 
 // Restore previously started workloads after both containers and networks are loaded.
-func (e *engine) restorePolicies() {
+func (e *engine) restorePolicies(held map[string]bool) {
 	for _, c := range e.containers {
-		if c.Status != "exited" || c.Started.IsZero() {
+		if c.Status != "exited" || c.Started.IsZero() || held != nil && !held[c.ID] {
 			continue
 		}
 		switch c.Spec.HostConfig.RestartPolicy.Name {
@@ -83,6 +83,12 @@ func (e *engine) scheduleRetry(c *container) {
 		if c.retry != timer {
 			return
 		}
+		// A restored sidecar needs its owner to have created the namespace.
+		// Waiting for another pending attempt does not consume retry budget.
+		if c.joinsNetwork() && e.peerStarting(c) {
+			timer.Reset(100 * time.Millisecond)
+			return
+		}
 		c.retry = nil // The timer fired. Keep waiters registered through the next run.
 		if e.shuttingDown.Load() || e.containers[c.ID] != c {
 			return
@@ -93,6 +99,24 @@ func (e *engine) scheduleRetry(c *container) {
 		}
 	})
 	c.retry = timer
+}
+
+func (e *engine) peerStarting(c *container) bool {
+	peer := e.containers[c.networkPeer()]
+	if peer == nil {
+		return false
+	}
+	if peer.retry != nil {
+		return true
+	}
+	if peer.Status == "running" && peer.prepared != nil {
+		select {
+		case <-peer.prepared.ready:
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func (e *engine) manualStart(c *container) error {
