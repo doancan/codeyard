@@ -559,8 +559,22 @@ func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Requ
 		if req.UDP {
 			shared.RelayDatagrams(peer, conn, conn)
 		} else {
-			go func() { io.Copy(peer, conn); peer.(*net.TCPConn).CloseWrite() }()
+			sent := make(chan struct{})
+			go func() { io.Copy(peer, conn); peer.(*net.TCPConn).CloseWrite(); close(sent) }()
 			io.Copy(conn, peer)
+			// A blocking vsock read holds the file descriptor open. Signal
+			// EOF explicitly so a client waiting for a response can finish.
+			switch stream := conn.(type) {
+			case *os.File:
+				raw, err := stream.SyscallConn()
+				if err == nil {
+					raw.Control(func(fd uintptr) { unix.Shutdown(int(fd), unix.SHUT_WR) })
+				}
+			case io.Closer:
+				// yamux Close sends FIN while the stream remains readable.
+				stream.Close()
+			}
+			<-sent
 		}
 		return true
 	}
