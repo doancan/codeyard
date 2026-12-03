@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -98,4 +101,53 @@ func TestPrivateRegistryPull(t *testing.T) {
 		t.Fatalf("unexpected target manifest %v: %v", fetched, err)
 	}
 
+}
+
+func TestClosingPullStreamCancelsRegistryRequest(t *testing.T) {
+	arrived := make(chan struct{})
+	stopped := make(chan struct{})
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if !strings.Contains(r.URL.Path, "/manifests/") {
+			http.NotFound(w, r)
+			return
+		}
+		close(arrived)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-time.After(4 * time.Second):
+		}
+	}))
+	defer reg.Close()
+	e := &engine{root: t.TempDir()}
+	server := httptest.NewServer(e)
+	defer server.Close()
+	image := strings.TrimPrefix(reg.URL, "http://") + "/panel/cancel:latest"
+	res, err := server.Client().Post(server.URL+"/images/create?progress=1&fromImage="+url.QueryEscape(image), "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var first struct{ Status string }
+	if err := json.NewDecoder(res.Body).Decode(&first); err != nil || first.Status != "Resolving" {
+		t.Fatalf("first update: %v %v", first, err)
+	}
+	select {
+	case <-arrived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("registry never received the pull")
+	}
+	res.Body.Close()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("registry download continued after client disconnected")
+	}
+	if _, err := readImage(filepath.Join(e.root, "images"), image); err == nil {
+		t.Fatal("cancelled image appeared in inventory")
+	}
 }

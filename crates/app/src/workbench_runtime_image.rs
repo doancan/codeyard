@@ -65,6 +65,9 @@ impl Workbench {
             }
         }
         page = page.child(header).child(facts);
+        if local.pull.status.is_some() {
+            page = page.child(self.pull_controls(p, cx));
+        }
         if let Some(err) = &local.error {
             page = page.child(div().text_color(c(p.warning)).child(err.clone()));
         }
@@ -77,12 +80,12 @@ impl Workbench {
             move |w, win, cx| w.open_create_form(&name, win, cx)
         }));
         if !row.bundled && name != "alpine:3.22.8" {
-            if name != &row.id {
+            if name != &row.id && local.pull.task.is_none() {
                 let pull = crate::i18n::t("Pull again");
                 actions = actions.child(control("image-pull".into(), pull, pull.into(), false, p, cx, {
                     let name = name.clone();
                     let platform = row.detail.clone();
-                    move |w, _, cx| w.local_request(Request::PullImage(name.clone(), platform.clone()), cx)
+                    move |w, _, cx| w.start_image_pull(name.clone(), platform.clone(), cx)
                 }));
             }
             if row.used_by.is_empty() {

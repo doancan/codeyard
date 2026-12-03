@@ -497,3 +497,52 @@ fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
     assert_eq!(response.stdout, b"ui-web\n");
     assert!(std::process::Command::new(engine).arg("shutdown").status().unwrap().success());
 }
+
+#[gpui::test]
+#[ignore = "requires a disposable runtime store and CODEYARD_TEST_PULL_IMAGE pointing to a paced test registry with Linux arm64 Alpine"]
+fn registry_image_pull_can_be_cancelled_and_retried(cx: &mut gpui::TestAppContext) {
+    let _language = crate::i18n::LangGuard::set("en");
+    let reference = std::env::var("CODEYARD_TEST_PULL_IMAGE").unwrap();
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.exists());
+    request(Request::Boot).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 10, id, |cx| cx.debug_bounds(id).is_some());
+        let button = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-2");
+    let start = |cx: &mut gpui::VisualTestContext| {
+        press(cx, "pull-open");
+        cx.simulate_input(&reference);
+        press(cx, "pull-submit");
+    };
+    start(cx);
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        20,
+        "live download byte count",
+        |cx| wb.read_with(cx, |w, _| format!("{:?}", w.remote.docker.local.pull.status)),
+        |cx| wb.read_with(cx, |w, _| w.remote.docker.local.pull.status.as_deref().is_some_and(|text| text.contains("Downloading") && text.contains("MiB"))),
+    );
+    press(cx, "pull-cancel");
+    crate::qa_integration_tests::wait_secs(cx, 10, "pull cancellation", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.pull.status.as_deref().is_some_and(|text| text.ends_with("Cancelled")))
+    });
+    let client = engine_client().unwrap();
+    assert_eq!(client.get(format!("{ENGINE}/images/{reference}/json")).send().unwrap().status(), reqwest::StatusCode::NOT_FOUND);
+    start(cx);
+    crate::qa_integration_tests::wait_secs(cx, 60, "downloaded image in inventory", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|data| data.images.iter().any(|row| row.name == reference)))
+    });
+    let output = std::process::Command::new(host::codeyard_runtime_helper("codeyard-runtime"))
+        .args(["run", "--rm", &reference, "echo", "panel-pull-verified"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"panel-pull-verified\n");
+}

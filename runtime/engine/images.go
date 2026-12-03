@@ -311,9 +311,9 @@ func registryAuth(header string) (remote.Option, error) {
 
 // Cache a flattened image as opaque, read-only disk bytes. Only Linux extracts it.
 func pull(ctx context.Context, dir, image string, refresh bool, auth remote.Option) (imageRecord, error) {
-	return pullPlatform(ctx, dir, image, refresh, auth, "")
+	return pullPlatform(ctx, dir, image, refresh, auth, "", nil)
 }
-func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth remote.Option, platform string) (imageRecord, error) {
+func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth remote.Option, platform string, progress *pullProgress) (imageRecord, error) {
 	wanted, err := normalPlatform(platform)
 	if err != nil {
 		return imageRecord{}, err
@@ -347,7 +347,7 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 			if _, ok := ref.(name.Digest); ok {
 				source = repo.Digest(ref.Identifier())
 			}
-			record, err := fetchImage(ctx, dir, ref, source, wanted, mirror.Scheme+"://"+mirror.Host, remote.WithAuth(authn.Anonymous), remote.WithTransport(mirrorTransport{mirror}))
+			record, err := fetchImage(ctx, dir, ref, source, wanted, mirror.Scheme+"://"+mirror.Host, progress, remote.WithAuth(authn.Anonymous), remote.WithTransport(mirrorTransport{mirror}))
 			if err == nil {
 				return record, nil
 			}
@@ -356,10 +356,10 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 			}
 		}
 	}
-	return fetchImage(ctx, dir, ref, ref, wanted, "", auth)
+	return fetchImage(ctx, dir, ref, ref, wanted, "", progress, auth)
 }
 
-func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wanted, mirror string, options ...remote.Option) (imageRecord, error) {
+func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wanted, mirror string, progress *pullProgress, options ...remote.Option) (imageRecord, error) {
 	options = append(options, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: strings.TrimPrefix(wanted, "linux/")}))
 	descriptor, err := remote.Get(source, options...)
 	if err != nil {
@@ -376,12 +376,16 @@ func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wan
 	if cfg.OS+"/"+cfg.Architecture != wanted {
 		return imageRecord{}, fmt.Errorf("image does not match %s", wanted)
 	}
-	record, err := storeImage(dir, ref, img, mirror)
+	record, err := storeImageContext(ctx, dir, ref, img, mirror, progress)
 	record.pulledDigest = descriptor.Digest.String()
 	return record, err
 }
 
 func storeImage(dir string, ref name.Reference, img v1.Image, mirror string) (imageRecord, error) {
+	return storeImageContext(context.Background(), dir, ref, img, mirror, nil)
+}
+
+func storeImageContext(ctx context.Context, dir string, ref name.Reference, img v1.Image, mirror string, progress *pullProgress) (imageRecord, error) {
 	config, err := img.ConfigFile()
 	if err != nil {
 		return imageRecord{}, err
@@ -408,6 +412,18 @@ func storeImage(dir string, ref name.Reference, img v1.Image, mirror string) (im
 		if err != nil {
 			return imageRecord{}, err
 		}
+		if progress != nil {
+			manifest, err := img.Manifest()
+			if err != nil {
+				return imageRecord{}, err
+			}
+			var total int64
+			for _, layer := range manifest.Layers {
+				total += layer.Size
+			}
+			progress.phase("Downloading", total)
+			img = progressImage{img, progress}
+		}
 		if err := l.AppendImage(img); err != nil {
 			return imageRecord{}, err
 		}
@@ -432,7 +448,8 @@ func storeImage(dir string, ref name.Reference, img v1.Image, mirror string) (im
 		stream := mutate.Extract(img)
 		defer stream.Close()
 		compressed := gzip.NewWriter(out)
-		if _, err := io.Copy(compressed, stream); err != nil {
+		progress.phase("Extracting", 0)
+		if _, err := io.Copy(compressed, &pullReader{stream, ctx, progress}); err != nil {
 			return imageRecord{}, err
 		}
 		if err := compressed.Close(); err != nil {
@@ -464,6 +481,9 @@ func storeImage(dir string, ref name.Reference, img v1.Image, mirror string) (im
 	r := imageRecord{PullMirror: mirror, Architecture: config.Architecture, ID: hash.String(), Manifest: digest.String(), Config: config.Config, Disk: disk, Size: info.Size()}
 	if ref != nil {
 		r.Reference = ref.Name()
+	}
+	if err := ctx.Err(); err != nil {
+		return r, err
 	}
 	if err := atomicJSON(filepath.Join(dir, hash.Hex+".config.json"), r); err != nil {
 		return r, err

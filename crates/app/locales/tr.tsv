@@ -5754,3 +5754,12 @@ Open scan report	Tarama raporunu aç
 Loading scan results…	Tarama sonuçları yükleniyor…
 No scans yet.	Henüz tarama yok.
 Latest scan · {} matches	Son tarama · {} eşleşme
+Downloading	İndiriliyor
+Extracting	Katmanlar açılıyor
+Resolving	İmaj aranıyor
+Image ready	İmaj hazır
+Pull image	İmajı çek
+Pull image…	İmaj çek…
+Image reference	İmaj referansı
+Invalid image pull response	Geçersiz imaj indirme yanıtı
+Image pull ended before completion	İmaj indirme işlemi tamamlanmadan sona erdi
