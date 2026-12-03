@@ -20,6 +20,10 @@ func (c *container) setEndpoints(points []endpoint) {
 	}
 }
 
+func (e *engine) needsEgress(c *container, points []endpoint) bool {
+	return c.DefaultNAT || slices.ContainsFunc(points, func(p endpoint) bool { return !e.networks[p.NetworkID].Internal })
+}
+
 // Caller holds the engine lock across address allocation and the guest operation.
 func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, action string) {
 	n := e.requestNetwork(w, name)
@@ -41,10 +45,6 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 	}
 	if c.Spec.HostConfig.NetworkMode == "none" || !c.supportsWorkloadControls() {
 		problem(w, 409, "this workload does not support project network changes")
-		return
-	}
-	if c.Backend == "native" && !n.Internal {
-		problem(w, 409, "native bridge membership changes require an internal network")
 		return
 	}
 	if !c.sharedGuest() && (c.Status == "running" && c.trunk == nil || n.Name == "bridge") {
@@ -124,10 +124,25 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 			tag, err = e.shared.projectTag(n)
 		}
 		if err == nil {
-			egress := c.DefaultNAT || slices.ContainsFunc(after, func(p endpoint) bool { return !e.networks[p.NetworkID].Internal })
-			_, err = e.controlWorkload(c, shared.Control{NoEgress: !egress, Action: action, Last: len(after) == 0 && !c.DefaultNAT, Attachment: &shared.Attachment{OmitBridgeIPv4: n.omitBridgeIPv4(), IsolatePeers: n.isolatePeers(), MTU: n.mtu(), Internal: n.Internal, Tag: tag,
+			egress := e.needsEgress(c, after)
+			op := shared.Control{NoEgress: !egress, Action: action, Last: len(after) == 0 && !c.DefaultNAT, Attachment: &shared.Attachment{OmitBridgeIPv4: n.omitBridgeIPv4(), IsolatePeers: n.isolatePeers(), MTU: n.mtu(), Internal: n.Internal, Tag: tag,
 				IPv6CIDR: ep.ipv6CIDR(n), Network: n.ID, Address: ep.IPAddress, Prefix: prefix.Bits(), Gateway: gw.String(),
-			}})
+			}}
+			_, err = e.controlWorkload(c, op)
+			if err == nil && c.uplink != nil && egress != e.needsEgress(c, before) {
+				if egress {
+					err = c.uplink.enable()
+					if err != nil {
+						op.Action = "disconnect"
+						op.NoEgress = true
+						op.Last = len(before) == 0
+						_, undoErr := e.controlWorkload(c, op)
+						err = errors.Join(err, undoErr)
+					}
+				} else {
+					c.uplink.disable()
+				}
+			}
 		}
 		if err == nil && c.trunk != nil {
 			if action == "connect" {

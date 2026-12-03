@@ -32,6 +32,32 @@ http_pid=$!
 trap 'kill "$http_pid" 2>/dev/null || true; wait "$http_pid" 2>/dev/null || true; "$runtime" shutdown >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 for i in {1..50}; do [ -s "$tmp/http-port" ] && break; sleep .1; done
 url="http://$host_ip:$(cat "$tmp/http-port")/"
+docker network create outside >/dev/null
+docker network create second >/dev/null
+test "$(docker run --rm --network outside "${native[@]}" "$image" wget -T 4 -qO- "$url")" = outbound
+mobile=$(docker run -d --network app "${native[@]}" "$image" sleep 180)
+pid=$(docker inspect -f '{{.State.Pid}}' "$mobile")
+# Fail uplink setup in this workload's namespace and verify both the VLAN
+# and persisted endpoint are rolled back before retrying the same operation.
+nsenter -t "$pid" -n ip link add cyuplink type dummy
+if docker network connect outside "$mobile"; then exit 1; fi
+test "$(docker inspect -f '{{len .NetworkSettings.Networks}}' "$mobile")" = 1
+test "$(docker exec "$mobile" ip -o link | grep -c 'eth[0-9]*@cytrunk')" = 1
+nsenter -t "$pid" -n ip link del cyuplink
+docker network connect outside "$mobile"
+test "$(docker exec "$mobile" wget -T 4 -qO- "$url")" = outbound
+docker network connect second "$mobile"
+docker network disconnect outside "$mobile"
+test "$(docker exec "$mobile" wget -T 4 -qO- "$url")" = outbound
+docker network disconnect second "$mobile"
+if docker exec "$mobile" wget -T 2 -qO- "$url"; then exit 1; fi
+if docker exec "$mobile" ip link show cyuplink >/dev/null 2>&1; then exit 1; fi
+docker network connect outside "$mobile"
+test "$(docker exec "$mobile" wget -T 4 -qO- "$url")" = outbound
+test "$(docker inspect -f '{{.State.Pid}}' "$mobile")" = "$pid"
+docker restart -t 0 "$mobile" >/dev/null
+test "$(docker exec "$mobile" wget -T 4 -qO- "$url")" = outbound
+docker rm -f "$mobile" >/dev/null
 for mode in implicit explicit; do
     network=()
     if [ "$mode" = explicit ]; then network=(--network bridge); fi
