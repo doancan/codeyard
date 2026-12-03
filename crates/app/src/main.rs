@@ -1078,7 +1078,7 @@ fn main() {
     crash::install(workbench::crash_dir());
     let args = parse_args();
     // Windows and Linux start Codeyard with an extension's sign-in address: hand it to the running one.
-    if let Some(url) = args.path.as_deref().filter(|p| p.starts_with("codeyard://")) {
+    if let Some(url) = args.path.as_deref().filter(|p| p.starts_with("codeyard://") && sysopen::runtime_link(p).is_none()) {
         std::process::exit(workbench::forward_callback_from_command_line(url));
     }
     if let Some(message) = accept_permissions_misuse(&args) {
@@ -1157,6 +1157,13 @@ fn main() {
                     wb.use_theme(id, window, cx);
                 }
                 if let Some(path) = &args.path {
+                    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+                    if let Some(id) = sysopen::runtime_link(path) {
+                        wb.open_runtime_link(id, cx);
+                    } else {
+                        wb.open_path_at(path, args.goto, window, cx);
+                    }
+                    #[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
                     wb.open_path_at(path, args.goto, window, cx);
                 } else if args.connect.is_none() && reopen.is_none() {
                     wb.restore_last(window, cx);
