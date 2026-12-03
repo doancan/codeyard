@@ -23,7 +23,7 @@ services:
   sidecar:
     image: alpine
     network_mode: "service:main"
-    command: ["sleep", "180"]
+    command: ["nc", "-ll", "-s", "127.0.0.1", "-p", "8788", "-e", "/bin/cat"]
 YAML
 compose=("$(dirname "$engine")/codeyard-compose" --project-name peercheck -f "$tmp/compose.yaml")
 "${compose[@]}" up -d
@@ -48,6 +48,25 @@ docker exec "$main" sh -ec "$echo_check"
 docker rename "$main" peer-renamed
 docker start "$sidecar" >/dev/null
 docker exec "$sidecar" sh -ec "$echo_check"
+# Docker pins the running sidecar to the old namespace. Its own listener
+# survives an owner restart. Restarting the sidecar joins the new namespace.
+namespace() { docker exec "$1" readlink /proc/self/ns/net; }
+old=$(namespace "$main")
+test "$(namespace "$sidecar")" = "$old"
+side_echo='test "$(echo sidecar-alive | nc -w 2 127.0.0.1 8788)" = sidecar-alive'
+docker exec "$main" sh -ec "$side_echo"
+docker restart -t 1 "$main" >/dev/null
+test "$(namespace "$main")" != "$old"
+test "$(namespace "$sidecar")" = "$old"
+docker exec "$sidecar" sh -ec "$side_echo"
+docker exec "$main" sh -ec "$echo_check"
+if docker exec "$sidecar" sh -ec "$echo_check"; then
+    echo "Running sidecar unexpectedly reached the restarted owner" >&2
+    exit 1
+fi
+docker restart -t 1 "$sidecar" >/dev/null
+test "$(namespace "$sidecar")" = "$(namespace "$main")"
+docker exec "$sidecar" sh -ec "$echo_check"
 docker stop "$main" >/dev/null
 docker exec "$sidecar" true
 docker stop "$sidecar" >/dev/null
@@ -55,4 +74,4 @@ if docker start "$sidecar" >/dev/null 2>&1; then
     echo "Started a sidecar with a stopped network owner" >&2
     exit 1
 fi
-echo 'Compose sidecar loopback, namespace identity, restart after rename and stopped owner verified'
+echo 'Compose sidecar loopback, namespace identity, rename, namespace lifetime across restart and stopped owner verified'
