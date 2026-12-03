@@ -123,6 +123,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.browseFiles(w, r)
 	case path == "/codeyard/import-volume" && method == "POST":
 		e.publishImportedVolume(w, r)
+	case path == "/codeyard/engine-wake" && method == "POST":
+		if err := e.wakeSharedVM(); err != nil {
+			problem(w, 500, err)
+			return
+		}
+		w.WriteHeader(204)
 	case path == "/codeyard/engine-status" && method == "GET":
 		reply(w, 200, e.activity())
 	case path == "/codeyard/inventory" && method == "GET":
@@ -158,6 +164,13 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !slices.Equal(active, expected) {
 				e.mu.Unlock()
 				problem(w, 409, "running containers changed")
+				return
+			}
+		}
+		if q.Get("hold") == "1" {
+			if err := e.holdRestarts(); err != nil {
+				e.mu.Unlock()
+				problem(w, 500, err)
 				return
 			}
 		}
@@ -1134,6 +1147,9 @@ func serve(root string, args []string) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("another Codeyard Runtime server owns this store: %w", err)
 	}
+	if stopped, err := engineStopped(root); stopped || err != nil {
+		return err
+	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return fmt.Errorf("socket path already exists: %s", path)
@@ -1181,8 +1197,11 @@ func serve(root string, args []string) error {
 	defer cancel()
 	e.stop = cancel
 	e.mu.Lock()
-	e.restorePolicies()
+	err = e.resumePolicies()
 	e.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	go func() { <-ctx.Done(); server.Close() }()
 	fmt.Fprintln(os.Stderr, "Codeyard Runtime listening on", path)

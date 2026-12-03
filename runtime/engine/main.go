@@ -22,7 +22,7 @@ const dockerCommands = "build ps create start stop restart pause unpause kill wa
 
 func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")
-	fmt.Println("Engine: start, shutdown, engine status [--json], start-at-login [enable|disable], context, doctor, diag, bench")
+	fmt.Println("Engine: start, shutdown, engine start|stop|restart|status [--json], start-at-login [enable|disable], context, doctor, diag, bench")
 	fmt.Println("Workloads: run, exec, compose, buildx, machine, k8s, https, usb")
 	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
@@ -115,12 +115,15 @@ func run() error {
 	if len(os.Args) >= 2 && os.Args[1] == "diag" {
 		return runtimeDiag(root, os.Args[2:])
 	}
-	if len(os.Args) >= 3 && os.Args[1] == "engine" && os.Args[2] == "status" {
-		code, err := engineStatus(root, os.Args[3:])
-		if err != nil {
-			return err
+	if len(os.Args) >= 2 && os.Args[1] == "engine" {
+		if len(os.Args) >= 3 && os.Args[2] == "status" {
+			code, err := engineStatus(root, os.Args[3:])
+			if err != nil {
+				return err
+			}
+			os.Exit(code)
 		}
-		os.Exit(code)
+		return enginePower(root, os.Args[2:])
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "doctor" {
 		code, err := doctor(root, os.Args[2:])
@@ -210,21 +213,7 @@ func run() error {
 			return err
 		}
 		defer starter.Close()
-		socket := filepath.Join(root, "docker.sock")
-		if _, err := os.Stat(socket); os.IsNotExist(err) {
-			return waitForEngineOwner(root, nil)
-		}
-		client := socketHTTP(socket, 5*time.Second)
-		defer client.CloseIdleConnections()
-		res, err := client.Post("http://localhost/codeyard/shutdown", "", nil)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		if res.StatusCode != 204 {
-			return fmt.Errorf("shutdown: %s", res.Status)
-		}
-		return waitForEngineOwner(root, nil)
+		return shutdownLocked(root, false)
 	}
 	if len(os.Args) == 3 && os.Args[1] == "image" {
 		lock, err := lockImages(root, false)

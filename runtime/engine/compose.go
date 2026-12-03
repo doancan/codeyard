@@ -18,54 +18,67 @@ func ensureEngine(root string) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
-	socket := filepath.Join(root, "docker.sock")
+	if readyEngine(root) {
+		return nil
+	}
+	starter, err := lockEngineStart(root)
+	if err != nil {
+		return err
+	}
+	defer starter.Close()
+	return startEngineLocked(root)
+}
+
+func readyEngine(root string) bool {
+	client := socketHTTP(filepath.Join(root, "docker.sock"), time.Second)
+	defer client.CloseIdleConnections()
+	res, err := client.Head("http://localhost/_ping")
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
+func startEngineLocked(root string) error {
+	stopped, err := engineStopped(root)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		return fmt.Errorf("engine is stopped; run codeyard-runtime engine start")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	client := socketHTTP(socket, time.Second)
-	defer client.CloseIdleConnections()
-	ready := func() bool {
-		res, err := client.Head("http://localhost/_ping")
-		if err != nil {
-			return false
-		}
-		res.Body.Close()
-		return res.StatusCode == http.StatusOK
+	ready := func() bool { return readyEngine(root) }
+	// The old listener can disappear while its guests are still saving state.
+	if err := waitForEngineOwner(root, ready); err != nil {
+		return err
 	}
-	if !ready() {
-		starter, err := lockEngineStart(root)
-		if err != nil {
-			return err
+	if ready() {
+		return nil
+	}
+	log, err := os.OpenFile(filepath.Join(root, "engine.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	server := exec.Command(exe, "serve")
+	server.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	server.Stdout, server.Stderr = log, log
+	err = server.Start()
+	log.Close()
+	if err != nil {
+		return err
+	}
+	server.Process.Release()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ready() {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("engine startup failed; see %s", filepath.Join(root, "engine.log"))
 		}
-		defer starter.Close()
-		// The old listener can disappear while its guests are still saving state.
-		if err := waitForEngineOwner(root, ready); err != nil {
-			return err
-		}
-		if ready() {
-			return nil
-		}
-		log, err := os.OpenFile(filepath.Join(root, "engine.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-		if err != nil {
-			return err
-		}
-		server := exec.Command(exe, "serve")
-		server.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		server.Stdout, server.Stderr = log, log
-		err = server.Start()
-		log.Close()
-		if err != nil {
-			return err
-		}
-		server.Process.Release()
-		deadline := time.Now().Add(5 * time.Second)
-		for !ready() {
-			if time.Now().After(deadline) {
-				return fmt.Errorf("engine startup failed; see %s", filepath.Join(root, "engine.log"))
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	return nil
 }
