@@ -20,7 +20,7 @@ tag="$registry/library/$repo:moving"
 printf '{"insecure-registries":["%s"]}\n' "$registry" >"$publisher/daemon.json"
 printf '{"registry-mirrors":["http://%s"],"insecure-registries":["%s"]}\n' "$guest_registry" "$guest_registry" >"$consumer/daemon.json"
 printf 'FROM alpine:3.22.8\nCOPY version /version\n' >"$tmp/base/Dockerfile"
-printf 'FROM %s:moving\nRUN cp /version /built-from\nCMD ["cat","/built-from"]\n' "$repo" >"$tmp/child/Dockerfile"
+printf 'FROM %s:moving AS parent\nRUN cp /version /built-from\nFROM parent\nCMD ["cat","/built-from"]\n' "$repo" >"$tmp/child/Dockerfile"
 publish() (
     export CODEYARD_RUNTIME_STORE="$publisher"
     echo "$1" >"$tmp/base/version"
@@ -53,5 +53,14 @@ second=$("$runtime" inspect --type image --format '{{.Id}}' pull-check:child)
 test "$first" != "$second"
 test "$("$runtime" run --rm --network none "$second")" = second
 test "$("$runtime" run --rm --network none "$first")" = first
+python3 - "$consumer/build-history.json" "$first" "$second" <<'CHECK'
+import json, sys
+with open(sys.argv[1]) as history:
+    records = {row.get("ImageID"): row for row in json.load(history)}
+for image in sys.argv[2:]:
+    row = records[image]
+    # Alpine and the published version file precede the child's RUN.
+    assert row["BaseLayerCount"] == 2 and len(row["Layers"]) == 3, row
+CHECK
 test "$("$runtime" builder status)" = native
 echo "Moved registry tag from $before to $after; both child images returned the expected contents"

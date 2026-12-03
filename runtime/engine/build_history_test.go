@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/v1/random"
 )
 
 func TestConcurrentBuildHistoryKeepsLatestRecords(t *testing.T) {
@@ -127,5 +129,43 @@ func TestBuildLogTailAndRetention(t *testing.T) {
 	}
 	if _, err := os.Stat(buildLogPath(root, b.ID)); !os.IsNotExist(err) {
 		t.Fatal("expired log remained", err)
+	}
+}
+
+func TestBuildKitLayerOriginRequiresMatchingEvidence(t *testing.T) {
+	img, err := random.Image(128, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "base.json")
+	first, second := cfg.RootFS.DiffIDs[0], cfg.RootFS.DiffIDs[1]
+	for _, tc := range []struct {
+		data string
+		want int
+	}{
+		{fmt.Sprintf(`{"base":{"rootfs":{"type":"layers","diff_ids":[%q]}}}`, first.String()), 1},
+		{fmt.Sprintf(`{"base":{"rootfs":{"type":"layers","diff_ids":[%q]}}}`, second.String()), -1},
+		{fmt.Sprintf(`{"frontend":{"rootfs":{"type":"layers","diff_ids":[%q]}}}`, first.String()), -1},
+		{`{"frontend":{"rootfs":{"type":"layers","diff_ids":null}}}`, 0},
+		{`{"base":{}}`, -1},
+		{"", -1},
+	} {
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var b buildRecord
+		b.setOutput("output", img)
+		b.readBuildKitBase(path, img)
+		got := -1
+		if b.BaseLayerCount != nil {
+			got = *b.BaseLayerCount
+		}
+		if got != tc.want {
+			t.Errorf("base count for %s = %d, want %d", tc.data, got, tc.want)
+		}
 	}
 }
