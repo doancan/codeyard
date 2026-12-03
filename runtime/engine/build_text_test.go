@@ -47,3 +47,40 @@ func TestNativeChargesStageInheritance(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeExpansionSizeBoundaries(t *testing.T) {
+	remaining := int64(nativeTextLimit)
+	x := dockerfileExpansion{shell.NewLex('\\'), &remaining}
+	payload := strings.Repeat("a", (4<<20)-2)
+	env := shell.EnvsFromSlice([]string{"VALUE=" + payload})
+	for _, suffix := range []string{" ç", "ab"} {
+		word := "${VALUE}" + suffix
+		_, singleErr := x.word(word, env)
+		_, splitErr := x.words(word, env)
+		wantOverflow := len(payload)+len(suffix) > 4<<20
+		if (singleErr != nil) != wantOverflow || (splitErr != nil) != wantOverflow {
+			t.Fatalf("suffix %q, single %v, split %v", suffix, singleErr, splitErr)
+		}
+	}
+}
+
+func TestNativeStageEnvironmentSize(t *testing.T) {
+	remaining := int64(nativeTextLimit)
+	x := dockerfileExpansion{shell.NewLex('\\'), &remaining}
+	value := strings.Repeat("a", (4<<20)-2)
+	base := []string{"A=" + value, "B=" + value, "C=" + value, "D=" + value}
+	for _, tc := range []struct {
+		change   string
+		overflow bool
+	}{
+		{"A=" + value, false}, // Replacement at exactly 16 MiB.
+		{"A=" + value + "x", true},
+		{"E=", true},
+		{"A", false}, // Unset frees space.
+	} {
+		_, err := x.environment(base, []string{tc.change})
+		if (err != nil) != tc.overflow {
+			t.Fatalf("environment change %c (%d bytes): %v", tc.change[0], len(tc.change), err)
+		}
+	}
+}
