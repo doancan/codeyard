@@ -22,6 +22,10 @@ enum Content {
 }
 impl Panes {
     #[cfg(test)]
+    pub(super) fn file_error(&self) -> Option<&str> {
+        self.content.as_ref()?.as_ref().err().map(String::as_str)
+    }
+    #[cfg(test)]
     pub(super) fn preview_text(&self) -> Option<&str> {
         match self.content.as_ref()? {
             Ok(Content::Text(s)) => Some(s),
@@ -40,9 +44,8 @@ impl Workbench {
         self.remote.docker.local.panes.enter(id, Tab::Terminal);
         let panes = &mut self.remote.docker.local.panes;
         if panes.terminal.as_ref().is_none_or(|term| term.read(cx).has_exited()) {
-            let Ok(exe) = std::env::current_exe() else { return };
             let launch = crate::terminal::Launch {
-                shell: Some(exe.with_file_name("codeyard-runtime").to_string_lossy().into_owned()),
+                shell: Some(host::codeyard_runtime_helper("codeyard-runtime").to_string_lossy().into_owned()),
                 args: Some(vec!["exec".into(), "-it".into(), id.into(), "/bin/sh".into()]),
                 ..Default::default()
             };

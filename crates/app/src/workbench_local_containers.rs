@@ -4,12 +4,12 @@ use super::*;
 mod batch;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
-#[path = "workbench_runtime_scan.rs"]
-mod scan;
 #[path = "workbench_runtime_panes.rs"]
 mod panes;
 #[path = "workbench_runtime_project.rs"]
 mod project;
+#[path = "workbench_runtime_scan.rs"]
+mod scan;
 use crate::a11y_controls::{Control, click_on};
 use crate::input::TextField;
 use reqwest::blocking::Client;
@@ -496,6 +496,10 @@ impl Workbench {
     }
 
     pub(crate) fn local_runtime_page(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.remote.docker.local.inventory.is_none() && !host::codeyard_runtime_helper("codeyard-runtime-engine").is_file() {
+            return false;
+        }
         !self.remote.host.is_remote() && self.remote.docker.monitor.host.is_none() && matches!(self.remote.conn, Conn::Local)
     }
 
@@ -602,7 +606,6 @@ impl Workbench {
         }
         if listing && !local.working {
             if section == Section::Compose {
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 if let Some(file) = self.active_root(cx).and_then(|r| {
                     ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"]
                         .iter()
@@ -984,9 +987,15 @@ impl Workbench {
                             let selector = selector.to_owned();
                             let cid = id.clone();
                             let https = crate::i18n::t("Open local HTTPS");
-                            metadata = metadata.child(control(format!("runtime-https-{selector}"), https, format!("{https} {selector}"), false, p, cx, move |w, _, cx| {
-                                w.open_runtime_https(cid.clone(), selector.clone(), cx)
-                            }));
+                            metadata = metadata.child(control(
+                                format!("runtime-https-{selector}"),
+                                https,
+                                format!("{https} {selector}"),
+                                false,
+                                p,
+                                cx,
+                                move |w, _, cx| w.open_runtime_https(cid.clone(), selector.clone(), cx),
+                            ));
                         }
                     }
                 }

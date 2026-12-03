@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn request(action: Request) -> Result<Snapshot, String> {
     let socket = runtime_socket()?;
     if matches!(action, Request::Boot | Request::Create(_)) {
-        let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("codeyard-runtime-engine");
+        let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
         let out = std::process::Command::new(helper).arg("start").output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
@@ -37,7 +37,7 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
         Request::Project(project, action) => {
             // Compose can start and stop existing services by project label alone.
             let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("codeyard-runtime");
+            let helper = host::codeyard_runtime_helper("codeyard-runtime");
             let output = std::process::Command::new(helper)
                 .args(["compose", "--project-name", &project, action])
                 .env_remove("COMPOSE_FILE")

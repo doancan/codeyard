@@ -24,15 +24,15 @@ impl Workbench {
             crate::i18n::t("Containers and Service Logs…"),
             crate::i18n::t("Show Output"),
             crate::i18n::t("Cancel Operation"),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             crate::i18n::t("Run with Codeyard Runtime…"),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             crate::i18n::t("Start Compose Project"),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             crate::i18n::t("Show Compose Services"),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             crate::i18n::t("Show Compose Logs"),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             crate::i18n::t("Stop Compose Project"),
         ];
         let commands = (0..labels.len()).map(MenuCmd::ContainerTool).collect();
@@ -55,7 +55,7 @@ impl Workbench {
                 cx.notify();
             }
             5 => self.cancel_docker(cx),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             6 => self.show_input(
                 InputPurpose::RuntimeCommand,
                 crate::i18n::t("Run"),
@@ -64,13 +64,13 @@ impl Workbench {
                 window,
                 cx,
             ),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             7..=10 => self.runtime_compose(command, window, cx),
             _ => {}
         }
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     fn runtime_compose(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.active_root(cx).filter(|_| !self.remote.host.is_remote()).map(std::path::PathBuf::from) else {
             self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("Open a local folder containing a Compose file.").into()));
@@ -94,7 +94,7 @@ impl Workbench {
         self.require_trust(window, cx, move |this, window, cx| this.run_bundled_runtime(command, window, cx));
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     pub(super) fn run_runtime_command(&mut self, script: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(args) = shell_words::split(script) else {
             self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("Unclosed quote in container arguments.").into()));
@@ -105,12 +105,13 @@ impl Workbench {
         self.run_bundled_runtime(command, window, cx);
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     pub(super) fn run_bundled_runtime(&mut self, mut command: DockerCommand, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(helper) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("codeyard-runtime"))).filter(|p| p.is_file()) else {
+        let helper = host::codeyard_runtime_helper("codeyard-runtime");
+        if !helper.is_file() {
             self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("Codeyard Runtime is missing from this build.").into()));
             return;
-        };
+        }
         command.program = helper.to_string_lossy().into_owned();
         command.timeout = std::time::Duration::MAX;
         self.chrome.panel_open = true;
@@ -661,7 +662,7 @@ impl Workbench {
 mod tests {
     use super::*;
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     #[gpui::test]
     #[ignore = "requires a built codeyard-runtime beside the test executable and hardware virtualization"]
     fn live_bundled_runtime_from_container_actions(cx: &mut gpui::TestAppContext) {

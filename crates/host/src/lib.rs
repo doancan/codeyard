@@ -18,6 +18,19 @@ pub mod ssh_problem;
 mod terminals;
 pub mod transfer;
 
+#[cfg(target_os = "linux")]
+const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
+
+/// Runtime helpers ship alongside the editor on macOS and in a separate package on Linux.
+pub fn codeyard_runtime_helper(name: &str) -> std::path::PathBuf {
+    let beside = std::env::current_exe().map(|path| path.with_file_name(name));
+    #[cfg(target_os = "linux")]
+    if !beside.as_ref().is_ok_and(|path| path.is_file()) {
+        return std::path::Path::new(LINUX_RUNTIME_DIR).join(name);
+    }
+    beside.unwrap_or_else(|_| name.into())
+}
+
 /// Resolve tools without requiring a terminal launch of the editor. Container tools
 /// commonly install outside the GUI process's PATH.
 pub fn find_program(program: &str) -> Option<std::path::PathBuf> {

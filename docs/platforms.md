@@ -32,6 +32,7 @@
 
 ## Linux notes
 
+- The source-built Linux editor uses the separately installed Codeyard Runtime package for its local Containers page. The Linux ARM64 panel has been exercised with real containers, including published HTTP, an interactive shell, file access, Compose services and local HTTPS.
 - The vendored GPUI pulls in `xattr 0.2.3`, which uses `libc::ENOATTR` (missing on Linux); `vendor/xattr` patches it
   (`ENOATTR = ENODATA`) through `[patch.crates-io]`.
 - Tests are written with macOS key names and the test harness maps them to the platform's equivalent

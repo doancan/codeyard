@@ -101,6 +101,8 @@ impl AgentBundle {
         if let Ok(exe) = std::env::current_exe() {
             dirs.extend(bundle_dirs_for(&exe));
         }
+        #[cfg(target_os = "linux")]
+        dirs.push(PathBuf::from(crate::LINUX_RUNTIME_DIR).join("agents"));
         AgentBundle { dirs, override_dir, published: &[], release_url: String::new() }
     }
 
@@ -404,8 +406,7 @@ pub(crate) fn target_command(alias: &str) -> Command {
             let program = native_program(engine).unwrap_or("invalid-container-engine");
             let args = ["exec", "-i", container, "sh", "-c"].map(str::to_string);
             if engine == "codeyard" {
-                // Beside the editor; when its own path is unknown the bare name is run, and a missing program fails when it is spawned.
-                let executable = std::env::current_exe().map_or_else(|_| std::path::PathBuf::from(program), |path| path.with_file_name(program));
+                let executable = crate::codeyard_runtime_helper(program);
                 let mut cmd = Command::new(executable);
                 cmd.args(args);
                 cmd

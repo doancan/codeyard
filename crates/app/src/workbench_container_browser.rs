@@ -106,7 +106,7 @@ impl Workbench {
                 ))
                 .into_any_element();
         }
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
         if self.local_runtime_page() {
             return self.local_container_view(p, cx);
         }

@@ -1,6 +1,8 @@
-# Codeyard Runtime on Apple Silicon
+# Codeyard Runtime
 
-On Apple Silicon with macOS 13 or later, open **View: Containers** from the command palette and select **Enable container environments** on first use. Open **Container actions…** and choose **Run with Codeyard
+On Apple Silicon with macOS 13 or later, use the runtime bundled with the editor. On Linux, build the editor from source and install the matching runtime package, which provides the helpers under `/usr/lib/codeyard-runtime`.
+
+Open **View: Containers** from the command palette and select **Enable container environments** on first use. Open **Container actions…** and choose **Run with Codeyard
 Runtime…** to run an image such as `alpine echo hello`. Choose **Start Compose
 Project** in a folder containing a Compose file to start its services.
 **Show Compose Services**, **Show Compose Logs**, and **Stop Compose Project**

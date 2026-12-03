@@ -236,7 +236,7 @@ impl Workbench {
             InputPurpose::AllowHost { extension } => self.finish_allow_extension_host(extension, name, window, cx),
             InputPurpose::SetVariable { parent, name: var } => self.finish_set_variable(parent, var, name, cx),
             InputPurpose::PortLabel { remote } => self.finish_port_label(remote, name, cx),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
             InputPurpose::RuntimeCommand => self.run_runtime_command(&name, window, cx),
             InputPurpose::PortForward => {
                 self.submit_port_field(&name, cx);
