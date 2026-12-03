@@ -81,6 +81,25 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-power-") as tmp:
             assert run(client + ["exec", "owner", "cat", "/root/marker"]) == "retained"
             ns = ["readlink", "/proc/self/ns/net"]
             assert run(client + ["exec", "owner", *ns]) == run(client + ["exec", "sidecar", *ns])
+        # Stop during automatic backoff. The seventh attempt should occur only
+        # after explicit start, even though no process was running at stop time.
+        pending = run(client + ["run", "-d", "--restart", "always", "--label", "io.codeyard.runtime=shared",
+                                "--network", "none", "alpine", "sh", "-c",
+                                "n=$(cat /tmp/n 2>/dev/null || echo 0); n=$((n+1)); echo $n >/tmp/n; "
+                                "echo $n; [ $n -ge 7 ] || exit 11; exec sleep 300"])
+        deadline = time.monotonic() + 60
+        while run(client + ["inspect", "-f", "{{.State.Status}} {{.RestartCount}}", pending]) != "restarting 5":
+            assert time.monotonic() < deadline, "backoff not reached"
+            time.sleep(.05)
+        run([cli, "engine", "stop"])
+        stopped()
+        run([cli, "engine", "start"])
+        deadline = time.monotonic() + 60
+        while run(client + ["inspect", "-f", "{{.State.Status}}", pending]) != "running":
+            assert time.monotonic() < deadline, "pending restart was lost"
+            time.sleep(.1)
+        assert run(client + ["exec", pending, "cat", "/tmp/n"]) == "7"
+        assert run(client + ["inspect", "-f", "{{.RestartCount}}", pending]) == "6"
         print("Explicit stop survived demand and login; start and restart restored only eligible workloads, with their namespaces and data.")
     finally:
         subprocess.run([cli, "shutdown"], env=env, timeout=60, check=True)
