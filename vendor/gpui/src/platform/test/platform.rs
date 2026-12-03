@@ -34,6 +34,7 @@ pub(crate) struct TestPlatform {
     current_primary_item: Mutex<Option<ClipboardItem>>,
     pub(crate) prompts: RefCell<TestPrompts>,
     screen_capture_sources: RefCell<Vec<TestScreenCaptureSource>>,
+    pub(crate) revealed_path: RefCell<Option<std::path::PathBuf>>,
     pub opened_url: RefCell<Option<String>>,
     pub text_system: Arc<dyn PlatformTextSystem>,
     #[cfg(target_os = "windows")]
@@ -117,6 +118,7 @@ impl TestPlatform {
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
             weak: weak.clone(),
+            revealed_path: Default::default(),
             opened_url: Default::default(),
             #[cfg(target_os = "windows")]
             bitmap_factory,
@@ -374,8 +376,8 @@ impl Platform for TestPlatform {
         true
     }
 
-    fn reveal_path(&self, _path: &std::path::Path) {
-        unimplemented!()
+    fn reveal_path(&self, path: &std::path::Path) {
+        *self.revealed_path.borrow_mut() = Some(path.to_owned());
     }
 
     fn on_quit(&self, _callback: Box<dyn FnMut()>) {}

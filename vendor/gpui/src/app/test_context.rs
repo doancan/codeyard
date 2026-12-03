@@ -327,6 +327,11 @@ impl TestAppContext {
         self.test_platform.pending_prompt()
     }
 
+    /// The last path passed to the platform file manager.
+    pub fn revealed_path(&self) -> Option<std::path::PathBuf> {
+        self.test_platform.revealed_path.borrow().clone()
+    }
+
     /// All the urls that have been opened with cx.open_url() during this test.
     pub fn opened_url(&self) -> Option<String> {
         self.test_platform.opened_url.borrow().clone()

@@ -32,7 +32,7 @@ starts its services. The same menu shows services and logs and stops the project
 ships the VM runner, guest agent, local engine and Compose client in its macOS application.
 See the [runtime guide](../runtime/README.md) for supported operations, storage and command-line examples.
 
-In a running container’s **Files** tab, use **Download…** beside a file and choose a local folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt.
+In a running container’s **Files** tab, use **Download…** beside a file and choose a local folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt. On macOS, **Reveal in Finder** selects a file or folder on the runtime’s read-only Finder volume. The action appears when the volume is mounted.
 
 On the local **Containers** page, choose **Start runtime at sign-in** to start the engine at your next desktop login. Choose **Disable runtime startup at sign-in** to remove that preference. You can change it while the engine is stopped. To stop running workloads when the editor quits, enable `window.stopRuntimeOnQuit` in user settings.
 
