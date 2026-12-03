@@ -592,3 +592,50 @@ fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, b"history-verified\n");
 }
+
+#[gpui::test]
+#[ignore = "requires a disposable runtime store with the k3s image available"]
+fn kubernetes_page_manages_a_real_cluster(cx: &mut gpui::TestAppContext) {
+    let _language = crate::i18n::LangGuard::set("en");
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.join("containers").exists());
+    request(Request::Boot).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, key: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 150, key, |cx| cx.debug_bounds(key).is_some());
+        let point = cx.debug_bounds(key).unwrap().center();
+        cx.simulate_click(point, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-6");
+    press(cx, "cluster-start");
+    press(cx, "cluster-config");
+    assert!(store.join("kubernetes/kubeconfig").is_file());
+    let kubectl = |args: &[&str]| {
+        let out = std::process::Command::new(host::codeyard_runtime_helper("codeyard-runtime-engine")).args(["k8s", "kubectl"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    kubectl(&["create", "configmap", "panel-state", "--from-literal=check=retained"]);
+    kubectl(&["run", "panel-pod", "--image=busybox:1.37", "--restart=Never", "--command", "--", "sh", "-c", "echo panel-ready; sleep 240"]);
+    kubectl(&["wait", "--for=condition=Ready", "pod/panel-pod", "--timeout=120s"]);
+    assert_eq!(kubectl(&["logs", "panel-pod"]).trim(), "panel-ready");
+    press(cx, "cluster-pods");
+    crate::qa_integration_tests::wait_secs(cx, 20, "real pod listed", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.cluster_pods.as_ref().is_some_and(|(_, s)| s.contains("panel-pod")))
+    });
+    press(cx, "cluster-stop");
+    press(cx, "cluster-start");
+    press(cx, "cluster-config");
+    assert_eq!(kubectl(&["get", "configmap", "panel-state", "-o", "jsonpath={.data.check}"]), "retained");
+    press(cx, "cluster-delete");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    press(cx, "cluster-delete");
+    cx.simulate_prompt_answer("Delete cluster");
+    cx.run_until_parked();
+    crate::qa_integration_tests::wait_secs(cx, 30, "cluster deleted", |cx| cx.debug_bounds("cluster-start").is_some());
+    assert!(!store.join("kubernetes/kubeconfig").exists());
+}

@@ -843,6 +843,7 @@ Copy definition
 Copy fix	
 Copy hex	
 Copy it to the other disk, then delete the original.	
+Copy kubeconfig path	
 Copy link	
 Copy migration SQL	
 Copy notification	
@@ -1142,6 +1143,7 @@ Delete a profile
 Delete and Apply	
 Delete branch {} on the remote?	
 Delete branch {}?	
+Delete cluster	
 Delete from target	
 Delete from the left	
 Delete from the right	
@@ -1640,6 +1642,7 @@ Find in file (searched on the host)
 Find in files	
 Find in selection (⌥⌘L)	
 Find tables and views	
+Finish cluster setup	
 Finished {}	
 Finished: {}	
 Fit to window (0)	
@@ -2397,6 +2400,7 @@ No language server for this file
 No language server is running. Open a file of the language first.	
 No line comment syntax for this file type	
 No lines match “{}”.	
+No local cluster	
 No log lines match the current filters.	
 No log output	
 No log output yet.	
@@ -2422,6 +2426,7 @@ No outline for this file type.
 No output yet. Language server logs appear here.	
 No parent module found	
 No password entered	
+No pods	
 No port is forwarded yet.	
 No port is forwarded.	
 No previous version is in the store.	
@@ -3616,6 +3621,7 @@ Show inferred types of Rust variables at the end of the line
 Show line numbers in search results	
 Show lines matching (regular expression, case-insensitive), e.g. {}	
 Show parameter names in Rust calls	
+Show pods	
 Show query plan	
 Show related files under the file they belong to (Cargo.lock under Cargo.toml)	
 Show results	
@@ -3748,6 +3754,7 @@ Start a debug session first (F5): the adapter says which exceptions it can break
 Start a session to sign in or open Antigravity.	
 Start and Connect	
 Start and end of a slice must be numbers	
+Start cluster	
 Start language servers	
 Start runtime	
 Start search results folded or open	
@@ -3793,6 +3800,7 @@ Stop Forwarding
 Stop Pre-releases	
 Stop Web Preview	
 Stop a search after this many matches	
+Stop cluster	
 Stop editing	
 Stop selected	
 Stop terminal	

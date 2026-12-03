@@ -10,14 +10,23 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
         }
     }
     if matches!(action, Request::Refresh) && !socket.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Snapshot { inventory: Ok(None), image_history: None, logs: None, action_error: None });
+        return Ok(Snapshot { cluster_pods: None, inventory: Ok(None), image_history: None, logs: None, action_error: None });
     }
     let client = engine_client()?;
+    let mut cluster_pods = None;
     let mut image_history = None;
     let mut logs = None;
     let mut action_error = None;
     match action {
         Request::Refresh | Request::Boot => {}
+        Request::Cluster(action) => match action.execute() {
+            Ok(output) => {
+                if let cluster::Action::Pods(id) = action {
+                    cluster_pods = Some((id, output));
+                }
+            }
+            Err(err) => action_error = Some(err),
+        },
         Request::Batch(items) => action_error = batch::execute(&client, items).err(),
         Request::ImageHistory(id) => {
             let steps = response(client.get(format!("{ENGINE}/images/{id}/history")).send())?.json().map_err(|e| e.to_string())?;
@@ -71,7 +80,7 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
     }
     let inventory =
         response(client.get(format!("{ENGINE}/codeyard/inventory")).send()).and_then(|res| res.json::<Inventory>().map(Some).map_err(|e| e.to_string()));
-    Ok(Snapshot { inventory, logs, image_history, action_error })
+    Ok(Snapshot { cluster_pods, inventory, logs, image_history, action_error })
 }
 
 impl Workbench {
@@ -86,6 +95,9 @@ impl Workbench {
             && local.logs.as_ref().is_none_or(|(current, _)| current != id)
         {
             local.paused = false;
+        }
+        if matches!(action, Request::Cluster(_)) {
+            local.cluster_pods = None;
         }
         let creating = matches!(action, Request::Create(_));
         let navigation = local.navigation;
@@ -109,6 +121,9 @@ impl Workbench {
                             local.image = None;
                             local.section = Section::Containers;
                         }
+                    }
+                    if let Some(pods) = snapshot.cluster_pods {
+                        local.cluster_pods = Some(pods);
                     }
                     if let Some(history) = snapshot.image_history {
                         local.image_history = Some(history);

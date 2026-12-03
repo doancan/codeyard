@@ -284,6 +284,8 @@ The Linux launcher supports arm64 and amd64 registry images and the bundled arm6
 
 ## Local Kubernetes
 
+Open **Containers → Kubernetes** to start or stop the local cluster, copy its kubeconfig path, or show pods across all namespaces. **Delete cluster** asks for confirmation before removing the cluster disk and credentials.
+
 `codeyard-runtime k8s start` starts a dedicated single-node k3s VM with two CPUs and 3 GiB of memory. It waits for the node and default service account, then prints the path to a private kubeconfig for the `codeyard` context. If startup times out, the error includes the last readiness check. If the VM exits during startup, the error includes its exit code. The API listens on a host loopback port on Apple Silicon and Linux arm64. The Linux QEMU cluster stores images and cluster state on a sparse 8 GiB ext4 disk. TCP LoadBalancer Services also listen on loopback at their service port while that port is available. Use `kubectl --kubeconfig "$(codeyard-runtime k8s kubeconfig)" get nodes` or the included `codeyard-runtime k8s kubectl get nodes` command. `k8s stop` preserves the cluster disk, `k8s status` reports the VM state, and `k8s delete` removes the cluster and its local credentials.
 
 ## Linux machines

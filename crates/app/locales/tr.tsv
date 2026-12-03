@@ -5765,3 +5765,11 @@ Invalid image pull response	Geçersiz imaj indirme yanıtı
 Image pull ended before completion	İmaj indirme işlemi tamamlanmadan sona erdi
 Builds	Derlemeler
 No builds yet.	Henüz derleme yok.
+No local cluster	Yerel küme yok
+Start cluster	Kümeyi başlat
+Stop cluster	Kümeyi durdur
+Delete cluster	Kümeyi sil
+Copy kubeconfig path	Kubeconfig yolunu kopyala
+Show pods	Pod’ları göster
+No pods	Pod yok
+Finish cluster setup	Küme kurulumunu tamamla
