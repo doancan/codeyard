@@ -28,7 +28,7 @@ func (r imageRecord) registryPublication(dir string, tag name.Tag) (string, erro
 // Snapshot immutable blobs into the read-only build input. Only image source
 // operations are converted, so Dockerfile stage names keep their usual meaning.
 func prepareBuildSources(input, dir string) (bool, error) {
-	refs, err := imageReferences(dir)
+	refs, err := readImageRecords(dir, true)
 	if err != nil {
 		return false, err
 	}
@@ -51,20 +51,26 @@ func prepareBuildSources(input, dir string) (bool, error) {
 	var bundledDigest string
 	store := filepath.Join(input, "sources")
 	for _, r := range refs {
-		if r.Source != "local" && !(r.Source == "" && (built[buildTag{r.Reference, r.ID}] || r.ID == bundledAlpineID)) {
+		reference := r.Reference
+		if reference == "" {
+			reference = r.originReference
+		}
+		if reference == "" {
 			continue
 		}
-		ref, err := name.NewTag(r.Reference)
+		ref, err := name.ParseReference(reference)
 		if err != nil {
 			return false, err
 		}
-		if r.Manifest != "" || r.ID == bundledAlpineID {
-			marker, err := r.registryPublication(dir, ref)
+		tag, tagged := ref.(name.Tag)
+		localTag := tagged && r.Reference != "" && (r.Source == "local" || r.Source == "" && (built[buildTag{r.Reference, r.ID}] || r.ID == bundledAlpineID))
+		if localTag && (r.Manifest != "" || r.ID == bundledAlpineID) {
+			marker, err := r.registryPublication(dir, tag)
 			if err != nil {
 				return false, err
 			}
 			if _, err := os.Stat(marker); err == nil {
-				continue
+				localTag = false
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return false, err
 			}
@@ -100,17 +106,23 @@ func prepareBuildSources(input, dir string) (bool, error) {
 		}
 		if !seen[hex] {
 			if err := linkBuildBlobs(filepath.Join(dir, hex+".oci", "blobs", "sha256"), filepath.Join(store, "blobs", "sha256")); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				} // Older stores can have disk-only images.
 				return false, err
 			}
 			seen[hex] = true
 		}
-		tag := ref.Name()
+		repo := ref.Context().Name()
 		if ref.Context().RegistryStr() == name.DefaultRegistry {
-			tag = strings.TrimPrefix(tag, "index.")
+			repo = strings.TrimPrefix(repo, "index.")
 		}
-		pinned := tag + "@" + r.Manifest
-		repoDigest := strings.TrimSuffix(tag, ":"+ref.TagStr()) + "@" + r.Manifest
-		for _, from := range []string{tag, pinned, repoDigest} {
+		pinned := repo + "@" + r.Manifest
+		selectors := []string{pinned, repo + ":*@" + r.Manifest}
+		if localTag {
+			selectors = append(selectors, repo+":"+tag.TagStr())
+		}
+		for _, from := range selectors {
 			if rules[from] {
 				continue
 			}

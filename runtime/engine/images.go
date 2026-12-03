@@ -95,16 +95,17 @@ func normalPlatform(p string) (string, error) {
 }
 
 type imageRecord struct {
-	Source        string `json:",omitempty"` // "local" or the digest returned by the source registry. Older records omit it.
-	startInterval time.Duration
-	Architecture  string `json:",omitempty"`
-	ID            string
-	Reference     string
-	Config        v1.Config
-	PullMirror    string `json:",omitempty"`
-	Manifest      string `json:",omitempty"`
-	Disk          string
-	Size          int64
+	originReference string // Original name on a config-ID record. Only identifies immutable build sources.
+	Source          string `json:",omitempty"` // "local" or the digest returned by the source registry. Older records omit it.
+	startInterval   time.Duration
+	Architecture    string `json:",omitempty"`
+	ID              string
+	Reference       string
+	Config          v1.Config
+	PullMirror      string `json:",omitempty"`
+	Manifest        string `json:",omitempty"`
+	Disk            string
+	Size            int64
 }
 
 const bundledAlpineID = "sha256:36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"
@@ -167,6 +168,7 @@ func readImageRecords(dir string, includeUntagged bool) ([]imageRecord, error) {
 			return nil, err
 		}
 		if config {
+			image.originReference = image.Reference
 			image.Reference = ""
 		}
 		records = append(records, image)
