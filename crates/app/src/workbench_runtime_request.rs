@@ -16,9 +16,10 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
         }
     }
     if matches!(action, Request::Refresh) && !socket.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Snapshot { cluster_pods: None, inventory: Ok(None), image_history: None, logs: None, action_error: None });
+        return Ok(Snapshot { build_log: None, cluster_pods: None, inventory: Ok(None), image_history: None, logs: None, action_error: None });
     }
     let client = engine_client()?;
+    let mut build_log = None;
     let mut cluster_pods = None;
     let mut image_history = None;
     let mut logs = None;
@@ -49,6 +50,14 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
         }
         Request::RemoveImage(name, id) => {
             response(client.delete(format!("{ENGINE}/images/{name}")).query(&[("expectedID", id)]).send())?;
+        }
+        Request::BuildLog(id) => {
+            let result = response(client.get(format!("{ENGINE}/codeyard/build-log")).query(&[("id", &id)]).send())
+                .and_then(|res| res.json::<builds::Log>().map_err(|e| e.to_string()));
+            match result {
+                Ok(log) => build_log = Some((id, log)),
+                Err(err) => action_error = Some(err),
+            }
         }
         Request::SetBuilder(name) => {
             let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
@@ -102,7 +111,7 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
     }
     let inventory =
         response(client.get(format!("{ENGINE}/codeyard/inventory")).send()).and_then(|res| res.json::<Inventory>().map(Some).map_err(|e| e.to_string()));
-    Ok(Snapshot { cluster_pods, inventory, logs, image_history, action_error })
+    Ok(Snapshot { build_log, cluster_pods, inventory, logs, image_history, action_error })
 }
 
 impl Workbench {
@@ -151,6 +160,9 @@ impl Workbench {
                             local.image = None;
                             local.section = Section::Containers;
                         }
+                    }
+                    if let Some(log) = snapshot.build_log {
+                        local.build_log = Some(log);
                     }
                     if let Some(pods) = snapshot.cluster_pods {
                         local.cluster_pods = Some(pods);

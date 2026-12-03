@@ -5812,3 +5812,5 @@ With a fix	Düzeltmesi olanlar
 {}–{} of {} matches	{2} eşleşmeden {0}–{1}
 Fixed in {}	Düzeltilen sürüm: {}
 Default CLI builder	Varsayılan CLI derleme motoru
+Steps and logs	Adımlar ve günlükler
+Showing the last 128 KiB of build output.	Derleme çıktısının son 128 KiB bölümü gösteriliyor.

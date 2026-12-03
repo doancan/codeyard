@@ -138,6 +138,23 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, data)
+	case path == "/codeyard/build-log" && method == "GET":
+		id := q.Get("id")
+		if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" {
+			problem(w, 400, "invalid build ID")
+			return
+		}
+		data, err := os.ReadFile(buildLogPath(e.root, id))
+		if errors.Is(err, os.ErrNotExist) {
+			problem(w, 404, "build log unavailable")
+			return
+		}
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(data)
 	case path == "/codeyard/build-cache" && method == "DELETE":
 		e.pruneBuildDisk(w, r, true)
 	case path == "/build/prune" && method == "POST":

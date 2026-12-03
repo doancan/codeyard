@@ -219,6 +219,7 @@ pub struct Local {
     cluster_pods: Option<(String, String)>,
     pull: pull::Pull,
     build_security: Option<String>,
+    build_log: Option<(String, builds::Log)>,
     scans: std::collections::HashMap<String, scan::Scan>,
     image_history: Option<image_detail::History>,
     panes: panes::Panes,
@@ -338,6 +339,7 @@ pub(super) enum Request {
     Usb { id: String, port: String, attach: bool },
     Batch(Vec<batch::Item>),
     ClearBuildCache,
+    BuildLog(String),
     SetBuilder(&'static str),
     ImageHistory(String),
     RemoveImage(String, String),
@@ -419,6 +421,7 @@ impl LogTail {
 }
 
 struct Snapshot {
+    build_log: Option<(String, builds::Log)>,
     cluster_pods: Option<(String, String)>,
     image_history: Option<image_detail::History>,
     inventory: Result<Option<Inventory>, String>,

@@ -6,16 +6,25 @@ pub(super) struct Build {
     #[serde(rename = "ID")]
     pub(super) id: String,
     builder: String,
+    #[serde(default)]
+    has_log: bool,
     dockerfile: String,
     platform: String,
     pub(super) state: String,
-    tags: Option<Vec<String>>,
+    pub(super) tags: Option<Vec<String>>,
     finished: String,
     duration_ms: u64,
     #[serde(default, rename = "ImageID")]
     pub(super) image_id: String,
     #[serde(default)]
     error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct Log {
+    pub(super) output: String,
+    truncated: bool,
 }
 
 pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &Palette, cx: &Context<Workbench>) -> gpui::Div {
@@ -101,6 +110,26 @@ pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &
         }
         if !build.error.is_empty() {
             row = row.child(div().text_color(c(p.warning)).child(build.error.clone()));
+        }
+        if build.has_log {
+            let log = workbench.remote.docker.local.build_log.as_ref().filter(|(id, _)| id == &build.id);
+            let expanded = log.is_some();
+            let id = build.id.clone();
+            let label = crate::i18n::t("Steps and logs");
+            row = row.child(control(format!("build-log-{id}"), label, format!("{label} · {title}"), expanded, p, cx, move |w, _, cx| {
+                if expanded {
+                    w.remote.docker.local.build_log = None;
+                    cx.notify();
+                } else {
+                    w.local_request(Request::BuildLog(id.clone()), cx);
+                }
+            }));
+            if let Some((_, log)) = log {
+                if log.truncated {
+                    row = row.child(crate::i18n::t("Showing the last 128 KiB of build output."));
+                }
+                row = row.child(div().debug_selector(|| "build-log-output".into()).child(log.output.clone()));
+            }
         }
         let expanded = workbench.remote.docker.local.build_security.as_ref() == Some(&build.id);
         let id = build.id.clone();

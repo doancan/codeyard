@@ -3675,6 +3675,7 @@ Showing 24 of {} groups.
 Showing the first 1,000 tables and views.	
 Showing the first 100,000 files of a very large folder	
 Showing the first {} rows	
+Showing the last 128 KiB of build output.	
 Showing the last successful snapshot.	
 Showing the latest 64 KiB of output.	
 Showing the latest {} commits.	
@@ -3821,6 +3822,7 @@ Step Out
 Step Out (⇧F11)	
 Step Over	
 Step Over (F10)	
+Steps and logs	
 Still staging the previous change…	
 Stop	
 Stop (⇧F5)	
