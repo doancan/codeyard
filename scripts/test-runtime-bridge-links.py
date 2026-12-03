@@ -41,10 +41,21 @@ with tempfile.TemporaryDirectory() as store:
                     raise AssertionError("renamed link target missing from hosts")
                 time.sleep(.2)
             assert "client" not in hosts("renamed")
+            run("docker", "rm", "--link", "client/friend")
+            assert json.loads(run("docker", "inspect", "-f", "{{json .HostConfig.Links}}", "client")) == [
+                "/renamed:/client/origin"]
+            deadline = time.monotonic() + 15
+            while "friend" in hosts("client"):
+                if time.monotonic() > deadline:
+                    raise AssertionError("removed alias still present in hosts")
+                time.sleep(.2)
+            assert run("docker", "exec", "client", "wget", "-T", "4", "-qO-", "http://origin:8080") == token
             run("docker", "rm", "-f", source)
             assert json.loads(run("docker", "inspect", "-f", "{{json .HostConfig.Links}}", "client")) == [
-                "/renamed:/client/friend", "/renamed:/client/origin"]
+                "/renamed:/client/origin"]
             run("docker", "stop", "-t", "0", "client")
+            invalid = subprocess.run(["docker", "rm", "--link", "client"], env=env, capture_output=True, text=True)
+            assert invalid.returncode and "default link name" in invalid.stderr, invalid.stderr
             stopped = subprocess.run(["docker", "start", "client"], env=env, capture_output=True, text=True)
             assert stopped.returncode and "is not running" in stopped.stderr, stopped.stderr
             run("docker", "rm", "-f", "client")

@@ -683,6 +683,28 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 409, "container lifecycle operation in progress")
 		return
 	}
+	if r.Method == "DELETE" && r.URL.Query().Has("link") {
+		unlink, err := strconv.ParseBool(r.URL.Query().Get("link"))
+		if err != nil {
+			e.mu.Unlock()
+			problem(w, 400, "invalid link flag")
+			return
+		}
+		if unlink {
+			defer e.mu.Unlock()
+			if action == "" {
+				problem(w, 409, "cannot remove the default link name of the container")
+				return
+			}
+			status, err := e.removeBridgeLink(c, action)
+			if err != nil {
+				problem(w, status, err)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
+	}
 	switch r.Method + " " + action {
 	case "POST resize":
 		socket, id, running := c.control, c.ID, c.Status == "running" && c.Spec.Tty
