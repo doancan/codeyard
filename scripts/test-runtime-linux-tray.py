@@ -76,8 +76,15 @@ def test(bundle, stage):
             menu.Event(dbus.Int32(entry), "clicked", dbus.Int32(0, variant_level=1), dbus.UInt32(0))
 
         wait(lambda: ("Runtime idle",) in labels(), "idle status")
+        wait(lambda: ("Shared VM asleep",) in labels(), "cold shared VM")
         cid = run("docker", "run", "-d", "--name", "tray-worker", "--label", "com.docker.compose.project=tray-project",
-                  "--network", "none", "alpine", "sleep", "180")
+                  "--label", "io.codeyard.runtime=shared", "--network", "none", "alpine", "sleep", "180")
+        wait(lambda: ("Shared VM awake",) in labels(), "shared VM in use")
+        dedicated = run("docker", "run", "--rm", "-d", "--label", "io.codeyard.runtime=dedicated",
+                        "--network", "none", "alpine", "sleep", "120")
+        wait(lambda: ("Dedicated VMs: 1",) in labels(), "dedicated VM in use")
+        run("docker", "stop", dedicated)
+        wait(lambda: ("Dedicated VMs: 1",) not in labels(), "dedicated VM stopped")
         click("tray-project", "tray-worker", "Open in Codeyard")
         uri = "codeyard://containers/" + cid
         def editor():
