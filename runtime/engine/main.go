@@ -18,12 +18,13 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
-const dockerCommands = "build ps create start stop restart pause unpause kill wait rm rename update inspect stats top diff logs attach port cp export commit images pull push tag rmi history save load search container volume network system events info version"
+const dockerCommands = "ps create start stop restart pause unpause kill wait rm rename update inspect stats top diff logs attach port cp export commit images pull push tag rmi history save load search container volume network system events info version"
 
 func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")
 	fmt.Println("Engine: start, shutdown, engine start|stop|restart|status [--json], start-at-login [enable|disable], context, doctor, diag, bench")
 	fmt.Println("Workloads: run, exec, compose, buildx, machine, k8s, https, usb")
+	fmt.Println("Build: builder [status], builder use native|buildkit, build [--builder native|buildkit] [OPTIONS] CONTEXT")
 	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
 	fmt.Println("Import: import-images, import-container, import-volume")
@@ -173,6 +174,12 @@ func run() error {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "import-volume" {
 		return importContextVolume(root, os.Args[2:])
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "builder" {
+		return builderCLI(root, os.Args[2:])
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "build" {
+		return buildCLI(root, os.Args[2:])
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "build-native" {
 		return buildNative(root, os.Args[2:])
