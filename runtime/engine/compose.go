@@ -114,6 +114,13 @@ func localDockerCommand(root string, args []string) error {
 }
 
 func dockerCLI() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if cli, err := exec.LookPath(filepath.Join(filepath.Dir(exe), "docker")); err == nil {
+		return cli, nil
+	}
 	if cli, err := exec.LookPath("docker"); err == nil {
 		return cli, nil
 	}
