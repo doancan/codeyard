@@ -12,7 +12,7 @@ pub(super) enum Action {
 }
 
 pub(super) fn is_command(label: &str) -> bool {
-    label.starts_with("Docker:") || label == "Remote: Connect to Dev Container…" || label == "View: Containers"
+    label.starts_with("Docker:") || label == "Remote: Connect to Dev Container…"
 }
 
 impl Workbench {
@@ -164,9 +164,6 @@ impl Workbench {
     }
 
     pub(super) fn show_containers(&mut self, cx: &mut Context<Self>) {
-        if !self.docker_available(cx) {
-            return;
-        }
         self.open_container_dashboard(cx);
         self.remote.docker.monitor.browser.overview.details = false;
     }
