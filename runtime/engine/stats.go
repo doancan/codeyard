@@ -3,25 +3,11 @@ package main
 import (
 	"codeyard/runtime/shared"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"time"
 )
 
-func (m *sharedMachine) samples(ids []string) (map[string]shared.Sample, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	m.mu.Lock()
-	socket := m.socket
-	running := m.cmd != nil
-	m.mu.Unlock()
-	if !running {
-		return nil, fmt.Errorf("guest is offline")
-	}
-	return socketSamples(socket, ids)
-}
 func socketSamples(socket string, ids []string) (map[string]shared.Sample, error) {
 	conn, err := net.DialTimeout("unix", socket, time.Second)
 	if err != nil {
@@ -46,13 +32,7 @@ func (e *engine) containerStats(w http.ResponseWriter, r *http.Request, id, name
 	wrote := false
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		var stats map[string]shared.Sample
-		var err error
-		if control == "" {
-			stats, err = e.shared.samples([]string{id})
-		} else {
-			stats, err = socketSamples(control, []string{id})
-		}
+		stats, err := socketSamples(control, []string{id})
 		sample, ok := stats[id]
 		if err != nil || !ok {
 			if wrote {

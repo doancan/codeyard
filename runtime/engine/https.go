@@ -399,7 +399,7 @@ func (e *engine) httpProxy(c *container, target httpTarget) (*httputil.ReversePr
 		}
 		// Native host-mode services bind directly to the engine host loopback.
 		if target.direct && !(c.Backend == "native" && c.Spec.HostConfig.NetworkMode == "host") {
-			socket := e.workloadSocket(c)
+			socket := c.control
 			e.mu.Unlock()
 			conn, err := dialGuestPort(ctx, socket, shared.Request{ID: c.ID, Forward: target.guestPort})
 			e.mu.Lock()

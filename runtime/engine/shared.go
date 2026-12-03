@@ -363,7 +363,8 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		release()
 		return err
 	}
-	closePorts, err := e.listenPublishedPorts(c, e.workloadSocket(c), false)
+	socket := conn.RemoteAddr().String()
+	closePorts, err := e.listenPublishedPorts(c, socket, false)
 	if err != nil {
 		conn.Close()
 		file.Close()
@@ -392,6 +393,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		cleanup()
 		return err
 	}
+	c.control = socket
 	c.signal = e.signalWorkload(c, func(sig os.Signal) error {
 		conn.SetWriteDeadline(time.Now().Add(time.Second))
 		defer conn.SetWriteDeadline(time.Time{})
@@ -442,18 +444,9 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		e.finish(c, code)
 	}()
 	if req.HostNetwork {
-		go publishVMHostPorts(e.workloadSocket(c), c.ID, c.done)
+		go publishVMHostPorts(socket, c.ID, c.done)
 	}
 	return nil
-}
-
-func (e *engine) workloadSocket(c *container) string {
-	if !c.sharedGuest() {
-		return c.control
-	}
-	e.shared.mu.Lock()
-	defer e.shared.mu.Unlock()
-	return e.shared.socket
 }
 
 func guestBootTimeout(usual time.Duration) time.Duration {

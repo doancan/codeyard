@@ -73,18 +73,15 @@ func (e *engine) inventory() (inventory, error) {
 	owners := maps.Clone(e.usbOwners)
 	e.usbMu.Unlock()
 	e.mu.Lock()
-	var active []string
-	dedicated := map[string]string{}
+	guests := map[string][]string{}
 	for _, c := range e.containers {
 		if c.Name == clusterName && c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
 			result.ClusterID = c.ID
 		}
-		if c.sharedGuest() && c.Status == "running" {
-			active = append(active, c.ID)
-		} else if c.Status == "running" && c.control != "" {
-			dedicated[c.ID] = c.control
+		if c.Status == "running" && c.control != "" {
+			guests[c.control] = append(guests[c.control], c.ID)
 		}
-		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running" && !c.Paused && (c.sharedGuest() || c.control != ""), ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.state(), Paused: c.Paused, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
+		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running" && !c.Paused && c.control != "", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.state(), Paused: c.Paused, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
 		if row.USBTarget = c.supportsUSB(); row.USBTarget {
 			for port, owner := range owners {
 				if owner == c.done {
@@ -143,20 +140,13 @@ func (e *engine) inventory() (inventory, error) {
 		result.Networks = append(result.Networks, inventoryRow{ID: n.ID, UsedBy: networkUsers[n.ID], Name: n.Name, Detail: n.Driver, Project: n.Labels["com.docker.compose.project"]})
 	}
 	e.mu.Unlock()
-	stats, _ := e.shared.samples(active)
-	if len(dedicated) > 0 {
-		if stats == nil {
-			stats = map[string]shared.Sample{}
-		}
-		results := make(chan map[string]shared.Sample, len(dedicated))
-		for id, socket := range dedicated {
-			go func() { result, _ := socketSamples(socket, []string{id}); results <- result }()
-		}
-		for range dedicated {
-			for id, sample := range <-results {
-				stats[id] = sample
-			}
-		}
+	stats := map[string]shared.Sample{}
+	results := make(chan map[string]shared.Sample, len(guests))
+	for socket, ids := range guests {
+		go func() { result, _ := socketSamples(socket, ids); results <- result }()
+	}
+	for range guests {
+		maps.Copy(stats, <-results)
 	}
 	e.mu.Lock()
 	for i := range result.Containers {

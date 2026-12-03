@@ -96,7 +96,7 @@ func (e *engine) snapshotRoot(ctx context.Context, key string, pause bool, dst i
 		return config, record, err
 	}
 	c.snapshotting = true
-	socket := e.workloadSocket(c)
+	socket := c.control
 	stopped := c.done
 	if !c.sharedGuest() {
 		e.mu.Unlock()
