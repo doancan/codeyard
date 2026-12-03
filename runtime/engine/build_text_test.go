@@ -11,7 +11,7 @@ import (
 
 func TestNativeBuildTextAllowance(t *testing.T) {
 	remaining := int64(nativeTextLimit)
-	x := dockerfileExpansion{shell.NewLex('\\'), &remaining}
+	x := nativeExpansion('\\', &remaining)
 	if err := x.charge((256 << 20) - 8); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestNativeChargesStageInheritance(t *testing.T) {
 
 func TestNativeExpansionSizeBoundaries(t *testing.T) {
 	remaining := int64(nativeTextLimit)
-	x := dockerfileExpansion{shell.NewLex('\\'), &remaining}
+	x := nativeExpansion('\\', &remaining)
 	payload := strings.Repeat("a", (4<<20)-2)
 	env := shell.EnvsFromSlice([]string{"VALUE=" + payload})
 	for _, suffix := range []string{" ç", "ab"} {
@@ -66,7 +66,7 @@ func TestNativeExpansionSizeBoundaries(t *testing.T) {
 
 func TestNativeStageEnvironmentSize(t *testing.T) {
 	remaining := int64(nativeTextLimit)
-	x := dockerfileExpansion{shell.NewLex('\\'), &remaining}
+	x := nativeExpansion('\\', &remaining)
 	value := strings.Repeat("a", (4<<20)-2)
 	base := []string{"A=" + value, "B=" + value, "C=" + value, "D=" + value}
 	for _, tc := range []struct {

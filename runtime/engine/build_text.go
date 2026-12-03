@@ -3,11 +3,12 @@ package main
 import (
 	"fmt"
 
+	"codeyard/runtime/internal/buildshell"
+
 	"github.com/moby/buildkit/frontend/dockerfile/shell"
 )
 
 const (
-	nativeWordLimit = 4 << 20
 	nativeEnvLimit  = 16 << 20
 	nativeTextLimit = 256 << 20
 )
@@ -15,7 +16,9 @@ const (
 // A build owns its counter. Commit and BuildKit context parsing share the
 // shell expansion rules without consuming a native build's allowance.
 type dockerfileExpansion struct {
-	lex       *shell.Lex
+	lex interface {
+		ProcessWordWithMatches(string, shell.EnvGetter) (shell.ProcessWordResult, error)
+	}
 	remaining *int64
 }
 
@@ -30,16 +33,12 @@ func (x dockerfileExpansion) charge(size int64) error {
 	return nil
 }
 
-func (x dockerfileExpansion) expand(word string, env shell.EnvGetter) (shell.ProcessWordResult, error) {
-	result, err := x.lex.ProcessWordWithMatches(word, env)
-	if err == nil && x.remaining != nil && len(result.Result) > nativeWordLimit {
-		return shell.ProcessWordResult{}, fmt.Errorf("expanded Dockerfile word exceeds 4 MiB")
-	}
-	return result, err
+func nativeExpansion(escape rune, remaining *int64) dockerfileExpansion {
+	return dockerfileExpansion{buildshell.NewLex(escape), remaining}
 }
 
 func (x dockerfileExpansion) word(word string, env shell.EnvGetter) (string, error) {
-	result, err := x.expand(word, env)
+	result, err := x.lex.ProcessWordWithMatches(word, env)
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +46,7 @@ func (x dockerfileExpansion) word(word string, env shell.EnvGetter) (string, err
 }
 
 func (x dockerfileExpansion) words(word string, env shell.EnvGetter) ([]string, error) {
-	result, err := x.expand(word, env)
+	result, err := x.lex.ProcessWordWithMatches(word, env)
 	if err != nil {
 		return nil, err
 	}
