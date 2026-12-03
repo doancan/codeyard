@@ -284,6 +284,22 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			return 125, fmt.Errorf("missing /dev/shm mount in OCI configuration")
 		}
 	}
+	usbOwner, err := os.ReadFile("/codeyard-usb-owner")
+	if err != nil && !os.IsNotExist(err) {
+		return 125, err
+	}
+	if len(usbOwner) != 0 && string(usbOwner) == req.ID {
+		config["mounts"] = append(config["mounts"].([]any), map[string]any{
+			"type": "bind", "source": "/dev/bus/usb", "destination": "/dev/bus/usb",
+			"options": []string{"bind", "nosuid", "noexec"},
+		})
+		resources := config["linux"].(map[string]any)["resources"].(map[string]any)
+		rules, ok := resources["devices"].([]any)
+		if !ok {
+			return 125, fmt.Errorf("missing OCI device policy for USB owner")
+		}
+		resources["devices"] = append(rules, map[string]any{"allow": true, "type": "c", "major": 189, "access": "rw"})
+	}
 	for _, v := range req.Volumes {
 		source, release, err := mountSharedVolume(v)
 		if err != nil {

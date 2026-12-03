@@ -58,8 +58,11 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 		}
 		// Allocate on the runtime store filesystem. Linux /tmp can be memory-backed.
 		data := m.dataDir
+		usbOwner := ""
 		if data == "" {
 			data = e.root
+		} else {
+			usbOwner = filepath.Base(data)
 		}
 		cachePath := filepath.Join(data, ".shared-image-cache.disk")
 		// A previous engine may have exited during boot. Replace the directory
@@ -85,7 +88,7 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 		}
 		m.socket = filepath.Join(dir, "guest.sock")
 		cmd := exec.Command(e.runner, "shared-guest", m.socket)
-		cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_IMAGE_CACHE="+cachePath, "CODEYARD_RUNTIME_GUEST_DATA="+data)
+		cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_IMAGE_CACHE="+cachePath, "CODEYARD_RUNTIME_GUEST_DATA="+data, "CODEYARD_RUNTIME_USB_OWNER="+usbOwner)
 		life, err := cmd.StdinPipe()
 		if err != nil {
 			os.RemoveAll(dir)

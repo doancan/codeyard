@@ -34,3 +34,14 @@ for pass in 1 2; do
 done
 docker logs "$id"
 docker rm "$id" >/dev/null
+
+owner=$(docker create --label io.codeyard.runtime=dedicated --network none --read-only alpine sleep 240)
+peer=$(docker create --network "container:$owner" alpine sleep 240)
+docker start "$owner" "$peer" >/dev/null
+docker exec "$owner" sh -ec "$probe"
+docker exec "$peer" sh -ec 'test ! -e /dev/bus/usb'
+docker rm -f "$owner" >/dev/null
+docker exec "$peer" sh -ec 'test ! -e /dev/bus/usb'
+docker rm -f "$peer" >/dev/null
+docker run --rm --label io.codeyard.runtime=shared alpine sh -ec 'test ! -e /dev/bus/usb'
+echo "Private VM owner read USB descriptors while the sidecar and shared workload had no USB nodes"
