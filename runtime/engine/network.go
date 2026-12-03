@@ -119,6 +119,17 @@ func (e *engine) assignNetwork(c *container) error {
 		}
 	}
 	points := c.Spec.NetworkingConfig.EndpointsConfig
+	if name == "host" {
+		if c.Backend != "native" {
+			return fmt.Errorf("host networking requires the native Linux runtime")
+		}
+		for key, ep := range points {
+			if key != "host" || ep != nil && (ep.IPAMConfig != nil || len(ep.Aliases) > 0) {
+				return fmt.Errorf("host networking cannot be combined with project endpoints")
+			}
+		}
+		return nil
+	}
 	if c.joinsNetwork() {
 		peer := e.lookup(c.networkPeer())
 		if peer == nil {

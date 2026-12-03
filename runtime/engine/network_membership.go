@@ -43,7 +43,7 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 		problem(w, 404, "container not found")
 		return
 	}
-	if c.joinsNetwork() || c.Spec.HostConfig.NetworkMode == "none" || !c.supportsWorkloadControls() {
+	if c.Spec.HostConfig.NetworkMode == "host" || c.joinsNetwork() || c.Spec.HostConfig.NetworkMode == "none" || !c.supportsWorkloadControls() {
 		problem(w, 409, "this workload does not support project network changes")
 		return
 	}

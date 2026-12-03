@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bundle=$(cd "${1:?supply the Linux runtime bundle directory}" && pwd)
+tmp=$(mktemp -d)
+export CODEYARD_RUNTIME_STORE="$tmp/store" DOCKER_HOST="unix://$tmp/store/docker.sock"
+unset DOCKER_CONTEXT DOCKER_DEFAULT_PLATFORM
+cleanup() {
+    "$bundle/codeyard-runtime-engine" shutdown >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+"$bundle/codeyard-runtime-engine" start
+native=(--label io.codeyard.runtime=native --network host)
+cid=$(docker run -d "${native[@]}" -p 127.0.0.1::8080 alpine sleep 90)
+test -z "$(docker port "$cid")"
+test "$(docker exec "$cid" readlink /proc/self/ns/net)" = "$(readlink /proc/self/ns/net)"
+test "$(docker exec "$cid" cat /etc/resolv.conf)" = "$(cat /etc/resolv.conf)"
+python3 - "$cid" <<'PY'
+import socket
+import subprocess
+import sys
+import time
+
+with socket.socket() as server:
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    server.settimeout(5)
+    port = str(server.getsockname()[1])
+    with subprocess.Popen(["docker", "exec", sys.argv[1], "nc", "-w", "3", "127.0.0.1", port], stdout=subprocess.PIPE) as workload:
+        with server.accept()[0] as conn:
+            conn.sendall(b"host-to-container")
+        assert workload.communicate(timeout=5)[0] == b"host-to-container"
+
+with socket.socket() as reservation:
+    reservation.bind(("127.0.0.1", 0))
+    port = str(reservation.getsockname()[1])
+
+with subprocess.Popen(["docker", "exec", sys.argv[1], "nc", "-l", "-s", "127.0.0.1", "-p", port], stdout=subprocess.PIPE) as workload:
+    for _ in range(50):
+        try:
+            client = socket.create_connection(("127.0.0.1", int(port)), timeout=1)
+            break
+        except ConnectionRefusedError:
+            time.sleep(0.1)
+    else:
+        workload.kill()
+        raise RuntimeError("workload did not bind on host loopback")
+    with client:
+        client.sendall(b"container-listener")
+    assert workload.communicate(timeout=5)[0] == b"container-listener"
+PY
+docker network create private >/dev/null
+if docker network connect private "$cid"; then exit 1; fi
+docker restart -t 0 "$cid" >/dev/null
+test "$(docker exec "$cid" readlink /proc/self/ns/net)" = "$(readlink /proc/self/ns/net)"
+docker rm -f "$cid" >/dev/null
+echo 'Native host loopback, namespace, resolver and restart verified'

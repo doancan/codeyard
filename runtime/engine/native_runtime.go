@@ -358,6 +358,10 @@ func (e *engine) startNative(c *container) (result error) {
 	}
 	spec.Linux.Resources.CPU, spec.Linux.Resources.Memory, spec.Linux.Resources.Pids = limits.CPU, limits.Memory, limits.Pids
 	networked := c.NetworkID != "" || c.NetworkDetached || c.DefaultNAT
+	hostNetwork := c.Spec.HostConfig.NetworkMode == "host"
+	if hostNetwork {
+		spec.Linux.Namespaces = slices.DeleteFunc(spec.Linux.Namespaces, func(ns oci.LinuxNamespace) bool { return ns.Type == oci.NetworkNamespace })
+	}
 	for i, ns := range spec.Linux.Namespaces {
 		if ns.Type == oci.NetworkNamespace {
 			spec.Linux.Namespaces[i].Path = ""
@@ -376,13 +380,23 @@ func (e *engine) startNative(c *container) (result error) {
 		}
 		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: hostsPath, Destination: "/etc/hosts", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	}
-	if networked || c.Spec.HostConfig.Configured() {
+	if hostNetwork || networked || c.Spec.HostConfig.Configured() {
 		resolver := e.path(c, "native-resolv.conf")
 		defaults := ""
-		if networked {
+		if hostNetwork {
+			raw, err := os.ReadFile("/etc/resolv.conf")
+			if err != nil {
+				return err
+			}
+			defaults = string(raw)
+		} else if networked {
 			defaults = "nameserver 10.239.0.3\n" // libslirp DNS on the reserved 10.239.0.0/24 uplink.
 		}
-		if err := os.WriteFile(resolver, c.Spec.HostConfig.DNSConfig.ResolverFile(defaults), 0644); err != nil {
+		content := []byte(defaults)
+		if c.Spec.HostConfig.Configured() {
+			content = c.Spec.HostConfig.DNSConfig.ResolverFile(defaults)
+		}
+		if err := os.WriteFile(resolver, content, 0644); err != nil {
 			return err
 		}
 		spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Destination == "/etc/resolv.conf" })

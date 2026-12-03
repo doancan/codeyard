@@ -54,6 +54,9 @@ func (e *engine) effectivePortBindings(c *container) map[string][]binding {
 }
 
 func (s *spec) requestedPorts() map[string][]binding {
+	if s.HostConfig.NetworkMode == "host" {
+		return nil
+	}
 	ports := s.HostConfig.PortBindings
 	if s.HostConfig.PublishAllPorts && len(s.ExposedPorts) != 0 {
 		ports = maps.Clone(ports)
