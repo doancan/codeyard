@@ -104,7 +104,7 @@ func serveGuest(conn *os.File, template []byte, slots chan struct{}) {
 		return
 	}
 	if req.Forward != 0 {
-		forwardSharedPort(conn, req.ID, req.Forward, req.UDP)
+		forwardSharedPort(conn, req)
 		return
 	}
 	out := &eventWriter{encoder: json.NewEncoder(conn)}
@@ -144,6 +144,7 @@ func serveGuest(conn *os.File, template []byte, slots chan struct{}) {
 	if req.Ping {
 		event.HostGateway = hostGateway()
 		event.SupportsPrepared = template != nil
+		event.SupportsHostNetwork = template != nil
 		event.SupportsNetworkPeer = template != nil
 	}
 	out.send(event)
@@ -389,7 +390,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			return 125, ctx.Err()
 		}
 	}
-	ns, release, err := attachNetwork(req.ID, req.NetworkPeer, shared.Attachment{OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
+	ns, release, err := attachNetwork(req.ID, req.NetworkPeer, req.HostNetwork, shared.Attachment{OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
 	if err != nil {
 		return 125, err
 	}

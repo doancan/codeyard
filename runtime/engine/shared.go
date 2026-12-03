@@ -24,6 +24,7 @@ type sharedMachine struct {
 	exited              chan struct{}
 	socket              string
 	gateway             string
+	supportsHostNetwork bool
 	supportsNetworkPeer bool
 	supportsPrepared    bool
 	idle                *time.Timer
@@ -134,6 +135,7 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 			answer, err := probeGuest(m.socket)
 			if err == nil && answer.Stream == "exit" && answer.Code == 0 {
 				m.supportsPrepared = answer.SupportsPrepared
+				m.supportsHostNetwork = answer.SupportsHostNetwork
 				m.supportsNetworkPeer = answer.SupportsNetworkPeer
 				m.gateway = ""
 				if ip := net.ParseIP(answer.HostGateway).To4(); ip != nil {
@@ -291,6 +293,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		file.Close()
 		return err
 	}
+	req.HostNetwork = networkOwner.Spec.HostConfig.NetworkMode == "host"
 	req.ProjectDNS = networkOwner.Spec.HostConfig.NetworkMode != "none"
 	if c.NetworkID != "" {
 		req.OmitBridgeIPv4 = e.networks[c.NetworkID].omitBridgeIPv4()
@@ -319,7 +322,9 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		return err
 	}
 	req.ReportPrepared = e.shared.supportsPrepared
-	if req.NetworkPeer != "" && !e.shared.supportsNetworkPeer {
+	if req.HostNetwork && !e.shared.supportsHostNetwork {
+		err = fmt.Errorf("the shared guest does not support host networking")
+	} else if req.NetworkPeer != "" && !e.shared.supportsNetworkPeer {
 		err = fmt.Errorf("the shared guest does not support joining container network namespaces")
 	}
 	if networkOwner.Spec.HostConfig.NetworkMode != "none" {
@@ -432,6 +437,9 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		c.OOMKilled = oom
 		e.finish(c, code)
 	}()
+	if req.HostNetwork {
+		go publishVMHostPorts(e.workloadSocket(c), c.ID, c.done)
+	}
 	return nil
 }
 

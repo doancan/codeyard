@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify dedicated VM TCP and UDP listeners on engine host loopback."""
+"""Verify VM TCP and UDP listeners on engine host loopback."""
 import argparse
 import os
 from pathlib import Path
@@ -10,10 +10,12 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("engine")
+parser.add_argument("--shared", action="store_true", help="run workloads in the shared VM")
 parser.add_argument("--ipv6", action="store_true")
 parser.add_argument("--interface-address", help="non-loopback engine address to probe")
 args = parser.parse_args()
 engine = args.engine
+runtime_labels = ["--label", "io.codeyard.runtime=shared"] if args.shared else []
 family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
 loopback = "::1" if args.ipv6 else "127.0.0.1"
 wildcard = "::" if args.ipv6 else "0.0.0.0"
@@ -77,7 +79,7 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family) as occupied:
 
     try:
         run(engine, "start")
-        cid = run("docker", "run", "-d", "--network", "host", "alpine", "sleep", "120")
+        cid = run("docker", "run", "-d", *runtime_labels, "--network", "host", "alpine", "sleep", "120")
 
         def start_service():
             run("docker", "exec", "-d", cid, "sh", "-ec",
@@ -118,14 +120,38 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family) as occupied:
         await_release()
         start_service()
         await_echo()
+        if args.shared:
+            other = run("docker", "run", "-d", *runtime_labels, "--network", "host", "alpine", "sleep", "90")
+            ns = run("docker", "exec", cid, "readlink", "/proc/self/ns/net")
+            assert run("docker", "exec", other, "readlink", "/proc/self/ns/net") == ns
+            assert run("docker", "exec", other, "sh", "-ec", 'echo peer | nc -w 2 "$1" "$2"',
+                       "sh", loopback, str(port)) == "peer"
+            assert run("docker", "run", "--rm", *runtime_labels, "--network", "none",
+                       "alpine", "readlink", "/proc/self/ns/net") != ns
         run("docker", "rm", "-f", cid)
+        if args.shared:
+            assert run("docker", "exec", other, "readlink", "/proc/self/ns/net") == ns
+            assert "default via" in run("docker", "exec", other, "ip", "route")
+            if args.interface_address and not args.ipv6:
+                with socket.socket() as service:
+                    service.bind((args.interface_address, 0))
+                    service.listen()
+                    service.settimeout(6)
+                    with subprocess.Popen(["docker", "exec", other, "nc", "-w", "4", args.interface_address,
+                                           str(service.getsockname()[1])], env=env, stdout=subprocess.PIPE) as client:
+                        conn, _ = service.accept()
+                        with conn:
+                            conn.sendall(b"host-service")
+                        assert client.communicate(timeout=6)[0] == b"host-service"
+            run("docker", "rm", "-f", other)
         await_release()
         compose_file = Path(store) / "compose.yaml"
+        labels = '    labels: ["io.codeyard.runtime=shared"]\n' if args.shared else ""
         compose_file.write_text(f"""services:
   echo:
     image: alpine
     network_mode: host
-    command: ["nc", "-ll", "-s", "{wildcard}", "-p", "{port}", "-e", "/bin/cat"]
+{labels}    command: ["nc", "-ll", "-s", "{wildcard}", "-p", "{port}", "-e", "/bin/cat"]
 """)
         compose = [str(Path(engine).with_name("codeyard-compose")), "-p", "hostcheck", "-f", str(compose_file)]
         run(*compose, "up", "-d")
