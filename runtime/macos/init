@@ -15,17 +15,40 @@ mount -t devtmpfs devtmpfs /dev || exit 125
 power_off() { poweroff -f; }
 trap power_off EXIT
 set -eu
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+if [ ! -f /modloop-virt ]; then
+    /sbin/modprobe -a virtio_pci virtio_console virtio_scsi sd_mod
+fi
+# Keep the console open so the last close cannot reset its output flags.
+exec >/dev/hvc0
 stty -F /dev/hvc0 -opost
 exec 2>/dev/hvc2
 stty -F /dev/hvc2 -opost
-mount -t proc proc /proc
-mount -t sysfs sysfs /sys
 mkdir /workload
 . /codeyard-args
 image=$1
 shift
 /sbin/modprobe -a loop squashfs virtio_net
-mount -t squashfs -o loop,ro /modloop-virt /.modloop
+if [ -f /modloop-virt ]; then
+    mount -t squashfs -o loop,ro /modloop-virt /.modloop
+else
+    for i in $(seq 1 100); do [ -b /dev/sda ] && break; sleep .05; done
+    mount -t squashfs -o ro /dev/sda /.modloop
+    if [ "$(uname -m)" = aarch64 ]; then
+        for name in /sys/class/virtio-ports/*/name; do
+            [ "$(cat "$name")" = org.codeyard.clock ] || continue
+            device=${name%/name}
+            exec 7<>"/dev/${device##*/}"
+            printf '?' >&7
+            read -r -t 15 epoch <&7
+            date -u -s "@$epoch" >/dev/null
+            exec 7>&-
+            break
+        done
+        [ -n "${epoch:-}" ] || exit 125
+    fi
+fi
 mount -o bind /.modloop/modules /lib/modules
 /sbin/modprobe -a virtio_rng virtio_blk
 register_x86_64() {
@@ -197,6 +220,10 @@ seal_workload_root() {
 }
 setup_workload_usb() {
     /sbin/modprobe xhci-pci
+    if [ ! -f /modloop-virt ]; then
+        /sbin/modprobe -a cdc-acm ftdi_sio cp210x ch341 pl2303
+        /codeyard-agent usb-serial-nodes &
+    fi
     mkdir -p /dev/bus/usb /workload/dev/bus/usb
     mount -o bind /dev/bus/usb /workload/dev/bus/usb
 }

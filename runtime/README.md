@@ -232,7 +232,9 @@ Dedicated application VMs use an xHCI controller on Linux and on Apple Silicon w
 
 On Linux, use `codeyard-runtime usb attach PORT CONTAINER` with a running dedicated application container. Choose a peripheral port from `usb list` and pass the container name or ID. The guest exposes its assigned device node under `/dev/bus/usb`. The host account running the Engine needs read/write access to the USB device. Run `codeyard-runtime usb detach PORT CONTAINER` to return it to the host. Stopping the VM releases its devices.
 
-Applications can claim a USB interface and transfer data through its `/dev/bus/usb` node. An emulated FTDI adapter was tested with a bulk write and a matching bulk read inside a running Linux arm64 container. Programs that open `/dev/ttyUSB0` or `/dev/ttyACM0` also need a kernel serial driver. The bundled ARM64 guest kernel has both `CONFIG_USB_SERIAL` and `CONFIG_USB_ACM` disabled.
+The dedicated Linux guest loads the FTDI, CP210x, CH341, PL2303 and CDC ACM drivers. When a driver creates a `/dev/ttyUSB*` or `/dev/ttyACM*` node, the runtime exposes it inside the container. The device nodes allow read/write access for root and group 20 (dialout) and disappear on detach. Applications using raw USB can access `/dev/bus/usb` and may need to release the kernel driver before claiming a serial interface.
+
+To verify an adapter with TX connected to RX, run `scripts/test-runtime-usb-hotplug.sh LAUNCHER PORT --serial-loopback`. The test attaches the selected device to a disposable running container, sends and reads back a message at 115200 baud, detaches it, and checks that the TTY disappears.
 
 ## Native Linux containers
 
@@ -261,11 +263,13 @@ Use `docker top` to list processes and `docker stats` to read CPU, memory and PI
 
 On Linux the native Engine serves the Docker socket and starts a dedicated QEMU guest for each workload by default. Select `codeyard-runtime run --shared` or the Docker label `io.codeyard.runtime=shared` to run multiple containers in one guest. Shared containers have separate writable roots and can attach the same named volume concurrently. For shared directory bind mounts on Linux, install `diod` on the host. Each attachment uses a private virtio serial stream. Both read-write and read-only directory mounts work while other containers are running, including with `--network none`. The default socket is under `$XDG_DATA_HOME/Codeyard/runtime` or `~/.local/share/Codeyard/runtime`. Set `CODEYARD_RUNTIME_STORE` to select another store.
 
+Linux guests boot Alpine’s LTS kernel. QEMU attaches the kernel modules as a read-only SCSI disk, separate from the workload’s root and volume disks.
+
 The Linux amd64 package includes x86-64 Engine and Compose executables and a dedicated x86-64 guest for amd64 images. Fresh registry pulls default to amd64. The bundled offline Alpine image retains its arm64 identity. Use `docker run --platform linux/amd64 --label io.codeyard.runtime=dedicated busybox:1.37 uname -m` to run one. The launcher selects KVM on a matching host with read/write access to `/dev/kvm`, and QEMU TCG otherwise. Shared workloads, BuildKit workers and dedicated arm64 images use the arm64 guest. Set `CODEYARD_RUNTIME_ARCH=amd64` to cross-build the package.
 
 To verify an amd64 bundle, run `scripts/test-linux-runtime-amd64.sh RUNTIME_DIRECTORY` on Linux. The test checks the default pull architecture, guest CPU, exec, restart and volume persistence.
 
-Install the system CA certificates, Python 3, GNU cpio, e2fsprogs and `qemu-system-aarch64`. The amd64 package also uses `qemu-system-x86_64`. To build from source, install the Go version in `runtime/go.mod`, curl, shasum and bsdtar, then run:
+Install the system CA certificates, Python 3, GNU cpio, e2fsprogs and `qemu-system-aarch64`. The amd64 package also uses `qemu-system-x86_64`. To build from source, install the Go version in `runtime/go.mod`, curl, shasum, bsdtar and squashfs-tools, then run:
 
 ```sh
 scripts/build-linux-runtime.sh
