@@ -169,6 +169,33 @@ docker cp "$id:/etc/alpine-release" "$tmp/release"
 test -s "$tmp/release"
 docker rm "$id" >/dev/null
 
+# Export includes the underlying image directory hidden by a runtime mount.
+id=$(docker create --network none --tmpfs /etc/opt --label io.codeyard.runtime=native alpine:3.22.8 sh -ec '
+  test ! -f /etc/opt/underlying
+  echo temporary >/etc/opt/transient
+  echo ready >/persistent
+  exec sleep 90')
+docker cp "$tmp/payload" "$id:/etc/opt/underlying"
+docker export -o "$tmp/root.tar" "$id"
+tar -xOf "$tmp/root.tar" etc/opt/underlying | cmp "$tmp/payload" -
+docker start "$id" >/dev/null
+for i in {1..50}; do
+    if docker exec "$id" test -f /persistent; then break; fi
+    sleep .1
+done
+for state in running paused exited; do
+    case "$state" in
+        paused) docker pause "$id" >/dev/null ;;
+        exited) docker unpause "$id" >/dev/null; docker kill "$id" >/dev/null; docker wait "$id" >/dev/null ;;
+    esac
+    docker export -o "$tmp/root.tar" "$id"
+    tar -xOf "$tmp/root.tar" etc/opt/underlying | cmp "$tmp/payload" -
+    test "$(tar -xOf "$tmp/root.tar" persistent)" = ready
+    if tar -tf "$tmp/root.tar" etc/opt/transient >/dev/null 2>&1; then exit 1; fi
+    test "$(docker inspect -f '{{.State.Status}}' "$id")" = "$state"
+done
+docker rm "$id" >/dev/null
+
 # Own the engine process used for this crash test and only signal that process.
 "$runtime" shutdown
 "$bundle/codeyard-runtime-engine" serve >"$tmp/engine.log" 2>&1 &
