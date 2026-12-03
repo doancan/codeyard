@@ -22,7 +22,7 @@ const dockerCommands = "build ps create start stop restart pause unpause kill wa
 
 func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")
-	fmt.Println("Engine: start, shutdown, start-at-login [enable|disable], context, doctor, diag, bench")
+	fmt.Println("Engine: start, shutdown, engine status [--json], start-at-login [enable|disable], context, doctor, diag, bench")
 	fmt.Println("Workloads: run, exec, compose, buildx, machine, k8s, https, usb")
 	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
@@ -114,6 +114,13 @@ func run() error {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "diag" {
 		return runtimeDiag(root, os.Args[2:])
+	}
+	if len(os.Args) >= 3 && os.Args[1] == "engine" && os.Args[2] == "status" {
+		code, err := engineStatus(root, os.Args[3:])
+		if err != nil {
+			return err
+		}
+		os.Exit(code)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "doctor" {
 		code, err := doctor(root, os.Args[2:])
