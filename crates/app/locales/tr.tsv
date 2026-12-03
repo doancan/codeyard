@@ -5811,3 +5811,4 @@ The output image is no longer in the local store.	Üretilen imaj artık yerel de
 With a fix	Düzeltmesi olanlar
 {}–{} of {} matches	{2} eşleşmeden {0}–{1}
 Fixed in {}	Düzeltilen sürüm: {}
+Default CLI builder	Varsayılan CLI derleme motoru
