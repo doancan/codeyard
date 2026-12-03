@@ -113,6 +113,7 @@ func completeWait(slot **waitResult, code int) {
 }
 
 type container struct {
+	runningNetworkOwner               *container // Original owner of a joined namespace for this run.
 	fileKeys                          []string
 	PendingVolumeMounts               []mount         `json:",omitempty"`
 	AnonymousVolumes                  map[string]bool `json:",omitempty"`
@@ -717,6 +718,7 @@ func (e *engine) releaseFileBinds(c *container) {
 func (e *engine) finish(c *container, code int) {
 	e.releaseFileBinds(c)
 	c.boundPorts = nil
+	c.runningNetworkOwner = nil
 	c.closeHTTPS()
 	wasStarted := c.signal != nil
 	c.signal = nil

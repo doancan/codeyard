@@ -407,6 +407,11 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			entry["path"] = ns
 		}
 	}
+	if req.MissingPeerHosts {
+		if err := resetPeerNetworkFiles(root); err != nil {
+			return 125, err
+		}
+	}
 	if req.Network != "" || managedHosts {
 		fs, err := os.OpenRoot(root)
 		if err != nil {

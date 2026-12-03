@@ -290,15 +290,16 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		}
 		req.NetworkPeer = peer.ID
 		networkOwner = peer
-		for networkOwner.joinsNetwork() {
-			networkOwner = e.containers[networkOwner.networkPeer()]
-			if networkOwner == nil {
-				return fmt.Errorf("network namespace owner was removed")
-			}
+		if peer.runningNetworkOwner != nil {
+			networkOwner = peer.runningNetworkOwner
 		}
-		req.HostsOwner = networkOwner.ID
-		req.DNSConfig = networkOwner.Spec.HostConfig.DNSConfig
-		req.ExtraHosts = networkOwner.Spec.HostConfig.ExtraHosts
+		c.runningNetworkOwner = networkOwner
+		req.MissingPeerHosts = e.containers[networkOwner.ID] == nil
+		if !req.MissingPeerHosts {
+			req.HostsOwner = networkOwner.ID
+			req.DNSConfig = networkOwner.Spec.HostConfig.DNSConfig
+			req.ExtraHosts = networkOwner.Spec.HostConfig.ExtraHosts
+		}
 	}
 	req.RootID, err = e.sharedRoot(c, !c.Spec.HostConfig.AutoRemove)
 	if err != nil {
@@ -314,7 +315,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		return err
 	}
 	req.HostNetwork = networkOwner.Spec.HostConfig.NetworkMode == "host"
-	req.ProjectDNS = networkOwner.Spec.HostConfig.NetworkMode != "none"
+	req.ProjectDNS = !req.MissingPeerHosts && networkOwner.Spec.HostConfig.NetworkMode != "none"
 	if c.NetworkID != "" {
 		req.OmitBridgeIPv4 = e.networks[c.NetworkID].omitBridgeIPv4()
 		req.IsolatePeers = e.networks[c.NetworkID].isolatePeers()

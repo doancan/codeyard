@@ -136,6 +136,7 @@ type Request struct {
 	ForwardWildcard      bool     `json:",omitempty"`
 	ForwardIPv6          bool     `json:",omitempty"`
 	NetworkPeer          string   `json:",omitempty"`
+	MissingPeerHosts     bool     `json:",omitempty"`
 	HostsOwner           string   `json:",omitempty"`
 	ExtraHosts           []string `json:",omitempty"`
 	OmitBridgeIPv4       bool     `json:",omitempty"`
