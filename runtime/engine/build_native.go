@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -161,12 +160,12 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 	if len(workerArgs) != 0 {
 		return requireBuildKit(workerArgs[0])
 	}
-	context, err := os.OpenRoot(flags.Arg(0))
+	buildContext, err := os.OpenRoot(flags.Arg(0))
 	if err != nil {
 		return err
 	}
-	defer context.Close()
-	f, err := context.OpenFile(*dockerfile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	defer buildContext.Close()
+	f, err := buildContext.OpenFile(*dockerfile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -186,230 +185,75 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 	if len(data) > maxSize {
 		return fmt.Errorf("Dockerfile exceeds 4 MiB")
 	}
-	if _, _, _, custom := parser.DetectSyntax(data); custom {
-		return requireBuildKit("custom Dockerfile frontend")
-	}
-	tree, err := parser.Parse(bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	nodes := tree.AST.Children
-	instructionCount := len(nodes)
-	// Count the entire Dockerfile before expanding ARGs or selecting a target.
-	const maxInstructions = 100_000
-	if instructionCount > maxInstructions {
-		return fmt.Errorf("Dockerfile has %d instructions; maximum is %d", len(nodes), maxInstructions)
-	}
-	const maxStages = 10_000
-	stages := 0
-	for _, node := range nodes {
-		if strings.EqualFold(node.Value, "FROM") {
-			stages++
-			if stages > maxStages {
-				return fmt.Errorf("line %d: Dockerfile exceeds the maximum of %d stages", node.StartLine, maxStages)
-			}
-		}
-	}
-	wanted, err := normalPlatform(*platform)
-	if err != nil {
-		return err
-	}
-	globalEnv := nativePlatformArgs(wanted, *selected, overrides)
-	if err := checkNativeEnvironment(globalEnv); err != nil {
-		return err
-	}
-	lex := nativeExpansion(tree.EscapeToken, &remaining)
-	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
-		record.logMessage(fmt.Sprintf("line %d: %s", nodes[0].StartLine, nodes[0].Original))
-		cmd, err := instructions.ParseCommand(nodes[0])
-		if err != nil {
-			return err
-		}
-		globalEnv, err = buildArgEnv(cmd.(*instructions.ArgCommand), globalEnv, overrides, nil, lex)
-		if err != nil {
-			return err
-		}
-		nodes = nodes[1:]
-	}
-	globals := shell.EnvsFromSlice(globalEnv)
-	graph, err := nativeBuildStages(nodes, *selected, globals, lex)
-	if err != nil {
-		return err
-	}
-	chain, err := graph.schedule(globals, lex, nil)
-	if err != nil {
-		return err
-	}
-
-	// Check the entire reachable graph before a RUN can change anything.
-	commands := make(map[*parser.Node]instructions.Command)
-	imageLookups := 0
-	prepare := func(stage nativeStage, node *parser.Node) error {
-		reason := func(detail string) error { return requireBuildKit(fmt.Sprintf("line %d: %s", node.StartLine, detail)) }
-		switch strings.ToUpper(node.Value) {
-		case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "ONBUILD", "STOPSIGNAL", "USER":
-		default:
-			return reason(node.Value)
-		}
-		if len(node.Heredocs) > 0 {
-			return reason("heredoc")
-		}
-		command, err := instructions.ParseCommand(node)
-		if err != nil {
-			return err
-		}
-		switch c := command.(type) {
-		case *instructions.RunCommand:
-			if len(c.CmdLine) == 0 {
-				return fmt.Errorf("line %d: missing command", node.StartLine)
-			}
-			if detail := unsupportedRunOption(c); detail != "" {
-				return reason(detail)
-			}
-		case *instructions.CopyCommand:
-			if _, internal := stage.sources[c.From]; c.From != "" && !internal {
-				imageLookups++
-			}
-			if unsupportedCopyOptions(c) {
-				return reason("COPY options")
-			}
-		}
-		commands[node] = command
-		return nil
-	}
-	const maxImageLookups = 512
-	validate := func(chain []nativeStage) error {
-		imageLookups = 0
-		for _, stage := range chain {
-			if stage.parent < 0 && stage.base != "scratch" {
-				imageLookups++
-			}
-			for _, node := range stage.nodes {
-				if err := prepare(stage, node); err != nil {
-					return err
-				}
-			}
-		}
-
-		if imageLookups > maxImageLookups {
-			return fmt.Errorf("native build requires %d image lookups; maximum is %d", imageLookups, maxImageLookups)
-		}
-		return nil
-	}
-	if err := validate(chain); err != nil {
-		return err
-	}
-
-	lock, err := lockImages(root, false)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
 	dir := filepath.Join(root, "images")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-
-	// Resolve inherited instructions under the same store lock used by execution.
-	// Triggers may require another frontend, so inspect all of them before RUN.
-	bases := make(map[int]imageRecord)
-	declared := make(map[int][]string)
-	var addsDependency bool
-	resolveTriggers := func(stage nativeStage) ([]*parser.Node, error) {
-		var triggers []string
-		if stage.parent >= 0 {
-			var cached bool
-			triggers, cached = declared[stage.parent]
-			if !cached {
-				for _, node := range graph.stages[stage.parent].nodes {
-					if strings.EqualFold(node.Value, "ONBUILD") {
-						cmd, err := instructions.ParseCommand(node)
-						if err != nil {
-							return nil, err
-						}
-						triggers = append(triggers, cmd.(*instructions.OnbuildCommand).Expression)
-					}
-				}
-				declared[stage.parent] = triggers
-			}
-		} else if stage.base != "scratch" {
-			if len(bases) >= maxImageLookups {
-				return nil, fmt.Errorf("native build exceeds %d image lookups", maxImageLookups)
-			}
-			base, err := readImage(dir, stage.base)
-			if err != nil {
-				return nil, fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
-			}
-			if err := checkNativeEnvironment(base.Config.Env); err != nil {
-				return nil, fmt.Errorf("line %d: %w", stage.from.StartLine, err)
-			}
-			bases[stage.id] = base
-			triggers = base.Config.OnBuild
-		}
-		instructionCount += len(triggers)
-		if instructionCount > maxInstructions {
-			return nil, fmt.Errorf("Dockerfile has %d instructions including ONBUILD triggers; maximum is %d", instructionCount, maxInstructions)
-		}
-		var inherited []*parser.Node
-		for _, trigger := range triggers {
-			parsed, err := parser.Parse(strings.NewReader(trigger))
-			if err != nil {
-				return nil, fmt.Errorf("parse ONBUILD trigger: %w", err)
-			}
-			if len(parsed.AST.Children) != 1 {
-				return nil, fmt.Errorf("ONBUILD trigger must contain one instruction")
-			}
-			node := parsed.AST.Children[0]
-			node.StartLine = stage.from.StartLine
-			if strings.EqualFold(node.Value, "ONBUILD") {
-				return nil, fmt.Errorf("nested ONBUILD trigger")
-			}
-			if strings.EqualFold(node.Value, "COPY") {
-				cmd, err := instructions.ParseCommand(node)
-				if err != nil {
-					return nil, err
-				}
-				if cmd.(*instructions.CopyCommand).From != "" {
-					addsDependency = true
-				}
-			}
-			inherited = append(inherited, node)
-		}
-		return inherited, nil
-	}
-	// Resolve a whole reachable set per round so parallel branches and stages
-	// already reachable through ordinary COPY do not consume extra rounds.
-	const maxOnbuildRounds = 16
-	resolved := make(map[int][]*parser.Node)
-	for round := 0; ; round++ {
-		addsDependency = false
-		for i, stage := range chain {
-			if _, ok := resolved[stage.id]; ok {
-				continue
-			}
-			triggers, err := resolveTriggers(stage)
+	var lock *os.File
+	openStore := func(ctx context.Context) error {
+		if lock == nil {
+			var err error
+			lock, err = lockImagesForBuild(ctx, root)
 			if err != nil {
 				return err
 			}
-			resolved[stage.id] = triggers
-			if len(triggers) > 0 {
-				chain[i].nodes = append(triggers, stage.nodes...)
-			}
+			return os.MkdirAll(dir, 0700)
 		}
-		if !addsDependency {
-			break
-		}
-		if round == maxOnbuildRounds {
-			return fmt.Errorf("ONBUILD triggers keep adding dependencies: more than %d rounds", maxOnbuildRounds)
-		}
-		chain, err = graph.schedule(globals, lex, resolved)
-		if err != nil {
-			return err
-		}
+		return nil
 	}
-	if err := validate(chain); err != nil {
+	defer func() {
+		if lock != nil {
+			lock.Close()
+		}
+	}()
+	type stageBase struct {
+		ref   string
+		image imageRecord
+	}
+	bases := make(map[int]stageBase)
+	lookup := func(ctx context.Context, id int, ref string) ([]string, error) {
+		if err := openStore(ctx); err != nil {
+			return nil, err
+		}
+		base, err := readImage(dir, ref)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkNativeEnvironment(base.Config.Env); err != nil {
+			return nil, err
+		}
+		bases[id] = stageBase{ref, base}
+		return base.Config.OnBuild, nil
+	}
+	input := nativePlanInput{data, *platform, *selected, overrides, remaining}
+	plan, err := superviseNativePlan(ctx, input, lookup, nativePlanTime, nativePlanMemory)
+	if err == nil {
+		// Replay with the exact metadata served to the worker. Only the local
+		// plan can select commands or sources for execution.
+		plan = nativePlan{}
+		err = plan.resolve(input, func(id int, ref string) ([]string, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			base, ok := bases[id]
+			if !ok || base.ref != ref {
+				return nil, fmt.Errorf("missing planner lookup for stage %d (%s)", id, ref)
+			}
+			return base.image.Config.OnBuild, nil
+		})
+	}
+	for _, line := range plan.Log {
+		record.logMessage(line)
+	}
+	if fallback, ok := err.(*buildKitFallback); ok {
+		return requireBuildKit(fallback.reason)
+	}
+	if err != nil {
 		return err
 	}
+	if err := openStore(ctx); err != nil {
+		return err
+	}
+	chain, wanted := plan.Stages, plan.Wanted
+	globals := shell.EnvsFromSlice(plan.GlobalEnv)
+	lex := nativeExpansion(plan.Escape, &plan.Remaining)
 
 	results := make(map[int]nativeStageResult)
 	var img v1.Image
@@ -457,7 +301,7 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 				return err
 			}
 		default:
-			base := bases[stage.id]
+			base := bases[stage.id].image
 			img, err = cachedOCIImage(dir, base)
 			if err != nil {
 				return err
@@ -484,7 +328,7 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 		cmdSet := false
 		for _, node := range stage.nodes {
 			record.logMessage(fmt.Sprintf("line %d: %s", node.StartLine, node.Original))
-			cmd := commands[node]
+			cmd := plan.commands[node]
 			history := v1.History{CreatedBy: node.Original, EmptyLayer: true}
 			if strings.EqualFold(node.Value, "COPY") || strings.EqualFold(node.Value, "RUN") {
 				if layerDir == "" {
@@ -503,7 +347,7 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 						var source v1.Image
 						source, err = stage.copySource(dir, instruction.From, results)
 						if err == nil {
-							layer, err = nativeCopyLayer(context, *dockerfile, instruction, img, source, changed.WorkingDir, layerDir)
+							layer, err = nativeCopyLayer(buildContext, *dockerfile, instruction, img, source, changed.WorkingDir, layerDir)
 						}
 					}
 				case *instructions.RunCommand:
@@ -528,7 +372,7 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 				cfg.RootFS.DiffIDs = append(cfg.RootFS.DiffIDs, diff)
 				history.EmptyLayer = false
 			} else {
-				changes := commitChanges{escape: tree.EscapeToken, commands: []instructions.Command{cmd}}
+				changes := commitChanges{escape: plan.Escape, commands: []instructions.Command{cmd}}
 				expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals, &cmdSet, lex)
 				if err != nil {
 					return err
