@@ -34,6 +34,9 @@ func (e *engine) controlWorkload(c *container, op shared.Control) (result shared
 	if c.Status != "running" {
 		return result, fmt.Errorf("operation requires a running container")
 	}
+	if c.Backend == "native" {
+		return result, e.nativeControl(c, op)
+	}
 	socket := c.control
 	if c.sharedGuest() {
 		e.shared.mu.Lock()

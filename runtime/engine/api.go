@@ -495,7 +495,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if c.Backend != "shared" && c.Backend != "dedicated" {
+		if c.Backend == "native" {
+			if err := validateNativeContainer(c, img); err != nil {
+				problem(w, 400, err)
+				return
+			}
+		} else if c.Backend != "shared" && c.Backend != "dedicated" {
 			problem(w, 400, "unknown Codeyard runtime mode")
 			return
 		}
@@ -598,6 +603,11 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 	if (c.restarting || c.snapshotting || c.archiveDone != nil) && (r.Method == "DELETE" || r.Method == "POST" && action != "wait") {
 		e.mu.Unlock()
 		problem(w, 409, "container lifecycle operation in progress")
+		return
+	}
+	if c.Backend == "native" && (action == "archive" || action == "export" || action == "changes" || action == "top" || action == "stats" || action == "exec") {
+		e.mu.Unlock()
+		problem(w, 501, "this operation is unavailable on the native backend")
 		return
 	}
 	switch r.Method + " " + action {

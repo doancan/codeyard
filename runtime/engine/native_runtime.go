@@ -1,0 +1,474 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"codeyard/runtime/shared"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	oci "github.com/opencontainers/runtime-spec/specs-go"
+)
+
+func validateNativeContainer(c *container, image imageRecord) error {
+	if runtime.GOOS != "linux" || image.platform() != "linux/"+runtime.GOARCH {
+		return fmt.Errorf("native containers require a matching Linux host and image architecture")
+	}
+	h := c.Spec.HostConfig
+	if h.NetworkMode != "none" || len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 || len(h.PortBindings) > 0 || h.PublishAllPorts || h.Configured() || len(h.ExtraHosts) > 0 || c.Spec.Domainname != "" {
+		return fmt.Errorf("native workloads currently require --network none without network overrides")
+	}
+	if len(c.Spec.Volumes) > 0 || len(h.Binds) > 0 {
+		return fmt.Errorf("native persistent mounts are unavailable")
+	}
+	for _, m := range h.Mounts {
+		if m.Type != "tmpfs" {
+			return fmt.Errorf("native persistent mounts are unavailable")
+		}
+	}
+	if c.Spec.Healthcheck != nil && len(c.Spec.Healthcheck.Test) > 0 && c.Spec.Healthcheck.Test[0] != "NONE" {
+		return fmt.Errorf("native health checks are unavailable")
+	}
+	for _, cmd := range []string{"runc", "umoci"} {
+		if _, err := exec.LookPath(cmd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nativeLimits(h hostConfig) oci.LinuxResources {
+	var r oci.LinuxResources
+	if h.Memory > 0 {
+		r.Memory = &oci.LinuxMemory{Limit: &h.Memory}
+	}
+	if h.PidsLimit != nil {
+		r.Pids = &oci.LinuxPids{Limit: h.PidsLimit}
+	}
+	if h.CPUShares != 0 || h.NanoCPUs != 0 {
+		r.CPU = &oci.LinuxCPU{}
+		if h.CPUShares != 0 {
+			shares := uint64(h.CPUShares)
+			r.CPU.Shares = &shares
+		}
+		if h.NanoCPUs != 0 {
+			quota, period := shared.CPUQuota(h.NanoCPUs), uint64(100000)
+			r.CPU.Quota = &quota
+			r.CPU.Period = &period
+		}
+	}
+	return r
+}
+
+// Unpack the container's initial filesystem once. Publish the bundle only
+// after umoci has applied the image and resolved its user inside that root.
+func (e *engine) nativeBundle(c *container) (string, error) {
+	bundle := e.path(c, "native-bundle")
+	if _, err := os.Stat(filepath.Join(bundle, "config.json")); err == nil {
+		return bundle, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	dir := filepath.Join(e.root, "images")
+	base, err := readImage(dir, c.ImageID)
+	if err != nil {
+		return "", err
+	}
+	img, err := cachedOCIImage(dir, base)
+	if err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(e.path(c, ""), ".native-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	// Keep existing compressed blobs and OCI whiteouts when adapting a Docker
+	// manifest for umoci. Only transcode formats older unpackers cannot read.
+	layers, err := img.Layers()
+	if err != nil {
+		return "", err
+	}
+	add := make([]mutate.Addendum, 0, len(layers))
+	for _, layer := range layers {
+		typ, err := layer.MediaType()
+		if err != nil {
+			return "", err
+		}
+		switch typ {
+		case types.DockerLayer, types.DockerForeignLayer, types.OCILayer, types.OCIRestrictedLayer:
+			typ = types.OCILayer
+		case types.DockerUncompressedLayer, types.OCIUncompressedLayer, types.OCIUncompressedRestrictedLayer:
+			typ = types.OCIUncompressedLayer
+		default:
+			layer, err = tarball.LayerFromOpener(layer.Uncompressed, tarball.WithMediaType(types.OCILayer))
+			if err != nil {
+				return "", err
+			}
+			typ = types.OCILayer
+		}
+		add = append(add, mutate.Addendum{Layer: layer, MediaType: typ})
+	}
+	initial, err := mutate.Append(empty.Image, add...)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := initial.ConfigFile()
+	if err != nil {
+		return "", err
+	}
+	cfg.OS, cfg.Architecture = "linux", runtime.GOARCH
+	cfg.Config = v1.Config{User: base.Config.User, WorkingDir: c.Spec.WorkingDir, Entrypoint: c.Spec.Entrypoint, Cmd: c.Spec.Cmd, Env: imageEnvironment(base.Config.Env, c.Spec.Env)}
+	if c.Spec.User != "" {
+		cfg.Config.User = c.Spec.User
+	}
+	initial, err = mutate.ConfigFile(initial, cfg)
+	if err != nil {
+		return "", err
+	}
+	initial = mutate.ConfigMediaType(mutate.MediaType(initial, types.OCIManifestSchema1), types.OCIConfigJSON)
+	store, err := layout.Write(filepath.Join(tmp, "image"), empty.Index)
+	if err != nil {
+		return "", err
+	}
+	if err := store.AppendImage(initial, layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": "workload"})); err != nil {
+		return "", err
+	}
+	args := []string{"unpack", "--image", "image:workload", "bundle"}
+	if os.Geteuid() != 0 {
+		args = append([]string{"unpack", "--rootless"}, args[1:]...)
+	}
+	cmd := exec.Command("umoci", args...)
+	cmd.Dir = tmp
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("unpack native image: %w: %s", err, out)
+	}
+	path := filepath.Join(tmp, "bundle", "config.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var spec oci.Spec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err == nil && !slices.ContainsFunc(spec.Linux.Namespaces, func(ns oci.LinuxNamespace) bool { return ns.Type == oci.CgroupNamespace }) {
+		spec.Linux.Namespaces = append(spec.Linux.Namespaces, oci.LinuxNamespace{Type: oci.CgroupNamespace})
+	}
+	spec.Process.Terminal = false
+	spec.Root.Readonly = c.Spec.HostConfig.ReadonlyRootfs
+	spec.Hostname = c.Spec.Hostname
+	spec.Process.Args = append(slices.Clone(c.Spec.Entrypoint), c.Spec.Cmd...)
+	drop, err := shared.CapabilityMask(c.Spec.HostConfig.CapDrop)
+	if err != nil {
+		return "", err
+	}
+	caps := spec.Process.Capabilities
+	if caps != nil && drop != 0 {
+		for _, set := range []*[]string{&caps.Bounding, &caps.Effective, &caps.Inheritable, &caps.Permitted, &caps.Ambient} {
+			*set = slices.DeleteFunc(*set, func(name string) bool { bit, _ := shared.CapabilityMask([]string{name}); return drop&bit != 0 })
+		}
+	}
+	for i, m := range spec.Mounts {
+		if m.Destination == "/dev/shm" {
+			options := slices.DeleteFunc(m.Options, func(s string) bool { return strings.HasPrefix(s, "size=") })
+			spec.Mounts[i].Options = append(options, fmt.Sprintf("size=%d", c.Spec.HostConfig.ShmSize))
+		}
+	}
+	tmpfs, err := c.Spec.HostConfig.temporaryMounts()
+	if err != nil {
+		return "", err
+	}
+	for _, m := range tmpfs {
+		spec.Mounts = append(spec.Mounts, oci.Mount{Source: "tmpfs", Type: "tmpfs", Destination: m.Target, Options: m.Options})
+	}
+	if err := atomicJSON(path, spec); err != nil {
+		return "", err
+	}
+	if err := os.Rename(filepath.Join(tmp, "bundle"), bundle); err != nil {
+		return "", err
+	}
+	return bundle, nil
+}
+
+func nativeRunc(root string, args ...string) *exec.Cmd {
+	return exec.Command("runc", append([]string{"--root", filepath.Join(root, "native-runtime")}, args...)...)
+}
+
+func (e *engine) nativeControl(c *container, op shared.Control) error {
+	var cmd *exec.Cmd
+	switch op.Action {
+	case "signal":
+		return c.signal(syscall.Signal(op.Signal))
+	case "kill":
+		return c.signal(syscall.SIGKILL)
+	case "pause", "resume":
+		cmd = nativeRunc(e.root, op.Action, c.ID)
+	case "resources", "memory":
+		body, err := json.Marshal(nativeLimits(c.Spec.HostConfig))
+		if err != nil {
+			return err
+		}
+		cmd = nativeRunc(e.root, "update", "--resources", "-", c.ID)
+		cmd.Stdin = bytes.NewReader(body)
+	default:
+		return fmt.Errorf("native operation %s is unavailable", op.Action)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("runc %s: %w: %s", op.Action, err, out)
+	}
+	return nil
+}
+
+// A new engine waits for the old supervisor to reap its OCI process before
+// restarting or removing a recovered container with the same persistent root.
+func (e *engine) nativeLease(c *container) (*os.File, error) {
+	f, err := os.OpenFile(e.path(c, "native.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// A supervisor killed independently of the engine can leave OCI state behind.
+// Only call this after the container's previous run has relinquished ownership.
+func (e *engine) reapNative(c *container) error {
+	state := filepath.Join(e.root, "native-runtime", c.ID)
+	if _, err := os.Stat(state); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if out, err := nativeRunc(e.root, "delete", "--force", c.ID).CombinedOutput(); err != nil {
+		return fmt.Errorf("reap native container %s: %w: %s", c.Name, err, out)
+	}
+	return nil
+}
+
+func (e *engine) startNative(c *container) error {
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("native containers require a Linux host")
+	}
+	lease, err := e.nativeLease(c)
+	if err != nil {
+		return err
+	}
+	defer lease.Close()
+	if err := e.reapNative(c); err != nil {
+		return err
+	}
+	bundle, err := e.nativeBundle(c)
+	if err != nil {
+		return err
+	}
+	configPath := filepath.Join(bundle, "config.json")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var spec oci.Spec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return err
+	}
+	limits := nativeLimits(c.Spec.HostConfig)
+	if spec.Linux.Resources == nil {
+		spec.Linux.Resources = &oci.LinuxResources{}
+	}
+	spec.Linux.Resources.CPU, spec.Linux.Resources.Memory, spec.Linux.Resources.Pids = limits.CPU, limits.Memory, limits.Pids
+	if err := atomicJSON(configPath, spec); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "native-supervise", c.ID)
+	ready, notifyReady, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer ready.Close()
+	defer notifyReady.Close()
+	cmd.ExtraFiles = []*os.File{lease, notifyReady}
+	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_STORE="+e.root)
+	life, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	file, err := openLog(e.path(c, "log"))
+	if err != nil {
+		life.Close()
+		return err
+	}
+	var mu sync.Mutex
+	var launched atomic.Bool
+	notify := func() {
+		// Startup holds e.mu while runc resolves its entrypoint. Keep draining
+		// both log streams even if a failing entrypoint prints a long error.
+		if !launched.Load() {
+			return
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		close(c.changed)
+		c.changed = make(chan struct{})
+	}
+	cmd.Stdout = logWriter{1, file, &mu, notify}
+	cmd.Stderr = logWriter{2, file, &mu, notify}
+	c.Status = "running"
+	c.Started = time.Now().UTC()
+	c.Finished = time.Time{}
+	if err = e.save(c); err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		file.Close()
+		life.Close()
+		return err
+	}
+	notifyReady.Close()
+	var started [1]byte
+	if _, err := io.ReadFull(ready, started[:]); err != nil {
+		life.Close()
+		go func() { cmd.Wait(); file.Close() }()
+		return fmt.Errorf("native process failed to start; inspect container logs for %s", c.ID)
+	}
+	launched.Store(true)
+	close(c.changed)
+	c.changed = make(chan struct{})
+	c.signal = func(sig os.Signal) error {
+		if c.Paused && sig != syscall.SIGKILL {
+			if err := e.nativeControl(c, shared.Control{Action: "resume"}); err != nil {
+				return err
+			}
+			c.Paused = false
+		}
+		_, err := fmt.Fprintln(life, int(sig.(syscall.Signal)))
+		if errors.Is(err, syscall.EPIPE) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	e.emit(c, "start")
+	go func() {
+		err := cmd.Wait()
+		file.Close()
+		life.Close()
+		code := 0
+		if err != nil {
+			code = cmd.ProcessState.ExitCode()
+			if code < 0 {
+				code = 137
+			}
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err := e.reapNative(c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 125
+		}
+		e.finish(c, code)
+	}()
+	return nil
+}
+
+// The owning Engine closes stdin on exit. Queue signals received while runc
+// is creating its namespaces and terminate the workload on lost ownership.
+func superviseNative(root, id string) (int, error) {
+	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" {
+		return 125, fmt.Errorf("invalid container ID")
+	}
+	syscall.CloseOnExec(3) // The supervisor alone owns the inherited lifecycle lease.
+	ready := os.NewFile(4, "startup")
+	if ready == nil {
+		return 125, fmt.Errorf("missing startup descriptor")
+	}
+	syscall.CloseOnExec(4)
+	defer ready.Close()
+	dir := filepath.Join(root, "containers", id)
+	pidfile := filepath.Join(dir, "native.pid")
+	if err := os.Remove(pidfile); err != nil && !os.IsNotExist(err) {
+		return 125, err
+	}
+	defer os.Remove(pidfile)
+	cmd := nativeRunc(root, "run", "--pid-file", pidfile, "--bundle", filepath.Join(dir, "native-bundle"), id)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		return 125, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	signals := make(chan int)
+	go func() {
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			n, err := strconv.Atoi(sc.Text())
+			if err == nil && n > 0 && n <= 64 {
+				signals <- n
+			}
+		}
+		signals <- 9
+	}()
+	var check <-chan time.Time = time.After(0)
+	acknowledge := func() {
+		if check != nil {
+			if _, err := os.Stat(pidfile); err == nil {
+				ready.Write([]byte{1})
+				ready.Close()
+				check = nil
+			} else {
+				check = time.After(5 * time.Millisecond)
+			}
+		}
+	}
+	var pending int
+	var retry <-chan time.Time
+	for {
+		select {
+		case <-check:
+			acknowledge()
+			continue
+		case err := <-done:
+			acknowledge()
+			var exited *exec.ExitError
+			if errors.As(err, &exited) {
+				code := exited.ExitCode()
+				if code < 0 {
+					code = 137
+				}
+				return code, nil
+			}
+			return 0, err
+		case pending = <-signals:
+		case <-retry:
+		}
+		if nativeRunc(root, "kill", id, strconv.Itoa(pending)).Run() != nil {
+			retry = time.After(50 * time.Millisecond)
+		} else {
+			retry = nil
+		}
+	}
+}

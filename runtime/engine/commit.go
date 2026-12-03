@@ -77,6 +77,10 @@ func (e *engine) snapshotRoot(ctx context.Context, key string, pause bool, dst i
 		e.mu.Unlock()
 		return spec{}, imageRecord{}, err
 	}
+	if c.Backend == "native" {
+		e.mu.Unlock()
+		return spec{}, imageRecord{}, fmt.Errorf("native container snapshots are unavailable")
+	}
 	if c.Status != "running" {
 		config := c.Spec
 		release, err := e.beginOfflineArchive(c)

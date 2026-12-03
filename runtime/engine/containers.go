@@ -275,6 +275,17 @@ func (e *engine) load() error {
 			c.DefaultNAT = true
 		}
 		if c.Status == "running" {
+			if c.Backend == "native" {
+				lease, err := e.nativeLease(&c)
+				if err != nil {
+					return err
+				}
+				err = e.reapNative(&c)
+				lease.Close()
+				if err != nil {
+					return err
+				}
+			}
 			c.Status = "exited"
 			c.ExitCode = 125
 			c.Finished = time.Now().UTC()
@@ -457,6 +468,9 @@ func (e *engine) start(c *container) (err error) {
 			e.finish(c, 125)
 		}
 	}()
+	if c.Backend == "native" {
+		return e.startNative(c)
+	}
 	if err := e.preparePendingVolumes(c); err != nil {
 		return err
 	}
@@ -751,6 +765,11 @@ func (e *engine) remove(c *container, volumes bool) error {
 	c.cancelRetry()
 	if c.sharedGuest() {
 		if err := os.RemoveAll(filepath.Join(e.root, "shared-roots", c.ID)); err != nil {
+			return err
+		}
+	}
+	if c.Backend == "native" {
+		if err := e.reapNative(c); err != nil {
 			return err
 		}
 	}
