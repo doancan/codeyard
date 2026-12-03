@@ -14,6 +14,7 @@ type NFSVolume struct {
 type Volume struct {
 	NFS          *NFSVolume `json:",omitempty"`
 	DiskBind     bool       `json:",omitempty"`
+	SSHAgent     bool       `json:",omitempty"`
 	BindFile     bool       `json:",omitempty"`
 	Subpath      string     `json:",omitempty"`
 	NoCopy       bool       `json:",omitempty"`
