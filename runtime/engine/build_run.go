@@ -28,19 +28,16 @@ type nativeRunWorker struct {
 	client    *http.Client
 }
 
-func validateNativeRun(cmd *instructions.RunCommand) error {
+func unsupportedRunOption(cmd *instructions.RunCommand) string {
 	for _, flag := range cmd.FlagsUsed {
 		if flag != "network" {
-			return fmt.Errorf("--%s requires codeyard-runtime build", flag)
+			return "RUN --" + flag
 		}
 	}
 	if instructions.GetNetwork(cmd) == "host" {
-		return fmt.Errorf("host networking requires codeyard-runtime build")
+		return "RUN --network=host"
 	}
-	if len(cmd.CmdLine) == 0 {
-		return fmt.Errorf("missing command")
-	}
-	return nil
+	return ""
 }
 
 func startNativeRunWorker(ctx context.Context) (*nativeRunWorker, error) {
