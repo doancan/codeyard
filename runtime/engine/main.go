@@ -19,7 +19,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
-const dockerCommands = "ps create start stop restart pause unpause kill wait rm rename update inspect stats top diff logs attach port cp export commit images pull push tag rmi history save load search container volume network system events info version"
+const dockerCommands = "build ps create start stop restart pause unpause kill wait rm rename update inspect stats top diff logs attach port cp export commit images pull push tag rmi history save load search container volume network system events info version"
 
 func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -102,7 +103,14 @@ func localDockerCommand(root string, args []string) error {
 		return fmt.Errorf("cannot use selected runtime: %s", check.Detail)
 	}
 	host := "unix://" + filepath.Join(root, "docker.sock")
-	return syscall.Exec(cli, append([]string{cli, "--host", host}, args...), localDockerEnv(root))
+	env := localDockerEnv(root)
+	if args[0] == "build" {
+		// The Docker client packages the context and posts it to our /build
+		// endpoint. That endpoint runs BuildKit inside the managed VM.
+		env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "DOCKER_BUILDKIT=") })
+		env = append(env, "DOCKER_BUILDKIT=0")
+	}
+	return syscall.Exec(cli, append([]string{cli, "--host", host}, args...), env)
 }
 
 func dockerCLI() (string, error) {
