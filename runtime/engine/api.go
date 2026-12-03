@@ -716,6 +716,30 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		}
 	}
 	switch r.Method + " " + action {
+	case "GET codeyard-finder-path":
+		id, running := c.ID, c.Status == "running" && !c.Paused
+		e.mu.Unlock()
+		if !running || e.finderDirectory == nil {
+			problem(w, 409, "Finder is unavailable for this container")
+			return
+		}
+		root := e.finderDirectory()
+		if root == "" {
+			problem(w, 409, "Finder volume is not mounted")
+			return
+		}
+		path := r.URL.Query().Get("path")
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsRune(path, 0) {
+			problem(w, 400, "invalid container path")
+			return
+		}
+		// The hidden ID alias continues to identify this container across renames.
+		target := filepath.Join(root, "@"+id, path)
+		if _, err := os.Lstat(target); err != nil {
+			problem(w, 404, err)
+			return
+		}
+		reply(w, 200, target)
 	case "POST resize":
 		socket, id, running := c.control, c.ID, c.Status == "running" && c.Spec.Tty
 		e.mu.Unlock()

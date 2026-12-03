@@ -171,6 +171,8 @@ type container struct {
 }
 
 type engine struct {
+	finderDirectory func() string // Active read-only mount, available on macOS.
+
 	agentExports sync.Map
 	fileExports  sync.Map
 	usbMu        sync.Mutex

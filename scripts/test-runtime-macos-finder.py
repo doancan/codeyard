@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Read live container files through the macOS kernel's read-only Finder mount."""
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlencode
 
 launcher = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory(prefix="cy-finder-test-", dir="/tmp") as tmp:
@@ -28,15 +30,35 @@ with tempfile.TemporaryDirectory(prefix="cy-finder-test-", dir="/tmp") as tmp:
             time.sleep(.1)
         raise AssertionError(check)
 
+    def inventory():
+        return json.loads(run("curl", "-fsS", "--unix-socket", store / "docker.sock", "http://localhost/codeyard/inventory"))
+
+    def finder_path(cid, path):
+        return subprocess.run(["curl", "-fsS", "--unix-socket", str(store / "docker.sock"),
+                               f"http://localhost/containers/{cid}/codeyard-finder-path?" + urlencode({"path": path})],
+                              env=env, capture_output=True, timeout=15)
+
     try:
         run(launcher, "start")
         wait_for(mounted)
+        assert inventory()["FinderAvailable"]
         for backend in ("dedicated", "shared"):
             run("docker", "run", "-d", "--name", backend, "--label", "io.codeyard.runtime=" + backend,
                 "--network", "none", "--tmpfs", "/view", "alpine", "sleep", "180")
             run("docker", "exec", backend, "sh", "-ec",
                 "mkdir /view/nested; printf first >/view/data; ln -s /view/data /view/nested/link")
             folder = view / backend / "view"
+            cid = run("docker", "inspect", "-f", "{{.Id}}", backend).decode().strip()
+
+            result = finder_path(cid, "/view/data")
+            assert result.returncode == 0, result.stderr
+            selected = Path(json.loads(result.stdout))
+            assert selected == view / ("@" + cid) / "view/data"
+            assert selected.read_bytes() == b"first"
+            assert finder_path(cid, "/../outside").returncode and finder_path(cid, "/absent").returncode
+            run("docker", "rename", backend, backend + "-renamed")
+            assert selected.read_bytes() == b"first"
+            run("docker", "rename", backend + "-renamed", backend)
             assert backend in os.listdir(view)
             assert sorted(os.listdir(folder)) == ["data", "nested"]
             assert (folder / "nested/link").resolve(strict=True) == folder / "data"
@@ -86,5 +108,9 @@ with tempfile.TemporaryDirectory(prefix="cy-finder-test-", dir="/tmp") as tmp:
     try:
         run(launcher, "start")
         assert not mounted() and marker.read_text() == "keep"
+        assert not inventory().get("FinderAvailable")
+        cid = run("docker", "run", "-d", "--network", "none", "alpine", "sleep", "60").decode().strip()
+        assert finder_path(cid, "/etc/hosts").returncode
+        run("docker", "rm", "-f", cid)
     finally:
         run(launcher, "shutdown")

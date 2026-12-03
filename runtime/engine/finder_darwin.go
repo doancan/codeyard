@@ -159,6 +159,12 @@ func startFinder(e *engine) (func(), error) {
 		closeServer()
 		return nothing, fmt.Errorf("Finder mount did not appear at %s", dir)
 	}
+	e.finderDirectory = func() string {
+		if current, err := finderMounted(dir); err == nil && current == mounted {
+			return dir
+		}
+		return ""
+	}
 	closeMount := func() {
 		if current, err := finderMounted(dir); err == nil && current == mounted {
 			if err := unix.Unmount(dir, unix.MNT_FORCE); err != nil {
