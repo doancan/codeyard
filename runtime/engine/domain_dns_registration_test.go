@@ -46,3 +46,18 @@ func TestDNSRegistrationRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestDNSRegistrationUpgradesLocalhostRule(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "codeyard-localhost.conf")
+	if err := os.WriteFile(path, []byte(dnsmasqDomainHeader+"1053\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeDNSRegistration(dir, 1053, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != string(dnsmasqDomainRule(1053)) {
+		t.Fatalf("upgrade: %q %v", data, err)
+	}
+}

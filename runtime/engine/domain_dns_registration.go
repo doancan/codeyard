@@ -14,9 +14,10 @@ import (
 )
 
 const dnsmasqDomainHeader = "# Managed by Codeyard Runtime\nserver=/localhost/127.0.0.1#"
+const dnsmasqAliasHeader = "# Managed by Codeyard Runtime\nserver=/localhost/" + aliasZone + "/127.0.0.1#"
 
 func dnsmasqDomainRule(port uint16) []byte {
-	return []byte(fmt.Sprintf("%s%d\n", dnsmasqDomainHeader, port))
+	return []byte(fmt.Sprintf("%s%d\n", dnsmasqAliasHeader, port))
 }
 
 func dnsmasqService(action string) error {
@@ -49,8 +50,12 @@ func changeDNSRegistration(dir string, port uint16, restart func() error) error 
 		if err != nil {
 			return err
 		}
-		old, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(string(before), dnsmasqDomainHeader), "\n"), 10, 16)
-		if err != nil || old == 0 || !bytes.Equal(before, dnsmasqDomainRule(uint16(old))) {
+		header := dnsmasqAliasHeader
+		if bytes.HasPrefix(before, []byte(dnsmasqDomainHeader)) {
+			header = dnsmasqDomainHeader
+		}
+		old, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(string(before), header), "\n"), 10, 16)
+		if err != nil || old == 0 || string(before) != fmt.Sprintf("%s%d\n", header, old) {
 			return fmt.Errorf("unrecognized DNS configuration at %s", path)
 		}
 	} else if !os.IsNotExist(err) {
