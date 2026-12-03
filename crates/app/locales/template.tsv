@@ -4141,6 +4141,7 @@ The operating system starts due backups while you are signed in.
 The operation took too long and was stopped.	
 The operation was interrupted.	
 The other editor's settings.json could not be read	
+The output image is no longer in the local store.	
 The password is kept in memory while connected.	
 The password will be verified before it is saved to the system credential store.	
 The patch is too large.	
@@ -4335,6 +4336,7 @@ This animation has {0} frames of {1} × {2} pixels, too large to play.
 This branch and its upstream both have new commits. Choose once how to combine them: in a terminal, git pull --rebase or git pull --no-rebase (or set pull.rebase).	
 This branch has no upstream yet: publish it with Git: Publish Branch, or set one in a terminal with git branch --set-upstream-to.	
 This branch is not published yet. Click to publish it.	
+This build produced no image to scan.	
 This can't be undone.	
 This cancels future backups for this job.	
 This change removes the file: unstage the whole file instead	

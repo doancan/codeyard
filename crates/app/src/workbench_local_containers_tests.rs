@@ -662,12 +662,77 @@ fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext
     for row in rows {
         assert!(cx.debug_bounds(Box::leak(row.into_boxed_str())).is_some());
     }
+    let failed = wb.read_with(cx, |w, _| format!("build-security-{}", w.remote.docker.local.inventory.as_ref().unwrap().builds[0].id));
+    press(cx, Box::leak(failed.into_boxed_str()));
+    assert!(cx.debug_bounds("build-without-output").is_some());
     let image_link = wb.read_with(cx, |w, _| format!("build-image-{}", w.remote.docker.local.inventory.as_ref().unwrap().builds[1].id));
     press(cx, Box::leak(image_link.into_boxed_str()));
     assert!(wb.read_with(cx, |w, _| w.remote.docker.local.image.as_deref() == Some("index.docker.io/library/history-ui:local")));
     let output = std::process::Command::new(engine).args(["run", "--rm", image.trim()]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, b"history-verified\n");
+}
+
+#[gpui::test]
+#[ignore = "requires packaged runtime helpers, Docker CLI, Grype database and a disposable runtime store"]
+fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppContext) {
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.exists());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Dockerfile"), "FROM alpine:3.22.8\nLABEL purpose=build-security\n").unwrap();
+    let engine = host::codeyard_runtime_helper("codeyard-runtime-engine");
+    let build = std::process::Command::new(engine).args(["build-native", "-t", "security:local"]).arg(dir.path()).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let id = String::from_utf8(build.stdout).unwrap().trim().to_owned();
+    request(Request::Boot).unwrap();
+    let docker = |args: &[&str]| {
+        let out = std::process::Command::new("docker")
+            .arg("--host")
+            .arg(format!("unix://{}/docker.sock", store.display()))
+            .env_remove("DOCKER_CONTEXT")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    docker(&["tag", &id, "original:local"]);
+    docker(&["tag", "alpine:3.22.8", "security:local"]);
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    crate::qa_integration_tests::wait_secs(cx, 15, "build loaded", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.inventory.is_some()));
+    let press = |cx: &mut gpui::VisualTestContext, key: &'static str| {
+        let at = cx.debug_bounds(key).unwrap_or_else(|| panic!("missing {key}")).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-5");
+    let record = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().builds[0].id.clone());
+    press(cx, Box::leak(format!("build-security-{record}").into_boxed_str()));
+    crate::qa_integration_tests::wait_secs(cx, 15, "scan control", |cx| cx.debug_bounds("image-scan").is_some());
+    press(cx, "image-scan");
+    crate::qa_integration_tests::wait_secs(cx, 120, "real scan report on the build", |cx| cx.debug_bounds("open-scan-0").is_some());
+    let scanned: Vec<_> = std::fs::read_dir(store.join("scans")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(scanned, [std::ffi::OsString::from(id.trim_start_matches("sha256:"))]);
+    docker(&["rmi", "original:local"]);
+    wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        15,
+        "removed output shown",
+        |cx| {
+            wb.read_with(cx, |w, _| {
+                let local = &w.remote.docker.local;
+                format!(
+                    "error={:?}, expanded={:?}, images={:?}",
+                    local.error,
+                    local.build_security,
+                    local.inventory.as_ref().map(|i| i.images.iter().map(|r| &r.name).collect::<Vec<_>>())
+                )
+            })
+        },
+        |cx| cx.debug_bounds("build-output-removed").is_some(),
+    );
 }
 
 #[gpui::test]

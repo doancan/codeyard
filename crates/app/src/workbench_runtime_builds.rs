@@ -18,7 +18,7 @@ pub(super) struct Build {
     error: String,
 }
 
-pub(super) fn history(data: &Inventory, query: &str, p: &Palette, cx: &Context<Workbench>) -> gpui::Div {
+pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &Palette, cx: &Context<Workbench>) -> gpui::Div {
     let mut page = div().flex().flex_col().gap(px(8.));
     if let Some(error) = &data.build_history_error {
         return page.child(div().text_color(c(p.warning)).child(error.clone()));
@@ -57,7 +57,7 @@ pub(super) fn history(data: &Inventory, query: &str, p: &Palette, cx: &Context<W
                     .flex_wrap()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title.clone()))
                     .child(div().text_color(c(if build.state == "failed" { p.warning } else { p.text_muted })).child(state.to_owned())),
             )
             .child(div().text_color(c(p.text_muted)).child(format!(
@@ -67,8 +67,9 @@ pub(super) fn history(data: &Inventory, query: &str, p: &Palette, cx: &Context<W
                 build.dockerfile,
                 build.duration_ms as f64 / 1000.0
             )));
+        let output = data.images.iter().find(|image| image.id == build.image_id);
         if !build.image_id.is_empty() {
-            if let Some(image) = data.images.iter().find(|image| image.id == build.image_id) {
+            if let Some(image) = output {
                 row = row.child(image_detail::image_link(
                     div().text_color(c(p.accent)).child(build.image_id.clone()),
                     image,
@@ -81,6 +82,28 @@ pub(super) fn history(data: &Inventory, query: &str, p: &Palette, cx: &Context<W
         }
         if !build.error.is_empty() {
             row = row.child(div().text_color(c(p.warning)).child(build.error.clone()));
+        }
+        let expanded = workbench.remote.docker.local.build_security.as_ref() == Some(&build.id);
+        let id = build.id.clone();
+        let image_id = output.map(|image| image.id.clone());
+        let label = crate::i18n::t("Security");
+        row = row.child(control(format!("build-security-{id}"), label, format!("{label} · {title}"), expanded, p, cx, move |w, _, cx| {
+            w.remote.docker.local.build_security = if expanded { None } else { Some(id.clone()) };
+            cx.notify();
+            if !expanded && let Some(image_id) = &image_id {
+                w.load_scan(image_id.clone(), false, cx);
+            }
+        }));
+        if expanded {
+            if build.image_id.is_empty() {
+                row = row.child(div().debug_selector(|| "build-without-output".to_owned()).child(crate::i18n::t("This build produced no image to scan.")));
+            } else if output.is_some() {
+                row = row.child(workbench.runtime_scan_view(&build.image_id, crate::i18n::t("Builds"), p, cx));
+            } else {
+                row = row.child(
+                    div().debug_selector(|| "build-output-removed".to_owned()).child(crate::i18n::t("The output image is no longer in the local store.")),
+                );
+            }
         }
         page = page.child(row);
     }
