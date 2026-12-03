@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"codeyard/runtime/shared"
@@ -183,13 +184,15 @@ func (e *engine) syncBridgeLoopback(c *container) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
+	var tunnels sync.WaitGroup
 	socket := c.control
-	go func() {
-		defer close(stopped)
-		runLoopbackTunnel(ctx, socket, func() string { return c.ID }, "tcp4", true)
-	}()
-	c.stopBridgeLoopback = func() { cancel(); <-stopped }
+	for _, network := range []string{"tcp4", "udp4"} {
+		tunnels.Go(func() { runLoopbackTunnel(ctx, socket, func() string { return c.ID }, network, true) })
+	}
+	c.stopBridgeLoopback = func() {
+		cancel()
+		tunnels.Wait()
+	}
 }
 
 func (c *container) closeBridgeLoopback() {
