@@ -72,6 +72,10 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		overrides[key] = value
 		return nil
 	})
+	var workerOptions buildKitOptions
+	if allowBuildKit {
+		workerOptions.register(flags)
+	}
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -109,6 +113,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		}
 		record.finish(root, failure)
 	}()
+	workerArgs := workerOptions.args()
 	requireBuildKit := func(reason string) error {
 		if !allowBuildKit {
 			return fmt.Errorf("%s requires codeyard-runtime build --builder buildkit", reason)
@@ -131,7 +136,11 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		for _, key := range slices.Sorted(maps.Keys(overrides)) {
 			dockerArgs = append(dockerArgs, "--build-arg", key+"="+overrides[key])
 		}
+		dockerArgs = append(dockerArgs, workerArgs...)
 		return &buildKitFallback{reason: reason, args: append(dockerArgs, contextDir)}
+	}
+	if len(workerArgs) != 0 {
+		return requireBuildKit(workerArgs[0])
 	}
 	context, err := os.OpenRoot(flags.Arg(0))
 	if err != nil {
