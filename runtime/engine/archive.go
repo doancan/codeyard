@@ -28,9 +28,6 @@ func (c *container) archiveRootOnly() bool {
 
 // Caller holds e.mu. All stopped filesystem operations share the same lifecycle lease.
 func (e *engine) beginOfflineArchive(c *container) (func(), error) {
-	if c.Backend == "native" {
-		return nil, fmt.Errorf("native container filesystem archives are unavailable")
-	}
 	if c.archiveDone != nil || c.restarting || c.retry != nil || c.snapshotting || e.shuttingDown {
 		return nil, fmt.Errorf("container lifecycle operation in progress")
 	}

@@ -35,6 +35,9 @@ func runtimeHelp() {
 }
 
 func run() error {
+	if len(os.Args) == 4 && os.Args[1] == "native-offline-archive" {
+		return nativeOfflineArchive(os.Args[2], os.Args[3])
+	}
 	if len(os.Args) == 4 && os.Args[1] == "native-archive-path" {
 		return fsarchive.Process(os.Args[2], os.Args[3])
 	}

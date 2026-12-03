@@ -605,7 +605,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 409, "container lifecycle operation in progress")
 		return
 	}
-	if c.Backend == "native" && ((action == "archive" && c.Status != "running") || action == "export" || action == "changes" || action == "top" || action == "stats") {
+	if c.Backend == "native" && (action == "export" || action == "changes" || action == "top" || action == "stats") {
 		e.mu.Unlock()
 		problem(w, 501, "this operation is unavailable on the native backend")
 		return
@@ -873,6 +873,12 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			if err != nil {
 				e.mu.Unlock()
 				problem(w, 409, err)
+				return
+			}
+			if c.Backend == "native" {
+				e.mu.Unlock()
+				defer release()
+				e.nativeStoppedFiles(w, r, c, preserveOwner)
 				return
 			}
 			if !export {

@@ -147,6 +147,28 @@ PYTTY
 docker rm -f "$id" >/dev/null
 echo 'Native exec streams, exit status, detached execution, PTY resize and live file transfers verified'
 
+# The persistent root is accessible before first start and after exit.
+id=$(docker create --network none --label io.codeyard.runtime=native alpine:3.22.8 sh -ec 'cat /tmp/input >/tmp/output')
+docker cp "$tmp/payload" "$id:/tmp/input"
+test "$(docker inspect -f '{{.State.Status}}' "$id")" = created
+docker start "$id" >/dev/null
+test "$(docker wait "$id")" = 0
+docker cp "$id:/tmp/output" "$tmp/offline-output"
+cmp "$tmp/payload" "$tmp/offline-output"
+echo updated >"$tmp/payload"
+docker cp "$tmp/payload" "$id:/tmp/input"
+test "$(docker inspect -f '{{.State.Status}}' "$id")" = exited
+docker start "$id" >/dev/null
+test "$(docker wait "$id")" = 0
+docker cp "$id:/tmp/output" "$tmp/offline-output"
+cmp "$tmp/payload" "$tmp/offline-output"
+docker rm "$id" >/dev/null
+id=$(docker create --network none --read-only --label io.codeyard.runtime=native alpine:3.22.8 true)
+if docker cp "$tmp/payload" "$id:/tmp/input"; then exit 1; fi
+docker cp "$id:/etc/alpine-release" "$tmp/release"
+test -s "$tmp/release"
+docker rm "$id" >/dev/null
+
 # Own the engine process used for this crash test and only signal that process.
 "$runtime" shutdown
 "$bundle/codeyard-runtime-engine" serve >"$tmp/engine.log" 2>&1 &
