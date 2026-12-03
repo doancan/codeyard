@@ -45,9 +45,13 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
 
     @contextmanager
     def client(cid):
-        with subprocess.Popen(["docker", "exec", "-i", cid, "nc", "-u", loopback, port],
+        with subprocess.Popen(["docker", "exec", "-i", cid, "sh", "-ec",
+                               'printf R; exec nc -u "$1" "$2"', "sh", loopback, port],
                               env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
+                # Start the datagram deadline after Docker has entered the guest.
+                if not select.select([proc.stdout], [], [], 30)[0] or os.read(proc.stdout.fileno(), 1) != b"R":
+                    raise RuntimeError("guest UDP client did not start")
                 yield proc
             finally:
                 proc.stdin.close()
