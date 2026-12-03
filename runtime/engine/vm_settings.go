@@ -76,6 +76,12 @@ func (s vmSettings) effective() (vmSettings, error) {
 			return s, fmt.Errorf("CODEYARD_VM_MEMORY_MIB: %w", err)
 		}
 	}
+	if raw, ok := os.LookupEnv("CODEYARD_VM_SWAP_MIB"); ok {
+		s.SwapMiB, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return s, fmt.Errorf("CODEYARD_VM_SWAP_MIB: %w", err)
+		}
+	}
 	return s, s.validate()
 }
 

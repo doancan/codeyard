@@ -369,7 +369,7 @@ Kiri Share, Windows/WSL2 and Intel Mac are deferred. Physical USB handoff on Mac
 
 Run `codeyard-runtime vm-settings set --cpus 2 --memory-mib 1152` to save a VM configuration in the selected runtime store’s `vm.json`. Each flag can be set independently. Add `--swap-mib 64` for a temporary 64 MiB disk-backed swap area per VM. Zero disables swap and is the default. A running shared VM keeps its current swap area until shutdown. The dedicated and shared VM runners read it on their next boot. A new container joining an already running shared VM uses that VM’s existing capacity. Docker container limits still apply within the guest.
 
-Run `codeyard-runtime vm-settings` to inspect the effective configuration, or `vm-settings reset` to restore the platform defaults. The default is one CPU with 1024 MiB on macOS or 768 MiB on Linux. The CLI accepts up to the host CPU count and at least 512 MiB of RAM. The Kubernetes VM keeps its dedicated sizing. `CODEYARD_VM_CPUS` and `CODEYARD_VM_MEMORY_MIB` in the engine’s launch environment take precedence over the saved settings.
+Run `codeyard-runtime vm-settings` to inspect the effective configuration, or `vm-settings reset` to restore the platform defaults. The default is one CPU with 1024 MiB on macOS or 768 MiB on Linux. The CLI accepts up to the host CPU count and at least 512 MiB of RAM. The Kubernetes VM keeps its dedicated sizing. `CODEYARD_VM_CPUS`, `CODEYARD_VM_MEMORY_MIB` and `CODEYARD_VM_SWAP_MIB` in the engine’s launch environment take precedence over the saved settings.
 
 ## Container lifecycle benchmark
 

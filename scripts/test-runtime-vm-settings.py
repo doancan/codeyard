@@ -10,7 +10,7 @@ import tempfile
 cli = Path(sys.argv[1]).resolve() / "codeyard-runtime"
 with tempfile.TemporaryDirectory() as store:
     env = dict(os.environ, CODEYARD_RUNTIME_STORE=store, DOCKER_HOST=f"unix://{store}/docker.sock")
-    for key in ("DOCKER_CONTEXT", "CODEYARD_VM_CPUS", "CODEYARD_VM_MEMORY_MIB"):
+    for key in ("DOCKER_CONTEXT", "CODEYARD_VM_CPUS", "CODEYARD_VM_MEMORY_MIB", "CODEYARD_VM_SWAP_MIB"):
         env.pop(key, None)
 
     def run(*args, check=True):
@@ -106,6 +106,16 @@ with tempfile.TemporaryDirectory() as store:
         start("shared-reset", "shared")
         verify("shared-reset", 2, 896)
         assert not (Path(store) / "vm.json").exists()
+        run(cli, "shutdown")
+        saved = settings("set", "--swap-mib", "64")
+        env["CODEYARD_VM_SWAP_MIB"] = "16"
+        run(cli, "start")
+        assert admin()["saved"] == saved
+        assert admin()["nextBoot"]["swapMiB"] == 16
+        for backend in ("dedicated", "shared"):
+            name = backend + "-override"
+            start(name, backend)
+            verify(name, 2, 896, 16)
         print("VM settings applied at boot, persisted across restart, and reset to platform defaults")
     finally:
         run(cli, "shutdown", check=False)
