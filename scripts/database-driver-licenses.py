@@ -47,7 +47,13 @@ def main():
     sections = ["Codeyard Runtime guest notices\n" if args.runtime or args.runtime_engine else "Codeyard Database Manager companion notices\n"]
     for name, module_version, directory in modules:
         for notice in collect(directory):
-            sections.append(f"--- {name} {module_version} / {notice.name} ---\n{notice.read_text(encoding='utf-8').rstrip()}\n")
+            raw = notice.read_bytes()
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                # The go-nfs-client BSD notice uses a Latin-1 copyright sign.
+                text = raw.decode("latin-1")
+            sections.append(f"--- {name} {module_version} / {notice.name} ---\n{text.rstrip()}\n")
     args.output.write_bytes("\n".join(sections).encode("utf-8"))
 
 
