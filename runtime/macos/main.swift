@@ -279,11 +279,12 @@ do {
         config.usbControllers = [VZXHCIControllerConfiguration()]
     }
     config.bootLoader = boot
+    var swapMiB: UInt64 = 0
     if kubernetes || preparingTemplate {
         config.cpuCount = kubernetes ? 2 : 1
         config.memorySize = kubernetes ? 3 << 30 : 1 << 30
     } else {
-        struct VMSettings: Decodable { let cpus: Int; let memoryMiB: UInt64 }
+        struct VMSettings: Decodable { let cpus: Int; let memoryMiB: UInt64; let swapMiB: UInt64? }
         let query = Process()
         query.executableURL = engine
         query.arguments = ["vm-settings"]
@@ -296,6 +297,7 @@ do {
         let settings = try JSONDecoder().decode(VMSettings.self, from: data)
         config.cpuCount = settings.cpus
         config.memorySize = settings.memoryMiB << 20
+        swapMiB = settings.swapMiB ?? 0
     }
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
@@ -350,13 +352,35 @@ do {
     }
     if shared {
         guard let path = environment["CODEYARD_RUNTIME_IMAGE_CACHE"] else { fail("missing shared image cache disk") }
-        let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: path), readOnly: false)
+        let cache = URL(fileURLWithPath: path)
+        if swapMiB > 0 {
+            // Keep every shared bind slot available. A loop device uses the tail
+            // of the transient cache disk for swap without another virtio device.
+            let file = try FileHandle(forWritingTo: cache)
+            let offset = try file.seekToEnd()
+            try file.truncate(atOffset: offset + (swapMiB << 20))
+            try file.close()
+            boot.commandLine += " codeyard.swap_offset=\(offset)"
+        }
+        let attachment = try VZDiskImageStorageDeviceAttachment(url: cache, readOnly: false)
         config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
     } else if !imageDisk.isEmpty {
         let disk = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: imageDisk), readOnly: true)
         config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: disk)]
     }
     config.storageDevices.append(contentsOf: volumes.map { VZVirtioBlockDeviceConfiguration(attachment: $0.attachment) })
+    if !shared && swapMiB > 0 {
+        let path = scratch.appendingPathComponent("swap.disk")
+        guard files.createFile(atPath: path.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { fail("could not create VM swap disk") }
+        let file = try FileHandle(forWritingTo: path)
+        try file.truncate(atOffset: swapMiB << 20)
+        try file.close()
+        let attachment = try VZDiskImageStorageDeviceAttachment(url: path, readOnly: false)
+        let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
+        if #available(macOS 12.3, *) { disk.blockDeviceIdentifier = "codeyard-swap" }
+        config.storageDevices.append(disk)
+        boot.commandLine += " codeyard.swap=1"
+    }
     config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     let status = scratch.appendingPathComponent("status")
     files.createFile(atPath: status.path, contents: nil)

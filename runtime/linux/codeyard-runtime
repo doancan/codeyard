@@ -178,7 +178,7 @@ setup_workload_terminal
     x86 = arch == "amd64" and not builder and (guest / "x86_64/Image").is_file()
     if x86:
         guest = guest / "x86_64"
-    args = qemu_args(kubernetes, x86=x86)
+    args, swap_mib = qemu_args(kubernetes, x86=x86)
     if not kubernetes and os.environ.get("CODEYARD_RUNTIME_BUILDER") != "1":
         args += ["-device", "qemu-xhci,id=cyusb", "-qmp", "unix:../usb.sock,server=on,wait=off"]
         entries["codeyard-setup"] += "setup_workload_usb\n"
@@ -294,7 +294,7 @@ umount /inbox
         if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
             entries["codeyard-file-port"] = ""
         initrd = prepare_initrd(guest, stage, entries, amd64=not x86 and (arch == "amd64" or builder))
-        return launch(args, stage, initrd, network_fds, os.environ["CODEYARD_RUNTIME_CONTROL"], kernel=guest / "Image")
+        return launch(args, swap_mib, stage, initrd, network_fds, os.environ["CODEYARD_RUNTIME_CONTROL"], kernel=guest / "Image")
 
 
 def qemu_args(kubernetes=False, x86=False):
@@ -308,12 +308,12 @@ def qemu_args(kubernetes=False, x86=False):
         subprocess.check_output([ENGINE, "vm-settings"]))
     args += ["-machine", board + ",accel=" + ("kvm" if accelerated else "tcg"),
              "-cpu", "host" if accelerated else cpu, "-m", str(resources["memoryMiB"]), "-smp", str(resources["cpus"])]
-    return args
+    return args, resources.get("swapMiB", 0)
 
 
 def shared_guest(stage, control):
     store = Path(os.environ["CODEYARD_RUNTIME_STORE"])
-    args = qemu_args()
+    args, swap_mib = qemu_args()
     drive(args, Path(os.environ["CODEYARD_RUNTIME_IMAGE_CACHE"]), "imagecache", False)
     args += ["-netdev", "user,id=nat", "-device", "virtio-net-pci,netdev=nat,romfile="]
     network_fds = ()
@@ -332,10 +332,25 @@ def shared_guest(stage, control):
     if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
         entries["codeyard-file-port"] = ""
     initrd = prepare_initrd(BASE / "guest", stage, entries, shared=True, amd64=True)
-    return launch(args, stage, initrd, network_fds, control, "shared-serial-proxy")
+    return launch(args, swap_mib, stage, initrd, network_fds, control, "shared-serial-proxy")
 
 
-def launch(args, stage, initrd, network_fds, control, proxy_command="serial-proxy", kernel=BASE / "guest/Image"):
+def launch(args, swap_mib, stage, initrd, network_fds, control, proxy_command="serial-proxy", kernel=BASE / "guest/Image"):
+    with ExitStack() as files:
+        command_line = "console=hvc0 quiet loglevel=0 rdinit=/codeyard-init panic=-1"
+        if swap_mib:
+            swap = files.enter_context(tempfile.TemporaryFile(dir=os.environ["CODEYARD_RUNTIME_STORE"]))
+            swap.truncate(swap_mib << 20)
+            fd = swap.fileno()
+            args += ["-blockdev", f"driver=file,node-name=swapfile,filename=/proc/self/fd/{fd}",
+                     "-blockdev", "driver=raw,node-name=swapdisk,file=swapfile",
+                     "-device", "virtio-blk-pci,drive=swapdisk,serial=codeyard-swap"]
+            network_fds = (*network_fds, fd)
+            command_line += " codeyard.swap=1"
+        return boot(args, stage, initrd, network_fds, control, proxy_command, kernel, command_line)
+
+
+def boot(args, stage, initrd, network_fds, control, proxy_command, kernel, command_line):
     modules = kernel.with_name("modloop-lts")
     if modules.is_file():
         # Keep the read-only module image on its own SCSI bus so existing
@@ -345,7 +360,7 @@ def launch(args, stage, initrd, network_fds, control, proxy_command="serial-prox
         args += ["-blockdev", json.dumps(block), "-device", "virtio-scsi-pci,id=modulebus",
                  "-device", "scsi-hd,bus=modulebus.0,drive=modules"]
     args += ["-kernel", str(kernel), "-initrd", str(initrd), "-append",
-             "console=hvc0 quiet loglevel=0 rdinit=/codeyard-init panic=-1", "-device", "virtio-serial-pci"]
+             command_line, "-device", "virtio-serial-pci"]
     channels = ["stdio,id=out,signal=off", "file,id=status,path=status", "socket,id=err",
                 "socket,id=control,path=control,server=on,wait=off"]
     for channel in channels:
