@@ -24,7 +24,7 @@ const dockerCommands = "build ps create start stop restart pause unpause kill wa
 
 func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")
-	fmt.Println("Engine: start, shutdown, context, doctor, diag, bench")
+	fmt.Println("Engine: start, shutdown, start-at-login [enable|disable], context, doctor, diag, bench")
 	fmt.Println("Workloads: run, exec, compose, buildx, machine, k8s, https, usb")
 	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
@@ -171,6 +171,9 @@ func run() error {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "scan" {
 		return scanCLI(root, os.Args[2:])
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "start-at-login" {
+		return startAtLoginCLI(root, os.Args[2:])
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "vm-settings" {
 		return vmSettingsCLI(root, os.Args[2:])
