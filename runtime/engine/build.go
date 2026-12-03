@@ -16,7 +16,6 @@ import (
 	"sync"
 
 	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 )
@@ -65,23 +64,19 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "build networking supports default, none or host")
 		return
 	}
-	var tags []name.Tag
-	for _, tag := range q["t"] {
-		ref, err := name.NewTag(tag)
-		if err != nil {
+	values := q["t"]
+	if len(values) == 0 {
+		values = []string{"codeyard-build:" + makeID()[:12]}
+	}
+	var tags buildTags
+	for _, value := range values {
+		if err := tags.add(value); err != nil {
 			problem(w, 400, err)
 			return
 		}
-		tags = append(tags, ref)
-	}
-	if len(tags) == 0 {
-		ref, _ := name.NewTag("codeyard-build:" + makeID()[:12])
-		tags = append(tags, ref)
 	}
 	history := newBuildRecord("BuildKit", dockerfile, platform)
-	for _, tag := range tags {
-		history.Tags = append(history.Tags, tag.Name())
-	}
+	history.Tags = tags.names()
 	var buildErr error
 	defer func() {
 		if buildErr == nil {
@@ -176,6 +171,14 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	if err := r.Context().Err(); err != nil {
 		return
 	}
+	// A queued build must not hold a shared image lock while the active
+	// build upgrades its lock to publish multiple tags.
+	imageLock, err := lockImages(e.root, false)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer imageLock.Close()
 	dir := filepath.Join(e.root, "images")
 	builder, err := pull(r.Context(), dir, builderImage, false, remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	if err != nil {
@@ -273,17 +276,12 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	record, err := storeImage(dir, tags[0], img, "")
+	record, err := tags.store(r.Context(), imageLock, dir, img)
 	if err != nil {
 		fail(err)
 		return
 	}
-	e.imageEvent(record, "tag", tags[0].Name())
-	for _, tag := range tags[1:] {
-		if _, err := tagImage(dir, record.ID, tag); err != nil {
-			fail(err)
-			return
-		}
+	for _, tag := range tags {
 		e.imageEvent(record, "tag", tag.Name())
 	}
 	history.setOutput(record.ID, img)
