@@ -31,7 +31,7 @@ import (
 func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, dedicated bool) {
 	gateway := hostGateway()
 	if req.BridgeLoopback {
-		if !dedicated || !defaultNAT() || !req.HostLoopbackTunnel || req.ForwardIPv6 || req.UDP || net.ParseIP(gateway).To4() == nil {
+		if !req.HostLoopbackTunnel || req.ForwardIPv6 || req.UDP || net.ParseIP(gateway).To4() == nil {
 			return
 		}
 		gateway = "bridge:" + gateway
@@ -50,11 +50,17 @@ func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, de
 	if !dedicated {
 		projectMu.Lock()
 		ns := activeNet[req.ID]
-		if ns == nil || ns != hostNetworkNS {
+		ctx := hostLoopbackContext
+		if req.BridgeLoopback {
+			if ns == nil || ns == hostNetworkNS || defaultPort(ns.ports) < 0 {
+				projectMu.Unlock()
+				return
+			}
+			ctx = context.Background()
+		} else if ns == nil || ns != hostNetworkNS {
 			projectMu.Unlock()
 			return
 		}
-		ctx := hostLoopbackContext
 		fd, err := unix.FcntlInt(uintptr(ns.fd), unix.F_DUPFD_CLOEXEC, 0)
 		projectMu.Unlock()
 		if err != nil {
@@ -139,7 +145,14 @@ func hostLoopback(gateway string) error {
 			relay = "fd63:7964::3"
 		}
 	}
-	lock, err := os.OpenFile("/run/"+name+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	var lock *os.File
+	var err error
+	if bridge {
+		// Each bridged workload owns its network namespace and its TCP rule.
+		lock, err = os.Open("/proc/self/ns/net")
+	} else {
+		lock, err = os.OpenFile("/run/"+name+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	}
 	if err != nil {
 		return err
 	}

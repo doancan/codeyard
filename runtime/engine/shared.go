@@ -426,6 +426,8 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 	if req.HostNetwork {
 		leaveLoopback = e.joinHostLoopback(vm, socket, c.ID)
 		go publishVMHostPorts(socket, c.ID, c.done)
+	} else {
+		e.syncBridgeLoopback(c)
 	}
 	go func() {
 		dec := json.NewDecoder(conn)

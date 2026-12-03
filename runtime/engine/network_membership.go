@@ -110,6 +110,9 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 		}
 		return e.writeContainerHosts(c)
 	}
+	if !e.needsEgress(c, after) {
+		c.closeBridgeLoopback()
+	}
 	err := persist(after, len(after) == 0 && !c.DefaultNAT)
 	if err == nil && c.Status == "running" {
 		prefix, gw := n.pool()
@@ -155,11 +158,14 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 	if err != nil {
 		if rollback := persist(before, wasDetached); rollback != nil {
 			err = errors.Join(err, fmt.Errorf("restore membership: %w", rollback))
+		} else if c.Status == "running" {
+			e.syncBridgeLoopback(c)
 		}
 		problem(w, 500, err)
 		return
 	}
 	if c.Status == "running" {
+		e.syncBridgeLoopback(c)
 		e.networkEvent(n, action, c.ID)
 	}
 	reply(w, 200, object{})
