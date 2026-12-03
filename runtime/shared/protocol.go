@@ -3,10 +3,16 @@ package shared
 
 import "time"
 
+type NFSVolume struct {
+	Device, Options   string
+	ReadOnly, NoAtime bool
+}
+
 type Volume struct {
-	BindFile     bool   `json:",omitempty"`
-	Subpath      string `json:",omitempty"`
-	NoCopy       bool   `json:",omitempty"`
+	NFS          *NFSVolume `json:",omitempty"`
+	BindFile     bool       `json:",omitempty"`
+	Subpath      string     `json:",omitempty"`
+	NoCopy       bool       `json:",omitempty"`
 	Name, Target string
 	Slot         int  `json:",omitempty"`
 	Bind         bool `json:",omitempty"`

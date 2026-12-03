@@ -48,6 +48,7 @@ func sharedVolumes(h hostConfig) ([]shared.Volume, error) {
 		if err := add(m.Source, m.Target, m.subpath(), m.ReadOnly); err != nil {
 			return nil, err
 		}
+		result[len(result)-1].NFS = m.nfs
 	}
 	for _, v := range h.Binds {
 		parts := strings.Split(v, ":")
@@ -82,7 +83,7 @@ func (e *engine) lockVolumes(volumes []shared.Volume) (func(), error) {
 		}
 	}
 	for _, v := range volumes {
-		if v.Bind {
+		if v.Bind || v.NFS != nil {
 			continue
 		}
 		l := e.leases[v.Name]
@@ -242,6 +243,9 @@ func (e *engine) prepareVolume(m mount, image string) error {
 		return err
 	}
 	v := shared.Volume{Name: m.Source, Target: m.Target, NoCopy: m.VolumeOptions != nil && m.VolumeOptions.NoCopy}
+	if resolved.nfs != nil {
+		return nil
+	}
 	if resolved.Type == "bind" {
 		if resolved.ReadOnly || v.NoCopy {
 			return nil

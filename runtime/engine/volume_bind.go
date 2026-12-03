@@ -17,6 +17,10 @@ func validateLocalVolume(opts map[string]string) error {
 	if len(opts) == 0 {
 		return nil
 	}
+	if opts["type"] == "nfs" {
+		_, err := parseNFSVolume(opts, false)
+		return err
+	}
 	device := opts["device"]
 	if len(opts) != 3 || opts["type"] != "none" || !filepath.IsAbs(device) || strings.ContainsAny(device, ":\x00") {
 		return fmt.Errorf("local bind volumes require type=none, o=bind and an absolute device directory")
@@ -44,6 +48,13 @@ func (e *engine) resolveVolumeMount(m mount) (mount, error) {
 		return m, nil
 	}
 	if err != nil {
+		return m, err
+	}
+	if v.Options["type"] == "nfs" {
+		m.nfs, err = parseNFSVolume(v.Options, true)
+		if err == nil {
+			m.ReadOnly = m.ReadOnly || m.nfs.ReadOnly
+		}
 		return m, err
 	}
 	if err := validateLocalVolume(v.Options); err != nil {

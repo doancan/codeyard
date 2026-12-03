@@ -16,6 +16,9 @@ var mountsMu sync.Mutex
 var volumeRefs = map[string]int{}
 
 func mountSharedVolume(v shared.Volume) (string, func(), error) {
+	if v.NFS != nil {
+		return mountNFS(v)
+	}
 	if v.BindFile {
 		return mountFileExport(v, false)
 	}
