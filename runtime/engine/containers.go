@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"codeyard/runtime/shared"
@@ -171,7 +172,7 @@ type engine struct {
 	switchMu     sync.Mutex // forwarding table for all Ethernet project ports
 	events       eventJournal
 	buildMu      sync.Mutex
-	shuttingDown bool
+	shuttingDown atomic.Bool
 	groups       map[string]*sharedMachine
 	shared       sharedMachine
 	volumeMu     sync.Mutex
@@ -487,7 +488,7 @@ func (e *engine) start(c *container) (err error) {
 	if c.archiveDone != nil {
 		return fmt.Errorf("offline archive operation in progress")
 	}
-	if e.shuttingDown {
+	if e.shuttingDown.Load() {
 		return fmt.Errorf("runtime is shutting down")
 	}
 	if c.Status == "exited" {

@@ -28,7 +28,7 @@ func (c *container) archiveRootOnly() bool {
 
 // Caller holds e.mu. All stopped filesystem operations share the same lifecycle lease.
 func (e *engine) beginOfflineArchive(c *container) (func(), error) {
-	if c.archiveDone != nil || c.restarting || c.retry != nil || c.snapshotting || e.shuttingDown {
+	if c.archiveDone != nil || c.restarting || c.retry != nil || c.snapshotting || e.shuttingDown.Load() {
 		return nil, fmt.Errorf("container lifecycle operation in progress")
 	}
 	c.archiveDone = make(chan struct{})

@@ -1,6 +1,6 @@
 """Check the editor's quit preference against an isolated local engine and workload."""
 import argparse
-import fcntl
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -48,28 +48,23 @@ with tempfile.TemporaryDirectory(prefix="cy-quit-", dir="/tmp") as tmp:
         quit_editor(True)
         assert not sock.exists()
         run([engine, "start"])
-        worker = run(client + ["run", "-d", "--network", "none", "alpine", "sleep", "300"])
+        worker = run(client + ["run", "-d", "--network", "none", "alpine", "sh", "-c",
+                               "trap 'sleep 2; exit 42' TERM; echo ready; while :; do sleep .1; done"])
+        deadline = time.monotonic() + 20
+        while run(client + ["logs", worker]) != "ready":
+            if time.monotonic() >= deadline:
+                raise AssertionError("workload did not install its signal handler")
+            time.sleep(.1)
         inspect = client + ["inspect", "--format", "{{.State.Running}}", worker]
         quit_editor()
         assert run(inspect) == "true"
         quit_editor(True)
-        deadline = time.monotonic() + 30
-        while sock.exists() and time.monotonic() < deadline:
-            time.sleep(.1)
-        assert not sock.exists(), "engine socket survived editor exit"
-        # Closing the listening socket precedes guest teardown and state persistence.
-        with (store / "engine.lock").open() as lock:
-            while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise AssertionError("engine did not finish shutdown")
-                    time.sleep(.1)
-        run([engine, "start"])
+        with ThreadPoolExecutor(max_workers=3) as callers:
+            list(callers.map(lambda _: run([engine, "start"]), range(3)))
         assert run(inspect) == "false"
-        print("Editor quit preserved the default workload and stopped it when enabled.")
+        assert run(client + ["inspect", "--format", "{{.State.ExitCode}}", worker]) == "42"
+        assert (store / "engine.log").read_text().count("listening on") == 2
+        print("Editor quit preserved the default workload; concurrent starts waited for its clean exit when shutdown was enabled.")
     finally:
         if sock.exists():
             subprocess.run([helpers / "codeyard-runtime", "shutdown"], env=env, timeout=45)

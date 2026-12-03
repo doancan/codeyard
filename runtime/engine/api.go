@@ -159,12 +159,16 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		e.shuttingDown = true
+		e.shuttingDown.Store(true)
 		e.mu.Unlock()
 		w.WriteHeader(204)
 		w.(http.Flusher).Flush()
 		e.stop()
 	case path == "/_ping" && (method == "GET" || method == "HEAD"):
+		if e.shuttingDown.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.Write([]byte("OK"))
 	case path == "/version" && method == "GET":
 		reply(w, 200, object{"Version": "0.1.0", "ApiVersion": apiVersion, "MinAPIVersion": "1.44", "Os": "linux", "Arch": defaultImageArch(), "Platform": object{"Name": "Codeyard Runtime"}})
@@ -1192,7 +1196,7 @@ func serve(root string, args []string) error {
 		return err
 	}
 	e.mu.Lock()
-	e.shuttingDown = true
+	e.shuttingDown.Store(true)
 	var waits []chan struct{}
 	for _, c := range e.containers {
 		c.cancelRetry()
