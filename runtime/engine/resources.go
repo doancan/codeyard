@@ -313,6 +313,12 @@ func (e *engine) createProjectNetwork(request resourceRequest, reuse bool) (*pro
 		return nil, 400, errors.New("unsupported network configuration")
 	}
 	for key, value := range request.Options {
+		if key == hostBindingOption {
+			if !validBindingIP(value) {
+				return nil, 400, fmt.Errorf("invalid bridge host binding IPv4 address %q", value)
+			}
+			continue
+		}
 		if key != mtuOption {
 			return nil, 400, fmt.Errorf("unsupported bridge option %q", key)
 		}

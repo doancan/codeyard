@@ -327,7 +327,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		release()
 		return err
 	}
-	closePorts, err := listenPublishedPorts(c, e.workloadSocket(c), false)
+	closePorts, err := e.listenPublishedPorts(c, e.workloadSocket(c), false)
 	if err != nil {
 		conn.Close()
 		file.Close()

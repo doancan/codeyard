@@ -42,6 +42,8 @@ type projectNetwork struct {
 	macs                             map[string]string
 }
 
+const hostBindingOption = "com.docker.network.bridge.host_binding_ipv4"
+
 const mtuOption = "com.docker.network.driver.mtu"
 
 func (n *projectNetwork) mtu() int {

@@ -77,7 +77,7 @@ Use `docker run --read-only`, `codeyard-runtime run --read-only`, or Compose `re
 
 Shared containers default to a 128 MiB memory limit and a 128-process limit. Use `docker run --pids-limit 32` or Compose `pids_limit: 32` to set a process limit for a shared or dedicated application container. The kernel counts threads and child processes against the same limit. Use `docker update --pids-limit 32 CONTAINER` to change the limit while a workload runs or while it is stopped. Use `--pids-limit=-1` to remove the container-specific cap. Both backends mount a private 64 MiB tmpfs at `/dev/shm` by default. Set its capacity with `docker run --shm-size 96m` or the Compose service setting `shm_size`. Restarting the container creates an empty mount with the same capacity. Set memory in the Run image form (MiB), with `run -m 256m`, through Docker HostConfig.Memory, or with Compose `mem_limit`. A nonzero memory limit must be at least 6 MiB. Dedicated application containers on Linux and Apple Silicon also enforce this limit and accept live changes via `docker update --memory`. The limit applies to the workload and its exec sessions and persists across restarts. BuildKit workers and Kubernetes system VMs do not accept a workload memory limit. The detail view retains up to 60 recent CPU and memory readings in the open window and identifies memory-related exits when Linux reports an OOM kill.
 
-Each project bridge has its own Linux network namespace. Service names and aliases resolve within the project, outgoing IPv4 traffic uses NAT and published TCP and UDP ports listen on macOS loopback. Bind mounts expose individual host directories through VirtioFS. Named volumes share an ext4 disk between containers in the guest. A dedicated VM can attach the same disk after the shared guest releases its last mount.
+Each project bridge has its own Linux network namespace. Service names and aliases resolve within the project, outgoing IPv4 traffic uses NAT and published TCP and UDP ports default to macOS loopback. Bind mounts expose individual host directories through VirtioFS. Named volumes share an ext4 disk between containers in the guest. A dedicated VM can attach the same disk after the shared guest releases its last mount.
 
 ```sh
 codeyard-runtime run -d --name web -p 8080:80 busybox:1.37 httpd -f -p 80
@@ -113,7 +113,7 @@ explicit absolute host directory over VirtioFS. The runtime store defaults to
 to an absolute directory to use a separate store.
 
 A dedicated VM has one CPU, 1 GiB of memory and an outbound NAT interface. Published TCP
-ports bind to IPv4 loopback. Each Compose project network has a separate
+ports default to IPv4 loopback. Each Compose project network has a separate
 Ethernet switch, with service names and aliases supplied via a read-only hosts
 file.
 
@@ -171,7 +171,9 @@ Create an anonymous volume with `docker run -v /data` or `docker volume create` 
 
 A project bridge supports a custom IPv4 subnet, gateway and static endpoint addresses. For example, `--subnet 192.0.2.0/24 --ip-range 192.0.2.64/28 --aux-address printer=192.0.2.68` limits automatic allocation to the /28 and reserves the printer address. Explicit container addresses can use any available address in the parent subnet. IPv6 pools accept the same range and reservation options. `docker network inspect` lists active project members by container ID with their current name, endpoint ID, interface MAC and IPv4 address with prefix length. Stopping a container removes it from the active list and restarting it restores its entry. `docker network prune` removes unused project bridges and accepts `label`, `label!=` and `until` filters. Created and stopped containers retain their network reservations. Shared bridge containers and networked dedicated containers resolve `host.docker.internal` to the host gateway. On Apple Silicon, use a host service listening on the virtual network interface. On Linux, QEMU forwards the gateway address to host loopback, so services listening on 127.0.0.1 are reachable at their listening port.
 
-Use `docker run -p 8080 IMAGE` to assign an available loopback TCP port, or `-p 8080/udp` for UDP. Use `docker run -P IMAGE` to publish the ports exposed by the image or by `--expose`. Run `docker port CONTAINER` to see the active mappings. Automatic assignments last for one run and can change on restart.
+Set the default IPv4 host address for published ports with `docker network create -o com.docker.network.bridge.host_binding_ipv4=0.0.0.0 devnet`. This example listens on all IPv4 interfaces. An explicit address such as `-p 127.0.0.1:8080:80` overrides the network setting. Without either setting the Engine uses loopback.
+
+Use `docker run -p 8080 IMAGE` to assign an available TCP port, or `-p 8080/udp` for UDP. Use `docker run -P IMAGE` to publish the ports exposed by the image or by `--expose`. Run `docker port CONTAINER` to see the active mappings. Automatic assignments last for one run and can change on restart.
 
 Set a project bridge's MTU with `docker network create -o com.docker.network.driver.mtu=1400 devnet` or the same Compose `driver_opts` key. The MTU applies to that network interface in both VM modes, including live attachments. The virtual trunk supports up to 1500 bytes. IPv4 accepts values from 68 and dual-stack networks from 1280. Zero selects the default. The Engine also records the bridge’s `--attachable` flag, including Compose `attachable: true`, and preserves both options when importing a container.
 

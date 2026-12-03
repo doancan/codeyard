@@ -341,8 +341,8 @@ func (s *spec) arguments() ([]string, error) {
 			port += "/udp"
 		}
 		for _, b := range bindings {
-			if b.HostIP != "" && b.HostIP != "127.0.0.1" {
-				return nil, fmt.Errorf("published ports bind to 127.0.0.1")
+			if b.HostIP != "" && !validBindingIP(b.HostIP) {
+				return nil, fmt.Errorf("published ports require an IPv4 host address")
 			}
 			if b.HostPort == "" || b.HostPort == "0" {
 				continue
@@ -350,7 +350,9 @@ func (s *spec) arguments() ([]string, error) {
 			if _, err := strconv.ParseUint(b.HostPort, 10, 16); err != nil {
 				return nil, fmt.Errorf("invalid host port: %s", b.HostPort)
 			}
-			ports = append(ports, b.HostPort+":"+port)
+			if b.launcherPort(proto) {
+				ports = append(ports, b.HostPort+":"+port)
+			}
 		}
 	}
 	sort.Strings(ports)
@@ -454,6 +456,7 @@ func (e *engine) start(c *container) (err error) {
 	if err != nil {
 		return err
 	}
+	launch.HostConfig.PortBindings = e.effectivePortBindings(c)
 	args, err := launch.arguments()
 	if err != nil {
 		return err
@@ -502,7 +505,7 @@ func (e *engine) start(c *container) (err error) {
 	}()
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1")
 	c.control = filepath.Join(controlDir, "control.sock")
-	closePorts, err := listenPublishedPorts(c, c.control, true)
+	closePorts, err := e.listenPublishedPorts(c, c.control, true)
 	if err != nil {
 		life.Close()
 		return err
