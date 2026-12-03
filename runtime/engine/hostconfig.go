@@ -50,7 +50,7 @@ func (h *hostConfig) UnmarshalJSON(data []byte) error {
 				return fmt.Errorf("shared memory size must be nonnegative")
 			}
 			continue
-		case "ExtraHosts", "RestartPolicy", "Init", "PidsLimit", "Dns", "DnsOptions", "DnsSearch":
+		case "Links", "ExtraHosts", "RestartPolicy", "Init", "PidsLimit", "Dns", "DnsOptions", "DnsSearch":
 			continue
 		}
 		if specified(v) {

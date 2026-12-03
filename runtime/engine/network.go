@@ -304,10 +304,23 @@ func (e *engine) updateHosts(c *container) error {
 	return nil
 }
 
-// Only user-defined networks publish container names to peers.
+// Default bridge names are private to explicit link recipients.
 func (e *engine) updatePeerHosts(c *container) error {
 	for _, ep := range c.endpoints() {
-		if n := e.networks[ep.NetworkID]; n != nil && n.Name != "bridge" {
+		if n := e.networks[ep.NetworkID]; n != nil {
+			if n.Name == "bridge" {
+				for _, peer := range e.containers {
+					for _, link := range peer.BridgeLinks {
+						if link.TargetID == c.ID {
+							if err := e.writeContainerHosts(peer); err != nil {
+								return err
+							}
+							break
+						}
+					}
+				}
+				continue
+			}
 			if err := e.writeHosts(n); err != nil {
 				return err
 			}
@@ -368,6 +381,7 @@ func (e *engine) writeContainerHosts(c *container) error {
 	}
 	if self != "" {
 		rows = append(rows, self)
+		rows = append(rows, e.bridgeLinkRows(c)...)
 	}
 	dir := e.path(c, "dns")
 	if c.sharedGuest() {
