@@ -28,7 +28,15 @@ type volumeOptions struct {
 	NoCopy  bool
 	Subpath string `json:",omitempty"`
 }
+type bindOptions struct {
+	Propagation            string `json:",omitempty"`
+	NonRecursive           bool   `json:",omitempty"`
+	CreateMountpoint       bool   `json:",omitempty"`
+	ReadOnlyNonRecursive   bool   `json:",omitempty"`
+	ReadOnlyForceRecursive bool   `json:",omitempty"`
+}
 type mount struct {
+	BindOptions          *bindOptions `json:",omitempty"`
 	nfs                  *shared.NFSVolume
 	hostVolume           bool           // Launch-time bind backed by a named host directory.
 	bindSubpath          string         // Set only on a launch-time bind resolved from a named volume.

@@ -564,8 +564,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					problem(w, 500, err)
 					return
 				}
-				if c.Backend == "native" && len(v.Options) != 0 {
-					problem(w, 400, "native storage requires a plain local volume")
+				if c.Backend == "native" && v.Options["type"] == "nfs" {
+					problem(w, 400, "native NFS volumes are unavailable")
 					return
 				}
 			}

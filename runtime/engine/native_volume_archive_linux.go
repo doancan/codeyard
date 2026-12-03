@@ -127,7 +127,11 @@ func archiveVolumeMount(root *os.Root, m oci.Mount, readOnly bool) error {
 		return err
 	}
 	defer unix.Close(fd)
-	tree, err := unix.OpenTree(unix.AT_FDCWD, m.Source, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+	var recursive uint
+	if slices.Contains(m.Options, "rbind") {
+		recursive = unix.AT_RECURSIVE
+	}
+	tree, err := unix.OpenTree(unix.AT_FDCWD, m.Source, recursive|unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
 	if err != nil {
 		return err
 	}
@@ -136,7 +140,7 @@ func archiveVolumeMount(root *os.Root, m oci.Mount, readOnly bool) error {
 	if readOnly || slices.Contains(m.Options, "ro") {
 		flags |= unix.MOUNT_ATTR_RDONLY
 	}
-	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: flags}); err != nil {
+	if err := unix.MountSetattr(tree, "", recursive|unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: flags}); err != nil {
 		return err
 	}
 	return unix.MoveMount(tree, "", fd, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)

@@ -42,7 +42,7 @@ func validateNativeContainer(c *container, image imageRecord) error {
 		return fmt.Errorf("native networking does not support extra host entries")
 	}
 	if (!c.archiveRootOnly() || len(c.Spec.Volumes) > 0) && os.Geteuid() != 0 {
-		return fmt.Errorf("native ext4 volume attachment requires a privileged Linux engine")
+		return fmt.Errorf("native persistent mount attachment requires a privileged Linux engine")
 	}
 	for _, bind := range h.Binds {
 		parts := strings.Split(bind, ":")
@@ -51,7 +51,7 @@ func validateNativeContainer(c *container, image imageRecord) error {
 		}
 		if len(parts) == 3 {
 			for _, flag := range strings.Split(parts[2], ",") {
-				if flag != "rw" && flag != "ro" && flag != "nocopy" {
+				if flag != "rw" && flag != "ro" && flag != "nocopy" && !(filepath.IsAbs(parts[0]) && flag == "rprivate") {
 					return fmt.Errorf("unsupported volume mode %q", flag)
 				}
 			}
@@ -61,8 +61,33 @@ func validateNativeContainer(c *container, image imageRecord) error {
 		if m.Type == "tmpfs" {
 			continue
 		}
-		if m.Type != "volume" || (m.Source != "" && !validName.MatchString(m.Source)) || !filepath.IsAbs(m.Target) || m.Target == "/" || filepath.Clean(m.Target) != m.Target {
-			return fmt.Errorf("native persistent mounts require a named or anonymous local volume and absolute destination")
+		if !filepath.IsAbs(m.Target) || m.Target == "/" || filepath.Clean(m.Target) != m.Target {
+			return fmt.Errorf("invalid native mount destination %q", m.Target)
+		}
+		switch m.Type {
+		case "volume":
+			if m.Source != "" && !validName.MatchString(m.Source) {
+				return fmt.Errorf("invalid native volume name %q", m.Source)
+			}
+		case "bind":
+			if !filepath.IsAbs(m.Source) {
+				return fmt.Errorf("native bind source must be absolute")
+			}
+			if o := m.BindOptions; o != nil && (o.Propagation != "" && o.Propagation != "rprivate" || o.ReadOnlyNonRecursive || o.NonRecursive && o.ReadOnlyForceRecursive) {
+				return fmt.Errorf("unsupported native bind options at %s", m.Target)
+			}
+			info, err := os.Stat(m.Source)
+			if os.IsNotExist(err) && m.BindOptions != nil && m.BindOptions.CreateMountpoint {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("native bind source %s: %w", m.Source, err)
+			}
+			if !info.IsDir() && !info.Mode().IsRegular() {
+				return fmt.Errorf("native bind source must be a directory or regular file")
+			}
+		default:
+			return fmt.Errorf("unsupported native mount type %q", m.Type)
 		}
 	}
 	for _, cmd := range []string{"runc", "umoci"} {
