@@ -95,4 +95,21 @@ if [[ "$PEER_RUNTIME_BACKEND" == dedicated ]]; then
     docker rm -f "$sidecar" >/dev/null
     test ! -e "$CODEYARD_RUNTIME_STORE/peer-groups/$main"
     echo 'Dedicated group persistence, separate kernel, image access and final cleanup verified'
+
+    # Create directly with Docker's implicit bridge and a named directory mount.
+    mkdir "$tmp/data"
+    echo volume-marker >"$tmp/data/input"
+    docker volume create --opt type=none --opt o=bind --opt "device=$tmp/data" peer-data >/dev/null
+    main=$(docker create --name direct-owner --label io.codeyard.runtime=dedicated -v peer-data:/data alpine nc -ll -s 127.0.0.1 -p 8123 -e /bin/cat)
+    sidecar=$(docker create --network container:direct-owner -v peer-data:/data:ro alpine sleep 180)
+    "$engine" shutdown
+    "$engine" start
+    docker start "$main" "$sidecar" >/dev/null
+    docker exec "$sidecar" sh -ec 'test "$(echo direct-docker | nc -w 2 127.0.0.1 8123)" = direct-docker'
+    docker exec "$main" sh -ec 'ip route | grep -q "^default"; cat /data/input >/data/output'
+    docker exec "$sidecar" sh -ec 'test "$(cat /data/output)" = volume-marker; if touch /data/unwanted; then exit 1; fi'
+    grep -Fxq volume-marker "$tmp/data/output"
+    docker rm -f "$main" "$sidecar" >/dev/null
+    test ! -d "$CODEYARD_RUNTIME_STORE/peer-groups/$main"
+    echo 'Direct Docker group on the default bridge and named bind volume verified'
 fi
