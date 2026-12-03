@@ -164,6 +164,10 @@ if [ -f /codeyard-shared ]; then
     if [ -f /codeyard-usb-owner ]; then
         /sbin/modprobe xhci-pci
         cp /codeyard-usb-owner /shared-system/
+        if [ "$agent_mode" = shared-serial ]; then
+            /sbin/modprobe -a cdc-acm ftdi_sio cp210x ch341 pl2303
+            touch /shared-system/codeyard-usb-serial
+        fi
     fi
     if [ -f /codeyard-root-bytes ]; then cp /codeyard-root-bytes /shared-system/; fi
     cp /runc /codeyard-agent /shared-system/

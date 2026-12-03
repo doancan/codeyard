@@ -298,7 +298,27 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		if !ok {
 			return 125, fmt.Errorf("missing OCI device policy for USB owner")
 		}
-		resources["devices"] = append(rules, map[string]any{"allow": true, "type": "c", "major": 189, "access": "rw"})
+		rules = append(rules, map[string]any{"allow": true, "type": "c", "major": 189, "access": "rw"})
+		// An explicit /dev mount belongs to its caller. Only populate runc's
+		// private device directory with serial nodes.
+		customDev := slices.ContainsFunc(req.Volumes, func(v shared.Volume) bool { return v.Target == "/dev" }) ||
+			slices.ContainsFunc(req.Tmpfs, func(m shared.Tmpfs) bool { return m.Target == "/dev" })
+		if _, err := os.Stat("/codeyard-usb-serial"); err == nil && !customDev {
+			stop, err := startSerialMirror(bundle)
+			if err != nil {
+				return 125, err
+			}
+			defer stop()
+			config["hooks"] = map[string]any{"createRuntime": []any{map[string]any{
+				"path": "/codeyard-agent", "args": []string{"codeyard-agent", "usb-serial-hook", bundle},
+			}}}
+			for _, major := range []int{166, 188} { // ttyACM and ttyUSB
+				rules = append(rules, map[string]any{"allow": true, "type": "c", "major": major, "access": "rw"})
+			}
+		} else if err != nil && !os.IsNotExist(err) {
+			return 125, err
+		}
+		resources["devices"] = rules
 	}
 	for _, v := range req.Volumes {
 		source, release, err := mountSharedVolume(v)
