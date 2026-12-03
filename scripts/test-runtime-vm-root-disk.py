@@ -33,7 +33,13 @@ with tempfile.TemporaryDirectory() as store:
         for name in names:
             backend = "shared" if name == "shared" else "dedicated"
             network = "bridge" if name == "dedicated" else "none"
-            run("docker", "run", "-d", "--network", network, "--name", name, "--label",
+            # Exercise both dedicated root layouts on Mac. An application with
+            # more mounts than private group slots uses the standalone runner.
+            mounts = []
+            if sys.platform == "darwin" and name == "dedicated":
+                for i in range(17):
+                    mounts.extend(["--tmpfs", f"/scratch{i}"])
+            run("docker", "run", "-d", *mounts, "--network", network, "--name", name, "--label",
                 f"io.codeyard.runtime={backend}", "alpine", "sleep", "300")
             run("docker", "exec", name, "sh", "-ec", f"echo {name} >/marker; sync")
             capacity(name, 2)
