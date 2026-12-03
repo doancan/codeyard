@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,9 @@ import (
 // This upstream multi-architecture manifest pins the buildctl client, daemon
 // and OCI worker together. Only the Linux arm64 image is pulled.
 const builderImage = "moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea"
+
+//go:embed buildctl-history.sh
+var buildctlHistory []byte
 
 func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -104,6 +108,10 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := os.Mkdir(output, 0700); err != nil {
+		reject(500, err)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(input, "buildctl-history.sh"), buildctlHistory, 0600); err != nil {
 		reject(500, err)
 		return
 	}
@@ -197,7 +205,7 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	script := "set -eu\nctx=$(mktemp -d)\ntrap 'rm -rf \"$ctx\"' EXIT\ntar -xf /codeyard-input/context.tar -C \"$ctx\"\nbuildctl-daemonless.sh build --progress plain --frontend dockerfile.v0 --local context=\"$ctx\" --local dockerfile=\"$ctx\" \"$@\""
-	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDKITD_FLAGS=" + flags, builder.ID, script, "build", "--opt", "filename=" + dockerfile, "--output", "type=docker,name=" + tags[0].Name() + ",dest=/codeyard-output/image.tar"}
+	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDCTL=sh /codeyard-input/buildctl-history.sh", "-e", "CODEYARD_BUILD_PLATFORM=" + platform, "-e", "BUILDKITD_FLAGS=" + flags, builder.ID, script, "build", "--opt", "filename=" + dockerfile, "--output", "type=docker,name=" + tags[0].Name() + ",dest=/codeyard-output/image.tar"}
 	argv = append(argv, "--opt", "platform="+platform)
 	if network == "host" {
 		argv = append(argv, "--allow", "network.host")
@@ -293,6 +301,7 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		e.imageEvent(record, "tag", tag.Name())
 	}
 	history.setOutput(record.ID, img)
+	history.readBuildKitBase(filepath.Join(output, "base.json"), img)
 	message := "Successfully built " + strings.TrimPrefix(record.ID, "sha256:")[:12]
 	if quiet {
 		message = record.ID

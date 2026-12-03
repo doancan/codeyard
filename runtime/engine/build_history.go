@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -79,6 +80,36 @@ func (b *buildRecord) setOutput(id string, img v1.Image) {
 		return
 	}
 	b.Layers = manifestLayers(m)
+}
+
+// The Dockerfile frontend records the immutable external base before exporting.
+// For scratch it omits the base config and starts with an empty root filesystem.
+func (b *buildRecord) readBuildKitBase(path string, img v1.Image) {
+	data, err := os.ReadFile(path)
+	if err != nil || b.Layers == nil {
+		return
+	}
+	var result struct {
+		Base, Frontend *struct{ RootFS v1.RootFS }
+	}
+	if json.Unmarshal(data, &result) != nil {
+		return
+	}
+	base := result.Base
+	if base == nil {
+		base = result.Frontend
+		if base == nil || len(base.RootFS.DiffIDs) != 0 {
+			return
+		}
+	}
+	if base.RootFS.Type != "layers" {
+		return
+	}
+	cfg, err := img.ConfigFile()
+	n := len(base.RootFS.DiffIDs)
+	if err == nil && len(cfg.RootFS.DiffIDs) == len(*b.Layers) && n <= len(cfg.RootFS.DiffIDs) && slices.Equal(base.RootFS.DiffIDs, cfg.RootFS.DiffIDs[:n]) {
+		b.BaseLayerCount = &n
+	}
 }
 
 func manifestLayers(m *v1.Manifest) *[]buildLayer {
