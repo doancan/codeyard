@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 runtime, dns_port, endpoint, ca, body, upstream = sys.argv[1:]
 url = urlsplit(endpoint)
-assert url.scheme == "https" and url.hostname.endswith(".localhost")
+assert url.scheme == "https" and url.hostname.endswith((".localhost", ".codeyard.local"))
 assert not Path("/etc/dnsmasq.d/codeyard-localhost.conf").exists()
 
 
