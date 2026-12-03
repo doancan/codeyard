@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "native-plan-worker" {
+	if len(os.Args) == 3 && os.Args[1] == "native-plan-worker" {
 		main()
 		return
 	}
@@ -28,6 +29,19 @@ func TestMain(m *testing.M) {
 			return os.Stdin.Read(buf)
 		})
 		if err := serveNativePlan(probe, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "test-plan-owner" {
+		exe, err := os.Executable()
+		if err == nil {
+			cmd := nativePlannerCommand(context.Background(), exe)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			err = cmd.Run()
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -140,5 +154,66 @@ func TestNativePlannerConfinement(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".new"); !os.IsNotExist(err) {
 		t.Fatalf("unexpected file after planner exit: %v", err)
+	}
+}
+
+func TestNativePlannerOwnerExit(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	output, reply, err := os.Pipe()
+	if err != nil {
+		input.Close()
+		t.Fatal(err)
+	}
+	defer output.Close()
+	owner := exec.CommandContext(t.Context(), exe, "test-plan-owner")
+	owner.Stdin, owner.Stdout, owner.Stderr = input, reply, os.Stderr
+	err = owner.Start()
+	input.Close()
+	reply.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if owner.ProcessState == nil {
+			owner.Process.Kill()
+			owner.Wait()
+		}
+	}()
+	if err := output.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(output)
+	var msg planMessage
+	if err := decoder.Decode(&msg); err != nil || !msg.Ready {
+		t.Fatalf("planner readiness: %+v, %v", msg, err)
+	}
+	// Leave the planner waiting for an image reply, with the writer still
+	// held here after the engine dies.
+	if err := json.NewEncoder(writer).Encode(nativePlanInput{Data: []byte("FROM local:base"), Remaining: nativeTextLimit}); err != nil {
+		t.Fatal(err)
+	}
+	msg = planMessage{}
+	if err := decoder.Decode(&msg); err != nil || msg.Image != "local:base" {
+		t.Fatalf("planner image request: %+v, %v", msg, err)
+	}
+	if err := owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Wait(); err == nil {
+		t.Fatal("owner unexpectedly exited normally")
+	}
+	if err := output.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := decoder.Decode(&msg); !errors.Is(err, io.EOF) {
+		t.Fatalf("worker retained its output pipe after owner exit: %v", err)
 	}
 }
