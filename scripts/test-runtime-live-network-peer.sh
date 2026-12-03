@@ -4,6 +4,7 @@ runner=${1:?pass a runtime executable or docker-context}
 backend=${2:?pass shared, dedicated, or a Docker context}
 image=${3:-alpine}
 setup=${4:-}
+owner_network=${5:-none}
 if [[ -z $setup ]]; then
     setup=standalone
     if [[ $runner != docker-context && $backend == dedicated && $(uname -s) != Darwin ]]; then setup=predeclared; fi
@@ -29,7 +30,7 @@ cleanup() {
 }
 trap cleanup EXIT
 # Standalone mode must start the owner before creating any other container.
-owner=$(d create ${flags[@]+"${flags[@]}"} --network none --add-host peer.test:192.0.2.71 --dns 192.0.2.53 "$image" sleep 180)
+owner=$(d create ${flags[@]+"${flags[@]}"} --network "$owner_network" --add-host peer.test:192.0.2.71 --dns 192.0.2.53 "$image" sleep 180)
 ids+=("$owner")
 if [[ $setup == predeclared ]]; then
     reserved=$(d create --network "container:$owner" "$image" true)
@@ -44,7 +45,7 @@ network=$(ns "$owner")
 owner_process() { d exec "$owner" sh -ec 'cat /proc/sys/kernel/random/boot_id; cut -d" " -f22 /proc/1/stat'; }
 original_process=$(owner_process)
 if [[ $runner != docker-context && $backend == dedicated && $setup == standalone ]]; then
-    other_boot=$(d run --rm --network none "${flags[@]}" "$image" cat /proc/sys/kernel/random/boot_id)
+    other_boot=$(d run --rm --network "$owner_network" "${flags[@]}" "$image" cat /proc/sys/kernel/random/boot_id)
     test "$other_boot" != "${original_process%%$'\n'*}"
 fi
 d exec -d "$owner" nc -ll -s 127.0.0.1 -p 8122 -e cat

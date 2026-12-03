@@ -11,12 +11,12 @@ import tempfile
 import threading
 import time
 
-from runtime_loopback_probe import start_loopback_probe
+from runtime_loopback_probe import add_peer_options, start_loopback_probe
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("engine")
 parser.add_argument("--ipv6", action="store_true")
-parser.add_argument("--peer-group", action="store_true", help="probe a sidecar in a dedicated VM")
+add_peer_options(parser)
 args = parser.parse_args()
 family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
 loopback = "::1" if args.ipv6 else "127.0.0.1"
