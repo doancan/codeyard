@@ -193,15 +193,22 @@ func execCLI(root string, args []string) (int, error) {
 }
 
 func socketJSON(socket string, timeout time.Duration) func(string, string, any, any) error {
-	client := http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return socketJSONContext(context.Background(), socketHTTP(socket, timeout))
+}
+
+func socketHTTP(socket string, timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
+}
+
+func socketJSONContext(ctx context.Context, client *http.Client) func(string, string, any, any) error {
 	return func(method, path string, value any, out any) error {
 		data, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequest(method, "http://localhost"+path, bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, bytes.NewReader(data))
 		if err != nil {
 			return err
 		}

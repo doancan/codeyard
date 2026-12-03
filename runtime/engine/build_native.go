@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,8 +44,10 @@ func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[s
 	return env, nil
 }
 
-// Build a derivative of a local image without a worker VM.
-func buildNative(root string, args []string) error {
+// Build from a local base, starting a guest only when a reachable step executes RUN.
+func buildNative(root string, args []string) (resultErr error) {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
 	tag := flags.String("t", "", "output image tag")
 	platform := flags.String("platform", os.Getenv("DOCKER_DEFAULT_PLATFORM"), "target Linux image platform")
@@ -174,6 +179,12 @@ func buildNative(root string, args []string) error {
 	}
 	changed := base.dockerConfig()
 	expansion := changed.Env
+	var worker *nativeRunWorker
+	defer func() {
+		if worker != nil {
+			resultErr = errors.Join(resultErr, worker.close())
+		}
+	}()
 	var layerDir string
 	defer func() {
 		if layerDir != "" {
@@ -184,7 +195,7 @@ func buildNative(root string, args []string) error {
 		cmdSet := false
 		for _, node := range stage.nodes {
 			switch strings.ToUpper(node.Value) {
-			case "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
+			case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
 			default:
 				return fmt.Errorf("line %d: %s requires codeyard-runtime build", node.StartLine, node.Value)
 			}
@@ -196,22 +207,36 @@ func buildNative(root string, args []string) error {
 				return err
 			}
 			history := v1.History{CreatedBy: node.Original, EmptyLayer: true}
-			if cp, ok := cmd.(*instructions.CopyCommand); ok {
+			if strings.EqualFold(node.Value, "COPY") || strings.EqualFold(node.Value, "RUN") {
 				if layerDir == "" {
 					layerDir, err = os.MkdirTemp(dir, ".build-")
 					if err != nil {
 						return err
 					}
 				}
-				if err := cp.Expand(func(word string) (string, error) {
-					value, _, err := lex.ProcessWord(word, shell.EnvsFromSlice(expansion))
-					return value, err
-				}); err != nil {
-					return err
+				var layer v1.Layer
+				switch instruction := cmd.(type) {
+				case *instructions.CopyCommand:
+					err = instruction.Expand(func(word string) (string, error) {
+						value, _, err := lex.ProcessWord(word, shell.EnvsFromSlice(expansion))
+						return value, err
+					})
+					if err == nil {
+						layer, err = nativeCopyLayer(context, *dockerfile, instruction, img, changed.WorkingDir, layerDir)
+					}
+				case *instructions.RunCommand:
+					if err = validateNativeRun(instruction); err != nil {
+						break
+					}
+					if worker == nil {
+						worker, err = startNativeRunWorker(ctx)
+					}
+					if err == nil {
+						layer, err = worker.layer(ctx, instruction, img, cfg, changed, expansion, layerDir)
+					}
 				}
-				layer, err := nativeCopyLayer(context, *dockerfile, cp, img, changed.WorkingDir, layerDir)
 				if err != nil {
-					return fmt.Errorf("line %d: COPY: %w", node.StartLine, err)
+					return fmt.Errorf("line %d: %s: %w", node.StartLine, node.Value, err)
 				}
 				img, err = mutate.AppendLayers(img, layer)
 				if err != nil {
@@ -235,8 +260,18 @@ func buildNative(root string, args []string) error {
 			cfg.History = append(cfg.History, history)
 		}
 	}
+	if worker != nil {
+		err := worker.close()
+		worker = nil
+		if err != nil {
+			return err
+		}
+	}
 	img, err = withDockerConfig(img, cfg, changed)
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	result, err := storeImage(dir, target, img, "")
