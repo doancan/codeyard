@@ -227,6 +227,10 @@ func listenHTTPSLoopback(preferred int) ([]net.Listener, error) {
 }
 
 func (c *container) closeHTTPS() {
+	if c.domain != nil {
+		c.domain.transport.CloseIdleConnections()
+		c.domain = nil
+	}
 	for _, svc := range c.https {
 		svc.server.Close()
 		for _, listener := range svc.listeners {
@@ -303,10 +307,16 @@ func (e *engine) restoreHTTPS(c *container) {
 	}
 }
 
+type httpTarget struct {
+	port, key, host, number string
+	direct                  bool
+	guestPort               uint16
+}
+
 // Bare ports select a host binding. The /tcp suffix selects the container port.
-func (e *engine) localHTTPS(c *container, port string) (string, error) {
+func (e *engine) httpTarget(c *container, port string) (httpTarget, error) {
 	if c.Status != "running" {
-		return "", fmt.Errorf("container is stopped")
+		return httpTarget{}, fmt.Errorf("container is stopped")
 	}
 	ports := httpsBindings(c)
 	if port == "" {
@@ -332,18 +342,18 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 		}
 		switch len(choices) {
 		case 0:
-			return "", fmt.Errorf("specify a container port such as 8080/tcp")
+			return httpTarget{}, fmt.Errorf("specify a container port such as 8080/tcp")
 		case 1:
 			port = choices[0]
 		default:
 			sort.Strings(choices)
-			return "", fmt.Errorf("choose a %s: %s", kind, strings.Join(choices, ", "))
+			return httpTarget{}, fmt.Errorf("choose a %s: %s", kind, strings.Join(choices, ", "))
 		}
 	}
 	portNumber, direct := strings.CutSuffix(port, "/tcp")
 	n, err := strconv.ParseUint(portNumber, 10, 16)
 	if err != nil || n == 0 {
-		return "", fmt.Errorf("invalid TCP port")
+		return httpTarget{}, fmt.Errorf("invalid TCP port")
 	}
 	if direct {
 		port = strconv.FormatUint(n, 10) + "/tcp"
@@ -354,11 +364,54 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 		key, ok = port, true
 	}
 	if !ok {
-		return "", fmt.Errorf("container has no matching published TCP port")
+		return httpTarget{}, fmt.Errorf("container has no matching published TCP port")
 	}
 	if key == "" {
-		return "", fmt.Errorf("host port is published on multiple addresses; select the container port with /tcp")
+		return httpTarget{}, fmt.Errorf("host port is published on multiple addresses; select the container port with /tcp")
 	}
+	return httpTarget{port: port, key: key, host: target.address, number: portNumber, direct: direct, guestPort: uint16(n)}, nil
+}
+
+func (e *engine) httpProxy(c *container, target httpTarget) (*httputil.ReverseProxy, *http.Transport) {
+	backendIP := target.host
+	if backendIP == "" || backendIP == "0.0.0.0" {
+		backendIP = "127.0.0.1"
+	}
+	backend := &url.URL{Scheme: "http", Host: net.JoinHostPort(backendIP, target.number)}
+	started := c.Started
+	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		live := func() bool { return e.containers[c.ID] == c && c.Status == "running" && c.Started == started }
+		if !live() {
+			return nil, fmt.Errorf("container endpoint expired")
+		}
+		// Native host-mode services bind directly to the engine host loopback.
+		if target.direct && !(c.Backend == "native" && c.Spec.HostConfig.NetworkMode == "host") {
+			socket := e.workloadSocket(c)
+			e.mu.Unlock()
+			conn, err := dialGuestPort(ctx, socket, shared.Request{ID: c.ID, Forward: target.guestPort})
+			e.mu.Lock()
+			if err != nil {
+				return nil, err
+			}
+			if !live() {
+				conn.Close()
+				return nil, fmt.Errorf("container endpoint expired")
+			}
+			return conn, nil
+		}
+		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, address)
+	}}
+	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(backend); r.Out.Host = r.In.Host; r.SetXForwarded() }}
+	return proxy, transport
+}
+func (e *engine) localHTTPS(c *container, port string) (string, error) {
+	target, err := e.httpTarget(c, port)
+	if err != nil {
+		return "", err
+	}
+	port, key := target.port, target.key
 	if svc := c.https[port]; svc != nil {
 		return svc.url, nil
 	}
@@ -395,37 +448,7 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 		}
 	}
 	endpoint := net.JoinHostPort(host, strconv.Itoa(assigned))
-	backendIP := target.address
-	if backendIP == "" || backendIP == "0.0.0.0" {
-		backendIP = "127.0.0.1"
-	}
-	backend := &url.URL{Scheme: "http", Host: net.JoinHostPort(backendIP, portNumber)}
-	started := c.Started
-	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		live := func() bool { return e.containers[c.ID] == c && c.Status == "running" && c.Started == started }
-		if !live() {
-			return nil, fmt.Errorf("container endpoint expired")
-		}
-		// Native host-mode services bind directly to the engine host loopback.
-		if direct && !(c.Backend == "native" && c.Spec.HostConfig.NetworkMode == "host") {
-			socket := e.workloadSocket(c)
-			e.mu.Unlock()
-			conn, err := dialGuestPort(ctx, socket, shared.Request{ID: c.ID, Forward: uint16(n)})
-			e.mu.Lock()
-			if err != nil {
-				return nil, err
-			}
-			if !live() {
-				conn.Close()
-				return nil, fmt.Errorf("container endpoint expired")
-			}
-			return conn, nil
-		}
-		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, address)
-	}}
-	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(backend); r.Out.Host = r.In.Host; r.SetXForwarded() }}
+	proxy, transport := e.httpProxy(c, target)
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != endpoint {
 			http.Error(w, "unknown runtime hostname", http.StatusMisdirectedRequest)

@@ -168,6 +168,9 @@ func run() error {
 	if len(os.Args) >= 2 && os.Args[1] == "scan" {
 		return scanCLI(root, os.Args[2:])
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "domains" {
+		return domainsCLI(root, os.Args[2:])
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "https" {
 		return httpsCLI(root, os.Args[2:])
 	}
