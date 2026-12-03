@@ -54,6 +54,8 @@ traffic() {
     check_mtu shared "$other" 1440
     docker exec dedicated ping -q -c 1 -W 3 -s 1332 192.0.2.41
     docker exec dedicated ping -6 -q -c 1 -W 3 -s 1312 fd42:51::41
+    docker exec shared ping -q -c 1 -W 3 -s 1332 192.0.2.40
+    docker exec shared ping -6 -q -c 1 -W 3 -s 1312 fd42:51::40
     roundtrip shared 192.0.2.40 8080
     roundtrip shared fd42:51::40 8081
     roundtrip dedicated 192.0.2.41 8080
