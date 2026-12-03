@@ -499,14 +499,19 @@ func probeGuest(socket string) (answer shared.Event, err error) {
 // Use capacity reported at the guest handshake while the shared VM is
 // running. Reading Docker info should never wake an idle VM.
 func (e *engine) vmCapacity() (int, uint64, error) {
-	m := &e.shared
-	m.mu.Lock()
-	cpus, memory := m.guestCPUs, m.guestMemoryBytes
-	active := m.cmd != nil
-	m.mu.Unlock()
-	if active && cpus > 0 && memory > 0 {
+	cpus, memory := e.shared.observedCapacity()
+	if cpus > 0 && memory > 0 {
 		return cpus, memory, nil
 	}
 	config, err := effectiveVMSettings(filepath.Join(e.root, "vm.json"))
 	return config.CPUs, uint64(config.MemoryMiB) << 20, err
+}
+
+func (m *sharedMachine) observedCapacity() (int, uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd == nil {
+		return 0, 0
+	}
+	return m.guestCPUs, m.guestMemoryBytes
 }

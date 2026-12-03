@@ -22,6 +22,15 @@ with tempfile.TemporaryDirectory() as store:
     def settings(*args):
         return json.loads(run(cli, "vm-settings", *args).stdout)
 
+    def admin(method="GET", body=None, status=200):
+        args = ["curl", "--silent", "--show-error", "--unix-socket", f"{store}/web.sock",
+                "-X", method, "-w", "\n%{http_code}", "http://localhost/vm-settings"]
+        if body is not None:
+            args += ["-d", json.dumps(body)]
+        data, code = run(*args).stdout.rsplit("\n", 1)
+        assert int(code) == status, (code, data)
+        return json.loads(data)
+
     def start(name, backend):
         run("docker", "run", "-d", "--network", "none", "--name", name, "--label",
             f"io.codeyard.runtime={backend}", "alpine", "sleep", "300")
@@ -35,6 +44,7 @@ with tempfile.TemporaryDirectory() as store:
         assert actual == cpus and memory - 160 < kib / 1024 <= memory, (name, actual, kib, cpus, memory)
         if name.startswith("shared-"):
             assert info() == (actual, kib * 1024), (name, info(), actual, kib)
+            assert admin()["running"] == {"cpus": actual, "memoryBytes": kib * 1024}
         print(f"{name}: {actual} vCPU, guest MemTotal {kib} KiB", flush=True)
 
     try:
@@ -44,12 +54,18 @@ with tempfile.TemporaryDirectory() as store:
         assert run(cli, "vm-settings", "set", "--memory-mib", "0", check=False).returncode
         run(cli, "start")
         assert info() == (2, 1152 << 20)
+        first = {"cpus": 2, "memoryMiB": 1152}
+        assert admin() == {"saved": first, "nextBoot": first, "running": None}
         start("dedicated-first", "dedicated")
         start("shared-first", "shared")
         for name in ("dedicated-first", "shared-first"):
             verify(name, 2, 1152)
         assert settings("set", "--memory-mib", "704") == {"cpus": 2, "memoryMiB": 704}
-        settings("set", "--cpus", "1")
+        next_size = {"cpus": 1, "memoryMiB": 704}
+        admin("PUT", {"previous": first, "settings": next_size}, 409)
+        saved = settings()
+        admin("PUT", {"previous": saved, "settings": {"cpus": 0, "memoryMiB": 704}}, 400)
+        assert admin("PUT", {"previous": saved, "settings": next_size})["nextBoot"] == next_size
         start("dedicated-next", "dedicated")
         verify("dedicated-next", 1, 704)
         start("shared-same", "shared")
@@ -59,11 +75,12 @@ with tempfile.TemporaryDirectory() as store:
         run(cli, "start")
         start("shared-next", "shared")
         verify("shared-next", 1, 704)
-        assert settings("reset") == default
+        assert admin("DELETE", {"previous": next_size})["saved"] == default
         assert not (Path(store) / "vm.json").exists()
         run(cli, "shutdown")
         env.update(CODEYARD_VM_CPUS="2", CODEYARD_VM_MEMORY_MIB="896")
         run(cli, "start")
+        assert admin() == {"saved": default, "nextBoot": {"cpus": 2, "memoryMiB": 896}, "running": None}
         start("environment-override", "dedicated")
         verify("environment-override", 2, 896)
         assert not (Path(store) / "vm.json").exists()
