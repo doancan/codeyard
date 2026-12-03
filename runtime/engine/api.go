@@ -495,14 +495,6 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "unknown Codeyard runtime mode")
 			return
 		}
-		if !c.sharedGuest() && runtime.GOOS != "linux" {
-			for key, bindings := range s.HostConfig.PortBindings {
-				if strings.HasSuffix(key, "/udp") && slices.ContainsFunc(bindings, func(b binding) bool { return b.HostPort != "" && b.HostPort != "0" }) {
-					problem(w, 400, "UDP publishing requires the shared runtime")
-					return
-				}
-			}
-		}
 		if s.HostConfig.ReadonlyRootfs && (!c.supportsWorkloadControls() || s.Labels[machineLabel] != "") {
 			problem(w, 400, "read-only roots require an application container")
 			return

@@ -107,7 +107,7 @@ func (e *engine) inventory() (inventory, error) {
 		}
 		for port, bindings := range published {
 			for _, b := range bindings {
-				row.Ports = append(row.Ports, "127.0.0.1:"+b.HostPort+" → "+port)
+				row.Ports = append(row.Ports, b.hostAddress()+":"+b.HostPort+" → "+port)
 			}
 		}
 		sort.Strings(row.Ports)

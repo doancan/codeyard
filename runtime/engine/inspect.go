@@ -85,7 +85,7 @@ func portSummary(c *container) []listedPort {
 		}
 		for _, binding := range bindings {
 			public, _ := strconv.Atoi(binding.HostPort)
-			ports = append(ports, listedPort{PrivatePort: private, PublicPort: public, IP: "127.0.0.1", Type: protocol})
+			ports = append(ports, listedPort{PrivatePort: private, PublicPort: public, IP: binding.hostAddress(), Type: protocol})
 		}
 	}
 	return ports

@@ -266,12 +266,18 @@ func httpsCLI(root string, args []string) error {
 
 // Identify each publication by container port and binding position. The host
 // port assigned by Docker can change independently on every start.
-func httpsBindings(c *container) map[string]string {
-	ports := map[string]string{}
+type httpsBinding struct{ key, address string }
+
+func httpsBindings(c *container) map[string]httpsBinding {
+	ports := map[string]httpsBinding{}
 	for dst, bindings := range c.publishedPorts() {
 		if strings.HasSuffix(dst, "/tcp") {
 			for i, b := range bindings {
-				ports[b.HostPort] = dst + "#" + strconv.Itoa(i)
+				if _, exists := ports[b.HostPort]; exists {
+					ports[b.HostPort] = httpsBinding{}
+					continue
+				}
+				ports[b.HostPort] = httpsBinding{key: dst + "#" + strconv.Itoa(i), address: b.hostAddress()}
 			}
 		}
 	}
@@ -285,11 +291,11 @@ func (e *engine) restoreHTTPS(c *container) {
 	ports := httpsBindings(c)
 	for key := range c.HTTPSPorts {
 		if strings.HasSuffix(key, "/tcp") {
-			ports[key] = key
+			ports[key] = httpsBinding{key: key}
 		}
 	}
-	for port, key := range ports {
-		if c.HTTPSPorts[key] != 0 {
+	for port, target := range ports {
+		if c.HTTPSPorts[target.key] != 0 {
 			if _, err := e.localHTTPS(c, port); err != nil {
 				fmt.Fprintf(os.Stderr, "restore HTTPS for %s port %s: %v\n", c.Name, port, err)
 			}
@@ -335,12 +341,16 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 	if direct {
 		port = strconv.FormatUint(n, 10) + "/tcp"
 	}
-	key, ok := ports[port]
+	target, ok := ports[port]
+	key := target.key
 	if direct {
 		key, ok = port, true
 	}
 	if !ok {
 		return "", fmt.Errorf("container has no matching published TCP port")
+	}
+	if key == "" {
+		return "", fmt.Errorf("host port is published on multiple addresses; select the container port with /tcp")
 	}
 	if svc := c.https[port]; svc != nil {
 		return svc.url, nil
@@ -378,7 +388,11 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 		}
 	}
 	endpoint := net.JoinHostPort(host, strconv.Itoa(assigned))
-	backend := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", portNumber)}
+	backendIP := target.address
+	if backendIP == "" || backendIP == "0.0.0.0" {
+		backendIP = "127.0.0.1"
+	}
+	backend := &url.URL{Scheme: "http", Host: net.JoinHostPort(backendIP, portNumber)}
 	started := c.Started
 	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		e.mu.Lock()

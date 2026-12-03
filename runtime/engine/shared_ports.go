@@ -7,6 +7,8 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +16,42 @@ import (
 
 	"codeyard/runtime/shared"
 )
+
+func validBindingIP(value string) bool {
+	addr, err := netip.ParseAddr(value)
+	return err == nil && addr.Is4()
+}
+
+func (b binding) hostAddress() string {
+	if b.HostIP == "" {
+		return "127.0.0.1"
+	}
+	return b.HostIP
+}
+
+// Dedicated launchers can bind fixed loopback ports directly.
+func (b binding) launcherPort(protocol string) bool {
+	return b.HostPort != "" && b.HostPort != "0" && b.hostAddress() == "127.0.0.1" && (protocol == "tcp" || runtime.GOOS == "linux")
+}
+
+func (e *engine) effectivePortBindings(c *container) map[string][]binding {
+	ports := c.Spec.requestedPorts()
+	n := e.networks[c.NetworkID]
+	if n == nil || n.Options[hostBindingOption] == "" {
+		return ports
+	}
+	effective := maps.Clone(ports)
+	for port, bindings := range ports {
+		resolved := slices.Clone(bindings)
+		for i := range resolved {
+			if resolved[i].HostIP == "" {
+				resolved[i].HostIP = n.Options[hostBindingOption]
+			}
+		}
+		effective[port] = resolved
+	}
+	return effective
+}
 
 func (s *spec) requestedPorts() map[string][]binding {
 	ports := s.HostConfig.PortBindings
@@ -48,7 +86,7 @@ func (c *container) publishedPorts() map[string][]binding {
 
 // The Engine keeps each ephemeral socket bound from allocation through exit.
 // Dedicated launchers handle their explicitly configured ports themselves.
-func listenPublishedPorts(c *container, socket string, dynamicOnly bool) (func(), error) {
+func (e *engine) listenPublishedPorts(c *container, socket string, dedicated bool) (func(), error) {
 	resolved := map[string][]binding{}
 	var listeners []io.Closer
 	cleanup := func() {
@@ -56,7 +94,7 @@ func listenPublishedPorts(c *container, socket string, dynamicOnly bool) (func()
 			l.Close()
 		}
 	}
-	for private, bindings := range c.Spec.requestedPorts() {
+	for private, bindings := range e.effectivePortBindings(c) {
 		text, protocol, _ := strings.Cut(private, "/")
 		port, err := strconv.ParseUint(text, 10, 16)
 		if err != nil || port == 0 || (protocol != "tcp" && protocol != "udp") {
@@ -66,14 +104,16 @@ func listenPublishedPorts(c *container, socket string, dynamicOnly bool) (func()
 		resolved[private] = slices.Clone(bindings)
 		for i, b := range bindings {
 			dynamic := b.HostPort == "" || b.HostPort == "0"
-			if !dynamic && dynamicOnly {
+			b.HostIP = b.hostAddress()
+			resolved[private][i].HostIP = b.HostIP
+			if dedicated && b.launcherPort(protocol) {
 				continue
 			}
 			if dynamic {
 				b.HostPort = "0"
 			}
 			if protocol == "udp" {
-				addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort("127.0.0.1", b.HostPort))
+				addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(b.HostIP, b.HostPort))
 				if err != nil {
 					cleanup()
 					return nil, err
@@ -83,17 +123,17 @@ func listenPublishedPorts(c *container, socket string, dynamicOnly bool) (func()
 					cleanup()
 					return nil, err
 				}
-				resolved[private][i] = binding{HostIP: "127.0.0.1", HostPort: strconv.Itoa(ln.LocalAddr().(*net.UDPAddr).Port)}
+				resolved[private][i] = binding{HostIP: b.HostIP, HostPort: strconv.Itoa(ln.LocalAddr().(*net.UDPAddr).Port)}
 				listeners = append(listeners, ln)
 				go serveUDP(ln, socket, c.ID, uint16(port))
 				continue
 			}
-			ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", b.HostPort))
+			ln, err := net.Listen("tcp4", net.JoinHostPort(b.HostIP, b.HostPort))
 			if err != nil {
 				cleanup()
 				return nil, err
 			}
-			resolved[private][i] = binding{HostIP: "127.0.0.1", HostPort: strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)}
+			resolved[private][i] = binding{HostIP: b.HostIP, HostPort: strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)}
 			listeners = append(listeners, ln)
 			go func() {
 				slots := make(chan struct{}, 128)
