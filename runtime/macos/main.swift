@@ -345,7 +345,11 @@ do {
     let status = scratch.appendingPathComponent("status")
     files.createFile(atPath: status.path, contents: nil)
     let output = try FileHandle(forWritingTo: status)
-    config.serialPorts = [FileHandle.standardOutput, output, FileHandle.standardError].map { handle in
+    // A shared guest reports each workload exit over vsock. Its status port
+    // is available for memory requests for the lifetime of this VM.
+    let memoryRequests = shared ? Pipe() : nil
+    if shared { config.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()] }
+    config.serialPorts = [FileHandle.standardOutput, memoryRequests?.fileHandleForWriting ?? output, FileHandle.standardError].map { handle in
         let port = VZVirtioConsoleDeviceSerialPortConfiguration()
         port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: handle)
         return port
@@ -353,7 +357,7 @@ do {
     let control = Pipe()
     let controlPort = VZVirtioConsoleDeviceSerialPortConfiguration()
     controlPort.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: control.fileHandleForReading, fileHandleForWriting: nil)
-    config.serialPorts.append(controlPort)
+    if !shared { config.serialPorts.append(controlPort) }
     let filePort = environment["CODEYARD_RUNTIME_FILE_FD"].flatMap(Int32.init).map(FilePort.init)
     let signals = [SIGTERM, SIGINT].map { number -> DispatchSourceSignal in
         signal(number, SIG_IGN)
@@ -397,6 +401,23 @@ do {
         source.resume()
         bindWatcher = source
     }
+    if let memoryRequests = memoryRequests, let balloon = machine.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice {
+        let ceiling = config.memorySize
+        memoryRequests.fileHandleForReading.readabilityHandler = { handle in
+            let bytes = handle.availableData
+            guard let request = bytes.last else {
+                handle.readabilityHandler = nil
+                return
+            }
+            DispatchQueue.main.async {
+                switch request {
+                case 1: balloon.targetVirtualMachineMemorySize = ceiling - 256 * 1024 * 1024
+                case 2: balloon.targetVirtualMachineMemorySize = ceiling
+                default: break
+                }
+            }
+        }
+    }
     machine.delegate = guest
     machine.start { result in
         try? files.removeItem(at: scratch)
@@ -413,7 +434,7 @@ do {
             finish(125)
         }
     }
-    withExtendedLifetime((machine, guest, forwarders, signals, volumes, bindWatcher, filePort)) { dispatchMain() }
+    withExtendedLifetime((machine, guest, forwarders, signals, volumes, bindWatcher, filePort, memoryRequests)) { dispatchMain() }
 } catch {
     fputs("codeyard-runtime: \(error.localizedDescription)\n", stderr)
     finish(125)

@@ -46,6 +46,7 @@ func sharedGuest(serial bool) error {
 	if serial {
 		return serialControl(template)
 	}
+	go sharedMemoryBalloon()
 	return guestListener(template, sharedPort)
 }
 func guestListener(template []byte, port uint32) error {
