@@ -18,6 +18,17 @@ fn framed_logs_keep_recent_output_and_reject_partial_records() {
     assert!(LogTail::default().append(&frames[..frames.len() - 1]).is_err());
 }
 
+#[test]
+fn local_log_filters_combine_literal_search_with_plain_and_structured_severity() {
+    let text = "[stdout] {\"level\":\"error\",\"msg\":\"job[2]\"}\nINFO job[2]\n[stderr] plain job[2]\nWARN job[3]\n";
+    let tail = LogTail { text: text.to_owned(), ..Default::default() };
+    assert_eq!(tail.filtered_text("JOB[2]", true), text.lines().next().unwrap());
+    assert_eq!(tail.filtered_text("", true).lines().count(), 2);
+    assert_eq!(tail.filtered_text("job[2]", false).lines().count(), 3);
+    assert_eq!(tail.filtered_text("", false), text);
+    assert_eq!(tail.filtered_text("absent", true), crate::i18n::t("No log lines match the current filters."));
+}
+
 // Consume the request headers before closing the connection so the client
 // receives the response even when the guest uses QEMU user networking.
 fn http_fixture(port: u16, file: &str) -> String {
@@ -68,7 +79,7 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
         form.command.update(cx, |field, cx| {
             let server = http_fixture(80, "/data/index.html");
             let script = format!(
-                "echo \"$WEB_MARK\" >/data/index.html; {server} & echo panel-file >/tmp/panel.txt; echo panel-verified; sleep 3; echo live-verified; sleep 180"
+                "echo \"$WEB_MARK\" >/data/index.html; {server} & echo panel-file >/tmp/panel.txt; echo panel-verified; echo WARN slow-request >&2; sleep 3; echo live-verified; sleep 180"
             );
             field.set_text(&shell_words::join(["sh", "-c", &script]), cx)
         });
@@ -129,6 +140,19 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 10, "automatic log update", |cx| {
         cx.executor().advance_clock(Duration::from_secs(1));
         wb.read_with(cx, |w, _| w.remote.docker.local.logs.as_ref().is_some_and(|(_, s)| s.text.contains("live-verified")))
+    });
+    press(cx, "runtime-log-level");
+    press(cx, "runtime-log-search");
+    cx.simulate_input("SLOW");
+    cx.run_until_parked();
+    wb.read_with(cx, |w, cx| {
+        let local = &w.remote.docker.local;
+        let query = local.log_search.as_ref().unwrap().0.read(cx).text();
+        let tail = &local.logs.as_ref().unwrap().1;
+        assert_eq!(query, "SLOW");
+        assert!(local.log_problems);
+        assert_eq!(tail.filtered_text(query, local.log_problems), "[stderr] WARN slow-request");
+        assert!(tail.text.contains("panel-verified"));
     });
     press(cx, "runtime-log-follow");
     assert!(wb.read_with(cx, |w, _| w.remote.docker.local.paused));

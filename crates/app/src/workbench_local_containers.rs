@@ -238,6 +238,8 @@ pub struct Local {
     collapsed_projects: std::collections::HashSet<String>,
     linked_container: Option<String>,
     logs: Option<(String, LogTail)>,
+    log_search: Option<(Entity<TextField>, gpui::Subscription)>,
+    log_problems: bool,
     paused: bool,
     last_update: Option<std::time::Instant>,
     error: Option<String>,
@@ -359,6 +361,21 @@ pub(super) struct LogTail {
 }
 
 impl LogTail {
+    fn filtered_text(&self, query: &str, problems: bool) -> String {
+        if self.text.is_empty() {
+            return crate::i18n::t("No log output yet.").to_owned();
+        }
+        if query.is_empty() && !problems {
+            return self.text.clone();
+        }
+        let lines = crate::container_logs::parse_local(&self.text);
+        let visible = crate::container_logs::visible(&lines, query, problems);
+        if visible.is_empty() {
+            return crate::i18n::t("No log lines match the current filters.").to_owned();
+        }
+        visible.into_iter().map(|line| line.full.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
     fn append(&mut self, mut stream: impl Read) -> Result<(), String> {
         let initial = self.offset;
         let recent = &mut self.bytes;
@@ -1127,18 +1144,35 @@ impl Workbench {
                 return shell(view.child(list.child(facts).child(metadata)));
             }
 
-            let pause = if local.paused { crate::i18n::t("Resume log updates") } else { crate::i18n::t("Pause log updates") };
-            list = list.child(control("runtime-log-follow".into(), pause, pause.into(), local.paused, p, cx, |w, _, cx| {
+            if let Some((field, _)) = &local.log_search {
+                list = list.child(super::container_monitor_glue::search_field("runtime-log-search", field.clone(), p, cx));
+            }
+            let level = if local.log_problems { crate::i18n::t("Errors and warnings") } else { crate::i18n::t("All levels") };
+            let level_filter = control("runtime-log-level".into(), level, level.into(), local.log_problems, p, cx, |w, _, cx| {
                 let local = &mut w.remote.docker.local;
-                local.paused = !local.paused;
-                if local.paused {
-                    local.navigation += 1;
-                } else if let Some((id, tail)) = &local.logs {
-                    let action = Request::Logs(id.clone(), Some(tail.clone()));
-                    w.local_request(action, cx);
-                }
+                local.log_problems = !local.log_problems;
                 cx.notify();
-            }));
+            });
+            let pause = if local.paused { crate::i18n::t("Resume log updates") } else { crate::i18n::t("Pause log updates") };
+            list = list.child(div().flex().flex_wrap().gap(px(6.)).child(level_filter).child(control(
+                "runtime-log-follow".into(),
+                pause,
+                pause.into(),
+                local.paused,
+                p,
+                cx,
+                |w, _, cx| {
+                    let local = &mut w.remote.docker.local;
+                    local.paused = !local.paused;
+                    if local.paused {
+                        local.navigation += 1;
+                    } else if let Some((id, tail)) = &local.logs {
+                        let action = Request::Logs(id.clone(), Some(tail.clone()));
+                        w.local_request(action, cx);
+                    }
+                    cx.notify();
+                },
+            )));
             if logs.truncated {
                 list = list.child(crate::i18n::t("Showing the latest 64 KiB of output."));
             }
@@ -1163,7 +1197,7 @@ impl Workbench {
                         .bg(c(p.surface))
                         .font_family(ui::MONO_FONT)
                         .text_size(px(11.))
-                        .child(if logs.text.is_empty() { crate::i18n::t("No log output yet.").to_owned() } else { logs.text.clone() }),
+                        .child(logs.filtered_text(local.log_search.as_ref().map_or("", |(f, _)| f.read(cx).text()), local.log_problems)),
                 );
         } else if let Some(data) = &local.inventory {
             let rows = match section {

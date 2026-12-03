@@ -104,6 +104,14 @@ impl Workbench {
             && local.logs.as_ref().is_none_or(|(current, _)| current != id)
         {
             local.paused = false;
+            local.log_problems = false;
+            let field = cx.new(|cx| TextField::new(crate::i18n::t("Search log messages or timestamps…"), cx).with_tab_stop());
+            let subscription = cx.subscribe(&field, |_, _, event, cx| {
+                if matches!(event, crate::input::FieldEvent::Changed) {
+                    cx.notify();
+                }
+            });
+            local.log_search = Some((field, subscription));
         }
         if matches!(action, Request::Cluster(_)) {
             local.cluster_pods = None;
