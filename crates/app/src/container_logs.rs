@@ -69,13 +69,21 @@ fn level(text: &str) -> Level {
     }
 }
 pub fn parse(text: &str) -> Vec<Line> {
+    parse_lines(text, false)
+}
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+pub fn parse_local(text: &str) -> Vec<Line> {
+    parse_lines(text, true)
+}
+fn parse_lines(text: &str, stream_labels: bool) -> Vec<Line> {
     clean(text)
         .lines()
         .enumerate()
         .map(|(i, raw)| {
-            let (timestamp, message) = match raw.split_once(' ') {
+            let payload = if stream_labels { raw.strip_prefix("[stdout] ").or_else(|| raw.strip_prefix("[stderr] ")).unwrap_or(raw) } else { raw };
+            let (timestamp, message) = match payload.split_once(' ') {
                 Some((time, message)) if timestamp(time) => (Some(time.to_string()), message.to_string()),
-                _ => (None, raw.to_string()),
+                _ => (None, payload.to_string()),
             };
             let severity = serde_json::from_str::<serde_json::Value>(&message)
                 .ok()
