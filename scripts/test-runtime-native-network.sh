@@ -28,6 +28,29 @@ docker run --rm --network private "${native[@]}" "$image" sh -ec '
     done
     exit 1'
 test "$(docker exec "$dual" sh -ec 'echo both | nc -w 2 api 8080')" = both
+# Move the running service to its second network without replacing its process.
+pid=$(docker inspect -f '{{.State.Pid}}' "$web")
+test "$pid" -gt 0
+test "$pid" = "$(cat "$tmp/store/containers/$web/native.pid")"
+advertised=$(docker inspect -f '{{(index .NetworkSettings.Networks "app").MacAddress}}' "$web")
+test "$(docker exec "$web" cat /sys/class/net/eth0/address)" = "$advertised"
+docker network connect --alias moved private "$web"
+test "$(docker exec "$dual" sh -ec 'echo added | nc -w 2 moved 8080')" = added
+python3 - "$web" <<'PYDETACH'
+import socket, subprocess, sys
+web = sys.argv[1]
+address = subprocess.check_output(["docker", "port", web, "8080/tcp"], text=True).strip()
+host, port = address.rsplit(":", 1)
+with socket.create_connection((host, int(port)), timeout=5) as sock:
+    sock.sendall(b"before\n")
+    assert sock.makefile("rb").readline() == b"before\n"
+    subprocess.run(["docker", "network", "disconnect", "app", web], check=True)
+    assert sock.recv(1) == b""
+PYDETACH
+if docker exec "$reader" grep -qw api /etc/hosts; then exit 1; fi
+if docker exec "$reader" sh -ec 'echo removed | nc -w 1 172.26.42.20 8080'; then exit 1; fi
+test "$(docker exec "$dual" sh -ec 'echo retained | nc -w 2 moved 8080')" = retained
+test "$(docker inspect -f '{{.State.Pid}}' "$web")" = "$pid"
 docker rm -f "$dual" >/dev/null
 python3 - "$web" <<'PYNET'
 import socket, subprocess, sys
@@ -41,6 +64,11 @@ for port, kind in [("8080/tcp", socket.SOCK_STREAM), ("8081/udp", socket.SOCK_DG
         received = sock.recv(128)
         assert received == b"published\n", received
 PYNET
+docker network disconnect private "$web"
+test -z "$(docker exec "$web" ip route)"
+docker restart -t 0 "$web" >/dev/null
+test -z "$(docker exec "$web" ip route)"
+docker network connect --ip 172.26.42.20 --alias api app "$web"
 docker restart -t 0 "$web" >/dev/null
 test "$(docker exec "$reader" sh -ec 'echo restarted | nc -w 2 api 8080')" = restarted
 docker rm -f "$web" >/dev/null

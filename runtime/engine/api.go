@@ -699,6 +699,13 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 	case "GET json":
 		defer e.mu.Unlock()
 		state := object{"Restarting": c.retry != nil, "Status": c.state(), "Paused": c.Paused, "Running": c.Status == "running" || c.retry != nil, "OOMKilled": c.OOMKilled, "ExitCode": c.ExitCode, "StartedAt": c.Started, "FinishedAt": c.Finished}
+		if c.Backend == "native" && c.Status == "running" {
+			if data, err := os.ReadFile(e.path(c, "native.pid")); err == nil {
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 0 {
+					state["Pid"] = pid
+				}
+			}
+		}
 		if c.Health != nil {
 			state["Health"] = c.Health
 		}

@@ -329,14 +329,14 @@ func (e *engine) startNative(c *container) (result error) {
 	for i, ns := range spec.Linux.Namespaces {
 		if ns.Type == oci.NetworkNamespace {
 			spec.Linux.Namespaces[i].Path = ""
-			if c.NetworkID != "" {
+			if c.NetworkID != "" || c.NetworkDetached {
 				spec.Linux.Namespaces[i].Path = "/proc/self/ns/net"
 			}
 		}
 	}
 	hostsPath := e.path(c, "dns/hosts")
 	spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Source == hostsPath && m.Destination == "/etc/hosts" })
-	if c.NetworkID != "" {
+	if c.NetworkID != "" || c.NetworkDetached {
 		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: hostsPath, Destination: "/etc/hosts", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	}
 	if err := atomicJSON(configPath, spec); err != nil {
@@ -360,7 +360,7 @@ func (e *engine) startNative(c *container) (result error) {
 	cmd.ExtraFiles = []*os.File{lease, notifyReady}
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_STORE="+e.root)
 	var closeNetwork func()
-	if c.NetworkID != "" {
+	if c.NetworkID != "" || c.NetworkDetached {
 		cmd.Args = append(cmd.Args, "network")
 		isolateNativeNetwork(cmd)
 		closeNetwork, err = e.wire(c, cmd)
@@ -378,7 +378,7 @@ func (e *engine) startNative(c *container) (result error) {
 	if err != nil {
 		return err
 	}
-	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir, "CODEYARD_NATIVE_FORWARD_ADDRESS="+c.IPAddress)
+	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir)
 	defer func() {
 		if result != nil {
 			os.RemoveAll(controlDir)
@@ -507,14 +507,7 @@ func superviseNative(root, id string, network bool) (int, error) {
 		return 125, err
 	}
 	defer os.Remove(pidfile)
-	if network {
-		release, err := startNativeInterfaces()
-		if err != nil {
-			return 125, err
-		}
-		defer release()
-	}
-	socket, closeSocket, err := nativeExecListener(root, id)
+	socket, closeSocket, err := nativeExecListener(root, id, network)
 	if err != nil {
 		return 125, err
 	}

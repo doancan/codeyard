@@ -21,7 +21,7 @@ import (
 
 // Each run gets its own socket. A delayed request from a stopped container
 // cannot attach to the next process started with the same container ID.
-func nativeExecListener(root, id string) (string, func(), error) {
+func nativeExecListener(root, id string, network bool) (string, func(), error) {
 	dir := os.Getenv("CODEYARD_NATIVE_CONTROL_DIR")
 	if dir == "" {
 		return "", nil, fmt.Errorf("missing native control directory")
@@ -31,6 +31,16 @@ func nativeExecListener(root, id string) (string, func(), error) {
 	if err != nil {
 		os.Remove(dir)
 		return "", nil, err
+	}
+	var links *nativeLinks
+	release := func() {}
+	if network {
+		links = &nativeLinks{}
+		release, err = links.start()
+		if err != nil {
+			listener.Close()
+			return "", nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var active sync.WaitGroup
@@ -45,7 +55,7 @@ func nativeExecListener(root, id string) (string, func(), error) {
 			active.Add(1)
 			go func() {
 				defer active.Done()
-				serveNativeExec(ctx, conn, root, id)
+				serveNativeExec(ctx, conn, root, id, links)
 			}()
 		}
 	}()
@@ -54,6 +64,7 @@ func nativeExecListener(root, id string) (string, func(), error) {
 		listener.Close()
 		<-done
 		active.Wait()
+		release()
 		os.Remove(dir)
 	}, nil
 }
@@ -73,7 +84,7 @@ func (s nativeExecStream) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func serveNativeExec(ctx context.Context, conn net.Conn, root, id string) {
+func serveNativeExec(ctx context.Context, conn net.Conn, root, id string, links *nativeLinks) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -88,11 +99,21 @@ func serveNativeExec(ctx context.Context, conn net.Conn, root, id string) {
 	stderr := nativeExecStream{&mu, enc, "stderr"}
 	body := io.MultiReader(header.Buffered(), conn)
 	switch {
-	case req.ID == id && req.Forward != 0:
-		address := os.Getenv("CODEYARD_NATIVE_FORWARD_ADDRESS")
+	case links != nil && req.ID == id && req.Control != nil:
+		var reply shared.ControlReply
+		if err := links.change(req.Control.Action, req.Control.Attachment); err != nil {
+			reply.Error = err.Error()
+		}
+		enc.Encode(reply)
+	case links != nil && req.ID == id && req.Forward != 0:
+		address, lifetime := links.primaryAddress()
 		if address == "" {
 			return
 		}
+		ctx, cancelForward := context.WithCancel(ctx)
+		defer cancelForward()
+		stopForward := context.AfterFunc(lifetime, cancelForward)
+		defer stopForward()
 		network := "tcp4"
 		if req.UDP {
 			network = "udp4"
