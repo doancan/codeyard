@@ -7,7 +7,7 @@ setup=${4:-}
 owner_network=${5:-none}
 if [[ -z $setup ]]; then
     setup=standalone
-    if [[ $runner != docker-context && $backend == dedicated && $(uname -s) != Darwin ]]; then setup=predeclared; fi
+    if [[ $runner != docker-context && $backend == dedicated && $(uname -s) == Linux && $(uname -m) != aarch64 ]]; then setup=predeclared; fi
 fi
 case "$setup" in standalone|predeclared) ;; *) echo "expected standalone or predeclared" >&2; exit 2 ;; esac
 tmp=$(mktemp -d)
