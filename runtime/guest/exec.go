@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var preparingBundles sync.Map // container ID to a channel closed after OCI bundle preparation
 var execBundles sync.Map
 var terminals sync.Map
 
@@ -45,13 +46,21 @@ func ptyPair() (*os.File, *os.File, error) {
 	}
 	return p, slave, nil
 }
-func execInContainer(id string, s *shared.Exec, input *json.Decoder, out *eventWriter) (int, error) {
+func execInContainer(id string, s *shared.Exec, group string, run func(*exec.Cmd) (int, error)) (int, error) {
 	// Detached starts can race with image preparation and runc initialization.
 	var base string
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		if pending, ok := preparingBundles.Load(id); ok {
+			<-pending.(chan struct{})
+			if _, ready := execBundles.Load(id); !ready {
+				return 126, fmt.Errorf("container stopped during preparation")
+			}
+			// Start the runc initialization deadline after cold image extraction.
+			deadline = time.Now().Add(5 * time.Second)
+		}
 		if bundle, ok := execBundles.Load(id); ok {
-			base = bundle.(string)
+			base = bundle.(workloadLayers).bundle
 			if _, err := os.Stat(filepath.Join(base, "init.pid")); err == nil {
 				break
 			}
@@ -81,10 +90,14 @@ func execInContainer(id string, s *shared.Exec, input *json.Decoder, out *eventW
 		}
 		for _, v := range s.Env {
 			k, val, ok := strings.Cut(v, "=")
-			if !ok || k == "" {
+			if k == "" {
 				return 126, fmt.Errorf("invalid environment")
 			}
-			attrs[k] = val
+			if ok {
+				attrs[k] = val
+			} else {
+				delete(attrs, k)
+			}
 		}
 		values := []string{}
 		for k, val := range attrs {
@@ -112,8 +125,11 @@ func execInContainer(id string, s *shared.Exec, input *json.Decoder, out *eventW
 	if err != nil {
 		return 126, err
 	}
-	cmd := exec.Command("/runc", "exec", "--process", f.Name(), id)
-	return runExec(cmd, s, input, out)
+	args := []string{"exec", "--process", f.Name()}
+	if group != "" {
+		args = append(args, "--cgroup", group)
+	}
+	return run(exec.Command("/runc", append(args, id)...))
 }
 func runExec(cmd *exec.Cmd, s *shared.Exec, input *json.Decoder, out *eventWriter) (int, error) {
 	var err error

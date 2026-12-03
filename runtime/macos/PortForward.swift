@@ -85,7 +85,7 @@ final class PortForward {
         listener.resume()
     }
 
-    private static func copy(_ input: Int32, _ output: Int32) {
+    static func copy(_ input: Int32, _ output: Int32) {
         var bytes = [UInt8](repeating: 0, count: 32768)
         while true {
             let n = read(input, &bytes, bytes.count)
@@ -103,5 +103,28 @@ final class PortForward {
             }
             if !success { return }
         }
+    }
+}
+
+// The guest multiplexes its file mounts over one private engine connection.
+final class FilePort: NSObject, VZVirtioSocketListenerDelegate {
+    let host: Int32
+    private var accepted = false
+    init(_ fd: Int32) { host = fd }
+    func listener(_ listener: VZVirtioSocketListener, shouldAcceptNewConnection connection: VZVirtioSocketConnection, from socketDevice: VZVirtioSocketDevice) -> Bool {
+        guard !accepted else { return false }
+        accepted = true
+        let peer = connection.fileDescriptor
+        _ = fcntl(peer, F_SETFL, 0)
+        _ = fcntl(host, F_SETFL, 0)
+        let group = DispatchGroup()
+        for (input, output) in [(host, peer), (peer, host)] {
+            DispatchQueue.global().async(group: group) {
+                PortForward.copy(input, output)
+                shutdown(output, SHUT_WR)
+            }
+        }
+        group.notify(queue: .main) { withExtendedLifetime(connection) { _ = close(self.host) } }
+        return true
     }
 }

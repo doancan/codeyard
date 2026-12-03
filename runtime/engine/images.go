@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -24,13 +25,76 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 )
 
+// Keep the first position of each variable and its last assignment. A bare
+// key from the Docker API removes the inherited variable. KEY= keeps it empty.
+func imageEnvironment(base, overrides []string) []string {
+	var keys []string
+	values := make(map[string]string, len(base)+len(overrides))
+	for _, entries := range [][]string{base, overrides} {
+		for _, entry := range entries {
+			key, _, assigned := strings.Cut(entry, "=")
+			if _, seen := values[key]; !seen {
+				keys = append(keys, key)
+			}
+			if assigned {
+				values[key] = entry
+			} else {
+				values[key] = ""
+			}
+		}
+	}
+	env := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if entry := values[key]; entry != "" {
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
+// Docker inherits the image command only when the caller does not supply an entrypoint.
+func (s *spec) resolveCommand(base v1.Config) {
+	if len(s.Entrypoint) == 0 {
+		if len(s.Cmd) == 0 {
+			s.Cmd = base.Cmd
+		}
+		if s.Entrypoint == nil {
+			s.Entrypoint = base.Entrypoint
+		}
+	}
+	if len(s.Entrypoint) == 1 && s.Entrypoint[0] == "" {
+		s.Entrypoint = []string{}
+	}
+}
+
+func (r imageRecord) platform() string {
+	if r.Architecture == "" {
+		return "linux/arm64"
+	}
+	return "linux/" + r.Architecture
+}
+func normalPlatform(p string) (string, error) {
+	switch p {
+	case "", "linux/arm64", "linux/arm64/v8":
+		return "linux/arm64", nil
+	case "linux/amd64":
+		return p, nil
+	default:
+		return "", fmt.Errorf("unsupported image platform %s", p)
+	}
+}
+
 type imageRecord struct {
-	ID        string
-	Reference string
-	Config    v1.Config
-	Manifest  string `json:",omitempty"`
-	Disk      string
-	Size      int64
+	pulledDigest  string // Registry manifest or index from this pull, before platform selection.
+	startInterval time.Duration
+	Architecture  string `json:",omitempty"`
+	ID            string
+	Reference     string
+	Config        v1.Config
+	PullMirror    string `json:",omitempty"`
+	Manifest      string `json:",omitempty"`
+	Disk          string
+	Size          int64
 }
 
 const bundledAlpineID = "sha256:36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"
@@ -63,6 +127,39 @@ func digestName(text string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+func imageReferences(dir string) ([]imageRecord, error) {
+	return readImageRecords(dir, false)
+}
+
+// Config-ID records keep untagged images addressable. Their saved reference
+// describes their origin and may now point at a different image.
+func readImageRecords(dir string, includeUntagged bool) ([]imageRecord, error) {
+	var records []imageRecord
+	images, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, f := range images {
+		config := strings.HasSuffix(f.Name(), ".config.json")
+		if !strings.HasSuffix(f.Name(), ".json") || config && !includeUntagged {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var image imageRecord
+		if err := json.Unmarshal(data, &image); err != nil {
+			return nil, err
+		}
+		if config {
+			image.Reference = ""
+		}
+		records = append(records, image)
+	}
+	return records, nil
+}
+
 func imageRef(image string) (string, error) {
 	ref, err := name.ParseReference(image)
 	if err != nil {
@@ -71,15 +168,67 @@ func imageRef(image string) (string, error) {
 	return ref.Name(), nil
 }
 
+var errAmbiguousImage = errors.New("ambiguous image ID")
+
+// Resolve against config IDs only. Tags are separate files and can move.
+func expandImageID(dir, ref string) (string, error) {
+	prefix, explicit := strings.CutPrefix(ref, "sha256:")
+	if len(prefix) == 0 || len(prefix) > 64 || strings.Trim(prefix, "0123456789abcdef") != "" {
+		return ref, nil
+	}
+	if !explicit {
+		if key, err := imageRef(ref); err == nil {
+			_, err = os.Stat(filepath.Join(dir, digestName(key)+".json"))
+			if err == nil {
+				return ref, nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
+	}
+	if len(prefix) == 64 {
+		return "sha256:" + prefix, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	match := ""
+	if strings.HasPrefix(bundledAlpineID, "sha256:"+prefix) {
+		match = bundledAlpineID
+	}
+	for _, entry := range entries {
+		hash, ok := strings.CutSuffix(entry.Name(), ".config.json")
+		if !ok || len(hash) != 64 || !strings.HasPrefix(hash, prefix) {
+			continue
+		}
+		id := "sha256:" + hash
+		if match != "" && match != id {
+			return "", fmt.Errorf("%w: %s", errAmbiguousImage, ref)
+		}
+		match = id
+	}
+	if match != "" {
+		return match, nil
+	}
+	return ref, nil
+}
+
 func readImage(dir, image string) (imageRecord, error) {
+	image, err := expandImageID(dir, image)
+	if err != nil {
+		return imageRecord{}, err
+	}
 	if image == bundledAlpineID {
-		image = "alpine"
+		image = "alpine:3.22.8"
 	}
 	key, err := imageRef(image)
 	if err != nil {
 		return imageRecord{}, err
 	}
-	if key == "index.docker.io/library/alpine:latest" || key == "index.docker.io/library/alpine:3.22.8" {
+	_, aliasErr := os.Stat(filepath.Join(dir, digestName(key)+".json"))
+	if key == "index.docker.io/library/alpine:latest" && errors.Is(aliasErr, os.ErrNotExist) || key == "index.docker.io/library/alpine:3.22.8" {
 		return imageRecord{ID: bundledAlpineID, Reference: image, Config: v1.Config{Cmd: []string{"/bin/sh"}}}, nil
 	}
 	var r imageRecord
@@ -104,6 +253,31 @@ func readImage(dir, image string) (imageRecord, error) {
 	if r.ID == bundledAlpineID && r.Disk == "" {
 		return r, nil
 	}
+	// The OCI library's typed config predates StartInterval. The archived
+	// config is authoritative, including for images cached by older versions.
+	if r.Config.Healthcheck != nil && r.Manifest != "" {
+		manifest, err := v1.NewHash(r.Manifest)
+		if err != nil {
+			return r, err
+		}
+		hash, err := v1.NewHash(r.ID)
+		if err != nil {
+			return r, err
+		}
+		data, err := os.ReadFile(filepath.Join(dir, manifest.Hex+".oci", "blobs", hash.Algorithm, hash.Hex))
+		if err != nil {
+			return r, err
+		}
+		var raw struct {
+			Config struct {
+				Healthcheck struct{ StartInterval time.Duration }
+			}
+		}
+		if err = json.Unmarshal(data, &raw); err != nil {
+			return r, err
+		}
+		r.startInterval = raw.Config.Healthcheck.StartInterval
+	}
 	_, err = os.Stat(r.Disk)
 	return r, err
 }
@@ -127,8 +301,17 @@ func registryAuth(header string) (remote.Option, error) {
 
 // Cache a flattened image as opaque, read-only disk bytes. Only Linux extracts it.
 func pull(ctx context.Context, dir, image string, refresh bool, auth remote.Option) (imageRecord, error) {
-	if record, err := readImage(dir, image); err == nil && (!refresh || record.Disk == "") {
+	return pullPlatform(ctx, dir, image, refresh, auth, "")
+}
+func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth remote.Option, platform string) (imageRecord, error) {
+	wanted, err := normalPlatform(platform)
+	if err != nil {
+		return imageRecord{}, err
+	}
+	if record, err := readImage(dir, image); err == nil && (platform == "" && !refresh || record.platform() == wanted) && (!refresh || record.Disk == "") {
 		return record, nil
+	} else if errors.Is(err, errAmbiguousImage) {
+		return imageRecord{}, err
 	}
 	ref, err := name.ParseReference(image)
 	if err != nil {
@@ -137,19 +320,63 @@ func pull(ctx context.Context, dir, image string, refresh bool, auth remote.Opti
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return imageRecord{}, err
 	}
-	img, err := remote.Image(ref, auth, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: "arm64"}))
+	if ref.Name() == "index.docker.io/library/alpine:3.22.8" && wanted != "linux/arm64" {
+		return imageRecord{}, fmt.Errorf("tag reserved for bundled Alpine; choose another tag")
+	}
+	if ref.Context().RegistryStr() == name.DefaultRegistry && strings.HasPrefix(ref.Context().RepositoryStr(), "library/") {
+		mirrors, err := pullMirrors(dir)
+		if err != nil {
+			return imageRecord{}, err
+		}
+		for _, mirror := range mirrors {
+			repo, err := name.NewRepository(ref.Context().RepositoryStr(), name.WithDefaultRegistry(mirror.Host))
+			if err != nil {
+				return imageRecord{}, err
+			}
+			var source name.Reference = repo.Tag(ref.Identifier())
+			if _, ok := ref.(name.Digest); ok {
+				source = repo.Digest(ref.Identifier())
+			}
+			record, err := fetchImage(ctx, dir, ref, source, wanted, mirror.Scheme+"://"+mirror.Host, remote.WithAuth(authn.Anonymous), remote.WithTransport(mirrorTransport{mirror}))
+			if err == nil {
+				return record, nil
+			}
+			if ctx.Err() != nil {
+				return imageRecord{}, ctx.Err()
+			}
+		}
+	}
+	return fetchImage(ctx, dir, ref, ref, wanted, "", auth)
+}
+
+func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wanted, mirror string, options ...remote.Option) (imageRecord, error) {
+	options = append(options, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: strings.TrimPrefix(wanted, "linux/")}))
+	descriptor, err := remote.Get(source, options...)
 	if err != nil {
 		return imageRecord{}, err
 	}
-	return storeImage(dir, ref, img)
+	img, err := descriptor.Image()
+	if err != nil {
+		return imageRecord{}, err
+	}
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return imageRecord{}, err
+	}
+	if cfg.OS+"/"+cfg.Architecture != wanted {
+		return imageRecord{}, fmt.Errorf("image does not match %s", wanted)
+	}
+	record, err := storeImage(dir, ref, img, mirror)
+	record.pulledDigest = descriptor.Digest.String()
+	return record, err
 }
 
-func storeImage(dir string, ref name.Reference, img v1.Image) (imageRecord, error) {
+func storeImage(dir string, ref name.Reference, img v1.Image, mirror string) (imageRecord, error) {
 	config, err := img.ConfigFile()
 	if err != nil {
 		return imageRecord{}, err
 	}
-	if config.OS != "linux" || config.Architecture != "arm64" {
+	if config.OS != "linux" || (config.Architecture != "arm64" && config.Architecture != "amd64") {
 		return imageRecord{}, fmt.Errorf("unsupported image platform %s/%s", config.OS, config.Architecture)
 	}
 	hash, err := img.ConfigName()
@@ -224,78 +451,95 @@ func storeImage(dir string, ref name.Reference, img v1.Image) (imageRecord, erro
 	if err != nil {
 		return imageRecord{}, err
 	}
-	r := imageRecord{ID: hash.String(), Manifest: digest.String(), Reference: ref.Name(), Config: config.Config, Disk: disk, Size: info.Size()}
+	r := imageRecord{PullMirror: mirror, Architecture: config.Architecture, ID: hash.String(), Manifest: digest.String(), Config: config.Config, Disk: disk, Size: info.Size()}
+	if ref != nil {
+		r.Reference = ref.Name()
+	}
 	if err := atomicJSON(filepath.Join(dir, hash.Hex+".config.json"), r); err != nil {
 		return r, err
+	}
+	if ref == nil {
+		return r, nil
 	}
 	return r, atomicJSON(filepath.Join(dir, digestName(ref.Name())+".json"), r)
 }
 
-func tagImage(dir, source string, target name.Tag) error {
+func tagImage(dir, source string, target name.Tag) (imageRecord, error) {
 	record, err := readImage(dir, source)
 	if err != nil {
-		return err
+		return record, err
 	}
 	// These built-in names always resolve to the bundled root filesystem.
 	if (target.Name() == "index.docker.io/library/alpine:latest" || target.Name() == "index.docker.io/library/alpine:3.22.8") && record.ID != bundledAlpineID {
-		return fmt.Errorf("tag is reserved for the bundled Alpine image")
+		return record, fmt.Errorf("tag is reserved for the bundled Alpine image")
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return record, err
 	}
 	record.Reference = target.Name()
-	return atomicJSON(filepath.Join(dir, digestName(target.Name())+".json"), record)
+	return record, atomicJSON(filepath.Join(dir, digestName(target.Name())+".json"), record)
 }
 
-func pushImage(ctx context.Context, dir string, target name.Tag, auth remote.Option) (string, error) {
+func pushImage(ctx context.Context, dir string, target name.Tag, auth remote.Option) (imageRecord, string, error) {
 	record, err := readImage(dir, target.Name())
 	if err != nil {
-		return "", err
+		return record, "", err
 	}
+	img, err := cachedOCIImage(dir, record)
+	if err != nil {
+		return record, "", err
+	}
+	if err := remote.Write(target, img, auth, remote.WithContext(ctx)); err != nil {
+		return record, "", err
+	}
+	digest, err := img.Digest()
+	return record, digest.String(), err
+}
+
+func guestDirectory(base string) string {
+	if filepath.Base(base) == "MacOS" {
+		return filepath.Join(base, "..", "Resources", "runtime")
+	}
+	return filepath.Join(base, "guest")
+}
+
+func cachedOCIImage(dir string, record imageRecord) (v1.Image, error) {
 	var img v1.Image
 	if record.ID == bundledAlpineID {
 		exe, err := os.Executable()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		base := filepath.Dir(exe)
-		guest := filepath.Join(base, "guest")
-		if filepath.Base(base) == "MacOS" {
-			guest = filepath.Join(base, "..", "Resources", "runtime")
-		}
+		guest := guestDirectory(filepath.Dir(exe))
 		layer, err := tarball.LayerFromFile(filepath.Join(guest, "alpine.tar.gz"))
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		img, err = mutate.AppendLayers(empty.Image, layer)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		config, err := img.ConfigFile()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		config.Config, config.OS, config.Architecture = record.Config, "linux", "arm64"
 		img, err = mutate.ConfigFile(img, config)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	} else {
 		if record.Manifest == "" {
-			return "", fmt.Errorf("pull the source image again to cache its registry layers before pushing")
+			return nil, fmt.Errorf("pull the source image again to cache its registry layers for this operation")
 		}
 		hash, err := v1.NewHash(record.Manifest)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		img, err = layout.Path(filepath.Join(dir, hash.Hex+".oci")).Image(hash)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	if err := remote.Write(target, img, auth, remote.WithContext(ctx)); err != nil {
-		return "", err
-	}
-	digest, err := img.Digest()
-	return digest.String(), err
+	return img, nil
 }

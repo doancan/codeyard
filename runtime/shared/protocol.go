@@ -1,7 +1,12 @@
 // Package shared defines messages for the experimental ephemeral Alpine runner.
 package shared
 
+import "time"
+
 type Volume struct {
+	BindFile     bool   `json:",omitempty"`
+	Subpath      string `json:",omitempty"`
+	NoCopy       bool   `json:",omitempty"`
 	Name, Target string
 	Slot         int  `json:",omitempty"`
 	Bind         bool `json:",omitempty"`
@@ -24,8 +29,91 @@ type Input struct {
 	Data []byte
 	EOF  bool
 }
-type Attachment struct{ Network, Address string }
+type Attachment struct {
+	MTU                       int    `json:",omitempty"`
+	Internal                  bool   `json:",omitempty"`
+	IPv6CIDR                  string `json:",omitempty"`
+	Tag                       uint16 `json:",omitempty"`
+	Network, Address, Gateway string
+	Prefix                    int
+}
+
+// CPUQuota converts Docker nanocpus to microseconds per 100 ms period.
+func CPUQuota(nanoCPUs int64) int64 { return nanoCPUs / 10_000 }
+
+type Control struct {
+	Columns    []string    `json:",omitempty"`
+	CPUQuota   int64       `json:",omitempty"`
+	Signal     int         `json:",omitempty"`
+	NoEgress   bool        `json:",omitempty"`
+	Last       bool        `json:",omitempty"`
+	Attachment *Attachment `json:",omitempty"`
+	Action     string
+	Memory     int64
+	PidsLimit  *int64 `json:",omitempty"`
+}
+type Change struct {
+	Path string
+	Kind int
+}
+type ControlReply struct {
+	Changes   []Change
+	Error     string
+	Processes [][]string
+}
+
+// ArchivePutOwned extracts the numeric ownership recorded in each tar header.
+const ArchivePutOwned = "PUT-OWNED"
+
+type Archive struct{ Method, Path string }
+
+type Probe struct {
+	Cmd     []string
+	Timeout time.Duration
+}
+type ProbeResult struct {
+	ExitCode int
+	Output   string
+}
+type DNSConfig struct {
+	DNS        []string `json:"Dns,omitempty"`
+	DNSSearch  []string `json:"DnsSearch,omitempty"`
+	DNSOptions []string `json:"DnsOptions,omitempty"`
+}
+
+func (d DNSConfig) Configured() bool {
+	return len(d.DNS)+len(d.DNSSearch)+len(d.DNSOptions) > 0
+}
+
+type Tmpfs struct {
+	Target  string
+	Options []string
+}
 type Request struct {
+	ProjectMTU           int      `json:",omitempty"`
+	ReportPrepared       bool     `json:",omitempty"`
+	Tmpfs                []Tmpfs  `json:",omitempty"`
+	CapDrop              []string `json:",omitempty"`
+	ReadonlyRootfs       bool     `json:",omitempty"`
+	CPUQuota             int64    `json:",omitempty"`
+	Hostname, Domainname string
+	DNSConfig
+	Internal           bool         `json:",omitempty"`
+	ProjectTag         uint16       `json:",omitempty"`
+	IPv6CIDR           string       `json:",omitempty"`
+	SeedVolume         *Volume      `json:",omitempty"`
+	Probe              *Probe       `json:",omitempty"`
+	ServiceIP          string       `json:",omitempty"`
+	Archive            *Archive     `json:",omitempty"`
+	HostGateway        string       `json:",omitempty"`
+	Export             bool         `json:",omitempty"`
+	Prefix             int          `json:",omitempty"`
+	Gateway            string       `json:",omitempty"`
+	UDP                bool         `json:",omitempty"`
+	Control            *Control     `json:",omitempty"`
+	Memory             int64        `json:",omitempty"`
+	PidsLimit          *int64       `json:",omitempty"`
+	ShmSize            int64        `json:",omitempty"`
 	AdditionalNetworks []Attachment `json:",omitempty"`
 	ProjectDNS         bool         `json:",omitempty"`
 	Exec               *Exec        `json:",omitempty"`
@@ -47,9 +135,11 @@ type Request struct {
 }
 
 type Event struct {
-	Stream string
-	Data   []byte
-	Code   int
+	SupportsPrepared bool   `json:",omitempty"`
+	HostGateway      string `json:",omitempty"`
+	Stream           string
+	Data             []byte
+	Code             int
 }
 
 type Signal struct{ Kill bool }

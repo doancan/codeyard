@@ -1,0 +1,104 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+type restartPolicy struct {
+	Name              string
+	MaximumRetryCount int
+}
+
+func (policy restartPolicy) validate(autoRemove bool) error {
+	switch policy.Name {
+	case "", "no":
+	case "on-failure", "always", "unless-stopped":
+		if autoRemove {
+			return fmt.Errorf("%s conflicts with auto-remove", policy.Name)
+		}
+	default:
+		return fmt.Errorf("unsupported restart policy %q", policy.Name)
+	}
+	if policy.MaximumRetryCount < 0 || policy.MaximumRetryCount != 0 && policy.Name != "on-failure" {
+		return fmt.Errorf("invalid restart retry count")
+	}
+	return nil
+}
+
+func (policy restartPolicy) retries(code, count int) bool {
+	switch policy.Name {
+	case "always", "unless-stopped":
+		return true
+	case "on-failure":
+		return code != 0 && (policy.MaximumRetryCount == 0 || count < policy.MaximumRetryCount)
+	default:
+		return false
+	}
+}
+
+// Restore previously started workloads after both containers and networks are loaded.
+func (e *engine) restorePolicies() {
+	for _, c := range e.containers {
+		if c.Status != "exited" || c.Started.IsZero() {
+			continue
+		}
+		switch c.Spec.HostConfig.RestartPolicy.Name {
+		case "always":
+			c.ManuallyStopped = false
+		case "unless-stopped":
+		default:
+			continue
+		}
+		e.scheduleRetry(c)
+	}
+}
+
+// Caller holds e.mu when arming, cancelling or running a retry.
+func (c *container) cancelRetry() {
+	if c.retry != nil {
+		completeWait(&c.notRunning, c.ExitCode)
+		c.retry.Stop()
+		c.retry = nil
+		close(c.changed)
+		c.changed = make(chan struct{})
+	}
+}
+
+func (e *engine) scheduleRetry(c *container) {
+	policy := c.Spec.HostConfig.RestartPolicy
+	if !policy.retries(c.ExitCode, c.RestartCount) || c.ManuallyStopped || c.restarting || e.shuttingDown {
+		return
+	}
+	if c.retryDelay == 0 {
+		c.retryDelay = 100 * time.Millisecond
+	} else {
+		c.retryDelay = min(2*c.retryDelay, time.Minute)
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(c.retryDelay, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if c.retry != timer {
+			return
+		}
+		c.retry = nil // The timer fired. Keep waiters registered through the next run.
+		if e.shuttingDown || e.containers[c.ID] != c {
+			return
+		}
+		c.RestartCount++
+		if err := e.start(c); err != nil {
+			fmt.Fprintf(os.Stderr, "restart %s: %v\n", c.Name, err)
+		}
+	})
+	c.retry = timer
+}
+
+func (e *engine) manualStart(c *container) error {
+	c.cancelRetry()
+	c.ManuallyStopped = false
+	c.RestartCount = 0
+	c.retryDelay = 0
+	return e.start(c)
+}

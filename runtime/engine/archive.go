@@ -1,42 +1,172 @@
 package main
 
 import (
+	"codeyard/runtime/shared"
+	"context"
+	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
-func (e *engine) queueArchive(c *container, r *http.Request) error {
-	dest := r.URL.Query().Get("path")
-	if !filepath.IsAbs(dest) {
-		return fmt.Errorf("specify an absolute container destination")
+// A maintenance guest mounts the container disk without starting its entrypoint
+// or changing its lifecycle state. Stopped tmpfs mounts expose the underlying
+// directory. Bind mounts and volumes require their backing storage.
+func (c *container) archiveRootOnly() bool {
+	h := c.Spec.HostConfig
+	for _, m := range h.Mounts {
+		if m.Type != "tmpfs" {
+			return false
+		}
 	}
+	return len(h.Binds) == 0
+}
+
+// Caller holds e.mu. All stopped filesystem operations share the same lifecycle lease.
+func (e *engine) beginOfflineArchive(c *container) (func(), error) {
+	if c.archiveDone != nil || c.restarting || c.retry != nil || c.snapshotting || e.shuttingDown {
+		return nil, fmt.Errorf("container lifecycle operation in progress")
+	}
+	c.archiveDone = make(chan struct{})
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		close(c.archiveDone)
+		c.archiveDone = nil
+	}, nil
+}
+
+type archiveOperation func(shared.Request, string) error
+
+func (e *engine) withOfflineArchive(ctx context.Context, c *container, export bool, use archiveOperation) (int, error) {
+	if c.sharedGuest() {
+		return e.withOfflineSharedArchive(c, export, use)
+	}
+	dir, err := os.MkdirTemp("/tmp", "cy-archive-")
+	if err != nil {
+		return 500, err
+	}
+	defer os.RemoveAll(dir)
+	rootVolume := e.path(c, "root-volume")
+	if err := os.MkdirAll(rootVolume, 0700); err != nil {
+		return 500, err
+	}
+	socket := filepath.Join(dir, "control.sock")
+	// Legacy inbox entries must be applied in the same mount view as at startup.
 	inbox := e.path(c, "inbox")
-	if err := os.MkdirAll(inbox, 0700); err != nil {
-		return err
+	entries, err := os.ReadDir(inbox)
+	if err != nil && !os.IsNotExist(err) {
+		return 500, err
 	}
-	tmp, err := os.MkdirTemp(inbox, ".incoming-")
+	var launch spec
+	var files []shared.Volume
+	if !export || len(entries) > 0 {
+		launch, files, err = e.fileBindSpec(c)
+		defer e.releaseFileBinds(c)
+		if err != nil {
+			return 400, err
+		}
+	}
+	args, err := launch.HostConfig.appendMountArgs([]string{"run"})
 	if err != nil {
-		return err
+		return 400, err
 	}
-	defer os.RemoveAll(tmp)
-	if err := os.WriteFile(filepath.Join(tmp, "path"), []byte(filepath.Clean(dest)), 0600); err != nil {
-		return err
-	}
-	f, err := os.Create(filepath.Join(tmp, "archive.tar"))
+	settings := map[string]any{}
+	launch.HostConfig.addStorageSettings(settings, files)
+	settingsJSON, err := json.Marshal(settings)
 	if err != nil {
-		return err
+		return 500, err
 	}
-	_, err = io.Copy(f, r.Body)
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
+	cmd := exec.Command(e.runner, append(args, c.ImageID)...)
+	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_ARCHIVE_ONLY=1",
+		"CODEYARD_RUNTIME_NETWORK_NONE=1", "CODEYARD_RUNTIME_STORE="+e.root,
+		"CODEYARD_RUNTIME_OVERRIDES="+string(settingsJSON), "CODEYARD_RUNTIME_MACHINE_HOME="+c.Spec.Labels[machineLabel+".home"],
+		"CODEYARD_RUNTIME_CONTROL="+socket, "CODEYARD_RUNTIME_ROOT_VOLUME="+rootVolume)
+	if c.Spec.HostConfig.ReadonlyRootfs {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_READONLY_ROOT=1")
 	}
+	if len(files) > 0 {
+		port, err := e.attachFilePort(cmd)
+		if err != nil {
+			return 500, err
+		}
+		defer port.Close()
+	}
+	if len(entries) > 0 {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_INBOX="+inbox)
+	}
+	cmd.Stderr = os.Stderr
+	lifetime, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return 500, err
 	}
-	return os.Rename(tmp, filepath.Join(inbox, fmt.Sprintf("%020d-%s", time.Now().UnixNano(), makeID())))
+	defer lifetime.Close()
+	if err := cmd.Start(); err != nil {
+		return 500, err
+	}
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	defer func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			lifetime.Close()
+			<-done
+		}
+	}()
+	if err := awaitGuest(ctx, socket, done); err != nil {
+		return 503, err
+	}
+	return 500, use(shared.Request{ID: c.ID, Export: export}, socket)
+}
+
+func (e *engine) withOfflineSharedArchive(c *container, export bool, use archiveOperation) (int, error) {
+	img, err := readImage(filepath.Join(e.root, "images"), c.ImageID)
+	if err != nil {
+		return 500, err
+	}
+	rootID, err := e.sharedRoot(c, true)
+	if err != nil {
+		return 500, err
+	}
+	req := shared.Request{ID: c.ID, Export: export, RootID: rootID, ReadonlyRootfs: c.Spec.HostConfig.ReadonlyRootfs}
+	if img.Disk != "" {
+		req.Image = img.ID
+	}
+	if !export {
+		launch, files, err := e.fileBindSpec(c)
+		defer e.releaseFileBinds(c)
+		if err != nil {
+			return 400, err
+		}
+		volumes, err := sharedVolumes(launch.HostConfig)
+		if err != nil {
+			return 400, err
+		}
+		release, err := e.lockVolumes(volumes)
+		if err != nil {
+			return 409, err
+		}
+		defer release()
+		req.Volumes = append(volumes, files...)
+	}
+	e.mu.Lock()
+	lease, err := e.shared.acquire(e)
+	socket := e.shared.socket
+	e.mu.Unlock()
+	if err != nil {
+		return 503, err
+	}
+	lease.Close()
+	defer e.shared.release()
+	unregister, err := e.shared.registerBinds(req.Volumes)
+	if err != nil {
+		return 409, err
+	}
+	defer unregister()
+	return 500, use(req, socket)
 }

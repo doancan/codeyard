@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,52 +24,130 @@ type binding struct {
 	HostIP   string `json:"HostIp"`
 	HostPort string
 }
+type volumeOptions struct {
+	NoCopy  bool
+	Subpath string `json:",omitempty"`
+}
 type mount struct {
+	hostVolume           bool           // Launch-time bind backed by a named host directory.
+	bindSubpath          string         // Set only on a launch-time bind resolved from a named volume.
+	TmpfsOptions         *tmpfsOptions  `json:",omitempty"`
+	VolumeOptions        *volumeOptions `json:",omitempty"`
 	Type, Source, Target string
 	ReadOnly             bool
 }
-type hostConfig struct {
-	Init          bool
-	RestartPolicy struct {
-		Name              string
-		MaximumRetryCount int
+
+func (m mount) subpath() string {
+	if m.VolumeOptions != nil {
+		return m.VolumeOptions.Subpath
 	}
+	return m.bindSubpath
+}
+
+type hostConfig struct {
+	Tmpfs map[string]string `json:",omitempty"`
+	shared.DNSConfig
+	ShmSize                                int64
+	NanoCPUs                               int64 `json:"NanoCpus"`
+	PidsLimit                              *int64
+	Memory                                 int64
+	Init                                   bool
+	RestartPolicy                          restartPolicy
+	PublishAllPorts                        bool
 	PortBindings                           map[string][]binding
 	Binds                                  []string
 	Mounts                                 []mount
 	AutoRemove, Privileged, ReadonlyRootfs bool
 	NetworkMode, PidMode, IpcMode          string
-	CapAdd, CapDrop, Devices, SecurityOpt  []json.RawMessage
+	CapDrop                                []string
+	CapAdd, Devices                        []json.RawMessage
+	SecurityOpt                            []string
 }
 type spec struct {
-	Healthcheck *struct{ Test []string }
+	ExposedPorts map[string]struct{} `json:",omitempty"`
+	Volumes      map[string]struct{} `json:",omitempty"`
+	StopSignal   string              `json:",omitempty"`
+	StopTimeout  *int                `json:",omitempty"`
+	platform     string
+	pullPolicy   string
+	Healthcheck  *healthConfig
 
-	Image, User, WorkingDir, Hostname string
-	Cmd, Env, Entrypoint              []string
-	Labels                            map[string]string
-	Tty, OpenStdin                    bool
-	HostConfig                        hostConfig
-	NetworkingConfig                  networking
+	Image, User, WorkingDir, Hostname, Domainname string
+	Cmd, Env, Entrypoint                          []string
+	Labels                                        map[string]string
+	Tty, OpenStdin                                bool
+	HostConfig                                    hostConfig
+	NetworkingConfig                              networking
 }
+
+// Waiters for the same transition share an immutable result once ready closes.
+type waitResult struct {
+	ready chan struct{}
+	code  int
+}
+
+func waitFor(slot **waitResult) *waitResult {
+	if *slot == nil {
+		*slot = &waitResult{ready: make(chan struct{})}
+	}
+	return *slot
+}
+
+func completeWait(slot **waitResult, code int) {
+	if result := *slot; result != nil {
+		result.code = code
+		close(result.ready)
+		*slot = nil
+	}
+}
+
 type container struct {
-	ID, Name, Status     string
-	Backend              string `json:",omitempty"`
-	Created              time.Time
-	Started, Finished    time.Time
-	ExitCode             int
-	Spec                 spec
-	ImageID              string
-	NetworkID, IPAddress string
-	Aliases              []string
-	AdditionalNetworks   []endpoint `json:",omitempty"`
-	control              string
-	lastSample           shared.Sample
-	signal               func(os.Signal) error
-	done                 chan struct{}
-	changed              chan struct{}
+	fileKeys                          []string
+	PendingVolumeMounts               []mount         `json:",omitempty"`
+	AnonymousVolumes                  map[string]bool `json:",omitempty"`
+	Health                            *healthState    `json:",omitempty"`
+	HealthShell                       []string        `json:",omitempty"`
+	boundPorts                        map[string][]binding
+	nextExit, notRunning, removed     *waitResult
+	prepared                          *waitResult
+	https                             map[string]*httpsService
+	HTTPSPorts                        map[string]int `json:",omitempty"`
+	Paused                            bool           `json:"-"`
+	RestartCount                      int
+	retry                             *time.Timer
+	retryDelay                        time.Duration
+	ManuallyStopped                   bool
+	archiveDone                       chan struct{}
+	snapshotting                      bool
+	restarting                        bool
+	ID, Name, Status                  string
+	Backend                           string `json:",omitempty"`
+	Created                           time.Time
+	Started, Finished                 time.Time
+	OOMKilled                         bool `json:",omitempty"`
+	ExitCode                          int
+	Spec                              spec
+	ImageID                           string
+	NetworkID, IPAddress, IPv6Address string
+	Aliases                           []string
+	RequestedAddresses                *addressRequest `json:",omitempty"`
+	DefaultNAT                        bool            `json:",omitempty"`
+	NetworkDetached                   bool            `json:",omitempty"`
+	AdditionalNetworks                []endpoint      `json:",omitempty"`
+	trunk                             *projectTrunk
+	control                           string
+	lastSample                        shared.Sample
+	signal                            func(os.Signal) error
+	done                              chan struct{}
+	changed                           chan struct{}
 }
 
 type engine struct {
+	fileExports  sync.Map
+	usbMu        sync.Mutex
+	usbOwners    map[string]<-chan struct{}
+	switchMu     sync.Mutex // forwarding table for all Ethernet project ports
+	events       eventJournal
 	buildMu      sync.Mutex
 	shuttingDown bool
 	shared       sharedMachine
@@ -90,16 +170,32 @@ func (e *engine) path(c *container, file string) string {
 	return filepath.Join(e.root, "containers", c.ID, file)
 }
 func (e *engine) save(c *container) error { return atomicJSON(e.path(c, "state.json"), c) }
-func (e *engine) lookup(key string) *container {
+func containerNameConflict(name, id string) string {
+	return fmt.Sprintf(`Conflict. The container name "/%s" is already in use by container "%s". You have to remove (or rename) that container to be able to reuse that name.`, name, id)
+}
+
+func (e *engine) exactContainer(key string) *container {
 	if c := e.containers[key]; c != nil {
 		return c
 	}
-	var found *container
 	for _, c := range e.containers {
 		if c.Name == key {
 			return c
 		}
-		if strings.HasPrefix(c.ID, key) {
+	}
+	return nil
+}
+
+func (e *engine) lookup(key string) *container {
+	if key == "" {
+		return nil
+	}
+	if c := e.exactContainer(key); c != nil {
+		return c
+	}
+	var found *container
+	for id, c := range e.containers {
+		if strings.HasPrefix(id, key) {
 			if found != nil {
 				return nil
 			}
@@ -129,11 +225,51 @@ func (e *engine) load() error {
 			return err
 		}
 		var c container
-		if err := json.Unmarshal(data, &c); err != nil {
+		// Older exited records do not distinguish a user stop from a daemon stop.
+		record := struct {
+			*container
+			ManuallyStopped *bool
+		}{container: &c}
+		if err := json.Unmarshal(data, &record); err != nil {
 			return err
+		}
+		if record.ManuallyStopped != nil {
+			c.ManuallyStopped = *record.ManuallyStopped
+		} else {
+			c.ManuallyStopped = c.Status == "exited"
 		}
 		if c.ID != entry.Name() {
 			return fmt.Errorf("invalid container record %s", entry.Name())
+		}
+		// Older records accepted hostnames without using or validating them.
+		if !validName.MatchString(c.Spec.Hostname) || len(c.Spec.Hostname) > 64 {
+			c.Spec.Hostname = c.ID[:min(12, len(c.ID))]
+		}
+		if !validName.MatchString(c.Spec.Domainname) || len(c.Spec.Domainname) > 64 {
+			c.Spec.Domainname = ""
+		}
+		if c.Spec.HostConfig.ShmSize == 0 {
+			c.Spec.HostConfig.ShmSize = defaultShmSize
+		}
+		// Restore image defaults missing from older records.
+		if c.ImageID != "" {
+			if img, err := readImage(filepath.Join(e.root, "images"), c.ImageID); err == nil {
+				c.Spec.resolveCommand(img.Config)
+				if c.Spec.WorkingDir == "" {
+					c.Spec.WorkingDir = img.Config.WorkingDir
+				}
+				if c.Spec.StopSignal == "" {
+					c.Spec.StopSignal = img.Config.StopSignal
+				}
+				if c.Spec.Healthcheck == nil && img.Config.Healthcheck != nil {
+					c.Spec.Healthcheck = img.dockerConfig().Healthcheck
+					c.HealthShell = img.Config.Shell
+				}
+			}
+		}
+		// Older dedicated records have no endpoint for the implicit NAT uplink.
+		if !c.sharedGuest() && c.NetworkID == "" && !c.NetworkDetached && c.Spec.HostConfig.NetworkMode != "none" && c.supportsWorkloadControls() {
+			c.DefaultNAT = true
 		}
 		if c.Status == "running" {
 			c.Status = "exited"
@@ -158,30 +294,61 @@ func (s *spec) buildxWorker() bool {
 	return err == nil && s.HostConfig.Privileged && strings.HasPrefix(ref, "index.docker.io/moby/buildkit:")
 }
 func (s *spec) arguments() ([]string, error) {
+	if _, err := linuxSignal(s.StopSignal); err != nil {
+		return nil, err
+	}
+	if s.StopTimeout != nil && !validStopTimeout(*s.StopTimeout) {
+		return nil, fmt.Errorf("invalid stop timeout")
+	}
 	h := s.HostConfig
 	builder := s.buildxWorker()
-	if (h.Init && !builder) || (h.RestartPolicy.Name != "" && h.RestartPolicy.Name != "no" && !(builder && h.RestartPolicy.Name == "unless-stopped")) || h.RestartPolicy.MaximumRetryCount != 0 {
-		return nil, fmt.Errorf("unsupported init or restart policy")
+	if h.Init && !builder {
+		return nil, fmt.Errorf("init is unsupported")
 	}
-	if s.Tty || s.OpenStdin || h.Privileged && !builder || h.ReadonlyRootfs || len(h.CapAdd)+len(h.CapDrop)+len(h.Devices)+len(h.SecurityOpt) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
+	if err := h.RestartPolicy.validate(h.AutoRemove); err != nil {
+		return nil, err
+	}
+	for _, option := range h.SecurityOpt {
+		switch option {
+		case "no-new-privileges", "no-new-privileges=true", "no-new-privileges:true":
+		default:
+			return nil, fmt.Errorf("unsupported security option %q", option)
+		}
+	}
+	if _, err := shared.CapabilityMask(h.CapDrop); err != nil {
+		return nil, err
+	}
+	if len(h.CapDrop) > 0 && (builder || s.Labels[clusterLabel] == "1" || s.Labels[machineLabel] != "") {
+		return nil, fmt.Errorf("capability drops require an application container")
+	}
+	if s.Tty || s.OpenStdin || h.Privileged && !builder || len(h.CapAdd)+len(h.Devices) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
 		return nil, fmt.Errorf("unsupported container isolation, device or interactive option")
 	}
-	if s.Healthcheck != nil && len(s.Healthcheck.Test) > 0 && s.Healthcheck.Test[0] != "NONE" {
-		return nil, fmt.Errorf("health checks are unsupported")
+	if err := s.Healthcheck.validate(); err != nil {
+		return nil, err
 	}
 	args := []string{"run"}
 	var ports []string
-	for key, bindings := range h.PortBindings {
+	for key, bindings := range s.requestedPorts() {
 		port, proto, _ := strings.Cut(key, "/")
-		if proto != "tcp" {
-			return nil, fmt.Errorf("only TCP publishing is supported")
+		if proto != "tcp" && proto != "udp" {
+			return nil, fmt.Errorf("publishing requires TCP or UDP")
+		}
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return nil, fmt.Errorf("invalid container port: %s", key)
+		}
+		if proto == "udp" {
+			port += "/udp"
 		}
 		for _, b := range bindings {
 			if b.HostIP != "" && b.HostIP != "127.0.0.1" {
 				return nil, fmt.Errorf("published ports bind to 127.0.0.1")
 			}
-			if b.HostPort == "" {
-				return nil, fmt.Errorf("specify a host port")
+			if b.HostPort == "" || b.HostPort == "0" {
+				continue
+			}
+			if _, err := strconv.ParseUint(b.HostPort, 10, 16); err != nil {
+				return nil, fmt.Errorf("invalid host port: %s", b.HostPort)
 			}
 			ports = append(ports, b.HostPort+":"+port)
 		}
@@ -190,10 +357,26 @@ func (s *spec) arguments() ([]string, error) {
 	for _, port := range ports {
 		args = append(args, "-p", port)
 	}
+	return h.appendMountArgs(args)
+}
+
+func (h hostConfig) appendMountArgs(args []string) ([]string, error) {
 	for _, value := range h.Binds {
 		args = append(args, "-v", value)
 	}
+	if _, err := h.temporaryMounts(); err != nil {
+		return nil, err
+	}
 	for _, m := range h.Mounts {
+		if m.VolumeOptions != nil && m.VolumeOptions.Subpath != "" {
+			subpath := m.VolumeOptions.Subpath
+			if m.Type != "volume" || !filepath.IsLocal(subpath) || filepath.Clean(subpath) != subpath || strings.ContainsRune(subpath, 0) {
+				return nil, fmt.Errorf("invalid volume subpath %q", subpath)
+			}
+		}
+		if m.Type == "tmpfs" {
+			continue
+		}
 		if m.Type != "volume" && m.Type != "bind" {
 			return nil, fmt.Errorf("unsupported mount type %q", m.Type)
 		}
@@ -203,17 +386,32 @@ func (s *spec) arguments() ([]string, error) {
 		}
 		args = append(args, "-v", value)
 	}
-	for _, value := range s.Env {
-		args = append(args, "-e", value)
-	}
 	return args, nil
+}
+
+func (h hostConfig) addStorageSettings(settings map[string]any, files []shared.Volume) {
+	subpaths := map[string]string{}
+	var hostVolumes []string
+	for _, m := range h.Mounts {
+		if m.hostVolume {
+			hostVolumes = append(hostVolumes, m.Target)
+		}
+		if subpath := m.subpath(); subpath != "" {
+			subpaths[m.Target] = subpath
+		}
+	}
+	if len(hostVolumes) > 0 {
+		settings["CodeyardHostVolumes"] = hostVolumes
+	}
+	settings["CodeyardVolumeSubpaths"] = subpaths
+	settings["CodeyardBindFiles"] = files
 }
 
 // A Docker log consists of complete framed stdout/stderr records. Both pipes
 // share a writer lock, so a reader can always resume at a frame boundary.
 type logWriter struct {
 	stream byte
-	file   *os.File
+	file   *timedLog
 	lock   *sync.Mutex
 	notify func()
 }
@@ -225,23 +423,56 @@ func (w logWriter) Write(p []byte) (int, error) {
 	frame[0] = w.stream
 	binary.BigEndian.PutUint32(frame[4:8], uint32(len(p)))
 	copy(frame[8:], p)
-	if _, err := w.file.Write(frame); err != nil {
+	if err := w.file.appendFrame(frame); err != nil {
 		return 0, err
 	}
 	w.notify()
 	return len(p), nil
 }
 
-func (e *engine) start(c *container) error {
+func (e *engine) start(c *container) (err error) {
+	if c.archiveDone != nil {
+		return fmt.Errorf("offline archive operation in progress")
+	}
 	if e.shuttingDown {
 		return fmt.Errorf("runtime is shutting down")
 	}
-	args, err := c.Spec.arguments()
+	if c.Status == "exited" {
+		c.done = make(chan struct{})
+	}
+	// Clients can attach and register a waiter before the VM boots. Complete
+	// that run even if the launcher fails before it can install its exit handler.
+	defer func() {
+		if err != nil {
+			e.finish(c, 125)
+		}
+	}()
+	if err := e.preparePendingVolumes(c); err != nil {
+		return err
+	}
+	launch, files, err := e.fileBindSpec(c)
 	if err != nil {
 		return err
 	}
+	args, err := launch.arguments()
+	if err != nil {
+		return err
+	}
+	// Publish before the guest starts so its first lookup can resolve its own name.
+	// finish withdraws the records if any later launch step fails.
+	c.Status = "running"
+	if err := e.updatePeerHosts(c); err != nil {
+		return err
+	}
 	if c.sharedGuest() {
-		return e.startShared(c)
+		err := e.startShared(c, launch.HostConfig, files)
+		if err == nil {
+			e.restoreHTTPS(c)
+			e.workloadResourceEvents(c, true)
+			e.emit(c, "start")
+			e.monitorHealth(c)
+		}
+		return err
 	}
 	args = append(args, c.ImageID)
 	args = append(args, c.Spec.Cmd...)
@@ -269,25 +500,82 @@ func (e *engine) start(c *container) error {
 			os.RemoveAll(controlDir)
 		}
 	}()
+	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1")
 	c.control = filepath.Join(controlDir, "control.sock")
-	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_CONTROL="+c.control)
+	closePorts, err := listenPublishedPorts(c, c.control, true)
+	if err != nil {
+		life.Close()
+		return err
+	}
+	defer func() {
+		if err != nil {
+			closePorts()
+		}
+	}()
+	cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_MACHINE_INIT="+c.Spec.Labels[machineLabel+".init"], "CODEYARD_RUNTIME_MACHINE_HOME="+c.Spec.Labels[machineLabel+".home"], "CODEYARD_RUNTIME_CONTROL="+c.control, fmt.Sprintf("CODEYARD_RUNTIME_MEMORY=%d", c.Spec.HostConfig.Memory))
+	cmd.Env = append(cmd.Env, fmt.Sprintf("CODEYARD_RUNTIME_SHM_SIZE=%d", c.Spec.HostConfig.ShmSize))
+	if c.Spec.HostConfig.ReadonlyRootfs {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_READONLY_ROOT=1")
+	}
+	if quota := shared.CPUQuota(c.Spec.HostConfig.NanoCPUs); quota > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("CODEYARD_RUNTIME_CPU_QUOTA=%d", quota))
+	}
+	if limit := c.Spec.HostConfig.PidsLimit; limit != nil && *limit > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("CODEYARD_RUNTIME_PIDS_LIMIT=%d", *limit))
+	}
 	inbox := e.path(c, "inbox")
 	if _, err := os.Stat(inbox); err == nil {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_INBOX="+inbox)
 	}
+	if c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
+		mac := fmt.Sprintf("02:%s:%s:%s:%s:%s", c.ID[:2], c.ID[2:4], c.ID[4:6], c.ID[6:8], c.ID[8:10])
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_K3S=1", "CODEYARD_RUNTIME_CLUSTER_MAC="+mac)
+	}
 	if c.Spec.buildxWorker() {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_BUILDER=1")
 	}
-	overrides, err := json.Marshal(map[string]any{"Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir})
+	settings := map[string]any{"Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir}
+	launch.HostConfig.addStorageSettings(settings, files)
+	tmpfs, err := c.Spec.HostConfig.temporaryMounts()
+	if err != nil {
+		return err
+	}
+	if len(tmpfs) > 0 {
+		settings["CodeyardTmpfs"] = tmpfs
+	}
+	settings["CodeyardCapDrop"] = c.Spec.HostConfig.CapDrop
+	settings["CodeyardNoNewPrivileges"] = len(c.Spec.HostConfig.SecurityOpt) != 0
+	settings["CodeyardHostname"], settings["CodeyardDomainname"] = c.Spec.Hostname, c.Spec.Domainname
+	if c.Spec.HostConfig.Configured() {
+		settings["CodeyardDNS"] = c.Spec.HostConfig.DNSConfig
+	}
+	if len(c.Spec.Entrypoint) == 1 && c.Spec.Entrypoint[0] == "" {
+		settings["Entrypoint"] = []string{}
+	}
+	if len(c.Spec.Entrypoint) > 0 && len(c.Spec.Cmd) == 0 {
+		settings["Cmd"] = []string{}
+	}
+	if len(c.Spec.Env) > 0 {
+		img, err := readImage(filepath.Join(e.root, "images"), c.ImageID)
+		if err != nil {
+			return err
+		}
+		settings["Env"] = imageEnvironment(img.Config.Env, c.Spec.Env)
+	}
+	overrides, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}
 	cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_OVERRIDES="+string(overrides), "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_ROOT_VOLUME="+rootVolume)
-	if c.Spec.HostConfig.NetworkMode == "none" {
+	if c.Spec.HostConfig.NetworkMode == "none" || c.NetworkDetached {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_NETWORK_NONE=1")
 	}
 	var disconnect func()
-	if c.NetworkID != "" {
+
+	if c.DefaultNAT {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_DEFAULT_NAT=1")
+	}
+	if c.NetworkID != "" || c.NetworkDetached || c.DefaultNAT {
 		disconnect, err = e.wire(c, cmd)
 		if err != nil {
 			life.Close()
@@ -295,7 +583,17 @@ func (e *engine) start(c *container) error {
 		}
 		defer cmd.ExtraFiles[0].Close()
 	}
-	file, err := os.OpenFile(e.path(c, "log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if len(files) > 0 {
+		port, err := e.attachFilePort(cmd)
+		if err != nil {
+			if disconnect != nil {
+				disconnect()
+			}
+			return err
+		}
+		defer port.Close()
+	}
+	file, err := openLog(e.path(c, "log"))
 	if err != nil {
 		if disconnect != nil {
 			disconnect()
@@ -306,10 +604,6 @@ func (e *engine) start(c *container) error {
 	notify := func() { e.mu.Lock(); defer e.mu.Unlock(); close(c.changed); c.changed = make(chan struct{}) }
 	cmd.Stdout = logWriter{1, file, &lock, notify}
 	cmd.Stderr = logWriter{2, file, &lock, notify}
-	if c.Status == "exited" {
-		c.done = make(chan struct{})
-	}
-	c.Status = "running"
 	c.Started = time.Now().UTC()
 	c.Finished = time.Time{}
 	if err = e.save(c); err == nil {
@@ -321,14 +615,16 @@ func (e *engine) start(c *container) error {
 		}
 		file.Close()
 		life.Close()
-		c.Status = "exited"
-		c.ExitCode = 125
-		c.signal = nil
-		close(c.done)
-		_ = e.save(c)
 		return err
 	}
-	c.signal = cmd.Process.Signal
+	c.signal = e.signalWorkload(c, cmd.Process.Signal)
+	e.restoreHTTPS(c)
+	e.workloadResourceEvents(c, true)
+	e.emit(c, "start")
+	e.monitorHealth(c)
+	if c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
+		go publishClusterServices(e.root, c.control, c.done)
+	}
 	go func() {
 		err := cmd.Wait()
 		os.RemoveAll(controlDir)
@@ -336,6 +632,7 @@ func (e *engine) start(c *container) error {
 		file.Close()
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		closePorts()
 		if disconnect != nil {
 			disconnect()
 		}
@@ -351,20 +648,52 @@ func (e *engine) start(c *container) error {
 	return nil
 }
 
+func (e *engine) releaseFileBinds(c *container) {
+	for _, key := range c.fileKeys {
+		if f, ok := e.fileExports.LoadAndDelete(key); ok {
+			f.(*fileExport).file.Close()
+		}
+	}
+	c.fileKeys = nil
+}
+
 // Caller holds the engine lock through the exit notification and auto-removal.
 func (e *engine) finish(c *container, code int) {
+	e.releaseFileBinds(c)
+	c.boundPorts = nil
+	c.closeHTTPS()
+	wasStarted := c.signal != nil
 	c.signal = nil
+	c.Paused = false
 	c.Status = "exited"
 	c.Finished = time.Now().UTC()
 	c.ExitCode = code
+	if err := e.updatePeerHosts(c); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 	if err := e.save(c); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
+	if wasStarted {
+		e.workloadResourceEvents(c, false)
+		e.emit(c, "die")
+		if c.Finished.Sub(c.Started) >= 10*time.Second {
+			c.retryDelay = 0
+		}
+	}
+	// A failed automatic start still belongs to the same retry sequence.
+	if wasStarted || c.RestartCount > 0 {
+		e.scheduleRetry(c)
+	}
+	if c.retry == nil {
+		completeWait(&c.notRunning, code)
+	}
+	completeWait(&c.nextExit, code)
 	close(c.done)
 	close(c.changed)
 	c.changed = make(chan struct{})
-	if c.Spec.HostConfig.AutoRemove {
-		if err := e.remove(c); err != nil {
+	if c.Spec.HostConfig.AutoRemove && !c.restarting {
+		if err := e.remove(c, true); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}
@@ -378,7 +707,7 @@ func (e *engine) stream(c *container, w io.Writer, follow bool, stop <-chan stru
 	defer file.Close()
 	for {
 		e.mu.Lock()
-		changed, ended := c.changed, c.Status == "exited"
+		changed, ended := c.changed, c.Status == "exited" && c.retry == nil
 		e.mu.Unlock()
 		if _, err := io.Copy(w, file); err != nil {
 			return err
@@ -397,8 +726,15 @@ func (e *engine) stream(c *container, w io.Writer, follow bool, stop <-chan stru
 	}
 }
 
-func (e *engine) remove(c *container) error {
-	if c.sharedGuest() && !c.Spec.HostConfig.AutoRemove {
+func (e *engine) remove(c *container, volumes bool) error {
+	if c.archiveDone != nil {
+		return fmt.Errorf("offline archive operation in progress")
+	}
+	if e.containers[c.ID] != c {
+		return nil
+	}
+	c.cancelRetry()
+	if c.sharedGuest() {
 		if err := os.RemoveAll(filepath.Join(e.root, "shared-roots", c.ID)); err != nil {
 			return err
 		}
@@ -407,6 +743,7 @@ func (e *engine) remove(c *container) error {
 		return err
 	}
 	delete(e.containers, c.ID)
+	e.emit(c, "destroy")
 	for id, s := range e.execs {
 		if s.container == c.ID {
 			delete(e.execs, id)
@@ -419,5 +756,11 @@ func (e *engine) remove(c *container) error {
 		close(c.changed)
 		c.changed = make(chan struct{})
 	}
-	return e.updateHosts(c)
+	completeWait(&c.nextExit, c.ExitCode)
+	completeWait(&c.removed, c.ExitCode)
+	err := e.updateHosts(c)
+	if volumes {
+		err = errors.Join(err, e.removeAnonymousVolumes(c))
+	}
+	return err
 }

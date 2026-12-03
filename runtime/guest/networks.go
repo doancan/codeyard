@@ -4,11 +4,13 @@ import (
 	"codeyard/runtime/shared"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -23,6 +25,7 @@ import (
 type networkNS struct {
 	fd     netns.NsHandle
 	handle *netlink.Handle
+	ports  []guestPort
 }
 
 func newNetworkNS(role string) (*networkNS, error) {
@@ -98,29 +101,59 @@ type projectBridge struct {
 var projectMu sync.Mutex
 var bridges = map[string]*projectBridge{}
 
+type guestPort struct {
+	network string
+	index   int
+	gateway net.IP
+	link    netlink.Link
+	release func()
+}
+
 var activeNet = map[string]*networkNS{}
 
-func attachNetwork(container, id, addr string, extra []shared.Attachment) (string, func(), error) {
+// The VLAN terminates inside the project's router namespace. Its Ethernet
+// frames share br0 with the container veths, independently of the NAT uplink.
+func (b *projectBridge) attachTrunk(tag uint16, mtu int) error {
+	parent, err := netlink.LinkByName("eth1")
+	if err != nil {
+		return err
+	}
+	if err = netlink.LinkSetUp(parent); err != nil {
+		return err
+	}
+	vlan := &netlink.Vlan{LinkAttrs: netlink.LinkAttrs{MTU: mtu, Name: "external", ParentIndex: parent.Attrs().Index, Namespace: netlink.NsFd(b.ns.fd)}, VlanId: int(tag)}
+	if err = netlink.LinkAdd(vlan); err != nil {
+		return err
+	}
+	link, err := b.ns.handle.LinkByName("external")
+	if err != nil {
+		return err
+	}
+	if err = b.ns.handle.LinkSetMaster(link, b.bridge); err != nil {
+		return err
+	}
+	return b.ns.handle.LinkSetUp(link)
+}
+func attachNetwork(container string, primary shared.Attachment, extra []shared.Attachment) (string, func(), error) {
 	projectMu.Lock()
 	defer projectMu.Unlock()
 	ns, err := newNetworkNS("container")
 	if err != nil {
 		return "", nil, err
 	}
-	var releases []func()
 	cleanup := func() {
 		ns.close()
-		for _, f := range releases {
-			f()
+		for _, port := range ns.ports {
+			port.release()
 		}
 	}
-	for i, ep := range append([]shared.Attachment{{Network: id, Address: addr}}, extra...) {
-		release, err := attachInterface(ns, ep.Network, ep.Address, i)
-		if err != nil {
-			cleanup()
-			return "", nil, err
+	if primary.Network != "" {
+		for _, ep := range append([]shared.Attachment{primary}, extra...) {
+			if err := ns.attachInterface(ep); err != nil {
+				cleanup()
+				return "", nil, err
+			}
 		}
-		releases = append(releases, release)
 	}
 	activeNet[container] = ns
 	release := func() {
@@ -132,30 +165,107 @@ func attachNetwork(container, id, addr string, extra []shared.Attachment) (strin
 	return fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), ns.fd), release, nil
 }
 
-func attachInterface(ns *networkNS, id, addr string, index int) (func(), error) {
+// The first external attachment owns the default route.
+func defaultPort(ports []guestPort) int {
+	return slices.IndexFunc(ports, func(p guestPort) bool { return p.gateway != nil })
+}
+
+func changeNetwork(id string, op *shared.Control) error {
+	projectMu.Lock()
+	defer projectMu.Unlock()
+	ns := activeNet[id]
+	if ns == nil || op.Attachment == nil {
+		return fmt.Errorf("no active project namespace or attachment")
+	}
+	for i, port := range ns.ports {
+		if port.network != op.Attachment.Network {
+			continue
+		}
+		if op.Action == "connect" {
+			return fmt.Errorf("network already connected")
+		}
+		nextDefault := defaultPort(ns.ports[i+1:])
+		switchDefault := i == defaultPort(ns.ports) && nextDefault >= 0
+		if switchDefault {
+			next := ns.ports[i+1+nextDefault]
+			if err := ns.handle.RouteReplace(&netlink.Route{LinkIndex: next.link.Attrs().Index, Gw: next.gateway}); err != nil {
+				return err
+			}
+		}
+		if err := ns.handle.LinkDel(port.link); err != nil {
+			if switchDefault {
+				return errors.Join(err, ns.handle.RouteReplace(&netlink.Route{LinkIndex: port.link.Attrs().Index, Gw: port.gateway}))
+			}
+			return err
+		}
+		port.release()
+		ns.ports = append(ns.ports[:i], ns.ports[i+1:]...)
+		return nil
+	}
+	if op.Action == "disconnect" {
+		return fmt.Errorf("network is not connected")
+	}
+	return ns.attachInterface(*op.Attachment)
+}
+
+func projectIPv6(cidr string) (*netlink.Addr, error) {
+	addr, err := netlink.ParseAddr(cidr)
+	if err != nil {
+		return nil, err
+	}
+	if addr.IP.To4() != nil {
+		return nil, fmt.Errorf("expected IPv6 project address")
+	}
+	// IPAM assigns each address exclusively before the interface joins the link.
+	addr.Flags = unix.IFA_F_NODAD
+	return addr, nil
+}
+func (ns *networkNS) attachInterface(ep shared.Attachment) error {
+	id, addr := ep.Network, ep.Address
+	prefix := ep.Prefix
+	if prefix == 0 {
+		prefix = 24
+	}
 	ip := net.ParseIP(addr).To4()
 	if ip == nil {
-		return nil, fmt.Errorf("invalid project IP: %s", addr)
+		return fmt.Errorf("invalid project IP: %s", addr)
 	}
 	gateway := net.IPv4(ip[0], ip[1], ip[2], 1)
+	if ep.Gateway != "" {
+		gateway = net.ParseIP(ep.Gateway).To4()
+		if gateway == nil {
+			return fmt.Errorf("invalid gateway")
+		}
+	}
 	b := bridges[id]
 	if b == nil {
 		ns, err := newNetworkNS("router")
 		if err != nil {
-			return nil, err
+			return err
 		}
-		link := &netlink.Bridge{LinkAttrs: netlink.LinkAttrs{Name: "br0"}}
+		link := &netlink.Bridge{LinkAttrs: netlink.LinkAttrs{MTU: ep.MTU, Name: "br0"}}
 		if err = ns.handle.LinkAdd(link); err == nil {
 			err = ns.handle.LinkSetUp(link)
 		}
 		if err != nil {
 			ns.close()
-			return nil, err
+			return err
 		}
 		b = &projectBridge{ns: ns, bridge: link}
-		if err = connectUplink(b, gateway); err != nil {
+		if ep.Internal {
+			err = ns.handle.AddrAdd(b.bridge, &netlink.Addr{IPNet: &net.IPNet{IP: gateway, Mask: net.CIDRMask(prefix, 32)}})
+		} else {
+			err = connectUplink(b, gateway, prefix)
+		}
+		if err != nil {
 			ns.close()
-			return nil, fmt.Errorf("project uplink: %w", err)
+			return fmt.Errorf("project uplink: %w", err)
+		}
+		if ep.Tag != 0 {
+			if err := b.attachTrunk(ep.Tag, ep.MTU); err != nil {
+				ns.close()
+				return fmt.Errorf("attach project VLAN: %w", err)
+			}
 		}
 		bridges[id] = b
 	}
@@ -178,45 +288,67 @@ func attachInterface(ns *networkNS, id, addr string, index int) (func(), error) 
 		})
 		b.idle = timer
 	}
+	index := 0
+	for slices.ContainsFunc(ns.ports, func(p guestPort) bool { return p.index == index }) {
+		index++
+	}
 	iface := fmt.Sprintf("eth%d", index)
 	var token [5]byte
 	_, err := rand.Read(token[:])
 	linkName := "v" + hex.EncodeToString(token[:])
-	link := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: linkName}, PeerName: iface, PeerNamespace: netlink.NsFd(int(ns.fd))}
+	link := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{MTU: ep.MTU, Name: linkName}, PeerMTU: uint32(ep.MTU), PeerName: iface, PeerNamespace: netlink.NsFd(int(ns.fd))}
 	if err == nil {
 		err = b.ns.handle.LinkAdd(link)
 	}
+	created := err == nil
 	if err == nil {
 		err = b.ns.handle.LinkSetMaster(link, b.bridge)
 	}
 	if err == nil {
 		err = b.ns.handle.LinkSetUp(link)
 	}
+	var eth netlink.Link
 	if err == nil {
-		var eth netlink.Link
 		eth, err = ns.handle.LinkByName(iface)
 		if err == nil {
-			err = ns.handle.AddrAdd(eth, &netlink.Addr{IPNet: &net.IPNet{IP: ip, Mask: net.CIDRMask(24, 32)}})
+			err = ns.handle.LinkSetHardwareAddr(eth, shared.ProjectMAC(ip))
+		}
+		if err == nil {
+			err = ns.handle.AddrAdd(eth, &netlink.Addr{IPNet: &net.IPNet{IP: ip, Mask: net.CIDRMask(prefix, 32)}})
 		}
 		if err == nil {
 			err = ns.handle.LinkSetUp(eth)
 		}
-		if err == nil && index == 0 {
+		if err == nil && ep.IPv6CIDR != "" {
+			var addr *netlink.Addr
+			addr, err = projectIPv6(ep.IPv6CIDR)
+			if err == nil {
+				err = ns.handle.AddrAdd(eth, addr)
+			}
+		}
+		if err == nil && !ep.Internal && defaultPort(ns.ports) < 0 {
 			err = ns.handle.RouteAdd(&netlink.Route{LinkIndex: eth.Attrs().Index, Gw: gateway})
 		}
 	}
 	if err != nil {
+		if created {
+			err = errors.Join(err, b.ns.handle.LinkDel(link))
+		}
 		releaseBridge()
-		return nil, fmt.Errorf("connect project bridge: %w", err)
+		return fmt.Errorf("connect project bridge: %w", err)
+	}
+	if ep.Internal {
+		gateway = nil
 	}
 	b.uses++
-	return func() {
+	ns.ports = append(ns.ports, guestPort{id, index, gateway, eth, func() {
 		b.uses--
 		releaseBridge()
-	}, nil
+	}})
+	return nil
 }
 
-func forwardSharedPort(conn *os.File, container string, port uint16) {
+func forwardSharedPort(conn *os.File, container string, port uint16, udp bool) {
 	projectMu.Lock()
 	network := activeNet[container]
 	if network == nil {
@@ -230,7 +362,11 @@ func forwardSharedPort(conn *os.File, container string, port uint16) {
 	}
 	ns := os.NewFile(uintptr(fd), "container-network")
 	defer ns.Close()
-	cmd := exec.Command("/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", "relay", strconv.Itoa(int(port)))
+	relay := "relay"
+	if udp {
+		relay = "udp-relay"
+	}
+	cmd := exec.Command("/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", relay, strconv.Itoa(int(port)))
 	cmd.ExtraFiles = []*os.File{ns}
 	cmd.Stdin, cmd.Stdout = conn, conn
 	if _, err := conn.Write([]byte{1}); err != nil {

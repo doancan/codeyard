@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -16,13 +18,17 @@ import (
 
 // The store's engine owns this guest across all editor windows and CLI clients.
 type sharedMachine struct {
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	socket string
-	idle   *time.Timer
-	active int
-	binds  [16]bindSlot
-	closed bool
+	trunk            *projectTrunk // accessed under the engine lock
+	mu               sync.Mutex
+	cmd              *exec.Cmd
+	exited           chan struct{}
+	socket           string
+	gateway          string
+	supportsPrepared bool
+	idle             *time.Timer
+	active           int
+	binds            [16]bindSlot
+	closed           bool
 }
 
 func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
@@ -44,51 +50,105 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 			os.RemoveAll(dir)
 			return nil, err
 		}
+		// Allocate on the runtime store filesystem. Linux /tmp can be memory-backed.
+		cachePath := filepath.Join(e.root, ".shared-image-cache.disk")
+		// A previous engine may have exited during boot. Replace the directory
+		// entry before opening the new file so its old inode is never truncated.
+		if err := os.Remove(cachePath); err != nil && !os.IsNotExist(err) {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		cache, err := os.OpenFile(cachePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		defer os.Remove(cachePath) // The hypervisor holds the inode after boot.
+		err = cache.Truncate(16 << 30)
+		closeErr := cache.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
 		m.socket = filepath.Join(dir, "guest.sock")
 		cmd := exec.Command(e.runner, "shared-guest", m.socket)
-		cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_STORE="+e.root)
+		cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_IMAGE_CACHE="+cachePath)
 		life, err := cmd.StdinPipe()
 		if err != nil {
 			os.RemoveAll(dir)
 			return nil, err
 		}
+		trunk, guest, err := e.newProjectTrunk("shared-" + makeID())
+		if err != nil {
+			life.Close()
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		cmd.ExtraFiles = []*os.File{guest}
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_SHARED_TRUNK=1")
 		cmd.Stderr = os.Stderr
-		if err = cmd.Start(); err != nil {
+		filePort, err := e.attachFilePort(cmd)
+		if err == nil {
+			err = cmd.Start()
+			filePort.Close()
+		}
+		guest.Close()
+		if err != nil {
+			trunk.close()
 			life.Close()
 			os.RemoveAll(dir)
 			return nil, err
 		}
 		m.cmd = cmd
+		m.trunk = trunk
+		exited := make(chan struct{})
+		m.exited = exited
 		go func() {
 			cmd.Wait()
 			life.Close()
 			os.RemoveAll(dir)
+			close(exited)
 			m.mu.Lock()
-			defer m.mu.Unlock()
 			if m.cmd == cmd {
 				m.cmd = nil
 			}
+			m.mu.Unlock()
+			e.mu.Lock()
+			trunk.close()
+			if m.trunk == trunk {
+				m.trunk = nil
+			}
+			e.mu.Unlock()
 		}()
-		deadline := time.Now().Add(10 * time.Second)
+		bootTimeout := 10 * time.Second
+		if runtime.GOOS == "linux" {
+			// QEMU software emulation may share a CPU with another booting guest.
+			bootTimeout = 45 * time.Second
+		}
+		deadline := time.Now().Add(guestBootTimeout(bootTimeout))
 		for {
-			conn, err := net.DialTimeout("unix", m.socket, 100*time.Millisecond)
-			if err == nil {
-				conn.SetDeadline(time.Now().Add(time.Second))
-				var answer shared.Event
-				err = json.NewEncoder(conn).Encode(shared.Request{Ping: true})
-				if err == nil {
-					err = json.NewDecoder(conn).Decode(&answer)
+			answer, err := probeGuest(m.socket)
+			if err == nil && answer.Stream == "exit" && answer.Code == 0 {
+				m.supportsPrepared = answer.SupportsPrepared
+				m.gateway = ""
+				if ip := net.ParseIP(answer.HostGateway).To4(); ip != nil {
+					m.gateway = ip.String()
 				}
-				conn.Close()
-				if err == nil && answer.Stream == "exit" && answer.Code == 0 {
-					break
-				}
+				break
 			}
 			if time.Now().After(deadline) {
 				m.stopLocked()
 				return nil, fmt.Errorf("shared guest failed to boot; see engine.log")
 			}
-			time.Sleep(30 * time.Millisecond)
+			select {
+			case <-exited:
+				m.cmd = nil
+				return nil, fmt.Errorf("shared guest exited during boot; see engine.log")
+			case <-time.After(30 * time.Millisecond):
+			}
 		}
 	}
 	conn, err := net.DialTimeout("unix", m.socket, time.Second)
@@ -105,6 +165,7 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 func (m *sharedMachine) stopLocked() {
 	if m.cmd != nil {
 		m.cmd.Process.Kill()
+		<-m.exited
 		m.cmd = nil
 	}
 }
@@ -135,7 +196,46 @@ func (m *sharedMachine) close() {
 	m.stopLocked()
 }
 
-func (e *engine) startShared(c *container) error {
+func (m *sharedMachine) projectTag(n *projectNetwork) (uint16, error) {
+	if n.Name == "bridge" {
+		return 0, nil
+	}
+	t := m.trunk
+	if t == nil {
+		return 0, fmt.Errorf("shared network device is unavailable")
+	}
+	if tag := t.tag(n); tag != 0 {
+		return tag, nil
+	}
+	tag, err := t.reserve()
+	if err == nil {
+		t.attach(n, tag)
+	}
+	return tag, err
+}
+
+// Auto-remove containers normally use RAM, but a copy before start can create a persistent upper layer.
+func (e *engine) sharedRoot(c *container, create bool) (string, error) {
+	dir := filepath.Join(e.root, "shared-roots", c.ID)
+	disk := filepath.Join(dir, "ext4.disk")
+	if _, err := os.Stat(disk); err == nil {
+		return c.ID, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if !create {
+		return "", nil
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	if err := e.formatVolume(disk); err != nil {
+		return "", err
+	}
+	return c.ID, nil
+}
+
+func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) error {
 	img, err := readImage(filepath.Join(e.root, "images"), c.ImageID)
 	if err != nil {
 		return err
@@ -144,56 +244,44 @@ func (e *engine) startShared(c *container) error {
 	if user == "" {
 		user = img.Config.User
 	}
-	args := c.Spec.Cmd
-	if len(args) == 0 && len(c.Spec.Entrypoint) == 0 {
-		args = img.Config.Cmd
-	}
-	entrypoint := c.Spec.Entrypoint
-	if entrypoint == nil {
-		entrypoint = img.Config.Entrypoint
-	}
+	command := c.Spec
+	command.resolveCommand(img.Config)
 	wd := c.Spec.WorkingDir
 	if wd == "" {
 		wd = img.Config.WorkingDir
 	}
-	req := shared.Request{ID: c.ID, User: user, Args: append(append([]string{}, entrypoint...), args...), Env: append(append([]string{}, img.Config.Env...), c.Spec.Env...), WorkingDir: wd}
-	if img.Disk != "" {
-		req.Image = img.ID
-	}
-	if !c.Spec.HostConfig.AutoRemove {
-		req.RootID = c.ID
-		dir := filepath.Join(e.root, "shared-roots", c.ID)
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return err
-		}
-		disk := filepath.Join(dir, "ext4.disk")
-		if _, err := os.Stat(disk); os.IsNotExist(err) {
-			if err := e.formatVolume(disk); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
-	}
-	file, err := os.OpenFile(e.path(c, "log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	tmpfs, err := c.Spec.HostConfig.temporaryMounts()
 	if err != nil {
 		return err
 	}
-	volumes, err := sharedVolumes(c)
+	req := shared.Request{Tmpfs: tmpfs, CapDrop: c.Spec.HostConfig.CapDrop, ReadonlyRootfs: c.Spec.HostConfig.ReadonlyRootfs, CPUQuota: shared.CPUQuota(c.Spec.HostConfig.NanoCPUs), Hostname: c.Spec.Hostname, Domainname: c.Spec.Domainname, DNSConfig: c.Spec.HostConfig.DNSConfig, ShmSize: c.Spec.HostConfig.ShmSize, PidsLimit: c.Spec.HostConfig.PidsLimit, Memory: c.Spec.HostConfig.Memory, ID: c.ID, User: user, Args: append(append([]string{}, command.Entrypoint...), command.Cmd...), Env: imageEnvironment(img.Config.Env, c.Spec.Env), WorkingDir: wd}
+	if img.Disk != "" {
+		req.Image = img.ID
+	}
+	req.RootID, err = e.sharedRoot(c, !c.Spec.HostConfig.AutoRemove)
+	if err != nil {
+		return err
+	}
+	file, err := openLog(e.path(c, "log"))
+	if err != nil {
+		return err
+	}
+	volumes, err := sharedVolumes(h)
 	if err != nil {
 		file.Close()
 		return err
 	}
+	req.ProjectDNS = c.Spec.HostConfig.NetworkMode != "none"
 	if c.NetworkID != "" {
+		req.ProjectMTU = e.networks[c.NetworkID].mtu()
+		req.IPv6CIDR = c.endpoints()[0].ipv6CIDR(e.networks[c.NetworkID])
 		req.Network, req.Address = c.NetworkID, c.IPAddress
-		dns := filepath.Join(e.root, "networks", c.NetworkID, "dns")
+		prefix, gw := e.networks[c.NetworkID].pool()
+		req.Gateway, req.Prefix = gw.String(), prefix.Bits()
+
 		for _, ep := range c.AdditionalNetworks {
-			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{Network: ep.NetworkID, Address: ep.IPAddress})
-			dns = e.path(c, "dns")
-		}
-		if n := e.networks[c.NetworkID]; n != nil && (n.Name != "bridge" || len(c.AdditionalNetworks) > 0) {
-			req.ProjectDNS = true
-			volumes = append(volumes, shared.Volume{Bind: true, Name: dns, Target: "/run/codeyard-network", ReadOnly: true})
+			prefix, gw := e.networks[ep.NetworkID].pool()
+			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{MTU: e.networks[ep.NetworkID].mtu(), Internal: e.networks[ep.NetworkID].Internal, IPv6CIDR: ep.ipv6CIDR(e.networks[ep.NetworkID]), Network: ep.NetworkID, Address: ep.IPAddress, Gateway: gw.String(), Prefix: prefix.Bits()})
 		}
 	}
 	release, err := e.lockVolumes(volumes)
@@ -201,10 +289,33 @@ func (e *engine) startShared(c *container) error {
 		file.Close()
 		return err
 	}
-	req.Volumes = volumes
+	req.Volumes = append(volumes, files...)
 	conn, err := e.shared.acquire(e)
 	if err != nil {
 		file.Close()
+		release()
+		return err
+	}
+	req.ReportPrepared = e.shared.supportsPrepared
+	req.HostGateway = e.shared.gateway
+	if c.NetworkID != "" {
+		req.Internal = e.networks[c.NetworkID].Internal
+		req.ProjectTag, err = e.shared.projectTag(e.networks[c.NetworkID])
+		for i := range req.AdditionalNetworks {
+			if err != nil {
+				break
+			}
+			ep := &req.AdditionalNetworks[i]
+			ep.Tag, err = e.shared.projectTag(e.networks[ep.Network])
+		}
+	}
+	if err == nil && req.ProjectDNS {
+		err = e.writeContainerHosts(c)
+	}
+	if err != nil {
+		conn.Close()
+		file.Close()
+		e.shared.release()
 		release()
 		return err
 	}
@@ -216,7 +327,7 @@ func (e *engine) startShared(c *container) error {
 		release()
 		return err
 	}
-	closePorts, err := e.shared.listenPorts(c)
+	closePorts, err := listenPublishedPorts(c, e.workloadSocket(c), false)
 	if err != nil {
 		conn.Close()
 		file.Close()
@@ -233,37 +344,47 @@ func (e *engine) startShared(c *container) error {
 		e.shared.release()
 		release()
 	}
-	if c.Status == "exited" {
-		c.done = make(chan struct{})
-	}
 	c.Finished = time.Time{}
-	c.Status = "running"
+	c.OOMKilled = false
 	c.Started = time.Now().UTC()
 	if err = e.save(c); err != nil {
-		c.Status = "created"
 		cleanup()
 		return err
 	}
 	enc := json.NewEncoder(conn)
 	if err = enc.Encode(req); err != nil {
 		cleanup()
-		e.finish(c, 125)
 		return err
 	}
-	c.signal = func(sig os.Signal) error {
+	c.signal = e.signalWorkload(c, func(sig os.Signal) error {
 		conn.SetWriteDeadline(time.Now().Add(time.Second))
 		defer conn.SetWriteDeadline(time.Time{})
 		return enc.Encode(shared.Signal{Kill: sig == syscall.SIGKILL})
+	})
+	// Each run owns its readiness result until its event stream ends.
+	var preparation *waitResult
+	if req.ReportPrepared {
+		waitFor(&preparation)
 	}
+	c.prepared = preparation
 	go func() {
 		dec := json.NewDecoder(conn)
 		var lock sync.Mutex
 		notify := func() { e.mu.Lock(); defer e.mu.Unlock(); close(c.changed); c.changed = make(chan struct{}) }
 		code := 125
+		oom := false
 		for {
 			var event shared.Event
 			if err := dec.Decode(&event); err != nil {
 				break
+			}
+			if event.Stream == "prepared" {
+				completeWait(&preparation, 0)
+				continue
+			}
+			if event.Stream == "oom" {
+				oom = true
+				continue
 			}
 			if event.Stream == "exit" {
 				code = event.Code
@@ -277,10 +398,61 @@ func (e *engine) startShared(c *container) error {
 				break
 			}
 		}
-		cleanup()
+		completeWait(&preparation, 125)
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		cleanup()
+		c.OOMKilled = oom
 		e.finish(c, code)
 	}()
 	return nil
+}
+
+func (e *engine) workloadSocket(c *container) string {
+	if !c.sharedGuest() {
+		return c.control
+	}
+	e.shared.mu.Lock()
+	defer e.shared.mu.Unlock()
+	return e.shared.socket
+}
+
+func guestBootTimeout(usual time.Duration) time.Duration {
+	// On x86-64 Linux, the bundled arm64 kernel always boots under TCG.
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		return 3 * time.Minute
+	}
+	return usual
+}
+
+func awaitGuest(ctx context.Context, socket string, stopped <-chan struct{}) error {
+	ctx, cancel := context.WithTimeout(ctx, guestBootTimeout(30*time.Second))
+	defer cancel()
+	for {
+		answer, err := probeGuest(socket)
+		if err == nil && answer.Stream == "exit" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-stopped:
+			return fmt.Errorf("container stopped before guest became ready")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func probeGuest(socket string) (answer shared.Event, err error) {
+	conn, err := net.DialTimeout("unix", socket, 100*time.Millisecond)
+	if err != nil {
+		return answer, err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(time.Second))
+	err = json.NewEncoder(conn).Encode(shared.Request{Ping: true})
+	if err == nil {
+		err = json.NewDecoder(conn).Decode(&answer)
+	}
+	return answer, err
 }

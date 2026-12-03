@@ -73,22 +73,54 @@ func compose(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	socket := filepath.Join(root, "docker.sock")
 	plugin := filepath.Join(filepath.Dir(exe), "codeyard-compose")
-	os.Unsetenv("DOCKER_CONTEXT")
-	os.Unsetenv("DOCKER_TLS_VERIFY")
-	os.Setenv("DOCKER_HOST", "unix://"+socket)
-	return syscall.Exec(plugin, append([]string{plugin}, args...), os.Environ())
+	return syscall.Exec(plugin, append([]string{plugin}, args...), localDockerEnv(root))
+}
+
+func localDockerEnv(root string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_TLS", "DOCKER_CERT_PATH":
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "DOCKER_HOST=unix://"+filepath.Join(root, "docker.sock"))
+}
+
+func localDockerCommand(root string, args []string) error {
+	cli, err := dockerCLI()
+	if err != nil {
+		return err
+	}
+	if err = ensureEngine(root); err != nil {
+		return err
+	}
+	if check := engineCheck(root); check.Status != "ok" {
+		return fmt.Errorf("cannot use selected runtime: %s", check.Detail)
+	}
+	host := "unix://" + filepath.Join(root, "docker.sock")
+	return syscall.Exec(cli, append([]string{cli, "--host", host}, args...), localDockerEnv(root))
+}
+
+func dockerCLI() (string, error) {
+	if cli, err := exec.LookPath("docker"); err == nil {
+		return cli, nil
+	}
+	const bundled = "/Applications/Docker.app/Contents/Resources/bin/docker"
+	if _, err := os.Stat(bundled); err == nil {
+		return bundled, nil
+	}
+	return "", fmt.Errorf("install the Docker CLI")
 }
 
 // Register the socket without changing which engine the user's CLI selects by default.
 func installContext(root string) error {
-	cli, err := exec.LookPath("docker")
+	cli, err := dockerCLI()
 	if err != nil {
-		cli = "/Applications/Docker.app/Contents/Resources/bin/docker"
-		if _, err := os.Stat(cli); err != nil {
-			return fmt.Errorf("install the Docker CLI to register the codeyard context")
-		}
+		return err
 	}
 	if err := ensureEngine(root); err != nil {
 		return err

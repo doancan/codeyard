@@ -2,6 +2,11 @@
 # Prepare the host runner and pinned arm64 Linux boot resources for bundling.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+target_os=${CODEYARD_RUNTIME_TARGET_OS:-darwin}
+archive_tool=tar
+if [[ $target_os == linux ]]; then
+    archive_tool=${BSDTAR:-bsdtar}
+fi
 out="${1:-target/codeyard-runtime}"
 mkdir -p "$out/cache" "$out/guest"
 out=$(cd "$out" && pwd)
@@ -30,14 +35,21 @@ else
     cp "$out/cache/$agent" "$out/agents/$agent"
 fi
 compose_base=https://github.com/docker/compose/releases/download/v5.6.0
-fetch docker-compose-v5.6.0 bd714a42b46e51757fc1121085b3096b9064e3f80d3ca5a991e33f44df4f43c9 "$compose_base/docker-compose-darwin-aarch64"
+case "$target_os/${CODEYARD_RUNTIME_ARCH:-arm64}" in
+    darwin/arm64) compose_asset=darwin-aarch64; compose_sha=bd714a42b46e51757fc1121085b3096b9064e3f80d3ca5a991e33f44df4f43c9; sbom_sha=f7126f20463a335cd3e49b196ec3ecb178c1688d2dfb0f76c2db1a50dc0f9f01 ;;
+    linux/arm64) compose_asset=linux-aarch64; compose_sha=733ec76717ceb59052a9609b9dadfb523b2df8eab57a54212872d10a58078ea2; sbom_sha=1d175d10f692c0267d82b7a95683c06835e8df9d3aac46b806690b100cef02bb ;;
+    linux/amd64) compose_asset=linux-x86_64; compose_sha=40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a; sbom_sha=e07ce82c90ce85c9cf8d76175477cdd40492d1ec73360dca03da1d6e203de46b ;;
+    *) echo "Unsupported runtime build target" >&2; exit 1 ;;
+esac
+fetch "docker-compose-v5.6.0-$compose_asset" "$compose_sha" "$compose_base/docker-compose-$compose_asset"
 fetch compose-LICENSE-v5.6.0 58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd https://raw.githubusercontent.com/docker/compose/v5.6.0/LICENSE
-fetch compose-sbom-v5.6.0.json f7126f20463a335cd3e49b196ec3ecb178c1688d2dfb0f76c2db1a50dc0f9f01 "$compose_base/docker-compose-darwin-aarch64.sbom.json"
-cp "$out/cache/compose-LICENSE-v5.6.0" "$out/cache/compose-sbom-v5.6.0.json" "$out/guest/"
-cp "$out/cache/docker-compose-v5.6.0" "$out/codeyard-compose"
+fetch "compose-sbom-v5.6.0-$compose_asset.json" "$sbom_sha" "$compose_base/docker-compose-$compose_asset.sbom.json"
+cp "$out/cache/compose-LICENSE-v5.6.0" "$out/guest/"
+cp "$out/cache/compose-sbom-v5.6.0-$compose_asset.json" "$out/guest/compose-sbom-v5.6.0.json"
+cp "$out/cache/docker-compose-v5.6.0-$compose_asset" "$out/codeyard-compose"
 chmod 755 "$out/codeyard-compose"
-codesign --force --sign - "$out/codeyard-compose"
-tar -xf "$out/cache/$iso" -C "$tmp" boot/vmlinuz-virt boot/initramfs-virt boot/modloop-virt
+if [[ $target_os == darwin ]]; then codesign --force --sign - "$out/codeyard-compose"; fi
+"$archive_tool" -xf "$out/cache/$iso" -C "$tmp" boot/vmlinuz-virt boot/initramfs-virt boot/modloop-virt
 python3 - "$tmp/boot/vmlinuz-virt" "$out/guest/Image" <<'PY'
 import gzip, pathlib, struct, sys
 kernel = pathlib.Path(sys.argv[1]).read_bytes()
@@ -51,21 +63,23 @@ pathlib.Path(sys.argv[2]).write_bytes(image)
 PY
 if command -v go >/dev/null; then
     go_bin=$(command -v go)
-else
+elif [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]]; then
     toolchain=go1.27.4.darwin-arm64.tar.gz
     fetch "$toolchain" 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 "https://dl.google.com/go/$toolchain"
     tar -xf "$out/cache/$toolchain" -C "$tmp"
     go_bin="$tmp/go/bin/go"
+else
+    echo "Install the Go toolchain specified by runtime/go.mod" >&2; exit 1
 fi
 (cd runtime/guest && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$tmp/codeyard-agent" .)
 PATH="$(dirname "$go_bin"):$PATH" python3 scripts/database-driver-licenses.py --runtime "$out/guest/guest-agent-notices.txt"
 tar -xOf "$out/cache/$root" ./lib/apk/db/installed > "$out/guest/alpine-package-manifest"
 cp runtime/macos/SOURCES "$out/guest/SOURCES"
-(cd runtime/engine && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/codeyard-runtime-engine" .)
+(cd runtime/engine && CGO_ENABLED=0 GOOS="$target_os" GOARCH="${CODEYARD_RUNTIME_ARCH:-arm64}" "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/codeyard-runtime-engine" .)
 PATH="$(dirname "$go_bin"):$PATH" python3 scripts/database-driver-licenses.py --runtime-engine "$out/guest/engine-notices.txt"
 mkdir -p "$tmp/mkfs"
 for pkg in e2fsprogs-1.47.2-r2 e2fsprogs-libs-1.47.2-r2 libcom_err-1.47.2-r2 libblkid-2.41.6-r1 libuuid-2.41.6-r1; do
-    tar -xOf "$out/cache/$iso" "apks/aarch64/$pkg.apk" | tar -xf - -C "$tmp/mkfs" --exclude '.*'
+    "$archive_tool" -xOf "$out/cache/$iso" "apks/aarch64/$pkg.apk" | "$archive_tool" -xf - -C "$tmp/mkfs" --exclude '.*'
 done
 runc_url=https://github.com/opencontainers/runc/releases/download/v1.6.0
 fetch runc-v1.6.0-arm64 604f08e0fabd63a58853210cee48f1edd16aa79bbef15a1a7d8f07f9f4fe2f72 "$runc_url/runc.arm64"
@@ -75,18 +89,36 @@ cp "$out/cache/runc-LICENSE-v1.6.0" "$out/cache/runc-NOTICE-v1.6.0" "$out/guest/
 cp "$out/cache/runc-v1.6.0-arm64" "$tmp/runc"
 chmod 755 "$tmp/runc"
 # Load the OCI helper only in a shared guest.
-(cd "$tmp" && tar --format=newc --uid 0 --gid 0 -cf "$out/guest/shared-initramfs" runc)
+(cd "$tmp" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf "$out/guest/shared-initramfs" runc)
 cp runtime/macos/dhcp "$tmp/codeyard-dhcp"
 chmod 755 "$tmp/codeyard-dhcp"
 cp runtime/macos/init "$tmp/codeyard-init"
 chmod 755 "$tmp/codeyard-init"
 cp "$out/cache/$root" "$tmp/alpine.tar.gz"
 cp "$out/cache/$root" "$out/guest/alpine.tar.gz"
-(cd "$tmp" && tar --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. mkfs codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
+(cd "$tmp" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. mkfs codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
 cat "$tmp/boot/initramfs-virt" > "$tmp/initramfs"
-padding=$(( (4 - $(stat -f %z "$tmp/initramfs") % 4) % 4 ))
+padding=$(( (4 - $(wc -c < "$tmp/initramfs") % 4) % 4 ))
 dd if=/dev/zero bs=1 count="$padding" 2>/dev/null >> "$tmp/initramfs"
 cat "$tmp/overlay" >> "$tmp/initramfs"
 mv -f "$tmp/initramfs" "$out/guest/initramfs"
+if [[ $target_os == linux ]]; then
+    # The guest kernel is arm64 on both supported Linux host architectures.
+    emu=qemu-user-static_8.2.2+ds-0ubuntu1.18_arm64.deb
+    fetch "$emu" 0565144632acc09b92da93e5ef9a2f44fa092797c5b0949744351b184ad948a8 "https://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu/$emu"
+    "$archive_tool" -xOf "$out/cache/$emu" data.tar.zst | "$archive_tool" -xf - -C "$tmp" ./usr/bin/qemu-x86_64-static ./usr/share/doc/qemu-user-static/copyright
+    cp "$tmp/usr/share/doc/qemu-user-static/copyright" "$out/guest/qemu-user-copyright"
+    fetch qemu-COPYING-v8.2.2 6f04ae8364d0079a192b14635f4b1da294ce18724c034c39a6a41d1b09df6100 https://raw.githubusercontent.com/qemu/qemu/v8.2.2/COPYING
+    cp "$out/cache/qemu-COPYING-v8.2.2" "$out/guest/"
+    (cd "$tmp/usr/bin" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf "$out/guest/amd64-initramfs" qemu-x86_64-static)
+    cat >>"$out/guest/SOURCES" <<'EOF'
+Linux guests use Ubuntu's arm64 qemu-x86_64-static from qemu-user-static
+8.2.2+ds-0ubuntu1.18. Its notices accompany this file in qemu-user-copyright
+and qemu-COPYING-v8.2.2. The corresponding source and packaging are at
+https://launchpad.net/ubuntu/+source/qemu/1:8.2.2+ds-0ubuntu1.18
+EOF
+    install -m 755 runtime/linux/codeyard-runtime "$out/codeyard-runtime"
+    exit 0
+fi
 xcrun swiftc -O -target arm64-apple-macos11 -framework Virtualization runtime/macos/*.swift -o "$out/codeyard-runtime"
 codesign --force --sign - --entitlements runtime/macos/virtualization.entitlements "$out/codeyard-runtime"

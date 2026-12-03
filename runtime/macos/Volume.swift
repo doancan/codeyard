@@ -8,7 +8,7 @@ final class Volume {
     let fresh: Bool
     private let lock: FileHandle
 
-    init(directory: URL, readOnly: Bool, templateStore: URL? = nil) throws {
+    init(directory: URL, readOnly: Bool, templateStore: URL? = nil, size: Int64 = 2 << 30) throws {
         let fd = open(directory.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw POSIXError(.EACCES) }
         lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -28,7 +28,7 @@ final class Volume {
                 let disk = open(image.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
                 guard disk >= 0 else { throw POSIXError(.EIO) }
                 defer { close(disk) }
-                guard ftruncate(disk, 2 * 1024 * 1024 * 1024) == 0 else {
+                guard ftruncate(disk, size) == 0 else {
                     unlink(image.path)
                     throw POSIXError(.ENOSPC)
                 }
@@ -71,7 +71,7 @@ final class Volume {
         formatter.executableURL = Bundle.main.executableURL
         formatter.arguments = ["prepare-root-template", staging.path]
         var environment = ProcessInfo.processInfo.environment
-        for key in ["CODEYARD_RUNTIME_MANAGED", "CODEYARD_RUNTIME_ROOT_VOLUME", "CODEYARD_RUNTIME_OVERRIDES", "CODEYARD_RUNTIME_IP", "CODEYARD_RUNTIME_HOSTS", "CODEYARD_RUNTIME_CONTROL", "CODEYARD_RUNTIME_BUILDER", "CODEYARD_RUNTIME_INBOX", "CODEYARD_RUNTIME_NETWORK_NONE"] {
+        for key in ["CODEYARD_RUNTIME_MANAGED", "CODEYARD_RUNTIME_ROOT_VOLUME", "CODEYARD_RUNTIME_OVERRIDES", "CODEYARD_RUNTIME_PROJECT_PORTS", "CODEYARD_RUNTIME_DEFAULT_NAT", "CODEYARD_RUNTIME_HOSTS", "CODEYARD_RUNTIME_CONTROL", "CODEYARD_RUNTIME_BUILDER", "CODEYARD_RUNTIME_INBOX", "CODEYARD_RUNTIME_NETWORK_NONE", "CODEYARD_RUNTIME_ARCHIVE_ONLY", "CODEYARD_RUNTIME_FILE_FD", "CODEYARD_RUNTIME_READONLY_ROOT"] {
             environment.removeValue(forKey: key)
         }
         formatter.environment = environment
