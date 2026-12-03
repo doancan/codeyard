@@ -24,7 +24,7 @@ Disabling the module hides the activity button and closes its page, restoring Ex
 
 ## Local Codeyard Runtime
 
-On Apple Silicon and Linux, the local dashboard lists standalone containers, Compose services grouped by project, cached images, named volumes and project networks. Use **Run image…** to create a managed container, or start, stop and read logs from its row. In the local **Logs** tab, search the latest 64 KiB of output by literal text, or select **All levels** to show only errors and warnings. Search ignores case and works while updates are paused. Opening the page checks the local socket. **Start runtime** starts the engine explicitly.
+On Apple Silicon and Linux, the local dashboard lists standalone containers, Compose services grouped by project, cached images, named volumes and project networks. Use **Run image…** to create a managed container, or start, stop and read logs from its row. In the local **Logs** tab, search the latest 64 KiB of output by literal text, or select **All levels** to show only errors and warnings. Search ignores case and works while updates are paused. Opening the page checks the local socket. **Start runtime** also releases a persistent `engine stop`, wakes the shared VM and resumes eligible workloads. [Editor start test](../scripts/test-runtime-editor-start.py)
 
 On Linux, the Containers page shows the Docker overview until the matching runtime package is installed alongside the source-built editor. On Linux or Apple Silicon with macOS 13 or later, choose **Container actions… → Run with Codeyard Runtime…**
 and enter `alpine echo hello`. In a local folder with a Compose file, **Start Compose Project**
