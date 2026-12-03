@@ -547,6 +547,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
+		// Give a new offline Mac application its own supervised VM so a later
+		// workload can join its network namespace without replacing PID 1.
+		if runtime.GOOS == "darwin" && c.Backend == "dedicated" && s.HostConfig.NetworkMode == "none" &&
+			len(c.mounts()) <= len(e.shared.binds) && e.groupCompatible(c) == nil {
+			c.PeerGroup = c.ID
+		}
 		if err = e.assignNetwork(c); err != nil {
 			problem(w, 400, err)
 			return

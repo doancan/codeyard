@@ -6,7 +6,7 @@ image=${3:-alpine}
 setup=${4:-}
 if [[ -z $setup ]]; then
     setup=standalone
-    if [[ $runner != docker-context && $backend == dedicated ]]; then setup=predeclared; fi
+    if [[ $runner != docker-context && $backend == dedicated && $(uname -s) != Darwin ]]; then setup=predeclared; fi
 fi
 case "$setup" in standalone|predeclared) ;; *) echo "expected standalone or predeclared" >&2; exit 2 ;; esac
 tmp=$(mktemp -d)
@@ -43,6 +43,10 @@ network=$(ns "$owner")
 # PID 1 is sleep in this workload. Its start tick and kernel boot ID identify this instance.
 owner_process() { d exec "$owner" sh -ec 'cat /proc/sys/kernel/random/boot_id; cut -d" " -f22 /proc/1/stat'; }
 original_process=$(owner_process)
+if [[ $runner != docker-context && $backend == dedicated && $setup == standalone ]]; then
+    other_boot=$(d run --rm --network none "${flags[@]}" "$image" cat /proc/sys/kernel/random/boot_id)
+    test "$other_boot" != "${original_process%%$'\n'*}"
+fi
 d exec -d "$owner" nc -ll -s 127.0.0.1 -p 8122 -e cat
 probe_owner() { d exec "$1" sh -ec 'test "$(echo owner-ready | nc -w 2 127.0.0.1 8122)" = owner-ready'; }
 for ((i=0; i<40; i++)); do
