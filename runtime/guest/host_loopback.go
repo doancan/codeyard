@@ -28,14 +28,19 @@ import (
 
 // The helper owns the sockets for one control connection. Closing the host
 // stream releases the listeners and terminates all of its active relays.
-func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, tunnel, ipv6, udp bool) {
+func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, dedicated bool) {
 	gateway := hostGateway()
-	if tunnel {
+	if req.BridgeLoopback {
+		if !dedicated || !defaultNAT() || !req.HostLoopbackTunnel || req.ForwardIPv6 || req.UDP || net.ParseIP(gateway).To4() == nil {
+			return
+		}
+		gateway = "bridge:" + gateway
+	} else if req.HostLoopbackTunnel {
 		gateway = "control"
-		if ipv6 {
+		if req.ForwardIPv6 {
 			gateway = "control6"
 		}
-		if udp {
+		if req.UDP {
 			gateway += "-udp"
 		}
 	} else if net.ParseIP(gateway).To4() == nil {
@@ -44,7 +49,7 @@ func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, 
 	cmd := exec.Command("/codeyard-agent", "host-loopback", gateway)
 	if !dedicated {
 		projectMu.Lock()
-		ns := activeNet[id]
+		ns := activeNet[req.ID]
 		if ns == nil || ns != hostNetworkNS {
 			projectMu.Unlock()
 			return
@@ -64,7 +69,7 @@ func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, 
 	if err != nil {
 		return
 	}
-	if tunnel {
+	if req.HostLoopbackTunnel {
 		cmd.Stdout = output
 	}
 	cmd.Stderr = os.Stderr
@@ -77,6 +82,13 @@ func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, 
 }
 
 func hostLoopback(gateway string) error {
+	bridgeGateway, bridge := strings.CutPrefix(gateway, "bridge:")
+	if bridge {
+		if net.ParseIP(bridgeGateway).To4() == nil {
+			return fmt.Errorf("invalid bridge gateway")
+		}
+		gateway = "control"
+	}
 	var updates io.Reader = os.Stdin
 	dialHost := func(port uint16) (net.Conn, error) {
 		return net.DialTimeout("tcp4", net.JoinHostPort(gateway, strconv.Itoa(int(port))), 3*time.Second)
@@ -114,6 +126,9 @@ func hostLoopback(gateway string) error {
 		return fmt.Errorf("invalid host gateway")
 	}
 	network, local, relay, name := "tcp4", "127.0.0.1", "127.0.0.2", "codeyard_host_loopback"
+	if bridge {
+		local, name = bridgeGateway, "codeyard_bridge_loopback"
+	}
 	if ipv6 {
 		network, local, relay, name = "tcp6", "::1", "fd63:7964::2", "codeyard_host_loopback6"
 	}
@@ -238,7 +253,17 @@ func hostLoopback(gateway string) error {
 				continue
 			}
 			active[p] = &relaySocket{l, uint16(l.Addr().(*net.TCPAddr).Port)}
-			go relayHostListener(l, dial, network, net.JoinHostPort(local, port))
+			target := dial
+			if !bridge {
+				target = func() (net.Conn, error) {
+					peer, err := dialGuestLocal(network, net.JoinHostPort(local, port))
+					if errors.Is(err, syscall.ECONNREFUSED) {
+						return dial()
+					}
+					return peer, err
+				}
+			}
+			go relayHostListener(l, target)
 		}
 		firewall.FlushSet(mapping)
 		entries := make([]nftables.SetElement, 0, len(wanted))
@@ -334,7 +359,7 @@ func dialGuestLocal(network, address string) (net.Conn, error) {
 	return d.Dial(network, address)
 }
 
-func relayHostListener(l net.Listener, dialHost func() (net.Conn, error), network, local string) {
+func relayHostListener(l net.Listener, dial func() (net.Conn, error)) {
 	slots := make(chan struct{}, 128)
 	for {
 		client, err := l.Accept()
@@ -346,10 +371,7 @@ func relayHostListener(l net.Listener, dialHost func() (net.Conn, error), networ
 			go func() {
 				defer func() { <-slots }()
 				defer client.Close()
-				peer, err := dialGuestLocal(network, local)
-				if errors.Is(err, syscall.ECONNREFUSED) {
-					peer, err = dialHost()
-				}
+				peer, err := dial()
 				if err != nil {
 					return
 				}

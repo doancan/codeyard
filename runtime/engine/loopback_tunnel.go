@@ -22,7 +22,7 @@ import (
 
 // lsof field output includes the owner, so the engine's own VM port
 // forwards can be excluded without probing or opening any service.
-func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]uint16) ([]uint16, error) {
+func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]uint16, bridge bool) ([]uint16, error) {
 	if runtime.GOOS == "linux" {
 		return hostLoopbackPorts(network, known)
 	}
@@ -60,7 +60,7 @@ func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]u
 		}
 		address, _, connected := strings.Cut(name, "->")
 		host, port, err := net.SplitHostPort(address)
-		if err != nil || (host != loopback && host != "*") {
+		if err != nil || (host != loopback && (bridge || host != "*")) {
 			continue
 		}
 		n, err := strconv.ParseUint(port, 10, 16)
@@ -84,7 +84,7 @@ func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]u
 	return slices.Compact(ports), nil
 }
 
-func serveLoopbackTunnel(ctx context.Context, socket, id, network string) {
+func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge bool) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return
@@ -93,7 +93,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id, network string) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	// Binary yamux frames immediately follow the JSON object.
-	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: true, HostLoopbackTunnel: true, ForwardIPv6: strings.HasSuffix(network, "6"), UDP: strings.HasPrefix(network, "udp")})
+	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: !bridge, BridgeLoopback: bridge, HostLoopbackTunnel: true, ForwardIPv6: strings.HasSuffix(network, "6"), UDP: strings.HasPrefix(network, "udp")})
 	if err != nil {
 		return
 	}
@@ -169,7 +169,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id, network string) {
 	defer ticker.Stop()
 	known := map[string]uint16{}
 	for {
-		ports, err := tunnelLoopbackPorts(ctx, network, known)
+		ports, err := tunnelLoopbackPorts(ctx, network, known, bridge)
 		if err == nil {
 			mu.Lock()
 			allowed = ports

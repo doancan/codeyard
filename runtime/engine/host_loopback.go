@@ -73,7 +73,7 @@ func hostLoopbackPorts(network string, known map[string]uint16) ([]uint16, error
 	return slices.Compact(ports), nil
 }
 
-func exposeHostLoopback(socket string, participant func() string, done <-chan struct{}, network string) {
+func exposeHostLoopback(socket string, participant func() string, done <-chan struct{}, network string, bridge bool) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return
 	}
@@ -88,7 +88,7 @@ func exposeHostLoopback(socket string, participant func() string, done <-chan st
 	}()
 	if runtime.GOOS == "darwin" || network != "tcp4" {
 		for ctx.Err() == nil {
-			serveLoopbackTunnel(ctx, socket, participant(), network)
+			serveLoopbackTunnel(ctx, socket, participant(), network, bridge)
 			select {
 			case <-ctx.Done():
 				return

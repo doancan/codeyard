@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -681,6 +682,8 @@ func (e *engine) start(c *container) (err error) {
 	} else if c.Spec.HostConfig.NetworkMode == "host" {
 		startVMLoopback(c.control, func() string { return c.ID }, c.done)
 		go publishVMHostPorts(c.control, c.ID, c.done)
+	} else if runtime.GOOS == "darwin" && e.implicitBridge(c) != nil && c.Spec.Labels[machineLabel] == "" && os.Getenv("CODEYARD_BRIDGE_HOST_LOOPBACK") != "off" {
+		go exposeHostLoopback(c.control, func() string { return c.ID }, c.done, "tcp4", true)
 	}
 	go func() {
 		err := cmd.Wait()
