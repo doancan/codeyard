@@ -230,7 +230,7 @@ func withWorkloadLayers(req shared.Request, use func(workloadLayers) (int, error
 		if err := os.Mkdir(upperBase, 0700); err != nil {
 			return 125, err
 		}
-		if err := mountDisk(filepath.Join("/root-disks", req.RootID, "ext4.disk"), upperBase); err != nil {
+		if err := mountRootDisk(filepath.Join("/root-disks", req.RootID, "ext4.disk"), upperBase); err != nil {
 			return 125, err
 		}
 		defer unix.Unmount(upperBase, 0)

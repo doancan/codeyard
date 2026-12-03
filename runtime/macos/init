@@ -154,6 +154,7 @@ if [ -f /codeyard-shared ]; then
     ln -s /bin/busybox /shared-system/sbin/modprobe
     if [ -f /etc/resolv.conf ]; then cp /etc/resolv.conf /shared-system/resolv.conf; fi
     if [ -f /codeyard-file-port ]; then cp /codeyard-file-port /shared-system/; fi
+    if [ -f /codeyard-root-bytes ]; then cp /codeyard-root-bytes /shared-system/; fi
     cp /runc /codeyard-agent /shared-system/
     # runc exec joins the container mount namespace. Give that namespace a
     # mount-backed system root before any containers start.
@@ -185,6 +186,7 @@ if [ -f /codeyard-root ]; then
     fi
     mkdir /container-disk
     mount -t ext4 "$root_device" /container-disk
+    if [ -f /codeyard-root-bytes ]; then /codeyard-agent grow-root /container-disk; fi
     if [ ! -d /container-disk/rootfs ]; then
         rm -rf /container-disk/preparing
         mkdir /container-disk/preparing

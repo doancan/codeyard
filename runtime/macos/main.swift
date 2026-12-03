@@ -141,6 +141,25 @@ do {
     options.shares.removeAll(where: \.named)
     var volumes: [Volume] = []
     let environment = ProcessInfo.processInfo.environment
+    let kubernetes = environment["CODEYARD_RUNTIME_K3S"] == "1"
+    struct VMSettings: Decodable { let cpus: Int; let memoryMiB: UInt64; let swapMiB: UInt64?; let diskGiB: Int64? }
+    let settings: VMSettings
+    if kubernetes || preparingTemplate {
+        settings = VMSettings(cpus: kubernetes ? 2 : 1, memoryMiB: kubernetes ? 3072 : 1024, swapMiB: nil, diskGiB: nil)
+    } else {
+        let query = Process()
+        query.executableURL = engine
+        query.arguments = ["vm-settings"]
+        let output = Pipe()
+        query.standardOutput = output
+        try query.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        query.waitUntilExit()
+        guard query.terminationStatus == 0 else { fail("could not read VM settings") }
+        settings = try JSONDecoder().decode(VMSettings.self, from: data)
+        volumeBytes = max(2, settings.diskGiB ?? 2) << 30
+        try archive.write(contentsOf: entry("codeyard-root-bytes", Data(String(volumeBytes).utf8)))
+    }
     if let rootVolume = preparingTemplate ? arguments[1] : environment["CODEYARD_RUNTIME_ROOT_VOLUME"] {
         let store = environment["CODEYARD_RUNTIME_STORE"].map { URL(fileURLWithPath: $0) }
         let disk = try Volume(directory: URL(fileURLWithPath: rootVolume), readOnly: false, templateStore: preparingTemplate ? nil : store, size: volumeBytes)
@@ -196,7 +215,6 @@ do {
         setup += "setup_workload_cgroup\n"
         setup += "/sbin/modprobe vmw_vsock_virtio_transport\nsetup_workload_terminal\n"
     }
-    let kubernetes = environment["CODEYARD_RUNTIME_K3S"] == "1"
     let applicationUSB = !shared && !preparingTemplate && !kubernetes &&
         environment["CODEYARD_RUNTIME_BUILDER"] != "1" && environment["CODEYARD_RUNTIME_CONTROL"] != nil
     if #available(macOS 15, *), applicationUSB {
@@ -279,26 +297,9 @@ do {
         config.usbControllers = [VZXHCIControllerConfiguration()]
     }
     config.bootLoader = boot
-    var swapMiB: UInt64 = 0
-    if kubernetes || preparingTemplate {
-        config.cpuCount = kubernetes ? 2 : 1
-        config.memorySize = kubernetes ? 3 << 30 : 1 << 30
-    } else {
-        struct VMSettings: Decodable { let cpus: Int; let memoryMiB: UInt64; let swapMiB: UInt64? }
-        let query = Process()
-        query.executableURL = engine
-        query.arguments = ["vm-settings"]
-        let output = Pipe()
-        query.standardOutput = output
-        try query.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        query.waitUntilExit()
-        guard query.terminationStatus == 0 else { fail("could not read VM settings") }
-        let settings = try JSONDecoder().decode(VMSettings.self, from: data)
-        config.cpuCount = settings.cpus
-        config.memorySize = settings.memoryMiB << 20
-        swapMiB = settings.swapMiB ?? 0
-    }
+    config.cpuCount = settings.cpus
+    config.memorySize = settings.memoryMiB << 20
+    let swapMiB = settings.swapMiB ?? 0
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
     if kubernetes, let raw = environment["CODEYARD_RUNTIME_CLUSTER_MAC"], let address = VZMACAddress(string: raw) {

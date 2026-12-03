@@ -178,7 +178,7 @@ setup_workload_terminal
     x86 = arch == "amd64" and not builder and (guest / "x86_64/Image").is_file()
     if x86:
         guest = guest / "x86_64"
-    args, swap_mib = qemu_args(kubernetes, x86=x86)
+    args, resources = qemu_args(kubernetes, x86=x86)
     if not kubernetes and os.environ.get("CODEYARD_RUNTIME_BUILDER") != "1":
         args += ["-device", "qemu-xhci,id=cyusb", "-qmp", "unix:../usb.sock,server=on,wait=off"]
         entries["codeyard-setup"] += "setup_workload_usb\n"
@@ -219,7 +219,14 @@ setup_workload_terminal
     with ExitStack() as locks:
         lock = locks.enter_context((root_volume / ".lock").open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        drive(args, writable_disk(root_volume, (8 if kubernetes else 2) << 30), "rootdisk", False)
+        size = (8 if kubernetes else max(2, resources.get("diskGiB", 2))) << 30
+        disk = writable_disk(root_volume, size)
+        if not kubernetes:
+            entries["codeyard-root-bytes"] = str(size)
+            if disk.stat().st_size < size:
+                with disk.open("r+b") as image_file:
+                    image_file.truncate(size)
+        drive(args, disk, "rootdisk", False)
         entries["codeyard-root"] = "fresh_root=0\nroot_device=/dev/" + ("vdb" if image.get("Disk") else "vda") + "\n"
         archive_storage = []
         def storage_step(command):
@@ -294,7 +301,7 @@ umount /inbox
         if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
             entries["codeyard-file-port"] = ""
         initrd = prepare_initrd(guest, stage, entries, amd64=not x86 and (arch == "amd64" or builder))
-        return launch(args, swap_mib, stage, initrd, network_fds, os.environ["CODEYARD_RUNTIME_CONTROL"], kernel=guest / "Image")
+        return launch(args, resources.get("swapMiB", 0), stage, initrd, network_fds, os.environ["CODEYARD_RUNTIME_CONTROL"], kernel=guest / "Image")
 
 
 def qemu_args(kubernetes=False, x86=False):
@@ -308,12 +315,12 @@ def qemu_args(kubernetes=False, x86=False):
         subprocess.check_output([ENGINE, "vm-settings"]))
     args += ["-machine", board + ",accel=" + ("kvm" if accelerated else "tcg"),
              "-cpu", "host" if accelerated else cpu, "-m", str(resources["memoryMiB"]), "-smp", str(resources["cpus"])]
-    return args, resources.get("swapMiB", 0)
+    return args, resources
 
 
 def shared_guest(stage, control):
     store = Path(os.environ["CODEYARD_RUNTIME_STORE"])
-    args, swap_mib = qemu_args()
+    args, resources = qemu_args()
     drive(args, Path(os.environ["CODEYARD_RUNTIME_IMAGE_CACHE"]), "imagecache", False)
     args += ["-netdev", "user,id=nat", "-device", "virtio-net-pci,netdev=nat,romfile="]
     network_fds = ()
@@ -331,8 +338,9 @@ def shared_guest(stage, control):
     entries = {"codeyard-shared": "", "codeyard-shared-serial": "", "codeyard-args": "set -- shared\n"}
     if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
         entries["codeyard-file-port"] = ""
+    entries["codeyard-root-bytes"] = str(max(2, resources.get("diskGiB", 2)) << 30)
     initrd = prepare_initrd(BASE / "guest", stage, entries, shared=True, amd64=True)
-    return launch(args, swap_mib, stage, initrd, network_fds, control, "shared-serial-proxy")
+    return launch(args, resources.get("swapMiB", 0), stage, initrd, network_fds, control, "shared-serial-proxy")
 
 
 def launch(args, swap_mib, stage, initrd, network_fds, control, proxy_command="serial-proxy", kernel=BASE / "guest/Image"):

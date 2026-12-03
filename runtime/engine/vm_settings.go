@@ -15,6 +15,7 @@ import (
 type vmSettings struct {
 	CPUs      int   `json:"cpus"`
 	MemoryMiB int64 `json:"memoryMiB"`
+	DiskGiB   int64 `json:"diskGiB,omitempty"`
 	SwapMiB   int64 `json:"swapMiB,omitempty"`
 }
 
@@ -35,6 +36,9 @@ func (s vmSettings) validate() error {
 	}
 	if s.SwapMiB < 0 || s.SwapMiB > 1<<20 {
 		return fmt.Errorf("VM swap must be between 0 and 1048576 MiB")
+	}
+	if s.DiskGiB != 0 && (s.DiskGiB < 2 || s.DiskGiB > 1024) {
+		return fmt.Errorf("VM root disk must be between 2 and 1024 GiB, or 0 for the default")
 	}
 	return nil
 }
@@ -82,6 +86,12 @@ func (s vmSettings) effective() (vmSettings, error) {
 			return s, fmt.Errorf("CODEYARD_VM_SWAP_MIB: %w", err)
 		}
 	}
+	if raw, ok := os.LookupEnv("CODEYARD_VM_DISK_GIB"); ok {
+		s.DiskGiB, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return s, fmt.Errorf("CODEYARD_VM_DISK_GIB: %w", err)
+		}
+	}
 	return s, s.validate()
 }
 
@@ -120,11 +130,12 @@ func vmSettingsCLI(root string, args []string) error {
 		flags.IntVar(&s.CPUs, "cpus", s.CPUs, "virtual CPUs per VM")
 		flags.Int64Var(&s.MemoryMiB, "memory-mib", s.MemoryMiB, "guest memory in MiB")
 		flags.Int64Var(&s.SwapMiB, "swap-mib", s.SwapMiB, "temporary disk-backed swap per VM in MiB")
+		flags.Int64Var(&s.DiskGiB, "disk-gib", s.DiskGiB, "minimum persistent container root size in GiB")
 		if err = flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NFlag() == 0 || flags.NArg() != 0 {
-			return fmt.Errorf("usage: vm-settings set [--cpus N] [--memory-mib N] [--swap-mib N]")
+			return fmt.Errorf("usage: vm-settings set [--cpus N] [--memory-mib N] [--swap-mib N] [--disk-gib N]")
 		}
 		if err = s.validate(); err != nil {
 			return err

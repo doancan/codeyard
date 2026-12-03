@@ -36,6 +36,12 @@ final class Volume {
         }
         var metadata = stat()
         guard lstat(image.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+        if templateStore != nil && !readOnly && metadata.st_size < size {
+            let disk = open(image.path, O_RDWR | O_NOFOLLOW)
+            guard disk >= 0 else { throw POSIXError(.EIO) }
+            defer { close(disk) }
+            guard ftruncate(disk, size) == 0 else { throw POSIXError(.ENOSPC) }
+        }
         fresh = metadata.st_blocks == 0
         attachment = try VZDiskImageStorageDeviceAttachment(url: image, readOnly: readOnly)
     }
