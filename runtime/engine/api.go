@@ -579,6 +579,10 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
+		if err = e.assignBridgeLinks(c); err != nil {
+			problem(w, 400, err)
+			return
+		}
 		if c.Backend == "native" && !c.joinsNetwork() && c.Spec.HostConfig.NetworkMode != "none" && c.Spec.HostConfig.NetworkMode != "host" {
 			if c.NetworkID == "" {
 				problem(w, 400, "native networking requires none or a bridge")
@@ -778,6 +782,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			state["Health"] = c.Health
 		}
 		config := c.Spec
+		config.HostConfig.Links = e.inspectBridgeLinks(c)
 		command := append(append([]string{}, config.Entrypoint...), config.Cmd...)
 		path := ""
 		args := []string{}

@@ -56,6 +56,7 @@ func (m mount) subpath() string {
 
 type hostConfig struct {
 	ConsoleSize [2]uint16
+	Links       []string          `json:",omitempty"`
 	ExtraHosts  []string          `json:",omitempty"`
 	Tmpfs       map[string]string `json:",omitempty"`
 	shared.DNSConfig
@@ -138,8 +139,9 @@ type container struct {
 	snapshotting                      bool
 	restarting                        bool
 	ID, Name, Status                  string
-	PeerGroup                         string `json:",omitempty"`
-	Backend                           string `json:",omitempty"`
+	BridgeLinks                       []bridgeLink `json:",omitempty"`
+	PeerGroup                         string       `json:",omitempty"`
+	Backend                           string       `json:",omitempty"`
 	Created                           time.Time
 	Started, Finished                 time.Time
 	OOMKilled                         bool `json:",omitempty"`
@@ -501,6 +503,9 @@ func (e *engine) start(c *container) (err error) {
 			e.finish(c, 125)
 		}
 	}()
+	if err := e.checkBridgeLinks(c); err != nil {
+		return err
+	}
 	if c.Backend == "native" {
 		return e.startNative(c)
 	}
@@ -849,6 +854,9 @@ func (e *engine) remove(c *container, volumes bool) error {
 	}
 	if e.containers[c.ID] != c {
 		return nil
+	}
+	if err := e.rememberRemovedLinkTarget(c); err != nil {
+		return err
 	}
 	c.cancelRetry()
 	if c.sharedGuest() {
