@@ -11,7 +11,15 @@ pub(super) struct Scan {
     result: Option<Result<Reports, String>>,
 }
 
+#[derive(Clone)]
+pub(super) enum ScanRequest {
+    Run,
+    Latest,
+    Saved(PathBuf),
+}
+
 struct Reports {
+    selected: usize,
     history: Vec<ReportEntry>,
     layers: Vec<String>,
     instructions: Vec<String>,
@@ -141,13 +149,13 @@ fn severity_rank(level: &str) -> usize {
     }
 }
 
-fn reports(id: &str, run: bool) -> Result<Reports, String> {
+fn reports(id: &str, request: ScanRequest) -> Result<Reports, String> {
     let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
     let invoke = |args: &[&str]| {
         let out = std::process::Command::new(&helper).args(args).output().map_err(|e| e.to_string())?;
         if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
     };
-    if run {
+    if matches!(request, ScanRequest::Run) {
         invoke(&["scan", id])?;
     }
     let history: Vec<ReportEntry> = serde_json::from_slice(&invoke(&["scan", "--history", "--json", id])?).map_err(|e| e.to_string())?;
@@ -155,13 +163,19 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
     let mut layers = Vec::new();
     let mut instructions = Vec::new();
     let mut matches_build_image = false;
-    if let Some(latest) = history.first() {
+    let selected = match request {
+        ScanRequest::Saved(path) => {
+            history.iter().position(|entry| entry.path == path).ok_or_else(|| crate::i18n::t("This scan is no longer available.").to_owned())?
+        }
+        _ => 0,
+    };
+    if let Some(entry) = history.get(selected) {
         #[derive(Deserialize)]
         struct Report {
             matches: Vec<Finding>,
             source: Option<serde_json::Value>,
         }
-        let file = std::fs::File::open(&latest.path).map_err(|e| e.to_string())?;
+        let file = std::fs::File::open(&entry.path).map_err(|e| e.to_string())?;
         let report: Report = serde_json::from_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
         if let Some(target) = report.source.as_ref().and_then(|s| s.get("target"))
             && let Some(config_id) = target["imageID"].as_str()
@@ -181,7 +195,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
         findings.sort_by_key(|f| severity_rank(&f.vulnerability.severity));
     }
     let fixable_count = findings.iter().filter(|f| !f.vulnerability.fix_versions().is_empty()).count();
-    Ok(Reports { history, layers, instructions, matches_build_image, fixable_count, findings })
+    Ok(Reports { selected, history, layers, instructions, matches_build_image, fixable_count, findings })
 }
 
 fn download_sbom(source: &Path) -> io::Result<PathBuf> {
@@ -206,14 +220,14 @@ fn download_sbom(source: &Path) -> io::Result<PathBuf> {
 }
 
 impl Workbench {
-    pub(super) fn load_scan(&mut self, id: String, run: bool, cx: &mut Context<Self>) {
+    pub(super) fn load_scan(&mut self, id: String, request: ScanRequest, cx: &mut Context<Self>) {
         let scan = self.remote.docker.local.scans.entry(id.clone()).or_default();
         if scan.task.is_some() {
             return;
         }
         let work = cx.background_executor().spawn({
             let id = id.clone();
-            async move { reports(&id, run) }
+            async move { reports(&id, request) }
         });
         scan.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -237,9 +251,11 @@ impl Workbench {
             return view.child(crate::i18n::t("Loading scan results…"));
         }
         let mut actions = div().flex().flex_wrap().gap(px(8.));
-        for (key, label, run) in [("image-scan", crate::i18n::t("Scan image"), true), ("scan-history", crate::i18n::t("Scan history"), false)] {
+        for (key, label, request) in
+            [("image-scan", crate::i18n::t("Scan image"), ScanRequest::Run), ("scan-history", crate::i18n::t("Scan history"), ScanRequest::Latest)]
+        {
             let id = id.to_owned();
-            actions = actions.child(control(key.into(), label, label.into(), false, p, cx, move |w, _, cx| w.load_scan(id.clone(), run, cx)));
+            actions = actions.child(control(key.into(), label, label.into(), false, p, cx, move |w, _, cx| w.load_scan(id.clone(), request.clone(), cx)));
         }
         view = view.child(actions);
         let Some(scan) = scan else { return view };
@@ -251,7 +267,13 @@ impl Workbench {
         if data.history.is_empty() {
             return view.child(crate::i18n::t("No scans yet."));
         }
-        let summary = crate::i18n::tf("Latest scan · {} matches", &[&data.findings.len()]);
+        let summary = if data.selected == 0 {
+            crate::i18n::tf("Latest scan · {} matches", &[&data.findings.len()])
+        } else if data.findings.len() == 1 {
+            crate::i18n::tf("Scan from {} · 1 match", &[&data.history[data.selected].created])
+        } else {
+            crate::i18n::tf("Scan from {} · {} matches", &[&data.history[data.selected].created, &data.findings.len()])
+        };
         view =
             view.child(div().relative().child(summary.clone()).child(crate::a11y_controls::said(surface, "scan-summary", accesskit::Role::Heading, summary)));
         const PAGE_SIZE: usize = 5;
@@ -360,6 +382,17 @@ impl Workbench {
         }
         for (i, entry) in data.history.iter().enumerate() {
             let mut row = div().flex().flex_wrap().gap(px(8.));
+            if data.history.len() > 1 {
+                let selected = data.selected == i;
+                let label = if selected { crate::i18n::t("Showing findings") } else { crate::i18n::t("View findings") };
+                let path = entry.path.clone();
+                let image_id = id.to_owned();
+                row = row.child(control(format!("view-findings-{i}"), label, format!("{label} {}", entry.created), selected, p, cx, move |w, _, cx| {
+                    if !selected {
+                        w.load_scan(image_id.clone(), ScanRequest::Saved(path.clone()), cx);
+                    }
+                }));
+            }
             for (key, label, path) in
                 [("open-scan", crate::i18n::t("Open scan report"), Some(&entry.path)), ("open-sbom", crate::i18n::t("Open SBOM"), entry.sbom.as_ref())]
             {
