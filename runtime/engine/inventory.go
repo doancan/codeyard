@@ -33,6 +33,7 @@ type inventoryRow struct {
 }
 
 type inventory struct {
+	ClusterID                             string `json:",omitempty"`
 	Builds                                []buildRecord
 	BuildHistoryError                     string `json:",omitempty"`
 	Containers, Images, Volumes, Networks []inventoryRow
@@ -69,6 +70,9 @@ func (e *engine) inventory() (inventory, error) {
 	var active []string
 	dedicated := map[string]string{}
 	for _, c := range e.containers {
+		if c.Name == clusterName && c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
+			result.ClusterID = c.ID
+		}
 		if c.sharedGuest() && c.Status == "running" {
 			active = append(active, c.ID)
 		} else if c.Status == "running" && c.control != "" {

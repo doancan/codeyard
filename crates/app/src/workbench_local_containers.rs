@@ -4,6 +4,8 @@ use super::*;
 mod batch;
 #[path = "workbench_runtime_builds.rs"]
 mod builds;
+#[path = "workbench_runtime_cluster.rs"]
+mod cluster;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
 #[path = "workbench_runtime_panes.rs"]
@@ -29,6 +31,7 @@ enum Section {
     Volumes,
     Networks,
     Builds,
+    Kubernetes,
 }
 
 impl Section {
@@ -37,7 +40,7 @@ impl Section {
             Self::Containers => "runtime-cube",
             Self::Compose | Self::Images | Self::Builds => "runtime-stack",
             Self::Volumes => "runtime-volume",
-            Self::Networks => "runtime-network",
+            Self::Networks | Self::Kubernetes => "runtime-network",
         }
     }
 
@@ -49,6 +52,7 @@ impl Section {
             Self::Volumes => crate::i18n::t("Volumes"),
             Self::Networks => crate::i18n::t("Networks"),
             Self::Builds => crate::i18n::t("Builds"),
+            Self::Kubernetes => "Kubernetes",
         }
     }
 }
@@ -86,6 +90,8 @@ impl InventoryColumn {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Inventory {
+    #[serde(rename = "ClusterID")]
+    cluster_id: Option<String>,
     containers: Vec<Row>,
     images: Vec<Row>,
     volumes: Vec<Row>,
@@ -184,6 +190,7 @@ struct Location {
 
 #[derive(Default)]
 pub struct Local {
+    cluster_pods: Option<(String, String)>,
     pull: pull::Pull,
     scans: std::collections::HashMap<String, scan::Scan>,
     image_history: Option<image_detail::History>,
@@ -298,6 +305,7 @@ impl CreateForm {
 
 pub(super) enum Request {
     Refresh,
+    Cluster(cluster::Action),
     Batch(Vec<batch::Item>),
     ClearBuildCache,
     ImageHistory(String),
@@ -365,6 +373,7 @@ impl LogTail {
 }
 
 struct Snapshot {
+    cluster_pods: Option<(String, String)>,
     image_history: Option<image_detail::History>,
     inventory: Result<Option<Inventory>, String>,
     logs: Option<(String, LogTail)>,
@@ -561,7 +570,10 @@ impl Workbench {
             }
         }
         strip = strip.child(div().flex_1());
-        if listing && let Some(field) = self.remote.docker.monitor.browser.field.clone() {
+        if listing
+            && section != Section::Kubernetes
+            && let Some(field) = self.remote.docker.monitor.browser.field.clone()
+        {
             strip = strip.child(div().w(px(290.)).min_w_0().child(super::container_monitor_glue::search_field("runtime-search", field, p, cx)));
         }
         strip = strip.child(icon_action("container-tools".into(), "sliders", crate::i18n::t("Container actions…").into(), muted, p, cx, |w, win, cx| {
@@ -628,7 +640,7 @@ impl Workbench {
                 }
                 let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
-            } else if section != Section::Builds {
+            } else if !matches!(section, Section::Builds | Section::Kubernetes) {
                 if section == Section::Images && local.inventory.is_some() && local.pull.task.is_none() && local.pull.reference.is_none() {
                     let label = crate::i18n::t("Pull image…");
                     head = head.child(control("pull-open".into(), label, label.into(), true, p, cx, |w, win, cx| {
@@ -665,7 +677,7 @@ impl Workbench {
         if !folded {
             tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER")); // i18n-keep: product name
         }
-        for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks, Section::Builds] {
+        for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks, Section::Builds, Section::Kubernetes] {
             let key = format!("runtime-tab-{}", tab as usize);
             let count = local.inventory.as_ref().map(|i| match tab {
                 Section::Containers => i.containers.iter().filter(|c| c.project.is_empty()).count(),
@@ -674,6 +686,7 @@ impl Workbench {
                 Section::Volumes => i.volumes.len(),
                 Section::Networks => i.networks.len(),
                 Section::Builds => i.builds.len(),
+                Section::Kubernetes => usize::from(i.cluster_id.is_some()),
             });
             let el = div()
                 .id(SharedString::from(key.clone()))
@@ -1120,6 +1133,7 @@ impl Workbench {
                 Section::Images => &data.images,
                 Section::Volumes => &data.volumes,
                 Section::Networks => &data.networks,
+                Section::Kubernetes => return shell(view.child(list.child(self.cluster_view(data, p, cx)))),
                 Section::Builds => return shell(view.child(list.child(builds::history(data, &self.remote.docker.monitor.browser.query, p, cx)))),
             };
             let query = self.remote.docker.monitor.browser.query.trim().to_lowercase();
@@ -1440,6 +1454,7 @@ impl Workbench {
                         Section::Volumes => crate::i18n::t("No named volumes"),
                         Section::Networks => crate::i18n::t("No project networks"),
                         Section::Builds => crate::i18n::t("No builds yet."),
+                        Section::Kubernetes => crate::i18n::t("No local cluster"),
                     }
                 };
                 list = list.child(
