@@ -227,7 +227,11 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 
 	// Check the entire reachable graph before a RUN can change anything.
 	commands := make(map[*parser.Node]instructions.Command)
+	imageLookups := 0
 	for _, stage := range chain {
+		if stage.parent < 0 && stage.base != "scratch" {
+			imageLookups++
+		}
 		for _, node := range stage.nodes {
 			reason := func(detail string) error { return requireBuildKit(fmt.Sprintf("line %d: %s", node.StartLine, detail)) }
 			switch strings.ToUpper(node.Value) {
@@ -251,12 +255,20 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 					return reason(detail)
 				}
 			case *instructions.CopyCommand:
+				if _, internal := stage.sources[c.From]; c.From != "" && !internal {
+					imageLookups++
+				}
 				if unsupportedCopyOptions(c) {
 					return reason("COPY options")
 				}
 			}
 			commands[node] = command
 		}
+	}
+
+	const maxImageLookups = 512
+	if imageLookups > maxImageLookups {
+		return fmt.Errorf("native build requires %d image lookups; maximum is %d", imageLookups, maxImageLookups)
 	}
 
 	lock, err := lockImages(root, false)

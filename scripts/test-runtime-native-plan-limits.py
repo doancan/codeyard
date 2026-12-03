@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Exercise whole-Dockerfile limits through the public native builder."""
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -37,7 +39,34 @@ def main(runtime):
                 assert history["State"] == "succeeded" and image == result.stdout.strip() == history["ImageID"]
                 blob, = (store / "images").glob("*.oci/blobs/sha256/" + image.removeprefix("sha256:"))
                 assert json.loads(blob.read_bytes())["config"]["Labels"]["marker"] == "accepted"
-        print("Native build produced the selected image at both limits and rejected both overflows")
+        # Every reachable external FROM and COPY reads the store, even for a
+        # repeated tag. COPY between stages, local COPY and scratch do not.
+        (context / "marker").write_bytes(b"lookup boundary")
+        dockerfile = context / "Dockerfile"
+        dockerfile.write_text("FROM scratch\nCOPY marker /marker\n")
+        subprocess.run([runtime, "build", "--builder", "native", "-q", "-t", "lookup-base:test", str(context)], env=env, check=True, capture_output=True)
+        stages = ["FROM missing-unused:test AS unused", "COPY --from=missing-source:test /ignored /ignored",
+                  "FROM lookup-base:test AS s0", "COPY --from=lookup-base:test /marker /observed"]
+        for n in range(1, 511):
+            stages += [f"FROM lookup-base:test AS s{n}", f"COPY --from=s{n-1} /observed /observed"]
+        stages += ["FROM s510 AS chosen", "COPY marker /local"]
+        dockerfile.write_text("\n".join(stages) + "\n")
+        build = [runtime, "build", "--builder", "native", "--target", "chosen", "--iidfile", str(iid), "-q", str(context)]
+        subprocess.run(build, env=env, check=True, capture_output=True)
+        image = iid.read_text().strip()
+        blob, = (store / "images").glob("*.oci/blobs/sha256/" + image.removeprefix("sha256:"))
+        layout = blob.parents[2]
+        index = json.loads((layout / "index.json").read_bytes())
+        manifest = json.loads((blob.parent / index["manifests"][0]["digest"].removeprefix("sha256:")).read_bytes())
+        for layer, member in zip(manifest["layers"][-2:], ["observed", "local"]):
+            data = (blob.parent / layer["digest"].removeprefix("sha256:")).read_bytes()
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                assert archive.extractfile(member).read() == b"lookup boundary"
+        with dockerfile.open("a") as out:
+            out.write("COPY --from=missing-overflow:test /marker /over\n")
+        result = subprocess.run(build, env=env, capture_output=True, text=True)
+        assert result.returncode and "513 image lookups; maximum is 512" in result.stderr and not iid.exists()
+        print("Native builds passed at the stage, instruction and image lookup limits and rejected each overflow")
 
 
 if __name__ == "__main__":
