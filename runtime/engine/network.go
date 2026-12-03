@@ -120,14 +120,15 @@ func (e *engine) assignNetwork(c *container) error {
 	}
 	points := c.Spec.NetworkingConfig.EndpointsConfig
 	if name == "host" {
-		if c.Backend != "native" {
-			return fmt.Errorf("host networking requires the native Linux runtime")
+		if c.Backend != "native" && (c.Backend != "dedicated" || !c.supportsWorkloadControls() || c.Spec.Labels[machineLabel] != "") {
+			return fmt.Errorf("host networking requires a dedicated application VM or native Linux container")
 		}
 		for key, ep := range points {
 			if key != "host" || ep != nil && (ep.IPAMConfig != nil || len(ep.Aliases) > 0) {
 				return fmt.Errorf("host networking cannot be combined with project endpoints")
 			}
 		}
+		c.DefaultNAT = c.Backend == "dedicated"
 		return nil
 	}
 	if c.joinsNetwork() {
