@@ -26,6 +26,11 @@ func (e *engine) removeNetwork(n *projectNetwork) error {
 	if t := e.shared.trunk; t != nil {
 		t.detach(n)
 	}
+	for _, m := range e.groups {
+		if m.trunk != nil {
+			m.trunk.detach(n)
+		}
+	}
 	delete(e.networks, n.ID)
 	e.networkEvent(n, "destroy", "")
 	return nil

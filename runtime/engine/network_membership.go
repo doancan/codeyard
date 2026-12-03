@@ -121,7 +121,7 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 				tag = c.trunk.tag(n)
 			}
 		} else if c.sharedGuest() && action == "connect" {
-			tag, err = e.shared.projectTag(n)
+			tag, err = e.guestMachine(c).projectTag(n)
 		}
 		if err == nil {
 			egress := e.needsEgress(c, after)

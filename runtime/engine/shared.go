@@ -229,7 +229,7 @@ func (m *sharedMachine) projectTag(n *projectNetwork) (uint16, error) {
 
 // Auto-remove containers normally use RAM, but a copy before start can create a persistent upper layer.
 func (e *engine) sharedRoot(c *container, create bool) (string, error) {
-	dir := filepath.Join(e.root, "shared-roots", c.ID)
+	dir := e.guestRoot(c)
 	disk := filepath.Join(dir, "ext4.disk")
 	if _, err := os.Stat(disk); err == nil {
 		return c.ID, nil
@@ -251,6 +251,10 @@ func (e *engine) sharedRoot(c *container, create bool) (string, error) {
 func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) error {
 	img, err := readImage(filepath.Join(e.root, "images"), c.ImageID)
 	if err != nil {
+		return err
+	}
+	vm := e.guestMachine(c)
+	if err := e.prepareGuestImage(c, img); err != nil {
 		return err
 	}
 	user := c.Spec.User
@@ -318,36 +322,36 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{OmitBridgeIPv4: e.networks[ep.NetworkID].omitBridgeIPv4(), IsolatePeers: e.networks[ep.NetworkID].isolatePeers(), MTU: e.networks[ep.NetworkID].mtu(), Internal: e.networks[ep.NetworkID].Internal, IPv6CIDR: ep.ipv6CIDR(e.networks[ep.NetworkID]), Network: ep.NetworkID, Address: ep.IPAddress, Gateway: gw.String(), Prefix: prefix.Bits()})
 		}
 	}
-	release, err := e.lockVolumes(&e.shared, volumes)
+	release, err := e.lockVolumes(vm, volumes)
 	if err != nil {
 		file.Close()
 		return err
 	}
 	req.Volumes = append(volumes, files...)
-	conn, err := e.shared.acquire(e)
+	conn, err := vm.acquire(e)
 	if err != nil {
 		file.Close()
 		release()
 		return err
 	}
-	req.ReportPrepared = e.shared.supportsPrepared
-	if req.HostNetwork && !e.shared.supportsHostNetwork {
+	req.ReportPrepared = vm.supportsPrepared
+	if req.HostNetwork && !vm.supportsHostNetwork {
 		err = fmt.Errorf("the shared guest does not support host networking")
-	} else if req.NetworkPeer != "" && !e.shared.supportsNetworkPeer {
+	} else if req.NetworkPeer != "" && !vm.supportsNetworkPeer {
 		err = fmt.Errorf("the shared guest does not support joining container network namespaces")
 	}
 	if networkOwner.Spec.HostConfig.NetworkMode != "none" {
-		req.HostGateway = e.shared.gateway
+		req.HostGateway = vm.gateway
 	}
 	if c.NetworkID != "" {
 		req.Internal = e.networks[c.NetworkID].Internal
-		req.ProjectTag, err = e.shared.projectTag(e.networks[c.NetworkID])
+		req.ProjectTag, err = vm.projectTag(e.networks[c.NetworkID])
 		for i := range req.AdditionalNetworks {
 			if err != nil {
 				break
 			}
 			ep := &req.AdditionalNetworks[i]
-			ep.Tag, err = e.shared.projectTag(e.networks[ep.Network])
+			ep.Tag, err = vm.projectTag(e.networks[ep.Network])
 		}
 	}
 	if err == nil && (req.ProjectDNS || len(req.ExtraHosts) > 0) {
@@ -356,15 +360,15 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 	if err != nil {
 		conn.Close()
 		file.Close()
-		e.shared.release()
+		vm.release()
 		release()
 		return err
 	}
-	unregister, err := e.shared.registerBinds(req.Volumes)
+	unregister, err := vm.registerBinds(req.Volumes)
 	if err != nil {
 		conn.Close()
 		file.Close()
-		e.shared.release()
+		vm.release()
 		release()
 		return err
 	}
@@ -374,7 +378,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		conn.Close()
 		file.Close()
 		unregister()
-		e.shared.release()
+		vm.release()
 		release()
 		return err
 	}
@@ -383,7 +387,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		conn.Close()
 		file.Close()
 		unregister()
-		e.shared.release()
+		vm.release()
 		release()
 	}
 	c.Finished = time.Time{}

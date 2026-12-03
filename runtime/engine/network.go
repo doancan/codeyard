@@ -136,7 +136,11 @@ func (e *engine) assignNetwork(c *container) error {
 		if peer == nil {
 			return fmt.Errorf("network namespace container not found: %s", c.networkPeer())
 		}
-		if !(c.sharedGuest() && peer.sharedGuest() || c.Backend == "native" && peer.Backend == "native") {
+		if c.Backend == "dedicated" && peer.Backend == "dedicated" {
+			if err := e.assignDedicatedPeer(c, peer); err != nil {
+				return err
+			}
+		} else if !(c.sharedGuest() && peer.sharedGuest() && peer.PeerGroup == "" || c.Backend == "native" && peer.Backend == "native") {
 			return fmt.Errorf("joining a container network namespace requires two shared workloads or two native Linux workloads")
 		}
 		h := c.Spec.HostConfig
@@ -355,7 +359,7 @@ func (e *engine) writeContainerHosts(c *container) error {
 	}
 	dir := e.path(c, "dns")
 	if c.sharedGuest() {
-		dir = filepath.Join(e.root, "shared-roots", c.ID, "dns")
+		dir = filepath.Join(e.guestRoot(c), "dns")
 	}
 	if c.Backend == "native" {
 		var gateway string

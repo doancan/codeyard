@@ -75,3 +75,24 @@ if docker start "$sidecar" >/dev/null 2>&1; then
     exit 1
 fi
 echo 'Compose sidecar loopback, namespace identity, rename, namespace lifetime across restart and stopped owner verified'
+
+if [[ "$PEER_RUNTIME_BACKEND" == dedicated ]]; then
+    printf 'saved in owner root\n' >"$tmp/marker"
+    docker cp "$tmp/marker" "$main:/peer-marker"
+    "$engine" shutdown
+    "$engine" start
+    docker start "$main" "$sidecar" >/dev/null
+    docker exec "$sidecar" sh -ec "$echo_check"
+    test "$(docker exec "$main" cat /peer-marker)" = 'saved in owner root'
+    boot=$(docker exec "$main" cat /proc/sys/kernel/random/boot_id)
+    test "$(docker exec "$sidecar" cat /proc/sys/kernel/random/boot_id)" = "$boot"
+    other=$(docker run --rm --network none --label io.codeyard.runtime=shared alpine cat /proc/sys/kernel/random/boot_id)
+    test "$other" != "$boot"
+    docker commit "$main" peer-snapshot:local >/dev/null
+    test "$(docker run --rm --network "container:$main" peer-snapshot:local cat /peer-marker)" = 'saved in owner root'
+    docker rm -f "$main" >/dev/null
+    docker exec "$sidecar" sh -ec "$side_echo"
+    docker rm -f "$sidecar" >/dev/null
+    test ! -e "$CODEYARD_RUNTIME_STORE/peer-groups/$main"
+    echo 'Dedicated group persistence, separate kernel, image access and final cleanup verified'
+fi

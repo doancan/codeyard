@@ -123,7 +123,7 @@ func (e *engine) pruneContainers(w http.ResponseWriter, r *http.Request) {
 		if (c.Status != "created" && c.Status != "exited") || c.retry != nil || c.restarting || c.snapshotting || c.archiveDone != nil || !filters.matches(c.Created, c.Spec.Labels) {
 			continue
 		}
-		size := e.containerDiskBytes(c.ID)
+		size := e.containerDiskBytes(c.ID, e.guestRoot(c))
 		if err := e.remove(c, false); err != nil {
 			problem(w, 500, err)
 			return

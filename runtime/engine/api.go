@@ -617,6 +617,11 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 500, err)
 			return
 		}
+		if err = e.activatePeerOwner(c); err != nil {
+			e.remove(c, true)
+			problem(w, 500, err)
+			return
+		}
 		e.emit(c, "create")
 		reply(w, 201, object{"Id": id, "Warnings": []string{}})
 	case path == "/containers/prune" && method == "POST":
@@ -1085,12 +1090,17 @@ func serve(root string, args []string) error {
 		return err
 	}
 	e := &engine{root: root, runner: filepath.Join(filepath.Dir(exe), "codeyard-runtime"), containers: make(map[string]*container)}
-	defer e.shared.close()
+	defer e.closeGuests()
 	if err := e.load(); err != nil {
 		return err
 	}
 	if err := e.loadNetworks(); err != nil {
 		return err
+	}
+	for _, c := range e.containers {
+		if err := e.activatePeerOwner(c); err != nil {
+			return err
+		}
 	}
 	router, err := startDomainRouter(e)
 	if err != nil {

@@ -63,7 +63,7 @@ func (e *engine) diskUsage(w http.ResponseWriter, r *http.Request) {
 		if requested("container") {
 			row := e.containerSummary(c)
 			var writable int64
-			if size := e.containerDiskBytes(c.ID); size != nil {
+			if size := e.containerDiskBytes(c.ID, e.guestRoot(c)); size != nil {
 				writable = *size
 			}
 			row["SizeRw"] = writable
