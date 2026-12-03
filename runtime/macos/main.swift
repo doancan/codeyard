@@ -302,8 +302,17 @@ do {
     let swapMiB = settings.swapMiB ?? 0
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
+    var natAddress: NATAddress?
     if kubernetes, let raw = environment["CODEYARD_RUNTIME_CLUSTER_MAC"], let address = VZMACAddress(string: raw) {
         network.macAddress = address
+    } else if !offline || shared {
+        do {
+            let lease = try NATAddress.acquire(defaultAddress: network.macAddress)
+            network.macAddress = lease.address
+            natAddress = lease
+        } catch {
+            fputs("codeyard-runtime: could not retain NAT address: \(error.localizedDescription)\n", stderr)
+        }
     }
     config.networkDevices = offline && !shared ? [] : [network]
     if projectPorts != nil || (shared && environment["CODEYARD_RUNTIME_SHARED_TRUNK"] == "1") {
@@ -475,7 +484,7 @@ do {
             finish(125)
         }
     }
-    withExtendedLifetime((machine, guest, forwarders, signals, volumes, bindWatcher, filePort, memoryRequests)) { dispatchMain() }
+    withExtendedLifetime((machine, guest, forwarders, signals, volumes, bindWatcher, filePort, memoryRequests, natAddress)) { dispatchMain() }
 } catch {
     fputs("codeyard-runtime: \(error.localizedDescription)\n", stderr)
     finish(125)

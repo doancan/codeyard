@@ -131,6 +131,8 @@ explicit absolute host directory over VirtioFS. The runtime store defaults to
 `~/Library/Application Support/Codeyard/runtime`. Set `CODEYARD_RUNTIME_STORE`
 to an absolute directory to use a separate store.
 
+On Apple Silicon, concurrent NAT adapters use distinct MAC addresses. When a VM exits, a later VM can reuse its MAC and DHCP lease across runtime stores. Kubernetes keeps its cluster-specific MAC.
+
 A dedicated VM has one CPU, 1 GiB of memory and an outbound NAT interface. Published TCP
 ports default to IPv4 loopback. Each Compose project network has a separate
 Ethernet switch, with service names and aliases supplied via a read-only hosts
