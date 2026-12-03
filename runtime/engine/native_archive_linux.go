@@ -56,6 +56,10 @@ func nativeRootTransfer(ctx context.Context, root *os.File, method, path string,
 		cmd.SysProcAttr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Geteuid(), Size: 1}}
 		cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getegid(), Size: 1}}
 	}
+	return runNativeTransfer(cmd, in, out)
+}
+
+func runNativeTransfer(cmd *exec.Cmd, in io.Reader, out io.Writer) (bool, error) {
 	result := &archiveOutput{Writer: out}
 	cmd.Stdin, cmd.Stdout = in, result
 	var msg boundedArchiveError

@@ -15,10 +15,27 @@ id=$(docker create "${native[@]}" -v transfer:/data --mount type=volume,src=tran
     echo native >>/data/nested/runs
     test -f /mirror/runs
     if touch /mirror/forbidden; then exit 1; fi')
+echo offline >"$tmp/input"
+docker cp "$tmp/input" "$id:/data/nested/offline"
+docker cp "$id:/mirror/offline" "$tmp/result"
+cmp "$tmp/input" "$tmp/result"
+if docker cp "$tmp/input" "$id:/mirror/denied"; then exit 1; fi
+test "$(docker inspect -f '{{.State.Status}}' "$id")" = created
 for run in 1 2; do
     docker start "$id" >/dev/null
     test "$(docker wait "$id")" = 0
 done
+docker cp "$id:/mirror/runs" "$tmp/runs"
+test "$(wc -l <"$tmp/runs")" = 2
+test "$(docker inspect -f '{{.State.Status}}' "$id")" = exited
+ro=$(docker create "${native[@]}" --read-only -v transfer:/storage "$image" true)
+docker cp "$tmp/input" "$ro:/storage/allowed"
+if docker cp "$tmp/input" "$ro:/forbidden"; then exit 1; fi
+if docker cp "$ro:/storage/missing" "$tmp/missing"; then exit 1; fi
+docker export -o "$tmp/export.tar" "$ro"
+if tar -tf "$tmp/export.tar" storage/allowed >/dev/null 2>&1; then exit 1; fi
+test -z "$(find "$tmp/store/containers/$ro" -name '.native-volumes-*' -print -quit)"
+docker rm "$ro" >/dev/null
 anonymous=$(docker create "${native[@]}" -v /scratch "$image" sh -ec 'echo retained >>/scratch/history; cat /scratch/history')
 for run in 1 2; do
     docker start "$anonymous" >/dev/null
