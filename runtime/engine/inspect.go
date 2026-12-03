@@ -110,7 +110,11 @@ func (c *container) mounts() []mount {
 		if strings.HasPrefix(parts[0], "/") {
 			kind = "bind"
 		}
-		mounts = append(mounts, mount{Type: kind, Source: parts[0], Target: parts[1], ReadOnly: len(parts) == 3 && parts[2] == "ro"})
+		m := mount{Type: kind, Source: parts[0], Target: parts[1], ReadOnly: len(parts) == 3 && slices.Contains(strings.Split(parts[2], ","), "ro")}
+		if kind == "bind" {
+			m.BindOptions = &bindOptions{CreateMountpoint: true}
+		}
+		mounts = append(mounts, m)
 	}
 	return mounts
 }
