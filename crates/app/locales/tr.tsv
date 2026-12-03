@@ -5829,3 +5829,9 @@ Scan from {} · {} matches	{} tarihli tarama · {} bulgu
 View findings	Bulguları görüntüle
 Showing findings	Bulgular gösteriliyor
 Scan from {} · 1 match	{} tarihli tarama · 1 bulgu
+DNS port	DNS bağlantı noktası
+DNS disabled	DNS kapalı
+Apply DNS port	DNS bağlantı noktasını uygula
+Disable DNS	DNS’i kapat
+Choose a DNS port between 1 and 65535.	1 ile 65535 arasında bir DNS bağlantı noktası seçin.
+Copy .codeyard.local CA path	.codeyard.local CA yolunu kopyala

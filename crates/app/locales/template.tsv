@@ -128,6 +128,7 @@ Add to Watch
 Add worktree	
 Add “{}” to the dictionary	
 Added	
+Added by this build	
 Added remote {}	
 Added with cargo add	
 Added worktree {}: open it with Git: Open Worktree…	
@@ -205,6 +206,7 @@ Applied {}
 Apply	
 Apply (keep the stash)	
 Apply .editorconfig files (indent, line endings, final newline…)	
+Apply DNS port	
 Apply Selected	
 Apply Stash…	
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	
@@ -484,6 +486,7 @@ Choose
 Choose a CSV or JSON Lines file.	
 Choose a CSV or JSON Lines file…	
 Choose a Codeyard connection template…	
+Choose a DNS port between 1 and 65535.	
 Choose a Docker environment	
 Choose a PEM CA certificate…	
 Choose a PEM certificate file no larger than 32 KiB.	
@@ -818,6 +821,7 @@ Copied {}.
 Copied “{}” ({}) to {}	
 Copied: {}	
 Copy	
+Copy .codeyard.local CA path	
 Copy Address	
 Copy All Problems	
 Copy CA certificate path	
@@ -1046,6 +1050,8 @@ Customize
 Cut	
 DDL preview	
 DEV	
+DNS disabled	
+DNS port	
 Daily	
 Dark	
 Data	
@@ -1212,6 +1218,7 @@ Direct connection with client certificate
 Disable	
 Disable All Breakpoints	
 Disable Breakpoint	
+Disable DNS	
 Disable background scheduling	
 Disable runtime startup at sign-in	
 Disabled	
@@ -1280,6 +1287,7 @@ Downloading needs the connection to {}, which failed: use Reconnect first.
 Downloading the pinned Node.js runtime…	
 Downloading the {0} dictionary (about {1} MB)…	
 Downloading works with a connected SSH host: connect first (⌃R).	
+Downloads folder unavailable	
 Download…	
 Draft	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
@@ -1704,6 +1712,7 @@ Forwarded Ports
 Forwarded port	
 Free some space and try again.	
 Friday	
+From the base image	
 From the registry “{}”: not looked up.	
 From the {0} registry, published by {1}	
 General	
@@ -2088,6 +2097,7 @@ Latest 300 lines; refreshed with resource snapshots.
 Latest scan · {} matches	
 Launch Profile…	
 Launch configuration	
+Layer {}	
 Learn	
 Leave out animations: the blinking cursor, spinners and sliding panels (auto: follow the system setting)	
 Left is writable	
@@ -2630,6 +2640,7 @@ Open Launch Configuration
 Open Merge Editor	
 Open Project	
 Open Recent	
+Open SBOM	
 Open SSH Config File	
 Open Settings (JSON)	
 Open Setup Instructions	
@@ -3398,6 +3409,7 @@ Rust: Show rust-analyzer Status
 Rust: View HIR	
 Rust: View MIR	
 Rust: View Syntax Tree	
+SBOM saved to {}	
 SQL	
 SQL DEFAULT	
 SQL NULL	
@@ -3438,6 +3450,7 @@ Save
 Save All	
 Save As…	
 Save File	
+Save SBOM to Downloads	
 Save SQL draft…	
 Save Workspace As… needs a folder on this computer.	
 Save another connection for this database engine to compare schemas.	
@@ -3482,6 +3495,8 @@ Saving database connection…
 Saving files before debugging…	
 Saving…	
 Scan Again	
+Scan from {} · 1 match	
+Scan from {} · {} matches	
 Scan history	
 Scan image	
 Scheduled backups can run while Codeyard is closed and you are signed in.	
@@ -3673,6 +3688,7 @@ Show these lines
 Show type and parameter name hints from the language server	
 Show who last changed the cursor line (and when) at the end of the line	
 Showing 24 of {} groups.	
+Showing findings	
 Showing the first 1,000 tables and views.	
 Showing the first 100,000 files of a very large folder	
 Showing the first {} rows	
@@ -4396,6 +4412,7 @@ This repository has no remote.
 This repository has no remote. Add one with Git: Add Remote…	
 This repository uses Git LFS, but git-lfs is not installed on this host.	
 This saved connection changed. Reconnect and try again.	
+This scan is no longer available.	
 This search belongs to {0} on {1}, which this window does not show. Results cannot be opened or replaced here.	
 This session is unavailable for the selected account and project.	
 This tab cannot move to that window: its folder is on another machine.	
@@ -4636,6 +4653,7 @@ Versions
 View	
 View File History	
 View definition unavailable to this connection.	
+View findings	
 View: Close All Editors	
 View: Close Empty Editor Group	
 View: Close Other Editors	
@@ -5438,6 +5456,7 @@ your words
 {} license	
 {} line picked|{} lines picked	
 {} line|{} lines	
+{} matches · {} with a fix	
 {} match|{} matches	
 {} migration item omitted from this view|{} migration items omitted from this view	
 {} min read	
@@ -5626,16 +5645,3 @@ your words
 ★ Added to favorites: {}	
 ★ Favorites	
 ✗ {} failed	
-From the base image	
-Added by this build	
-Layer {}	
-Open SBOM	
-Downloads folder unavailable	
-Save SBOM to Downloads	
-SBOM saved to {}	
-{} matches · {} with a fix	
-This scan is no longer available.	
-Scan from {} · {} matches	
-View findings	
-Showing findings	
-Scan from {} · 1 match	

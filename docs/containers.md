@@ -40,7 +40,7 @@ In **Containers → VM resources**, set the vCPU count, RAM, swap and minimum ro
 
 In **Images → Registry settings**, enter Docker Hub mirror URLs in the order the engine should try them. For a private registry with a self-signed certificate, enter its host and port or an IPv4 or IPv6 network in the unverified TLS field. A network entry applies to registry addresses written as IP literals. Pull once from that IP and port before using it in a Dockerfile build. Separate entries with commas and choose **Apply**. Clear an entry and apply again to remove it.
 
-In **Networks → Local domains**, set the HTTP and HTTPS ports and choose **Apply**. The active ports appear above the fields. **Copy CA certificate path** gives you the certificate for clients such as curl. **Disable** releases both ports.
+In **Networks → Local domains**, set the HTTP and HTTPS ports and choose **Apply**. The active ports appear above the fields. **Copy CA certificate path** gives you the certificate for clients such as curl. **Disable** releases both ports. Set **DNS port** and choose **Apply DNS port** to serve container names over local DNS. Use **Copy .codeyard.local CA path** for HTTPS clients accessing those aliases. **Disable DNS** releases the DNS port independently of the HTTP and HTTPS ports.
 
 ## Engine selection and prerequisites
 

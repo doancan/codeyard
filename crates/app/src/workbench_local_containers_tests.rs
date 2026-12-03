@@ -567,6 +567,43 @@ fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
         .unwrap();
     assert!(res.status.success(), "{}", String::from_utf8_lossy(&res.stderr));
     assert_eq!(res.stdout, b"ui-web\n");
+    let occupied = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let dns_port = occupied.local_addr().unwrap().port();
+    wb.update(cx, |w, cx| {
+        let field = w.remote.docker.local.domains.as_ref().unwrap().dns_field.as_ref().unwrap();
+        field.update(cx, |f, cx| f.set_text(&dns_port.to_string(), cx));
+    });
+    press(cx, "domains-dns-apply");
+    crate::qa_integration_tests::wait_secs(cx, 15, "occupied DNS port reported", |cx| cx.debug_bounds("domains-error").is_some());
+    drop(occupied);
+    press(cx, "domains-dns-apply");
+    press(cx, "domains-dns-ca");
+    let alias_ca = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+    assert_eq!(std::path::Path::new(&alias_ca), store.join("https-codeyard-local-ca/ca.pem"));
+    let alias = std::process::Command::new("curl")
+        .args([
+            "-fsS",
+            "--noproxy",
+            "*",
+            "--max-time",
+            "5",
+            "--cacert",
+            &alias_ca,
+            "--resolve",
+            &format!("ui-web.codeyard.local:{}:127.0.0.1", ports[1]),
+            &format!("https://ui-web.codeyard.local:{}/", ports[1]),
+        ])
+        .output()
+        .unwrap();
+    assert!(alias.status.success(), "{}", String::from_utf8_lossy(&alias.stderr));
+    assert_eq!(alias.stdout, b"ui-web\n");
+    press(cx, "domains-close");
+    press(cx, "domains-open");
+    press(cx, "domains-dns-off");
+    crate::qa_integration_tests::wait_secs(cx, 15, "DNS listener released", |cx| {
+        cx.debug_bounds("domains-dns-disabled").is_some() && std::net::TcpStream::connect(("127.0.0.1", dns_port)).is_err()
+    });
+    assert!(std::net::TcpStream::connect(("127.0.0.1", ports[1])).is_ok());
     press(cx, "domains-off");
     crate::qa_integration_tests::wait_secs(cx, 15, "router ports released", |cx| {
         cx.debug_bounds("domains-disabled").is_some() && std::net::TcpStream::connect(("127.0.0.1", ports[0])).is_err()
