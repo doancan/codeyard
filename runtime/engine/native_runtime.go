@@ -420,6 +420,27 @@ func (e *engine) startNative(c *container) (result error) {
 				closeNetwork()
 			}
 		}()
+		for _, m := range c.mounts() {
+			if m.Type != "volume" {
+				continue
+			}
+			driver, err := e.readVolume(m.Source)
+			if err != nil {
+				return err
+			}
+			if driver.Options["type"] != "nfs" {
+				continue
+			}
+			// Descriptor 5 carries the trunk. Only NFS needs the engine network.
+			hostNet, err := os.Open("/proc/self/ns/net")
+			if err != nil {
+				return err
+			}
+			defer hostNet.Close()
+			cmd.ExtraFiles = append(cmd.ExtraFiles, hostNet)
+			cmd.Args = append(cmd.Args, "nfs")
+			break
+		}
 	}
 	controlDir, err := os.MkdirTemp("/tmp", "cy-oci-exec-")
 	if err != nil {
@@ -570,7 +591,7 @@ func (e *engine) startNative(c *container) (result error) {
 
 // The owning Engine closes stdin on exit. Queue signals received while runc
 // is creating its namespaces and terminate the workload on lost ownership.
-func superviseNative(root, id string, network bool) (int, error) {
+func superviseNative(root, id string, network, nfs bool) (int, error) {
 	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" {
 		return 125, fmt.Errorf("invalid container ID")
 	}
@@ -581,6 +602,11 @@ func superviseNative(root, id string, network bool) (int, error) {
 	}
 	syscall.CloseOnExec(4)
 	defer ready.Close()
+	var hostNet *os.File
+	if nfs {
+		hostNet = os.NewFile(6, "engine network namespace")
+		syscall.CloseOnExec(6)
+	}
 	if network {
 		var gate [1]byte
 		if _, err := io.ReadFull(os.Stdin, gate[:]); err != nil || gate[0] != 1 {
@@ -598,7 +624,10 @@ func superviseNative(root, id string, network bool) (int, error) {
 		return 125, err
 	}
 	defer closeSocket()
-	bundle, release, err := nativeLaunchBundle(root, dir)
+	bundle, release, err := nativeLaunchBundle(root, dir, hostNet)
+	if hostNet != nil {
+		hostNet.Close()
+	}
 	if err != nil {
 		return 125, err
 	}

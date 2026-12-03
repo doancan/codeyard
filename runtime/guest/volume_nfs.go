@@ -18,14 +18,7 @@ func mountNFS(v shared.Volume) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	flags := uintptr(unix.MS_NODEV | unix.MS_NOSUID)
-	if v.NFS.ReadOnly {
-		flags |= unix.MS_RDONLY
-	}
-	if v.NFS.NoAtime {
-		flags |= unix.MS_NOATIME
-	}
-	if err = unix.Mount(v.NFS.Device, dir, "nfs", flags, v.NFS.Options); err != nil {
+	if err = v.NFS.Mount(dir); err != nil {
 		os.Remove(dir)
 		return "", nil, fmt.Errorf("mount NFS export %s: %w", v.NFS.Device, err)
 	}

@@ -38,6 +38,9 @@ func run() error {
 	if len(os.Args) >= 3 && os.Args[1] == "native-health-command" {
 		return nativeHealthCommand(os.Args[2:])
 	}
+	if len(os.Args) == 3 && os.Args[1] == "native-mount-nfs" {
+		return nativeMountNFS(os.Args[2])
+	}
 	if len(os.Args) == 5 && os.Args[1] == "native-volume-archive" {
 		err := nativeVolumeArchive(os.Args[2], os.Args[3], os.Args[4])
 		if err == os.ErrNotExist {
@@ -91,8 +94,14 @@ func run() error {
 	} else if !filepath.IsAbs(root) {
 		return fmt.Errorf("CODEYARD_RUNTIME_STORE must be an absolute directory")
 	}
-	if (len(os.Args) == 3 || len(os.Args) == 4 && os.Args[3] == "network") && os.Args[1] == "native-supervise" {
-		code, err := superviseNative(root, os.Args[2], len(os.Args) == 4)
+	if len(os.Args) >= 3 && os.Args[1] == "native-supervise" {
+		args := os.Args[3:]
+		network := slices.Equal(args, []string{"network"})
+		nfs := slices.Equal(args, []string{"network", "nfs"})
+		if len(args) > 0 && !network && !nfs {
+			return fmt.Errorf("invalid native supervisor arguments")
+		}
+		code, err := superviseNative(root, os.Args[2], network || nfs, nfs)
 		if err != nil {
 			return err
 		}

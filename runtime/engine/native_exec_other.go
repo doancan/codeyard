@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 )
 
@@ -11,7 +12,7 @@ func nativeExecListener(root, id string, network bool) (string, func(), error) {
 	return "", nil, fmt.Errorf("native exec requires Linux")
 }
 
-func nativeLaunchBundle(root, dir string) (string, func(), error) {
+func nativeLaunchBundle(root, dir string, hostNet *os.File) (string, func(), error) {
 	return "", nil, fmt.Errorf("native volumes require Linux")
 }
 
@@ -20,3 +21,5 @@ func isolateNativeNetwork(cmd *exec.Cmd) {}
 func nativeHealthCommand(args []string) error {
 	return fmt.Errorf("native health checks require Linux")
 }
+
+func nativeMountNFS(target string) error { return fmt.Errorf("native NFS requires Linux") }
