@@ -34,6 +34,8 @@ See the [runtime guide](../runtime/README.md) for supported operations, storage 
 
 In a running container’s **Files** tab, use **Download…** beside a file and choose a local folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt.
 
+In **Networks → Local domains**, set the HTTP and HTTPS ports and choose **Apply**. The active ports appear above the fields. **Copy CA certificate path** gives you the certificate for clients such as curl. **Disable** releases both ports.
+
 ## Engine selection and prerequisites
 
 In a local workspace, Connect and service-log actions first show the engines supported on this platform,

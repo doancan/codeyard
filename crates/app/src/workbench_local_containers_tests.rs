@@ -501,6 +501,45 @@ fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
         .unwrap();
     assert!(response.status.success(), "{}", String::from_utf8_lossy(&response.stderr));
     assert_eq!(response.stdout, b"ui-web\n");
+    let press = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, "domain router control", |cx| cx.debug_bounds(id).is_some());
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-4");
+    press(cx, "domains-open");
+    crate::qa_integration_tests::wait_secs(cx, 15, "router settings loaded", |cx| cx.debug_bounds("domains-apply").is_some());
+    let plain = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let secure = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let ports = [plain.local_addr().unwrap().port(), secure.local_addr().unwrap().port()];
+    drop(plain);
+    wb.update(cx, |w, cx| {
+        let fields = w.remote.docker.local.domains.as_ref().unwrap().fields.as_ref().unwrap();
+        for (field, port) in fields.iter().zip(ports) {
+            field.update(cx, |f, cx| f.set_text(&port.to_string(), cx));
+        }
+    });
+    press(cx, "domains-apply");
+    crate::qa_integration_tests::wait_secs(cx, 15, "occupied port reported", |cx| cx.debug_bounds("domains-error").is_some());
+    drop(secure);
+    press(cx, "domains-apply");
+    press(cx, "domains-close");
+    press(cx, "domains-open");
+    crate::qa_integration_tests::wait_secs(cx, 15, "active router reloaded", |cx| cx.debug_bounds("domains-ca").is_some());
+    let res = std::process::Command::new("curl")
+        .args(["-fsS", "--max-time", "5", "--noproxy", "*", "--cacert"])
+        .arg(store.join("https-ca/ca.pem"))
+        .args(["--resolve", &format!("ui-web.localhost:{}:127.0.0.1", ports[1]), &format!("https://ui-web.localhost:{}/", ports[1])])
+        .output()
+        .unwrap();
+    assert!(res.status.success(), "{}", String::from_utf8_lossy(&res.stderr));
+    assert_eq!(res.stdout, b"ui-web\n");
+    press(cx, "domains-off");
+    crate::qa_integration_tests::wait_secs(cx, 15, "router ports released", |cx| {
+        cx.debug_bounds("domains-disabled").is_some() && std::net::TcpStream::connect(("127.0.0.1", ports[0])).is_err()
+    });
+    assert!(std::net::TcpStream::connect(("127.0.0.1", ports[0])).is_err());
     assert!(std::process::Command::new(engine).arg("shutdown").status().unwrap().success());
 }
 

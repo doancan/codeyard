@@ -542,6 +542,7 @@ Choose schemas
 Choose the SQLite value type	
 Choose the backup folder…	
 Choose the local environment. Development and Staging enable reviewed write actions.	
+Choose two different ports between 1 and 65535.	
 Choose…	
 Choosing a CA certificate…	
 Clean up untagged images	
@@ -819,6 +820,7 @@ Copied: {}
 Copy	
 Copy Address	
 Copy All Problems	
+Copy CA certificate path	
 Copy Call Stack	
 Copy Commit Hash	
 Copy DDL	
@@ -1830,8 +1832,10 @@ HEAD is detached, not on a branch: check out a branch, or create one at this com
 HEAD ↔ Staged	
 HIR of {}	
 HOME is not set	
+HTTP port	
 HTTP: Send Request	
 HTTP: Show Last Response Headers	
+HTTPS port	
 Hard reset to {}?	
 Has unsaved changes the language server has not seen: save or revert it first.	
 Has unsaved changes: save or revert it first.	
@@ -2145,6 +2149,7 @@ Local History is off for this file.
 Local History: Delete…	
 Local History: {0} copies deleted, {1} could not be deleted.	
 Local changes would be overwritten: commit or stash them first.	
+Local domains	
 Local history	
 Local port {} is busy	
 Local time is not available on this system	
