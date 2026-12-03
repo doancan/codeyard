@@ -5820,3 +5820,6 @@ From the base image	Taban imajdan
 Added by this build	Bu derlemede eklendi
 Layer {}	Katman {}
 Open SBOM	SBOM’u aç
+Downloads folder unavailable	İndirilenler klasörüne erişilemiyor
+Save SBOM to Downloads	SBOM’u İndirilenler’e kaydet
+SBOM saved to {}	SBOM şuraya kaydedildi: {}

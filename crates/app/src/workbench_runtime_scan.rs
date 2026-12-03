@@ -1,5 +1,6 @@
 use super::*;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct Scan {
@@ -171,6 +172,27 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
     Ok(Reports { history, layers, instructions, matches_build_image, fixable_count, findings })
 }
 
+fn download_sbom(source: &Path) -> io::Result<PathBuf> {
+    let downloads = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+        .ok_or_else(|| io::Error::other(crate::i18n::t("Downloads folder unavailable")))?;
+    let scan = source.parent().and_then(Path::file_name).and_then(|s| s.to_str()).ok_or_else(|| io::Error::other("Missing scan identifier"))?;
+    let mut input = std::fs::File::open(source)?;
+    std::fs::create_dir_all(&downloads)?;
+    let mut staged = tempfile::NamedTempFile::new_in(&downloads)?;
+    io::copy(&mut input, &mut staged)?;
+    for n in 1_u64.. {
+        let name = if n == 1 { format!("scan-{scan}.cdx.json") } else { format!("scan-{scan} ({n}).cdx.json") };
+        let destination = downloads.join(name);
+        match staged.persist_noclobber(&destination) {
+            Ok(_) => return Ok(destination),
+            Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => staged = err.file,
+            Err(err) => return Err(err.error),
+        }
+    }
+    Err(io::Error::other("No available SBOM filename"))
+}
+
 impl Workbench {
     pub(super) fn load_scan(&mut self, id: String, run: bool, cx: &mut Context<Self>) {
         let scan = self.remote.docker.local.scans.entry(id.clone()).or_default();
@@ -334,6 +356,21 @@ impl Workbench {
                 row = row.child(control(format!("{key}-{i}"), label, accessible, false, p, cx, move |w, win, cx| match host::try_local() {
                     Ok(local) => w.open_file_on(Arc::new(local), path.to_string_lossy().into_owned(), win, cx),
                     Err(err) => w.notify(NoticeSource::App, Notice::Error(err.to_string().into())),
+                }));
+            }
+            if let Some(path) = entry.sbom.clone() {
+                let label = crate::i18n::t("Save SBOM to Downloads");
+                row = row.child(control(format!("download-sbom-{i}"), label, format!("{label} {}", entry.created), false, p, cx, move |_, _, cx| {
+                    let path = path.clone();
+                    let save = cx.background_executor().spawn(async move { download_sbom(&path) });
+                    cx.spawn(async move |this, cx| {
+                        let notice = match save.await {
+                            Ok(path) => Notice::Info(crate::i18n::tf("SBOM saved to {}", &[&path.display()]).into()),
+                            Err(err) => Notice::Error(err.to_string().into()),
+                        };
+                        this.update(cx, |w, _| w.notify(NoticeSource::App, notice)).ok();
+                    })
+                    .detach();
                 }));
             }
             view = view.child(row.child(entry.created.clone()));
