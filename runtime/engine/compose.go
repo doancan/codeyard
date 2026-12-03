@@ -151,6 +151,9 @@ func installContext(root string) error {
 			return fmt.Errorf("existing codeyard Docker context points to %s", strings.TrimSpace(string(current)))
 		}
 	}
+	if err := configureDockerPlugins(false); err != nil {
+		return err
+	}
 	fmt.Println("docker --context codeyard")
 	return nil
 }
