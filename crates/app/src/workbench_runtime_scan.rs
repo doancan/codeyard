@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub(super) struct Scan {
     page: usize,
     fixable_only: bool,
+    open_description: Option<usize>,
     task: Option<gpui::Task<()>>,
     result: Option<Result<Reports, String>>,
 }
@@ -34,6 +35,7 @@ struct Finding {
 struct Vulnerability {
     id: String,
     severity: String,
+    description: Option<String>,
     #[serde(rename = "dataSource")]
     data_source: Option<String>,
     fix: Option<Fix>,
@@ -183,6 +185,7 @@ impl Workbench {
             this.update(cx, |w, cx| {
                 let scan = w.remote.docker.local.scans.entry(id).or_default();
                 scan.page = 0;
+                scan.open_description = None;
                 scan.result = Some(result);
                 scan.task = None;
                 cx.notify();
@@ -226,6 +229,7 @@ impl Workbench {
             if let Some(scan) = w.remote.docker.local.scans.get_mut(&filter_id) {
                 scan.fixable_only = !scan.fixable_only;
                 scan.page = 0;
+                scan.open_description = None;
                 cx.notify();
             }
         }));
@@ -238,6 +242,7 @@ impl Workbench {
                 paging = paging.child(control(key.into(), label, label.into(), false, p, cx, move |w, _, cx| {
                     if let Some(scan) = w.remote.docker.local.scans.get_mut(&id) {
                         scan.page = page;
+                        scan.open_description = None;
                         cx.notify();
                     }
                 }));
@@ -274,6 +279,7 @@ impl Workbench {
             }
             let text = format!("{} · {} · {package}", f.vulnerability.severity, f.vulnerability.id);
             let key = format!("scan-match-{i}");
+            let mut row = div().flex().flex_wrap().gap(px(6.));
             if let Some(url) = f.vulnerability.advisory() {
                 let selector = format!("scan-advisory-{i}");
                 let link = div()
@@ -284,10 +290,38 @@ impl Workbench {
                     .underline()
                     .child(f.vulnerability.id.clone());
                 let link = click_on(link, Control::new(surface, key, accesskit::Role::Link, text), cx, move |_, _, _, cx| cx.open_url(url.as_str()));
-                view = view.child(div().flex().flex_wrap().gap(px(6.)).child(f.vulnerability.severity.clone()).child(link).child(package));
+                row = row.child(f.vulnerability.severity.clone()).child(link).child(package);
             } else {
-                view = view.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(surface, key, accesskit::Role::Label, text)));
+                row = row.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(surface, key, accesskit::Role::Label, text)));
             }
+            if let Some(description) = f.vulnerability.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let expanded = scan.open_description == Some(i);
+                let label = crate::i18n::t("Description");
+                let selector = format!("scan-description-{i}");
+                let action =
+                    Control::new(surface, selector.clone(), accesskit::Role::Button, format!("{label} · {} · {}", f.vulnerability.id, f.artifact.name))
+                        .expanded(expanded);
+                let button =
+                    super::super::container_monitor_glue::button(SharedString::from(selector.clone()), label, p).debug_selector(move || selector.clone());
+                let id = id.to_owned();
+                row = row.child(click_on(button, action, cx, move |w, _, _, cx| {
+                    if let Some(scan) = w.remote.docker.local.scans.get_mut(&id) {
+                        scan.open_description = (!expanded).then_some(i);
+                        cx.notify();
+                    }
+                }));
+                if expanded {
+                    let content = div().relative().child(description.to_owned()).child(crate::a11y_controls::said(
+                        surface,
+                        format!("scan-description-text-{i}"),
+                        accesskit::Role::Label,
+                        description.to_owned(),
+                    ));
+                    view = view.child(row).child(content);
+                    continue;
+                }
+            }
+            view = view.child(row);
         }
         for (i, entry) in data.history.iter().enumerate() {
             let label = crate::i18n::t("Open scan report");
