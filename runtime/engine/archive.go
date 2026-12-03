@@ -152,7 +152,7 @@ func (e *engine) withOfflineSharedArchive(c *container, export bool, use archive
 		if err != nil {
 			return 400, err
 		}
-		release, err := e.lockVolumes(volumes)
+		release, err := e.lockVolumes(&e.shared, volumes)
 		if err != nil {
 			return 409, err
 		}
