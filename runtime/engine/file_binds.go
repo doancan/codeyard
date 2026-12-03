@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -127,6 +128,14 @@ func (e *engine) fileBindSpec(c *container) (spec, []shared.Volume, error) {
 	s := c.Spec
 	var files []shared.Volume
 	selectFile := func(source, target string, ro bool) (bool, error) {
+		if source == sshAgentMount && runtime.GOOS == "darwin" {
+			v, err := e.exportSSHAgent(c, target, ro)
+			if err != nil {
+				return false, err
+			}
+			files = append(files, v)
+			return true, nil
+		}
 		path, err := filepath.EvalSymlinks(source)
 		if err != nil {
 			return false, err
@@ -250,6 +259,10 @@ func (e *engine) serveFileExport(stream net.Conn) {
 	defer stream.Close()
 	var key [64]byte
 	if _, err := io.ReadFull(stream, key[:]); err != nil {
+		return
+	}
+	if agent, ok := e.agentExports.Load(string(key[:])); ok {
+		agent.(*sshAgentExport).serve(stream)
 		return
 	}
 	export, ok := e.fileExports.Load(string(key[:]))

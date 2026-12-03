@@ -162,6 +162,7 @@ type container struct {
 }
 
 type engine struct {
+	agentExports sync.Map
 	fileExports  sync.Map
 	usbMu        sync.Mutex
 	usbOwners    map[string]usbAssignment
@@ -713,6 +714,9 @@ func (e *engine) start(c *container) (err error) {
 
 func (e *engine) releaseFileBinds(c *container) {
 	for _, key := range c.fileKeys {
+		if export, ok := e.agentExports.LoadAndDelete(key); ok {
+			export.(*sshAgentExport).cancel()
+		}
 		if f, ok := e.fileExports.LoadAndDelete(key); ok {
 			f.(*fileExport).file.Close()
 		}

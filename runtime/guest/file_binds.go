@@ -82,8 +82,8 @@ func serveFileTransport() error {
 }
 
 type fileMountRequest struct {
-	Token               string
-	ReadOnly, Dedicated bool
+	Token                         string
+	ReadOnly, Dedicated, SSHAgent bool
 }
 type fileMountReply struct{ Path, Error string }
 
@@ -93,7 +93,11 @@ func serveFileMount(local net.Conn, session *yamux.Session) {
 	if err := json.NewDecoder(local).Decode(&req); err != nil {
 		return
 	}
-	dir, release, err := mountRemoteFile(session, req)
+	mount := mountRemoteFile
+	if req.SSHAgent {
+		mount = mountAgentSocket
+	}
+	dir, release, err := mount(session, req)
 	if err != nil {
 		json.NewEncoder(local).Encode(fileMountReply{Error: err.Error()})
 		return
@@ -285,7 +289,7 @@ func mountFileExport(v shared.Volume, dedicated bool) (string, func(), error) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	var reply fileMountReply
-	if err = json.NewEncoder(conn).Encode(fileMountRequest{v.Name, v.ReadOnly, dedicated}); err == nil {
+	if err = json.NewEncoder(conn).Encode(fileMountRequest{Token: v.Name, ReadOnly: v.ReadOnly, Dedicated: dedicated, SSHAgent: v.SSHAgent}); err == nil {
 		err = json.NewDecoder(conn).Decode(&reply)
 	}
 	if err == nil && reply.Error != "" {
