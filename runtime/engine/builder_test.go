@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,5 +33,21 @@ func TestNativeBuildIdentifiesBuildKitFeaturesBeforeExecution(t *testing.T) {
 				t.Fatalf("native store touched before delegation: %v", err)
 			}
 		})
+	}
+}
+
+func TestBuildWideOptionsReachManagedBuildKit(t *testing.T) {
+	dir := t.TempDir()
+	for _, option := range [][]string{{"--no-cache"}, {"--pull"}, {"--network", "none"}, {"--label", "key=a b", "--label", "second=value"}} {
+		request := append([]string{"-f", "nested/Dockerfile"}, option...)
+		err := buildNative(filepath.Join(dir, "store"), append(request, dir), true)
+		var fallback *buildKitFallback
+		if !errors.As(err, &fallback) {
+			t.Fatalf("expected fallback for %v, got %v", option, err)
+		}
+		want := append([]string{"build", "-f", filepath.Join(dir, "nested/Dockerfile")}, option...)
+		if !slices.Equal(fallback.args, append(want, dir)) {
+			t.Fatalf("forwarded %q for %v", fallback.args, option)
+		}
 	}
 }

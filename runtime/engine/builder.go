@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,6 +50,40 @@ func builderCLI(root string, args []string) error {
 		return err
 	}
 	return atomicJSON(filepath.Join(root, "builder.json"), args[1])
+}
+
+// These options have build-wide semantics implemented by the managed BuildKit worker.
+type buildKitOptions struct {
+	noCache, pull bool
+	network       string
+	labels        []string
+}
+
+func (o *buildKitOptions) register(flags *flag.FlagSet) {
+	flags.BoolVar(&o.noCache, "no-cache", false, "execute without the BuildKit cache")
+	flags.BoolVar(&o.pull, "pull", false, "refresh base images with BuildKit")
+	flags.StringVar(&o.network, "network", "", "network mode for build steps")
+	flags.Func("label", "output image label (repeatable)", func(label string) error {
+		o.labels = append(o.labels, label)
+		return nil
+	})
+}
+
+func (o buildKitOptions) args() []string {
+	var args []string
+	if o.noCache {
+		args = append(args, "--no-cache")
+	}
+	if o.pull {
+		args = append(args, "--pull")
+	}
+	if o.network != "" {
+		args = append(args, "--network", o.network)
+	}
+	for _, label := range o.labels {
+		args = append(args, "--label", label)
+	}
+	return args
 }
 
 type buildKitFallback struct {
