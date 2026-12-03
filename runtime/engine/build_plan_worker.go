@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -27,6 +28,39 @@ type planMessage struct {
 type planBaseReply struct {
 	Triggers []string
 	Error    string
+}
+
+// Pass the expected parent across exec so a worker orphaned during startup
+// also exits. Pipe EOF alone cannot identify a parent when a writer is shared.
+func nativePlannerCommand(ctx context.Context, exe string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, exe, "native-plan-worker", strconv.Itoa(os.Getpid()))
+	cmd.Env = []string{"GOMAXPROCS=1", "GOMEMLIMIT=768MiB"}
+	cmd.Dir = "/"
+	return cmd
+}
+
+func serveOwnedNativePlan(owner string) error {
+	pid, err := strconv.Atoi(owner)
+	if err != nil || pid <= 0 || pid != os.Getppid() {
+		return fmt.Errorf("native planner parent is unavailable")
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				if os.Getppid() != pid {
+					os.Exit(0)
+				}
+			}
+		}
+	}()
+	return serveNativePlan(os.Stdin, os.Stdout)
 }
 
 func serveNativePlan(in io.Reader, out io.Writer) error {
@@ -76,9 +110,7 @@ func superviseNativePlan(ctx context.Context, input nativePlanInput, lookup func
 	if err != nil {
 		return plan, err
 	}
-	cmd := exec.CommandContext(child, exe, "native-plan-worker")
-	cmd.Env = []string{"GOMAXPROCS=1", "GOMEMLIMIT=768MiB"}
-	cmd.Dir = "/"
+	cmd := nativePlannerCommand(child, exe)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return plan, err

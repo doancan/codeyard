@@ -34,8 +34,8 @@ func runtimeHelp() {
 }
 
 func run() error {
-	if len(os.Args) == 2 && os.Args[1] == "native-plan-worker" {
-		return serveNativePlan(os.Stdin, os.Stdout)
+	if len(os.Args) == 3 && os.Args[1] == "native-plan-worker" {
+		return serveOwnedNativePlan(os.Args[2])
 	}
 	if len(os.Args) >= 3 && os.Args[1] == "native-health-command" {
 		return nativeHealthCommand(os.Args[2:])
