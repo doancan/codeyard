@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
 """Reach a host-only TCP service from shared and dedicated host-mode VMs."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import argparse
+import socket
 import os
 import secrets
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 
-engine = sys.argv[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("engine")
+parser.add_argument("--ipv6", action="store_true")
+args = parser.parse_args()
+engine = args.engine
+loopback = "::1" if args.ipv6 else "127.0.0.1"
+table = "/proc/net/tcp6" if args.ipv6 else "/proc/net/tcp"
+
+class Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
+
 token = secrets.token_hex(12)
 
 class Handler(BaseHTTPRequestHandler):
@@ -21,7 +32,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-with tempfile.TemporaryDirectory() as store, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as host:
+with tempfile.TemporaryDirectory() as store, Server((loopback, 0), Handler) as host:
     env = dict(os.environ, CODEYARD_RUNTIME_STORE=store, DOCKER_HOST="unix://" + store + "/docker.sock")
     env.pop("DOCKER_CONTEXT", None)
 
@@ -31,7 +42,7 @@ with tempfile.TemporaryDirectory() as store, ThreadingHTTPServer(("127.0.0.1", 0
     thread = threading.Thread(target=host.serve_forever, daemon=True)
     thread.start()
     port = host.server_port
-    url = f"http://127.0.0.1:{port}/"
+    url = f"http://[{loopback}]:{port}/" if args.ipv6 else f"http://{loopback}:{port}/"
 
     def expect_host(cid):
         deadline = time.monotonic() + 15
@@ -50,12 +61,12 @@ with tempfile.TemporaryDirectory() as store, ThreadingHTTPServer(("127.0.0.1", 0
                       "--network", "host", "alpine", "sleep", "90")
             expect_host(cid)
             run("docker", "exec", "-d", cid, "sh", "-ec",
-                'echo $$ >/tmp/local.pid; exec nc -ll -s 127.0.0.1 -p "$1" -e cat', "sh", str(port))
+                'echo $$ >/tmp/local.pid; exec nc -ll -s "$2" -p "$1" -e cat', "sh", str(port), loopback)
             run("docker", "exec", cid, "sh", "-ec",
-                'for i in $(seq 1 40); do grep -q ":$1 .* 0A " /proc/net/tcp && exit 0; sleep .1; done; exit 1',
-                "sh", f"{port:04X}")
+                'for i in $(seq 1 40); do grep -q ":$1 .* 0A " "$2" && exit 0; sleep .1; done; exit 1',
+                "sh", f"{port:04X}", table)
             assert run("docker", "exec", cid, "sh", "-ec",
-                       'echo local | nc -w 2 127.0.0.1 "$1"', "sh", str(port)) == "local"
+                       'echo local | nc -w 2 "$2" "$1"', "sh", str(port), loopback) == "local"
             run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/local.pid)"')
             expect_host(cid)
             if backend == "shared":

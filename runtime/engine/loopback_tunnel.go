@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,8 +22,15 @@ import (
 
 // lsof field output includes the owner, so the engine's own VM port
 // forwards can be excluded without probing or opening any service.
-func macLoopbackPorts(ctx context.Context) ([]uint16, error) {
-	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-i4TCP", "-sTCP:LISTEN", "-Fpn").Output()
+func tunnelLoopbackPorts(ctx context.Context, ipv6 bool) ([]uint16, error) {
+	if runtime.GOOS == "linux" {
+		return hostLoopbackPorts(ipv6)
+	}
+	family, loopback := "-i4TCP", "127.0.0.1"
+	if ipv6 {
+		family, loopback = "-i6TCP", "::1"
+	}
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", family, "-sTCP:LISTEN", "-Fpn").Output()
 	var status *exec.ExitError
 	if err != nil && !(errors.As(err, &status) && status.ExitCode() == 1 && len(out) == 0 && len(status.Stderr) == 0) {
 		return nil, err
@@ -39,7 +47,7 @@ func macLoopbackPorts(ctx context.Context) ([]uint16, error) {
 			continue
 		}
 		host, port, err := net.SplitHostPort(name)
-		if err != nil || (host != "127.0.0.1" && host != "*") {
+		if err != nil || (host != loopback && host != "*") {
 			continue
 		}
 		n, err := strconv.ParseUint(port, 10, 16)
@@ -51,7 +59,7 @@ func macLoopbackPorts(ctx context.Context) ([]uint16, error) {
 	return slices.Compact(ports), nil
 }
 
-func serveMacLoopback(ctx context.Context, socket, id string) {
+func serveLoopbackTunnel(ctx context.Context, socket, id string, ipv6 bool) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return
@@ -60,7 +68,7 @@ func serveMacLoopback(ctx context.Context, socket, id string) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	// Binary yamux frames immediately follow the JSON object.
-	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: true, HostLoopbackTunnel: true})
+	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: true, HostLoopbackTunnel: true, ForwardIPv6: ipv6})
 	if err != nil {
 		return
 	}
@@ -79,6 +87,10 @@ func serveMacLoopback(ctx context.Context, socket, id string) {
 		return
 	}
 	defer updates.Close()
+	network, address := "tcp4", "127.0.0.1"
+	if ipv6 {
+		network, address = "tcp6", "::1"
+	}
 	var mu sync.RWMutex
 	var allowed []uint16
 	go func() {
@@ -109,7 +121,7 @@ func serveMacLoopback(ctx context.Context, socket, id string) {
 				if !ok {
 					return
 				}
-				peer, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), 3*time.Second)
+				peer, err := net.DialTimeout(network, net.JoinHostPort(address, strconv.Itoa(int(port))), 3*time.Second)
 				if err != nil {
 					return
 				}
@@ -127,7 +139,7 @@ func serveMacLoopback(ctx context.Context, socket, id string) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		ports, err := macLoopbackPorts(ctx)
+		ports, err := tunnelLoopbackPorts(ctx, ipv6)
 		if err == nil {
 			mu.Lock()
 			allowed = ports
