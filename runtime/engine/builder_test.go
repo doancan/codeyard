@@ -51,3 +51,39 @@ func TestBuildWideOptionsReachManagedBuildKit(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiTagPublicationPreservesExistingTagOnStagingFailure(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "images")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := "sha256:" + strings.Repeat("a", 64)
+	disk := filepath.Join(dir, "image.disk")
+	if err := os.WriteFile(disk, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicJSON(filepath.Join(dir, id[7:]+".config.json"), imageRecord{ID: id, Disk: disk}); err != nil {
+		t.Fatal(err)
+	}
+	tags := []string{"first:tag", "second:tag"}
+	first := filepath.Join(dir, digestName(tags[0])+".json")
+	if err := os.WriteFile(first, []byte("original reference"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, digestName(tags[1])+".json"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := lockImages(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	var linkErr *os.LinkError
+	if err := publishBuildTags(t.Context(), lock, dir, id, tags); !errors.As(err, &linkErr) || linkErr.Old != filepath.Join(dir, digestName(tags[1])+".json") {
+		t.Fatalf("expected a staging failure on the second tag, got %v", err)
+	}
+	if data, err := os.ReadFile(first); err != nil || string(data) != "original reference" {
+		t.Fatal("changed existing reference", err)
+	}
+}

@@ -52,7 +52,24 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
-	tag := flags.String("t", "", "output image tag")
+	var tags []string
+	var target name.Reference
+	addTag := func(value string) error {
+		ref, err := name.NewTag(value)
+		if err != nil {
+			return err
+		}
+		if ref.Name() == "index.docker.io/library/alpine:3.22.8" {
+			return fmt.Errorf("cannot replace the bundled Alpine image")
+		}
+		target = ref
+		if !slices.Contains(tags, ref.Name()) {
+			tags = append(tags, ref.Name())
+		}
+		return nil
+	}
+	flags.Func("t", "output image tag (repeatable)", addTag)
+	flags.Func("tag", "output image tag (repeatable)", addTag)
 	platform := flags.String("platform", os.Getenv("DOCKER_DEFAULT_PLATFORM"), "target Linux image platform")
 	selected := flags.String("target", "", "named build stage to produce")
 	dockerfile := flags.String("f", "Dockerfile", "Dockerfile relative to the context")
@@ -85,21 +102,8 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	if flags.NArg() != 1 || !filepath.IsLocal(*dockerfile) {
 		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	}
-	var target name.Reference
-	if *tag != "" {
-		ref, err := name.NewTag(*tag)
-		if err != nil {
-			return err
-		}
-		if ref.Name() == "index.docker.io/library/alpine:3.22.8" {
-			return fmt.Errorf("cannot replace the bundled Alpine image")
-		}
-		target = ref
-	}
 	record := newBuildRecord("Native", *dockerfile, *platform)
-	if target != nil {
-		record.Tags = []string{target.Name()}
-	}
+	record.Tags = tags
 	defer func() {
 		if _, delegated := resultErr.(*buildKitFallback); delegated {
 			return
@@ -124,8 +128,8 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 			return err
 		}
 		dockerArgs := []string{"build", "-f", filepath.Join(contextDir, *dockerfile)}
-		if *tag != "" {
-			dockerArgs = append(dockerArgs, "-t", *tag)
+		for _, tag := range tags {
+			dockerArgs = append(dockerArgs, "-t", tag)
 		}
 		if *platform != "" {
 			dockerArgs = append(dockerArgs, "--platform", *platform)
@@ -378,9 +382,18 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Store multi-tag results by ID first, then publish all names together.
+	if len(tags) > 1 {
+		target = nil
+	}
 	result, err := storeImage(dir, target, img, "")
 	if err != nil {
 		return err
+	}
+	if len(tags) > 1 {
+		if err := publishBuildTags(ctx, lock, dir, result.ID, tags); err != nil {
+			return err
+		}
 	}
 	record.setOutput(result.ID, img)
 	fmt.Println(result.ID)
