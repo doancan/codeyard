@@ -3,6 +3,12 @@ set -euo pipefail
 runner=${1:?pass a runtime executable or docker-context}
 backend=${2:?pass shared, dedicated, or a Docker context}
 image=${3:-alpine}
+setup=${4:-}
+if [[ -z $setup ]]; then
+    setup=standalone
+    if [[ $runner != docker-context && $backend == dedicated ]]; then setup=predeclared; fi
+fi
+case "$setup" in standalone|predeclared) ;; *) echo "expected standalone or predeclared" >&2; exit 2 ;; esac
 tmp=$(mktemp -d)
 ids=()
 if [[ $runner == docker-context ]]; then
@@ -22,10 +28,10 @@ cleanup() {
     rm -rf "$tmp"
 }
 trap cleanup EXIT
-# Dedicated groups currently require a member before first start.
+# Standalone mode must start the owner before creating any other container.
 owner=$(d create ${flags[@]+"${flags[@]}"} --network none --add-host peer.test:192.0.2.71 --dns 192.0.2.53 "$image" sleep 180)
 ids+=("$owner")
-if [[ $runner != docker-context && $backend == dedicated ]]; then
+if [[ $setup == predeclared ]]; then
     reserved=$(d create --network "container:$owner" "$image" true)
     ids+=("$reserved")
 fi
@@ -34,9 +40,21 @@ ns() { d exec "$1" readlink /proc/self/ns/net; }
 start_time() { d inspect --format '{{.State.StartedAt}}' "$1"; }
 before=$(start_time "$owner")
 network=$(ns "$owner")
+# PID 1 is sleep in this workload. Its start tick and kernel boot ID identify this instance.
+owner_process() { d exec "$owner" sh -ec 'cat /proc/sys/kernel/random/boot_id; cut -d" " -f22 /proc/1/stat'; }
+original_process=$(owner_process)
+d exec -d "$owner" nc -ll -s 127.0.0.1 -p 8122 -e cat
+probe_owner() { d exec "$1" sh -ec 'test "$(echo owner-ready | nc -w 2 127.0.0.1 8122)" = owner-ready'; }
+for ((i=0; i<40; i++)); do
+    if probe_owner "$owner"; then break; fi
+    sleep 0.25
+done
+probe_owner "$owner"
 peer=$(d run -d --network "container:$owner" "$image" nc -ll -s 127.0.0.1 -p 8123 -e cat)
 ids+=("$peer")
 test "$(ns "$peer")" = "$network"
+probe_owner "$peer"
+test "$(owner_process)" = "$original_process"
 test "$(start_time "$owner")" = "$before"
 middle=$(d run -d --network "container:$peer" "$image" sleep 180)
 ids+=("$middle")
