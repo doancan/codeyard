@@ -124,8 +124,22 @@ func (e *engine) listContainers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *engine) matchesContainerNetwork(c *container, values []string) bool {
-	if c.Spec.HostConfig.NetworkMode == "none" && slices.Contains(values, "none") {
-		return true
+	mode := c.Spec.HostConfig.NetworkMode
+	if mode == "host" || mode == "none" {
+		return slices.Contains(values, mode)
+	}
+	if c.joinsNetwork() {
+		return false
+	}
+	// Standalone dedicated VMs use an implicit NAT uplink for the default bridge.
+	if c.Backend == "dedicated" && !c.sharedGuest() && c.DefaultNAT {
+		if bridge := e.network("bridge"); bridge != nil {
+			for _, value := range values {
+				if value == bridge.Name || value != "" && strings.HasPrefix(bridge.ID, value) {
+					return true
+				}
+			}
+		}
 	}
 	for _, ep := range c.endpoints() {
 		n := e.networks[ep.NetworkID]

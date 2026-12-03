@@ -80,3 +80,25 @@ if "${create[@]}" --name "$prefix" alpine true; then exit 1; fi
 docker rm "$prefix" >/dev/null
 test "$(docker ps -aq --no-trunc | sort)" = "$before"
 echo 'Exact names, unique ID prefixes, ambiguous removal and duplicate-name rejection verified'
+
+bridge=$(docker network inspect bridge --format '{{.Id}}')
+for backend in dedicated shared; do
+    for mode in bridge host none; do
+        name="list-$backend-$mode"
+        id=$(docker create --name "$name" --network "$mode" --label "io.codeyard.runtime=$backend" alpine sleep 120)
+        for state in created running stopped; do
+            case $state in
+                running) docker start "$id" >/dev/null ;;
+                stopped) docker kill "$id" >/dev/null; docker wait "$id" >/dev/null ;;
+            esac
+            for network in bridge host none; do
+                result=$(names -a --filter "id=$id" --filter "network=$network")
+                if [[ $network == "$mode" ]]; then test "$result" = "$name"; else test -z "$result"; fi
+            done
+            if [[ $mode == bridge ]]; then
+                test "$(names -a --filter "id=$id" --filter "network=${bridge:0:12}")" = "$name"
+            fi
+        done
+    done
+done
+echo 'Builtin network name filters and bridge ID prefix verified across both VM modes and three lifecycle states'
