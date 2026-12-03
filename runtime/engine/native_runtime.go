@@ -324,6 +324,46 @@ func (e *engine) reapNative(c *container) error {
 	return nil
 }
 
+// Hold the namespace until runc acknowledges startup. Validate the PID with
+// runc after opening the descriptor so PID reuse cannot select another task.
+func (e *engine) nativeNetworkPeer(c *container, spec *oci.Spec) (*os.File, error) {
+	peer := e.containers[c.networkPeer()]
+	if peer == nil || peer.Status != "running" {
+		return nil, fmt.Errorf("network namespace container is not running")
+	}
+	pid, err := nativePID(e.path(peer, ""))
+	if err != nil {
+		return nil, err
+	}
+	netns, err := os.Open(fmt.Sprintf("/proc/%d/ns/net", pid))
+	if err != nil {
+		return nil, err
+	}
+	var state oci.State
+	raw, err := nativeRunc(e.root, "state", peer.ID).Output()
+	if err != nil || json.Unmarshal(raw, &state) != nil || state.Pid != pid || state.Status != oci.StateRunning && state.Status != "paused" {
+		netns.Close()
+		return nil, fmt.Errorf("network namespace container is no longer running")
+	}
+	var config oci.Spec
+	raw, err = os.ReadFile(e.path(peer, "native-bundle/config.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &config)
+	}
+	if err != nil {
+		netns.Close()
+		return nil, err
+	}
+	isNetworkFile := func(m oci.Mount) bool { return m.Destination == "/etc/hosts" || m.Destination == "/etc/resolv.conf" }
+	spec.Mounts = slices.DeleteFunc(spec.Mounts, isNetworkFile)
+	for _, m := range config.Mounts {
+		if isNetworkFile(m) {
+			spec.Mounts = append(spec.Mounts, m)
+		}
+	}
+	return netns, nil
+}
+
 func (e *engine) startNative(c *container) (result error) {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("native containers require a Linux host")
@@ -401,6 +441,15 @@ func (e *engine) startNative(c *container) (result error) {
 		}
 		spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Destination == "/etc/resolv.conf" })
 		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: resolver, Destination: "/etc/resolv.conf", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
+	}
+	if c.joinsNetwork() {
+		netns, err := e.nativeNetworkPeer(c, &spec)
+		if err != nil {
+			return err
+		}
+		defer netns.Close()
+		spec.Linux.Namespaces = slices.DeleteFunc(spec.Linux.Namespaces, func(ns oci.LinuxNamespace) bool { return ns.Type == oci.NetworkNamespace })
+		spec.Linux.Namespaces = append(spec.Linux.Namespaces, oci.LinuxNamespace{Type: oci.NetworkNamespace, Path: fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), netns.Fd())})
 	}
 	if err := atomicJSON(configPath, spec); err != nil {
 		return err
