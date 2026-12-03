@@ -9,11 +9,12 @@ import (
 	"strings"
 )
 
-// WorkloadListeners reports IPv4 TCP listeners reachable through the guest's
+// WorkloadListeners reports IPv4 TCP and UDP sockets reachable through the guest's
 // loopback relay. Match socket inodes to the workload even in a shared netns.
 func WorkloadListeners(dir string) (reply ControlReply) {
 	sockets := map[string]bool{}
 	listeners := map[string]uint16{}
+	datagrams := map[string]UDPSocket{}
 	namespaces := map[string]bool{}
 	err := walkWorkloadProcesses(dir, func(proc *os.Root, _ string) error {
 		ns, err := proc.Readlink("ns/net")
@@ -21,22 +22,33 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 			return err
 		}
 		if !namespaces[ns] {
-			table, err := proc.ReadFile("net/tcp")
-			if err != nil {
-				return err
-			}
-			for line := range strings.SplitSeq(string(table), "\n") {
-				fields := strings.Fields(line)
-				if len(fields) < 10 || fields[3] != "0A" {
-					continue
+			for _, proto := range []string{"tcp", "udp"} {
+				table, err := proc.ReadFile("net/" + proto)
+				if err != nil {
+					return err
 				}
-				address, port, ok := strings.Cut(fields[1], ":")
-				if !ok || (address != "00000000" && address != "0100007F") {
-					continue
-				}
-				n, err := strconv.ParseUint(port, 16, 16)
-				if err == nil && n > 0 {
-					listeners[fields[9]] = uint16(n)
+				for line := range strings.SplitSeq(string(table), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) < 10 {
+						continue
+					}
+					address, port, ok := strings.Cut(fields[1], ":")
+					if !ok || (address != "00000000" && address != "0100007F") {
+						continue
+					}
+					n, err := strconv.ParseUint(port, 16, 16)
+					if err != nil || n == 0 {
+						continue
+					}
+					switch {
+					case proto == "tcp" && fields[3] == "0A":
+						listeners[fields[9]] = uint16(n)
+					case proto == "udp":
+						inode, err := strconv.ParseUint(fields[9], 10, 64)
+						if err == nil && inode != 0 {
+							datagrams[fields[9]] = UDPSocket{Port: uint16(n), Inode: inode, Connected: fields[2] != "00000000:0000"}
+						}
+					}
 				}
 			}
 			namespaces[ns] = true
@@ -66,6 +78,11 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 	for inode, port := range listeners {
 		if sockets[inode] {
 			reply.ListeningTCP = append(reply.ListeningTCP, port)
+		}
+	}
+	for inode, socket := range datagrams {
+		if sockets[inode] {
+			reply.UDPSockets = append(reply.UDPSockets, socket)
 		}
 	}
 	slices.Sort(reply.ListeningTCP)

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func listClusterServices(ctx context.Context, root string) (map[uint16]serviceTarget, error) {
+func listClusterServices(ctx context.Context, root string) (map[servicePort]serviceTarget, error) {
 	data, err := os.ReadFile(filepath.Join(root, "kubernetes", "kubeconfig"))
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func listClusterServices(ctx context.Context, root string) (map[uint16]serviceTa
 	if err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&list); err != nil {
 		return nil, err
 	}
-	wanted := map[uint16]serviceTarget{}
+	wanted := map[servicePort]serviceTarget{}
 	for _, item := range list.Items {
 		s := item.Spec
 		ip, err := netip.ParseAddr(s.ClusterIP)
@@ -90,10 +90,11 @@ func listClusterServices(ctx context.Context, root string) (map[uint16]serviceTa
 			if p.Protocol != "TCP" || p.Port == 0 {
 				continue
 			}
-			if _, exists := wanted[p.Port]; exists {
-				wanted[p.Port] = serviceTarget{}
+			port := servicePort{number: p.Port}
+			if _, exists := wanted[port]; exists {
+				wanted[port] = serviceTarget{}
 			} else {
-				wanted[p.Port] = serviceTarget{clusterIP: ip.String()}
+				wanted[port] = serviceTarget{clusterIP: ip.String()}
 			}
 		}
 	}
@@ -103,7 +104,7 @@ func listClusterServices(ctx context.Context, root string) (map[uint16]serviceTa
 // Follow Service changes for this VM lifetime. Close old clients as well as
 // listeners when a service changes its destination or loses ownership of a port.
 func publishClusterServices(root, socket string, done <-chan struct{}) {
-	publishGuestServices(socket, done, 3*time.Second, func(ctx context.Context) (map[uint16]serviceTarget, error) {
+	publishGuestServices(socket, done, 3*time.Second, func(ctx context.Context) (map[servicePort]serviceTarget, error) {
 		return listClusterServices(ctx, root)
 	})
 }

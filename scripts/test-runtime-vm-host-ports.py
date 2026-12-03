@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify dedicated VM TCP listeners on engine host loopback."""
+"""Verify dedicated VM TCP and UDP listeners on engine host loopback."""
 import os
 from pathlib import Path
 import socket
@@ -33,10 +33,10 @@ with tempfile.TemporaryDirectory() as store, socket.socket() as occupied:
             time.sleep(0.1)
         raise RuntimeError("guest listener did not become reachable on host loopback")
 
-    def await_release():
+    def await_release(kind=socket.SOCK_STREAM):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            with socket.socket() as probe:
+            with socket.socket(socket.AF_INET, kind) as probe:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
                     probe.bind(("127.0.0.1", port))
@@ -54,6 +54,8 @@ with tempfile.TemporaryDirectory() as store, socket.socket() as occupied:
                 'echo $$ >/tmp/server.pid; exec nc -ll -s 127.0.0.1 -p "$1" -e /bin/cat', "sh", str(port))
 
         start_service()
+        run("docker", "exec", "-d", cid, "sh", "-ec",
+            'echo $$ >/tmp/udp.pid; exec nc -u -l -s 127.0.0.1 -p "$1" -e /bin/cat', "sh", str(port))
         # Give the engine time to observe both listeners. The existing host
         # service must retain the port until it explicitly releases it.
         run("docker", "exec", cid, "sh", "-ec",
@@ -69,6 +71,28 @@ with tempfile.TemporaryDirectory() as store, socket.socket() as occupied:
                 server.sendall(b"host")
                 assert client.makefile("rb").read(4) == b"host"
         occupied.close()
+        await_echo()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.settimeout(1)
+            udp.connect(("127.0.0.1", port))
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                udp.send(b"first")
+                try:
+                    if udp.recv(64) == b"first":
+                        break
+                except (TimeoutError, ConnectionRefusedError):
+                    pass
+            else:
+                raise RuntimeError("guest UDP server unreachable")
+            # BusyBox connects the bound socket to the first client. Allow
+            # rediscovery before checking that the association still works.
+            time.sleep(2)
+            for payload in (b"second", bytes(range(256)) * 4):
+                udp.send(payload)
+                assert udp.recv(2048) == payload
+        run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/udp.pid)"')
+        await_release(socket.SOCK_DGRAM)
         await_echo()
         run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/server.pid)"')
         await_release()
@@ -88,6 +112,6 @@ with tempfile.TemporaryDirectory() as store, socket.socket() as occupied:
         await_echo()
         run(*compose, "down", "-t", "0")
         await_release()
-        print("Undeclared guest TCP listener reached from host; port released on service and VM exit")
+        print("TCP and UDP shared a host port, datagrams survived rediscovery, and listeners closed on exit")
     finally:
         run(engine, "shutdown")

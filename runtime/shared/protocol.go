@@ -80,8 +80,14 @@ type Change struct {
 	Path string
 	Kind int
 }
+type UDPSocket struct {
+	Port      uint16
+	Inode     uint64
+	Connected bool `json:",omitempty"`
+}
 type ControlReply struct {
-	ListeningTCP []uint16 `json:",omitempty"`
+	UDPSockets   []UDPSocket `json:",omitempty"`
+	ListeningTCP []uint16    `json:",omitempty"`
 	Changes      []Change
 	Error        string
 	Processes    [][]string
