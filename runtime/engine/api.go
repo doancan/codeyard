@@ -605,7 +605,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 409, "container lifecycle operation in progress")
 		return
 	}
-	if c.Backend == "native" && (action == "export" || action == "changes" || action == "top" || action == "stats") {
+	if c.Backend == "native" && (action == "changes" || action == "top" || action == "stats") {
 		e.mu.Unlock()
 		problem(w, 501, "this operation is unavailable on the native backend")
 		return
@@ -850,6 +850,12 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 				return
 			}
 		}
+		if export && c.Backend == "native" && c.Status == "running" {
+			bundle := e.path(c, "native-bundle")
+			e.mu.Unlock()
+			nativeBundleFiles(w, r, bundle, false, true)
+			return
+		}
 		if c.Status == "running" && (!c.Paused || export) {
 			socket := e.workloadSocket(c)
 			id, stopped, dedicated := c.ID, c.done, !c.sharedGuest()
@@ -878,7 +884,12 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			if c.Backend == "native" {
 				e.mu.Unlock()
 				defer release()
-				e.nativeStoppedFiles(w, r, c, preserveOwner)
+				bundle, err := e.nativeBundle(c)
+				if err != nil {
+					problem(w, 500, err)
+					return
+				}
+				nativeBundleFiles(w, r, bundle, preserveOwner, export)
 				return
 			}
 			if !export {

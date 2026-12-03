@@ -14,8 +14,12 @@ import (
 )
 
 func exportContainer(w http.ResponseWriter, r *http.Request, req shared.Request, socket string) {
+	serveExport(w, func() (bool, error) { return streamExport(r.Context(), w, req, socket) })
+}
+
+func serveExport(w http.ResponseWriter, stream func() (bool, error)) {
 	w.Header().Set("Content-Type", "application/x-tar")
-	started, err := streamExport(r.Context(), w, req, socket)
+	started, err := stream()
 	if err == nil {
 		return
 	}

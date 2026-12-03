@@ -16,22 +16,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The caller holds the archive operation lease until the last byte is sent.
-func (e *engine) nativeStoppedFiles(w http.ResponseWriter, r *http.Request, c *container, preserveOwner bool) {
-	bundle, err := e.nativeBundle(c)
-	if err != nil {
-		problem(w, 500, err)
-		return
-	}
+// Export walks the persistent root even while the workload has other mounts.
+func nativeBundleFiles(w http.ResponseWriter, r *http.Request, bundle string, preserveOwner, export bool) {
 	root, err := os.Open(filepath.Join(bundle, "rootfs"))
 	if err != nil {
 		problem(w, 500, err)
 		return
 	}
 	defer root.Close()
-	serveFileArchive(w, r, preserveOwner, func(method, file string, in io.Reader, out io.Writer) (bool, error) {
+	transfer := func(method, file string, in io.Reader, out io.Writer) (bool, error) {
 		return nativeRootTransfer(r.Context(), root, method, file, in, out)
-	})
+	}
+	if export {
+		serveExport(w, func() (bool, error) { return transfer("GET", "/", nil, w) })
+		return
+	}
+	serveFileArchive(w, r, preserveOwner, transfer)
 }
 
 type archiveOutput struct {
