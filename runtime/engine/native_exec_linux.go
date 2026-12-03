@@ -19,8 +19,32 @@ import (
 
 	"codeyard/runtime/ociexec"
 	"codeyard/runtime/shared"
+	oci "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
 )
+
+// Use the same OCI terminal and console size that runc reads from the bundle.
+func runNativeWorkload(cmd *exec.Cmd, bundle, controlDir string) error {
+	data, err := os.ReadFile(filepath.Join(bundle, "config.json"))
+	if err != nil {
+		return err
+	}
+	var spec oci.Spec
+	if err := json.Unmarshal(data, &spec); err != nil {
+		return err
+	}
+	if spec.Process == nil {
+		return fmt.Errorf("native OCI bundle has no process")
+	}
+	if !spec.Process.Terminal {
+		return cmd.Run()
+	}
+	var size [2]uint16
+	if box := spec.Process.ConsoleSize; box != nil {
+		size = [2]uint16{uint16(box.Height), uint16(box.Width)}
+	}
+	return ociexec.RunTerminal(cmd, controlDir, size)
+}
 
 // Each run gets its own socket. A delayed request from a stopped container
 // cannot attach to the next process started with the same container ID.
@@ -102,6 +126,12 @@ func serveNativeExec(ctx context.Context, conn net.Conn, root, id string, links 
 	stderr := nativeExecStream{&mu, enc, "stderr"}
 	body := io.MultiReader(header.Buffered(), conn)
 	switch {
+	case req.ID == id && req.Control != nil && req.Control.Action == "resize":
+		var reply shared.ControlReply
+		if err := ociexec.ResizeTerminal(filepath.Dir(conn.LocalAddr().String()), req.Control.Size); err != nil {
+			reply.Error = err.Error()
+		}
+		enc.Encode(reply)
 	case req.ID == id && req.Control != nil && req.Control.Action == "top":
 		dir, err := nativeWorkloadGroup(filepath.Join(root, "containers", id), id)
 		if err != nil {

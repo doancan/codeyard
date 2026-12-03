@@ -34,9 +34,6 @@ func validateNativeContainer(c *container, image imageRecord) error {
 	if runtime.GOOS != "linux" || image.platform() != "linux/"+runtime.GOARCH {
 		return fmt.Errorf("native containers require a matching Linux host and image architecture")
 	}
-	if c.Spec.Tty {
-		return fmt.Errorf("native workload terminal is unsupported")
-	}
 	h := c.Spec.HostConfig
 	if h.NetworkMode == "none" && len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 {
 		return fmt.Errorf("network none cannot be combined with project networks")
@@ -216,7 +213,11 @@ func (e *engine) nativeBundle(c *container) (string, error) {
 	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err == nil && !slices.ContainsFunc(spec.Linux.Namespaces, func(ns oci.LinuxNamespace) bool { return ns.Type == oci.CgroupNamespace }) {
 		spec.Linux.Namespaces = append(spec.Linux.Namespaces, oci.LinuxNamespace{Type: oci.CgroupNamespace})
 	}
-	spec.Process.Terminal = false
+	spec.Process.Terminal = c.Spec.Tty
+	if c.Spec.Tty {
+		size := c.Spec.HostConfig.ConsoleSize
+		spec.Process.ConsoleSize = &oci.Box{Height: uint(size[0]), Width: uint(size[1])}
+	}
 	spec.Root.Readonly = c.Spec.HostConfig.ReadonlyRootfs
 	spec.Hostname = c.Spec.Hostname
 	spec.Domainname = c.Spec.Domainname
@@ -734,11 +735,8 @@ func superviseNative(root, id string, network, nfs, openStdin bool) (int, error)
 	if input != nil {
 		cmd.Stdin = input
 	}
-	if err := cmd.Start(); err != nil {
-		return 125, err
-	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- runNativeWorkload(cmd, bundle, filepath.Dir(socket)) }()
 	signals := make(chan int)
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
