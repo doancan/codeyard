@@ -223,6 +223,9 @@ func (d *domainRouter) dnsAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func domainsDNSCLI(root string, args []string) error {
+	if len(args) > 0 && (args[0] == "register" || args[0] == "unregister") {
+		return dnsRegistrationCLI(args)
+	}
 	method := "GET"
 	var port uint64
 	if len(args) > 0 {
