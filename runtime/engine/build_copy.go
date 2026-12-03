@@ -91,8 +91,8 @@ func copyParents(tw *tar.Writer, types map[string]byte, dir string) error {
 	return nil
 }
 
-func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyCommand, img v1.Image, workdir, tmp string) (v1.Layer, error) {
-	if cp.From != "" || cp.Chown != "" || cp.Parents || len(cp.ExcludePatterns) > 0 || len(cp.SourceContents) > 0 {
+func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyCommand, img, source v1.Image, workdir, tmp string) (v1.Layer, error) {
+	if cp.Chown != "" || cp.Parents || len(cp.ExcludePatterns) > 0 || len(cp.SourceContents) > 0 {
 		return nil, fmt.Errorf("these COPY options require codeyard-runtime build")
 	}
 	var mode int64 = -1
@@ -103,10 +103,7 @@ func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyComm
 		}
 		mode = int64(n)
 	}
-	ignore, err := contextExclusions(root, dockerfile)
-	if err != nil {
-		return nil, err
-	}
+	var err error
 	types := map[string]byte{"/": tar.TypeDir}
 	if !cp.Link {
 		types, err = copyDestinationTypes(img)
@@ -129,6 +126,20 @@ func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyComm
 	}
 	defer f.Close()
 	tw := tar.NewWriter(f)
+	if source != nil {
+		err := copyFromImage(tw, source, cp.SourcePaths, dest, intoDir, types, mode, tmp)
+		if err != nil {
+			return nil, err
+		}
+		if err := tw.Close(); err != nil {
+			return nil, err
+		}
+		return tarball.LayerFromFile(f.Name())
+	}
+	ignore, err := contextExclusions(root, dockerfile)
+	if err != nil {
+		return nil, err
+	}
 	written := map[string]bool{}
 	for _, raw := range cp.SourcePaths {
 		src := path.Clean(strings.TrimLeft(raw, "/"))

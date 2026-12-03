@@ -11,12 +11,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
@@ -140,11 +142,11 @@ func buildNative(root string, args []string) (resultErr error) {
 		nodes = nodes[1:]
 	}
 	globals := shell.EnvsFromSlice(globalEnv)
-	chain, err := nativeStageChain(nodes, *selected, globals, lex)
+	chain, err := nativeBuildStages(nodes, *selected, globals, lex)
 	if err != nil {
 		return err
 	}
-	baseName := chain[0].base
+
 	lock, err := lockImages(root, false)
 	if err != nil {
 		return err
@@ -154,31 +156,9 @@ func buildNative(root string, args []string) (resultErr error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	base, err := readImage(dir, baseName)
-	if err != nil {
-		return fmt.Errorf("resolve local FROM %q: %w", baseName, err)
-	}
-	if *platform != "" && base.platform() != wanted {
-		return fmt.Errorf("target requires %s but local base %s is %s", wanted, baseName, base.platform())
-	}
-	for _, stage := range chain {
-		if stage.platform != "" && stage.platform != base.platform() {
-			return fmt.Errorf("line %d: FROM requires %s but local base %s is %s", stage.from.StartLine, stage.platform, baseName, base.platform())
-		}
-	}
-	if len(base.Config.OnBuild) > 0 {
-		return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build")
-	}
-	img, err := cachedOCIImage(dir, base)
-	if err != nil {
-		return err
-	}
-	cfg, err := img.ConfigFile()
-	if err != nil {
-		return err
-	}
-	changed := base.dockerConfig()
-	expansion := changed.Env
+
+	results := make(map[int]nativeStageResult)
+	var img v1.Image
 	var worker *nativeRunWorker
 	defer func() {
 		if worker != nil {
@@ -192,6 +172,51 @@ func buildNative(root string, args []string) (resultErr error) {
 		}
 	}()
 	for _, stage := range chain {
+		var changed dockerImageConfig
+		var expansion []string
+		switch {
+		case stage.parent >= 0:
+			parent := results[stage.parent]
+			img = parent.image
+			changed = parent.changed
+			changed.Config = *changed.Config.DeepCopy()
+			expansion = slices.Clone(parent.env)
+		case stage.base == "scratch":
+			platform := stage.platform
+			if platform == "" {
+				platform = wanted
+			}
+			img, err = mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: strings.TrimPrefix(platform, "linux/"), RootFS: v1.RootFS{Type: "layers", DiffIDs: []v1.Hash{}}})
+			if err != nil {
+				return err
+			}
+		default:
+			base, err := readImage(dir, stage.base)
+			if err != nil {
+				return fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
+			}
+			if len(base.Config.OnBuild) > 0 {
+				return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build")
+			}
+			img, err = cachedOCIImage(dir, base)
+			if err != nil {
+				return err
+			}
+			changed = base.dockerConfig()
+			expansion = changed.Env
+		}
+		cfg, err := img.ConfigFile()
+		if err != nil {
+			return err
+		}
+		cfg = cfg.DeepCopy()
+		actual := cfg.OS + "/" + cfg.Architecture
+		if stage.platform != "" && stage.platform != actual {
+			return fmt.Errorf("line %d: FROM requires %s but base %s is %s", stage.from.StartLine, stage.platform, stage.base, actual)
+		}
+		if stage.id == chain[len(chain)-1].id && *platform != "" && actual != wanted {
+			return fmt.Errorf("target requires %s but base %s is %s", wanted, stage.base, actual)
+		}
 		cmdSet := false
 		for _, node := range stage.nodes {
 			switch strings.ToUpper(node.Value) {
@@ -222,7 +247,11 @@ func buildNative(root string, args []string) (resultErr error) {
 						return value, err
 					})
 					if err == nil {
-						layer, err = nativeCopyLayer(context, *dockerfile, instruction, img, changed.WorkingDir, layerDir)
+						var source v1.Image
+						source, err = stage.copySource(dir, instruction.From, results)
+						if err == nil {
+							layer, err = nativeCopyLayer(context, *dockerfile, instruction, img, source, changed.WorkingDir, layerDir)
+						}
 					}
 				case *instructions.RunCommand:
 					if err = validateNativeRun(instruction); err != nil {
@@ -259,6 +288,11 @@ func buildNative(root string, args []string) (resultErr error) {
 			history.Created = cfg.Created
 			cfg.History = append(cfg.History, history)
 		}
+		img, err = withDockerConfig(img, cfg, changed)
+		if err != nil {
+			return err
+		}
+		results[stage.id] = nativeStageResult{img, changed, expansion}
 	}
 	if worker != nil {
 		err := worker.close()
@@ -266,10 +300,6 @@ func buildNative(root string, args []string) (resultErr error) {
 		if err != nil {
 			return err
 		}
-	}
-	img, err = withDockerConfig(img, cfg, changed)
-	if err != nil {
-		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -302,6 +332,8 @@ func nativePlatformArgs(target, stage string, overrides map[string]string) []str
 }
 
 type nativeStage struct {
+	id       int
+	sources  map[string]int
 	from     *parser.Node
 	platform string
 	base     string
@@ -309,9 +341,28 @@ type nativeStage struct {
 	nodes    []*parser.Node
 }
 
-// FROM can inherit a previous stage. Build only ancestors of the selected
-// target so unrelated stages need neither a local base nor a worker.
-func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex *shell.Lex) ([]nativeStage, error) {
+type nativeStageResult struct {
+	image   v1.Image
+	changed dockerImageConfig
+	env     []string
+}
+
+func (stage nativeStage) copySource(dir, from string, results map[int]nativeStageResult) (v1.Image, error) {
+	if from == "" {
+		return nil, nil
+	}
+	if id, ok := stage.sources[from]; ok {
+		return results[id].image, nil
+	}
+	base, err := readImage(dir, from)
+	if err != nil {
+		return nil, fmt.Errorf("resolve --from=%s: %w", from, err)
+	}
+	return cachedOCIImage(dir, base)
+}
+
+// Schedule reachable FROM and COPY dependencies before their consumers.
+func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex *shell.Lex) ([]nativeStage, error) {
 	var stages []nativeStage
 	names := make(map[string]int)
 	for _, node := range nodes {
@@ -342,7 +393,7 @@ func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGe
 			}
 			names[from.Name] = len(stages)
 		}
-		stages = append(stages, nativeStage{from: node, base: base, parent: parent, platform: from.Platform})
+		stages = append(stages, nativeStage{id: len(stages), from: node, base: base, parent: parent, platform: from.Platform})
 	}
 	if len(stages) == 0 {
 		return nil, fmt.Errorf("native build requires a FROM instruction")
@@ -356,7 +407,14 @@ func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGe
 		}
 	}
 	var chain []nativeStage
-	for i := target; i >= 0; i = stages[i].parent {
+	needed := map[int]bool{target: true}
+	for i := target; i >= 0; i-- {
+		if !needed[i] {
+			continue
+		}
+		if parent := stages[i].parent; parent >= 0 {
+			needed[parent] = true
+		}
 		stage := stages[i]
 		if stage.base == "" {
 			return nil, fmt.Errorf("line %d: FROM expanded to an empty image reference", stage.from.StartLine)
@@ -375,6 +433,34 @@ func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGe
 			stage.platform, err = normalPlatform(p)
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", stage.from.StartLine, err)
+			}
+		}
+		stage.sources = make(map[string]int)
+		for _, node := range stage.nodes {
+			if !strings.EqualFold(node.Value, "COPY") {
+				continue
+			}
+			command, err := instructions.ParseCommand(node)
+			if err != nil {
+				return nil, err
+			}
+			from := command.(*instructions.CopyCommand).From
+			if from == "" {
+				continue
+			}
+			id, ok := names[strings.ToLower(from)]
+			if n, err := strconv.Atoi(from); err == nil {
+				if n < 0 || n >= len(stages) {
+					return nil, fmt.Errorf("line %d: unknown stage index %s", node.StartLine, from)
+				}
+				id, ok = n, true
+			}
+			if ok {
+				if id >= i {
+					return nil, fmt.Errorf("line %d: COPY --from=%s must refer to an earlier stage", node.StartLine, from)
+				}
+				stage.sources[from] = id
+				needed[id] = true
 			}
 		}
 		chain = append(chain, stage)

@@ -174,3 +174,44 @@ DOCKERFILE
     test "$("$runtime" run --platform linux/amd64 --network none "$image" | xargs)" = '62 0'
     echo 'Native builder executed an amd64 RUN step'
 fi
+
+cat > "$tmp/context/Artifact" <<'DOCKERFILE'
+FROM alpine:3.22.8 AS compiler
+ENV BUILDER_ONLY=1
+RUN --network=none mkdir -p /out/bin && printf '#!/bin/sh\necho artifact\n' >/out/bin/tool && chmod 751 /out/bin/tool && chown 321:432 /out/bin/tool && ln /out/bin/tool /out/bin/twin && ln -s bin/tool /out/current && echo intermediate >/private
+FROM scratch AS artifact
+COPY --from=0 /out /bundle
+FROM unused-local-image AS unused
+RUN false
+FROM alpine:3.22.8 AS release
+COPY --from=artifact /bundle/ /app/
+COPY --from=compiler --chmod=0555 /out/current /bin/built-tool
+COPY --from=native-copy:test /etc/message /release-message
+CMD ["sh","-ec","test -z \"${BUILDER_ONLY:-}\" && test ! -e /private && test ! -e /out && test -L /app/current && test /app/bin/tool -ef /app/bin/twin && test \"$(stat -c '%u:%g:%a' /app/bin/tool)\" = '321:432:751' && test \"$(stat -c %a /bin/built-tool)\" = 555 && /app/current && /bin/built-tool && cat /release-message"]
+DOCKERFILE
+artifact=$("$runtime" build-native -f Artifact -t native-artifact:test "$tmp/context")
+test "$("$runtime" run --network none "$artifact")" = $'artifact\nartifact\noffline'
+test "$(docker image inspect -f '{{len .RootFS.Layers}}' "$artifact")" = 4
+echo 'COPY --from=compiler /missing /unexpected' >> "$tmp/context/Artifact"
+if "$runtime" build-native -f Artifact -t native-artifact:test "$tmp/context"; then exit 1; fi
+cat > "$tmp/context/Cycle" <<'DOCKERFILE'
+FROM scratch AS left
+COPY --from=right /data /data
+FROM scratch AS right
+COPY --from=left /data /data
+DOCKERFILE
+if "$runtime" build-native -f Cycle -t native-artifact:test "$tmp/context"; then exit 1; fi
+test "$(docker image inspect -f '{{.Id}}' native-artifact:test)" = "$artifact"
+echo 'Cross-stage artifacts, scratch stage, external local image, file ownership, links and failed retag verified'
+if [[ ${2:-} == --cross-platform ]]; then
+    cat > "$tmp/context/ForeignArtifact" <<'DOCKERFILE'
+FROM --platform=linux/amd64 busybox:1.37 AS producer
+RUN --network=none od -An -tu1 -j18 -N2 /bin/busybox >/producer-machine
+FROM alpine:3.22.8
+COPY --from=producer /producer-machine /producer-machine
+CMD ["sh","-ec","cat /producer-machine; od -An -tu1 -j18 -N2 /bin/busybox"]
+DOCKERFILE
+    mixed=$("$runtime" build-native --platform linux/arm64 -f ForeignArtifact "$tmp/context")
+    test "$("$runtime" run --platform linux/arm64 --network none "$mixed" | xargs)" = '62 0 183 0'
+    echo 'Transferred an amd64 build artifact into an independently executed arm64 image'
+fi
