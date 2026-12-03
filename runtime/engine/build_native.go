@@ -221,7 +221,11 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		nodes = nodes[1:]
 	}
 	globals := shell.EnvsFromSlice(globalEnv)
-	chain, err := nativeBuildStages(nodes, *selected, globals, lex)
+	graph, err := nativeBuildStages(nodes, *selected, globals, lex)
+	if err != nil {
+		return err
+	}
+	chain, err := graph.schedule(globals, lex, nil)
 	if err != nil {
 		return err
 	}
@@ -262,20 +266,27 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		commands[node] = command
 		return nil
 	}
-	for _, stage := range chain {
-		if stage.parent < 0 && stage.base != "scratch" {
-			imageLookups++
-		}
-		for _, node := range stage.nodes {
-			if err := prepare(stage, node); err != nil {
-				return err
+	const maxImageLookups = 512
+	validate := func(chain []nativeStage) error {
+		imageLookups = 0
+		for _, stage := range chain {
+			if stage.parent < 0 && stage.base != "scratch" {
+				imageLookups++
+			}
+			for _, node := range stage.nodes {
+				if err := prepare(stage, node); err != nil {
+					return err
+				}
 			}
 		}
-	}
 
-	const maxImageLookups = 512
-	if imageLookups > maxImageLookups {
-		return fmt.Errorf("native build requires %d image lookups; maximum is %d", imageLookups, maxImageLookups)
+		if imageLookups > maxImageLookups {
+			return fmt.Errorf("native build requires %d image lookups; maximum is %d", imageLookups, maxImageLookups)
+		}
+		return nil
+	}
+	if err := validate(chain); err != nil {
+		return err
 	}
 
 	lock, err := lockImages(root, false)
@@ -292,52 +303,61 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	// Triggers may require another frontend, so inspect all of them before RUN.
 	bases := make(map[int]imageRecord)
 	declared := make(map[int][]string)
-	for i := range chain {
-		stage := &chain[i]
-		triggers := declared[stage.parent]
-		if stage.parent < 0 && stage.base != "scratch" {
+	chain, err = graph.schedule(globals, lex, func(stage nativeStage) ([]*parser.Node, error) {
+		var triggers []string
+		if stage.parent >= 0 {
+			var cached bool
+			triggers, cached = declared[stage.parent]
+			if !cached {
+				for _, node := range graph.stages[stage.parent].nodes {
+					if strings.EqualFold(node.Value, "ONBUILD") {
+						cmd, err := instructions.ParseCommand(node)
+						if err != nil {
+							return nil, err
+						}
+						triggers = append(triggers, cmd.(*instructions.OnbuildCommand).Expression)
+					}
+				}
+				declared[stage.parent] = triggers
+			}
+		} else if stage.base != "scratch" {
+			if len(bases) >= maxImageLookups {
+				return nil, fmt.Errorf("native build exceeds %d image lookups", maxImageLookups)
+			}
 			base, err := readImage(dir, stage.base)
 			if err != nil {
-				return fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
+				return nil, fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
 			}
 			bases[stage.id] = base
 			triggers = base.Config.OnBuild
 		}
-		for _, node := range stage.nodes {
-			if cmd, ok := commands[node].(*instructions.OnbuildCommand); ok {
-				declared[stage.id] = append(declared[stage.id], cmd.Expression)
-			}
-		}
-		if len(triggers) == 0 {
-			continue
-		}
 		instructionCount += len(triggers)
 		if instructionCount > maxInstructions {
-			return fmt.Errorf("Dockerfile has %d instructions including ONBUILD triggers; maximum is %d", instructionCount, maxInstructions)
+			return nil, fmt.Errorf("Dockerfile has %d instructions including ONBUILD triggers; maximum is %d", instructionCount, maxInstructions)
 		}
 		var inherited []*parser.Node
 		for _, trigger := range triggers {
 			parsed, err := parser.Parse(strings.NewReader(trigger))
 			if err != nil {
-				return fmt.Errorf("parse ONBUILD trigger: %w", err)
+				return nil, fmt.Errorf("parse ONBUILD trigger: %w", err)
 			}
 			if len(parsed.AST.Children) != 1 {
-				return fmt.Errorf("ONBUILD trigger must contain one instruction")
+				return nil, fmt.Errorf("ONBUILD trigger must contain one instruction")
 			}
 			node := parsed.AST.Children[0]
 			node.StartLine = stage.from.StartLine
 			if strings.EqualFold(node.Value, "ONBUILD") {
-				return fmt.Errorf("nested ONBUILD trigger")
-			}
-			if err := prepare(*stage, node); err != nil {
-				return err
-			}
-			if cmd, ok := commands[node].(*instructions.CopyCommand); ok && cmd.From != "" {
-				return requireBuildKit("ONBUILD COPY --from adds a build dependency")
+				return nil, fmt.Errorf("nested ONBUILD trigger")
 			}
 			inherited = append(inherited, node)
 		}
-		stage.nodes = append(inherited, stage.nodes...)
+		return inherited, nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := validate(chain); err != nil {
+		return err
 	}
 
 	results := make(map[int]nativeStageResult)
@@ -541,8 +561,13 @@ func (stage nativeStage) copySource(dir, from string, results map[int]nativeStag
 	return cachedOCIImage(dir, base)
 }
 
-// Schedule reachable FROM and COPY dependencies before their consumers.
-func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex *shell.Lex) ([]nativeStage, error) {
+type nativeStageGraph struct {
+	stages []nativeStage
+	names  map[string]int
+	target int
+}
+
+func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex *shell.Lex) (*nativeStageGraph, error) {
 	var stages []nativeStage
 	names := make(map[string]int)
 	for _, node := range nodes {
@@ -586,34 +611,54 @@ func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvG
 			return nil, fmt.Errorf("unknown build target %q", selected)
 		}
 	}
+	return &nativeStageGraph{stages: stages, names: names, target: target}, nil
+}
+
+// Include sources introduced by inherited triggers before ordering dependencies.
+func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inherited func(nativeStage) ([]*parser.Node, error)) ([]nativeStage, error) {
 	var chain []nativeStage
-	needed := map[int]bool{target: true}
-	for i := target; i >= 0; i-- {
-		if !needed[i] {
-			continue
+	done := make(map[int]bool)
+	var visit func(int) error
+	visit = func(i int) error {
+		if finished, seen := done[i]; seen {
+			if !finished {
+				return fmt.Errorf("line %d: circular build stage dependency", g.stages[i].from.StartLine)
+			}
+			return nil
 		}
-		if parent := stages[i].parent; parent >= 0 {
-			needed[parent] = true
-		}
-		stage := stages[i]
+		done[i] = false
+		stage := g.stages[i]
 		if stage.base == "" {
-			return nil, fmt.Errorf("line %d: FROM expanded to an empty image reference", stage.from.StartLine)
+			return fmt.Errorf("line %d: FROM expanded to an empty image reference", stage.from.StartLine)
 		}
 		if len(stage.from.Flags) > 0 && (len(stage.from.Flags) != 1 || stage.platform == "") {
-			return nil, fmt.Errorf("line %d: FROM flags require codeyard-runtime build --builder buildkit", stage.from.StartLine)
+			return fmt.Errorf("line %d: FROM flags require codeyard-runtime build --builder buildkit", stage.from.StartLine)
 		}
 		if stage.platform != "" {
 			p, _, err := lex.ProcessWord(stage.platform, globals)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if p == "" {
-				return nil, fmt.Errorf("line %d: FROM platform expanded to an empty value", stage.from.StartLine)
+				return fmt.Errorf("line %d: FROM platform expanded to an empty value", stage.from.StartLine)
 			}
 			stage.platform, err = normalPlatform(p)
 			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", stage.from.StartLine, err)
+				return fmt.Errorf("line %d: %w", stage.from.StartLine, err)
 			}
+		}
+		if inherited != nil {
+			triggers, err := inherited(stage)
+			if err != nil {
+				return err
+			}
+			if len(triggers) > 0 {
+				stage.nodes = append(triggers, stage.nodes...)
+			}
+		}
+		var deps []int
+		if stage.parent >= 0 {
+			deps = append(deps, stage.parent)
 		}
 		stage.sources = make(map[string]int)
 		for _, node := range stage.nodes {
@@ -622,29 +667,36 @@ func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvG
 			}
 			command, err := instructions.ParseCommand(node)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			from := command.(*instructions.CopyCommand).From
 			if from == "" {
 				continue
 			}
-			id, ok := names[strings.ToLower(from)]
+			id, ok := g.names[strings.ToLower(from)]
 			if n, err := strconv.Atoi(from); err == nil {
-				if n < 0 || n >= len(stages) {
-					return nil, fmt.Errorf("line %d: unknown stage index %s", node.StartLine, from)
+				if n < 0 || n >= len(g.stages) {
+					return fmt.Errorf("line %d: unknown stage index %s", node.StartLine, from)
 				}
 				id, ok = n, true
 			}
 			if ok {
-				if id >= i {
-					return nil, fmt.Errorf("line %d: COPY --from=%s must refer to an earlier stage", node.StartLine, from)
-				}
 				stage.sources[from] = id
-				needed[id] = true
+				deps = append(deps, id)
 			}
 		}
+		slices.Sort(deps)
+		for _, dep := range slices.Compact(deps) {
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		done[i] = true
 		chain = append(chain, stage)
+		return nil
 	}
-	slices.Reverse(chain)
+	if err := visit(g.target); err != nil {
+		return nil, err
+	}
 	return chain, nil
 }
