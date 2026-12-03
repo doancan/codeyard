@@ -1,9 +1,12 @@
 package main
 
 import (
+	"codeyard/runtime/shared"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 
 	"github.com/vishvananda/netlink"
@@ -47,11 +50,46 @@ func openImageHosts() (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
+func dedicatedExtraHosts() ([]string, error) {
+	var cfg struct{ CodeyardExtraHosts []string }
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	err = json.Unmarshal(data, &cfg)
+	return cfg.CodeyardExtraHosts, err
+}
+
+func extraHostRows(entries []string, gateway string) (string, error) {
+	var out strings.Builder
+	for _, entry := range entries {
+		name, address, err := shared.SplitExtraHost(entry)
+		if err != nil {
+			return "", err
+		}
+		if address == "host-gateway" {
+			if gateway == "" {
+				return "", fmt.Errorf("no host gateway available for %s", name)
+			}
+			address = gateway
+		}
+		fmt.Fprintf(&out, "%s %s\n", address, name)
+	}
+	return out.String(), nil
+}
 // Overlay the image's hosts file for this boot only. A later user mount on
 // /etc takes precedence and exporting the underlying image omits the gateway.
 func mountHostGateway() error {
 	gateway := hostGateway()
-	if gateway == "" {
+	entries, err := dedicatedExtraHosts()
+	if err != nil {
+		return err
+	}
+	extra, err := extraHostRows(entries, gateway)
+	if err != nil {
+		return err
+	}
+	if gateway == "" && extra == "" {
 		return nil
 	}
 	hosts, err := os.CreateTemp("/", ".codeyard-hosts-")
@@ -65,7 +103,10 @@ func mountHostGateway() error {
 		return err
 	}
 	defer file.Close()
-	if _, err = fmt.Fprintf(hosts, "%s host.docker.internal\n", gateway); err != nil {
+	if gateway != "" {
+		extra += gateway + " host.docker.internal\n"
+	}
+	if _, err = io.WriteString(hosts, extra); err != nil {
 		return err
 	}
 	if info.Size() == 0 {

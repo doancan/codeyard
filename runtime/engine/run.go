@@ -66,7 +66,7 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 		}
 		flag, value, inline := strings.Cut(flag, "=")
 		switch flag {
-		case "--entrypoint", "-u", "--user", "-w", "--workdir", "-h", "--hostname", "-e", "--env", "-v", "--volume", "-p", "--publish", "--name", "--network", "-m", "--memory", "--platform", "--cpus", "-c", "--cpu-shares", "--security-opt", "--cap-drop", "--tmpfs", "--pull":
+		case "--entrypoint", "-u", "--user", "-w", "--workdir", "-h", "--hostname", "-e", "--env", "-v", "--volume", "-p", "--publish", "--name", "--network", "-m", "--memory", "--add-host", "--platform", "--cpus", "-c", "--cpu-shares", "--security-opt", "--cap-drop", "--tmpfs", "--pull":
 		default:
 			return s, false, "", fmt.Errorf("unknown run option %s", flag)
 		}
@@ -84,6 +84,11 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 			default:
 				return s, false, "", fmt.Errorf("invalid pull policy %q (expected always, missing or never)", value)
 			}
+		case "--add-host":
+			if err := validateExtraHost(value); err != nil {
+				return s, false, "", err
+			}
+			s.HostConfig.ExtraHosts = append(s.HostConfig.ExtraHosts, value)
 		case "--entrypoint":
 			s.Entrypoint = []string{value}
 		case "-u", "--user":

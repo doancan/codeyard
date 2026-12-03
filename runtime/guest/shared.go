@@ -360,9 +360,10 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		config["domainname"] = req.Domainname
 	}
 	linux := config["linux"].(map[string]any)
-	if req.ProjectDNS {
+	managedHosts := req.ProjectDNS || len(req.ExtraHosts) > 0
+	if managedHosts {
 		source := filepath.Join("/root-disks", id, "dns")
-		local, stop, err := sharedProjectHosts(ctx, source, bundle, req.HostGateway)
+		local, stop, err := sharedProjectHosts(ctx, source, bundle, req.HostGateway, req.ExtraHosts)
 		if err != nil {
 			return 125, err
 		}
@@ -381,7 +382,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			entry["path"] = ns
 		}
 	}
-	if req.Network != "" || req.ProjectDNS {
+	if req.Network != "" || managedHosts {
 		fs, err := os.OpenRoot(root)
 		if err != nil {
 			return 125, err
@@ -394,7 +395,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			}
 		}
 		if err == nil {
-			if req.ProjectDNS {
+			if managedHosts {
 				err = fs.Symlink("/run/codeyard-network/hosts", "etc/hosts")
 			} else {
 				hosts := "127.0.0.1 localhost\n::1 localhost\n" + req.Address + " " + id[:12] + "\n"

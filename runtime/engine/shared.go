@@ -254,7 +254,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 	if err != nil {
 		return err
 	}
-	req := shared.Request{Tmpfs: tmpfs, CapDrop: c.Spec.HostConfig.CapDrop, ReadonlyRootfs: c.Spec.HostConfig.ReadonlyRootfs, CPUWeight: shared.CPUWeight(c.Spec.HostConfig.CPUShares), CPUQuota: shared.CPUQuota(c.Spec.HostConfig.NanoCPUs), Hostname: c.Spec.Hostname, Domainname: c.Spec.Domainname, DNSConfig: c.Spec.HostConfig.DNSConfig, ShmSize: c.Spec.HostConfig.ShmSize, PidsLimit: c.Spec.HostConfig.PidsLimit, Memory: c.Spec.HostConfig.Memory, ID: c.ID, User: user, Args: append(append([]string{}, command.Entrypoint...), command.Cmd...), Env: imageEnvironment(img.Config.Env, c.Spec.Env), WorkingDir: wd}
+	req := shared.Request{ExtraHosts: c.Spec.HostConfig.ExtraHosts, Tmpfs: tmpfs, CapDrop: c.Spec.HostConfig.CapDrop, ReadonlyRootfs: c.Spec.HostConfig.ReadonlyRootfs, CPUWeight: shared.CPUWeight(c.Spec.HostConfig.CPUShares), CPUQuota: shared.CPUQuota(c.Spec.HostConfig.NanoCPUs), Hostname: c.Spec.Hostname, Domainname: c.Spec.Domainname, DNSConfig: c.Spec.HostConfig.DNSConfig, ShmSize: c.Spec.HostConfig.ShmSize, PidsLimit: c.Spec.HostConfig.PidsLimit, Memory: c.Spec.HostConfig.Memory, ID: c.ID, User: user, Args: append(append([]string{}, command.Entrypoint...), command.Cmd...), Env: imageEnvironment(img.Config.Env, c.Spec.Env), WorkingDir: wd}
 	if img.Disk != "" {
 		req.Image = img.ID
 	}
@@ -299,7 +299,9 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		return err
 	}
 	req.ReportPrepared = e.shared.supportsPrepared
-	req.HostGateway = e.shared.gateway
+	if c.Spec.HostConfig.NetworkMode != "none" {
+		req.HostGateway = e.shared.gateway
+	}
 	if c.NetworkID != "" {
 		req.Internal = e.networks[c.NetworkID].Internal
 		req.ProjectTag, err = e.shared.projectTag(e.networks[c.NetworkID])
@@ -311,7 +313,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 			ep.Tag, err = e.shared.projectTag(e.networks[ep.Network])
 		}
 	}
-	if err == nil && req.ProjectDNS {
+	if err == nil && (req.ProjectDNS || len(req.ExtraHosts) > 0) {
 		err = e.writeContainerHosts(c)
 	}
 	if err != nil {
