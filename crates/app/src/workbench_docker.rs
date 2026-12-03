@@ -106,7 +106,7 @@ impl Workbench {
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    fn run_bundled_runtime(&mut self, mut command: DockerCommand, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_bundled_runtime(&mut self, mut command: DockerCommand, window: &mut Window, cx: &mut Context<Self>) {
         let Some(helper) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("codeyard-runtime"))).filter(|p| p.is_file()) else {
             self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("Codeyard Runtime is missing from this build.").into()));
             return;

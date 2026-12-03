@@ -5713,3 +5713,36 @@ Open in browser	Tarayıcıda aç
 Container {} was created. Check its status and retry Start if needed. {}	{} container’ı oluşturuldu. Durumunu kontrol edin ve gerekirse Başlat’ı tekrar deneyin. {}
 Created	Oluşturulma
 {} of {} running	{1} container’dan {0} tanesi çalışıyor
+Compose file	Compose dosyası
+Depends on {}	Bağımlılıklar: {}
+Apply saved Compose files	Kaydedilen Compose dosyalarını uygula
+Open the folder containing this project's Compose files.	Bu projenin Compose dosyalarını içeren klasörü açın.
+Killed by the memory limit	Bellek sınırı aşıldığı için sonlandırıldı
+Enter a whole memory limit of at least 6 MiB.	Bellek sınırını en az 6 MiB olacak şekilde tam sayı olarak girin.
+Memory limit (MiB)	Bellek sınırı (MiB)
+CPU history	CPU geçmişi
+Memory history	Bellek geçmişi
+Peak	En yüksek
+Select	Seç
+Start selected	Seçilenleri başlat
+Stop selected	Seçilenleri durdur
+Delete selected	Seçilenleri sil
+Clean up untagged images	Etiketsiz imajları temizle
+Clean up unused networks	Kullanılmayan ağları temizle
+Clean up unused volumes	Kullanılmayan volume’ları temizle
+All data in these volumes will be permanently deleted.	Bu volume’lardaki tüm veriler kalıcı olarak silinecek.
+Open workspace Compose project	Açık klasördeki Compose projesini incele
+Read saved Compose configuration	Kaydedilmiş Compose yapılandırmasını oku
+Clear build cache	Derleme önbelleğini temizle
+Delete {} MiB of local BuildKit cache?	Yerel BuildKit önbelleğinden {} MiB silinsin mi?
+Image ID	İmaj kimliği
+Working directory	Çalışma dizini
+Pull again	Yeniden çek
+Remove image	İmajı kaldır
+Binary file	İkili dosya
+Parent folder	Üst klasör
+Open local HTTPS	Yerel HTTPS adresini aç
+Local HTTPS certificate authority: {}	Yerel HTTPS sertifika yetkilisi: {}
+Use tcp or udp for the port protocol.	Port protokolü olarak tcp veya udp kullanın.
+Image history	İmaj geçmişi
+This image has no recorded history.	Bu imajın kayıtlı geçmişi yok.
