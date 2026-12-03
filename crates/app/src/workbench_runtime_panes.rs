@@ -144,9 +144,23 @@ impl Workbench {
                         .cursor_pointer()
                         .child(icon(if dir { "folder-open" } else { "file" }, 15., p.text_muted))
                         .child(entry.name.clone());
-                    page = page.child(click_on(el, Control::button(crate::i18n::t("Files"), key, entry.name.clone(), |_, _| {}), cx, move |w, _, _, cx| {
-                        w.runtime_files_tab(&id, path.clone(), dir, cx)
-                    }));
+                    let mut row = div().flex().items_center().gap(px(6.));
+                    if let Some(source) = panes.host.clone()
+                        && entry.kind == proto::Kind::File
+                    {
+                        let alias = format!("container-runtime:codeyard/{id}");
+                        let file = path.clone();
+                        let label = format!("{} · {}", crate::i18n::t("Download…"), entry.name);
+                        row = row.child(icon_action(format!("runtime-download-{path}"), "download", label, p.text, p, cx, move |w, win, cx| {
+                            w.download_from(alias.clone(), source.clone(), file.clone(), false, win, cx);
+                        }));
+                    }
+                    page = page.child(row.child(click_on(
+                        el,
+                        Control::button(crate::i18n::t("Files"), key, entry.name.clone(), |_, _| {}),
+                        cx,
+                        move |w, _, _, cx| w.runtime_files_tab(&id, path.clone(), dir, cx),
+                    )));
                 }
                 page
             }
