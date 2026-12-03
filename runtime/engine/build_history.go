@@ -77,11 +77,46 @@ func (b *buildRecord) setOutput(id string, img v1.Image) {
 		fmt.Fprintln(os.Stderr, "record build layers:", err)
 		return
 	}
+	b.Layers = manifestLayers(m)
+}
+
+func manifestLayers(m *v1.Manifest) *[]buildLayer {
 	layers := make([]buildLayer, 0, len(m.Layers))
 	for _, l := range m.Layers {
 		layers = append(layers, buildLayer{Digest: l.Digest.String(), Size: l.Size})
 	}
-	b.Layers = &layers
+	return &layers
+}
+
+// Older records contain only the output config ID. Resolve it against the
+// current local store, without turning that observation into a historic snapshot.
+func resolveLocalBuildLayers(dir string, builds []buildRecord, images []imageRecord) {
+	pending := make(map[string][]int)
+	for i, b := range builds {
+		if b.Layers == nil && b.ImageID != "" {
+			pending[b.ImageID] = append(pending[b.ImageID], i)
+		}
+	}
+	for _, image := range images {
+		indices := pending[image.ID]
+		// Use the config-ID record (no reference). A tag may have been reassigned.
+		if len(indices) == 0 || image.Reference != "" || image.Manifest == "" {
+			continue
+		}
+		img, err := cachedOCIImage(dir, image)
+		if err != nil {
+			continue
+		}
+		manifest, err := img.Manifest()
+		if err != nil || manifest.Config.Digest.String() != image.ID {
+			continue
+		}
+		layers := manifestLayers(manifest)
+		for _, i := range indices {
+			builds[i].Layers = layers
+		}
+		delete(pending, image.ID)
+	}
 }
 
 func newBuildRecord(builder, dockerfile, platform string) buildRecord {
