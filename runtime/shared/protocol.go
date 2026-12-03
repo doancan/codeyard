@@ -185,6 +185,8 @@ type Request struct {
 }
 
 type Event struct {
+	VMCPUs              int    `json:",omitempty"`
+	VMMemoryBytes       uint64 `json:",omitempty"`
 	SupportsHostNetwork bool   `json:",omitempty"`
 	SupportsNetworkPeer bool   `json:",omitempty"`
 	SupportsPrepared    bool   `json:",omitempty"`

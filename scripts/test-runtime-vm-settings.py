@@ -26,10 +26,15 @@ with tempfile.TemporaryDirectory() as store:
         run("docker", "run", "-d", "--network", "none", "--name", name, "--label",
             f"io.codeyard.runtime={backend}", "alpine", "sleep", "300")
 
+    def info():
+        return tuple(map(int, run("docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}").stdout.split()))
+
     def verify(name, cpus, memory):
         probe = r"""grep -c '^processor' /proc/cpuinfo; awk '/^MemTotal:/ {print $2}' /proc/meminfo"""
         actual, kib = map(int, run("docker", "exec", name, "sh", "-ec", probe).stdout.split())
         assert actual == cpus and memory - 160 < kib / 1024 <= memory, (name, actual, kib, cpus, memory)
+        if name.startswith("shared-"):
+            assert info() == (actual, kib * 1024), (name, info(), actual, kib)
         print(f"{name}: {actual} vCPU, guest MemTotal {kib} KiB", flush=True)
 
     try:
@@ -38,6 +43,7 @@ with tempfile.TemporaryDirectory() as store:
         assert settings("set", "--cpus", "2", "--memory-mib", "1152") == {"cpus": 2, "memoryMiB": 1152}
         assert run(cli, "vm-settings", "set", "--memory-mib", "0", check=False).returncode
         run(cli, "start")
+        assert info() == (2, 1152 << 20)
         start("dedicated-first", "dedicated")
         start("shared-first", "shared")
         for name in ("dedicated-first", "shared-first"):

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -143,6 +144,11 @@ func serveGuest(conn *os.File, template []byte, slots chan struct{}) {
 	event := shared.Event{Stream: "exit", Code: code}
 	if req.Ping {
 		event.HostGateway = hostGateway()
+		event.VMCPUs = runtime.NumCPU()
+		var info unix.Sysinfo_t
+		if unix.Sysinfo(&info) == nil {
+			event.VMMemoryBytes = uint64(info.Totalram) * uint64(info.Unit)
+		}
 		event.SupportsPrepared = template != nil
 		event.SupportsHostNetwork = template != nil
 		event.SupportsNetworkPeer = template != nil
