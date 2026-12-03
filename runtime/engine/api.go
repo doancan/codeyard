@@ -549,8 +549,13 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					problem(w, 400, "invalid volume name")
 					return
 				}
-				if _, err := e.ensureVolume(m.Source, nil, nil, c.AnonymousVolumes[m.Source]); err != nil {
+				v, err := e.ensureVolume(m.Source, nil, nil, c.AnonymousVolumes[m.Source])
+				if err != nil {
 					problem(w, 500, err)
+					return
+				}
+				if c.Backend == "native" && len(v.Options) != 0 {
+					problem(w, 400, "native storage requires a plain local volume")
 					return
 				}
 			}
@@ -884,6 +889,10 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			if c.Backend == "native" {
 				e.mu.Unlock()
 				defer release()
+				if !export && !c.archiveRootOnly() {
+					problem(w, 501, "offline file access for native containers with persistent volumes is unavailable")
+					return
+				}
 				bundle, err := e.nativeBundle(c)
 				if err != nil {
 					problem(w, 500, err)
