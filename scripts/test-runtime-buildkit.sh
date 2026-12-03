@@ -29,6 +29,21 @@ grep -q CACHED "$tmp/build.log"
 test "$(docker run --rm codeyard-build-check:cached)" = verified:payload
 echo 'Dockerfile COPY, RUN, build arguments, image tags and persistent BuildKit cache verified'
 
+# The runtime command must select its own engine even with external Docker settings.
+runtime="$(dirname "$engine")/codeyard-runtime"
+echo excluded >"$tmp/context/omitted"
+echo omitted >"$tmp/context/.dockerignore"
+cp "$tmp/context/Dockerfile" "$tmp/context/Offline.Dockerfile"
+cat >>"$tmp/context/Offline.Dockerfile" <<'DOCKERFILE'
+COPY . /inputs
+RUN test ! -e /inputs/omitted && test ! -e /sys/class/net/eth0
+DOCKERFILE
+DOCKER_HOST=unix:///missing-codeyard-build-test.sock DOCKER_BUILDKIT=1 "$runtime" build -f "$tmp/context/Offline.Dockerfile" --network none \
+    --label 'org.codeyard.test=offline build' --build-arg MARK=offline -t codeyard-build-check:offline "$tmp/context"
+test "$(docker image inspect --format '{{index .Config.Labels "org.codeyard.test"}}' codeyard-build-check:offline)" = 'offline build'
+test "$(docker run --rm codeyard-build-check:offline)" = offline:payload
+echo 'Runtime build command, offline RUN, context exclusions and output label verified'
+
 if [[ ${2:-} == --buildx ]]; then
     export BUILDX_CONFIG="$tmp/buildx"
     builder=$(docker buildx create --driver docker-container "$DOCKER_HOST")

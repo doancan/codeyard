@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,6 +50,20 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "invalid buildargs")
 			return
 		}
+	}
+	var labels map[string]string
+	if raw := q.Get("labels"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &labels); err != nil {
+			problem(w, 400, "invalid image labels")
+			return
+		}
+	}
+	network := q.Get("networkmode")
+	switch network {
+	case "", "default", "none", "host":
+	default:
+		problem(w, 400, "build networking supports default, none or host")
+		return
 	}
 	var tags []name.Tag
 	for _, tag := range q["t"] {
@@ -95,6 +110,9 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flags := "--oci-worker-snapshotter=native --oci-worker-net=host"
+	if network == "host" {
+		flags += " --allow-insecure-entitlement network.host"
+	}
 	if len(mirrors) != 0 {
 		config, err := buildkitMirrors(mirrors)
 		if err != nil {
@@ -146,18 +164,25 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	script := "set -eu\nctx=$(mktemp -d)\ntrap 'rm -rf \"$ctx\"' EXIT\ntar -xf /codeyard-input/context.tar -C \"$ctx\"\nbuildctl-daemonless.sh build --progress plain --frontend dockerfile.v0 --local context=\"$ctx\" --local dockerfile=\"$ctx\" \"$@\""
 	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDKITD_FLAGS=" + flags, builder.ID, script, "build", "--opt", "filename=" + dockerfile, "--output", "type=docker,name=" + tags[0].Name() + ",dest=/codeyard-output/image.tar"}
 	argv = append(argv, "--opt", "platform="+platform)
+	if network == "host" {
+		argv = append(argv, "--allow", "network.host")
+	}
+	if network == "none" || network == "host" {
+		argv = append(argv, "--opt", "force-network-mode="+network)
+	}
+	if q.Get("pull") == "1" || q.Get("pull") == "true" {
+		argv = append(argv, "--opt", "image-resolve-mode=pull")
+	}
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		argv = append(argv, "--opt", "label:"+k+"="+labels[k])
+	}
 	if target := q.Get("target"); target != "" {
 		argv = append(argv, "--opt", "target="+target)
 	}
 	if q.Get("nocache") == "1" || q.Get("nocache") == "true" {
 		argv = append(argv, "--no-cache")
 	}
-	var keys []string
-	for k := range buildArgs {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(buildArgs)) {
 		if v := buildArgs[k]; v != nil {
 			argv = append(argv, "--opt", "build-arg:"+k+"="+*v)
 		}
