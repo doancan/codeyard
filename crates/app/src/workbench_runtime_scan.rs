@@ -12,6 +12,7 @@ pub(super) struct Scan {
 struct Reports {
     history: Vec<ReportEntry>,
     layers: Vec<String>,
+    instructions: Vec<String>,
     fixable_count: usize,
     findings: Vec<Finding>,
 }
@@ -85,6 +86,36 @@ impl Package {
     }
 }
 
+fn layer_instructions(encoded: &str, image_id: &str, layers: &[String]) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Config {
+        rootfs: RootFs,
+        history: Vec<Step>,
+    }
+    #[derive(Deserialize)]
+    struct RootFs {
+        diff_ids: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Step {
+        #[serde(default)]
+        empty_layer: bool,
+        #[serde(default)]
+        created_by: String,
+    }
+
+    let raw = crate::texttools::base64_decode(encoded)?;
+    if image_id.strip_prefix("sha256:")? != crate::update::sha256_hex(raw.as_bytes()) {
+        return None;
+    }
+    let config: Config = serde_json::from_str(&raw).ok()?;
+    if config.rootfs.diff_ids != layers {
+        return None;
+    }
+    let instructions: Vec<_> = config.history.into_iter().filter(|step| !step.empty_layer).map(|step| step.created_by).collect();
+    (instructions.len() == layers.len()).then_some(instructions)
+}
+
 fn reports(id: &str, run: bool) -> Result<Reports, String> {
     let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
     let invoke = |args: &[&str]| {
@@ -97,6 +128,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
     let history: Vec<ReportEntry> = serde_json::from_slice(&invoke(&["scan", "--history", "--json", id])?).map_err(|e| e.to_string())?;
     let mut findings = Vec::new();
     let mut layers = Vec::new();
+    let mut instructions = Vec::new();
     if let Some(latest) = history.first() {
         #[derive(Deserialize)]
         struct Report {
@@ -108,6 +140,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
         if let Some(target) = report.source.as_ref().and_then(|s| s.get("target")).filter(|t| t["imageID"].as_str() == Some(id)) {
             if let Some(entries) = target["layers"].as_array() {
                 layers = entries.iter().map(|entry| entry["digest"].as_str().unwrap_or_default().to_owned()).collect();
+                instructions = target["config"].as_str().and_then(|raw| layer_instructions(raw, id, &layers)).unwrap_or_default();
             }
         }
         findings = report.matches;
@@ -121,7 +154,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
         });
     }
     let fixable_count = findings.iter().filter(|f| !f.vulnerability.fix_versions().is_empty()).count();
-    Ok(Reports { history, layers, fixable_count, findings })
+    Ok(Reports { history, layers, instructions, fixable_count, findings })
 }
 
 impl Workbench {
@@ -222,6 +255,10 @@ impl Workbench {
                 if let Some(base) = base_layers.filter(|&n| n <= data.layers.len()) {
                     package.push_str(" · ");
                     package.push_str(if number <= base { crate::i18n::t("From the base image") } else { crate::i18n::t("Added by this build") });
+                }
+                if let Some(instruction) = data.instructions.get(number - 1).filter(|cmd| !cmd.trim().is_empty()) {
+                    package.push_str(" · ");
+                    package.push_str(instruction);
                 }
             }
             let text = format!("{} · {} · {package}", f.vulnerability.severity, f.vulnerability.id);
