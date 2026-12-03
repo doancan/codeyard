@@ -72,7 +72,7 @@ func (e *engine) containerStats(w http.ResponseWriter, r *http.Request, id, name
 			}
 		}
 		cpu := func(s shared.Sample) object {
-			return object{"cpu_usage": object{"total_usage": s.CPU}, "system_cpu_usage": s.System, "online_cpus": 1}
+			return object{"cpu_usage": object{"total_usage": s.CPU}, "system_cpu_usage": s.System, "online_cpus": max(1, s.OnlineCPUs)}
 		}
 		if one || prev.Time != 0 || stream {
 			result := object{"id": id, "name": "/" + name, "read": time.Unix(0, sample.Time).UTC(), "cpu_stats": cpu(sample), "precpu_stats": cpu(prev), "memory_stats": object{"usage": sample.Memory, "limit": sample.Limit}, "pids_stats": object{"current": sample.Pids}}

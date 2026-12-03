@@ -21,6 +21,7 @@ for mode in shared dedicated; do
         $6=="sleep" && $7=="sleep" && $8==317 {child_parent=$2}
         END {if (!parent || parent!=child_parent || NR!=3) exit 1}
     ' "$tmp/top"
+    docker stats --no-stream --format '{{.PIDs}}' "$id" | grep -qx 2
     docker top "$id" | awk 'NR==1 {if (NF!=2 || $1!="PID" || $2!="COMMAND") exit 1} END {if(NR!=3) exit 1}'
     if docker top "$id" -o bogus >"$tmp/error" 2>&1; then exit 1; fi
     grep -q 'unsupported process column' "$tmp/error"

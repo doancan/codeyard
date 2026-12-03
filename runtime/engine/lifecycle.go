@@ -34,7 +34,7 @@ func (e *engine) controlWorkload(c *container, op shared.Control) (result shared
 	if c.Status != "running" {
 		return result, fmt.Errorf("operation requires a running container")
 	}
-	if c.Backend == "native" && op.Action != "connect" && op.Action != "disconnect" {
+	if c.Backend == "native" && op.Action != "connect" && op.Action != "disconnect" && op.Action != "top" {
 		return result, e.nativeControl(c, op)
 	}
 	socket := c.control
