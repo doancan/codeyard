@@ -122,7 +122,15 @@ impl Workbench {
                 w.runtime_files_tab(&id, path.clone(), true, cx)
             }));
         }
-        page = page.child(bar.child(panes.path.clone()));
+        bar = bar.child(panes.path.clone());
+        if self.remote.docker.local.inventory.as_ref().is_some_and(|inventory| inventory.finder_available) {
+            let id = id.to_owned();
+            let path = panes.path.clone();
+            bar = bar.child(icon_action("runtime-reveal".into(), "folder-open", crate::i18n::t("Reveal in Finder").into(), p.text, p, cx, move |w, _, cx| {
+                w.reveal_runtime_path(id.clone(), path.clone(), cx);
+            }));
+        }
+        page = page.child(bar);
         match &panes.content {
             None => page.child(crate::i18n::t("Loading…")),
             Some(Err(e)) => page.child(div().text_color(c(p.warning)).child(e.clone())),
@@ -169,6 +177,25 @@ impl Workbench {
 }
 
 impl Workbench {
+    fn reveal_runtime_path(&self, id: String, path: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    response(engine_client()?.get(format!("{ENGINE}/containers/{id}/codeyard-finder-path")).query(&[("path", path)]).send())?
+                        .json::<std::path::PathBuf>()
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            this.update(cx, |w, cx| match result {
+                Ok(target) => cx.reveal_path(&target),
+                Err(err) => w.notify(NoticeSource::App, Notice::Error(err.into())),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn open_runtime_https(&self, id: String, port: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = cx

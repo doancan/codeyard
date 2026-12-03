@@ -212,6 +212,14 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 10, "embedded file preview", |cx| {
         wb.read_with(cx, |w, _| w.remote.docker.local.panes.preview_text() == Some("panel-file\n"))
     });
+    if cfg!(target_os = "macos") && std::env::var_os("CODEYARD_FINDER_DIR").is_some() {
+        press(cx, "runtime-reveal");
+        crate::qa_integration_tests::wait_secs(cx, 15, "selected container file revealed", |cx| {
+            cx.revealed_path().is_some_and(|p| p.ends_with(format!("@{id}/tmp/panel.txt")) && std::fs::read(p).is_ok_and(|b| b == b"panel-file\n"))
+        });
+    } else {
+        assert!(cx.debug_bounds("runtime-reveal").is_none());
+    }
     press(cx, "runtime-files");
     crate::qa_integration_tests::wait_secs(cx, 90, "container filesystem connected", |cx| {
         wb.read_with(cx, |w, _| {

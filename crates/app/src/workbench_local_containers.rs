@@ -103,6 +103,8 @@ impl InventoryColumn {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Inventory {
+    #[serde(default)]
+    finder_available: bool,
     #[serde(rename = "ClusterID")]
     cluster_id: Option<String>,
     containers: Vec<Row>,
