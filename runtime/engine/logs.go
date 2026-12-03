@@ -141,6 +141,7 @@ func (o logOptions) filtered() bool {
 }
 
 type logView struct {
+	tty bool
 	logOptions
 	offset, index int64
 	open, show    [3]bool
@@ -207,8 +208,10 @@ func (v *logView) scan(raw, times *os.File, limit int64, out io.Writer) error {
 					var frame [8]byte
 					frame[0] = stream
 					binary.BigEndian.PutUint32(frame[4:], uint32(len(prefix)+len(line)))
-					if _, err := out.Write(frame[:]); err != nil {
-						return err
+					if !v.tty {
+						if _, err := out.Write(frame[:]); err != nil {
+							return err
+						}
 					}
 					if prefix != "" {
 						if _, err := io.WriteString(out, prefix); err != nil {
@@ -250,7 +253,7 @@ func (e *engine) filteredLogs(c *container, w http.ResponseWriter, ctx context.C
 		defer timer.Stop()
 		deadline = timer.C
 	}
-	v := logView{logOptions: o}
+	v := logView{logOptions: o, tty: c.Spec.Tty}
 	first := true
 	for {
 		e.mu.Lock()

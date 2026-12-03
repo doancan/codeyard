@@ -312,7 +312,7 @@ if [ -f /codeyard-systemd-control ]; then
 else
     /codeyard-agent start "$@" </dev/null >/dev/hvc0 &
     workload=$!
-    (IFS= read -r request </dev/hvc3 && [ "$request" = stop ] && kill -TERM "$workload") &
+    (IFS= read -r request </dev/hvc3 && [ "$request" = stop ] && kill -TERM "$(cat /codeyard-main.pid 2>/dev/null || echo "$workload")") &
     wait "$workload" || status=$?
 fi
 sync

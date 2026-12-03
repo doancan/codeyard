@@ -24,7 +24,7 @@ func (h *hostConfig) UnmarshalJSON(data []byte) error {
 	}
 	for key, v := range options {
 		switch key {
-		case "Tmpfs", "PublishAllPorts", "PortBindings", "Binds", "Mounts", "AutoRemove", "Privileged", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "CapAdd", "CapDrop", "Devices", "SecurityOpt":
+		case "ConsoleSize", "Tmpfs", "PublishAllPorts", "PortBindings", "Binds", "Mounts", "AutoRemove", "Privileged", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "CapAdd", "CapDrop", "Devices", "SecurityOpt":
 			continue
 		case "CpuShares":
 			if err := validateCPUShares(known.CPUShares); err != nil {
