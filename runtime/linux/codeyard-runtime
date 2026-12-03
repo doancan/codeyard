@@ -304,8 +304,10 @@ def qemu_args(kubernetes=False, x86=False):
     accelerated = platform.machine() == machine and os.access("/dev/kvm", os.R_OK | os.W_OK)
     board = "q35" if x86 else "virt"
     cpu = "max" if x86 else "cortex-a72"
+    resources = {"cpus": 2, "memoryMiB": 3072} if kubernetes else json.loads(
+        subprocess.check_output([ENGINE, "vm-settings"]))
     args += ["-machine", board + ",accel=" + ("kvm" if accelerated else "tcg"),
-             "-cpu", "host" if accelerated else cpu, "-m", "3072" if kubernetes else "768", "-smp", "2" if kubernetes else "1"]
+             "-cpu", "host" if accelerated else cpu, "-m", str(resources["memoryMiB"]), "-smp", str(resources["cpus"])]
     return args
 
 
