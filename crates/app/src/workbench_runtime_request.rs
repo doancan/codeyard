@@ -50,6 +50,13 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
         Request::RemoveImage(name, id) => {
             response(client.delete(format!("{ENGINE}/images/{name}")).query(&[("expectedID", id)]).send())?;
         }
+        Request::SetBuilder(name) => {
+            let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
+            let output = std::process::Command::new(helper).args(["builder", "use", name]).output().map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                action_error = Some(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+            }
+        }
         Request::ClearBuildCache => {
             response(client.delete(format!("{ENGINE}/codeyard/build-cache")).send())?;
         }

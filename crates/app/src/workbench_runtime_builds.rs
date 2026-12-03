@@ -20,6 +20,25 @@ pub(super) struct Build {
 
 pub(super) fn history(workbench: &Workbench, data: &Inventory, query: &str, p: &Palette, cx: &Context<Workbench>) -> gpui::Div {
     let mut page = div().flex().flex_col().gap(px(8.));
+    if data.default_builder.is_some() || data.builder_setting_error.is_some() {
+        let mut choices = div().flex().items_center().flex_wrap().gap(px(8.)).child(crate::i18n::t("Default CLI builder"));
+        for (name, label) in [("native", "Native"), ("buildkit", "BuildKit")] {
+            let selected = data.default_builder.as_deref() == Some(name);
+            let key = format!("builder-{name}");
+            let button = super::super::container_monitor_glue::button(SharedString::from(key.clone()), label, p)
+                .when(selected, |d| d.bg(c(0x0d6efd)).text_color(c(0xffffff)))
+                .debug_selector({
+                    let key = key.clone();
+                    move || key.clone()
+                });
+            let action = Control::button(crate::i18n::t("Builds"), key, label, |_, _| {}).toggled(selected);
+            choices = choices.child(click_on(button, action, cx, move |w, _, _, cx| w.local_request(Request::SetBuilder(name), cx)));
+        }
+        page = page.child(choices);
+        if let Some(error) = &data.builder_setting_error {
+            page = page.child(div().text_color(c(p.warning)).child(error.clone()));
+        }
+    }
     if let Some(error) = &data.build_history_error {
         return page.child(div().text_color(c(p.warning)).child(error.clone()));
     }

@@ -114,6 +114,8 @@ struct Inventory {
     #[serde(default)]
     builds: Vec<builds::Build>,
     build_history_error: Option<String>,
+    default_builder: Option<String>,
+    builder_setting_error: Option<String>,
     build_cache_bytes: Option<u64>,
 }
 
@@ -336,6 +338,7 @@ pub(super) enum Request {
     Usb { id: String, port: String, attach: bool },
     Batch(Vec<batch::Item>),
     ClearBuildCache,
+    SetBuilder(&'static str),
     ImageHistory(String),
     RemoveImage(String, String),
     Boot,

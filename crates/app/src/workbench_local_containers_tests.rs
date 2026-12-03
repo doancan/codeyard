@@ -652,6 +652,19 @@ fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext
         cx.run_until_parked();
     };
     press(cx, "runtime-tab-5");
+    let selected = |cx: &mut gpui::VisualTestContext, label: &str| {
+        cx.update(|window, app| crate::a11y_controls::snapshot(window, app).iter().any(|node| node.label == label && node.toggled == Some(true)))
+    };
+    assert!(selected(cx, "BuildKit"));
+    press(cx, "builder-native");
+    crate::qa_integration_tests::wait_secs(cx, 10, "Native selected", |cx| selected(cx, "Native"));
+    let runtime = host::codeyard_runtime_helper("codeyard-runtime");
+    let status = std::process::Command::new(&runtime).args(["builder", "status"]).output().unwrap();
+    assert!(status.status.success());
+    assert_eq!(status.stdout, b"native\n");
+    assert!(std::process::Command::new(&runtime).args(["builder", "use", "buildkit"]).status().unwrap().success());
+    wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
+    crate::qa_integration_tests::wait_secs(cx, 10, "CLI selection shown", |cx| selected(cx, "BuildKit"));
     let rows = wb.read_with(cx, |w, _| {
         let rows = &w.remote.docker.local.inventory.as_ref().unwrap().builds;
         assert_eq!(rows[0].state, "failed");

@@ -34,7 +34,7 @@ filesystem and Compose client. Public registry pulls require internet access.
 
 `codeyard-runtime run` uses the local image when it matches the requested platform (from `--platform` or `DOCKER_DEFAULT_PLATFORM`) and pulls on a cache miss (`--pull=missing`). Use `--pull=always` to refresh a registry tag before starting, or `--pull=never` for offline runs that must use a local image.
 
-The runtime CLI defaults to BuildKit. Use `codeyard-runtime builder use native` or `codeyard-runtime builder use buildkit` to save a choice for the current store. Run `codeyard-runtime builder status` to read it. For one build, place `--builder native` or `--builder buildkit` immediately after `codeyard-runtime build`. Docker and Compose builds keep using their existing builders.
+The runtime CLI defaults to BuildKit. Use `codeyard-runtime builder use native` or `codeyard-runtime builder use buildkit` to save a choice for the current store. Run `codeyard-runtime builder status` to read it. The **Builds** page shows the same selection under **Default CLI builder** and lets you change it. For one build, place `--builder native` or `--builder buildkit` immediately after `codeyard-runtime build`. Docker and Compose builds keep using their existing builders.
 
 Use `codeyard-runtime build-native -t team/tool:dev .` to build from a local base using the bundled runtime. Metadata and local file copies write directly to the image store. A selected stage with a `RUN` instruction starts a temporary runtime to execute that command in a Linux guest. With `-f`, the Dockerfile path is relative to the context directory. Without `-t`, the command prints an untagged image ID you can run.
 
