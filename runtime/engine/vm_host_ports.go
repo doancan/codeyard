@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
 	"strconv"
 	"time"
@@ -9,31 +10,54 @@ import (
 	"codeyard/runtime/shared"
 )
 
+type servicePort struct {
+	number uint16
+	udp    bool
+}
+
 type serviceTarget struct {
 	container, clusterIP string
 }
 
 type localService struct {
 	target   serviceTarget
-	listener net.Listener
+	listener io.Closer
 	cancel   context.CancelFunc
 }
 
+func (s localService) close() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.listener.Close()
+}
+
 func publishVMHostPorts(socket, container string, done <-chan struct{}) {
-	publishGuestServices(socket, done, time.Second, func(ctx context.Context) (map[uint16]serviceTarget, error) {
+	knownUDP := map[uint64]uint16{}
+	publishGuestServices(socket, done, time.Second, func(ctx context.Context) (map[servicePort]serviceTarget, error) {
 		result, err := sendWorkloadControl(ctx, socket, container, shared.Control{Action: "listeners"})
 		if err != nil {
 			return nil, err
 		}
-		ports := make(map[uint16]serviceTarget, len(result.ListeningTCP))
+		ports := make(map[servicePort]serviceTarget, len(result.ListeningTCP))
 		for _, port := range result.ListeningTCP {
-			ports[port] = serviceTarget{container: container}
+			ports[servicePort{number: port}] = serviceTarget{container: container}
 		}
+		// A datagram server may connect its bound socket to a client. Keep
+		// that socket reachable, but do not publish outbound connected clients.
+		current := make(map[uint64]uint16, len(result.UDPSockets))
+		for _, s := range result.UDPSockets {
+			if !s.Connected || knownUDP[s.Inode] == s.Port {
+				current[s.Inode] = s.Port
+				ports[servicePort{number: s.Port, udp: true}] = serviceTarget{container: container}
+			}
+		}
+		knownUDP = current
 		return ports, nil
 	})
 }
 
-func publishGuestServices(socket string, done <-chan struct{}, interval time.Duration, list func(context.Context) (map[uint16]serviceTarget, error)) {
+func publishGuestServices(socket string, done <-chan struct{}, interval time.Duration, list func(context.Context) (map[servicePort]serviceTarget, error)) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -43,11 +67,10 @@ func publishGuestServices(socket string, done <-chan struct{}, interval time.Dur
 		case <-ctx.Done():
 		}
 	}()
-	active := map[uint16]localService{}
+	active := map[servicePort]localService{}
 	defer func() {
 		for _, service := range active {
-			service.cancel()
-			service.listener.Close()
+			service.close()
 		}
 	}()
 	tick := time.NewTicker(interval)
@@ -64,8 +87,7 @@ func publishGuestServices(socket string, done <-chan struct{}, interval time.Dur
 		}
 		for port, l := range active {
 			if wanted[port] != l.target {
-				l.cancel()
-				l.listener.Close()
+				l.close()
 				delete(active, port)
 			}
 		}
@@ -73,13 +95,21 @@ func publishGuestServices(socket string, done <-chan struct{}, interval time.Dur
 			if target == (serviceTarget{}) || active[port].listener != nil {
 				continue
 			}
-			ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
+			if port.udp {
+				ln, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port.number)})
+				if err == nil {
+					active[port] = localService{target: target, listener: ln}
+					go serveUDP(ln, socket, target.container, port.number)
+				}
+				continue
+			}
+			ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port.number))))
 			if err != nil {
 				continue
 			}
 			serviceCtx, closeService := context.WithCancel(ctx)
 			active[port] = localService{target, ln, closeService}
-			go serveGuestTCPPort(serviceCtx, ln, socket, shared.Request{Forward: port, ID: target.container, ServiceIP: target.clusterIP})
+			go serveGuestTCPPort(serviceCtx, ln, socket, shared.Request{Forward: port.number, ID: target.container, ServiceIP: target.clusterIP})
 		}
 	}
 }
