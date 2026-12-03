@@ -5808,3 +5808,6 @@ Swap (MiB, 0 disables)	Takas alanı (MiB, 0 kapatır)
 Minimum root disk (GiB)	En küçük kök disk boyutu (GiB)
 This build produced no image to scan.	Bu derleme taranabilecek bir imaj üretmedi.
 The output image is no longer in the local store.	Üretilen imaj artık yerel depoda bulunmuyor.
+With a fix	Düzeltmesi olanlar
+{}–{} of {} matches	{2} eşleşmeden {0}–{1}
+Fixed in {}	Düzeltilen sürüm: {}

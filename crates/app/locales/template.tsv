@@ -1656,6 +1656,7 @@ Finish cluster setup
 Finished {}	
 Finished: {}	
 Fit to window (0)	
+Fixed in {}	
 Flag a terminal and the taskbar when its program rings the bell or asks for you	
 Focus Left Editor Group	
 Focus Next Terminal	
@@ -4739,6 +4740,7 @@ Why: {}
 Width of the line cursor (px)	
 Window	
 Windows on a server reconnect, which can ask for a password.	
+With a fix	
 Without Full Disk Access, Desktop, Documents or external drives may look empty.	
 Without one, F5 finds a configuration from the project (Cargo, Go, or the open Python or JavaScript file).	
 Word Wrap	
@@ -5557,6 +5559,7 @@ your words
 {}s	
 {}w	
 {}y	
+{}–{} of {} matches	
 “Default” is the profile everyone has. Choose another name.	
 “color” must be an object	
 “folders” must be a list	
