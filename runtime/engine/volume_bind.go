@@ -109,7 +109,7 @@ func (e *engine) seedHostDirectory(device, target, image string) error {
 		return err
 	}
 	defer staged.Close()
-	if err := e.seedGuestVolume(shared.Volume{Bind: true, Name: filepath.Join(device, stage), Target: target}, image); err != nil {
+	if err := e.seedGuestVolume(&e.shared, shared.Volume{Bind: true, Name: filepath.Join(device, stage), Target: target}, image); err != nil {
 		return err
 	}
 	entries, err := fs.ReadDir(root.FS(), ".")

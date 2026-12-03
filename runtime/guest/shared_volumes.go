@@ -43,10 +43,28 @@ func mountSharedVolume(v shared.Volume) (string, func(), error) {
 	dir := filepath.Join("/run/volumes", name)
 	freshMount := volumeRefs[name] == 0
 	if freshMount {
+		if v.DiskBind {
+			defer func() {
+				if volumeRefs[name] == 0 {
+					_ = os.Remove(dir)
+				}
+			}()
+		}
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return "", nil, err
 		}
-		if err := mountDisk(filepath.Join("/volume-disks", name, "ext4.disk"), dir); err != nil {
+		source := filepath.Join("/volume-disks", name)
+		if v.DiskBind {
+			if bindSession != nil {
+				return "", nil, fmt.Errorf("disk bind requires a VirtioFS device")
+			}
+			path, _, err := mountSharedBind(v)
+			if err != nil {
+				return "", nil, err
+			}
+			source = path
+		}
+		if err := mountDisk(filepath.Join(source, "ext4.disk"), dir); err != nil {
 			return "", nil, err
 		}
 	}
@@ -74,6 +92,8 @@ func mountSharedVolume(v shared.Volume) (string, func(), error) {
 		if volumeRefs[name] == 0 {
 			if err := syscall.Unmount(dir, 0); err != nil {
 				fmt.Fprintln(os.Stderr, "unmount volume", name, err)
+			} else if v.DiskBind {
+				_ = os.Remove(dir)
 			}
 			delete(volumeRefs, name)
 		}

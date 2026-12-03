@@ -83,14 +83,14 @@ func (e *engine) lockVolumes(guest *sharedMachine, volumes []shared.Volume) (fun
 			}
 		}
 	}
-	for _, v := range volumes {
+	for i, v := range volumes {
 		if v.Bind || v.NFS != nil {
 			continue
 		}
 		l := e.leases[v.Name]
 		if l != nil && l.guest != guest {
 			releaseLocked()
-			return nil, fmt.Errorf("volume %s is already attached to another VM", v.Name)
+			return nil, fmt.Errorf("volume %s is already attached to another VM: %w", v.Name, syscall.EWOULDBLOCK)
 		}
 		if l == nil {
 			dir := filepath.Join(e.root, "volumes", v.Name)
@@ -118,10 +118,29 @@ func (e *engine) lockVolumes(guest *sharedMachine, volumes []shared.Volume) (fun
 				return nil, err
 			}
 			l = &volumeLease{lock: lock, guest: guest}
+			if guest.dataDir != "" && runtime.GOOS != "darwin" {
+				// Keep the directory entry stable while the group references the
+				// disk, including offline filesystem operations.
+				dir := filepath.Join(guest.dataDir, "volumes", v.Name)
+				if err = os.MkdirAll(dir, 0700); err == nil {
+					err = linkGuestDisk(disk, filepath.Join(dir, "ext4.disk"))
+				}
+				if err != nil {
+					lock.Close()
+					releaseLocked()
+					return nil, err
+				}
+			}
 			e.leases[v.Name] = l
 		}
 		l.uses++
 		acquired = append(acquired, v.Name)
+		if guest.dataDir != "" && runtime.GOOS == "darwin" {
+			// Export the original directory through a scoped VirtioFS device.
+			// A hard link across two VZ directory shares can fail to reopen.
+			volumes[i].DiskBind = true
+			volumes[i].Name = filepath.Join(e.root, "volumes", v.Name)
+		}
 	}
 	return func() { e.volumeMu.Lock(); defer e.volumeMu.Unlock(); releaseLocked() }, nil
 }
@@ -172,7 +191,7 @@ func (m *sharedMachine) registerBinds(volumes []shared.Volume) (func(), error) {
 	paths := make([]string, len(volumes))
 	writable := map[string]bool{}
 	for i, v := range volumes {
-		if !v.Bind {
+		if !v.Bind && !v.DiskBind {
 			continue
 		}
 		real, err := filepath.EvalSymlinks(v.Name)
@@ -184,7 +203,7 @@ func (m *sharedMachine) registerBinds(volumes []shared.Volume) (func(), error) {
 			return nil, fmt.Errorf("invalid bind directory: %s", v.Name)
 		}
 		paths[i] = real
-		if !v.ReadOnly {
+		if !v.ReadOnly || v.DiskBind {
 			writable[real] = true
 		}
 	}
@@ -200,7 +219,7 @@ func (m *sharedMachine) registerBinds(volumes []shared.Volume) (func(), error) {
 		}
 	}
 	for i, v := range volumes {
-		if !v.Bind {
+		if !v.Bind && !v.DiskBind {
 			continue
 		}
 		real := paths[i]
@@ -238,9 +257,13 @@ func (m *sharedMachine) registerBinds(volumes []shared.Volume) (func(), error) {
 
 // Use the shared Linux guest to prepare ext4 before starting either backend.
 // A subsequent dedicated read-only attachment can keep the block device read-only.
-func (e *engine) prepareVolume(m mount, image string) error {
+func (e *engine) prepareVolume(c *container, m mount, img imageRecord) error {
 	// A read-only container mount can be populated before attachment. The
 	// local driver's own read-only flag still applies during preparation.
+	image := ""
+	if img.Disk != "" {
+		image = img.ID
+	}
 	source := m
 	source.ReadOnly = false
 	resolved, err := e.resolveVolumeMount(source)
@@ -257,24 +280,37 @@ func (e *engine) prepareVolume(m mount, image string) error {
 		}
 		return e.seedHostDirectory(resolved.Source, m.Target, image)
 	}
-	release, err := e.lockVolumes(&e.shared, []shared.Volume{v})
+	vm := &e.shared
+	e.volumeMu.Lock()
+	lease := e.leases[m.Source]
+	group := e.groups[c.PeerGroup]
+	alreadyAttached := group != nil && lease != nil && lease.guest == group
+	e.volumeMu.Unlock()
+	if alreadyAttached {
+		if err := e.prepareGuestImage(c, img); err != nil {
+			return err
+		}
+		vm = group
+	}
+	volumes := []shared.Volume{v}
+	release, err := e.lockVolumes(vm, volumes)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return e.seedGuestVolume(v, image)
+	return e.seedGuestVolume(vm, volumes[0], image)
 }
 
-func (e *engine) seedGuestVolume(v shared.Volume, image string) error {
-	conn, err := e.shared.acquire(e)
+func (e *engine) seedGuestVolume(vm *sharedMachine, v shared.Volume, image string) error {
+	conn, err := vm.acquire(e)
 	if err != nil {
 		return err
 	}
-	defer e.shared.release()
+	defer vm.release()
 	defer conn.Close()
-	if v.Bind {
+	if v.Bind || v.DiskBind {
 		volumes := []shared.Volume{v}
-		release, err := e.shared.registerBinds(volumes)
+		release, err := vm.registerBinds(volumes)
 		if err != nil {
 			return err
 		}
@@ -296,7 +332,7 @@ func (e *engine) seedGuestVolume(v shared.Volume, image string) error {
 
 // A mounted volume is already initialized. As with concurrent shared-guest
 // attachments, do not seed an active native filesystem from a second kernel.
-func (e *engine) prepareContainerVolume(c *container, m mount, image string) error {
+func (e *engine) prepareContainerVolume(c *container, m mount, img imageRecord) error {
 	if c.Backend == "native" {
 		for _, peer := range e.containers {
 			if peer.Backend == "native" && peer.Status == "running" {
@@ -308,17 +344,13 @@ func (e *engine) prepareContainerVolume(c *container, m mount, image string) err
 			}
 		}
 	}
-	return e.prepareVolume(m, image)
+	return e.prepareVolume(c, m, img)
 }
 
 func (e *engine) prepareVolumes(c *container, img imageRecord) error {
-	var image string
-	if img.Disk != "" {
-		image = img.ID
-	}
 	for _, m := range c.mounts() {
 		if m.Type == "volume" {
-			err := e.prepareContainerVolume(c, m, image)
+			err := e.prepareContainerVolume(c, m, img)
 			if errors.Is(err, syscall.EWOULDBLOCK) {
 				// Another kernel owns the disk. Retry when this container starts.
 				c.PendingVolumeMounts = append(c.PendingVolumeMounts, m)
@@ -339,12 +371,8 @@ func (e *engine) preparePendingVolumes(c *container) error {
 	if err != nil {
 		return err
 	}
-	image := ""
-	if img.Disk != "" {
-		image = img.ID
-	}
 	for _, m := range c.PendingVolumeMounts {
-		if err := e.prepareContainerVolume(c, m, image); err != nil {
+		if err := e.prepareContainerVolume(c, m, img); err != nil {
 			return err
 		}
 	}
