@@ -62,6 +62,7 @@ if [ -f /codeyard-shared ]; then
         shared_mount() { mount -t 9p -o "trans=virtio,version=9p2000.L,cache=mmap,$1" "$2" "$3"; }
         agent_mode=shared-serial
     else
+        /sbin/modprobe virtio_balloon || true
         /sbin/modprobe vmw_vsock_virtio_transport
         /sbin/modprobe virtiofs
         shared_mount() { mount -t virtiofs -o "$1" "$2" "$3"; }

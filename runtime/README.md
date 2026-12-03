@@ -51,6 +51,8 @@ docker --context codeyard run --rm alpine echo hello
 
 ## Multiple windows and the shared guest
 
+On Apple Silicon the shared VM starts at 1 GiB. When the guest reports more than 640 MiB available for ten consecutive one-second samples, its virtio balloon returns 256 MiB to the host. If available memory falls below 320 MiB, the VM requests the full allocation again. This requires a guest balloon driver that can also release memory under OOM pressure. Container cgroup limits continue to apply independently.
+
 The native launcher accepts process overrides before the image name. For example, `codeyard-runtime run --entrypoint /bin/sh -w /tmp -u 1000:1000 alpine -c 'id; pwd'` starts the shell with the selected identity and directory. Use `--entrypoint=` with a replacement command to clear an image entrypoint. `--hostname` sets the container hostname. Pass `--env KEY=value` for a literal or `--env KEY` to use the calling process’s value. An unset host key removes that variable from the inherited image environment. `codeyard-runtime exec` accepts the same user, working directory and environment options for one process.
 
 Start a background command with `codeyard-runtime exec -d NAME COMMAND`. The launcher returns after the Engine accepts the request. To check a background job, get its active ID from `docker inspect --format '{{json .ExecIDs}}' NAME`, then read `GET /exec/ID/json` on the Engine socket. The completed session retains its exit code for inspection. Use `docker events --filter event=exec_die` to see completions. The `exec_create`, `exec_start` and `exec_die` events share an `execID` attribute, and `exec_die` includes the exit code. A detached process using `-di` receives end-of-input on its pipe. With `-dit` it gets a terminal.
