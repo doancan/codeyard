@@ -253,6 +253,7 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(line, "error: ") {
 				diagnostic = strings.TrimSpace(line)
 			}
+			history.logLine(line)
 			send(object{"stream": line})
 		}
 		if err != nil {

@@ -1057,3 +1057,68 @@ fn containers_panel_sets_runtime_start_at_login(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 15, "entry removed", |_| !entry.exists());
     assert!(!store.join("docker.sock").exists());
 }
+
+#[gpui::test]
+#[ignore = "requires packaged BuildKit VM helpers and a disposable runtime store"]
+fn buildkit_steps_and_logs_survive_restart(cx: &mut gpui::TestAppContext) {
+    let runtime = host::codeyard_runtime_helper("codeyard-runtime");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("marker"), "verified").unwrap();
+    std::fs::copy(runtime.with_file_name("guest").join("alpine.tar.gz"), dir.path().join("base.tar.gz")).unwrap();
+    let mut captures = Vec::new();
+    for (tag, file, success) in [("steps-ok:local", "marker", true), ("steps-failed:local", "missing", false)] {
+        std::fs::write(dir.path().join("Dockerfile"), format!("FROM scratch\nADD base.tar.gz /\nCOPY {file} /result\nRUN cat /result\n")).unwrap();
+        let out = std::process::Command::new(&runtime).args(["build", "--builder", "buildkit", "-t", tag]).arg(dir.path()).output().unwrap();
+        let terminal = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.success(), success, "{terminal}");
+        let step = terminal.lines().find(|s| s.starts_with('#') && s.contains(&format!("COPY {file} /result"))).unwrap().to_owned();
+        captures.push((tag, step, terminal));
+    }
+    assert!(std::process::Command::new(&runtime).arg("shutdown").status().unwrap().success());
+    request(Request::Boot).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    crate::qa_integration_tests::wait_secs(cx, 15, "build history", |cx| wb.read_with(cx, |w, _| w.remote.docker.local.inventory.is_some()));
+    let press = |cx: &mut gpui::VisualTestContext, key| {
+        let at = cx.debug_bounds(key).unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-5");
+    for (tag, step, terminal) in captures.into_iter().rev() {
+        let id = wb.read_with(cx, |w, _| {
+            w.remote
+                .docker
+                .local
+                .inventory
+                .as_ref()
+                .unwrap()
+                .builds
+                .iter()
+                .find(|b| b.tags.as_ref().is_some_and(|tags| tags.iter().any(|t| t.ends_with(tag))))
+                .unwrap()
+                .id
+                .clone()
+        });
+        let key: &'static str = Box::leak(format!("build-log-{id}").into_boxed_str());
+        press(cx, key);
+        crate::qa_integration_tests::wait_secs(cx, 15, "stored build output", |cx| {
+            wb.read_with(cx, |w, _| w.remote.docker.local.build_log.as_ref().is_some_and(|(loaded, _)| loaded == &id))
+        });
+        assert!(cx.debug_bounds("build-log-output").is_some());
+        wb.read_with(cx, |w, _| {
+            let output = &w.remote.docker.local.build_log.as_ref().unwrap().1.output;
+            assert!(output.lines().any(|line| line == step), "{output}");
+            if tag == "steps-ok:local" {
+                assert!(output.lines().any(|line| line.starts_with('#') && line.ends_with(" verified")), "{output}");
+            } else {
+                assert!(output.contains("ERROR"), "{output}");
+            }
+            for line in output.lines().filter(|l| l.starts_with('#')) {
+                assert!(terminal.lines().any(|printed| printed == line), "missing terminal line {line}");
+            }
+        });
+        press(cx, key);
+    }
+}

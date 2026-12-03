@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -17,6 +18,34 @@ type buildRecord struct {
 	Started, Finished                        time.Time
 	DurationMs                               int64
 	ImageID, Error                           string `json:",omitempty"`
+	HasLog                                   bool   `json:",omitempty"`
+	log                                      []byte
+	truncated                                bool
+}
+
+const buildLogLimit = 128 << 10
+
+// Keep the end, including failure diagnostics, without copying the buffer on every line.
+func (b *buildRecord) logLine(line string) {
+	if len(line) >= buildLogLimit {
+		b.truncated = b.truncated || len(b.log) > 0 || len(line) > buildLogLimit
+		b.log = append(b.log[:0], line[len(line)-buildLogLimit:]...)
+		return
+	}
+	b.log = append(b.log, line...)
+	if len(b.log) >= 2*buildLogLimit {
+		b.log = append(b.log[:0], b.log[len(b.log)-buildLogLimit:]...)
+		b.truncated = true
+	}
+}
+
+func buildLogPath(root, id string) string {
+	return filepath.Join(root, "build-logs", id+".json")
+}
+
+type buildLog struct {
+	Output    string
+	Truncated bool
 }
 
 func newBuildRecord(builder, dockerfile, platform string) buildRecord {
@@ -76,6 +105,34 @@ func appendBuildRecord(root string, record buildRecord) error {
 		return err
 	}
 	const limit = 100
-	entries = append([]buildRecord{record}, entries[:min(len(entries), limit-1)]...)
-	return atomicJSON(filepath.Join(root, "build-history.json"), entries)
+	if len(record.log) != 0 {
+		path := buildLogPath(root, record.ID)
+		err := os.MkdirAll(filepath.Dir(path), 0700)
+		if err == nil {
+			start := max(0, len(record.log)-buildLogLimit)
+			log := buildLog{Output: strings.ToValidUTF8(string(record.log[start:]), "�"), Truncated: record.truncated || start > 0}
+			err = atomicJSON(path, log)
+		}
+		if err == nil {
+			record.HasLog = true
+		} else {
+			fmt.Fprintln(os.Stderr, "save build log:", err)
+		}
+	}
+	keep := min(len(entries), limit-1)
+	expired := entries[keep:]
+	if err := atomicJSON(filepath.Join(root, "build-history.json"), append([]buildRecord{record}, entries[:keep]...)); err != nil {
+		if record.HasLog {
+			os.Remove(buildLogPath(root, record.ID))
+		}
+		return err
+	}
+	for _, old := range expired {
+		if old.HasLog && len(old.ID) == 64 && strings.Trim(old.ID, "0123456789abcdef") == "" {
+			if err := os.Remove(buildLogPath(root, old.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }

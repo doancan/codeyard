@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -99,5 +102,30 @@ func TestCancelledBuildContextUploadIsRecorded(t *testing.T) {
 			t.Fatal("cancelled build missing")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestBuildLogTailAndRetention(t *testing.T) {
+	root := t.TempDir()
+	b := newBuildRecord("BuildKit", "Dockerfile", "")
+	for range 4 {
+		b.logLine(strings.Repeat("x", buildLogLimit/2))
+	}
+	b.logLine("#3 ERROR\n")
+	if err := appendBuildRecord(root, b); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(buildLogPath(root, b.ID))
+	var got buildLog
+	if err != nil || json.Unmarshal(log, &got) != nil || !got.Truncated || len(got.Output) != buildLogLimit || !strings.HasSuffix(got.Output, "#3 ERROR\n") {
+		t.Fatal("incorrect retained tail", err)
+	}
+	for range 100 {
+		if err := appendBuildRecord(root, newBuildRecord("Native", "Dockerfile", "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(buildLogPath(root, b.ID)); !os.IsNotExist(err) {
+		t.Fatal("expired log remained", err)
 	}
 }
