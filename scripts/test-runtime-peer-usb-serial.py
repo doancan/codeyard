@@ -43,8 +43,9 @@ exec "$CY_SERIAL_QEMU" "$@" -chardev socket,id=echo,path="$CY_SERIAL_TEST/echo.s
         try:
             owner = run("docker", "create", "--network", "none", "--read-only", "--label",
                         "io.codeyard.runtime=dedicated", "alpine", "sleep", "180")
-            peer = run("docker", "create", "--network", "container:" + owner, "alpine", "sleep", "180")
-            run("docker", "start", owner, peer)
+            run("docker", "start", owner)
+            run("docker", "exec", owner, "true")
+            peer = run("docker", "run", "-d", "--network", "container:" + owner, "alpine", "sleep", "180")
             with socket.socket(socket.AF_UNIX) as monitor:
                 monitor.settimeout(10)
                 monitor.connect((root / "monitor").read_text().strip())

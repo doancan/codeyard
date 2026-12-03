@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Pass the port of a disposable test peripheral that can leave the host.
 set -euo pipefail
-launcher=${1:?usage: test-runtime-usb-hotplug.sh LAUNCHER PORT [--serial-loopback|--peer-group]}
+launcher=${1:?usage: test-runtime-usb-hotplug.sh LAUNCHER PORT [--serial-loopback|--peer-group|--live-peer]}
 port=${2:?provide the Linux port of a test USB peripheral}
-loopback=${3:-}
-if [[ $# -gt 3 || -n $loopback && $loopback != --serial-loopback && $loopback != --peer-group ]]; then exit 2; fi
+mode=${3:-}
+peer=
+if [[ $# -gt 3 ]]; then exit 2; fi
+case "$mode" in ""|--serial-loopback|--peer-group|--live-peer) ;; *) exit 2 ;; esac
 store=$(mktemp -d)
 export CODEYARD_RUNTIME_STORE="$store" DOCKER_HOST="unix://$store/docker.sock"
 unset DOCKER_CONTEXT
@@ -17,7 +19,7 @@ vendor=$(cat "/sys/bus/usb/devices/$port/idVendor")
 product=$(cat "/sys/bus/usb/devices/$port/idProduct")
 "$launcher" start
 id=$(docker create --network none --label io.codeyard.runtime=dedicated --name usb-target alpine sleep 600)
-if [[ $loopback == --peer-group ]]; then
+if [[ $mode == --peer-group ]]; then
     peer=$(docker create --network container:usb-target alpine sleep 600)
 fi
 docker start "$id" >/dev/null
@@ -41,13 +43,16 @@ await_descriptor() {
     descriptor "${1:-$id}"
 }
 if descriptor; then exit 1; fi
-if [[ $loopback == --peer-group ]]; then
+if [[ $mode == --live-peer ]]; then
+    peer=$(docker create --network container:usb-target alpine sleep 600)
+fi
+if [[ -n ${peer:-} ]]; then
     docker start "$peer" >/dev/null
     if "$launcher" usb attach "$port" "$peer"; then exit 1; fi
 fi
 "$launcher" usb attach "$port" usb-target
 await_descriptor
-if [[ $loopback == --serial-loopback ]]; then
+if [[ $mode == --serial-loopback ]]; then
     # The designated serial adapter must echo its TX line back to RX.
     serial=$(docker exec "$id" sh -ec 'for i in $(seq 1 100); do
         for tty in /dev/ttyUSB* /dev/ttyACM*; do
@@ -69,13 +74,13 @@ if "$launcher" usb attach "$port" usb-target; then exit 1; fi
 "$launcher" usb detach "$port" usb-target
 for ((i=0;i<20;i++)); do if ! descriptor; then break; fi; sleep .25; done
 if descriptor; then exit 1; fi
-if [[ $loopback == --serial-loopback ]]; then
+if [[ $mode == --serial-loopback ]]; then
     docker exec "$id" sh -ec 'for i in $(seq 1 100); do [ ! -e "$1" ] && exit; sleep .1; done; exit 1' sh "$serial"
     echo "Serial loopback and TTY removal passed"
 fi
 docker exec "$id" true
 test "$(docker inspect -f '{{.State.StartedAt}}' "$id")" = "$started"
-if [[ $loopback == --peer-group ]]; then
+if [[ -n ${peer:-} ]]; then
     before=$(docker exec "$peer" cat /proc/sys/kernel/random/boot_id)
     "$launcher" usb attach "$port" usb-target
     await_descriptor

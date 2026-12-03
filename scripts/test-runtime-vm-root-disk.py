@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check grow-only persistent roots across VM boots with real guest I/O."""
 import os
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -26,17 +27,18 @@ with tempfile.TemporaryDirectory() as store:
         return size
 
     names = ["dedicated", "shared"]
-    if sys.platform == "darwin":
+    private_owner = sys.platform == "darwin" or (sys.platform == "linux" and platform.machine() == "aarch64")
+    if private_owner:
         names.append("dedicated-offline")
     try:
         run(cli, "start")
         for name in names:
             backend = "shared" if name == "shared" else "dedicated"
             network = "bridge" if name == "dedicated" else "none"
-            # Exercise both dedicated root layouts on Mac. An application with
+            # Exercise both dedicated root layouts. An application with
             # more mounts than private group slots uses the standalone runner.
             mounts = []
-            if sys.platform == "darwin" and name == "dedicated":
+            if private_owner and name == "dedicated":
                 for i in range(17):
                     mounts.extend(["--tmpfs", f"/scratch{i}"])
             run("docker", "run", "-d", *mounts, "--network", network, "--name", name, "--label",
