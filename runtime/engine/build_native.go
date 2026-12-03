@@ -15,13 +15,51 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
+	"github.com/moby/buildkit/frontend/dockerfile/shell"
 )
+
+// ARG declarations update the expansion environment without changing image ENV.
+func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[string]string, globals shell.EnvGetter, lex *shell.Lex) ([]string, error) {
+	for _, arg := range command.Args {
+		value, found := overrides[arg.Key]
+		if !found && arg.Value != nil {
+			var err error
+			value, _, err = lex.ProcessWord(*arg.Value, shell.EnvsFromSlice(env))
+			if err != nil {
+				return nil, err
+			}
+			found = true
+		} else if !found && globals != nil {
+			value, found = globals.Get(arg.Key)
+		}
+		if found {
+			env = imageEnvironment(env, []string{arg.Key + "=" + value})
+		}
+	}
+	return env, nil
+}
 
 // Build a metadata-only derivative of a local image without a worker VM.
 func buildNative(root string, args []string) error {
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
 	tag := flags.String("t", "", "output image tag")
 	dockerfile := flags.String("f", "Dockerfile", "Dockerfile relative to the context")
+	overrides := make(map[string]string)
+	flags.Func("build-arg", "build argument NAME[=VALUE] (repeatable)", func(raw string) error {
+		key, value, literal := strings.Cut(raw, "=")
+		if key == "" {
+			return fmt.Errorf("build argument name is empty")
+		}
+		if !literal {
+			var found bool
+			if value, found = os.LookupEnv(key); !found {
+				delete(overrides, key)
+				return nil
+			}
+		}
+		overrides[key] = value
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -29,7 +67,7 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	if flags.NArg() != 1 || !filepath.IsLocal(*dockerfile) {
-		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] DIRECTORY")
+		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--build-arg NAME[=VALUE]] DIRECTORY")
 	}
 	var target name.Reference
 	if *tag != "" {
@@ -75,13 +113,34 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	nodes := tree.AST.Children
+	var globalEnv []string
+	lex := shell.NewLex(tree.EscapeToken)
+	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
+		cmd, err := instructions.ParseCommand(nodes[0])
+		if err != nil {
+			return err
+		}
+		globalEnv, err = buildArgEnv(cmd.(*instructions.ArgCommand), globalEnv, overrides, nil, lex)
+		if err != nil {
+			return err
+		}
+		nodes = nodes[1:]
+	}
 	if len(nodes) == 0 || !strings.EqualFold(nodes[0].Value, "FROM") || len(nodes[0].Flags) != 0 || nodes[0].Next == nil || nodes[0].Next.Next != nil {
 		return fmt.Errorf("native build requires a single FROM with a local image reference")
+	}
+	globals := shell.EnvsFromSlice(globalEnv)
+	baseName, _, err := lex.ProcessWord(nodes[0].Next.Value, globals)
+	if err != nil {
+		return err
+	}
+	if baseName == "" {
+		return fmt.Errorf("FROM expanded to an empty image reference")
 	}
 	changes := commitChanges{escape: tree.EscapeToken}
 	for _, node := range nodes[1:] {
 		switch strings.ToUpper(node.Value) {
-		case "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
+		case "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
 		default:
 			return fmt.Errorf("line %d: %s requires codeyard-runtime build", node.StartLine, node.Value)
 		}
@@ -103,9 +162,9 @@ func buildNative(root string, args []string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	base, err := readImage(dir, nodes[0].Next.Value)
+	base, err := readImage(dir, baseName)
 	if err != nil {
-		return fmt.Errorf("resolve local FROM %q: %w", nodes[0].Next.Value, err)
+		return fmt.Errorf("resolve local FROM %q: %w", baseName, err)
 	}
 	if len(base.Config.OnBuild) > 0 {
 		return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build")
@@ -119,7 +178,7 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	changed := base.dockerConfig()
-	if err := changes.apply(&changed); err != nil {
+	if err := changes.applyWithArgs(&changed, overrides, globals); err != nil {
 		return err
 	}
 	if len(changes.commands) != 0 {

@@ -25,10 +25,42 @@ echo 'FROM native-check:local' >"$tmp/context/Child"
 echo 'ENV NAME=child' >>"$tmp/context/Child"
 child=$("$runtime" build-native -f Child "$tmp/context")
 test "$original" != "$child"
+cat >"$tmp/context/Args" <<'DOCKERFILE'
+ARG REPOSITORY=native-check
+ARG TAG=local
+ARG BASE=$REPOSITORY:$TAG
+ARG GLOBAL=global
+FROM ${BASE}
+LABEL before="$GLOBAL"
+ENV GLOBAL=base-env
+ARG GLOBAL
+LABEL after="$GLOBAL"
+ENV GLOBAL=stage-env
+LABEL last="$GLOBAL"
+ARG CLI=default
+ARG FORWARDED
+ARG BLANK=fallback
+ARG DERIVED="${GLOBAL}/${CLI}"
+ENV SUMMARY="${DERIVED}:${FORWARDED}:${BLANK}"
+LABEL summary="$SUMMARY"
+CMD ["printenv","SUMMARY"]
+DOCKERFILE
+defaults=$("$runtime" build-native -f Args "$tmp/context")
+custom=$(FORWARDED=host "$runtime" build-native -f Args --build-arg 'CLI=with space' --build-arg FORWARDED --build-arg BLANK= "$tmp/context")
 test ! -e "$tmp/store/docker.sock"
 test ! -e "$tmp/store/builder"
 test "$("$runtime" run --network none native-check:local)" = 'yard:1001:3.22.8'
 test "$("$runtime" run --network none "$child")" = 'child:1001:3.22.8'
+test "$("$runtime" run --network none "$defaults")" = 'stage-env/default::fallback'
+test "$("$runtime" run --network none "$custom")" = 'stage-env/with space:host:'
+docker image inspect "$custom" >"$tmp/args.json"
+python3 - "$tmp/args.json" <<'PYARGS'
+import json, sys
+config = json.load(open(sys.argv[1]))[0]["Config"]
+assert config["Labels"]["before"] == "" and config["Labels"]["after"] == "global" and config["Labels"]["last"] == "stage-env"
+assert config["Labels"]["summary"] == "stage-env/with space:host:"
+assert {e.split("=", 1)[0] for e in config["Env"]}.isdisjoint({"CLI", "FORWARDED", "BASE", "BLANK", "DERIVED"})
+PYARGS
 docker inspect --type=image "$original" "$child" >"$tmp/images.json"
 python3 - "$tmp/images.json" <<'PY'
 import json, sys
@@ -39,4 +71,4 @@ for image in (a,b):
     assert image["Config"]["Labels"]["owner"] == "yard"
 PY
 docker history --no-trunc --format '{{.CreatedBy}}' "$child" | grep -F 'ENV NAME=child'
-echo 'Local native builds, inherited filesystem and configuration, and failed retag verified'
+echo 'Native build arguments, scopes, inherited filesystem and configuration, and failed retag verified'

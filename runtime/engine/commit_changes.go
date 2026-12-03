@@ -57,10 +57,23 @@ func commitCommand(line instructions.ShellDependantCmdLine, imageShell []string)
 }
 
 func (changes commitChanges) apply(config *dockerImageConfig) error {
+	return changes.applyWithArgs(config, nil, nil)
+}
+
+func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides map[string]string, globals shell.EnvGetter) error {
+	expansion := config.Env
 	lex := shell.NewLex(changes.escape)
 	cmdSet := false
 	for _, command := range changes.commands {
-		env := shell.EnvsFromSlice(config.Env)
+		if arg, ok := command.(*instructions.ArgCommand); ok {
+			var err error
+			expansion, err = buildArgEnv(arg, expansion, overrides, globals, lex)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		env := shell.EnvsFromSlice(expansion)
 		if expandable, ok := command.(instructions.SupportsSingleWordExpansion); ok {
 			if err := expandable.Expand(func(word string) (string, error) {
 				value, _, err := lex.ProcessWord(word, env)
@@ -79,15 +92,20 @@ func (changes commitChanges) apply(config *dockerImageConfig) error {
 				config.Cmd = nil
 			}
 		case *instructions.EnvCommand:
-			var overrides []string
+			var entries []string
 			for _, kv := range c.Env {
 				entry := kv.Key
 				if !c.Unset {
 					entry += "=" + kv.Value
 				}
-				overrides = append(overrides, entry)
+				entries = append(entries, entry)
 			}
-			config.Env = imageEnvironment(config.Env, overrides)
+			config.Env = imageEnvironment(config.Env, entries)
+			if globals == nil {
+				expansion = config.Env
+			} else {
+				expansion = imageEnvironment(expansion, entries)
+			}
 		case *instructions.LabelCommand:
 			if config.Labels == nil {
 				config.Labels = make(map[string]string)
