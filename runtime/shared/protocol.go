@@ -36,6 +36,8 @@ type Input struct {
 	EOF  bool
 }
 type Attachment struct {
+	OmitBridgeIPv4            bool   `json:",omitempty"`
+	IsolatePeers              bool   `json:",omitempty"`
 	MTU                       int    `json:",omitempty"`
 	Internal                  bool   `json:",omitempty"`
 	IPv6CIDR                  string `json:",omitempty"`
@@ -96,6 +98,8 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	OmitBridgeIPv4       bool     `json:",omitempty"`
+	IsolatePeers         bool     `json:",omitempty"`
 	ProjectMTU           int      `json:",omitempty"`
 	ReportPrepared       bool     `json:",omitempty"`
 	Tmpfs                []Tmpfs  `json:",omitempty"`

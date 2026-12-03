@@ -121,7 +121,7 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 		}
 		if err == nil {
 			egress := c.DefaultNAT || slices.ContainsFunc(after, func(p endpoint) bool { return !e.networks[p.NetworkID].Internal })
-			_, err = e.controlWorkload(c, shared.Control{NoEgress: !egress, Action: action, Last: len(after) == 0 && !c.DefaultNAT, Attachment: &shared.Attachment{MTU: n.mtu(), Internal: n.Internal, Tag: tag,
+			_, err = e.controlWorkload(c, shared.Control{NoEgress: !egress, Action: action, Last: len(after) == 0 && !c.DefaultNAT, Attachment: &shared.Attachment{OmitBridgeIPv4: n.omitBridgeIPv4(), IsolatePeers: n.isolatePeers(), MTU: n.mtu(), Internal: n.Internal, Tag: tag,
 				IPv6CIDR: ep.ipv6CIDR(n), Network: n.ID, Address: ep.IPAddress, Prefix: prefix.Bits(), Gateway: gw.String(),
 			}})
 		}
