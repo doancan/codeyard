@@ -134,6 +134,7 @@ pub struct Settings {
     pub terminal_sanitize_paste: crate::terminal_paste::Sanitize,
     /// When a paste of several lines asks first (`terminal.warnMultilinePaste`).
     pub terminal_warn_multiline: crate::terminal_paste::WarnMultiline,
+    pub stop_runtime_on_quit: bool,
     pub restore_session: bool,
     /// Whether to start with the welcome screen or continue where you left off.
     pub startup: Startup,
@@ -394,6 +395,7 @@ impl Default for Settings {
             terminal_default_profile: None,
             terminal_sanitize_paste: Default::default(),
             terminal_warn_multiline: Default::default(),
+            stop_runtime_on_quit: false,
             restore_session: true,
             startup: Startup::Welcome,
             hot_exit: true,
@@ -705,6 +707,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     workbench::parse(&mut s, &mut r);
     rust::parse(&mut s, &mut r);
     lsp_servers::parse(&mut s, &mut r);
+    if let Some(v) = r.bool("window.stopRuntimeOnQuit") {
+        s.stop_runtime_on_quit = v;
+    }
     if let Some(v) = r.bool("window.restoreSession") {
         s.restore_session = v;
     }
@@ -1221,6 +1226,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "terminal.allowClipboardWrite",
         "terminal.rightClick",
         "terminal.allowClearHistory",
+        "window.stopRuntimeOnQuit",
         "window.restoreSession",
         "window.startup",
         "lsp.enabled",

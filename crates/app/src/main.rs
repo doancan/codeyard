@@ -1333,6 +1333,12 @@ fn main() {
         }
         // All ssh ControlMasters are closed on every exit, including ⌘Q and the last window closing.
         cx.on_app_quit(|cx| {
+            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            if cx.global::<settings::Settings>().stop_runtime_on_quit {
+                if let Err(err) = workbench::local_containers::shutdown_on_quit() {
+                    eprintln!("Codeyard Runtime shutdown: {err}");
+                }
+            }
             host::ssh::close_all_masters();
             if let Some(dir) = workbench::crash_dir() {
                 crash::session::end(&dir);

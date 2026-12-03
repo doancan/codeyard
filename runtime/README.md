@@ -16,6 +16,8 @@ On the Images page, choose **Pull image…** and enter a registry reference such
 
 On the Images page, **Clean up untagged images** previews the IDs of untagged images with no container references. Confirmation removes only those IDs that are still eligible. The Images page also shows how much BuildKit cache can be cleared. Cleanup rejects active builds and attached builder disks. The Docker build-prune endpoint treats the BuildKit disk as one reusable cache. Default cleanup retains it. An unfiltered all-cache request can reclaim it when idle.
 
+The local runtime keeps running when you quit Codeyard. Enable `window.stopRuntimeOnQuit` in your user settings to stop the engine and its running containers on exit. [Editor lifecycle test](../scripts/test-runtime-editor-quit.py)
+
 ## Command line
 
 The runner is `Codeyard.app/Contents/MacOS/codeyard-runtime`. These examples

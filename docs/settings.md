@@ -278,6 +278,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `window.restoreSession` | `true` / `false` | `true` | Bring a folder's tabs and unsaved changes back when you open it |
 | `window.startup` | `welcome`, `continue`, `blank` | `welcome` | What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window) |
+| `window.stopRuntimeOnQuit` | `true` / `false` | `false` | Stop the local container runtime and its running containers when Codeyard quits |
 
 ## `workbench`
 

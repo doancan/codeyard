@@ -567,3 +567,16 @@ fn file_nesting_is_off_by_default_and_on_when_asked() {
     assert!(on.explorer_nesting.enabled);
     assert!(!parse(r#"{ "explorer.fileNesting.enabled": false }"#).0.explorer_nesting.enabled);
 }
+
+#[test]
+fn stopping_the_runtime_on_quit_requires_a_user_preference() {
+    let enabled = r#"{"window.stopRuntimeOnQuit":true}"#;
+    let disabled = r#"{"window.stopRuntimeOnQuit":false}"#;
+    assert!(!Settings::default().stop_runtime_on_quit);
+    for trusted in [false, true] {
+        let (settings, _) = parse_layers_trusted("{}", &[("project", enabled, false)], trusted).unwrap();
+        assert!(!settings.stop_runtime_on_quit);
+        let (settings, _) = parse_layers_trusted(enabled, &[("project", disabled, false)], trusted).unwrap();
+        assert!(settings.stop_runtime_on_quit);
+    }
+}

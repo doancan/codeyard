@@ -4400,6 +4400,7 @@ Could not create a Claude Code session ID.	Claude Code oturum kimliği oluşturu
 This session is unavailable for the selected account and project.	Bu oturum seçili hesap ve proje için kullanılamıyor.
 Sign in to this account…	Bu hesapta oturum aç…
 Add account	Hesap ekle
+Stop the local container runtime and its running containers when Codeyard quits	Codeyard kapandığında yerel konteyner motorunu ve çalışan konteynerlerini durdur
 Stop terminal	Terminali durdur
 Select a session to continue, or start a new one.	Devam etmek için bir oturum seç veya yeni bir oturum başlat.
 The running terminal will stop. Shared conversations can continue with the selected account.	Çalışan terminal duracak. Ortak konuşmalar seçilen hesapla sürdürülebilir.

@@ -429,6 +429,15 @@ fn engine_client() -> Result<Client, String> {
     Client::builder().no_proxy().unix_socket(runtime_socket()?).timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())
 }
 
+pub(crate) fn shutdown_on_quit() -> Result<(), String> {
+    if !runtime_socket()?.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    // The engine acknowledges before it stops the workloads. GPUI gives quit futures only 100 ms.
+    response(engine_client()?.post(format!("{ENGINE}/codeyard/shutdown")).timeout(Duration::from_secs(1)).send())?;
+    Ok(())
+}
+
 fn read_log_tail(client: &Client, id: &str, previous: Option<LogTail>) -> Result<Option<LogTail>, String> {
     let mut tail = previous.unwrap_or_default();
     let res = client.get(format!("{ENGINE}/containers/{id}/logs?stdout=1&stderr=1&codeyard-offset={}", tail.offset)).send().map_err(|e| e.to_string())?;
