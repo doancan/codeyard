@@ -173,7 +173,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if defaultImageArch() == "amd64" {
 			machine = "x86_64"
 		}
-		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": machine, "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": 1, "MemTotal": 1024 << 20})
+		cpus, memory, err := e.vmCapacity()
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": machine, "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": cpus, "MemTotal": memory})
 	case path == "/auth" && method == "POST":
 		registryLogin(e.root, w, r)
 	case path == "/build" && method == "POST":

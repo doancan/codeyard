@@ -26,6 +26,8 @@ type sharedMachine struct {
 	gateway             string
 	supportsHostNetwork bool
 	supportsNetworkPeer bool
+	guestCPUs           int
+	guestMemoryBytes    uint64
 	supportsPrepared    bool
 	idle                *time.Timer
 	active              int
@@ -134,6 +136,8 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 		for {
 			answer, err := probeGuest(m.socket)
 			if err == nil && answer.Stream == "exit" && answer.Code == 0 {
+				m.guestCPUs = answer.VMCPUs
+				m.guestMemoryBytes = answer.VMMemoryBytes
 				m.supportsPrepared = answer.SupportsPrepared
 				m.supportsHostNetwork = answer.SupportsHostNetwork
 				m.supportsNetworkPeer = answer.SupportsNetworkPeer
@@ -490,4 +494,19 @@ func probeGuest(socket string) (answer shared.Event, err error) {
 		err = json.NewDecoder(conn).Decode(&answer)
 	}
 	return answer, err
+}
+
+// Use capacity reported at the guest handshake while the shared VM is
+// running. Reading Docker info should never wake an idle VM.
+func (e *engine) vmCapacity() (int, uint64, error) {
+	m := &e.shared
+	m.mu.Lock()
+	cpus, memory := m.guestCPUs, m.guestMemoryBytes
+	active := m.cmd != nil
+	m.mu.Unlock()
+	if active && cpus > 0 && memory > 0 {
+		return cpus, memory, nil
+	}
+	config, err := effectiveVMSettings(filepath.Join(e.root, "vm.json"))
+	return config.CPUs, uint64(config.MemoryMiB) << 20, err
 }
