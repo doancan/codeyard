@@ -29,8 +29,9 @@ func TestNativeBuildIdentifiesBuildKitFeaturesBeforeExecution(t *testing.T) {
 			if !errors.As(err, &fallback) || !strings.Contains(fallback.reason, tc.reason) {
 				t.Fatalf("unexpected routing: %v", err)
 			}
-			if _, err := os.Stat(root); !os.IsNotExist(err) {
-				t.Fatalf("native store touched before delegation: %v", err)
+			entries, err := os.ReadDir(root)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "native-builds" {
+				t.Fatalf("unexpected store contents before delegation: %v (%v)", entries, err)
 			}
 		})
 	}
@@ -166,5 +167,19 @@ func TestDockerfileIndexAliasesStayWithinCachedRepositoryAndPlatform(t *testing.
 	if len(contexts) != 3 || contexts[repo+":copy@"+digest+"::linux/arm64"] != "base" ||
 		contexts[repo+":mount@"+digest+"::linux/arm64"] != "base" {
 		t.Fatalf("unexpected index aliases: %v", contexts)
+	}
+}
+
+func TestNativeBuildCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		cpus     int
+		override string
+		want     int
+	}{
+		{1, "", 2}, {4, "", 4}, {12, "", 8}, {12, "1", 1}, {2, "12", 12}, {3, "0", 3}, {3, "invalid", 3},
+	} {
+		if n := nativeBuildCapacity(tc.cpus, tc.override); n != tc.want {
+			t.Errorf("%d CPUs, override %q: got %d, want %d", tc.cpus, tc.override, n, tc.want)
+		}
 	}
 }
