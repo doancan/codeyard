@@ -134,18 +134,39 @@ func (b *projectBridge) attachTrunk(tag uint16, mtu int) error {
 	}
 	return b.ns.handle.LinkSetUp(link)
 }
-func attachNetwork(container string, primary shared.Attachment, extra []shared.Attachment) (string, func(), error) {
+func attachNetwork(container, peer string, primary shared.Attachment, extra []shared.Attachment) (string, func(), error) {
 	projectMu.Lock()
 	defer projectMu.Unlock()
+	if peer != "" {
+		target := activeNet[peer]
+		if target == nil {
+			return "", nil, fmt.Errorf("network namespace container has stopped")
+		}
+		fd, err := unix.FcntlInt(uintptr(target.fd), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			return "", nil, err
+		}
+		ns := &networkNS{fd: netns.NsHandle(fd)}
+		activeNet[container] = ns
+		return fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), fd), func() {
+			projectMu.Lock()
+			defer projectMu.Unlock()
+			delete(activeNet, container)
+			ns.close()
+		}, nil
+	}
 	ns, err := newNetworkNS("container")
 	if err != nil {
 		return "", nil, err
 	}
 	cleanup := func() {
-		ns.close()
+		// A sidecar may still hold this namespace after its owner exits.
+		// Withdraw interfaces before the engine can reassign their addresses.
 		for _, port := range ns.ports {
+			_ = ns.handle.LinkDel(port.link)
 			port.release()
 		}
+		ns.close()
 	}
 	if primary.Network != "" {
 		for _, ep := range append([]shared.Attachment{primary}, extra...) {
@@ -174,7 +195,7 @@ func changeNetwork(id string, op *shared.Control) error {
 	projectMu.Lock()
 	defer projectMu.Unlock()
 	ns := activeNet[id]
-	if ns == nil || op.Attachment == nil {
+	if ns == nil || ns.handle == nil || op.Attachment == nil {
 		return fmt.Errorf("no active project namespace or attachment")
 	}
 	for i, port := range ns.ports {

@@ -18,17 +18,18 @@ import (
 
 // The store's engine owns this guest across all editor windows and CLI clients.
 type sharedMachine struct {
-	trunk            *projectTrunk // accessed under the engine lock
-	mu               sync.Mutex
-	cmd              *exec.Cmd
-	exited           chan struct{}
-	socket           string
-	gateway          string
-	supportsPrepared bool
-	idle             *time.Timer
-	active           int
-	binds            [16]bindSlot
-	closed           bool
+	trunk               *projectTrunk // accessed under the engine lock
+	mu                  sync.Mutex
+	cmd                 *exec.Cmd
+	exited              chan struct{}
+	socket              string
+	gateway             string
+	supportsNetworkPeer bool
+	supportsPrepared    bool
+	idle                *time.Timer
+	active              int
+	binds               [16]bindSlot
+	closed              bool
 }
 
 func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
@@ -133,6 +134,7 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 			answer, err := probeGuest(m.socket)
 			if err == nil && answer.Stream == "exit" && answer.Code == 0 {
 				m.supportsPrepared = answer.SupportsPrepared
+				m.supportsNetworkPeer = answer.SupportsNetworkPeer
 				m.gateway = ""
 				if ip := net.ParseIP(answer.HostGateway).To4(); ip != nil {
 					m.gateway = ip.String()
@@ -258,6 +260,24 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 	if img.Disk != "" {
 		req.Image = img.ID
 	}
+	networkOwner := c
+	if c.joinsNetwork() {
+		peer := e.containers[c.networkPeer()]
+		if peer == nil || peer.Status != "running" {
+			return fmt.Errorf("network namespace container is not running")
+		}
+		req.NetworkPeer = peer.ID
+		networkOwner = peer
+		for networkOwner.joinsNetwork() {
+			networkOwner = e.containers[networkOwner.networkPeer()]
+			if networkOwner == nil {
+				return fmt.Errorf("network namespace owner was removed")
+			}
+		}
+		req.HostsOwner = networkOwner.ID
+		req.DNSConfig = networkOwner.Spec.HostConfig.DNSConfig
+		req.ExtraHosts = networkOwner.Spec.HostConfig.ExtraHosts
+	}
 	req.RootID, err = e.sharedRoot(c, !c.Spec.HostConfig.AutoRemove)
 	if err != nil {
 		return err
@@ -271,7 +291,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		file.Close()
 		return err
 	}
-	req.ProjectDNS = c.Spec.HostConfig.NetworkMode != "none"
+	req.ProjectDNS = networkOwner.Spec.HostConfig.NetworkMode != "none"
 	if c.NetworkID != "" {
 		req.OmitBridgeIPv4 = e.networks[c.NetworkID].omitBridgeIPv4()
 		req.IsolatePeers = e.networks[c.NetworkID].isolatePeers()
@@ -299,7 +319,10 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		return err
 	}
 	req.ReportPrepared = e.shared.supportsPrepared
-	if c.Spec.HostConfig.NetworkMode != "none" {
+	if req.NetworkPeer != "" && !e.shared.supportsNetworkPeer {
+		err = fmt.Errorf("the shared guest does not support joining container network namespaces")
+	}
+	if networkOwner.Spec.HostConfig.NetworkMode != "none" {
 		req.HostGateway = e.shared.gateway
 	}
 	if c.NetworkID != "" {
@@ -314,7 +337,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		}
 	}
 	if err == nil && (req.ProjectDNS || len(req.ExtraHosts) > 0) {
-		err = e.writeContainerHosts(c)
+		err = e.writeContainerHosts(networkOwner)
 	}
 	if err != nil {
 		conn.Close()

@@ -144,6 +144,7 @@ func serveGuest(conn *os.File, template []byte, slots chan struct{}) {
 	if req.Ping {
 		event.HostGateway = hostGateway()
 		event.SupportsPrepared = template != nil
+		event.SupportsNetworkPeer = template != nil
 	}
 	out.send(event)
 	unix.Shutdown(int(conn.Fd()), unix.SHUT_RDWR)
@@ -364,7 +365,15 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 	linux := config["linux"].(map[string]any)
 	managedHosts := req.ProjectDNS || len(req.ExtraHosts) > 0
 	if managedHosts {
-		source := filepath.Join("/root-disks", id, "dns")
+		owner := id
+		if req.NetworkPeer != "" {
+			digest, err := hex.DecodeString(req.HostsOwner)
+			if err != nil || len(digest) != 32 {
+				return 125, fmt.Errorf("invalid hosts owner")
+			}
+			owner = req.HostsOwner
+		}
+		source := filepath.Join("/root-disks", owner, "dns")
 		local, stop, err := sharedProjectHosts(ctx, source, bundle, req.HostGateway, req.ExtraHosts)
 		if err != nil {
 			return 125, err
@@ -373,7 +382,14 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		config["mounts"] = append(config["mounts"].([]any), map[string]any{"type": "bind", "source": local, "destination": "/run/codeyard-network", "options": []string{"bind", "ro", "nosuid", "nodev"}})
 	}
 	// Keep a namespace handle for direct port access, including loopback-only workloads.
-	ns, release, err := attachNetwork(req.ID, shared.Attachment{OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
+	if pending, ok := preparingBundles.Load(req.NetworkPeer); req.NetworkPeer != "" && ok {
+		select {
+		case <-pending.(chan struct{}):
+		case <-ctx.Done():
+			return 125, ctx.Err()
+		}
+	}
+	ns, release, err := attachNetwork(req.ID, req.NetworkPeer, shared.Attachment{OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
 	if err != nil {
 		return 125, err
 	}

@@ -484,6 +484,11 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.Backend = s.Labels["io.codeyard.runtime"]
+		if c.Backend == "" && c.joinsNetwork() {
+			if peer := e.lookup(c.networkPeer()); peer != nil {
+				c.Backend = peer.Backend
+			}
+		}
 		if s.buildxWorker() {
 			c.Backend = "dedicated"
 		}

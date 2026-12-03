@@ -114,6 +114,8 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	NetworkPeer          string   `json:",omitempty"`
+	HostsOwner           string   `json:",omitempty"`
 	ExtraHosts           []string `json:",omitempty"`
 	OmitBridgeIPv4       bool     `json:",omitempty"`
 	IsolatePeers         bool     `json:",omitempty"`
@@ -163,11 +165,12 @@ type Request struct {
 }
 
 type Event struct {
-	SupportsPrepared bool   `json:",omitempty"`
-	HostGateway      string `json:",omitempty"`
-	Stream           string
-	Data             []byte
-	Code             int
+	SupportsNetworkPeer bool   `json:",omitempty"`
+	SupportsPrepared    bool   `json:",omitempty"`
+	HostGateway         string `json:",omitempty"`
+	Stream              string
+	Data                []byte
+	Code                int
 }
 
 type Signal struct{ Kill bool }

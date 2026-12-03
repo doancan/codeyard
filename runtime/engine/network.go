@@ -103,6 +103,14 @@ func (e *engine) resolveNetwork(ref string) (*projectNetwork, error) {
 	return match, nil
 }
 
+func (c *container) networkPeer() string {
+	return strings.TrimPrefix(c.Spec.HostConfig.NetworkMode, "container:")
+}
+
+func (c *container) joinsNetwork() bool {
+	return strings.HasPrefix(c.Spec.HostConfig.NetworkMode, "container:")
+}
+
 func (e *engine) assignNetwork(c *container) error {
 	name := c.Spec.HostConfig.NetworkMode
 	if c.sharedGuest() {
@@ -111,6 +119,22 @@ func (e *engine) assignNetwork(c *container) error {
 		}
 	}
 	points := c.Spec.NetworkingConfig.EndpointsConfig
+	if c.joinsNetwork() {
+		peer := e.lookup(c.networkPeer())
+		if peer == nil {
+			return fmt.Errorf("network namespace container not found: %s", c.networkPeer())
+		}
+		if !c.sharedGuest() || !peer.sharedGuest() {
+			return fmt.Errorf("joining a container network namespace requires two shared workloads")
+		}
+		h := c.Spec.HostConfig
+		if len(points) != 0 || len(h.PortBindings) != 0 || h.PublishAllPorts || h.Configured() || len(h.ExtraHosts) != 0 || c.Spec.Hostname != c.ID[:12] || c.Spec.Domainname != "" {
+			return fmt.Errorf("a container joining another network namespace cannot override its network, ports, hostname, hosts or DNS")
+		}
+		c.Spec.HostConfig.NetworkMode = "container:" + peer.ID
+		c.Spec.Hostname, c.Spec.Domainname = peer.Spec.Hostname, peer.Spec.Domainname
+		return nil
+	}
 	if len(points) <= 1 {
 		for key := range points {
 			name = key
