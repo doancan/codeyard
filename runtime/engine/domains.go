@@ -252,6 +252,10 @@ func startDomainRouter(e *engine) (*domainRouter, error) {
 	d.admin = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if r.URL.Path == "/registries" {
+			registryAdmin(e.root, w, r)
+			return
+		}
 		if r.URL.Path != "/domains" {
 			http.NotFound(w, r)
 			return
