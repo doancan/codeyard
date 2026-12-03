@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"codeyard/runtime/ociexec"
 	"codeyard/runtime/shared"
 	"codeyard/runtime/shared/fsarchive"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -92,6 +93,44 @@ func setUser(spec string) error {
 }
 
 func start(args []string, extra *shared.Exec) error {
+	var cfg struct {
+		v1.Config
+		CodeyardTTY             bool
+		CodeyardConsoleSize     [2]uint16
+		CodeyardOpenStdin       bool
+		CodeyardNoNewPrivileges bool
+		CodeyardCapDrop         []string
+	}
+	cfg.Cmd = []string{"/bin/sh"}
+	data, err := os.ReadFile(configPath)
+	if err == nil {
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if extra == nil && cfg.CodeyardTTY && os.Args[1] == "start" {
+		cmd := exec.Command("/codeyard-agent", append([]string{"start-tty-child"}, args...)...)
+		cmd.Stdout = os.Stdout
+		if cfg.CodeyardOpenStdin {
+			input, err := workloadInput(context.Background(), "/")
+			if err != nil {
+				return err
+			}
+			defer input.Close()
+			cmd.Stdin = input
+		}
+		err := ociexec.RunTerminal(cmd, "/", cfg.CodeyardConsoleSize)
+		if cmd.ProcessState != nil {
+			code := cmd.ProcessState.ExitCode()
+			if code < 0 {
+				code = 128 + int(cmd.ProcessState.Sys().(syscall.WaitStatus).Signal())
+			}
+			os.Exit(code)
+		}
+		return err
+	}
 	group := "processes"
 	if os.Getpid() == 1 && extra == nil {
 		group = "manager"
@@ -107,22 +146,7 @@ func start(args []string, extra *shared.Exec) error {
 			return err
 		}
 	}
-	var cfg struct {
-		v1.Config
-		CodeyardOpenStdin       bool
-		CodeyardNoNewPrivileges bool
-		CodeyardCapDrop         []string
-	}
-	cfg.Cmd = []string{"/bin/sh"}
-	data, err := os.ReadFile(configPath)
-	if err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if extra == nil && cfg.CodeyardOpenStdin {
+	if extra == nil && cfg.CodeyardOpenStdin && !cfg.CodeyardTTY {
 		input, err := workloadInput(context.Background(), "/")
 		if err != nil {
 			return err
@@ -382,7 +406,7 @@ func main() {
 			}
 		}
 
-	case len(os.Args) >= 2 && os.Args[1] == "start":
+	case len(os.Args) >= 2 && (os.Args[1] == "start" || os.Args[1] == "start-tty-child"):
 		err = start(os.Args[2:], nil)
 	default:
 		err = errors.New("invalid guest operation")

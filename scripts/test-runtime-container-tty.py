@@ -80,6 +80,18 @@ exit 37
         for flags, want in [([], expected), (["--tail", "1"], b"resized\r\n")]:
             result = subprocess.run(docker + ["logs", *flags, name], env=env, check=True, capture_output=True)
             assert result.stdout == want and not result.stderr, result
+        subprocess.run(docker + ["rm", name], env=env, check=True, stdout=subprocess.DEVNULL)
+        cmd[cmd.index("-it")] = "-dt"
+        workload = "trap 'echo graceful; exit 23' TERM; echo ready; while :; do sleep .1; done"
+        subprocess.run(cmd + [image, "sh", "-c", workload], env=env, check=True, stdout=subprocess.DEVNULL)
+        deadline = time.monotonic() + 90
+        while b"ready" not in subprocess.check_output(docker + ["logs", name], env=env):
+            if time.monotonic() > deadline:
+                raise TimeoutError("detached terminal did not start")
+            time.sleep(.1)
+        subprocess.run(docker + ["stop", "-t", "5", name], env=env, check=True, stdout=subprocess.DEVNULL, timeout=30)
+        assert subprocess.check_output(docker + ["wait", name], env=env).strip() == b"23"
+        assert subprocess.check_output(docker + ["logs", name], env=env) == b"ready\r\ngraceful\r\n"
         print(f"{backend or 'reference'}: controlling terminal, resize, merged output, logs and exit 37 verified")
     finally:
         if slave != -1:

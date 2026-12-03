@@ -661,6 +661,24 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		return
 	}
 	switch r.Method + " " + action {
+	case "POST resize":
+		socket, id, running := c.control, c.ID, c.Status == "running" && c.Spec.Tty
+		e.mu.Unlock()
+		if !running {
+			problem(w, 409, "resize requires a running terminal")
+			return
+		}
+		rows, err1 := strconv.ParseUint(r.URL.Query().Get("h"), 10, 16)
+		cols, err2 := strconv.ParseUint(r.URL.Query().Get("w"), 10, 16)
+		if err1 != nil || err2 != nil {
+			problem(w, 400, "invalid terminal size")
+			return
+		}
+		if _, err := sendWorkloadControl(r.Context(), socket, id, shared.Control{Action: "resize", Size: [2]uint16{uint16(rows), uint16(cols)}}); err != nil {
+			problem(w, 503, err)
+			return
+		}
+		w.WriteHeader(200)
 	case "POST codeyard-usb":
 		if !c.supportsUSB() {
 			e.mu.Unlock()
@@ -1035,7 +1053,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			problem(w, 400, err)
 			return
 		}
-		if options.filtered() {
+		if options.filtered() || c.Spec.Tty {
 			if err := e.filteredLogs(c, w, r.Context(), options); err != nil && r.Context().Err() == nil {
 				fmt.Fprintln(os.Stderr, "read container log:", err)
 			}

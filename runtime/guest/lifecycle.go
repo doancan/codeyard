@@ -1,6 +1,7 @@
 package main
 
 import (
+	"codeyard/runtime/ociexec"
 	"codeyard/runtime/shared"
 	"encoding/hex"
 	"fmt"
@@ -27,6 +28,10 @@ func lifecycle(id string, op *shared.Control) (reply shared.ControlReply) {
 	}
 	dir := filepath.Join("/sys/fs/cgroup", id)
 	switch op.Action {
+	case "resize":
+		if err := ociexec.ResizeTerminal(bundle.(workloadLayers).bundle, op.Size); err != nil {
+			reply.Error = err.Error()
+		}
 	case "connect", "disconnect":
 		if err := changeNetwork(id, op); err != nil {
 			reply.Error = err.Error()
@@ -130,6 +135,10 @@ func setMemoryLimit(dir string, limit int64) (reply shared.ControlReply) {
 func dedicatedLifecycle(op *shared.Control) (reply shared.ControlReply) {
 	const dir = "/sys/fs/cgroup/codeyard-workload"
 	switch op.Action {
+	case "resize":
+		if err := ociexec.ResizeTerminal("/", op.Size); err != nil {
+			reply.Error = err.Error()
+		}
 	case "connect", "disconnect":
 		if err := changeDedicatedPort(op); err != nil {
 			reply.Error = err.Error()

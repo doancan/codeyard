@@ -67,6 +67,7 @@ func CPUWeight(shares int64) int64 {
 }
 
 type Control struct {
+	Size       [2]uint16
 	Columns    []string    `json:",omitempty"`
 	CPUWeight  int64       `json:",omitempty"`
 	CPUQuota   int64       `json:",omitempty"`
@@ -131,6 +132,8 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	Tty                  bool `json:",omitempty"`
+	ConsoleSize          [2]uint16
 	StdinID              string   `json:",omitempty"`
 	AttachInput          bool     `json:",omitempty"`
 	HostLoopback         bool     `json:",omitempty"`

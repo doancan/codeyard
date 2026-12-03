@@ -54,8 +54,9 @@ func (m mount) subpath() string {
 }
 
 type hostConfig struct {
-	ExtraHosts []string          `json:",omitempty"`
-	Tmpfs      map[string]string `json:",omitempty"`
+	ConsoleSize [2]uint16
+	ExtraHosts  []string          `json:",omitempty"`
+	Tmpfs       map[string]string `json:",omitempty"`
 	shared.DNSConfig
 	ShmSize                                int64
 	CPUShares                              int64 `json:"CpuShares"`
@@ -366,7 +367,7 @@ func (s *spec) arguments() ([]string, error) {
 	if len(h.CapDrop) > 0 && (builder || s.Labels[clusterLabel] == "1" || s.Labels[machineLabel] != "") {
 		return nil, fmt.Errorf("capability drops require an application container")
 	}
-	if s.Tty || h.Privileged && !builder || len(h.CapAdd)+len(h.Devices) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
+	if h.Privileged && !builder || len(h.CapAdd)+len(h.Devices) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
 		return nil, fmt.Errorf("unsupported container isolation, device or interactive option")
 	}
 	if err := s.Healthcheck.validate(); err != nil {
@@ -600,7 +601,7 @@ func (e *engine) start(c *container) (err error) {
 	if c.Spec.buildxWorker() {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_BUILDER=1")
 	}
-	settings := map[string]any{"CodeyardOpenStdin": c.Spec.OpenStdin, "Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir}
+	settings := map[string]any{"CodeyardTTY": c.Spec.Tty, "CodeyardConsoleSize": c.Spec.HostConfig.ConsoleSize, "CodeyardOpenStdin": c.Spec.OpenStdin, "Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir}
 	launch.HostConfig.addStorageSettings(settings, files)
 	tmpfs, err := c.Spec.HostConfig.temporaryMounts()
 	if err != nil {
@@ -794,6 +795,14 @@ func (e *engine) stream(c *container, w io.Writer, follow bool, stop <-chan stru
 }
 
 func (e *engine) streamLog(c *container, file *os.File, w io.Writer, follow bool, stop, runEnd <-chan struct{}) error {
+	var view logView
+	if c.Spec.Tty {
+		offset, err := file.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return err
+		}
+		view = logView{tty: true, offset: offset, logOptions: logOptions{stdout: true, stderr: true}}
+	}
 	for {
 		e.mu.Lock()
 		changed, ended := c.changed, c.Status == "exited" && c.retry == nil
@@ -807,7 +816,15 @@ func (e *engine) streamLog(c *container, file *os.File, w io.Writer, follow bool
 				ended = false
 			}
 		}
-		if _, err := io.Copy(w, file); err != nil {
+		if c.Spec.Tty {
+			info, err := file.Stat()
+			if err != nil {
+				return err
+			}
+			if err := view.scan(file, nil, info.Size(), w); err != nil {
+				return err
+			}
+		} else if _, err := io.Copy(w, file); err != nil {
 			return err
 		}
 		if f, ok := w.(interface{ Flush() }); ok {

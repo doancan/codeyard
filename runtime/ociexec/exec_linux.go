@@ -31,15 +31,16 @@ func Resize(id string, size [2]uint16) {
 }
 
 func ptyPair() (*os.File, *os.File, error) {
-	p, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := unix.IoctlSetPointerInt(int(p.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+	p := os.NewFile(uintptr(fd), "/dev/ptmx")
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
 		p.Close()
 		return nil, nil, err
 	}
-	index, err := unix.IoctlGetInt(int(p.Fd()), unix.TIOCGPTN)
+	index, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
 	if err != nil {
 		p.Close()
 		return nil, nil, err

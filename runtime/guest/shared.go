@@ -346,7 +346,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		}
 		proc["user"] = identity
 	}
-	proc["args"], proc["terminal"], proc["noNewPrivileges"] = req.Args, false, true
+	proc["args"], proc["terminal"], proc["noNewPrivileges"] = req.Args, req.Tty, true
 	if len(req.Env) > 0 {
 		env := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 		positions := map[string]int{"PATH": 0}
@@ -556,7 +556,11 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		}
 
 	}()
-	err = cmd.Run()
+	if req.Tty {
+		err = ociexec.RunTerminal(cmd, bundle, req.ConsoleSize)
+	} else {
+		err = cmd.Run()
+	}
 	if err != nil {
 		// Exit 137 alone is ambiguous. Only report OOM when the kernel recorded a kill.
 		if events, readErr := os.ReadFile(filepath.Join("/sys/fs/cgroup", id, "memory.events")); readErr == nil {
