@@ -54,4 +54,52 @@ if docker network connect private "$cid"; then exit 1; fi
 docker restart -t 0 "$cid" >/dev/null
 test "$(docker exec "$cid" readlink /proc/self/ns/net)" = "$(readlink /proc/self/ns/net)"
 docker rm -f "$cid" >/dev/null
-echo 'Native host loopback, namespace, resolver and restart verified'
+export HOST_TEST_PORT
+HOST_TEST_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+cat > "$tmp/compose.yaml" <<'YAML'
+services:
+  web:
+    image: alpine
+    network_mode: host
+    labels:
+      io.codeyard.runtime: native
+    expose: ["${HOST_TEST_PORT}/tcp"]
+    command:
+      - sh
+      - -ec
+      - |
+        cat > /tmp/respond <<'HTTP'
+        #!/bin/sh
+        while IFS= read -r line; do
+            [ "$$line" != "$$(printf '\r')" ] || break
+        done
+        printf 'HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nhost-https'
+        HTTP
+        chmod +x /tmp/respond
+        exec nc -ll -s 127.0.0.1 -p ${HOST_TEST_PORT} -e /tmp/respond
+YAML
+compose=("$bundle/codeyard-compose" -p hostcheck -f "$tmp/compose.yaml")
+"${compose[@]}" up -d
+web=$("${compose[@]}" ps -q web)
+"$bundle/codeyard-runtime-engine" https --json "$web" > "$tmp/endpoint"
+check_https() {
+    python3 - "$tmp/endpoint" <<'PY'
+import json
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+with open(sys.argv[1]) as source:
+    endpoint = json.load(source)
+url = urlsplit(endpoint["URL"])
+body = subprocess.check_output(["curl", "-fsS", "--noproxy", "*", "--max-time", "5",
+                                "--cacert", endpoint["CA"], "--resolve",
+                                f"{url.hostname}:{url.port}:127.0.0.1", endpoint["URL"]])
+assert body.strip() == b"host-https"
+PY
+}
+check_https
+docker restart -t 0 "$web" >/dev/null
+check_https
+"${compose[@]}" down -t 0
+echo 'Native host loopback, namespace, resolver, Compose HTTPS and restart verified'

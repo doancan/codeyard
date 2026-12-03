@@ -401,7 +401,8 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 		if !live() {
 			return nil, fmt.Errorf("container endpoint expired")
 		}
-		if direct {
+		// Native host-mode services bind directly to the engine host loopback.
+		if direct && !(c.Backend == "native" && c.Spec.HostConfig.NetworkMode == "host") {
 			socket := e.workloadSocket(c)
 			e.mu.Unlock()
 			conn, err := dialGuestPort(ctx, socket, shared.Request{ID: c.ID, Forward: uint16(n)})
