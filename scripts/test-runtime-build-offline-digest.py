@@ -55,7 +55,10 @@ def main():
     env.update(CODEYARD_RUNTIME_STORE=str(store), DOCKER_HOST=f"unix://{store}/docker.sock")
 
     def run(*cmd):
-        return subprocess.check_output(cmd, env=env, text=True).strip()
+        proc = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, text=True)
+        if proc.returncode:
+            raise RuntimeError(f"{cmd!r} exited {proc.returncode}\n{proc.stdout}")
+        return proc.stdout.strip()
 
     blobs = {}
     platforms = []
@@ -67,6 +70,10 @@ def main():
     index = encode({"schemaVersion": 2, "mediaType": media, "manifests": platforms})
     index_digest = digest(index)
     blobs[index_digest] = (media, index)
+    changed = encode({"schemaVersion": 2, "mediaType": media, "manifests": platforms,
+                      "annotations": {"org.opencontainers.image.revision": "second"}})
+    changed_digest = digest(changed)
+    blobs[changed_digest] = (media, changed)
     tags = {"fixture": manifest, "multi": index_digest}
 
     class Registry(BaseHTTPRequestHandler):
@@ -122,12 +129,15 @@ def main():
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     assert proc.returncode and "connection refused" in proc.stdout, proc.stdout
                     run("docker", "pull", "--platform", "linux/amd64", repo + ":multi")
+                    tags["multi"] = changed_digest
+                    run("docker", "pull", "--platform", "linux/arm64", repo + ":multi")
                 finally:
                     server.shutdown()
                     thread.join()
             pins = [(repo + "@" + manifest, "arm64"), (repo + ":arbitrary@" + manifest, "arm64")]
             for arch in ("arm64", "amd64"):
                 pins += [(repo + "@" + index_digest, arch), (repo + ":multi@" + index_digest, arch)]
+            pins.append((repo + "@" + changed_digest, "arm64"))
             for ref, arch in pins:
                 run(*build(ref, arch))
                 observed = run(runtime, "run", "--rm", "--network", "none", "cy-digest-result:test")
