@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -25,6 +26,60 @@ func (r imageRecord) registryPublication(dir string, tag name.Tag) (string, erro
 		return "", err
 	}
 	return filepath.Join(dir, hash+".oci", "published", digestName(tag.Name())), nil
+}
+
+// Keep the result of registry platform selection with the immutable manifest.
+type registryBuildIndex struct{ Reference, Digest string }
+
+func (index registryBuildIndex) save(archive string) error {
+	dir := filepath.Join(archive, "registry-indexes")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return atomicJSON(filepath.Join(dir, digestName(index.Reference+"@"+index.Digest)+".json"), index)
+}
+
+func addIndexContexts(contexts map[string]string, ref name.Reference, index, platform, manifest string) {
+	if _, err := sha256File(index); err != nil || index == manifest {
+		return
+	}
+	repo := familiarImageName(ref.Context().Name())
+	value := "oci-layout://codeyard@" + manifest
+	suffix := "@" + index + "::" + platform
+	contexts[repo+suffix] = value
+	if tag, ok := ref.(name.Tag); ok {
+		contexts[repo+":"+tag.TagStr()+suffix] = value
+	}
+}
+
+func readIndexContexts(contexts map[string]string, archive string, r imageRecord) error {
+	dir := filepath.Join(archive, "registry-indexes")
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return err
+		}
+		var index registryBuildIndex
+		if err := json.Unmarshal(data, &index); err != nil {
+			return err
+		}
+		ref, err := name.ParseReference(index.Reference)
+		if err != nil {
+			return err
+		}
+		addIndexContexts(contexts, ref, index.Digest, r.platform(), r.Manifest)
+	}
+	return nil
 }
 
 // Snapshot immutable blobs into the read-only build input. Only image source
@@ -108,10 +163,14 @@ func prepareBuildSources(input, dir string) (bool, error) {
 			return false, err
 		}
 		if !seen[hex] {
-			if err := linkBuildBlobs(filepath.Join(dir, hex+".oci", "blobs", "sha256"), filepath.Join(store, "blobs", "sha256")); err != nil {
+			archive := filepath.Join(dir, hex+".oci")
+			if err := linkBuildBlobs(filepath.Join(archive, "blobs", "sha256"), filepath.Join(store, "blobs", "sha256")); err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				} // Older stores can have disk-only images.
+				return false, err
+			}
+			if err := readIndexContexts(contexts, archive, r); err != nil {
 				return false, err
 			}
 			seen[hex] = true
@@ -127,17 +186,7 @@ func prepareBuildSources(input, dir string) (bool, error) {
 		if digest, ok := ref.(name.Digest); ok && index == "" {
 			index = digest.DigestStr()
 		}
-		if _, err := sha256File(index); err == nil && index != r.Manifest {
-			platform := r.platform()
-			familiarRepo := familiarImageName(repo)
-			names := []string{familiarRepo + "@" + index}
-			if tagged {
-				names = append(names, familiarRepo+":"+tag.TagStr()+"@"+index)
-			}
-			for _, n := range names {
-				contexts[n+"::"+platform] = "oci-layout://codeyard@" + r.Manifest
-			}
-		}
+		addIndexContexts(contexts, ref, index, r.platform(), r.Manifest)
 		selectors := []string{pinned, repo + ":*@" + r.Manifest}
 		if localTag {
 			selectors = append(selectors, repo+":"+tag.TagStr())

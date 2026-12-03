@@ -501,6 +501,12 @@ func storeImageContext(ctx context.Context, dir string, ref name.Reference, img 
 	if err := ctx.Err(); err != nil {
 		return r, err
 	}
+	if ref != nil && source != "local" && source != r.Manifest {
+		index := registryBuildIndex{Reference: ref.Name(), Digest: source}
+		if err := index.save(archive); err != nil {
+			return r, err
+		}
+	}
 	if err := atomicJSON(filepath.Join(dir, hash.Hex+".config.json"), r); err != nil {
 		return r, err
 	}
