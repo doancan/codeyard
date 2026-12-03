@@ -36,6 +36,7 @@ type inventoryRow struct {
 }
 
 type inventory struct {
+	FinderAvailable                       bool   `json:",omitempty"`
 	ClusterID                             string `json:",omitempty"`
 	Builds                                []buildRecord
 	BuildHistoryError                     string `json:",omitempty"`
@@ -62,6 +63,7 @@ func (e *engine) containerDiskBytes(id, sharedRoot string) *int64 {
 
 func (e *engine) inventory() (inventory, error) {
 	result := inventory{Containers: []inventoryRow{}, Images: []inventoryRow{}, Volumes: []inventoryRow{}, Networks: []inventoryRow{}, BuildCacheBytes: allocatedBytes(filepath.Join(e.root, "builder", "root-volume", "ext4.disk"))}
+	result.FinderAvailable = e.finderDirectory != nil && e.finderDirectory() != ""
 	var historyErr error
 	result.Builds, historyErr = readBuildHistory(e.root)
 	if historyErr != nil {
