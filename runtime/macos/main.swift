@@ -279,8 +279,24 @@ do {
         config.usbControllers = [VZXHCIControllerConfiguration()]
     }
     config.bootLoader = boot
-    config.cpuCount = kubernetes ? 2 : 1
-    config.memorySize = kubernetes ? 3 * 1024 * 1024 * 1024 : 1024 * 1024 * 1024
+    if kubernetes || preparingTemplate {
+        config.cpuCount = kubernetes ? 2 : 1
+        config.memorySize = kubernetes ? 3 << 30 : 1 << 30
+    } else {
+        struct VMSettings: Decodable { let cpus: Int; let memoryMiB: UInt64 }
+        let query = Process()
+        query.executableURL = engine
+        query.arguments = ["vm-settings"]
+        let output = Pipe()
+        query.standardOutput = output
+        try query.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        query.waitUntilExit()
+        guard query.terminationStatus == 0 else { fail("could not read VM settings") }
+        let settings = try JSONDecoder().decode(VMSettings.self, from: data)
+        config.cpuCount = settings.cpus
+        config.memorySize = settings.memoryMiB << 20
+    }
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
     if kubernetes, let raw = environment["CODEYARD_RUNTIME_CLUSTER_MAC"], let address = VZMACAddress(string: raw) {
