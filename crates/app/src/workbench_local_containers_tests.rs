@@ -949,6 +949,16 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let labels = layer_labels(cx);
     assert!(!labels.is_empty());
     assert!(labels.iter().all(|s| s.ends_with(" · Layer 1")));
+    press(cx, "open-sbom-0");
+    crate::qa_integration_tests::wait_secs(cx, 10, "bundled Alpine SBOM opened in editor", |cx| {
+        wb.read_with(cx, |w, cx| {
+            w.active_editor().is_some_and(|e| {
+                serde_json::from_str::<serde_json::Value>(&e.read(cx).text()).ok().is_some_and(|bom| {
+                    bom["bomFormat"] == "CycloneDX" && bom["components"].as_array().is_some_and(|items| items.iter().any(|c| c["name"] == "busybox"))
+                })
+            })
+        })
+    });
 }
 
 #[gpui::test]
