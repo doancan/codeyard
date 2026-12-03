@@ -232,6 +232,14 @@ scripts/test-runtime-amd64.sh target/codeyard-runtime-linux/codeyard-runtime-eng
 python3 scripts/test_runtime_kubernetes.py target/codeyard-runtime-linux/codeyard-runtime
 ```
 
+To create DEB and RPM installers from that build, install nFPM v2 and run:
+
+```sh
+scripts/package-linux-runtime.py target/codeyard-runtime-linux target/runtime-packages
+```
+
+The packager reads the architecture from the Engine and Compose executables. It installs the runtime under `/usr/lib/codeyard-runtime` and provides `/usr/bin/codeyard-runtime` on the command path. On Ubuntu, install the matching file with `sudo apt install ./codeyard-runtime-0.13.2-arm64.deb`. On Fedora, use `sudo dnf install ./codeyard-runtime-0.13.2-arm64.rpm`. Use the `amd64` artifact for an x86-64 host. Run `codeyard-runtime run --network none alpine uname -m` as your regular user after installing. Compose is bundled. Commands that invoke the Docker CLI, including `codeyard-runtime context`, use a separately installed `docker` executable.
+
 The Linux launcher supports arm64 and amd64 registry images and the bundled arm64 Alpine image, persistent writable roots, directory bind mounts, named ext4 volumes, offline networking, NAT and loopback TCP and UDP publishing. Append `/udp` to a mapping such as `-p 5353:5353/udp`. TCP and UDP services can use the same host port. Local HTTPS can reach HTTP services through a published port or directly through a container TCP port using the runtime CA. Run commands in a running Linux container with `codeyard-runtime exec`, including `-i` for piped input and `-it` for a terminal. Docker stats reports workload CPU, memory and process counts. Both operations use a private virtio serial port independent of guest networking. On Linux a dedicated container can join multiple named IPv4 project bridges. The Engine switches Ethernet frames separately for each bridge, publishes container names and aliases to its members, and keeps outbound NAT on a separate interface. On Linux arm64, the Engine build endpoint builds Dockerfiles with BuildKit and keeps its cache across builds. The buildx `docker-container` driver can also build and load arm64 images into the local store with `--load`. The Linux integration test boots real guests and exercises the CLI and Engine socket.
 
 ## Local Kubernetes
