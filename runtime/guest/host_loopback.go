@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,14 +17,17 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
+	"github.com/hashicorp/yamux"
 	"golang.org/x/sys/unix"
 )
 
 // The helper owns the sockets for one control connection. Closing the host
 // stream releases the listeners and terminates all of its active relays.
-func serveHostLoopback(input io.Reader, id string, dedicated bool) {
+func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, tunnel bool) {
 	gateway := hostGateway()
-	if net.ParseIP(gateway).To4() == nil {
+	if tunnel {
+		gateway = "control"
+	} else if net.ParseIP(gateway).To4() == nil {
 		return
 	}
 	cmd := exec.Command("/codeyard-agent", "host-loopback", gateway)
@@ -48,6 +52,9 @@ func serveHostLoopback(input io.Reader, id string, dedicated bool) {
 	if err != nil {
 		return
 	}
+	if tunnel {
+		cmd.Stdout = output
+	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		stdin.Close()
@@ -58,7 +65,37 @@ func serveHostLoopback(input io.Reader, id string, dedicated bool) {
 }
 
 func hostLoopback(gateway string) error {
-	if net.ParseIP(gateway).To4() == nil {
+	var updates io.Reader = os.Stdin
+	dialHost := func(port uint16) (net.Conn, error) {
+		return net.DialTimeout("tcp4", net.JoinHostPort(gateway, strconv.Itoa(int(port))), 3*time.Second)
+	}
+	if gateway == "control" {
+		session, err := yamux.Client(struct {
+			io.ReadCloser
+			io.Writer
+		}{os.Stdin, os.Stdout}, nil)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		stream, err := session.Accept()
+		if err != nil {
+			return err
+		}
+		defer stream.Close()
+		updates = stream
+		dialHost = func(port uint16) (net.Conn, error) {
+			conn, err := session.Open()
+			if err != nil {
+				return nil, err
+			}
+			if err = binary.Write(conn, binary.BigEndian, port); err != nil {
+				conn.Close()
+				return nil, err
+			}
+			return conn, nil
+		}
+	} else if net.ParseIP(gateway).To4() == nil {
 		return fmt.Errorf("invalid host gateway")
 	}
 	lock, err := os.OpenFile("/run/codeyard-host-loopback.lock", os.O_CREATE|os.O_RDWR, 0600)
@@ -82,7 +119,7 @@ func hostLoopback(gateway string) error {
 			l.Close()
 		}
 	}()
-	dec := json.NewDecoder(os.Stdin)
+	dec := json.NewDecoder(updates)
 	for {
 		var ports []uint16
 		if err := dec.Decode(&ports); err != nil {
@@ -120,7 +157,7 @@ func hostLoopback(gateway string) error {
 				continue
 			}
 			active[p] = l
-			go relayHostListener(l, net.JoinHostPort(gateway, port), net.JoinHostPort("127.0.0.1", port))
+			go relayHostListener(l, func() (net.Conn, error) { return dialHost(p) }, net.JoinHostPort("127.0.0.1", port))
 		}
 		firewall.FlushSet(mapping)
 		entries := make([]nftables.SetElement, 0, len(wanted))
@@ -207,7 +244,7 @@ func dialGuestLocal(address string) (net.Conn, error) {
 	return d.Dial("tcp4", address)
 }
 
-func relayHostListener(l net.Listener, address, local string) {
+func relayHostListener(l net.Listener, dialHost func() (net.Conn, error), local string) {
 	slots := make(chan struct{}, 128)
 	for {
 		client, err := l.Accept()
@@ -221,7 +258,7 @@ func relayHostListener(l net.Listener, address, local string) {
 				defer client.Close()
 				peer, err := dialGuestLocal(local)
 				if errors.Is(err, syscall.ECONNREFUSED) {
-					peer, err = net.DialTimeout("tcp4", address, 3*time.Second)
+					peer, err = dialHost()
 				}
 				if err != nil {
 					return
@@ -230,7 +267,11 @@ func relayHostListener(l net.Listener, address, local string) {
 				sent := make(chan struct{})
 				go func() {
 					io.Copy(peer, client)
-					peer.(*net.TCPConn).CloseWrite()
+					if half, ok := peer.(interface{ CloseWrite() error }); ok {
+						half.CloseWrite()
+					} else {
+						peer.Close()
+					}
 					close(sent)
 				}()
 				io.Copy(client, peer)
