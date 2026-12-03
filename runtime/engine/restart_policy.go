@@ -100,5 +100,18 @@ func (e *engine) manualStart(c *container) error {
 	c.ManuallyStopped = false
 	c.RestartCount = 0
 	c.retryDelay = 0
-	return e.start(c)
+	if err := e.start(c); err != nil {
+		return err
+	}
+	// Once Docker acknowledges a sidecar start, the caller can immediately
+	// remove its peer. The guest must already hold the namespace descriptor.
+	if run := c.prepared; c.joinsNetwork() && run != nil {
+		e.mu.Unlock()
+		<-run.ready
+		e.mu.Lock()
+		if run.code != 0 {
+			return fmt.Errorf("sidecar failed to prepare its workload")
+		}
+	}
+	return nil
 }

@@ -40,7 +40,7 @@ test "$(ns "$peer")" = "$network"
 test "$(start_time "$owner")" = "$before"
 middle=$(d run -d --network "container:$peer" "$image" sleep 180)
 ids+=("$middle")
-test "$(ns "$middle")" = "$network"
+# Remove its peer as soon as Docker acknowledges the detached start.
 d rm -f "$peer" >/dev/null
 d run --rm --network "container:$middle" "$image" sh -ec 'grep -q peer.test /etc/hosts; grep -q 192.0.2.53 /etc/resolv.conf'
 d exec -d "$middle" nc -ll -s 127.0.0.1 -p 8124 -e cat
