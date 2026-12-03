@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import select
+import socket
 import socketserver
 import subprocess
 import sys
@@ -21,7 +22,7 @@ class Probe(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(token.encode())
+        self.wfile.write(self.server.token.encode())
         if self.path == "/hold":
             self.server.opened.set()
             self.connection.settimeout(15)
@@ -33,8 +34,11 @@ class Probe(http.server.BaseHTTPRequestHandler):
 
 
 @contextmanager
-def probe_server(address):
-    with http.server.ThreadingHTTPServer((address, 0), Probe) as server:
+def probe_server(address, port=0):
+    class Server(http.server.ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    with Server((address, port), Probe) as server:
+        server.token = token + ("-v6" if ":" in address else "")
         server.opened, server.closed = threading.Event(), threading.Event()
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
@@ -49,7 +53,7 @@ class Echo(socketserver.BaseRequestHandler):
     def handle(self):
         packet, sock = self.request
         self.server.seen[packet] = self.client_address
-        sock.sendto(token.encode() + packet, self.client_address)
+        sock.sendto(self.server.token.encode() + packet, self.client_address)
 
 
 @contextmanager
@@ -72,7 +76,7 @@ def exchange(proc, packet):
     return b""
 
 
-def verify(server, udp, enabled):
+def verify(server, udp, server6, udp6, enabled):
     port = server.server_port
     with tempfile.TemporaryDirectory() as store:
         env = dict(os.environ, CODEYARD_RUNTIME_STORE=store, DOCKER_HOST=f"unix://{store}/docker.sock")
@@ -90,25 +94,35 @@ def verify(server, udp, enabled):
 
         try:
             run(engine, "start")
-            run("docker", "network", "create", "--internal", "private")
-            run("docker", "network", "create", "external")
-            run("docker", "network", "create", "external2")
-            def require_host(name):
+            run("docker", "network", "create", "--internal", "--ipv6", "--subnet", "fd42:ab::/64", "private")
+            run("docker", "network", "create", "--ipv6", "--subnet", "fd42:ac::/64", "external")
+            run("docker", "network", "create", "--ipv6", "--subnet", "fd42:ad::/64", "external2")
+            def require_host(name, host="host.docker.internal", expected=(token,)):
                 deadline = time.monotonic() + 15
-                while fetch(name, "host.docker.internal").stdout != token:
+                while fetch(name, host).stdout not in expected:
                     if time.monotonic() >= deadline:
                         raise AssertionError(f"{name}: Mac loopback HTTP response missing")
                     time.sleep(0.2)
 
-            def require_udp(name, host):
+            def ipv6_host(name, expected):
+                deadline = time.monotonic() + 10
+                while True:
+                    body = run("docker", "exec", name, "cat", "/etc/hosts")
+                    if expected + " host.docker.internal" in body.splitlines():
+                        return expected
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(f"{name}: missing IPv6 host alias in {body!r}")
+                    time.sleep(0.2)
+
+            def require_udp(name, host, echo=udp):
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
                     with udp_client(env, name, host, port) as proc:
                         packet = secrets.token_bytes(16)
-                        if exchange(proc, packet) == token.encode() + packet:
+                        if exchange(proc, packet) == echo.token.encode() + packet:
                             second = secrets.token_bytes(1024)
-                            assert exchange(proc, second) == token.encode() + second
-                            assert udp.seen[packet] == udp.seen[second]
+                            assert exchange(proc, second) == echo.token.encode() + second
+                            assert echo.seen[packet] == echo.seen[second]
                             return
                     time.sleep(0.2)
                 raise AssertionError(f"{name}: Mac loopback UDP response missing")
@@ -116,7 +130,7 @@ def verify(server, udp, enabled):
             def isolated_udp(name, host):
                 with udp_client(env, name, host, port) as proc:
                     packet = secrets.token_bytes(24)
-                    assert not exchange(proc, packet) and packet not in udp.seen
+                    assert not exchange(proc, packet) and packet not in udp.seen and packet not in udp6.seen
 
             for mode in ("dedicated", "shared"):
                 names = {}
@@ -146,18 +160,47 @@ def verify(server, udp, enabled):
                 for name in (private, names["none"]):
                     run("docker", "exec", name, "true")
                     isolated_udp(name, gateway)
+                    isolated_udp(name, "fd42:ab::")
+                    assert fetch(name, "[fd42:ab::]").returncode != 0
+                    isolated_udp(name, "fd42:ac::")
+                    assert fetch(name, "[fd42:ac::]").returncode != 0
                     assert fetch(name, gateway).returncode != 0
                     assert fetch(name, "host.docker.internal").returncode != 0
                 run("docker", "network", "connect", "external", private)
                 if enabled:
-                    require_host(private)
+                    require_host(private, expected=(token, server6.token))
+                    gateway6 = ipv6_host(private, "fd42:ac::")
+                    require_host(private, f"[{gateway6}]", (server6.token,))
+                    require_udp(private, gateway6, udp6)
+                    # A wildcard guest listener at an unmapped port must stay guest-local.
+                    guest_port = 38007
+                    run("docker", "exec", "-d", private, "nc", "-ll", "-s", "::", "-p", str(guest_port), "-e", "cat")
+                    def guest_echo(address):
+                        return run("docker", "exec", private, "sh", "-c",
+                                   'echo guest | timeout 2 nc "$1" "$2" || true', "sh", address, str(guest_port))
+                    assert guest_echo("::1") == "guest"
+                    assert guest_echo(gateway6) == ""
                     server.opened.clear()
                     server.closed.clear()
                     run("docker", "exec", "-d", private, "wget", "-qO", "/dev/null", f"http://{gateway}:{port}/hold")
                     assert server.opened.wait(5)
                     run("docker", "network", "connect", "external2", private)
-                    run("docker", "network", "disconnect", "external", private)
-                    require_host(private)
+                    server6.opened.clear()
+                    server6.closed.clear()
+                    run("docker", "exec", "-d", private, "wget", "-qO", "/dev/null", f"http://[{gateway6}]:{port}/hold")
+                    assert server6.opened.wait(5)
+                    with udp_client(env, private, gateway6, port) as proc:
+                        packet = secrets.token_bytes(48)
+                        assert exchange(proc, packet) == server6.token.encode() + packet
+                        run("docker", "network", "disconnect", "external", private)
+                        packet = secrets.token_bytes(48)
+                        assert not exchange(proc, packet) and packet not in udp6.seen
+                    assert server6.closed.wait(5)
+                    ipv6_host(private, "fd42:ad::")
+                    require_host(private, expected=(token, server6.token))
+                    require_host(private, "[fd42:ad::]", (server6.token,))
+                    require_udp(private, "fd42:ad::", udp6)
+                    assert fetch(private, "[fd42:ac::]").returncode != 0
                     assert not server.closed.is_set()
                     with udp_client(env, private, gateway, port) as proc:
                         packet = secrets.token_bytes(128)
@@ -165,28 +208,41 @@ def verify(server, udp, enabled):
                         run("docker", "network", "disconnect", "external2", private)
                         blocked = secrets.token_bytes(128)
                         assert not exchange(proc, blocked) and blocked not in udp.seen
+                    assert fetch(private, "[fd42:ad::]").returncode != 0
+                    isolated_udp(private, "fd42:ad::")
                     assert server.closed.wait(5), "disconnect kept an established host flow"
                     assert fetch(private, gateway).returncode != 0
                     require_host(bridge)
                     run("docker", "network", "connect", "external", private)
-                    require_host(private)
+                    require_host(private, expected=(token, server6.token))
                     require_udp(private, gateway)
                 else:
                     assert fetch(private, gateway).returncode != 0
+                    assert fetch(private, "[fd42:ac::]").returncode != 0
+                    isolated_udp(private, "fd42:ac::")
         finally:
             run(engine, "shutdown")
 
 
 if sys.platform != "darwin":
     raise SystemExit("requires macOS")
-with probe_server("127.0.0.1") as server, socketserver.UDPServer(("127.0.0.1", server.server_port), Echo) as udp:
-    udp.seen = {}
-    worker = threading.Thread(target=udp.serve_forever)
-    worker.start()
-    try:
+@contextmanager
+def udp_server(http):
+    class Server(socketserver.UDPServer):
+        address_family = http.address_family
+    with Server(http.server_address[:2], Echo) as udp:
+        udp.seen, udp.token = {}, http.token
+        worker = threading.Thread(target=udp.serve_forever)
+        worker.start()
+        try:
+            yield udp
+        finally:
+            udp.shutdown()
+            worker.join()
+
+
+with probe_server("127.0.0.1") as server, probe_server("::1", server.server_port) as server6:
+    with udp_server(server) as udp, udp_server(server6) as udp6:
         for enabled in (True, False):
-            verify(server, udp, enabled)
-    finally:
-        udp.shutdown()
-        worker.join()
-print("Mac bridge HTTP and UDP on the same port, external network failover, active flow revocation, opt-out and internal/offline isolation verified in both VM modes")
+            verify(server, udp, server6, udp6, enabled)
+print("Mac IPv4/IPv6 bridge HTTP and UDP, attachment changes, opt-out and internal/offline isolation verified in both VM modes")

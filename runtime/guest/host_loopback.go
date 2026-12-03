@@ -23,6 +23,7 @@ import (
 	"github.com/google/nftables/expr"
 	"github.com/hashicorp/yamux"
 	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,7 +32,14 @@ import (
 func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, dedicated bool) {
 	gateway := hostGateway()
 	if req.BridgeLoopback {
-		if !req.HostLoopbackTunnel || req.ForwardIPv6 || net.ParseIP(gateway).To4() == nil {
+		if req.ForwardIPv6 {
+			gateway = req.BridgeGateway6
+			ip := net.ParseIP(gateway)
+			if ip == nil || ip.To4() != nil || !ip.IsGlobalUnicast() {
+				return
+			}
+		}
+		if !req.HostLoopbackTunnel || net.ParseIP(gateway) == nil {
 			return
 		}
 		gateway = "bridge:" + gateway
@@ -47,6 +55,7 @@ func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, de
 		gateway += "-udp"
 	}
 	cmd := exec.Command("/codeyard-agent", "host-loopback", gateway)
+	var namespace netns.NsHandle
 	if !dedicated {
 		projectMu.Lock()
 		ns := activeNet[req.ID]
@@ -66,10 +75,26 @@ func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, de
 		if err != nil {
 			return
 		}
-		file := os.NewFile(uintptr(fd), "host-network")
+		namespace = netns.NsHandle(fd)
+		file := os.NewFile(uintptr(fd), "workload-network")
 		defer file.Close()
 		cmd = exec.CommandContext(ctx, "/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", "host-loopback", gateway)
 		cmd.ExtraFiles = []*os.File{file}
+	}
+	if req.BridgeLoopback && req.ForwardIPv6 {
+		if dedicated {
+			var err error
+			namespace, err = netns.Get()
+			if err != nil {
+				return
+			}
+			defer namespace.Close()
+		}
+		release, err := acquireBridgeRoute(namespace, req.BridgeGateway6)
+		if err != nil {
+			return
+		}
+		defer release()
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -92,10 +117,13 @@ func hostLoopback(gateway string) error {
 	gateway = strings.TrimSuffix(gateway, "-udp")
 	bridgeGateway, bridge := strings.CutPrefix(gateway, "bridge:")
 	if bridge {
-		if net.ParseIP(bridgeGateway).To4() == nil {
+		if net.ParseIP(bridgeGateway) == nil {
 			return fmt.Errorf("invalid bridge gateway")
 		}
 		gateway = "control"
+		if net.ParseIP(bridgeGateway).To4() == nil {
+			gateway = "control6"
+		}
 	}
 	var updates io.Reader = os.Stdin
 	dialHost := func(port uint16) (net.Conn, error) {
@@ -132,18 +160,22 @@ func hostLoopback(gateway string) error {
 		return fmt.Errorf("invalid host gateway")
 	}
 	network, local, relay, name := "tcp4", "127.0.0.1", "127.0.0.2", "codeyard_host_loopback"
-	if bridge {
-		local, name = bridgeGateway, "codeyard_bridge_loopback"
-	}
 	if ipv6 {
 		network, local, relay, name = "tcp6", "::1", "fd63:7964::2", "codeyard_host_loopback6"
+		if udp {
+			relay = "fd63:7964::3"
+		}
+	}
+	if bridge {
+		local, name = bridgeGateway, "codeyard_bridge_loopback"
+		if ipv6 {
+			relay = "::1"
+			name += "6"
+		}
 	}
 	if udp {
 		network = strings.Replace(network, "tcp", "udp", 1)
 		name += "_udp"
-		if ipv6 {
-			relay = "fd63:7964::3"
-		}
 	}
 	lock, err := os.OpenFile("/run/"+name+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -216,7 +248,7 @@ func hostLoopback(gateway string) error {
 				}
 				return err
 			}
-			if ipv6 {
+			if ipv6 && !bridge {
 				lo, err := netlink.LinkByName("lo")
 				if err != nil {
 					return err

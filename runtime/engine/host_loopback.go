@@ -88,7 +88,7 @@ func exposeHostLoopback(socket string, participant func() string, done <-chan st
 		}
 	}()
 	if runtime.GOOS == "darwin" || network != "tcp4" {
-		runLoopbackTunnel(ctx, socket, participant, network, false)
+		runLoopbackTunnel(ctx, socket, participant, network, false, "")
 		return
 	}
 	tick := time.NewTicker(time.Second)
@@ -164,9 +164,9 @@ func (e *engine) joinHostLoopback(vm *sharedMachine, socket, id string) func() {
 	}
 }
 
-func runLoopbackTunnel(ctx context.Context, socket string, participant func() string, network string, bridge bool) {
+func runLoopbackTunnel(ctx context.Context, socket string, participant func() string, network string, bridge bool, gateway6 string) {
 	for ctx.Err() == nil {
-		serveLoopbackTunnel(ctx, socket, participant(), network, bridge)
+		serveLoopbackTunnel(ctx, socket, participant(), network, bridge, gateway6)
 		select {
 		case <-ctx.Done():
 			return
@@ -175,27 +175,68 @@ func runLoopbackTunnel(ctx context.Context, socket string, participant func() st
 	}
 }
 
-// Called under the engine lock. A bridge without external attachments must
-// release the private channel even if a workload retains an established socket.
-func (e *engine) syncBridgeLoopback(c *container) {
-	if runtime.GOOS != "darwin" || c.Backend == "native" || !c.supportsWorkloadControls() || c.Spec.Labels[machineLabel] != "" ||
-		c.joinsNetwork() || c.Spec.HostConfig.NetworkMode == "host" || c.Spec.HostConfig.NetworkMode == "none" ||
-		os.Getenv("CODEYARD_BRIDGE_HOST_LOOPBACK") == "off" || !e.needsEgress(c, c.endpoints()) || c.stopBridgeLoopback != nil {
-		return
+func macBridgeRelayEnabled(c *container) bool {
+	return runtime.GOOS == "darwin" && c.Backend != "native" && c.supportsWorkloadControls() && c.Spec.Labels[machineLabel] == "" &&
+		!c.joinsNetwork() && c.Spec.HostConfig.NetworkMode != "host" && c.Spec.HostConfig.NetworkMode != "none" && os.Getenv("CODEYARD_BRIDGE_HOST_LOOPBACK") != "off"
+}
+
+// IPAM reserves each subnet's base address. It is reachable on-link without
+// adding an IPv6 default route or assigning an address from the workload pool.
+func (e *engine) bridgeGateway6(c *container) string {
+	if macBridgeRelayEnabled(c) {
+		for _, ep := range c.endpoints() {
+			if n := e.networks[ep.NetworkID]; n != nil && !n.Internal && ep.IPv6Address != "" {
+				return n.ipv6Pool().Addr().String()
+			}
+		}
+	}
+	return ""
+}
+
+func startBridgeTunnels(c *container, gateway6 string) func() {
+	family := "4"
+	if gateway6 != "" {
+		family = "6"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var tunnels sync.WaitGroup
 	socket := c.control
-	for _, network := range []string{"tcp4", "udp4"} {
-		tunnels.Go(func() { runLoopbackTunnel(ctx, socket, func() string { return c.ID }, network, true) })
+	for _, protocol := range []string{"tcp", "udp"} {
+		tunnels.Go(func() { runLoopbackTunnel(ctx, socket, func() string { return c.ID }, protocol+family, true, gateway6) })
 	}
-	c.stopBridgeLoopback = func() {
+	return func() {
 		cancel()
 		tunnels.Wait()
 	}
 }
 
+// Called under the engine lock. IPv4 connections survive IPv6 attachment changes.
+func (e *engine) syncBridgeLoopback(c *container) {
+	if !macBridgeRelayEnabled(c) || !e.needsEgress(c, c.endpoints()) {
+		return
+	}
+	if c.stopBridgeLoopback == nil {
+		c.stopBridgeLoopback = startBridgeTunnels(c, "")
+	}
+	if gateway := e.bridgeGateway6(c); c.bridgeGateway6 != gateway {
+		c.closeBridgeLoopback6()
+		if gateway != "" {
+			c.bridgeGateway6 = gateway
+			c.stopBridgeLoopback6 = startBridgeTunnels(c, gateway)
+		}
+	}
+}
+
+func (c *container) closeBridgeLoopback6() {
+	if c.stopBridgeLoopback6 != nil {
+		c.stopBridgeLoopback6()
+		c.stopBridgeLoopback6 = nil
+		c.bridgeGateway6 = ""
+	}
+}
+
 func (c *container) closeBridgeLoopback() {
+	c.closeBridgeLoopback6()
 	if c.stopBridgeLoopback != nil {
 		c.stopBridgeLoopback()
 		c.stopBridgeLoopback = nil
