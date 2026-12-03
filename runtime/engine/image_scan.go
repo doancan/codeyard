@@ -57,31 +57,44 @@ func scanHistory(root, reference string, asJSON bool) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	paths := []string{}
+	type report struct {
+		Path    string `json:"path"`
+		Created string `json:"created"`
+		SBOM    string `json:"sbom,omitempty"`
+	}
+	reports := make([]report, 0, len(entries))
 	for i := len(entries) - 1; i >= 0; i-- {
 		entry := entries[i]
-		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".json") {
-			paths = append(paths, filepath.Join(dir, entry.Name()))
+		name := entry.Name()
+		path := filepath.Join(dir, name)
+		r := report{Path: path, Created: name}
+		switch {
+		case entry.IsDir():
+			r.Path = filepath.Join(path, "report.json")
+			r.SBOM = filepath.Join(path, "sbom.cdx.json")
+			info, err := os.Lstat(r.Path)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if info, err := os.Lstat(r.SBOM); err != nil || !info.Mode().IsRegular() {
+				r.SBOM = ""
+			}
+		case entry.Type().IsRegular() && strings.HasSuffix(name, ".json"):
+			// Earlier releases stored just the report as a single file.
+		default:
+			continue
 		}
+		stamp, _, _ := strings.Cut(name, "-")
+		if t, err := time.Parse("20060102T150405.000000000Z", stamp); err == nil {
+			r.Created = t.Format("2006-01-02 15:04:05.000 UTC")
+		}
+		reports = append(reports, r)
 	}
 	if asJSON {
-		type report struct {
-			Path    string `json:"path"`
-			Created string `json:"created"`
-		}
-		reports := make([]report, 0, len(paths))
-		for _, path := range paths {
-			stamp, _, _ := strings.Cut(filepath.Base(path), "-")
-			created := filepath.Base(path)
-			if t, err := time.Parse("20060102T150405.000000000Z", stamp); err == nil {
-				created = t.Format("2006-01-02 15:04:05.000 UTC")
-			}
-			reports = append(reports, report{Path: path, Created: created})
-		}
 		return json.NewEncoder(os.Stdout).Encode(reports)
 	}
-	for _, path := range paths {
-		fmt.Println(path)
+	for _, r := range reports {
+		fmt.Println(r.Path)
 	}
 	return nil
 }
@@ -129,14 +142,30 @@ func scanCLI(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	report := filepath.Join(stage, "report.json")
-	cmd := exec.Command(scanner, "docker-archive:"+archive, "-o", "json", "--file", report)
+	output := filepath.Join(stage, "output")
+	if err := os.Mkdir(output, 0700); err != nil {
+		return err
+	}
+	report := filepath.Join(output, "report.json")
+	sbom := filepath.Join(output, "sbom.cdx.json")
+	cmd := exec.Command(scanner, "docker-archive:"+archive, "-o", "json="+report, "-o", "cyclonedx-json="+sbom)
 	if _, configured := os.LookupEnv("GRYPE_CHECK_FOR_APP_UPDATE"); !configured {
 		cmd.Env = append(os.Environ(), "GRYPE_CHECK_FOR_APP_UPDATE=false")
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("Grype scan: %w", err)
+	}
+	data, err := os.ReadFile(sbom)
+	if err != nil {
+		return err
+	}
+	var bom struct{ BomFormat string }
+	if err := json.Unmarshal(data, &bom); err != nil {
+		return fmt.Errorf("read CycloneDX SBOM: %w", err)
+	}
+	if bom.BomFormat != "CycloneDX" {
+		return errors.New("Grype returned an invalid CycloneDX SBOM")
 	}
 	file, err := os.Open(report)
 	if err != nil {
@@ -162,8 +191,8 @@ func scanCLI(root string, args []string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	dest := filepath.Join(dir, time.Now().UTC().Format("20060102T150405.000000000Z")+"-"+filepath.Base(stage)[len(".scan-"):]+".json")
-	if err := os.Rename(report, dest); err != nil {
+	dest := filepath.Join(dir, time.Now().UTC().Format("20060102T150405.000000000Z")+"-"+filepath.Base(stage)[len(".scan-"):])
+	if err := os.Rename(output, dest); err != nil {
 		return err
 	}
 	if asJSON {
@@ -186,6 +215,7 @@ func scanCLI(root string, args []string) error {
 	for _, level := range severities {
 		fmt.Printf("  %s: %d\n", level, counts[level])
 	}
-	fmt.Println("Report:", dest)
+	fmt.Println("Report:", filepath.Join(dest, "report.json"))
+	fmt.Println("SBOM:", filepath.Join(dest, "sbom.cdx.json"))
 	return nil
 }

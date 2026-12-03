@@ -21,6 +21,11 @@ def main(runtime):
         previous = json.loads(scan("--history", "--json", "alpine"))
         assert len(previous) == 1
 
+        # Mix an older single-file report with new atomic report directories.
+        prior_path = Path(previous[0]["path"])
+        legacy_path = prior_path.parent.parent / "20200101T000000.000000000Z-legacy.json"
+        legacy_path.write_bytes(prior_path.read_bytes())
+
         output = scan("--json", "alpine")
         report = json.loads(output)
         assert report["descriptor"]["name"] == "grype"
@@ -30,10 +35,15 @@ def main(runtime):
         # The packaged Alpine image has a stable runtime ID. Grype identifies
         # the OCI configuration exported for this architecture.
         image = re.search(rb"^Image: alpine \((sha256:[0-9a-f]{64})\)$", plain, re.MULTILINE)[1].decode()
-        latest, earlier = json.loads(scan(image, "--json", "--history"))
+        latest, earlier, legacy = json.loads(scan(image, "--json", "--history"))
         assert earlier == previous[0] and latest["path"] != earlier["path"]
         assert Path(latest["path"]).read_bytes() == output
-        assert scan("--history", image).decode().splitlines() == [latest["path"], earlier["path"]]
+        assert legacy["path"] == str(legacy_path) and "sbom" not in legacy
+        for entry in [latest, earlier]:
+            bom = json.loads(Path(entry["sbom"]).read_bytes())
+            assert bom["bomFormat"] == "CycloneDX"
+            assert any(c.get("name") == "busybox" for c in bom["components"])
+        assert scan("--history", image).decode().splitlines() == [latest["path"], earlier["path"], str(legacy_path)]
         print(f"{image}: {len(report['matches'])} matches, stdout matches the new history report")
 
 
