@@ -61,6 +61,10 @@ func newNetworkNS(role string) (*networkNS, error) {
 			}
 			err = os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(forwarding), 0600)
 		}
+		if err == nil && role == "container" {
+			// Allow GID 0 to send ICMP echo datagrams without a raw socket.
+			err = os.WriteFile("/proc/sys/net/ipv4/ping_group_range", []byte("0 0"), 0600)
+		}
 		if err == nil {
 			var link netlink.Link
 			link, err = ns.handle.LinkByName("lo")
