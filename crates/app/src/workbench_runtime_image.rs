@@ -48,7 +48,7 @@ impl Workbench {
                 cx.notify();
             }))
             .child(icon("chevron-right", 14., p.text_muted))
-            .child(div().text_size(px(18.)).child(name.clone()));
+            .child(div().text_size(px(text::XL.0)).child(name.clone()));
         let mut facts = div().rounded(px(8.)).bg(c(p.surface)).p(px(12.)).flex().flex_col().gap(px(6.));
         for (label, value) in [
             (crate::i18n::t("Image ID"), row.id.clone()),

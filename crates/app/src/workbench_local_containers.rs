@@ -625,7 +625,7 @@ impl Workbench {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+            .child(div().flex_1().text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title));
         if listing
             && containers
             && let Some(data) = &local.inventory
@@ -712,7 +712,8 @@ impl Workbench {
             .border_r_1()
             .border_color(c(line));
         if !folded {
-            tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER")); // i18n-keep: product name
+            tabs =
+                tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(text::XXS.0)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER")); // i18n-keep: product name
         }
         for tab in
             [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks, Section::Builds, Section::Kubernetes, Section::Usb]
@@ -835,7 +836,7 @@ impl Workbench {
             .flex()
             .items_center()
             .gap(px(7.))
-            .text_size(px(11.))
+            .text_size(px(text::XXS.0))
             .text_color(c(muted))
             .child(dot())
             .child("Codeyard Runtime") // i18n-keep: product name
@@ -852,7 +853,7 @@ impl Workbench {
                 .flex_col()
                 .bg(c(bg))
                 .text_color(c(ink))
-                .text_size(px(12.))
+                .text_size(px(text::XS.0))
                 .relative()
                 .child(
                     gpui::canvas(
@@ -987,7 +988,7 @@ impl Workbench {
                         div()
                             .min_w_0()
                             .flex_1()
-                            .child(div().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
+                            .child(div().text_size(px(text::XL.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
                             .child(div().text_color(c(muted)).child(row.detail.clone())),
                     )
                     .child(div().text_color(c(if row.state == "running" { p.success } else { muted })).child(row.state_label())),
@@ -1196,7 +1197,7 @@ impl Workbench {
                         .rounded(px(8.))
                         .bg(c(p.surface))
                         .font_family(ui::MONO_FONT)
-                        .text_size(px(11.))
+                        .text_size(px(text::XXS.0))
                         .child(logs.filtered_text(local.log_search.as_ref().map_or("", |(f, _)| f.read(cx).text()), local.log_problems)),
                 );
         } else if let Some(data) = &local.inventory {
@@ -1231,7 +1232,7 @@ impl Workbench {
                 .bg(c(raised))
                 .border_b_1()
                 .border_color(c(line))
-                .text_size(px(11.))
+                .text_size(px(text::XXS.0))
                 .text_color(c(muted));
             if containers {
                 columns = columns.child(div().w(px(28.)).flex_none());
@@ -1352,7 +1353,7 @@ impl Workbench {
                                         },
                                     )
                                 })
-                                .child(div().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("{} of {} running", &[&running, &total]))),
+                                .child(div().text_size(px(text::XXS.0)).text_color(c(muted)).child(crate::i18n::tf("{} of {} running", &[&running, &total]))),
                         );
                     if !local.working {
                         for (action, label) in [("start", crate::i18n::t("Start")), ("stop", crate::i18n::t("Stop"))] {
@@ -1393,11 +1394,12 @@ impl Workbench {
                         div()
                             .min_w_0()
                             .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(row.name.clone()))
-                            .child(div().truncate().text_size(px(11.)).text_color(c(muted)).child(row.detail.clone())),
+                            .child(div().truncate().text_size(px(text::XXS.0)).text_color(c(muted)).child(row.detail.clone())),
                     );
                 if !row.used_by.is_empty() {
-                    name =
-                        name.child(div().truncate().text_size(px(11.)).text_color(c(muted)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])));
+                    name = name.child(
+                        div().truncate().text_size(px(text::XXS.0)).text_color(c(muted)).child(crate::i18n::tf("Used by {}", &[&row.used_by.join(", ")])),
+                    );
                 }
                 let name = if section == Section::Images {
                     image_detail::image_link(name, row, format!("image-inspect-{}", row.name), cx)
