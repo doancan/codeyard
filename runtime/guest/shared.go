@@ -539,8 +539,8 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 }
 
 func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Request, dedicated bool) bool {
-	if req.HostLoopback {
-		serveHostLoopback(io.MultiReader(dec.Buffered(), conn), conn, req.ID, dedicated, req.HostLoopbackTunnel, req.ForwardIPv6, req.UDP)
+	if req.HostLoopback || req.BridgeLoopback {
+		serveHostLoopback(io.MultiReader(dec.Buffered(), conn), conn, req, dedicated)
 		return true
 	}
 	if dedicated && req.Forward != 0 {
