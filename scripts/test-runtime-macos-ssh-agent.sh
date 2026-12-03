@@ -10,7 +10,7 @@ export SSH_AUTH_SOCK="$stage/agent"
 ssh-agent -D -a "$SSH_AUTH_SOCK" >"$stage/agent.log" 2>&1 &
 agent_pid=$!
 cleanup() {
-    "$launcher" stop >/dev/null 2>&1 || true
+    "$launcher" shutdown >/dev/null 2>&1 || true
     kill "$agent_pid" 2>/dev/null || true
     wait "$agent_pid" 2>/dev/null || true
     rm -rf "$stage"
