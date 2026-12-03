@@ -714,6 +714,21 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
     crate::qa_integration_tests::wait_secs(cx, 120, "real scan report on the build", |cx| cx.debug_bounds("open-scan-0").is_some());
     let scanned: Vec<_> = std::fs::read_dir(store.join("scans")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(scanned, [std::ffi::OsString::from(id.trim_start_matches("sha256:"))]);
+    let folder = store.join("scans").join(&scanned[0]);
+    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(file).unwrap()).unwrap();
+    let severity = ["Critical", "High", "Medium", "Low", "Negligible"];
+    let first = report["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .min_by_key(|m| severity.iter().position(|&s| m["vulnerability"]["severity"] == s).unwrap_or(severity.len()));
+    if let Some(address) = first.and_then(|m| m["vulnerability"]["dataSource"].as_str()).filter(|s| s.starts_with("https://")) {
+        press(cx, "scan-advisory-0");
+        assert_eq!(cx.opened_url().as_deref(), Some(address));
+    } else {
+        assert!(cx.debug_bounds("scan-advisory-0").is_none());
+    }
     docker(&["rmi", "original:local"]);
     wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
     crate::qa_integration_tests::wait_secs_describing(
