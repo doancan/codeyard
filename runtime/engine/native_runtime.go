@@ -38,9 +38,6 @@ func validateNativeContainer(c *container, image imageRecord) error {
 	if h.NetworkMode == "none" && len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 {
 		return fmt.Errorf("network none cannot be combined with project networks")
 	}
-	if len(h.ExtraHosts) > 0 {
-		return fmt.Errorf("native networking does not support extra host entries")
-	}
 	if (!c.archiveRootOnly() || len(c.Spec.Volumes) > 0) && os.Geteuid() != 0 {
 		return fmt.Errorf("native persistent mount attachment requires a privileged Linux engine")
 	}
@@ -371,7 +368,12 @@ func (e *engine) startNative(c *container) (result error) {
 	}
 	hostsPath := e.path(c, "dns/hosts")
 	spec.Mounts = slices.DeleteFunc(spec.Mounts, func(m oci.Mount) bool { return m.Source == hostsPath && m.Destination == "/etc/hosts" })
-	if networked {
+	if networked || len(c.Spec.HostConfig.ExtraHosts) > 0 {
+		if !networked {
+			if err := nativeIsolatedHosts(bundle, hostsPath, c.Spec.HostConfig.ExtraHosts); err != nil {
+				return err
+			}
+		}
 		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: hostsPath, Destination: "/etc/hosts", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	}
 	if networked || c.Spec.HostConfig.Configured() {

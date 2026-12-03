@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"syscall"
 
 	"codeyard/runtime/shared"
+	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -189,4 +192,65 @@ func addNativeInterface(a shared.Attachment) (result error) {
 		}
 	}
 	return nil
+}
+
+// slirp blocks access to host loopback. Ask the kernel for the host's source
+// address on its outbound route so aliases can reach services bound there.
+func nativeHostAddress() string {
+	routes, err := netlink.RouteGet(net.IPv4(192, 0, 2, 1))
+	if err == nil {
+		for _, route := range routes {
+			if ip := route.Src.To4(); ip != nil && ip.IsGlobalUnicast() {
+				return ip.String()
+			}
+		}
+	}
+	return ""
+}
+
+// Preserve image-local names when overlaying an isolated workload's hosts.
+// Pin the image inode before opening it for reading, including absolute links
+// resolved relative to the workload root.
+func nativeIsolatedHosts(bundle, path string, entries []string) error {
+	extra, err := shared.ExtraHostRows(entries, "")
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Join(bundle, "rootfs"))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	var original io.Reader = strings.NewReader("127.0.0.1 localhost\n::1 localhost\n")
+	fd, err := unix.Openat2(int(dir.Fd()), "etc/hosts", &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+	if err == nil {
+		pin := os.NewFile(uintptr(fd), "image hosts")
+		defer pin.Close()
+		info, err := pin.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a regular image hosts file")
+		}
+		if info.Size() > 0 {
+			file, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", fd))
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			original = file
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|syscall.O_NOFOLLOW, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, io.MultiReader(strings.NewReader(extra), original))
+	return errors.Join(err, out.Close())
 }
