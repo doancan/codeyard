@@ -39,6 +39,19 @@ func (b *buildRecord) logLine(line string) {
 	}
 }
 
+func (b *buildRecord) Write(p []byte) (int, error) {
+	b.logLine(string(p))
+	return len(p), nil
+}
+
+func (b *buildRecord) logMessage(message string) {
+	if n := len(b.log); n > 0 && b.log[n-1] != '\n' {
+		b.logLine("\n")
+	}
+	b.logLine(message)
+	b.logLine("\n")
+}
+
 func buildLogPath(root, id string) string {
 	return filepath.Join(root, "build-logs", id+".json")
 }

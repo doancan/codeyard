@@ -91,16 +91,19 @@ func buildNative(root string, args []string) (resultErr error) {
 		}
 		target = ref
 	}
-	history := newBuildRecord("Native", *dockerfile, *platform)
+	record := newBuildRecord("Native", *dockerfile, *platform)
 	if target != nil {
-		history.Tags = []string{target.Name()}
+		record.Tags = []string{target.Name()}
 	}
 	defer func() {
 		failure := resultErr
 		if ctx.Err() != nil && failure != nil {
 			failure = ctx.Err()
 		}
-		history.finish(root, failure)
+		if failure != nil {
+			record.logMessage("ERROR: " + failure.Error())
+		}
+		record.finish(root, failure)
 	}()
 	context, err := os.OpenRoot(flags.Arg(0))
 	if err != nil {
@@ -142,6 +145,7 @@ func buildNative(root string, args []string) (resultErr error) {
 	globalEnv := nativePlatformArgs(wanted, *selected, overrides)
 	lex := shell.NewLex(tree.EscapeToken)
 	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
+		record.logMessage(fmt.Sprintf("line %d: %s", nodes[0].StartLine, nodes[0].Original))
 		cmd, err := instructions.ParseCommand(nodes[0])
 		if err != nil {
 			return err
@@ -183,6 +187,7 @@ func buildNative(root string, args []string) (resultErr error) {
 		}
 	}()
 	for _, stage := range chain {
+		record.logMessage(fmt.Sprintf("line %d: %s", stage.from.StartLine, stage.from.Original))
 		var changed dockerImageConfig
 		var expansion []string
 		switch {
@@ -230,6 +235,7 @@ func buildNative(root string, args []string) (resultErr error) {
 		}
 		cmdSet := false
 		for _, node := range stage.nodes {
+			record.logMessage(fmt.Sprintf("line %d: %s", node.StartLine, node.Original))
 			switch strings.ToUpper(node.Value) {
 			case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
 			default:
@@ -272,7 +278,7 @@ func buildNative(root string, args []string) (resultErr error) {
 						worker, err = startNativeRunWorker(ctx)
 					}
 					if err == nil {
-						layer, err = worker.layer(ctx, instruction, img, cfg, changed, expansion, layerDir)
+						layer, err = worker.layer(ctx, instruction, img, cfg, changed, expansion, layerDir, io.MultiWriter(os.Stderr, &record))
 					}
 				}
 				if err != nil {
@@ -319,7 +325,7 @@ func buildNative(root string, args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	history.ImageID = result.ID
+	record.ImageID = result.ID
 	fmt.Println(result.ID)
 	return nil
 }

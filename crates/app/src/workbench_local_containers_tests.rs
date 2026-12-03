@@ -635,10 +635,14 @@ fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext
         std::fs::write(dir.path().join("Dockerfile"), source).unwrap();
         std::process::Command::new(&engine).args(["build-native", "-t", "history-ui:local"]).arg(dir.path()).output().unwrap()
     };
-    let result = build("FROM alpine:3.22.8\nCMD [\"echo\",\"history-verified\"]\n");
+    let result = build("FROM scratch AS skipped\nCOPY unused /unused\nFROM alpine:3.22.8\nRUN printf native-success\nCMD [\"echo\",\"history-verified\"]\n");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let image = String::from_utf8(result.stdout).unwrap();
-    assert!(!build("FROM scratch\nCOPY missing /missing\n").status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("native-success"));
+    let failure = build("FROM alpine:3.22.8\nRUN printf native-failure >&2; exit 7\n");
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("native-failure"));
+    assert!(std::process::Command::new(&engine).arg("shutdown").status().unwrap().success());
     request(Request::Boot).unwrap();
     let (wb, cx) = crate::qa_workbench_tests::setup(cx);
     cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
@@ -674,6 +678,26 @@ fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext
     });
     for row in rows {
         assert!(cx.debug_bounds(Box::leak(row.into_boxed_str())).is_some());
+    }
+    for (index, needle) in [(0, "native-failure"), (1, "native-success")] {
+        let id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().builds[index].id.clone());
+        let key: &'static str = Box::leak(format!("build-log-{id}").into_boxed_str());
+        press(cx, key);
+        crate::qa_integration_tests::wait_secs(cx, 10, "native build log", |cx| {
+            wb.read_with(cx, |w, _| w.remote.docker.local.build_log.as_ref().is_some_and(|(loaded, _)| loaded == &id))
+        });
+        assert!(cx.debug_bounds("build-log-output").is_some());
+        wb.read_with(cx, |w, _| {
+            let output = &w.remote.docker.local.build_log.as_ref().unwrap().1.output;
+            assert!(output.lines().any(|line| line == needle), "{output}");
+            assert!(!output.contains("skipped"));
+            if index == 0 {
+                assert!(output.contains("line 2: RUN printf native-failure") && output.contains("command exited with status 7"), "{output}");
+            } else {
+                assert!(output.contains("line 3: FROM alpine:3.22.8") && output.contains("line 5: CMD"), "{output}");
+            }
+        });
+        press(cx, key);
     }
     let failed = wb.read_with(cx, |w, _| format!("build-security-{}", w.remote.docker.local.inventory.as_ref().unwrap().builds[0].id));
     press(cx, Box::leak(failed.into_boxed_str()));
