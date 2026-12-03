@@ -58,12 +58,11 @@ func commitCommand(line instructions.ShellDependantCmdLine, imageShell []string)
 
 func (changes commitChanges) apply(config *dockerImageConfig) error {
 	cmdSet := false
-	_, err := changes.applyWithArgs(config, config.Env, nil, nil, &cmdSet)
+	_, err := changes.applyWithArgs(config, config.Env, nil, nil, &cmdSet, dockerfileExpansion{lex: shell.NewLex(changes.escape)})
 	return err
 }
 
-func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion []string, overrides map[string]string, globals shell.EnvGetter, cmdSet *bool) ([]string, error) {
-	lex := shell.NewLex(changes.escape)
+func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion []string, overrides map[string]string, globals shell.EnvGetter, cmdSet *bool, lex dockerfileExpansion) ([]string, error) {
 	for _, command := range changes.commands {
 		if arg, ok := command.(*instructions.ArgCommand); ok {
 			var err error
@@ -76,8 +75,7 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion 
 		env := shell.EnvsFromSlice(expansion)
 		if expandable, ok := command.(instructions.SupportsSingleWordExpansion); ok {
 			if err := expandable.Expand(func(word string) (string, error) {
-				value, _, err := lex.ProcessWord(word, env)
-				return value, err
+				return lex.word(word, env)
 			}); err != nil {
 				return nil, err
 			}
@@ -100,11 +98,18 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion 
 				}
 				entries = append(entries, entry)
 			}
-			config.Env = imageEnvironment(config.Env, entries)
+			var err error
+			config.Env, err = lex.environment(config.Env, entries)
+			if err != nil {
+				return nil, err
+			}
 			if globals == nil {
 				expansion = config.Env
 			} else {
-				expansion = imageEnvironment(expansion, entries)
+				expansion, err = lex.environment(expansion, entries)
+				if err != nil {
+					return nil, err
+				}
 			}
 		case *instructions.LabelCommand:
 			if config.Labels == nil {
@@ -128,7 +133,7 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion 
 		case *instructions.ExposeCommand:
 			var ports []string
 			for _, expr := range c.Ports {
-				words, err := lex.ProcessWords(expr, env)
+				words, err := lex.words(expr, env)
 				if err != nil {
 					return nil, err
 				}
