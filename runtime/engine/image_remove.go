@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,21 +11,40 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // The image resolver also runs in a separate CLI process. Readers and publishers
 // may overlap. Removal needs exclusive access until it has checked every alias.
 func lockImages(root string, exclusive bool) (*os.File, error) {
+	flags := syscall.LOCK_SH
+	if exclusive {
+		flags = syscall.LOCK_EX | syscall.LOCK_NB
+	}
+	return lockImageFile(root, flags)
+}
+
+func lockImagesForBuild(ctx context.Context, root string) (*os.File, error) {
+	for {
+		lock, err := lockImageFile(root, syscall.LOCK_SH|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return lock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func lockImageFile(root string, flags int) (*os.File, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(root, "image-store.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
-	}
-	flags := syscall.LOCK_SH
-	if exclusive {
-		flags = syscall.LOCK_EX | syscall.LOCK_NB
 	}
 	if err = syscall.Flock(int(f.Fd()), flags); err != nil {
 		f.Close()
