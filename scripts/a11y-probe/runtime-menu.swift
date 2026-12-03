@@ -10,7 +10,10 @@ guard AXIsProcessTrusted(), CommandLine.arguments.count > 2, let pid = Int32(Com
     exit(2)
 }
 let app = AXUIElementCreateApplication(pid)
-let expected = Set(CommandLine.arguments.dropFirst(2))
+let labels = CommandLine.arguments.dropFirst(2)
+let press = labels.first == "--press"
+let expected = Set(press ? Array(labels.dropFirst()) : Array(labels))
+guard !press || expected.count == 1 else { exit(2) }
 func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, "AXChildren") as? [AXUIElement] ?? [] }
 guard let raw = attr(app, "AXExtrasMenuBar") else { print("No status menu bar"); exit(2) }
 let bar = raw as! AXUIElement
@@ -23,7 +26,11 @@ for _ in 0..<40 {
     if let menu = children(item).first {
         let titles = Set(children(menu).compactMap { attr($0, "AXTitle") as? String })
         if expected.isSubset(of: titles) {
-            AXUIElementPerformAction(menu, "AXCancel" as CFString)
+            if press, let entry = children(menu).first(where: { expected.contains(attr($0, "AXTitle") as? String ?? "") }) {
+                guard AXUIElementPerformAction(entry, "AXPress" as CFString) == .success else { exit(1) }
+            } else {
+                AXUIElementPerformAction(menu, "AXCancel" as CFString)
+            }
             print(expected.sorted().joined(separator: ", "))
             exit(0)
         }
