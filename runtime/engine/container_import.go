@@ -231,6 +231,7 @@ func importContextContainer(root string, args []string) (err error) {
 			}
 		}
 	}
+	cfg.HostConfig.VolumesFrom = nil // The source engine has already resolved these into Mounts.
 	cfg.HostConfig.Binds = nil
 	cfg.HostConfig.Mounts = slices.DeleteFunc(cfg.HostConfig.Mounts, func(m mount) bool { return m.Type == "volume" || m.Type == "bind" })
 	var volumes []string

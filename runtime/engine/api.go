@@ -547,6 +547,16 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if len(s.HostConfig.VolumesFrom) != 0 {
+			if err := e.inheritMounts(c); err != nil {
+				problem(w, 400, err)
+				return
+			}
+			if _, err := c.Spec.arguments(); err != nil {
+				problem(w, 400, err)
+				return
+			}
+		}
 		if c.Backend == "native" {
 			if err := validateNativeContainer(c, img); err != nil {
 				problem(w, 400, err)
@@ -804,6 +814,11 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			state["Health"] = c.Health
 		}
 		config := c.Spec
+		if len(c.InheritedMounts) > 0 {
+			config.HostConfig.Mounts = slices.DeleteFunc(slices.Clone(config.HostConfig.Mounts), func(m mount) bool {
+				return c.InheritedMounts[m.Target]
+			})
+		}
 		config.HostConfig.Links = e.inspectBridgeLinks(c)
 		command := append(append([]string{}, config.Entrypoint...), config.Cmd...)
 		path := ""
