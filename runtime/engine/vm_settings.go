@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -54,6 +55,11 @@ func effectiveVMSettings(path string) (vmSettings, error) {
 	if err != nil {
 		return s, err
 	}
+	return s.effective()
+}
+
+func (s vmSettings) effective() (vmSettings, error) {
+	var err error
 	if raw, ok := os.LookupEnv("CODEYARD_VM_CPUS"); ok {
 		s.CPUs, err = strconv.Atoi(raw)
 		if err != nil {
@@ -81,14 +87,11 @@ func vmSettingsCLI(root string, args []string) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
-	lock, err := os.Open(root)
+	lock, err := lockVMSettings(root)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
 	s := defaultVMSettings()
 	switch args[0] {
 	case "reset":
@@ -122,4 +125,76 @@ func vmSettingsCLI(root string, args []string) error {
 		return fmt.Errorf("usage: vm-settings [set | reset]")
 	}
 	return json.NewEncoder(os.Stdout).Encode(s)
+}
+
+func lockVMSettings(root string) (*os.File, error) {
+	lock, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return lock, nil
+}
+
+func (e *engine) vmSettingsAdmin(w http.ResponseWriter, r *http.Request) {
+	path := filepath.Join(e.root, "vm.json")
+	lock, err := lockVMSettings(e.root)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	defer lock.Close()
+	saved, err := readVMSettings(path)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	switch r.Method {
+	case "GET":
+	case "PUT", "DELETE":
+		var edit struct{ Previous, Settings *vmSettings }
+		if err := decode(r, &edit); err != nil || edit.Previous == nil || (r.Method == "PUT" && edit.Settings == nil) {
+			problem(w, 400, "expected VM settings")
+			return
+		}
+		if saved != *edit.Previous {
+			problem(w, 409, "VM settings changed; reopen the form")
+			return
+		}
+		if r.Method == "PUT" {
+			saved = *edit.Settings
+			if err = saved.validate(); err != nil {
+				problem(w, 400, err)
+				return
+			}
+			err = atomicJSON(path, saved)
+		} else {
+			saved = defaultVMSettings()
+			err = os.Remove(path)
+			if os.IsNotExist(err) {
+				err = nil
+			}
+		}
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+	default:
+		problem(w, 405, "unknown method")
+		return
+	}
+	next, err := saved.effective()
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	cpus, memory := e.shared.observedCapacity()
+	var running object
+	if cpus > 0 && memory > 0 {
+		running = object{"cpus": cpus, "memoryBytes": memory}
+	}
+	reply(w, 200, object{"saved": saved, "nextBoot": next, "running": running})
 }

@@ -278,6 +278,10 @@ func startDomainRouter(e *engine) (*domainRouter, error) {
 	}
 	d.restoreDNS()
 	d.admin = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/vm-settings" {
+			e.vmSettingsAdmin(w, r)
+			return
+		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if r.URL.Path == "/domains/dns" {
