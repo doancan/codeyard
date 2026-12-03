@@ -52,16 +52,57 @@ func (e *engine) removeEmptyGroup(c *container) error {
 	if c.PeerGroup == "" {
 		return nil
 	}
+	unused := map[string]bool{}
+	for _, m := range c.mounts() {
+		if m.Type == "volume" && validName.MatchString(m.Source) {
+			unused[m.Source] = true
+		}
+	}
+	hasMembers := false
 	for _, other := range e.containers {
 		if other.PeerGroup == c.PeerGroup {
-			return nil
+			hasMembers = true
+			for _, m := range other.mounts() {
+				if m.Type == "volume" {
+					delete(unused, m.Source)
+				}
+			}
 		}
+	}
+	if hasMembers {
+		for name := range unused {
+			if err := os.RemoveAll(filepath.Join(e.guestData(c), "volumes", name)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if m := e.groups[c.PeerGroup]; m != nil {
 		m.close()
 		delete(e.groups, c.PeerGroup)
 	}
 	return os.RemoveAll(e.guestData(c))
+}
+
+// Rebuild the private disk links from the container records after an engine
+// restart. This also reclaims a link left by an interrupted container removal.
+func (e *engine) clearPeerVolumeLinks() error {
+	base := filepath.Join(e.root, "peer-groups")
+	groups, err := os.ReadDir(base)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if g.IsDir() && validPeerGroup(g.Name()) {
+			if err := os.RemoveAll(filepath.Join(base, g.Name(), "volumes")); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // A group guest sees only the immutable images its members have requested.
@@ -77,18 +118,22 @@ func (e *engine) prepareGuestImage(c *container, img imageRecord) error {
 		return nil
 	}
 	target := filepath.Join(dir, filepath.Base(img.Disk))
-	err := os.Link(img.Disk, target)
+	return linkGuestDisk(img.Disk, target)
+}
+
+func linkGuestDisk(disk, target string) error {
+	err := os.Link(disk, target)
 	if os.IsExist(err) {
 		old, err := os.Lstat(target)
 		if err != nil {
 			return err
 		}
-		src, err := os.Stat(img.Disk)
+		src, err := os.Stat(disk)
 		if err != nil {
 			return err
 		}
 		if !os.SameFile(old, src) {
-			return fmt.Errorf("conflicting image in peer VM")
+			return fmt.Errorf("conflicting disk at %s in peer VM", target)
 		}
 		return nil
 	}
@@ -101,12 +146,8 @@ func (e *engine) groupCompatible(c *container) error {
 	}
 	for _, m := range c.mounts() {
 		if m.Type == "volume" {
-			resolved, err := e.resolveVolumeMount(m)
-			if err != nil {
+			if _, err := e.resolveVolumeMount(m); err != nil {
 				return err
-			}
-			if resolved.Type == "volume" && resolved.nfs == nil {
-				return fmt.Errorf("local ext4 volumes cannot yet be attached to a dedicated peer VM")
 			}
 		}
 	}

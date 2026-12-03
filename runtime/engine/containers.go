@@ -220,6 +220,9 @@ func (e *engine) lookup(key string) *container {
 	return found
 }
 func (e *engine) load() error {
+	if err := e.clearPeerVolumeLinks(); err != nil {
+		return err
+	}
 	directory := filepath.Join(e.root, "containers")
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return err
