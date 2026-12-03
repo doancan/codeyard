@@ -546,3 +546,49 @@ fn registry_image_pull_can_be_cancelled_and_retried(cx: &mut gpui::TestAppContex
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, b"panel-pull-verified\n");
 }
+
+#[gpui::test]
+#[ignore = "requires packaged runtime helpers and a disposable CODEYARD_RUNTIME_STORE"]
+fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext) {
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.exists());
+    let dir = tempfile::tempdir().unwrap();
+    let engine = host::codeyard_runtime_helper("codeyard-runtime-engine");
+    let build = |source| {
+        std::fs::write(dir.path().join("Dockerfile"), source).unwrap();
+        std::process::Command::new(&engine).args(["build-native", "-t", "history-ui:local"]).arg(dir.path()).output().unwrap()
+    };
+    let result = build("FROM alpine:3.22.8\nCMD [\"echo\",\"history-verified\"]\n");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let image = String::from_utf8(result.stdout).unwrap();
+    assert!(!build("FROM scratch\nCOPY missing /missing\n").status.success());
+    request(Request::Boot).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    crate::qa_integration_tests::wait_secs(cx, 10, "history loaded", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|i| i.builds.len() == 2))
+    });
+    let press = |cx: &mut gpui::VisualTestContext, key: &'static str| {
+        let at = cx.debug_bounds(key).unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-5");
+    let rows = wb.read_with(cx, |w, _| {
+        let rows = &w.remote.docker.local.inventory.as_ref().unwrap().builds;
+        assert_eq!(rows[0].state, "failed");
+        assert_eq!(rows[1].state, "succeeded");
+        assert_eq!(rows[1].image_id, image.trim());
+        rows.iter().map(|r| format!("build-record-{}", r.id)).collect::<Vec<_>>()
+    });
+    for row in rows {
+        assert!(cx.debug_bounds(Box::leak(row.into_boxed_str())).is_some());
+    }
+    let image_link = wb.read_with(cx, |w, _| format!("build-image-{}", w.remote.docker.local.inventory.as_ref().unwrap().builds[1].id));
+    press(cx, Box::leak(image_link.into_boxed_str()));
+    assert!(wb.read_with(cx, |w, _| w.remote.docker.local.image.as_deref() == Some("index.docker.io/library/history-ui:local")));
+    let output = std::process::Command::new(engine).args(["run", "--rm", image.trim()]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"history-verified\n");
+}

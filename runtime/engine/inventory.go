@@ -33,6 +33,8 @@ type inventoryRow struct {
 }
 
 type inventory struct {
+	Builds                                []buildRecord
+	BuildHistoryError                     string `json:",omitempty"`
 	Containers, Images, Volumes, Networks []inventoryRow
 	BuildCacheBytes                       *int64 `json:",omitempty"`
 }
@@ -56,6 +58,12 @@ func (e *engine) containerDiskBytes(id string) *int64 {
 
 func (e *engine) inventory() (inventory, error) {
 	result := inventory{Containers: []inventoryRow{}, Images: []inventoryRow{}, Volumes: []inventoryRow{}, Networks: []inventoryRow{}, BuildCacheBytes: allocatedBytes(filepath.Join(e.root, "builder", "root-volume", "ext4.disk"))}
+	var historyErr error
+	result.Builds, historyErr = readBuildHistory(e.root)
+	if historyErr != nil {
+		result.BuildHistoryError = historyErr.Error()
+		result.Builds = []buildRecord{}
+	}
 	volumeUsers, networkUsers, imageUsers := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	e.mu.Lock()
 	var active []string

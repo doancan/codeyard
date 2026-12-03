@@ -13,9 +13,8 @@ pub(super) struct HistoryStep {
     size: u64,
 }
 
-pub(super) fn image_link(content: gpui::Div, row: &Row, cx: &Context<Workbench>) -> AnyElement {
+pub(super) fn image_link(content: gpui::Div, row: &Row, key: String, cx: &Context<Workbench>) -> AnyElement {
     let name = row.name.clone();
-    let key = format!("image-inspect-{name}");
     let el = content
         .id(SharedString::from(key.clone()))
         .debug_selector({
@@ -26,6 +25,7 @@ pub(super) fn image_link(content: gpui::Div, row: &Row, cx: &Context<Workbench>)
     click_on(el, Control::button(crate::i18n::t("Images"), key, name.clone(), |_, _| {}), cx, move |w, _, _, cx| {
         let local = &mut w.remote.docker.local;
         local.remember();
+        local.section = Section::Images;
         local.image = Some(name.clone());
         cx.notify();
     })
