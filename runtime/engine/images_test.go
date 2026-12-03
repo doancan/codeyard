@@ -43,7 +43,7 @@ func TestPrivateRegistryPull(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		registryLogin(rec, httptest.NewRequest("POST", "/auth", strings.NewReader(string(body))))
+		registryLogin(t.TempDir(), rec, httptest.NewRequest("POST", "/auth", strings.NewReader(string(body))))
 		if rec.Code != tc.status {
 			t.Fatalf("login returned %d, expected %d", rec.Code, tc.status)
 		}
@@ -149,5 +149,35 @@ func TestClosingPullStreamCancelsRegistryRequest(t *testing.T) {
 	}
 	if _, err := readImage(filepath.Join(e.root, "images"), image); err == nil {
 		t.Fatal("cancelled image appeared in inventory")
+	}
+}
+
+func TestRegistryTLSExceptionScope(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	for _, serve := range []func(http.Handler) *httptest.Server{httptest.NewTLSServer, httptest.NewServer} {
+		reg := serve(ok)
+		defer reg.Close()
+		origin, _ := url.Parse(reg.URL)
+		settings := registrySettings{Insecure: []string{origin.Host}}
+		base, err := settings.directTransport(context.Background(), origin.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := http.Client{Transport: base}
+		res, err := client.Get(reg.URL + "/v2/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		otherTLS := httptest.NewTLSServer(ok)
+		defer otherTLS.Close()
+		otherHTTP := httptest.NewServer(ok)
+		defer otherHTTP.Close()
+		for _, target := range []string{otherTLS.URL, otherHTTP.URL} {
+			if res, err := client.Get(target); err == nil {
+				res.Body.Close()
+				t.Fatalf("accepted external registry target %s", target)
+			}
+		}
 	}
 }
