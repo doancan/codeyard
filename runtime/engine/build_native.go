@@ -160,6 +160,13 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 	if len(workerArgs) != 0 {
 		return requireBuildKit(workerArgs[0])
 	}
+	slot, err := takeNativeBuildSlot(ctx, root, func(capacity int) {
+		fmt.Fprintf(runOutput, "Waiting for a native build slot (capacity %d)\n", capacity)
+	})
+	if err != nil {
+		return err
+	}
+	defer slot.close()
 	buildContext, err := os.OpenRoot(flags.Arg(0))
 	if err != nil {
 		return err
