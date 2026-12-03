@@ -71,7 +71,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
 }
 
 impl Workbench {
-    fn load_scan(&mut self, id: String, run: bool, cx: &mut Context<Self>) {
+    pub(super) fn load_scan(&mut self, id: String, run: bool, cx: &mut Context<Self>) {
         let scan = self.remote.docker.local.scans.entry(id.clone()).or_default();
         if scan.task.is_some() {
             return;
@@ -93,7 +93,7 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(super) fn runtime_scan_view(&self, id: &str, p: &Palette, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn runtime_scan_view(&self, id: &str, surface: &'static str, p: &Palette, cx: &Context<Self>) -> gpui::Div {
         let mut view = div().flex().flex_col().gap(px(6.));
         let scan = self.remote.docker.local.scans.get(id);
         if scan.is_some_and(|s| s.task.is_some()) {
@@ -114,7 +114,6 @@ impl Workbench {
             return view.child(crate::i18n::t("No scans yet."));
         }
         let summary = crate::i18n::tf("Latest scan · {} matches", &[&data.match_count]);
-        let surface = crate::i18n::t("Images");
         view =
             view.child(div().relative().child(summary.clone()).child(crate::a11y_controls::said(surface, "scan-summary", accesskit::Role::Heading, summary)));
         for (i, f) in data.findings.iter().enumerate() {

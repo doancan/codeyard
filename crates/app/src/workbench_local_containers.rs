@@ -216,6 +216,7 @@ pub struct Local {
     usb: usb::Panel,
     cluster_pods: Option<(String, String)>,
     pull: pull::Pull,
+    build_security: Option<String>,
     scans: std::collections::HashMap<String, scan::Scan>,
     image_history: Option<image_detail::History>,
     panes: panes::Panes,
@@ -1235,7 +1236,7 @@ impl Workbench {
                 }
                 Section::Usb => return shell(view.child(list.child(self.usb_view(p, cx)))),
                 Section::Kubernetes => return shell(view.child(list.child(self.cluster_view(data, p, cx)))),
-                Section::Builds => return shell(view.child(list.child(builds::history(data, &self.remote.docker.monitor.browser.query, p, cx)))),
+                Section::Builds => return shell(view.child(list.child(builds::history(self, data, &self.remote.docker.monitor.browser.query, p, cx)))),
             };
             let query = self.remote.docker.monitor.browser.query.trim().to_lowercase();
             let compact = narrow || (width > px(0.) && width < px(950.) && !folded);
