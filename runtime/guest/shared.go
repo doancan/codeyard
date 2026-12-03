@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"codeyard/runtime/ociexec"
 	"codeyard/runtime/shared"
 
 	"golang.org/x/sys/unix"
@@ -295,7 +296,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 	config["root"] = map[string]any{"path": "rootfs", "readonly": req.ReadonlyRootfs}
 	proc := config["process"].(map[string]any)
 	if req.User != "" {
-		identity, err := imageUser(root, req.User)
+		identity, err := ociexec.ImageUser(root, req.User)
 		if err != nil {
 			return 125, err
 		}
@@ -586,7 +587,7 @@ func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Requ
 		return true
 	}
 	if req.Resize != "" {
-		resizeExec(req.Resize, req.Size)
+		ociexec.Resize(req.Resize, req.Size)
 		return true
 	}
 	if req.Exec != nil {

@@ -68,6 +68,85 @@ test ! -e "$tmp/store/containers/$id/native-bundle"
 if docker create --network bridge --label io.codeyard.runtime=native alpine:3.22.8 true; then exit 1; fi
 echo 'Native Linux host kernel, user, environment, writable root persistence, signals, pause, resource limits, read-only root and tmpfs verified'
 
+
+id=$(docker run -d --read-only --tmpfs /work:mode=1777 --network none --label io.codeyard.runtime=native -e BASE=original "$image" sleep 180)
+set +e
+printf 'piped input\n' | "$runtime" exec -i -e EXTRA=passed -w /work -u nobody "$id" sh -ec '
+    read -r line
+    printf "%s:%s:%s:%s:%s" "$line" "$BASE" "$EXTRA" "$PWD" "$(id -u)"
+    echo separate >&2
+    exit 23' >"$tmp/exec.out" 2>"$tmp/exec.err"
+code=$?
+set -e
+test "$code" = 23
+test "$(cat "$tmp/exec.out")" = "piped input:original:passed:/work:65534"
+test "$(cat "$tmp/exec.err")" = separate
+docker exec -d "$id" sh -c 'echo detached >/work/detached'
+for i in {1..50}; do
+    if docker exec "$id" test -f /work/detached; then break; fi
+    sleep .1
+done
+test "$(docker exec "$id" cat /work/detached)" = detached
+
+printf 'round trip\n' >"$tmp/payload"
+docker cp "$tmp/payload" "$id:/work/copied"
+test "$(docker exec "$id" cat /work/copied)" = 'round trip'
+docker cp "$id:/work/copied" "$tmp/returned"
+cmp "$tmp/payload" "$tmp/returned"
+if docker cp "$tmp/payload" "$id:/readonly"; then exit 1; fi
+if docker cp "$id:/missing" "$tmp/missing"; then exit 1; fi
+
+python3 - "$id" <<'PYTTY'
+import http.client, json, os, socket, subprocess, sys
+sock = os.environ["DOCKER_HOST"].removeprefix("unix://")
+def connect():
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(12)
+    s.connect(sock)
+    return s
+
+def request(method, path, body=None):
+    client = http.client.HTTPConnection("localhost")
+    client.sock = connect()
+    client.request(method, path, json.dumps(body), {"Content-Type": "application/json"})
+    res = client.getresponse()
+    data = res.read()
+    client.close()
+    assert 200 <= res.status < 300, (res.status, data)
+    return json.loads(data) if data else None
+
+command = 'stty size; read -r line; stty size; echo "received:$line"; exit 7'
+session = request("POST", f"/containers/{sys.argv[1]}/exec", {
+    "AttachStdin": True, "AttachStdout": True, "AttachStderr": True,
+    "Tty": True, "Cmd": ["sh", "-c", command]})["Id"]
+with connect() as s:
+    body = json.dumps({"Tty": True, "ConsoleSize": [25, 91]}).encode()
+    s.sendall((f"POST /exec/{session}/start HTTP/1.1\r\nHost: localhost\r\n"
+               f"Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/json\r\n"
+               f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
+    stream = s.makefile("rb")
+    assert b"101" in stream.readline()
+    while stream.readline().strip():
+        pass
+    initial = stream.readline().strip()
+    assert initial == b"25 91", initial
+    request("POST", f"/exec/{session}/resize?h=36&w=111")
+    s.sendall(b"terminal-input\n")
+    output = stream.read().splitlines()
+    assert b"36 111" in output and b"received:terminal-input" in output, output
+assert request("GET", f"/exec/{session}/json")["ExitCode"] == 7
+stale = request("POST", f"/containers/{sys.argv[1]}/exec", {"Cmd": ["true"]})["Id"]
+subprocess.run(["docker", "exec", "-d", sys.argv[1], "sleep", "90"], check=True)
+subprocess.run(["docker", "restart", "-t", "0", sys.argv[1]], check=True, timeout=15)
+client = http.client.HTTPConnection("localhost")
+client.sock = connect()
+client.request("POST", f"/exec/{stale}/start", "{}", {"Content-Type": "application/json"})
+assert client.getresponse().status == 409
+client.close()
+PYTTY
+docker rm -f "$id" >/dev/null
+echo 'Native exec streams, exit status, detached execution, PTY resize and live file transfers verified'
+
 # Own the engine process used for this crash test and only signal that process.
 "$runtime" shutdown
 "$bundle/codeyard-runtime-engine" serve >"$tmp/engine.log" 2>&1 &

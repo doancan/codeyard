@@ -1,18 +1,23 @@
-package main
+package ociexec
 
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 func imageID(value string) (uint32, bool) {
 	n, err := strconv.ParseUint(value, 10, 32)
 	return uint32(n), err == nil && n < 4294967295
 }
-func imageUser(root, spec string) (map[string]any, error) {
+
+// ImageUser resolves numeric or named credentials using the image account files.
+func ImageUser(root, spec string) (map[string]any, error) {
 	fs, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
@@ -23,15 +28,28 @@ func imageUser(root, spec string) (map[string]any, error) {
 	gid := uint32(0)
 	username := ""
 	read := func(path string, visit func([]string)) error {
-		f, err := fs.Open(path)
+		// Pin and inspect the inode before opening it for reading.
+		handle, err := fs.OpenFile(path, unix.O_PATH, 0)
 		if os.IsNotExist(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		defer handle.Close()
+		info, err := handle.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected regular file at %s", path)
+		}
+		f, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", handle.Fd()))
+		if err != nil {
+			return err
+		}
 		defer f.Close()
-		scan := bufio.NewScanner(f)
+		scan := bufio.NewScanner(io.LimitReader(f, info.Size()))
 		for scan.Scan() {
 			visit(strings.Split(scan.Text(), ":"))
 		}

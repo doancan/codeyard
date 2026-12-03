@@ -605,14 +605,14 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 409, "container lifecycle operation in progress")
 		return
 	}
-	if c.Backend == "native" && (action == "archive" || action == "export" || action == "changes" || action == "top" || action == "stats" || action == "exec") {
+	if c.Backend == "native" && ((action == "archive" && c.Status != "running") || action == "export" || action == "changes" || action == "top" || action == "stats") {
 		e.mu.Unlock()
 		problem(w, 501, "this operation is unavailable on the native backend")
 		return
 	}
 	switch r.Method + " " + action {
 	case "POST codeyard-usb":
-		if runtime.GOOS != "linux" || c.sharedGuest() || !c.supportsWorkloadControls() || c.Status != "running" || c.control == "" {
+		if runtime.GOOS != "linux" || c.Backend == "native" || c.sharedGuest() || !c.supportsWorkloadControls() || c.Status != "running" || c.control == "" {
 			e.mu.Unlock()
 			problem(w, 409, "USB changes require a running dedicated Linux application container")
 			return

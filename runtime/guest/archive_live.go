@@ -4,14 +4,12 @@ import (
 	"codeyard/runtime/shared"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http/httputil"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strings"
 	"syscall"
 )
 
@@ -89,42 +87,6 @@ func runArchive(cmd *exec.Cmd, method string, in io.Reader, out *eventWriter) (i
 		}
 	}
 	return code, err
-}
-
-func archivePath(method, file string) error {
-	if !filepath.IsAbs(file) {
-		return fmt.Errorf("absolute path required")
-	}
-	clean := filepath.Clean(file)
-	switch method {
-	case "HEAD":
-		info, err := os.Lstat(clean)
-		if err != nil {
-			if os.IsNotExist(err) {
-				os.Exit(44)
-			}
-			return err
-		}
-		link := ""
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err = os.Readlink(clean)
-			if err != nil {
-				return err
-			}
-		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"name": info.Name(), "mode": info.Mode(), "size": info.Size(), "mtime": info.ModTime(), "linkTarget": link})
-	case "GET":
-		return writeArchive(clean, clean != "/" && !strings.HasSuffix(file, "/."))
-	case "PUT", shared.ArchivePutOwned:
-		dest, err := os.OpenRoot(clean)
-		if err != nil {
-			return err
-		}
-		defer dest.Close()
-		return unpackArchive(dest, os.Stdin, method == shared.ArchivePutOwned)
-	default:
-		return fmt.Errorf("invalid archive operation")
-	}
 }
 
 type archiveMounts struct {
