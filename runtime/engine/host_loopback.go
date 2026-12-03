@@ -53,7 +53,7 @@ func hostLoopbackPorts() ([]uint16, error) {
 }
 
 func exposeHostLoopback(socket, id string, done <-chan struct{}) {
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -65,6 +65,17 @@ func exposeHostLoopback(socket, id string, done <-chan struct{}) {
 		case <-ctx.Done():
 		}
 	}()
+	if runtime.GOOS == "darwin" {
+		for ctx.Err() == nil {
+			serveMacLoopback(ctx, socket, id)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+		return
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var conn net.Conn
