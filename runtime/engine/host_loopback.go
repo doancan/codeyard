@@ -17,10 +17,14 @@ import (
 
 // Linux QEMU maps its virtual gateway to the engine host's IPv4 loopback.
 // Exclude the engine's own forwards to avoid reflecting a VM listener into itself.
-func hostLoopbackPorts(ipv6 bool) ([]uint16, error) {
+func hostLoopbackPorts(network string, known map[string]uint16) ([]uint16, error) {
 	path, loopback, wildcard := "/proc/net/tcp", "0100007F", "00000000"
-	if ipv6 {
+	if strings.HasSuffix(network, "6") {
 		path, loopback, wildcard = "/proc/net/tcp6", "00000000000000000000000001000000", strings.Repeat("0", 32)
+	}
+	udp := strings.HasPrefix(network, "udp")
+	if udp {
+		path = strings.Replace(path, "tcp", "udp", 1)
 	}
 	table, err := os.ReadFile(path)
 	if err != nil {
@@ -37,10 +41,11 @@ func hostLoopbackPorts(ipv6 bool) ([]uint16, error) {
 			owned[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")] = true
 		}
 	}
+	next := map[string]uint16{}
 	ports := []uint16{}
 	for line := range strings.SplitSeq(string(table), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 10 || fields[3] != "0A" || owned[fields[9]] {
+		if len(fields) < 10 || (!udp && fields[3] != "0A") || owned[fields[9]] {
 			continue
 		}
 		address, port, ok := strings.Cut(fields[1], ":")
@@ -49,14 +54,26 @@ func hostLoopbackPorts(ipv6 bool) ([]uint16, error) {
 		}
 		n, err := strconv.ParseUint(port, 16, 16)
 		if err == nil && n != 0 {
+			if udp && strings.Trim(fields[2], "0:") != "" && known[fields[9]] != uint16(n) {
+				continue
+			}
+			if udp {
+				next[fields[9]] = uint16(n)
+			}
 			ports = append(ports, uint16(n))
+		}
+	}
+	if udp {
+		clear(known)
+		for key, port := range next {
+			known[key] = port
 		}
 	}
 	slices.Sort(ports)
 	return slices.Compact(ports), nil
 }
 
-func exposeHostLoopback(socket, id string, done <-chan struct{}, ipv6 bool) {
+func exposeHostLoopback(socket, id string, done <-chan struct{}, network string) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return
 	}
@@ -69,9 +86,9 @@ func exposeHostLoopback(socket, id string, done <-chan struct{}, ipv6 bool) {
 		case <-ctx.Done():
 		}
 	}()
-	if runtime.GOOS == "darwin" || ipv6 {
+	if runtime.GOOS == "darwin" || network != "tcp4" {
 		for ctx.Err() == nil {
-			serveLoopbackTunnel(ctx, socket, id, ipv6)
+			serveLoopbackTunnel(ctx, socket, id, network)
 			select {
 			case <-ctx.Done():
 				return
@@ -94,7 +111,7 @@ func exposeHostLoopback(socket, id string, done <-chan struct{}, ipv6 bool) {
 			return
 		case <-tick.C:
 		}
-		ports, err := hostLoopbackPorts(false)
+		ports, err := hostLoopbackPorts("tcp4", nil)
 		if err != nil {
 			continue
 		}

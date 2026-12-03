@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Verify guest-to-host UDP, including handover on an existing client socket."""
+import argparse
+from contextlib import contextmanager
+import os
+import secrets
+import select
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("engine")
+parser.add_argument("--ipv6", action="store_true")
+args = parser.parse_args()
+family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
+loopback = "::1" if args.ipv6 else "127.0.0.1"
+
+with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_DGRAM) as server:
+    env = dict(os.environ, CODEYARD_RUNTIME_STORE=store, DOCKER_HOST="unix://" + store + "/docker.sock")
+    env.pop("DOCKER_CONTEXT", None)
+    server.bind((loopback, 0))
+    port = str(server.getsockname()[1])
+    prefix = secrets.token_bytes(8)
+    seen = {}
+    stop = threading.Event()
+
+    def echo():
+        server.settimeout(.2)
+        while not stop.is_set():
+            try:
+                packet, peer = server.recvfrom(65535)
+            except socket.timeout:
+                continue
+            seen[packet] = peer
+            server.sendto(prefix + packet, peer)
+
+    def run(*args):
+        return subprocess.check_output(args, env=env, text=True, timeout=90).strip()
+
+    @contextmanager
+    def client(cid):
+        with subprocess.Popen(["docker", "exec", "-i", cid, "nc", "-u", loopback, port],
+                              env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                yield proc
+            finally:
+                proc.stdin.close()
+                if proc.poll() is None:
+                    proc.terminate()
+
+    def exchange(proc, packet):
+        proc.stdin.write(packet)
+        proc.stdin.flush()
+        if select.select([proc.stdout], [], [], 1)[0]:
+            return os.read(proc.stdout.fileno(), 8192)
+        return b""
+
+    def await_reply(proc, tag):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            packet = secrets.token_bytes(24)
+            if exchange(proc, packet) == tag + packet:
+                return packet
+            time.sleep(.15)
+        raise RuntimeError("UDP service handover timed out")
+
+    worker = threading.Thread(target=echo)
+    worker.start()
+    try:
+        run(args.engine, "start")
+        for backend in ("dedicated", "shared"):
+            label = "io.codeyard.runtime=" + backend
+            cid = run("docker", "run", "-d", "--label", label, "--network", "host", "alpine", "sleep", "120")
+            # A connected UDP socket can receive ECONNREFUSED until the first
+            # port inventory arrives. Establish readiness with a disposable client.
+            deadline = time.monotonic() + 20
+            while True:
+                with client(cid) as probe:
+                    packet = secrets.token_bytes(12)
+                    if exchange(probe, packet) == prefix + packet:
+                        break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"{backend}: {loopback} UDP unreachable")
+            with client(cid) as proc:
+                first = await_reply(proc, prefix)
+                packet = bytes(range(256)) * 4
+                assert exchange(proc, packet) == prefix + packet
+                assert seen[first] == seen[packet]
+                run("docker", "exec", "-d", cid, "sh", "-ec",
+                    'echo $$ >/tmp/udp.pid; exec nc -u -l -s "$1" -p "$2" -e cat', "sh", loopback, port)
+                await_reply(proc, b"")
+                run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/udp.pid)"')
+                await_reply(proc, prefix)
+            isolated = run("docker", "run", "-d", "--label", label, "--network", "none", "alpine", "sleep", "60")
+            with client(isolated) as probe:
+                packet = secrets.token_bytes(20)
+                assert exchange(probe, packet) == b"" and packet not in seen
+            run("docker", "rm", "-f", isolated, cid)
+            print(f"{backend} {loopback}: host UDP, packet boundaries, stable source, local precedence, "
+                  "host recovery and none isolation verified", flush=True)
+    finally:
+        stop.set()
+        worker.join()
+        run(args.engine, "shutdown")
