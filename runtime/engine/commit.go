@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,15 +23,45 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 )
 
-// Supply the extended Docker health config while retaining the snapshot layer.
+// Retain the original compressed layer descriptors when extending the Docker config.
 type snapshotImageConfig struct {
 	v1.Image
 	raw []byte
 }
 
 func (img snapshotImageConfig) RawConfigFile() ([]byte, error) { return img.raw, nil }
-func (img snapshotImageConfig) LayerByDiffID(hash v1.Hash) (partial.UncompressedLayer, error) {
-	return img.Image.LayerByDiffID(hash)
+func (img snapshotImageConfig) RawManifest() ([]byte, error) {
+	m, err := img.Image.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	m = m.DeepCopy()
+	m.Config.Digest, m.Config.Size, err = v1.SHA256(bytes.NewReader(img.raw))
+	if err != nil {
+		return nil, err
+	}
+	if m.Config.Data != nil {
+		m.Config.Data = img.raw
+	}
+	return json.Marshal(m)
+}
+func (img snapshotImageConfig) LayerByDigest(hash v1.Hash) (partial.CompressedLayer, error) {
+	return img.Image.LayerByDigest(hash)
+}
+
+func withDockerConfig(img v1.Image, cfg *v1.ConfigFile, changed dockerImageConfig) (v1.Image, error) {
+	cfg.Config = changed.Config
+	if changed.Healthcheck == nil || changed.Healthcheck.StartInterval == 0 {
+		return mutate.ConfigFile(img, cfg)
+	}
+	raw, err := json.Marshal(struct {
+		*v1.ConfigFile
+		Config dockerImageConfig `json:"config"`
+	}{cfg, changed})
+	if err != nil {
+		return nil, err
+	}
+	return partial.CompressedToImage(snapshotImageConfig{img, raw})
 }
 
 // Stop conflicting lifecycle operations only for the duration of the filesystem copy.
@@ -228,22 +259,10 @@ func (e *engine) commitImage(w http.ResponseWriter, r *http.Request) {
 	if override != nil {
 		changed = mergeCommitConfig(changed, source)
 	}
-	cfg.Config = changed.Config
 	cfg.Created = v1.Time{Time: time.Now().UTC()}
 	cfg.Author = q.Get("author")
 	cfg.History = []v1.History{{Created: cfg.Created, Author: cfg.Author, Comment: q.Get("comment"), CreatedBy: "docker commit"}}
-	if changed.Healthcheck != nil && changed.Healthcheck.StartInterval != 0 {
-		var raw []byte
-		raw, err = json.Marshal(struct {
-			*v1.ConfigFile
-			Config dockerImageConfig `json:"config"`
-		}{cfg, changed})
-		if err == nil {
-			img, err = partial.UncompressedToImage(snapshotImageConfig{img, raw})
-		}
-	} else {
-		img, err = mutate.ConfigFile(img, cfg)
-	}
+	img, err = withDockerConfig(img, cfg, changed)
 	if err == nil {
 		err = os.MkdirAll(dir, 0700)
 	}

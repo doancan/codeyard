@@ -25,6 +25,7 @@ func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")
 	fmt.Println("Engine: start, shutdown, context, doctor, diag, bench")
 	fmt.Println("Workloads: run, exec, compose, machine, k8s, https, usb")
+	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
 	fmt.Println("Import: import-images, import-container, import-volume")
 	fmt.Println("Docker CLI commands targeting this runtime:")
@@ -114,6 +115,9 @@ func run() error {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "import-volume" {
 		return importContextVolume(root, os.Args[2:])
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "build-native" {
+		return buildNative(root, os.Args[2:])
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "scan" {
 		return scanCLI(root, os.Args[2:])
