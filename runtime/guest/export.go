@@ -1,11 +1,8 @@
 package main
 
 import (
-	"archive/tar"
-	"bufio"
+	"codeyard/runtime/shared/fsarchive"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,81 +56,7 @@ func exportRoot() error {
 	if err := os.Chdir("/"); err != nil {
 		return err
 	}
-	return writeArchive(".", false)
-}
-
-func writeArchive(source string, includeBase bool) error {
-	buf := bufio.NewWriterSize(os.Stdout, 64<<10)
-	archive := tar.NewWriter(buf)
-	links := map[[2]uint64]string{}
-	err := filepath.WalkDir(source, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || (name == source && !includeBase) {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSocket != 0 {
-			return nil
-		}
-		var link string
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err = os.Readlink(name)
-			if err != nil {
-				return err
-			}
-		}
-		header, err := tar.FileInfoHeader(info, link)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(source, name)
-		if err != nil {
-			return err
-		}
-		header.Name = relative
-		if includeBase {
-			header.Name = filepath.Join(filepath.Base(source), relative)
-		}
-		if stat, ok := info.Sys().(*syscall.Stat_t); ok && info.Mode().IsRegular() && stat.Nlink > 1 {
-			key := [2]uint64{uint64(stat.Dev), stat.Ino}
-			if existing, ok := links[key]; ok {
-				header.Typeflag = tar.TypeLink
-				header.Linkname = existing
-				header.Size = 0
-			} else {
-				links[key] = header.Name
-			}
-		}
-		if err := archive.WriteHeader(header); err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || header.Typeflag == tar.TypeLink {
-			return nil
-		}
-		f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		current, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(info, current) {
-			return fmt.Errorf("file changed during export: %s", name)
-		}
-		_, err = io.CopyN(archive, f, header.Size)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	if err := archive.Close(); err != nil {
-		return err
-	}
-	return buf.Flush()
+	return fsarchive.Write(".", false)
 }
 
 func serveExport(req shared.Request, dedicated bool, out *eventWriter) {

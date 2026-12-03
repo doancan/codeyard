@@ -236,7 +236,9 @@ docker --context codeyard run --rm --network none --label io.codeyard.runtime=na
 
 The CLI selects an isolated network namespace for `--native`. Each container keeps its writable filesystem across stops and restarts. The native backend supports logs, signals, pause and resume, restart policies, read-only roots, tmpfs, and CPU, memory and PID limits. Resource controls require a delegated cgroup. An unprivileged engine uses a rootless OCI bundle and requires user namespaces.
 
-Use a VM backend for bridge networking, published ports, persistent mounts, health checks, exec, filesystem archives and process statistics.
+Open a shell in a running native container with `codeyard-runtime exec -it CONTAINER sh`. Docker exec supports detached commands, user and environment overrides, working directories, and terminal resizing. Use `docker cp` to transfer files in either direction while the container is running. File transfers use the container’s mounted filesystem, including tmpfs and read-only roots.
+
+Use a VM backend for bridge networking, published ports, persistent mounts, health checks, stopped-container file access, full filesystem exports and process statistics.
 
 ## Linux QEMU runtime
 

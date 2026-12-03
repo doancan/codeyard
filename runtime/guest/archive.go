@@ -1,13 +1,10 @@
 package main
 
 import (
-	"archive/tar"
-	"fmt"
-	"io"
+	"codeyard/runtime/shared/fsarchive"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 func importInbox() error {
@@ -43,7 +40,7 @@ func importInbox() error {
 		}
 		f, err := os.Open(filepath.Join(path, "archive.tar"))
 		if err == nil {
-			err = unpackArchive(target, f, markerErr == nil)
+			err = fsarchive.Unpack(target, f, markerErr == nil)
 			f.Close()
 		}
 		target.Close()
@@ -55,85 +52,4 @@ func importInbox() error {
 		}
 	}
 	return nil
-}
-func unpackArchive(dest *os.Root, r io.Reader, preserveOwner bool) error {
-	tr := tar.NewReader(r)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		name := filepath.Clean(h.Name)
-		if !filepath.IsLocal(name) {
-			return fmt.Errorf("invalid archive path %q", name)
-		}
-		if name == "." {
-			continue
-		}
-		if err := dest.MkdirAll(filepath.Dir(name), 0755); err != nil {
-			return err
-		}
-		if preserveOwner && (h.Uid < 0 || h.Gid < 0 || uint64(h.Uid) >= 1<<32-1 || uint64(h.Gid) >= 1<<32-1) {
-			return fmt.Errorf("invalid numeric ownership for %q", name)
-		}
-		mode := os.FileMode(h.Mode) & os.ModePerm
-		switch h.Typeflag {
-		case tar.TypeDir:
-			err = dest.MkdirAll(name, mode)
-			if err == nil && preserveOwner {
-				err = dest.Lchown(name, h.Uid, h.Gid)
-			}
-			if err == nil {
-				err = dest.Chmod(name, mode)
-			}
-		case tar.TypeReg, tar.TypeRegA:
-			if existing, err := dest.Lstat(name); err == nil && !existing.Mode().IsRegular() {
-				if existing.Mode()&os.ModeSymlink == 0 {
-					return fmt.Errorf("cannot overwrite special file or directory %q", name)
-				}
-				if err := dest.Remove(name); err != nil {
-					return err
-				}
-			}
-			f, err := dest.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, mode)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(f, tr)
-			if err == nil && preserveOwner {
-				err = f.Chown(h.Uid, h.Gid)
-			}
-			if err == nil {
-				err = f.Chmod(mode)
-			}
-			closeErr := f.Close()
-			if err != nil {
-				return err
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-		case tar.TypeSymlink:
-			if err := dest.Remove(name); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-			err = dest.Symlink(h.Linkname, name)
-			if err == nil && preserveOwner {
-				err = dest.Lchown(name, h.Uid, h.Gid)
-			}
-		case tar.TypeLink:
-			if !filepath.IsLocal(h.Linkname) {
-				return fmt.Errorf("invalid archive link")
-			}
-			err = dest.Link(h.Linkname, name)
-		default:
-			return fmt.Errorf("unsupported tar entry type %d", h.Typeflag)
-		}
-		if err != nil {
-			return err
-		}
-	}
 }

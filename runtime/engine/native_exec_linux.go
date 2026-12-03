@@ -1,0 +1,136 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http/httputil"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+
+	"codeyard/runtime/ociexec"
+	"codeyard/runtime/shared"
+)
+
+// Each run gets its own socket. A delayed request from a stopped container
+// cannot attach to the next process started with the same container ID.
+func nativeExecListener(root, id string) (string, func(), error) {
+	dir, err := os.MkdirTemp("/tmp", "cy-oci-exec-")
+	if err != nil {
+		return "", nil, err
+	}
+	socket := filepath.Join(dir, "exec.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		os.Remove(dir)
+		return "", nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var active sync.WaitGroup
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			active.Add(1)
+			go func() {
+				defer active.Done()
+				serveNativeExec(ctx, conn, root, id)
+			}()
+		}
+	}()
+	return socket, func() {
+		cancel()
+		listener.Close()
+		<-done
+		active.Wait()
+		os.Remove(dir)
+	}, nil
+}
+
+type nativeExecStream struct {
+	mu      *sync.Mutex
+	encoder *json.Encoder
+	name    string
+}
+
+func (s nativeExecStream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.encoder.Encode(shared.Event{Stream: s.name, Data: p}); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func serveNativeExec(ctx context.Context, conn net.Conn, root, id string) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	var req shared.Request
+	header := json.NewDecoder(io.LimitReader(conn, 4<<20))
+	if err := header.Decode(&req); err != nil {
+		return
+	}
+	enc := json.NewEncoder(conn)
+	var mu sync.Mutex
+	stdout := nativeExecStream{&mu, enc, "stdout"}
+	stderr := nativeExecStream{&mu, enc, "stderr"}
+	body := io.MultiReader(header.Buffered(), conn)
+	switch {
+	case req.Ping:
+		enc.Encode(shared.Event{Stream: "exit"})
+	case req.Resize != "":
+		ociexec.Resize(req.Resize, req.Size)
+	case req.ID == id && req.Archive != nil:
+		op := req.Archive
+		code, err := nativeArchive(ctx, root, id, *op, body, stdout, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+		}
+		enc.Encode(shared.Event{Stream: "exit", Code: code})
+	case req.ID == id && req.Exec != nil && !req.Exec.Privileged && len(req.Exec.Cmd) > 0:
+		s := req.Exec
+		input := json.NewDecoder(body)
+		code, err := ociexec.InBundle(filepath.Join(root, "containers", id, "native-bundle"), s, func(process string) (int, error) {
+			cmd := nativeRuncContext(ctx, root, "exec", "--process", process, id)
+			return ociexec.Run(cmd, s, input, stdout, stderr)
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+		}
+		enc.Encode(shared.Event{Stream: "exit", Code: code})
+	}
+}
+
+// Execute the trusted helper by descriptor inside the live container's mount
+// namespace. Its image needs neither tar nor a shell.
+func nativeArchive(ctx context.Context, root, id string, op shared.Archive, body io.Reader, stdout, stderr io.Writer) (int, error) {
+	helper, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return 1, err
+	}
+	defer helper.Close()
+	cmd := nativeRuncContext(ctx, root, "exec", "--cwd", "/", "--user", "0:0", "--preserve-fds", "1", id, "/proc/self/fd/3", "native-archive-path", op.Method, op.Path)
+	cmd.ExtraFiles = []*os.File{helper}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if op.Method == "PUT" || op.Method == shared.ArchivePutOwned {
+		cmd.Stdin = httputil.NewChunkedReader(body)
+	}
+	if err := cmd.Run(); err != nil {
+		var exited *exec.ExitError
+		if errors.As(err, &exited) && exited.ExitCode() == 44 {
+			return 44, nil
+		}
+		return 1, err
+	}
+	return 0, nil
+}

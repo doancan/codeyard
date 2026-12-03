@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"codeyard/runtime/shared"
+	"codeyard/runtime/shared/fsarchive"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"golang.org/x/sys/unix"
 )
@@ -269,11 +270,11 @@ func main() {
 		}
 		if err = syscall.Chroot(dir); err == nil {
 			if err = os.Chdir("/"); err == nil {
-				err = archivePath(os.Args[2], os.Args[3])
+				err = fsarchive.Process(os.Args[2], os.Args[3])
 			}
 		}
 	case len(os.Args) == 4 && os.Args[1] == "archive-path":
-		err = archivePath(os.Args[2], os.Args[3])
+		err = fsarchive.Process(os.Args[2], os.Args[3])
 	case len(os.Args) == 2 && os.Args[1] == "export-root":
 		err = exportRoot()
 	case len(os.Args) == 2 && os.Args[1] == "setup-project-networks":

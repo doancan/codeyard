@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -211,7 +212,11 @@ func (e *engine) nativeBundle(c *container) (string, error) {
 }
 
 func nativeRunc(root string, args ...string) *exec.Cmd {
-	return exec.Command("runc", append([]string{"--root", filepath.Join(root, "native-runtime")}, args...)...)
+	return nativeRuncContext(context.Background(), root, args...)
+}
+
+func nativeRuncContext(ctx context.Context, root string, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "runc", append([]string{"--root", filepath.Join(root, "native-runtime")}, args...)...)
 }
 
 func (e *engine) nativeControl(c *container, op shared.Control) error {
@@ -350,12 +355,13 @@ func (e *engine) startNative(c *container) error {
 		return err
 	}
 	notifyReady.Close()
-	var started [1]byte
-	if _, err := io.ReadFull(ready, started[:]); err != nil {
+	var socket string
+	if err := json.NewDecoder(io.LimitReader(ready, 4096)).Decode(&socket); err != nil || socket == "" {
 		life.Close()
 		go func() { cmd.Wait(); file.Close() }()
 		return fmt.Errorf("native process failed to start; inspect container logs for %s", c.ID)
 	}
+	c.control = socket
 	launched.Store(true)
 	close(c.changed)
 	c.changed = make(chan struct{})
@@ -414,6 +420,11 @@ func superviseNative(root, id string) (int, error) {
 		return 125, err
 	}
 	defer os.Remove(pidfile)
+	socket, closeSocket, err := nativeExecListener(root, id)
+	if err != nil {
+		return 125, err
+	}
+	defer closeSocket()
 	cmd := nativeRunc(root, "run", "--pid-file", pidfile, "--bundle", filepath.Join(dir, "native-bundle"), id)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -436,7 +447,7 @@ func superviseNative(root, id string) (int, error) {
 	acknowledge := func() {
 		if check != nil {
 			if _, err := os.Stat(pidfile); err == nil {
-				ready.Write([]byte{1})
+				json.NewEncoder(ready).Encode(socket)
 				ready.Close()
 				check = nil
 			} else {
