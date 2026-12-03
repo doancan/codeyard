@@ -96,12 +96,16 @@ func run() error {
 	}
 	if len(os.Args) >= 3 && os.Args[1] == "native-supervise" {
 		args := os.Args[3:]
+		openStdin := len(args) > 0 && args[len(args)-1] == "stdin"
+		if openStdin {
+			args = args[:len(args)-1]
+		}
 		network := slices.Equal(args, []string{"network"})
 		nfs := slices.Equal(args, []string{"network", "nfs"})
 		if len(args) > 0 && !network && !nfs {
 			return fmt.Errorf("invalid native supervisor arguments")
 		}
-		code, err := superviseNative(root, os.Args[2], network || nfs, nfs)
+		code, err := superviseNative(root, os.Args[2], network || nfs, nfs, openStdin)
 		if err != nil {
 			return err
 		}
