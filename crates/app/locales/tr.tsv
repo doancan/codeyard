@@ -5790,3 +5790,12 @@ Registry settings	Registry ayarları
 Registry mirrors (in order)	Registry aynaları (sırasıyla)
 Registries allowed to use unverified TLS or HTTP	Doğrulanmamış TLS veya HTTP kullanmasına izin verilen registry adresleri
 Separate entries with commas.	Girdileri virgülle ayırın.
+VM resources	VM kaynakları
+Shared VM at boot · {} vCPU, {} MiB usable	Açılışta paylaşılan VM · {} vCPU, {} MiB kullanılabilir
+No shared VM capacity reported	Paylaşılan VM kapasitesi bildirilmedi
+Next VM boot · {} vCPU, {} MiB	Sonraki VM açılışı · {} vCPU, {} MiB
+Saved vCPU count	Kayıtlı vCPU sayısı
+Saved memory (MiB)	Kayıtlı bellek (MiB)
+Enter whole numbers for CPU and memory.	CPU ve bellek için tam sayı girin.
+Restore defaults	Varsayılanları geri yükle
+Reload	Yeniden yükle

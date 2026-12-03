@@ -821,3 +821,41 @@ fn images_panel_configures_private_registry(cx: &mut gpui::TestAppContext) {
     assert!(!login());
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(settings).unwrap()).unwrap(), serde_json::json!({"custom":{"keep":true}}));
 }
+
+#[gpui::test]
+#[ignore = "requires a disposable runtime store"]
+fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    let path = store.join("vm.json");
+    assert!(!path.exists());
+    request(Request::Boot).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, id, |cx| cx.debug_bounds(id).is_some());
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "vm-open");
+    let edit = |cx: &mut gpui::VisualTestContext, value: &str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, "VM resources loaded", |cx| cx.debug_bounds("vm-apply").is_some());
+        wb.update(cx, |w, cx| {
+            let fields = w.remote.docker.local.vm_settings.as_ref().unwrap().fields.as_ref().unwrap();
+            fields[1].update(cx, |f, cx| f.set_text(value, cx));
+        });
+    };
+    edit(cx, "100");
+    press(cx, "vm-apply");
+    crate::qa_integration_tests::wait_secs(cx, 15, "resource validation", |cx| cx.debug_bounds("vm-error").is_some());
+    assert!(!path.exists());
+    edit(cx, "896");
+    press(cx, "vm-apply");
+    press(cx, "vm-close");
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(), serde_json::json!({"cpus":1,"memoryMiB":896}));
+    press(cx, "vm-open");
+    press(cx, "vm-reset");
+    press(cx, "vm-close");
+    assert!(!path.exists());
+}

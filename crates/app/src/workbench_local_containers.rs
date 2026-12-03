@@ -22,6 +22,8 @@ mod registries;
 mod scan;
 #[path = "workbench_runtime_usb.rs"]
 mod usb;
+#[path = "workbench_runtime_vm_settings.rs"]
+mod vm_settings;
 use crate::a11y_controls::{Control, click_on};
 use crate::input::TextField;
 use reqwest::blocking::Client;
@@ -204,6 +206,7 @@ struct Location {
 #[derive(Default)]
 pub struct Local {
     domains: Option<domains::Form>,
+    vm_settings: Option<vm_settings::Form>,
     registries: Option<registries::Form>,
     usb: usb::Panel,
     cluster_pods: Option<(String, String)>,
@@ -752,6 +755,7 @@ impl Workbench {
                     w.remote.docker.local.selected.clear();
                     w.remote.docker.local.config_task = None;
                     w.remote.docker.local.domains = None;
+                    w.remote.docker.local.vm_settings = None;
                     w.remote.docker.local.registries = None;
                     w.remote.docker.local.section = tab;
                     w.remote.docker.local.image = None;
@@ -1163,7 +1167,11 @@ impl Workbench {
                 );
         } else if let Some(data) = &local.inventory {
             let rows = match section {
-                Section::Containers | Section::Compose => &data.containers,
+                Section::Containers => {
+                    list = list.child(self.vm_controls(p, cx));
+                    &data.containers
+                }
+                Section::Compose => &data.containers,
                 Section::Images => {
                     list = list.child(self.registry_controls(p, cx));
                     &data.images

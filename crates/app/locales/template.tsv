@@ -1473,6 +1473,7 @@ Enter unstages the picked lines
 Enter up to 256 bytes of text to match across searchable columns. Leave blank to clear the search.	
 Enter up to 256 bytes of text to match anywhere in the column.	
 Enter up to 256 bytes of text to match. Leave blank to remove this filter.	
+Enter whole numbers for CPU and memory.	
 Enter: path branch	
 Environment	
 Environment for imported connection	
@@ -2323,6 +2324,7 @@ Newer versions of extensions from a registry: install (by themselves; versions t
 Next	
 Next Match	
 Next Problem	
+Next VM boot · {} vCPU, {} MiB	
 Next backup {}	
 Next change	
 Next match (↵)	
@@ -2476,6 +2478,7 @@ No scheduled backups or saved transfers.
 No setting matches.	
 No settings folder on this machine.	
 No settings from another editor found on this machine	
+No shared VM capacity reported	
 No shortcut	
 No standalone containers. Run an image to create one.	
 No subtypes found	
@@ -3055,6 +3058,7 @@ Rejected
 Relation structure	
 Release Notes	
 Release Page	
+Reload	
 Reload history	
 Reload table…	
 Reloading table data…	
@@ -3232,6 +3236,7 @@ Restarting rust-analyzer…
 Restore	
 Restore Panel Size	
 Restore a SQLite backup…	
+Restore defaults	
 Restore outcome for {} is unconfirmed. Check the new database before retrying.	
 Restore requires a dedicated PostgreSQL login with CREATEDB and no elevated role privileges.	
 Restore requires a dedicated login with exact grants on the maintenance and new databases.	
@@ -3455,12 +3460,14 @@ Saved as {}. You kept typing while it was saving, so the original tab stays open
 Saved connection unavailable	
 Saved database connections are busy. Try again in a moment.	
 Saved database connections could not be read.	
+Saved memory (MiB)	
 Saved project “{}” (⌃R to switch)	
 Saved queries	
 Saved queries are being updated. Try again.	
 Saved queries…	
 Saved terminal history cleared	
 Saved to ~/.ssh/config. Connecting uses your SSH keys and ssh-agent; a password prompt appears in this window if needed.	
+Saved vCPU count	
 Saved without formatting: {0}: {1}	
 Saved {} (edit the colors in that file)	
 Saved · {}	
@@ -3604,6 +3611,7 @@ Settings reset. The old file is kept as {}
 Settings…	
 Several Rust targets reported this test name. Run it individually to identify the failing target.	
 Shape of the cursor	
+Shared VM at boot · {} vCPU, {} MiB usable	
 Shared sessions	
 Shares the address, suggested environment and SSH alias. Each recipient chooses TLS trust and enters their own password.	
 Shell for new terminals (empty: login shell)	
@@ -4579,6 +4587,7 @@ User Forwarded
 User message	
 User: {}	
 Username	
+VM resources	
 Validating import rows…	
 Value for {}	
 Values: a number from {} to {}	
