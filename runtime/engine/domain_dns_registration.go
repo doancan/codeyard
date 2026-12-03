@@ -16,8 +16,17 @@ import (
 const dnsmasqDomainHeader = "# Managed by Codeyard Runtime\nserver=/localhost/127.0.0.1#"
 const dnsmasqAliasHeader = "# Managed by Codeyard Runtime\nserver=/localhost/" + aliasZone + "/127.0.0.1#"
 
-func dnsmasqDomainRule(port uint16) []byte {
-	return []byte(fmt.Sprintf("%s%d\n", dnsmasqAliasHeader, port))
+const macResolverHeader = "# Managed by Codeyard Runtime\ndomain " + aliasZone + "\nnameserver 127.0.0.1."
+
+type resolverFile struct {
+	name, header, previousHeader string
+}
+
+var dnsmasqResolver = resolverFile{"codeyard-localhost.conf", dnsmasqAliasHeader, dnsmasqDomainHeader}
+var macDomainResolver = resolverFile{name: aliasZone, header: macResolverHeader}
+
+func (rule resolverFile) contents(port uint16) []byte {
+	return []byte(fmt.Sprintf("%s%d\n", rule.header, port))
 }
 
 func dnsmasqService(action string) error {
@@ -28,9 +37,8 @@ func dnsmasqService(action string) error {
 	return nil
 }
 
-// Only manage the dedicated drop-in. Other dnsmasq configuration can contain
-// upstream DNS, DHCP or host settings and belongs to the administrator.
-func changeDNSRegistration(dir string, port uint16, restart func() error) error {
+// Replace only our own complete rule, including its previously shipped format.
+func (rule resolverFile) change(dir string, port uint16, restart func() error) error {
 	lock, err := os.Open(dir)
 	if err != nil {
 		return err
@@ -39,7 +47,7 @@ func changeDNSRegistration(dir string, port uint16, restart func() error) error 
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "codeyard-localhost.conf")
+	path := filepath.Join(dir, rule.name)
 	info, err := os.Lstat(path)
 	var before []byte
 	if err == nil {
@@ -50,9 +58,9 @@ func changeDNSRegistration(dir string, port uint16, restart func() error) error 
 		if err != nil {
 			return err
 		}
-		header := dnsmasqAliasHeader
-		if bytes.HasPrefix(before, []byte(dnsmasqDomainHeader)) {
-			header = dnsmasqDomainHeader
+		header := rule.header
+		if rule.previousHeader != "" && bytes.HasPrefix(before, []byte(rule.previousHeader)) {
+			header = rule.previousHeader
 		}
 		old, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(string(before), header), "\n"), 10, 16)
 		if err != nil || old == 0 || string(before) != fmt.Sprintf("%s%d\n", header, old) {
@@ -63,7 +71,7 @@ func changeDNSRegistration(dir string, port uint16, restart func() error) error 
 	}
 	var after []byte
 	if port != 0 {
-		after = dnsmasqDomainRule(port)
+		after = rule.contents(port)
 	}
 	if bytes.Equal(before, after) {
 		return nil
@@ -93,18 +101,33 @@ func dnsRegistrationCLI(args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "register":
 		port, err = strconv.ParseUint(args[1], 10, 16)
-		if err != nil || port == 0 || port == 53 {
-			return fmt.Errorf("choose a runtime DNS port between 1 and 65535 other than the dnsmasq port 53")
+		if err != nil || port == 0 {
+			return fmt.Errorf("choose a runtime DNS port between 1 and 65535")
 		}
 	case len(args) == 1 && args[0] == "unregister":
 	default:
 		return fmt.Errorf("usage: codeyard-runtime domains dns register PORT | unregister")
 	}
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("DNS registration requires a Linux system using dnsmasq")
-	}
+
 	if os.Geteuid() != 0 {
-		return fmt.Errorf("changing the system dnsmasq configuration requires administrator privileges")
+		return fmt.Errorf("changing the system DNS configuration requires administrator privileges")
+	}
+	if runtime.GOOS == "darwin" {
+		const dir = "/etc/resolver"
+		if port != 0 {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
+		} else if _, err := os.Stat(dir); os.IsNotExist(err) {
+			return nil
+		}
+		return macDomainResolver.change(dir, uint16(port), func() error { return nil })
+	}
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("system DNS registration is unavailable on %s", runtime.GOOS)
+	}
+	if port == 53 {
+		return fmt.Errorf("choose a runtime DNS port other than the dnsmasq port 53")
 	}
 	restart := func() error { return dnsmasqService("restart") }
 	if err := dnsmasqService("status"); err != nil {
@@ -115,5 +138,5 @@ func dnsRegistrationCLI(args []string) error {
 		// Removing the rule from a stopped service needs no restart.
 		restart = func() error { return nil }
 	}
-	return changeDNSRegistration("/etc/dnsmasq.d", uint16(port), restart)
+	return dnsmasqResolver.change("/etc/dnsmasq.d", uint16(port), restart)
 }
