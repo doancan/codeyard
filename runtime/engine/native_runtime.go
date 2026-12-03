@@ -340,10 +340,10 @@ func (e *engine) startNative(c *container) (result error) {
 	if networked {
 		spec.Mounts = append(spec.Mounts, oci.Mount{Type: "bind", Source: hostsPath, Destination: "/etc/hosts", Options: []string{"bind", "ro", "nodev", "nosuid", "noexec"}})
 	}
-	if c.DefaultNAT || c.Spec.HostConfig.Configured() {
+	if networked || c.Spec.HostConfig.Configured() {
 		resolver := e.path(c, "native-resolv.conf")
 		defaults := ""
-		if c.DefaultNAT {
+		if networked {
 			defaults = "nameserver 10.239.0.3\n" // libslirp DNS on the reserved 10.239.0.0/24 uplink.
 		}
 		if err := os.WriteFile(resolver, c.Spec.HostConfig.DNSConfig.ResolverFile(defaults), 0644); err != nil {
@@ -391,7 +391,8 @@ func (e *engine) startNative(c *container) (result error) {
 	if err != nil {
 		return err
 	}
-	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir, "CODEYARD_NATIVE_WAIT_UPLINK="+strconv.FormatBool(c.DefaultNAT))
+	egress := e.needsEgress(c, c.endpoints())
+	cmd.Env = append(cmd.Env, "CODEYARD_NATIVE_CONTROL_DIR="+controlDir)
 	defer func() {
 		if result != nil {
 			os.RemoveAll(controlDir)
@@ -447,20 +448,35 @@ func (e *engine) startNative(c *container) (result error) {
 		life.Close()
 		return err
 	}
-	var stopUplink func()
-	if c.DefaultNAT {
-		stopUplink, err = startNativeUplink(cmd.Process.Pid, life)
+	cleanupUplink := func() {
+		if c.uplink != nil {
+			c.uplink.close()
+			c.uplink = nil
+		}
+	}
+	if networked {
+		defer func() {
+			if result != nil {
+				cleanupUplink()
+			}
+		}()
+		var ns *os.File
+		ns, err = os.Open(fmt.Sprintf("/proc/%d/ns/net", cmd.Process.Pid))
+		if err == nil {
+			c.uplink = &nativeUplink{namespace: ns, workload: life}
+			if egress {
+				err = c.uplink.enable()
+			}
+			if err == nil {
+				_, err = life.Write([]byte{1})
+			}
+		}
 		if err != nil {
 			life.Close()
 			cmd.Wait()
 			file.Close()
 			return err
 		}
-		defer func() {
-			if result != nil {
-				stopUplink()
-			}
-		}()
 	}
 	notifyReady.Close()
 	var startedSocket string
@@ -491,9 +507,6 @@ func (e *engine) startNative(c *container) (result error) {
 	e.emit(c, "start")
 	go func() {
 		err := cmd.Wait()
-		if stopUplink != nil {
-			stopUplink()
-		}
 		closePorts()
 		os.RemoveAll(controlDir)
 		file.Close()
@@ -507,6 +520,7 @@ func (e *engine) startNative(c *container) (result error) {
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		cleanupUplink()
 		if closeNetwork != nil {
 			closeNetwork()
 		}
@@ -532,7 +546,7 @@ func superviseNative(root, id string, network bool) (int, error) {
 	}
 	syscall.CloseOnExec(4)
 	defer ready.Close()
-	if network && os.Getenv("CODEYARD_NATIVE_WAIT_UPLINK") == "true" {
+	if network {
 		var gate [1]byte
 		if _, err := io.ReadFull(os.Stdin, gate[:]); err != nil || gate[0] != 1 {
 			return 125, fmt.Errorf("native network setup did not complete")

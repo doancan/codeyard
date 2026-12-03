@@ -522,18 +522,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Backend == "native" && c.Spec.HostConfig.NetworkMode != "none" {
 			if c.NetworkID == "" {
-				problem(w, 400, "native networking requires none or an internal project bridge")
+				problem(w, 400, "native networking requires none or a bridge")
 				return
 			}
 			if os.Geteuid() != 0 {
 				problem(w, 400, "native bridge networking requires a privileged Linux engine")
 				return
-			}
-			for _, ep := range c.endpoints() {
-				if n := e.networks[ep.NetworkID]; !n.Internal && !(n.Name == "bridge" && c.DefaultNAT) {
-					problem(w, 400, "native project bridges currently require an internal network")
-					return
-				}
 			}
 		}
 		defer func() {

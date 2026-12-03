@@ -111,6 +111,7 @@ type container struct {
 	Health                            *healthState    `json:",omitempty"`
 	HealthShell                       []string        `json:",omitempty"`
 	boundPorts                        map[string][]binding
+	uplink                            *nativeUplink
 	nextExit, notRunning, removed     *waitResult
 	prepared                          *waitResult
 	https                             map[string]*httpsService
