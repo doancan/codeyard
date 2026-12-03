@@ -5814,3 +5814,5 @@ Fixed in {}	Düzeltilen sürüm: {}
 Default CLI builder	Varsayılan CLI derleme motoru
 Steps and logs	Adımlar ve günlükler
 Showing the last 128 KiB of build output.	Derleme çıktısının son 128 KiB bölümü gösteriliyor.
+Image layers	İmaj katmanları
+This image has no filesystem layers.	Bu imajda dosya sistemi katmanı yok.

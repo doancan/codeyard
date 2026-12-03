@@ -219,6 +219,7 @@ pub struct Local {
     cluster_pods: Option<(String, String)>,
     pull: pull::Pull,
     build_security: Option<String>,
+    build_layers: Option<String>,
     build_log: Option<(String, builds::Log)>,
     scans: std::collections::HashMap<String, scan::Scan>,
     image_history: Option<image_detail::History>,

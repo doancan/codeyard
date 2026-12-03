@@ -716,7 +716,8 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
     let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
     assert!(!store.exists());
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("Dockerfile"), "FROM alpine:3.22.8\nLABEL purpose=build-security\n").unwrap();
+    std::fs::write(dir.path().join("marker"), "original build output").unwrap();
+    std::fs::write(dir.path().join("Dockerfile"), "FROM alpine:3.22.8\nCOPY marker /marker\nLABEL purpose=build-security\n").unwrap();
     let engine = host::codeyard_runtime_helper("codeyard-runtime-engine");
     let build = std::process::Command::new(engine).args(["build-native", "-t", "security:local"]).arg(dir.path()).output().unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
@@ -745,6 +746,32 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
     };
     press(cx, "runtime-tab-5");
     let record = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().builds[0].id.clone());
+    // Read the stored OCI manifest independently of the build-history inventory.
+    let manifest = std::fs::read_dir(store.join("images"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "oci"))
+        .find_map(|entry| {
+            let path = entry.path();
+            let index: serde_json::Value = serde_json::from_slice(&std::fs::read(path.join("index.json")).unwrap()).unwrap();
+            let digest = index["manifests"][0]["digest"].as_str().unwrap().strip_prefix("sha256:").unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path.join("blobs/sha256").join(digest)).unwrap()).unwrap();
+            (data["config"]["digest"] == id).then_some(data)
+        })
+        .unwrap();
+    let layers = manifest["layers"].as_array().unwrap();
+    assert_eq!(layers.len(), 2);
+    let check_layers = |cx: &mut gpui::VisualTestContext| {
+        let labels = cx.update(|win, app| crate::a11y_controls::snapshot(win, app).into_iter().map(|node| node.label).collect::<Vec<_>>());
+        for (i, layer) in layers.iter().enumerate() {
+            let text = format!("{} · {} B · {}", i + 1, layer["size"].as_u64().unwrap(), layer["digest"].as_str().unwrap());
+            assert!(labels.contains(&text), "missing layer {text}");
+        }
+    };
+    let layer_button: &'static str = Box::leak(format!("build-layers-{record}").into_boxed_str());
+    press(cx, layer_button);
+    check_layers(cx);
+    press(cx, layer_button);
     press(cx, Box::leak(format!("build-security-{record}").into_boxed_str()));
     crate::qa_integration_tests::wait_secs(cx, 15, "scan control", |cx| cx.debug_bounds("image-scan").is_some());
     press(cx, "image-scan");
@@ -824,6 +851,8 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
         },
         |cx| cx.debug_bounds("build-output-removed").is_some(),
     );
+    press(cx, layer_button);
+    check_layers(cx);
 }
 
 #[gpui::test]
