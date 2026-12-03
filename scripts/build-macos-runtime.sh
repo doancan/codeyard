@@ -50,16 +50,43 @@ if [[ $target_os == linux && ${CODEYARD_RUNTIME_ARCH:-arm64} == amd64 ]]; then
 fi
 compose_base=https://github.com/docker/compose/releases/download/v5.6.0
 case "$target_os/${CODEYARD_RUNTIME_ARCH:-arm64}" in
-    darwin/arm64) compose_asset=darwin-aarch64; compose_sha=bd714a42b46e51757fc1121085b3096b9064e3f80d3ca5a991e33f44df4f43c9; sbom_sha=f7126f20463a335cd3e49b196ec3ecb178c1688d2dfb0f76c2db1a50dc0f9f01 ;;
-    linux/arm64) compose_asset=linux-aarch64; compose_sha=733ec76717ceb59052a9609b9dadfb523b2df8eab57a54212872d10a58078ea2; sbom_sha=1d175d10f692c0267d82b7a95683c06835e8df9d3aac46b806690b100cef02bb ;;
-    linux/amd64) compose_asset=linux-x86_64; compose_sha=40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a; sbom_sha=e07ce82c90ce85c9cf8d76175477cdd40492d1ec73360dca03da1d6e203de46b ;;
+    darwin/arm64)
+        compose_asset=darwin-aarch64
+        compose_sha=bd714a42b46e51757fc1121085b3096b9064e3f80d3ca5a991e33f44df4f43c9
+        sbom_sha=f7126f20463a335cd3e49b196ec3ecb178c1688d2dfb0f76c2db1a50dc0f9f01
+        cli_os=mac
+        cli_sha=79145e169bca0b9571d02de8e1cd311a36e0e8fdb4599b6661a87b1bb3afbe13
+        buildx_sha=85989b895add5f119c1ccf8eada2f6892fc33ccf16bd8917638eae404ef26344
+        buildx_sbom=0a31a8add418b50c5676c11e7aa136cd1fbffd735d53ca1c8b95caec7b452a11
+        ;;
+    linux/arm64)
+        compose_asset=linux-aarch64
+        compose_sha=733ec76717ceb59052a9609b9dadfb523b2df8eab57a54212872d10a58078ea2
+        sbom_sha=1d175d10f692c0267d82b7a95683c06835e8df9d3aac46b806690b100cef02bb
+        cli_os=linux
+        cli_sha=1b27fd739378ef938401e81ce5afb73b7ad7432d4f598814a9ff5f826bb464d2
+        buildx_sha=38e890e1a162bfdbf32fbe91404991dc4fc28e55b0de901b34374a061bab4d2c
+        buildx_sbom=218ccf2afe76c712bd15f65c6512c9dfc3a8545675fc927cba5ac55df225bd61
+        ;;
+    linux/amd64)
+        compose_asset=linux-x86_64
+        compose_sha=40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a
+        sbom_sha=e07ce82c90ce85c9cf8d76175477cdd40492d1ec73360dca03da1d6e203de46b
+        cli_os=linux
+        cli_sha=3fb5d1f13014c18cc54945bc177c58a9056a482dada031e17d12cf2e6922c973
+        buildx_sha=4fe4cc38adf48169132749b6ca22a990928db0118e3407584ee553723115d287
+        buildx_sbom=0070168629361f0e35eba2dc72c83bc2b0fc2ab6e01f9987ff7e855928951b58
+        ;;
     *) echo "Unsupported runtime build target" >&2; exit 1 ;;
 esac
-case "$compose_asset" in
-    darwin-aarch64) cli_os=mac; cli_sha=79145e169bca0b9571d02de8e1cd311a36e0e8fdb4599b6661a87b1bb3afbe13 ;;
-    linux-aarch64) cli_os=linux; cli_sha=1b27fd739378ef938401e81ce5afb73b7ad7432d4f598814a9ff5f826bb464d2 ;;
-    linux-x86_64) cli_os=linux; cli_sha=3fb5d1f13014c18cc54945bc177c58a9056a482dada031e17d12cf2e6922c973 ;;
-esac
+buildx_asset="buildx-v0.38.0.$target_os-${CODEYARD_RUNTIME_ARCH:-arm64}"
+buildx_base=https://github.com/docker/buildx/releases/download/v0.38.0
+fetch "$buildx_asset" "$buildx_sha" "$buildx_base/$buildx_asset"
+fetch "$buildx_asset.sbom.json" "$buildx_sbom" "$buildx_base/$buildx_asset.sbom.json"
+fetch buildx-LICENSE-v0.38.0 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/docker/buildx/v0.38.0/LICENSE
+cp "$out/cache/$buildx_asset" "$out/docker-buildx"
+chmod 755 "$out/docker-buildx"
+cp "$out/cache/$buildx_asset.sbom.json" "$out/cache/buildx-LICENSE-v0.38.0" "$out/guest/"
 cli_archive="docker-29.9.3-$compose_asset.tgz"
 fetch "$cli_archive" "$cli_sha" "https://download.docker.com/$cli_os/static/stable/${compose_asset#*-}/docker-29.9.3.tgz"
 tar -xOf "$out/cache/$cli_archive" docker/docker > "$out/docker"

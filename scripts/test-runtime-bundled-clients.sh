@@ -24,3 +24,17 @@ test "$("$runtime" logs bundled-client)" = bundled-client-ok
 test "$("$runtime" ps -a --filter name=bundled-client --format '{{.Names}}')" = bundled-client
 "$runtime" rm bundled-client
 echo "Bundled Docker CLI $client_version verified with an isolated context and real container logs"
+export BUILDX_CONFIG="$tmp/buildx"
+unset BUILDX_BUILDER
+"$runtime" buildx version | grep -F ' v0.38.0 '
+builder=$("$runtime" buildx create --driver docker-container "$endpoint")
+mkdir "$tmp/context"
+echo 'built by bundled buildx' >"$tmp/context/proof"
+printf 'FROM scratch\nCOPY proof /proof\n' >"$tmp/context/Dockerfile"
+"$runtime" buildx build --builder "$builder" --platform linux/arm64 --load -t bundled-buildx:test "$tmp/context"
+"$runtime" create --name built bundled-buildx:test /bin/true
+"$runtime" cp built:/proof "$tmp/proof"
+test "$(cat "$tmp/proof")" = "built by bundled buildx"
+"$runtime" rm built
+"$runtime" buildx rm "$builder"
+echo 'Bundled Buildx docker-container build, load and file content verified'

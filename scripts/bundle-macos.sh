@@ -82,7 +82,7 @@ iconutil -c icns "$SET" -o "$TMP/Codeyard.icns"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/codeyard"
-cp "$runtime_dir/docker" "$runtime_dir/codeyard-compose" "$runtime_dir/codeyard-runtime-engine" "$runtime_dir/codeyard-runtime" "$APP/Contents/MacOS/"
+cp "$runtime_dir/docker-buildx" "$runtime_dir/docker" "$runtime_dir/codeyard-compose" "$runtime_dir/codeyard-runtime-engine" "$runtime_dir/codeyard-runtime" "$APP/Contents/MacOS/"
 menu="$APP/Contents/Helpers/Codeyard Runtime.app"
 mkdir -p "$menu/Contents/MacOS"
 cp runtime/menubar/Info.plist "$menu/Contents/"
@@ -161,6 +161,7 @@ sign_args=(--force --options runtime --sign "${SIGN_IDENTITY:--}")
 if [ -n "${SIGN_IDENTITY:-}" ]; then sign_args+=(--timestamp); fi
 # A nested executable is signed on its own before the bundle seal (notarization checks each one).
 codesign "${sign_args[@]}" "$menu"
+codesign "${sign_args[@]}" "$APP/Contents/MacOS/docker-buildx"
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/docker"
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-compose"
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-runtime-engine"
