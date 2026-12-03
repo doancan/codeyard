@@ -22,6 +22,8 @@ Run `codeyard-runtime start-at-login enable` to start the engine in its current 
 
 Use `codeyard-runtime engine status` to check the engine socket, shared VM state, number of dedicated VMs, and running and stopped container counts. Add `--json` for scripts. An offline socket returns exit code 1 and omits workload counts. The command leaves a cold store untouched and preserves the shared VM’s idle deadline. [Engine status test](../scripts/test-runtime-engine-status.py)
 
+The macOS menu bar and Linux tray show whether the shared VM is awake and how many dedicated VMs are running. The shared VM can remain awake during its idle timeout after the last container stops. [macOS menu test](../scripts/test-runtime-macos-menu.py), [Linux tray test](../scripts/test-runtime-linux-tray.py)
+
 ## Command line
 
 The runner is `Codeyard.app/Contents/MacOS/codeyard-runtime`. These examples

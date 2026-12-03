@@ -11,6 +11,11 @@ struct Container: Decodable, Equatable {
     var project: String { Labels?["com.docker.compose.project"] ?? "" }
 }
 
+struct VMStatus: Decodable, Equatable {
+    let sharedVM: String
+    let dedicatedVMs: Int
+}
+
 final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let socket: String
     private let editor: URL
@@ -18,6 +23,7 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private let queue = DispatchQueue(label: "com.codeyard.runtime.menu.requests")
     private var rows: [Container] = []
+    private var vmStatus: VMStatus?
     private var status: String?
     private var busy = false
     private var turkish = false
@@ -97,15 +103,24 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !busy else { return }
         busy = true
         queue.async {
-            let result = Result { try self.readRunning() }
+            let result = Result {
+                (try self.readRunning(), try JSONDecoder().decode(VMStatus.self, from: self.request("/codeyard/engine-status")))
+            }
             let turkish = self.usesTurkish()
             DispatchQueue.main.async {
                 self.busy = false
-                if case .success(let rows) = result, rows == self.rows, self.status == nil, self.turkish == turkish { return }
+                if case .success(let (rows, vm)) = result, rows == self.rows, vm == self.vmStatus,
+                   self.status == nil, self.turkish == turkish { return }
                 self.turkish = turkish
                 switch result {
-                case .success(let rows): self.rows = rows; self.status = nil
-                case .failure: self.rows = []; self.status = self.tr("Runtime unavailable", "Runtime’a ulaşılamıyor")
+                case .success(let (rows, vm)):
+                    self.rows = rows
+                    self.vmStatus = vm
+                    self.status = nil
+                case .failure:
+                    self.rows = []
+                    self.vmStatus = nil
+                    self.status = self.tr("Runtime unavailable", "Runtime’a ulaşılamıyor")
                 }
                 self.render()
             }
@@ -133,6 +148,13 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let summary = rows.isEmpty ? tr("Runtime idle", "Runtime boşta") :
             tr("\(rows.count) running", "\(rows.count) container çalışıyor")
         add(status ?? summary, to: menu)
+        if let vm = vmStatus {
+            add(vm.sharedVM == "awake" ? tr("Shared VM awake", "Paylaşılan VM çalışıyor") :
+                tr("Shared VM asleep", "Paylaşılan VM uykuda"), to: menu)
+            if vm.dedicatedVMs > 0 {
+                add(tr("Dedicated VMs: \(vm.dedicatedVMs)", "Ayrı VM sayısı: \(vm.dedicatedVMs)"), to: menu)
+            }
+        }
         if !rows.isEmpty { menu.addItem(.separator()) }
         for row in rows where row.project.isEmpty { addContainer(row, to: menu) }
         let groups = Dictionary(grouping: rows.filter { !$0.project.isEmpty }, by: { $0.project })
