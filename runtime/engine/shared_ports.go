@@ -107,6 +107,22 @@ func (e *engine) listenPublishedPorts(c *container, socket string, dedicated boo
 			b.HostIP = b.hostAddress()
 			resolved[private][i].HostIP = b.HostIP
 			if dedicated && b.launcherPort(protocol) {
+				// QEMU opens its forwards asynchronously. Report an existing
+				// listener to the start request before spawning the launcher.
+				if runtime.GOOS == "linux" {
+					address := net.JoinHostPort(b.HostIP, b.HostPort)
+					var probe io.Closer
+					if protocol == "udp" {
+						probe, err = net.ListenPacket("udp4", address)
+					} else {
+						probe, err = net.Listen("tcp4", address)
+					}
+					if err != nil {
+						cleanup()
+						return nil, err
+					}
+					probe.Close()
+				}
 				continue
 			}
 			if dynamic {
