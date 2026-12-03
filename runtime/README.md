@@ -18,7 +18,7 @@ On the Images page, **Clean up untagged images** previews the IDs of untagged im
 
 The local runtime keeps running when you quit Codeyard. Enable `window.stopRuntimeOnQuit` in your user settings to stop the engine and its running containers on exit. [Editor lifecycle test](../scripts/test-runtime-editor-quit.py)
 
-Run `codeyard-runtime start-at-login enable` to start the engine in its current store at the next desktop sign-in. macOS uses a user LaunchAgent and Linux uses XDG desktop autostart. Run `start-at-login` to read the preference or `start-at-login disable` to remove the entry. Both changes preserve the current engine session. [Login entry test](../scripts/test-runtime-start-at-login.py)
+Run `codeyard-runtime start-at-login enable` to start the engine in its current store at the next desktop sign-in. macOS uses a user LaunchAgent and Linux uses XDG desktop autostart. Run `start-at-login` to read the preference or `start-at-login disable` to remove the entry. Both changes preserve the current engine session. On Ubuntu ARM64, an unprivileged Xfce session started the enabled engine and a second fresh session left it stopped after disabling the entry. [Login entry test](../scripts/test-runtime-start-at-login.py), [Xfce session test](../scripts/test-runtime-xfce-login.sh)
 
 ## Command line
 
