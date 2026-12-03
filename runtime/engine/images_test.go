@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,6 +89,14 @@ func TestPrivateRegistryPull(t *testing.T) {
 	if _, err := tagImage(dir, ref.Name(), target); err != nil {
 		t.Fatal(err)
 	}
+	input := t.TempDir()
+	if ok, err := prepareBuildSources(input, dir); !ok || err != nil {
+		t.Fatalf("prepare local tag: %v, %v", ok, err)
+	}
+	data, err := os.ReadFile(filepath.Join(input, "sources.json"))
+	if err != nil || !strings.Contains(string(data), target.Name()) || strings.Contains(string(data), ref.Name()) {
+		t.Fatalf("unexpected source policy: %s, %v", data, err)
+	}
 	_, pushed, err := pushImage(context.Background(), dir, target, auth)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +104,21 @@ func TestPrivateRegistryPull(t *testing.T) {
 	original, err := img.Digest()
 	if err != nil || pushed != original.String() {
 		t.Fatalf("pushed %s, expected %s: %v", pushed, original, err)
+	}
+	if ok, err := prepareBuildSources(t.TempDir(), dir); ok || err != nil {
+		t.Fatalf("published or pulled tag selected as local: %v, %v", ok, err)
+	}
+	alias := target.Context().Tag("unpublished")
+	if _, err := tagImage(dir, target.Name(), alias); err != nil {
+		t.Fatal(err)
+	}
+	input = t.TempDir()
+	if ok, err := prepareBuildSources(input, dir); !ok || err != nil {
+		t.Fatalf("lost unpublished alias: %v, %v", ok, err)
+	}
+	data, err = os.ReadFile(filepath.Join(input, "sources.json"))
+	if err != nil || !strings.Contains(string(data), alias.Name()) || strings.Contains(string(data), target.Name()) {
+		t.Fatalf("unexpected policy after push and retag: %s, %v", data, err)
 	}
 	fetched, err := remote.Head(target, auth)
 	if err != nil || fetched.Digest != original {

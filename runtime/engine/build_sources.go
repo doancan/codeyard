@@ -1,0 +1,141 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+	policy "github.com/moby/buildkit/sourcepolicy/pb"
+)
+
+// A successful push makes this particular tag resolvable through the registry.
+func registryPublication(dir, manifest string, tag name.Tag) (string, error) {
+	hash, err := sha256File(manifest)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, hash+".oci", "published", digestName(tag.Name())), nil
+}
+
+// Snapshot immutable blobs into the read-only build input. Only image source
+// operations are converted, so Dockerfile stage names keep their usual meaning.
+func prepareBuildSources(input, dir string) (bool, error) {
+	refs, err := imageReferences(dir)
+	if err != nil {
+		return false, err
+	}
+	// Earlier versions did not record where a tag came from. A successful
+	// build recording that exact tag and config ID is evidence of a local image.
+	history, _ := readBuildHistory(filepath.Dir(dir))
+	type buildTag struct{ tag, id string }
+	built := make(map[buildTag]bool)
+	for _, b := range history {
+		if b.State != "succeeded" {
+			continue
+		}
+		for _, tag := range b.Tags {
+			built[buildTag{tag, b.ImageID}] = true
+		}
+	}
+	var p policy.Policy
+	seen := make(map[string]bool)
+	rules := make(map[string]bool)
+	var bundledDigest string
+	store := filepath.Join(input, "sources")
+	for _, r := range refs {
+		if r.Source != "local" && !(r.Source == "" && (built[buildTag{r.Reference, r.ID}] || r.ID == bundledAlpineID)) {
+			continue
+		}
+		ref, err := name.NewTag(r.Reference)
+		if err != nil {
+			return false, err
+		}
+		if r.Manifest != "" {
+			marker, err := registryPublication(dir, r.Manifest, ref)
+			if err != nil {
+				return false, err
+			}
+			if _, err := os.Stat(marker); err == nil {
+				continue
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		}
+		if r.ID == bundledAlpineID && r.Manifest == "" {
+			if bundledDigest == "" {
+				img, err := cachedOCIImage(dir, r)
+				if err != nil {
+					return false, err
+				}
+				l, err := layout.Write(store, empty.Index)
+				if err != nil {
+					return false, err
+				}
+				if err := l.AppendImage(img); err != nil {
+					return false, err
+				}
+				digest, err := img.Digest()
+				if err != nil {
+					return false, err
+				}
+				bundledDigest = digest.String()
+				seen[digest.Hex] = true
+			}
+			r.Manifest = bundledDigest
+		}
+		if r.Manifest == "" {
+			continue
+		}
+		hex, err := sha256File(r.Manifest)
+		if err != nil {
+			return false, err
+		}
+		if !seen[hex] {
+			if err := linkBuildBlobs(filepath.Join(dir, hex+".oci", "blobs", "sha256"), filepath.Join(store, "blobs", "sha256")); err != nil {
+				return false, err
+			}
+			seen[hex] = true
+		}
+		tag := ref.Name()
+		if ref.Context().RegistryStr() == name.DefaultRegistry {
+			tag = strings.TrimPrefix(tag, "index.")
+		}
+		pinned := tag + "@" + r.Manifest
+		repoDigest := strings.TrimSuffix(tag, ":"+ref.TagStr()) + "@" + r.Manifest
+		for _, from := range []string{tag, pinned, repoDigest} {
+			if rules[from] {
+				continue
+			}
+			rules[from] = true
+			p.Rules = append(p.Rules, &policy.Rule{
+				Action:   policy.PolicyAction_CONVERT,
+				Selector: &policy.Selector{Identifier: "docker-image://" + from},
+				Updates:  &policy.Update{Identifier: "oci-layout://" + pinned, Attrs: map[string]string{"oci.store": "codeyard"}},
+			})
+		}
+	}
+	if len(p.Rules) == 0 {
+		return false, nil
+	}
+	return true, atomicJSON(filepath.Join(input, "sources.json"), &p)
+}
+
+func linkBuildBlobs(src, dst string) error {
+	blobs, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0700); err != nil {
+		return err
+	}
+	for _, blob := range blobs {
+		if err := os.Link(filepath.Join(src, blob.Name()), filepath.Join(dst, blob.Name())); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}

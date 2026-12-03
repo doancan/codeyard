@@ -215,6 +215,15 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Get("pull") == "1" || q.Get("pull") == "true" {
 		argv = append(argv, "--opt", "image-resolve-mode=pull")
+	} else {
+		local, err := prepareBuildSources(input, dir)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if local {
+			argv = append(argv, "--source-policy-file", "/codeyard-input/sources.json", "--oci-layout", "codeyard=/codeyard-input/sources")
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		argv = append(argv, "--opt", "label:"+k+"="+labels[k])

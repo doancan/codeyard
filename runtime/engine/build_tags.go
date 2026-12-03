@@ -45,7 +45,7 @@ func (tags buildTags) store(ctx context.Context, lock *os.File, dir string, img 
 	if len(tags) == 1 {
 		target = tags[0]
 	}
-	result, err := storeImageContext(ctx, dir, target, img, "", nil)
+	result, err := storeImageContext(ctx, dir, target, img, "", "local", nil)
 	if err == nil && len(tags) > 1 {
 		err = publishBuildTags(ctx, lock, dir, result.ID, tags.names())
 	}
