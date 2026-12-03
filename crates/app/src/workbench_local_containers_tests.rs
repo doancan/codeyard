@@ -759,3 +759,64 @@ fn usb_page_attaches_and_releases_a_test_peripheral(cx: &mut gpui::TestAppContex
     crate::qa_integration_tests::wait_secs(cx, 15, "device released", |_| !descriptor().status.success());
     assert!(run(&["exec", id, "true"]).status.success());
 }
+
+#[gpui::test]
+#[ignore = "requires disposable runtime store and authenticated self-signed CODEYARD_TEST_REGISTRY fixture"]
+fn images_panel_configures_private_registry(cx: &mut gpui::TestAppContext) {
+    let host = std::env::var("CODEYARD_TEST_REGISTRY").unwrap();
+    let password = std::env::var("CODEYARD_TEST_REGISTRY_PASSWORD").unwrap();
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.join("daemon.json").exists());
+    std::fs::create_dir_all(&store).unwrap();
+    let settings = store.join("daemon.json");
+    std::fs::write(&settings, br#"{"custom":{"keep":true}}"#).unwrap();
+    request(Request::Boot).unwrap();
+    let client = Client::builder().no_proxy().unix_socket(store.join("docker.sock")).timeout(Duration::from_secs(10)).build().unwrap();
+    let login = || {
+        client
+            .post(format!("{ENGINE}/auth"))
+            .json(&serde_json::json!({"serveraddress":host,"username":"fixture","password":password}))
+            .send()
+            .unwrap()
+            .status()
+            .is_success()
+    };
+    assert!(!login());
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, id, |cx| cx.debug_bounds(id).is_some());
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-2");
+    press(cx, "registries-open");
+    let edit = |cx: &mut gpui::VisualTestContext, value: &str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, "settings loaded", |cx| cx.debug_bounds("registries-apply").is_some());
+        wb.update(cx, |w, cx| {
+            let fields = w.remote.docker.local.registries.as_ref().unwrap().fields.as_ref().unwrap();
+            fields[1].update(cx, |f, cx| f.set_text(value, cx));
+        });
+    };
+    edit(cx, "https://invalid/path");
+    press(cx, "registries-apply");
+    crate::qa_integration_tests::wait_secs(cx, 15, "invalid entry", |cx| cx.debug_bounds("registries-error").is_some());
+    assert!(!login());
+    edit(cx, &host);
+    press(cx, "registries-apply");
+    press(cx, "registries-close");
+    press(cx, "registries-open");
+    crate::qa_integration_tests::wait_secs(cx, 15, "settings reloaded", |cx| cx.debug_bounds("registries-apply").is_some());
+    wb.update(cx, |w, cx| {
+        let fields = w.remote.docker.local.registries.as_ref().unwrap().fields.as_ref().unwrap();
+        assert_eq!(fields[1].read(cx).text(), host.as_str());
+    });
+    assert!(login());
+    edit(cx, "");
+    press(cx, "registries-apply");
+    press(cx, "registries-close");
+    assert!(!login());
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(settings).unwrap()).unwrap(), serde_json::json!({"custom":{"keep":true}}));
+}
