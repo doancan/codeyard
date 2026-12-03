@@ -726,8 +726,12 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
     assert!(!store.exists());
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("marker"), "original build output").unwrap();
-    std::fs::write(dir.path().join("Dockerfile"), "FROM alpine:3.22.8\nCOPY marker /marker\nLABEL purpose=build-security\n").unwrap();
+    std::fs::write(dir.path().join("package.json"), r#"{"name":"lodash","version":"4.17.15"}"#).unwrap();
+    std::fs::write(
+        dir.path().join("Dockerfile"),
+        "FROM alpine:3.22.8\nCOPY package.json /app/node_modules/lodash/package.json\nLABEL purpose=build-security\n",
+    )
+    .unwrap();
     let engine = host::codeyard_runtime_helper("codeyard-runtime-engine");
     let build = std::process::Command::new(engine).args(["build-native", "-t", "security:local"]).arg(dir.path()).output().unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
@@ -764,7 +768,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     press(cx, "runtime-tab-5");
     let record = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().builds[0].id.clone());
     // Read the stored OCI manifest independently of the build-history inventory.
-    let manifest = std::fs::read_dir(store.join("images"))
+    let (manifest, config) = std::fs::read_dir(store.join("images"))
         .unwrap()
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|e| e == "oci"))
@@ -773,7 +777,11 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
             let index: serde_json::Value = serde_json::from_slice(&std::fs::read(path.join("index.json")).unwrap()).unwrap();
             let digest = index["manifests"][0]["digest"].as_str().unwrap().strip_prefix("sha256:").unwrap();
             let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path.join("blobs/sha256").join(digest)).unwrap()).unwrap();
-            (data["config"]["digest"] == id).then_some(data)
+            (data["config"]["digest"] == id).then(|| {
+                let config: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(path.join("blobs/sha256").join(id.trim_start_matches("sha256:"))).unwrap()).unwrap();
+                (data, config)
+            })
         })
         .unwrap();
     let layers = manifest["layers"].as_array().unwrap();
@@ -824,7 +832,21 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     } else {
         assert!(cx.debug_bounds("scan-advisory-0").is_none());
     }
+    let layer_labels = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|win, app| {
+            crate::a11y_controls::snapshot(win, app).into_iter().map(|n| n.label).filter(|label| label.contains(" · Layer ")).collect::<Vec<_>>()
+        })
+    };
+    let build_labels = layer_labels(cx);
+    assert!(!build_labels.is_empty());
+    press(cx, Box::leak(format!("build-image-{record}").into_boxed_str()));
+    assert!(cx.debug_bounds("image-back").is_some());
+    assert_eq!(layer_labels(cx), build_labels);
+    press(cx, "image-back");
+    press(cx, "runtime-tab-5");
     let matches = report["matches"].as_array().unwrap();
+    let diff_ids = config["rootfs"]["diff_ids"].as_array().unwrap();
+    let mut observed_layers = std::collections::BTreeSet::new();
     for fixable_only in [false, true] {
         if fixable_only {
             press(cx, "scan-fixable");
@@ -851,6 +873,14 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
                     expected.push_str(" · Fixed in ");
                     expected.push_str(&versions.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>().join(", "));
                 }
+                let locations = m["artifact"]["locations"].as_array().unwrap();
+                for (i, diff_id) in diff_ids.iter().enumerate() {
+                    if locations.iter().any(|loc| loc["layerID"] == *diff_id) {
+                        observed_layers.insert(i);
+                        let origin = if i == 0 { "From the base image" } else { "Added by this build" };
+                        expected.push_str(&format!(" · Layer {} · {origin}", i + 1));
+                    }
+                }
                 assert!(labels.contains(&expected), "missing {expected}");
             }
             if end == count {
@@ -863,6 +893,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
             press(cx, "scan-prev");
         }
     }
+    assert_eq!(observed_layers.into_iter().collect::<Vec<_>>(), [0, 1]);
     docker(&["rmi", "original:local"]);
     wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
     crate::qa_integration_tests::wait_secs_describing(

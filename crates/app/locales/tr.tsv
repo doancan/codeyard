@@ -5818,3 +5818,4 @@ Image layers	İmaj katmanları
 This image has no filesystem layers.	Bu imajda dosya sistemi katmanı yok.
 From the base image	Taban imajdan
 Added by this build	Bu derlemede eklendi
+Layer {}	Katman {}
