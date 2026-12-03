@@ -31,7 +31,7 @@ import (
 func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, dedicated bool) {
 	gateway := hostGateway()
 	if req.BridgeLoopback {
-		if !req.HostLoopbackTunnel || req.ForwardIPv6 || req.UDP || net.ParseIP(gateway).To4() == nil {
+		if !req.HostLoopbackTunnel || req.ForwardIPv6 || net.ParseIP(gateway).To4() == nil {
 			return
 		}
 		gateway = "bridge:" + gateway
@@ -40,11 +40,11 @@ func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, de
 		if req.ForwardIPv6 {
 			gateway = "control6"
 		}
-		if req.UDP {
-			gateway += "-udp"
-		}
 	} else if net.ParseIP(gateway).To4() == nil {
 		return
+	}
+	if req.UDP {
+		gateway += "-udp"
 	}
 	cmd := exec.Command("/codeyard-agent", "host-loopback", gateway)
 	if !dedicated {
@@ -88,6 +88,8 @@ func serveHostLoopback(input io.Reader, output io.Writer, req shared.Request, de
 }
 
 func hostLoopback(gateway string) error {
+	udp := strings.HasSuffix(gateway, "-udp")
+	gateway = strings.TrimSuffix(gateway, "-udp")
 	bridgeGateway, bridge := strings.CutPrefix(gateway, "bridge:")
 	if bridge {
 		if net.ParseIP(bridgeGateway).To4() == nil {
@@ -99,8 +101,6 @@ func hostLoopback(gateway string) error {
 	dialHost := func(port uint16) (net.Conn, error) {
 		return net.DialTimeout("tcp4", net.JoinHostPort(gateway, strconv.Itoa(int(port))), 3*time.Second)
 	}
-	udp := strings.HasSuffix(gateway, "-udp")
-	gateway = strings.TrimSuffix(gateway, "-udp")
 	ipv6 := gateway == "control6"
 	if gateway == "control" || ipv6 {
 		session, err := yamux.Client(struct {
@@ -145,18 +145,21 @@ func hostLoopback(gateway string) error {
 			relay = "fd63:7964::3"
 		}
 	}
-	var lock *os.File
-	var err error
-	if bridge {
-		// Each bridged workload owns its network namespace and its TCP rule.
-		lock, err = os.Open("/proc/self/ns/net")
-	} else {
-		lock, err = os.OpenFile("/run/"+name+".lock", os.O_CREATE|os.O_RDWR, 0600)
-	}
+	lock, err := os.OpenFile("/run/"+name+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	// Protocols use separate lock files. Each namespace owns one byte so
+	// reconnecting helpers serialize without retaining files for departed VMs.
+	var region unix.Flock_t
+	if bridge {
+		var ns unix.Stat_t
+		if err := unix.Stat("/proc/self/ns/net", &ns); err != nil {
+			return err
+		}
+		region = unix.Flock_t{Type: unix.F_WRLCK, Start: int64(ns.Ino), Len: 1}
+	}
 	var firewall *nftables.Conn
 	var table *nftables.Table
 	var mapping *nftables.Set
@@ -194,7 +197,7 @@ func hostLoopback(gateway string) error {
 			}
 			return err
 		}
-		if udp {
+		if udp && !bridge {
 			bound, err := localDatagramPorts(network)
 			if err != nil {
 				return err
@@ -202,7 +205,12 @@ func hostLoopback(gateway string) error {
 			localUDP.Store(&bound)
 		}
 		if firewall == nil {
-			if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			if bridge {
+				err = unix.FcntlFlock(lock.Fd(), unix.F_OFD_SETLK, &region)
+			} else {
+				err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+			}
+			if err != nil {
 				if errors.Is(err, unix.EWOULDBLOCK) {
 					continue
 				}
@@ -249,7 +257,7 @@ func hostLoopback(gateway string) error {
 				}
 				l := socket.(*net.UDPConn)
 				active[p] = &relaySocket{l, uint16(l.LocalAddr().(*net.UDPAddr).Port)}
-				go shared.ServeUDPPeers(l, func() bool { return (*localUDP.Load())[p] }, func(isLocal bool) (net.Conn, error) {
+				go shared.ServeUDPPeers(l, func() bool { return !bridge && (*localUDP.Load())[p] }, func(isLocal bool) (net.Conn, error) {
 					if isLocal {
 						return dialGuestLocal(network, net.JoinHostPort(local, port))
 					}
