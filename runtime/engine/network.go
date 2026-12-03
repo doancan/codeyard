@@ -135,8 +135,8 @@ func (e *engine) assignNetwork(c *container) error {
 		if peer == nil {
 			return fmt.Errorf("network namespace container not found: %s", c.networkPeer())
 		}
-		if !c.sharedGuest() || !peer.sharedGuest() {
-			return fmt.Errorf("joining a container network namespace requires two shared workloads")
+		if !(c.sharedGuest() && peer.sharedGuest() || c.Backend == "native" && peer.Backend == "native") {
+			return fmt.Errorf("joining a container network namespace requires two shared workloads or two native Linux workloads")
 		}
 		h := c.Spec.HostConfig
 		if len(points) != 0 || len(h.PortBindings) != 0 || h.PublishAllPorts || h.Configured() || len(h.ExtraHosts) != 0 || c.Spec.Hostname != c.ID[:12] || c.Spec.Domainname != "" {

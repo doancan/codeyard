@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 engine=${1:?pass a runtime engine executable}
+export PEER_RUNTIME_BACKEND=${2:-shared}
 tmp=$(mktemp -d)
 export CODEYARD_RUNTIME_STORE="$tmp/store" DOCKER_HOST="unix://$tmp/store/docker.sock"
 unset DOCKER_CONTEXT
@@ -15,7 +16,9 @@ services:
   main:
     image: alpine
     labels:
-      io.codeyard.runtime: shared
+      io.codeyard.runtime: ${PEER_RUNTIME_BACKEND}
+    extra_hosts: ["peer-check.test=192.0.2.71"]
+    dns: ["192.0.2.53"]
     command: ["nc", "-ll", "-s", "127.0.0.1", "-p", "8787", "-e", "/bin/cat"]
   sidecar:
     image: alpine
@@ -28,6 +31,8 @@ main=$("${compose[@]}" ps -q main)
 sidecar=$("${compose[@]}" ps -q sidecar)
 echo_check='test "$(echo sidecar-ok | nc -w 2 127.0.0.1 8787)" = sidecar-ok'
 docker exec "$sidecar" sh -ec "$echo_check"
+docker exec "$sidecar" grep -F peer-check.test /etc/hosts
+docker exec "$sidecar" grep -F "nameserver 192.0.2.53" /etc/resolv.conf
 test "$(docker exec "$main" readlink /proc/self/ns/net)" = "$(docker exec "$sidecar" readlink /proc/self/ns/net)"
 docker run --rm --network "container:$main" alpine sh -ec "$echo_check"
 if docker network connect peercheck_default "$sidecar" >/dev/null 2>&1; then
