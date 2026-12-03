@@ -525,7 +525,7 @@ func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Requ
 			return true
 		}
 		if req.UDP {
-			relayDatagrams(peer, conn, conn)
+			shared.RelayDatagrams(peer, conn, conn)
 		} else {
 			go func() { io.Copy(peer, conn); peer.(*net.TCPConn).CloseWrite() }()
 			io.Copy(conn, peer)

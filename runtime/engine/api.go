@@ -520,6 +520,22 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
+		if c.Backend == "native" && c.Spec.HostConfig.NetworkMode != "none" {
+			if c.NetworkID == "" {
+				problem(w, 400, "native networking requires none or an internal project bridge")
+				return
+			}
+			if os.Geteuid() != 0 {
+				problem(w, 400, "native bridge networking requires a privileged Linux engine")
+				return
+			}
+			for _, ep := range c.endpoints() {
+				if !e.networks[ep.NetworkID].Internal {
+					problem(w, 400, "native project bridges currently require an internal network")
+					return
+				}
+			}
+		}
 		defer func() {
 			if e.containers[c.ID] != c {
 				_ = e.removeAnonymousVolumes(c)

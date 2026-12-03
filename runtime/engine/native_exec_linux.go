@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"time"
 
 	"codeyard/runtime/ociexec"
 	"codeyard/runtime/shared"
@@ -20,9 +22,9 @@ import (
 // Each run gets its own socket. A delayed request from a stopped container
 // cannot attach to the next process started with the same container ID.
 func nativeExecListener(root, id string) (string, func(), error) {
-	dir, err := os.MkdirTemp("/tmp", "cy-oci-exec-")
-	if err != nil {
-		return "", nil, err
+	dir := os.Getenv("CODEYARD_NATIVE_CONTROL_DIR")
+	if dir == "" {
+		return "", nil, fmt.Errorf("missing native control directory")
 	}
 	socket := filepath.Join(dir, "exec.sock")
 	listener, err := net.Listen("unix", socket)
@@ -86,6 +88,31 @@ func serveNativeExec(ctx context.Context, conn net.Conn, root, id string) {
 	stderr := nativeExecStream{&mu, enc, "stderr"}
 	body := io.MultiReader(header.Buffered(), conn)
 	switch {
+	case req.ID == id && req.Forward != 0:
+		address := os.Getenv("CODEYARD_NATIVE_FORWARD_ADDRESS")
+		if address == "" {
+			return
+		}
+		network := "tcp4"
+		if req.UDP {
+			network = "udp4"
+		}
+		peer, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, net.JoinHostPort(address, strconv.Itoa(int(req.Forward))))
+		if err != nil {
+			return
+		}
+		defer peer.Close()
+		cancel := context.AfterFunc(ctx, func() { peer.Close() })
+		defer cancel()
+		if _, err := conn.Write([]byte{1}); err != nil {
+			return
+		}
+		if req.UDP {
+			shared.RelayDatagrams(peer, conn, conn)
+			return
+		}
+		go func() { io.Copy(peer, conn); peer.(*net.TCPConn).CloseWrite() }()
+		io.Copy(conn, peer)
 	case req.Ping:
 		enc.Encode(shared.Event{Stream: "exit"})
 	case req.Resize != "":
