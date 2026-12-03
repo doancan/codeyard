@@ -364,7 +364,11 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 	if err != nil {
 		return imageRecord{}, err
 	}
-	return fetchImage(ctx, dir, ref, ref, wanted, "", progress, auth, remote.WithTransport(base))
+	record, err := fetchImage(ctx, dir, ref, ref, wanted, "", progress, auth, remote.WithTransport(base))
+	if origin, ok := base.(registryOriginTransport); ok && err == nil {
+		err = rememberRegistryOrigin(filepath.Dir(dir), origin)
+	}
+	return record, err
 }
 
 func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wanted, mirror string, progress *pullProgress, options ...remote.Option) (imageRecord, error) {

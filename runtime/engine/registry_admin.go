@@ -44,6 +44,12 @@ func validateRegistryHost(host string) error {
 
 func (cfg registrySettings) validate() error {
 	for _, host := range cfg.Insecure {
+		if strings.Contains(host, "/") {
+			if _, err := registryNetwork(host); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := validateRegistryHost(host); err != nil {
 			return err
 		}
@@ -60,7 +66,7 @@ func (cfg registrySettings) validate() error {
 			return err
 		}
 	}
-	_, err = cfg.buildkitConfig()
+	_, err = cfg.buildkitConfig(nil)
 	return err
 }
 
