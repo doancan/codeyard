@@ -209,6 +209,7 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add(tr("Open containers in Codeyard", "Container’ları Codeyard’da aç"), to: menu, action: #selector(openEditor(_:)))
+        add(tr("Stop runtime and keep menu…", "Motoru durdur ve menüyü açık tut…"), to: menu, action: #selector(holdRuntime))
         add(tr("Shut down runtime…", "Runtime’ı kapat…"), to: menu, action: #selector(shutDown))
     }
 
@@ -246,20 +247,26 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         perform("/containers/" + id + "/stop")
     }
 
-    @objc private func shutDown() {
+    @objc private func holdRuntime() { confirmShutdown(hold: true) }
+    @objc private func shutDown() { confirmShutdown(hold: false) }
+
+    private func confirmShutdown(hold: Bool) {
         queue.async {
             do {
                 let running = try self.readRunning()
                 let snapshot = try JSONEncoder().encode(running.map { $0.Id })
                 DispatchQueue.main.async {
                     let box = NSAlert()
-                    box.messageText = self.tr("Shut down Codeyard Runtime?", "Codeyard Runtime kapatılsın mı?")
+                    box.messageText = hold ? self.tr("Stop Codeyard Runtime?", "Codeyard Runtime durdurulsun mu?") :
+                        self.tr("Shut down Codeyard Runtime?", "Codeyard Runtime kapatılsın mı?")
                     box.informativeText = running.isEmpty ? self.tr("The runtime is idle.", "Runtime boşta.") :
                         self.tr("Running containers that will stop: \(running.count).", "\(running.count) çalışan container duracak.")
                     box.addButton(withTitle: self.tr("Cancel", "Vazgeç"))
-                    box.addButton(withTitle: self.tr("Shut down", "Kapat"))
+                    box.addButton(withTitle: hold ? self.tr("Stop runtime", "Motoru durdur") : self.tr("Shut down", "Kapat"))
                     NSApp.activate(ignoringOtherApps: true)
-                    if box.runModal() == .alertSecondButtonReturn { self.perform("/codeyard/shutdown?confirm=1", body: snapshot) }
+                    if box.runModal() == .alertSecondButtonReturn {
+                        self.perform("/codeyard/shutdown?confirm=1" + (hold ? "&hold=1" : ""), body: snapshot)
+                    }
                 }
             } catch { DispatchQueue.main.async { self.alert(self.tr("Runtime unavailable", "Runtime’a ulaşılamıyor")) } }
         }

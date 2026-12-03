@@ -140,6 +140,18 @@ def test(bundle, stage):
                 if app.name == "codeyard-runtime-menu":
                     return pyatspi.findDescendant(app, lambda node: node.getRoleName() == "push button" and node.name == label)
             return None
+        held = run("docker", "run", "-d", "--restart=unless-stopped", "--label", "io.codeyard.runtime=shared",
+                   "--network", "none", "alpine", "sleep", "180")
+        click("Stop runtime and keep menu…")
+        wait(lambda: dialog_button("Cancel"), "stop cancel button").queryAction().doAction(0)
+        wait(lambda: not dialog_button("Cancel"), "cancelled stop")
+        assert run("docker", "inspect", "-f", "{{.State.Status}}", held) == "running"
+        click("Stop runtime and keep menu…")
+        wait(lambda: dialog_button("Stop runtime"), "confirm stop").queryAction().doAction(0)
+        wait(lambda: ("Runtime stopped",) in labels(), "menu retained on confirmed stop")
+        click("Start runtime")
+        wait(lambda: ("1 running",) in labels(), "held workload resumed", 90)
+        assert run("docker", "inspect", "-f", "{{.State.Status}}", held) == "running"
         click("Shut down runtime…")
         wait(lambda: dialog_button("Cancel"), "shutdown cancel button").queryAction().doAction(0)
         wait(lambda: not dialog_button("Cancel"), "cancelled confirmation")

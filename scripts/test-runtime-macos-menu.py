@@ -58,7 +58,13 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
         subprocess.run(client + ["stop", "dedicated", "shared"], env=env, timeout=60, check=True)
         check("Runtime idle", "Shared VM awake")
         engine = helpers / "codeyard-runtime-engine"
-        subprocess.run([engine, "engine", "stop"], env=env, check=True, timeout=60)
+        held = subprocess.check_output(client + ["run", "--restart=unless-stopped", "-d", "--network", "none",
+                                                  "alpine", "sleep", "180"], env=env, text=True, timeout=60).strip()
+        check("--press", "Stop runtime and keep menu…")
+        check("--button", "Cancel")
+        assert subprocess.check_output(client + ["inspect", "-f", "{{.State.Status}}", held], text=True).strip() == "running"
+        check("--press", "Stop runtime and keep menu…")
+        check("--button", "Stop runtime")
         server.wait(timeout=40)
         check("Runtime stopped", "Start runtime")
         assert not (store / "docker.sock").exists()
@@ -71,7 +77,8 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
                 break
             time.sleep(.1)
         assert len(menus) == 1 and old not in menus, menus
-        check("Shared VM awake", "Runtime idle")
+        check("Shared VM awake", "1 running")
+        assert subprocess.check_output(client + ["inspect", "-f", "{{.State.Status}}", held], text=True).strip() == "running"
     finally:
         subprocess.run([helpers / "codeyard-runtime-engine", "shutdown"], env=env, timeout=40)
         if server.poll() is None:
