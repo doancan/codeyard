@@ -20,12 +20,22 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
     subprocess.run(["xcrun", "swiftc", source, "-o", probe], check=True)
     server = subprocess.Popen([helpers / "codeyard-runtime-engine", "serve"], env=env)
     client = [helpers / "docker", "--host", f"unix://{store}/docker.sock"]
+    def menu_pids():
+        processes = subprocess.check_output(["ps", "-ax", "-o", "pid=,args="], text=True)
+        helper = helpers.parent / "Helpers/Codeyard Runtime.app/Contents/MacOS/codeyard-runtime-menu"
+        matches = []
+        for line in processes.splitlines():
+            fields = line.split(None, 1)
+            if len(fields) == 2:
+                exe, separator, _ = fields[1].partition(" " + str(store / "docker.sock") + " ")
+                if separator and Path(exe).name == helper.name and Path(exe).resolve() == helper:
+                    matches.append(fields[0])
+        return matches
+
     try:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            processes = subprocess.check_output(["ps", "-ax", "-o", "ppid=,pid=,comm="], text=True)
-            menus = [pid for parent, pid, path in (line.split(None, 2) for line in processes.splitlines())
-                     if int(parent) == server.pid and Path(path).name == "codeyard-runtime-menu"]
+            menus = menu_pids()
             if menus:
                 break
             assert server.poll() is None
@@ -47,7 +57,23 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
         check("2 running", "Shared VM awake", "Dedicated VMs: 1")
         subprocess.run(client + ["stop", "dedicated", "shared"], env=env, timeout=60, check=True)
         check("Runtime idle", "Shared VM awake")
+        engine = helpers / "codeyard-runtime-engine"
+        subprocess.run([engine, "engine", "stop"], env=env, check=True, timeout=60)
+        server.wait(timeout=40)
+        check("Runtime stopped", "Start runtime")
+        assert not (store / "docker.sock").exists()
+        check("--press", "Start runtime")
+        old = menus[0]
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            menus = menu_pids()
+            if len(menus) == 1 and old not in menus:
+                break
+            time.sleep(.1)
+        assert len(menus) == 1 and old not in menus, menus
+        check("Shared VM awake", "Runtime idle")
     finally:
+        subprocess.run([helpers / "codeyard-runtime-engine", "shutdown"], env=env, timeout=40)
         if server.poll() is None:
             server.terminate()
         server.wait(timeout=40)

@@ -25,6 +25,8 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var rows: [Container] = []
     private var vmStatus: VMStatus?
     private var status: String?
+    private var held: FileHandle?
+    private let store: URL
     private var busy = false
     private var turkish = false
 
@@ -38,6 +40,7 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     init(socket: String, editor: URL) {
+        self.store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEYARD_RUNTIME_STORE"] ?? URL(fileURLWithPath: socket).deletingLastPathComponent().path)
         self.socket = socket
         self.editor = editor
     }
@@ -59,9 +62,43 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The only writer is the engine. EOF also covers an unexpected engine exit.
         DispatchQueue.global().async {
             _ = FileHandle.standardInput.readDataToEndOfFile()
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            DispatchQueue.main.async { self.ownerClosed() }
         }
     }
+
+    private func ownerClosed() {
+        let marker = store.appendingPathComponent("engine-stopped.json")
+        guard let file = try? FileHandle(forReadingFrom: marker) else { NSApp.terminate(nil); return }
+        held = file
+        render()
+        // The next engine owns the online menu. Keep our item until this stop
+        // is released, including when the engine is resumed outside the menu.
+        let timer = Timer(timeInterval: 0.3, repeats: true) { timer in
+            var old = stat(), current = stat()
+            if fstat(file.fileDescriptor, &old) != 0 || stat(marker.path, &current) != 0 ||
+                old.st_ino != current.st_ino || old.st_dev != current.st_dev {
+                timer.invalidate()
+                NSApp.terminate(nil)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc private func startRuntime() {
+        let engine = editor.appendingPathComponent("Contents/MacOS/codeyard-runtime-engine")
+        let process = Process()
+        process.executableURL = engine
+        process.arguments = ["engine", "start"]
+        process.standardInput = FileHandle.nullDevice
+        process.terminationHandler = { task in
+            if task.terminationStatus != 0 {
+                DispatchQueue.main.async { self.alert(self.tr("The runtime operation failed.", "Runtime işlemi başarısız oldu.")) }
+            }
+        }
+        do { try process.run() } catch { alert(error.localizedDescription) }
+    }
+
+    @objc private func quitMenu() { NSApp.terminate(nil) }
 
     func menuWillOpen(_ menu: NSMenu) { refresh() }
 
@@ -100,7 +137,7 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
-        guard !busy else { return }
+        guard !busy && held == nil else { return }
         busy = true
         queue.async {
             let result = Result {
@@ -145,6 +182,12 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func render() {
         menu.removeAllItems()
+        if held != nil {
+            add(tr("Runtime stopped", "Motor durduruldu"), to: menu)
+            add(tr("Start runtime", "Motoru başlat"), to: menu, action: #selector(startRuntime))
+            add(tr("Quit menu", "Menüden çık"), to: menu, action: #selector(quitMenu))
+            return
+        }
         let summary = rows.isEmpty ? tr("Runtime idle", "Runtime boşta") :
             tr("\(rows.count) running", "\(rows.count) container çalışıyor")
         add(status ?? summary, to: menu)
@@ -224,6 +267,9 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 guard CommandLine.arguments.count == 3 else { exit(2) }
+guard let root = ProcessInfo.processInfo.environment["CODEYARD_RUNTIME_STORE"] else { exit(2) }
+let menuLock = open(URL(fileURLWithPath: root).appendingPathComponent("desktop-menu.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+guard menuLock >= 0 && flock(menuLock, LOCK_EX) == 0 else { exit(1) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let delegate = RuntimeMenu(socket: CommandLine.arguments[1], editor: URL(fileURLWithPath: CommandLine.arguments[2]))
