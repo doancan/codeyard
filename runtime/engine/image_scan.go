@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,14 +87,30 @@ func scanHistory(root, reference string, asJSON bool) error {
 }
 
 func scanCLI(root string, args []string) error {
-	if len(args) == 2 && args[0] == "--history" && args[1] != "" {
-		return scanHistory(root, args[1], false)
+	const usage = "usage: codeyard-runtime scan [--history] [--json] IMAGE"
+	var history, asJSON bool
+	var reference string
+	for _, arg := range args {
+		switch arg {
+		case "--history":
+			history = true
+		case "--json":
+			asJSON = true
+		case "-h", "--help":
+			fmt.Println(usage)
+			return nil
+		default:
+			if strings.TrimSpace(arg) == "" || strings.HasPrefix(arg, "-") || reference != "" {
+				return errors.New(usage)
+			}
+			reference = arg
+		}
 	}
-	if len(args) == 3 && args[0] == "--history" && args[1] == "--json" && args[2] != "" {
-		return scanHistory(root, args[2], true)
+	if reference == "" {
+		return errors.New(usage)
 	}
-	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: codeyard-runtime scan [--history [--json]] IMAGE")
+	if history {
+		return scanHistory(root, reference, asJSON)
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
@@ -104,9 +121,9 @@ func scanCLI(root string, args []string) error {
 	}
 	defer os.RemoveAll(stage)
 	archive := filepath.Join(stage, "image.tar")
-	hash, err := exportScanImage(root, args[0], archive)
+	hash, err := exportScanImage(root, reference, archive)
 	if err != nil {
-		return fmt.Errorf("export local image %q: %w", args[0], err)
+		return fmt.Errorf("export local image %q: %w", reference, err)
 	}
 	scanner, err := scanExecutable(root)
 	if err != nil {
@@ -131,8 +148,12 @@ func scanCLI(root string, args []string) error {
 			Vulnerability struct{ Severity string }
 		}
 	}
-	if err := json.NewDecoder(file).Decode(&result); err != nil {
+	decoder := json.NewDecoder(file)
+	if err := decoder.Decode(&result); err != nil {
 		return fmt.Errorf("read Grype report: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("unexpected data after Grype report")
 	}
 	if result.Matches == nil {
 		return errors.New("Grype report is missing matches")
@@ -145,7 +166,14 @@ func scanCLI(root string, args []string) error {
 	if err := os.Rename(report, dest); err != nil {
 		return err
 	}
-	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", args[0], hash, len(result.Matches))
+	if asJSON {
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		_, err = io.Copy(os.Stdout, file)
+		return err
+	}
+	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", reference, hash, len(result.Matches))
 	counts := map[string]int{}
 	for _, match := range result.Matches {
 		counts[match.Vulnerability.Severity]++
