@@ -12,11 +12,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"codeyard/runtime/ociexec"
 	"codeyard/runtime/shared"
+	"golang.org/x/sys/unix"
 )
 
 // Each run gets its own socket. A delayed request from a stopped container
@@ -134,6 +137,8 @@ func serveNativeExec(ctx context.Context, conn net.Conn, root, id string, links 
 		}
 		go func() { io.Copy(peer, conn); peer.(*net.TCPConn).CloseWrite() }()
 		io.Copy(conn, peer)
+	case req.ID == id && req.Probe != nil:
+		enc.Encode(nativeHealthProbe(ctx, root, id, req.Probe))
 	case req.Ping:
 		enc.Encode(shared.Event{Stream: "exit"})
 	case req.Resize != "":
@@ -181,4 +186,56 @@ func nativeArchive(ctx context.Context, root, id string, op shared.Archive, body
 		return 1, err
 	}
 	return 0, nil
+}
+
+// Read the init process's cgroup as seen by the supervisor, including any
+// delegation prefix supplied by its host. Only operate under the workload.
+func nativeHealthProbe(ctx context.Context, root, id string, probe *shared.Probe) shared.ProbeResult {
+	dir := filepath.Join(root, "containers", id)
+	fail := func(err error) shared.ProbeResult { return shared.ProbeResult{ExitCode: -1, Output: err.Error()} }
+	pid, err := nativePID(dir)
+	if err != nil {
+		return fail(err)
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return fail(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		path, ok := strings.CutPrefix(line, "0::/")
+		if !ok || !filepath.IsLocal(path) || filepath.Base(path) != id {
+			continue
+		}
+		return shared.RunHealthProbe(ctx, filepath.Join("/sys/fs/cgroup", path), probe, func(group string, output *os.File, run func(*exec.Cmd) (int, error)) (int, error) {
+			helper, err := os.Open("/proc/self/exe")
+			if err != nil {
+				return -1, err
+			}
+			defer helper.Close()
+			args := append([]string{"/proc/self/fd/3", "native-health-command"}, probe.Cmd...)
+			return ociexec.InBundle(filepath.Join(dir, "native-bundle"), &shared.Exec{Cmd: args}, func(process string) (int, error) {
+				cmd := nativeRunc(root, "exec", "--preserve-fds", "2", "--cgroup", group, "--process", process, id)
+				cmd.ExtraFiles = []*os.File{helper, output}
+				return run(cmd)
+			})
+		})
+	}
+	return fail(fmt.Errorf("native health checks require a delegated cgroup v2 workload"))
+}
+
+// Give the check its output descriptor directly. Background children can
+// then hold stdout without keeping runc's internal stdio relay alive.
+func nativeHealthCommand(args []string) error {
+	syscall.CloseOnExec(3)
+	for _, fd := range []int{1, 2} {
+		if err := unix.Dup3(4, fd, 0); err != nil {
+			return err
+		}
+	}
+	unix.Close(4)
+	path, err := exec.LookPath(args[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, args, os.Environ())
 }

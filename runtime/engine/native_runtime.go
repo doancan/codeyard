@@ -65,9 +65,6 @@ func validateNativeContainer(c *container, image imageRecord) error {
 			return fmt.Errorf("native persistent mounts require a named or anonymous local volume and absolute destination")
 		}
 	}
-	if c.Spec.Healthcheck != nil && len(c.Spec.Healthcheck.Test) > 0 && c.Spec.Healthcheck.Test[0] != "NONE" {
-		return fmt.Errorf("native health checks are unavailable")
-	}
 	for _, cmd := range []string{"runc", "umoci"} {
 		if _, err := exec.LookPath(cmd); err != nil {
 			return err
@@ -229,6 +226,18 @@ func (e *engine) nativeBundle(c *container) (string, error) {
 		return "", err
 	}
 	return bundle, nil
+}
+
+func nativePID(dir string) (int, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "native.pid"))
+	if err != nil {
+		return 0, err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		return 0, fmt.Errorf("invalid native workload PID")
+	}
+	return pid, nil
 }
 
 func nativeRunc(root string, args ...string) *exec.Cmd {
@@ -505,6 +514,7 @@ func (e *engine) startNative(c *container) (result error) {
 	e.restoreHTTPS(c)
 	e.workloadResourceEvents(c, true)
 	e.emit(c, "start")
+	e.monitorHealth(c)
 	go func() {
 		err := cmd.Wait()
 		closePorts()

@@ -196,6 +196,22 @@ for state in running paused exited; do
 done
 docker rm "$id" >/dev/null
 
+# A short-lived check may leave a descendant holding its output pipe. The
+# health result belongs to the command, and the probe cgroup owns its children.
+id=$(docker run -d --network none --label io.codeyard.runtime=native -w /tmp -u nobody \
+    -e SERVICE=health --health-interval 300ms --health-timeout 1s --health-retries 1 \
+    --health-cmd 'test "$(id -u):$PWD:$SERVICE" = "65534:/tmp:health" || exit 3
+        (sleep 2; touch /tmp/probe-survived) &
+        head -c 5000 /dev/zero | tr "\000" x' "$image" sleep 90)
+for i in {1..60}; do
+    if [[ $(docker inspect -f '{{.State.Health.Status}}' "$id") = healthy ]]; then break; fi
+    sleep .1
+done
+docker inspect -f '{{json .State.Health}}' "$id" | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["Status"]=="healthy" and h["Log"][-1]["Output"]=="x"*4096, h'
+sleep 2
+docker exec "$id" test ! -e /tmp/probe-survived
+docker rm -f "$id" >/dev/null
+
 # Own the engine process used for this crash test and only signal that process.
 "$runtime" shutdown
 "$bundle/codeyard-runtime-engine" serve >"$tmp/engine.log" 2>&1 &

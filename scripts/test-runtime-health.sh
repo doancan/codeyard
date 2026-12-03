@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-engine=${1:?usage: test-runtime-health.sh ENGINE}
+engine=${1:?usage: test-runtime-health.sh ENGINE [BACKEND ...]}
 tmp=$(mktemp -d)
 export CODEYARD_RUNTIME_STORE="$tmp/store" DOCKER_HOST="unix://$tmp/store/docker.sock"
 unset DOCKER_CONTEXT
@@ -16,7 +16,9 @@ await_health() {
     return 1
 }
 
-for mode in shared dedicated; do
+shift
+if [[ $# -eq 0 ]]; then set -- shared dedicated; fi
+for mode in "$@"; do
     id=$(docker run -d --label "io.codeyard.runtime=$mode" --network none \
         --health-cmd 'if test -f /hang; then (sleep 5; touch /leaked) & wait; fi; echo probe; test -f /ready' \
         --health-interval 300ms --health-timeout 1500ms --health-retries 2 alpine sleep 180)
@@ -70,3 +72,32 @@ disabled=$(docker run -d --no-healthcheck health-inherited:local sleep 120)
 test "$(docker inspect -f '{{if .State.Health}}enabled{{else}}disabled{{end}}' "$disabled")" = disabled
 "${compose[@]}" down
 echo 'Compose service_healthy dependency, CMD probe, inherited and disabled probes verified'
+
+for mode in "$@"; do
+    if [[ $mode != native ]]; then continue; fi
+    cat >"$tmp/native.yaml" <<'YAML'
+services:
+  upstream:
+    labels:
+      io.codeyard.runtime: native
+    network_mode: none
+  downstream:
+    labels:
+      io.codeyard.runtime: native
+    network_mode: none
+YAML
+    native_compose=("${compose[@]}" -f "$tmp/native.yaml")
+    "${native_compose[@]}" up -d --wait --wait-timeout 90
+    upstream=$("${native_compose[@]}" ps -q upstream)
+    downstream=$("${native_compose[@]}" ps -q downstream)
+    docker inspect "$upstream" "$downstream" | python3 -c '
+import json, sys
+upstream, downstream = json.load(sys.stdin)
+assert upstream["Config"]["Labels"]["io.codeyard.runtime"] == "native"
+health = upstream["State"]["Health"]
+assert health["Status"] == "healthy"
+first_success = next(log["End"] for log in health["Log"] if log["ExitCode"] == 0)
+assert downstream["State"]["Running"] and downstream["State"]["StartedAt"] >= first_success'
+    "${native_compose[@]}" down
+    break
+done
