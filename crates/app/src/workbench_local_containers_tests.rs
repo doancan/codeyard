@@ -352,6 +352,25 @@ fn cleanup_rechecks_untagged_images_after_preview(cx: &mut gpui::TestAppContext)
     assert_eq!(docker(&["image", "inspect", "-f", "{{.Id}}", "snapshot:current"]), current);
     assert_eq!(docker(&["inspect", "-f", "{{.Image}}", &holder]), held);
     assert_eq!(docker(&["run", "--rm", "--network", "none", &held, "cat", "/version"]), "held");
+
+    let reference = wb.read_with(cx, |w, _| {
+        w.remote.docker.local.inventory.as_ref().unwrap().images.iter().find(|row| row.name.ends_with("snapshot:keep")).unwrap().name.clone()
+    });
+    let press = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, Box::leak(format!("image-inspect-{reference}").into_boxed_str()));
+    press(cx, "image-remove");
+    let (_, detail) = cx.pending_prompt().expect("image removal confirmation");
+    assert!(detail.contains(&reference));
+    docker(&["tag", &current, &reference]);
+    cx.simulate_prompt_answer("Remove image");
+    crate::qa_integration_tests::wait_secs(cx, 10, "stale removal rejected", |cx| {
+        wb.read_with(cx, |w, _| w.remote.docker.local.error.as_deref().is_some_and(|error| error.contains("image reference changed")))
+    });
+    assert_eq!(docker(&["image", "inspect", "-f", "{{.Id}}", &reference]), current);
 }
 
 #[gpui::test]
