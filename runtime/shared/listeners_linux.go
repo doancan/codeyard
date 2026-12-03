@@ -14,8 +14,8 @@ import (
 func WorkloadListeners(dir string) (reply ControlReply) {
 	sockets := map[string]bool{}
 	type listener struct {
-		port uint16
-		ipv6 bool
+		port           uint16
+		ipv6, wildcard bool
 	}
 	listeners := map[string]listener{}
 	datagrams := map[string]UDPSocket{}
@@ -44,9 +44,9 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 					if !ok {
 						continue
 					}
-					switch address {
-					case "00000000", "0100007F", "00000000000000000000000000000000", "00000000000000000000000001000000":
-					default:
+					wildcard := strings.Trim(address, "0") == ""
+					connectedUDP := strings.HasPrefix(proto, "udp") && strings.Trim(fields[2], "0:") != ""
+					if !wildcard && address != "0100007F" && address != "00000000000000000000000001000000" && !connectedUDP {
 						continue
 					}
 					n, err := strconv.ParseUint(port, 16, 16)
@@ -55,11 +55,11 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 					}
 					switch {
 					case strings.HasPrefix(proto, "tcp") && fields[3] == "0A":
-						listeners[fields[9]] = listener{uint16(n), ipv6}
+						listeners[fields[9]] = listener{uint16(n), ipv6, wildcard}
 					case strings.HasPrefix(proto, "udp"):
 						inode, err := strconv.ParseUint(fields[9], 10, 64)
 						if err == nil && inode != 0 {
-							datagrams[fields[9]] = UDPSocket{IPv6: ipv6, Port: uint16(n), Inode: inode, Connected: strings.Trim(fields[2], "0:") != ""}
+							datagrams[fields[9]] = UDPSocket{Wildcard: wildcard, IPv6: ipv6, Port: uint16(n), Inode: inode, Connected: connectedUDP}
 						}
 					}
 				}
@@ -90,6 +90,9 @@ func WorkloadListeners(dir string) (reply ControlReply) {
 	}
 	for inode, port := range listeners {
 		if sockets[inode] {
+			if port.wildcard {
+				reply.WildcardTCP = append(reply.WildcardTCP, WildcardTCP{Port: port.port, IPv6: port.ipv6})
+			}
 			if port.ipv6 {
 				reply.ListeningTCP6 = append(reply.ListeningTCP6, port.port)
 			} else {

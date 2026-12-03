@@ -11,6 +11,7 @@ import time
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("engine")
 parser.add_argument("--ipv6", action="store_true")
+parser.add_argument("--interface-address", help="non-loopback engine address to probe")
 args = parser.parse_args()
 engine = args.engine
 family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
@@ -28,11 +29,11 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family) as occupied:
     occupied.listen()
     port = occupied.getsockname()[1]
 
-    def await_echo():
+    def await_echo(address=loopback):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             try:
-                with socket.create_connection((loopback, port), timeout=2) as client:
+                with socket.create_connection((address, port), timeout=2) as client:
                     client.sendall(b"vm-host\n")
                     if client.makefile("rb").readline() == b"vm-host\n":
                         return
@@ -40,6 +41,27 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family) as occupied:
                 pass
             time.sleep(0.1)
         raise RuntimeError("guest listener did not become reachable on host loopback")
+
+    def udp_echo(address):
+        with socket.socket(family, socket.SOCK_DGRAM) as udp:
+            udp.settimeout(1)
+            udp.connect(socket.getaddrinfo(address, port, family, socket.SOCK_DGRAM)[0][4])
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                udp.send(b"first")
+                try:
+                    if udp.recv(64) == b"first":
+                        break
+                except (socket.timeout, ConnectionRefusedError):
+                    pass
+            else:
+                raise RuntimeError("guest UDP server unreachable")
+            # BusyBox connects the bound socket to the first client. Allow
+            # rediscovery before checking that the association still works.
+            time.sleep(2)
+            for payload in (b"second", bytes(range(256)) * 4):
+                udp.send(payload)
+                assert udp.recv(2048) == payload
 
     def await_release(kind=socket.SOCK_STREAM):
         deadline = time.monotonic() + 10
@@ -80,25 +102,15 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family) as occupied:
                 assert client.makefile("rb").read(4) == b"host"
         occupied.close()
         await_echo()
-        with socket.socket(family, socket.SOCK_DGRAM) as udp:
-            udp.settimeout(1)
-            udp.connect((loopback, port))
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                udp.send(b"first")
-                try:
-                    if udp.recv(64) == b"first":
-                        break
-                except (TimeoutError, ConnectionRefusedError):
-                    pass
+        if args.interface_address:
+            try:
+                other = socket.create_connection((args.interface_address, port), timeout=1)
+            except OSError:
+                pass
             else:
-                raise RuntimeError("guest UDP server unreachable")
-            # BusyBox connects the bound socket to the first client. Allow
-            # rediscovery before checking that the association still works.
-            time.sleep(2)
-            for payload in (b"second", bytes(range(256)) * 4):
-                udp.send(payload)
-                assert udp.recv(2048) == payload
+                other.close()
+                raise RuntimeError("loopback-only service accepted a non-loopback connection")
+        udp_echo(loopback)
         run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/udp.pid)"')
         await_release(socket.SOCK_DGRAM)
         await_echo()
@@ -118,6 +130,16 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family) as occupied:
         compose = [str(Path(engine).with_name("codeyard-compose")), "-p", "hostcheck", "-f", str(compose_file)]
         run(*compose, "up", "-d")
         await_echo()
+        if args.interface_address:
+            await_echo(args.interface_address)
+            if not args.ipv6:
+                response = run("docker", "run", "--rm", "--label", "io.codeyard.runtime=dedicated",
+                               "alpine", "sh", "-ec", 'echo external | nc -w 3 "$1" "$2"',
+                               "sh", args.interface_address, str(port))
+                assert response == "external"
+            web = run(*compose, "ps", "-q", "echo")
+            run("docker", "exec", "-d", web, "nc", "-u", "-l", "-s", wildcard, "-p", str(port), "-e", "/bin/cat")
+            udp_echo(args.interface_address)
         run(*compose, "down", "-t", "0")
         await_release()
         print(f"{loopback}: TCP and UDP shared a host port, datagrams survived rediscovery, and listeners closed on exit")

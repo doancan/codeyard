@@ -17,6 +17,7 @@ type servicePort struct {
 
 type serviceTarget struct {
 	container, clusterIP string
+	wildcard             bool
 }
 
 type localService struct {
@@ -33,7 +34,7 @@ func (s localService) close() {
 }
 
 func publishVMHostPorts(socket, container string, done <-chan struct{}) {
-	knownUDP := map[uint64]uint16{}
+	knownUDP := map[uint64]shared.UDPSocket{}
 	publishGuestServices(socket, done, time.Second, func(ctx context.Context) (map[servicePort]serviceTarget, error) {
 		result, err := sendWorkloadControl(ctx, socket, container, shared.Control{Action: "listeners"})
 		if err != nil {
@@ -46,14 +47,23 @@ func publishVMHostPorts(socket, container string, done <-chan struct{}) {
 		for _, port := range result.ListeningTCP6 {
 			ports[servicePort{number: port, ipv6: true}] = serviceTarget{container: container}
 		}
+		for _, s := range result.WildcardTCP {
+			ports[servicePort{number: s.Port, ipv6: s.IPv6}] = serviceTarget{container: container, wildcard: true}
+		}
 		// A datagram server may connect its bound socket to a client. Keep
 		// that socket reachable, but do not publish outbound connected clients.
-		current := make(map[uint64]uint16, len(result.UDPSockets))
+		current := make(map[uint64]shared.UDPSocket, len(result.UDPSockets))
 		for _, s := range result.UDPSockets {
-			if !s.Connected || knownUDP[s.Inode] == s.Port {
-				current[s.Inode] = s.Port
-				ports[servicePort{number: s.Port, udp: true, ipv6: s.IPv6}] = serviceTarget{container: container}
+			if s.Connected {
+				prev, ok := knownUDP[s.Inode]
+				if !ok || prev.Port != s.Port || prev.IPv6 != s.IPv6 {
+					continue
+				}
+				s.Wildcard = prev.Wildcard
 			}
+			current[s.Inode] = s
+			key := servicePort{number: s.Port, udp: true, ipv6: s.IPv6}
+			ports[key] = serviceTarget{container: container, wildcard: s.Wildcard || ports[key].wildcard}
 		}
 		knownUDP = current
 		return ports, nil
@@ -98,20 +108,26 @@ func publishGuestServices(socket string, done <-chan struct{}, interval time.Dur
 			if target == (serviceTarget{}) || active[port].listener != nil {
 				continue
 			}
-			family, loopback := "4", net.IPv4(127, 0, 0, 1)
+			family, bindIP := "4", net.IPv4(127, 0, 0, 1)
 			if port.ipv6 {
-				family, loopback = "6", net.IPv6loopback
+				family, bindIP = "6", net.IPv6loopback
 			}
-			req := shared.Request{Forward: port.number, ID: target.container, ServiceIP: target.clusterIP, ForwardIPv6: port.ipv6, UDP: port.udp}
+			if target.wildcard {
+				bindIP = net.IPv4zero
+				if port.ipv6 {
+					bindIP = net.IPv6zero
+				}
+			}
+			req := shared.Request{ForwardWildcard: target.wildcard, Forward: port.number, ID: target.container, ServiceIP: target.clusterIP, ForwardIPv6: port.ipv6, UDP: port.udp}
 			if port.udp {
-				ln, err := net.ListenUDP("udp"+family, &net.UDPAddr{IP: loopback, Port: int(port.number)})
+				ln, err := net.ListenUDP("udp"+family, &net.UDPAddr{IP: bindIP, Port: int(port.number)})
 				if err == nil {
 					active[port] = localService{target: target, listener: ln}
 					go serveUDP(ln, socket, req)
 				}
 				continue
 			}
-			ln, err := net.Listen("tcp"+family, net.JoinHostPort(loopback.String(), strconv.Itoa(int(port.number))))
+			ln, err := net.Listen("tcp"+family, net.JoinHostPort(bindIP.String(), strconv.Itoa(int(port.number))))
 			if err != nil {
 				continue
 			}

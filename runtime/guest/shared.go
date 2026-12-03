@@ -528,14 +528,22 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 
 func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Request, dedicated bool) bool {
 	if dedicated && req.Forward != 0 {
-		network, family, loopback := "tcp", "4", "127.0.0.1"
+		network, family, destination := "tcp", "4", "127.0.0.1"
 		if req.ForwardIPv6 {
-			family, loopback = "6", "::1"
+			family, destination = "6", "::1"
 		}
 		if req.UDP {
 			network = "udp"
 		}
-		peer, err := net.DialTimeout(network+family, net.JoinHostPort(loopback, strconv.Itoa(int(req.Forward))), 2*time.Second)
+		if req.ForwardWildcard {
+			// Dial a non-loopback guest address so a later loopback-only bind
+			// cannot receive LAN traffic while the host reconciles its listeners.
+			destination = uplinkAddress(req.ForwardIPv6)
+			if destination == "" {
+				return true
+			}
+		}
+		peer, err := net.DialTimeout(network+family, net.JoinHostPort(destination, strconv.Itoa(int(req.Forward))), 2*time.Second)
 		if err != nil {
 			return true
 		}
