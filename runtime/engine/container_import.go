@@ -363,7 +363,17 @@ func importNetworkSettings(peer importPeer, cfg *spec, points map[string]json.Ra
 	cfg.NetworkingConfig.EndpointsConfig = map[string]*endpoint{}
 	for _, name := range slices.Sorted(maps.Keys(points)) {
 		data := points[name]
-		if name == "none" || name == "default" || name == "bridge" {
+		if name == "bridge" {
+			var ep endpoint
+			if err := json.Unmarshal(data, &ep); err != nil {
+				return nil, err
+			}
+			if ep.MacAddress != "" {
+				cfg.NetworkingConfig.EndpointsConfig[name] = &endpoint{MacAddress: ep.MacAddress}
+			}
+			continue
+		}
+		if name == "none" || name == "default" {
 			continue
 		}
 		var ep struct {
@@ -407,7 +417,7 @@ func importNetworkSettings(peer importPeer, cfg *spec, points map[string]json.Ra
 		if mode == source.ID {
 			cfg.HostConfig.NetworkMode = name
 		}
-		requested := &endpoint{Aliases: ep.Aliases}
+		requested := &endpoint{Aliases: ep.Aliases, MacAddress: ep.MacAddress}
 		if ep.IPAMConfig != nil {
 			requested.IPAMConfig = &addressRequest{ep.IPAMConfig.IPv4Address, ep.IPAMConfig.IPv6Address}
 		}
@@ -415,7 +425,7 @@ func importNetworkSettings(peer importPeer, cfg *spec, points map[string]json.Ra
 		networks = append(networks, source.resourceRequest)
 	}
 	if len(networks) > 0 {
-		if _, ok := points["bridge"]; ok {
+		if _, ok := points["bridge"]; ok && cfg.NetworkingConfig.EndpointsConfig["bridge"] == nil {
 			cfg.NetworkingConfig.EndpointsConfig["bridge"] = &endpoint{}
 		}
 	}

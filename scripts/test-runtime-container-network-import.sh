@@ -26,7 +26,7 @@ fi
 
 "${src[@]}" network create --attachable --internal -o com.docker.network.driver.mtu=1380 --subnet 10.214.2.0/24 --label purpose=transfer "$net" >/dev/null
 "${src[@]}" network create --subnet 10.214.4.0/24 "$extra" >/dev/null
-id=$("${src[@]}" run -d --network "$net" --network-alias endpoint --ip 10.214.2.57 --label io.codeyard.runtime=shared busybox:1.37 sh -ec 'echo migrated >/tmp/page; exec httpd -f -p 8090 -h /tmp')
+id=$("${src[@]}" run -d --network "$net" --network-alias endpoint --mac-address 02:42:ab:cd:00:01 --ip 10.214.2.57 --label io.codeyard.runtime=shared busybox:1.37 sh -ec 'echo migrated >/tmp/page; exec httpd -f -p 8090 -h /tmp')
 "${src[@]}" network connect --alias second-endpoint --ip 10.214.4.58 "$extra" "$id"
 "${src[@]}" exec "$id" wget -qO- http://127.0.0.1:8090/page || { "${src[@]}" logs "$id"; exit 1; }
 "$engine" start
@@ -46,6 +46,13 @@ test "$(docker network inspect -f '{{.Internal}} {{index .Labels "purpose"}}' "$
 test "$(docker network inspect -f '{{.Attachable}}' "$net")" = true
 test "$(docker network inspect -f '{{index .Options "com.docker.network.driver.mtu"}}' "$net")" = 1380
 docker start "$new" >/dev/null
+for network in "$net" "$extra"; do
+    format="{{(index .NetworkSettings.Networks \"$network\").MacAddress}}"
+    expected=$("${src[@]}" inspect -f "$format" "$id")
+    test -n "$expected"
+    test "$(docker inspect -f "$format" "$new")" = "$expected"
+    docker exec "$new" sh -ec 'grep -Fx "$1" /sys/class/net/*/address' sh "$expected"
+done
 dev=$(docker exec "$new" ip -o -4 addr show | awk '$4 ~ /^10[.]214[.]2[.]57\// {print $2}')
 test "$(docker exec "$new" cat "/sys/class/net/${dev%%@*}/mtu")" = 1380
 docker exec "$new" wget -qO- http://127.0.0.1:8090/page || { docker logs "$new"; exit 1; }
