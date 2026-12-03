@@ -940,8 +940,8 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     crate::qa_integration_tests::wait_secs(cx, 120, "bundled Alpine scan report", |cx| cx.debug_bounds("open-scan-0").is_some());
     let bundled_id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().images.iter().find(|row| row.bundled).unwrap().id.clone());
     let dir = store.join("scans").join(bundled_id.trim_start_matches("sha256:"));
-    let file = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path().join("report.json");
-    let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(file).unwrap()).unwrap();
+    let scan_dir = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+    let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(scan_dir.join("report.json")).unwrap()).unwrap();
     let target = &report["source"]["target"];
     assert_ne!(target["imageID"].as_str().unwrap(), bundled_id);
     let digest = &target["layers"][0]["digest"];
@@ -949,6 +949,19 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let labels = layer_labels(cx);
     assert!(!labels.is_empty());
     assert!(labels.iter().all(|s| s.ends_with(" · Layer 1")));
+    let sbom = std::fs::read(scan_dir.join("sbom.cdx.json")).unwrap();
+    let scan_name = scan_dir.file_name().unwrap().to_str().unwrap();
+    let downloads = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap().join("Downloads"));
+    let first = downloads.join(format!("scan-{scan_name}.cdx.json"));
+    let second = downloads.join(format!("scan-{scan_name} (2).cdx.json"));
+    assert!(!first.exists() && !second.exists());
+    for path in [&first, &second] {
+        press(cx, "download-sbom-0");
+        crate::qa_integration_tests::wait_secs(cx, 10, "selected SBOM saved in Downloads", |_| std::fs::read(path).is_ok_and(|contents| contents == sbom));
+    }
+    assert_eq!(std::fs::read(&first).unwrap(), sbom);
+    std::fs::remove_file(first).unwrap();
+    std::fs::remove_file(second).unwrap();
     press(cx, "open-sbom-0");
     crate::qa_integration_tests::wait_secs(cx, 10, "bundled Alpine SBOM opened in editor", |cx| {
         wb.read_with(cx, |w, cx| {
