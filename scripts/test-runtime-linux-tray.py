@@ -87,6 +87,15 @@ def test(bundle, stage):
         run(engine, "engine", "stop")
         wait(lambda: ("Runtime stopped",) in labels(), "stopped engine in tray")
         assert not Path(os.environ["DOCKER_HOST"][7:]).exists()
+        click("Quit menu")
+        wait(lambda: not items(), "offline menu closed")
+        run(engine, "start-at-login", "enable")
+        entry = stage / "config/autostart/dev.codeyard.runtime.desktop"
+        run("gio", "launch", entry)
+        wait(lambda: ("Runtime stopped",) in labels(), "login entry restored only the tray")
+        run("gio", "launch", entry)
+        assert not Path(os.environ["DOCKER_HOST"][7:]).exists()
+        run(engine, "start-at-login", "disable")
         click("Start runtime")
         wait(lambda: ("Shared VM awake",) in labels(), "single tray after restarting the engine", 90)
         cid = run("docker", "run", "-d", "--name", "tray-worker", "--label", "com.docker.compose.project=tray-project",

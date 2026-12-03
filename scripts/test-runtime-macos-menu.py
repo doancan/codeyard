@@ -1,6 +1,7 @@
 """Inspect the engine-owned macOS status item in a private store. Requires Accessibility access."""
 import argparse
 import os
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,10 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
     subprocess.run(["xcrun", "swiftc", source, "-o", probe], check=True)
     server = subprocess.Popen([helpers / "codeyard-runtime-engine", "serve"], env=env)
     client = [helpers / "docker", "--host", f"unix://{store}/docker.sock"]
+    login_label = f"dev.codeyard.test.stopped-menu.{os.getpid()}"
+    domain = f"gui/{os.getuid()}"
+    login_loaded = False
+
     def menu_pids():
         processes = subprocess.check_output(["ps", "-ax", "-o", "pid=,args="], text=True)
         helper = helpers.parent / "Helpers/Codeyard Runtime.app/Contents/MacOS/codeyard-runtime-menu"
@@ -68,6 +73,29 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
         server.wait(timeout=40)
         check("Runtime stopped", "Start runtime")
         assert not (store / "docker.sock").exists()
+        check("--press", "Quit menu")
+        deadline = time.monotonic() + 10
+        while menu_pids() and time.monotonic() < deadline:
+            time.sleep(.1)
+        assert not menu_pids()
+        # Use the generated LaunchAgent under a temporary label in this GUI session.
+        subprocess.run([engine, "start-at-login", "enable"], env=dict(env, HOME=tmp), check=True)
+        job = plistlib.loads((root / "Library/LaunchAgents/dev.codeyard.runtime.plist").read_bytes())
+        job["Label"] = login_label
+        job["EnvironmentVariables"]["CODEYARD_CONFIG_DIR"] = tmp
+        plist = root / f"{login_label}.plist"
+        plist.write_bytes(plistlib.dumps(job))
+        subprocess.run(["launchctl", "bootstrap", domain, plist], check=True)
+        login_loaded = True
+        deadline = time.monotonic() + 15
+        while not menu_pids() and time.monotonic() < deadline:
+            time.sleep(.1)
+        menus = menu_pids()
+        assert len(menus) == 1
+        check("Runtime stopped", "Start runtime")
+        assert not (store / "docker.sock").exists()
+        # A second login activation must return with both output pipes released.
+        subprocess.run([engine, "serve"], env=env, capture_output=True, timeout=5, check=True)
         check("--press", "Start runtime")
         old = menus[0]
         deadline = time.monotonic() + 30
@@ -80,6 +108,8 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="cy-menu-") as tmp:
         check("Shared VM awake", "1 running")
         assert subprocess.check_output(client + ["inspect", "-f", "{{.State.Status}}", held], text=True).strip() == "running"
     finally:
+        if login_loaded:
+            subprocess.run(["launchctl", "bootout", f"{domain}/{login_label}"], check=True)
         subprocess.run([helpers / "codeyard-runtime-engine", "shutdown"], env=env, timeout=40)
         if server.poll() is None:
             server.terminate()

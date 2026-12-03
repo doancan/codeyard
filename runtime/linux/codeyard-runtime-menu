@@ -237,6 +237,10 @@ class Tray:
 
 if __name__ == "__main__" and Gtk.init_check()[0]:
     with (Path(os.environ["CODEYARD_RUNTIME_STORE"]) / "desktop-menu.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        held_login = os.environ.get("CODEYARD_MENU_HELD") == "true"
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if held_login else 0))
+        except BlockingIOError:
+            sys.exit(0)  # The existing item already represents this stopped store.
         tray = Tray()
         Gtk.main()
