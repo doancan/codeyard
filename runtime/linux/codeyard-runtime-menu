@@ -55,6 +55,7 @@ class Tray:
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.pending = False
         self.rows = None
+        self.vm_status = None
         self.menu = Gtk.Menu()
         if Indicator:
             store = hashlib.sha256(os.fsencode(sys.argv[1])).hexdigest()[:12]
@@ -94,16 +95,18 @@ class Tray:
     def refresh(self):
         if not self.pending:
             self.pending = True
-            self.call(lambda: request("/containers/json"), self.updated)
+            self.call(lambda: (request("/containers/json"), request("/codeyard/engine-status")), self.updated)
         return True
 
-    def updated(self, rows, error):
+    def updated(self, result, error):
         self.pending = False
+        rows, vm_status = result if result else ([], None)
         entries = None if error else sorted(
             ((r.get("Labels") or {}).get("com.docker.compose.project", ""),
              (r["Names"] or [r["Id"]])[0].lstrip("/"), r["Id"]) for r in rows)
-        if entries != self.rows:
+        if entries != self.rows or vm_status != self.vm_status:
             self.rows = entries
+            self.vm_status = vm_status
             self.render(entries)
         return False
 
@@ -125,6 +128,13 @@ class Tray:
         else:
             summary = tr("Runtime idle", "Runtime boşta")
         self.item(self.menu, summary).set_sensitive(False)
+        if self.vm_status:
+            awake = self.vm_status["sharedVM"] == "awake"
+            shared = tr("Shared VM awake", "Paylaşılan VM çalışıyor") if awake else tr("Shared VM asleep", "Paylaşılan VM uykuda")
+            self.item(self.menu, shared).set_sensitive(False)
+            dedicated = self.vm_status["dedicatedVMs"]
+            if dedicated:
+                self.item(self.menu, tr(f"Dedicated VMs: {dedicated}", f"Ayrı VM sayısı: {dedicated}")).set_sensitive(False)
         groups = {"": self.menu}
         for project, name, cid in entries or []:
             if project not in groups:
