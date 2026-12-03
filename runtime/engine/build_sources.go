@@ -13,8 +13,12 @@ import (
 )
 
 // A successful push makes this particular tag resolvable through the registry.
-func registryPublication(dir, manifest string, tag name.Tag) (string, error) {
-	hash, err := sha256File(manifest)
+func (r imageRecord) registryPublication(dir string, tag name.Tag) (string, error) {
+	if r.ID == bundledAlpineID && r.Manifest == "" {
+		// Bundled aliases reference the packaged Alpine layer, outside the OCI store.
+		return filepath.Join(dir, ".bundled-publications", digestName(tag.Name())), nil
+	}
+	hash, err := sha256File(r.Manifest)
 	if err != nil {
 		return "", err
 	}
@@ -54,8 +58,8 @@ func prepareBuildSources(input, dir string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if r.Manifest != "" {
-			marker, err := registryPublication(dir, r.Manifest, ref)
+		if r.Manifest != "" || r.ID == bundledAlpineID {
+			marker, err := r.registryPublication(dir, ref)
 			if err != nil {
 				return false, err
 			}

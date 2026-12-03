@@ -556,10 +556,10 @@ func pushImage(ctx context.Context, dir string, target name.Tag, auth remote.Opt
 			return record, digest.String(), fmt.Errorf("pushed %s but could not record registry transport: %w", target.Name(), err)
 		}
 	}
-	if record.Manifest != "" {
+	if record.Manifest != "" || record.ID == bundledAlpineID {
 		// Track the manifest/tag pair. A concurrent retag must
 		// not turn the replacement image into a registry-backed source.
-		file, err := registryPublication(dir, record.Manifest, target)
+		file, err := record.registryPublication(dir, target)
 		if err == nil {
 			err = os.MkdirAll(filepath.Dir(file), 0700)
 		}
