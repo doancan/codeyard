@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"syscall"
 )
 
 // Only the server holding engine.lock owns a status item. Headless and
@@ -25,6 +26,7 @@ func startMenu(exe, root, socket string) func() {
 		return func() {}
 	}
 	cmd := exec.Command(helper, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_STORE="+root)
 	cmd.Stderr = os.Stderr
 	life, err := cmd.StdinPipe()

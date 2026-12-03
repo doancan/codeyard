@@ -52,12 +52,19 @@ def test(bundle, stage):
     editor_pid = None
     try:
         run(engine, "start")
-        address = wait(items, "Xfce tray registration")[0]
-        service, _, path = address.partition("/")
-        item = bus.get_object(service, "/" + path)
-        menu_path = dbus.Interface(item, dbus.PROPERTIES_IFACE).Get("org.kde.StatusNotifierItem", "Menu")
-        menu = dbus.Interface(bus.get_object(service, menu_path), "com.canonical.dbusmenu")
+        def current_menu():
+            addresses = items()
+            if len(addresses) != 1:
+                return None
+            service, _, path = addresses[0].partition("/")
+            item = bus.get_object(service, "/" + path)
+            menu_path = dbus.Interface(item, dbus.PROPERTIES_IFACE).Get("org.kde.StatusNotifierItem", "Menu")
+            return dbus.Interface(bus.get_object(service, menu_path), "com.canonical.dbusmenu")
+
         def labels():
+            menu = current_menu()
+            if menu is None:
+                return {}
             _, root = menu.GetLayout(0, -1, ["label"])
             result = {}
             def visit(node, parent):
@@ -73,10 +80,15 @@ def test(bundle, stage):
 
         def click(*path):
             entry = wait(lambda: labels().get(path), str(path))
-            menu.Event(dbus.Int32(entry), "clicked", dbus.Int32(0, variant_level=1), dbus.UInt32(0))
+            current_menu().Event(dbus.Int32(entry), "clicked", dbus.Int32(0, variant_level=1), dbus.UInt32(0))
 
         wait(lambda: ("Runtime idle",) in labels(), "idle status")
         wait(lambda: ("Shared VM asleep",) in labels(), "cold shared VM")
+        run(engine, "engine", "stop")
+        wait(lambda: ("Runtime stopped",) in labels(), "stopped engine in tray")
+        assert not Path(os.environ["DOCKER_HOST"][7:]).exists()
+        click("Start runtime")
+        wait(lambda: ("Shared VM awake",) in labels(), "single tray after restarting the engine", 90)
         cid = run("docker", "run", "-d", "--name", "tray-worker", "--label", "com.docker.compose.project=tray-project",
                   "--label", "io.codeyard.runtime=shared", "--network", "none", "alpine", "sleep", "180")
         wait(lambda: ("Shared VM awake",) in labels(), "shared VM in use")
