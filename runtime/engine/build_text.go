@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	"codeyard/runtime/internal/buildshell"
 
@@ -26,11 +27,15 @@ func (x dockerfileExpansion) charge(size int64) error {
 	if x.remaining == nil {
 		return nil
 	}
-	if size > *x.remaining {
-		return fmt.Errorf("native build exceeds 256 MiB of expanded and inherited text")
+	for {
+		left := atomic.LoadInt64(x.remaining)
+		if size > left {
+			return fmt.Errorf("native build exceeds 256 MiB of expanded and inherited text")
+		}
+		if atomic.CompareAndSwapInt64(x.remaining, left, left-size) {
+			return nil
+		}
 	}
-	*x.remaining -= size
-	return nil
 }
 
 func nativeExpansion(escape rune, remaining *int64) dockerfileExpansion {
