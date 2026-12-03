@@ -25,6 +25,14 @@ struct ReportEntry {
     path: PathBuf,
     sbom: Option<PathBuf>,
     created: String,
+    summary: Option<ScanSummary>,
+}
+
+#[derive(Deserialize)]
+struct ScanSummary {
+    total: usize,
+    fixable: usize,
+    severities: std::collections::BTreeMap<String, usize>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +130,17 @@ fn verified_layer_instructions(encoded: &str, image_id: &str, layers: &[String])
     Some(if instructions.len() == layers.len() { instructions } else { Vec::new() })
 }
 
+fn severity_rank(level: &str) -> usize {
+    match level {
+        "Critical" => 0,
+        "High" => 1,
+        "Medium" => 2,
+        "Low" => 3,
+        "Negligible" => 4,
+        _ => 5,
+    }
+}
+
 fn reports(id: &str, run: bool) -> Result<Reports, String> {
     let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
     let invoke = |args: &[&str]| {
@@ -159,14 +178,7 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
             }
         }
         findings = report.matches;
-        findings.sort_by_key(|f| match f.vulnerability.severity.as_str() {
-            "Critical" => 0,
-            "High" => 1,
-            "Medium" => 2,
-            "Low" => 3,
-            "Negligible" => 4,
-            _ => 5,
-        });
+        findings.sort_by_key(|f| severity_rank(&f.vulnerability.severity));
     }
     let fixable_count = findings.iter().filter(|f| !f.vulnerability.fix_versions().is_empty()).count();
     Ok(Reports { history, layers, instructions, matches_build_image, fixable_count, findings })
@@ -373,7 +385,22 @@ impl Workbench {
                     .detach();
                 }));
             }
-            view = view.child(row.child(entry.created.clone()));
+            let mut summary = entry.created.clone();
+            if let Some(counts) = &entry.summary {
+                let mut levels: Vec<_> = counts.severities.iter().collect();
+                levels.sort_by_key(|(name, _)| severity_rank(name));
+                summary.push_str(" · ");
+                summary.push_str(&crate::i18n::tf("{} matches · {} with a fix", &[&counts.total, &counts.fixable]));
+                for (level, n) in levels {
+                    summary.push_str(&format!(" · {level} {n}"));
+                }
+            }
+            view = view.child(row.child(div().relative().child(summary.clone()).child(crate::a11y_controls::said(
+                surface,
+                format!("scan-history-summary-{i}"),
+                accesskit::Role::Label,
+                summary,
+            ))));
         }
         view
     }

@@ -845,6 +845,15 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     press(cx, "image-back");
     press(cx, "runtime-tab-5");
     let matches = report["matches"].as_array().unwrap();
+    let fixable = matches.iter().filter(|m| m["vulnerability"]["fix"]["versions"].as_array().is_some_and(|v| !v.is_empty())).count();
+    let mut expected = format!(" · {} matches · {fixable} with a fix", matches.len());
+    for level in severity.iter().chain(["Unknown"].iter()) {
+        let count = matches.iter().filter(|m| m["vulnerability"]["severity"] == *level).count();
+        if count > 0 {
+            expected.push_str(&format!(" · {level} {count}"));
+        }
+    }
+    assert!(cx.update(|w, a| crate::a11y_controls::snapshot(w, a).iter().any(|n| n.label.ends_with(&expected))));
     let diff_ids = config["rootfs"]["diff_ids"].as_array().unwrap();
     let mut observed_layers = std::collections::BTreeSet::new();
     let mut checked_description = false;
