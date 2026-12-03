@@ -276,7 +276,9 @@ final class RuntimeMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 guard CommandLine.arguments.count == 3 else { exit(2) }
 guard let root = ProcessInfo.processInfo.environment["CODEYARD_RUNTIME_STORE"] else { exit(2) }
 let menuLock = open(URL(fileURLWithPath: root).appendingPathComponent("desktop-menu.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-guard menuLock >= 0 && flock(menuLock, LOCK_EX) == 0 else { exit(1) }
+guard menuLock >= 0 else { exit(1) }
+let heldLogin = ProcessInfo.processInfo.environment["CODEYARD_MENU_HELD"] == "true"
+if flock(menuLock, heldLogin ? LOCK_EX | LOCK_NB : LOCK_EX) != 0 { exit(heldLogin && errno == EWOULDBLOCK ? 0 : 1) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let delegate = RuntimeMenu(socket: CommandLine.arguments[1], editor: URL(fileURLWithPath: CommandLine.arguments[2]))

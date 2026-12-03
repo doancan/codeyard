@@ -1147,8 +1147,16 @@ func serve(root string, args []string) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("another Codeyard Runtime server owns this store: %w", err)
 	}
-	if stopped, err := engineStopped(root); stopped || err != nil {
+	exe, err := os.Executable()
+	if err != nil {
 		return err
+	}
+	if stopped, err := engineStopped(root); err != nil {
+		return err
+	} else if stopped {
+		closeMenuPipe := startMenu(exe, root, path, true)
+		closeMenuPipe()
+		return nil
 	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
@@ -1169,10 +1177,6 @@ func serve(root string, args []string) error {
 		return err
 	}
 	defer listener.Close()
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	e := &engine{root: root, runner: filepath.Join(filepath.Dir(exe), "codeyard-runtime"), containers: make(map[string]*container)}
 	defer e.closeGuests()
 	if err := e.load(); err != nil {
@@ -1210,7 +1214,7 @@ func serve(root string, args []string) error {
 		fmt.Fprintln(os.Stderr, "start Finder:", finderErr)
 	}
 	defer stopFinder()
-	stopMenu := startMenu(exe, root, path)
+	stopMenu := startMenu(exe, root, path, false)
 	defer stopMenu()
 	err = server.Serve(listener)
 	if err != http.ErrServerClosed {
