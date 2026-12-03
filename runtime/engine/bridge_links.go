@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -106,4 +107,22 @@ func (e *engine) rememberRemovedLinkTarget(target *container) error {
 		}
 	}
 	return nil
+}
+
+func (e *engine) removeBridgeLink(c *container, alias string) (int, error) {
+	previous := c.BridgeLinks
+	links := slices.DeleteFunc(slices.Clone(previous), func(link bridgeLink) bool { return link.Alias == alias })
+	if len(links) == len(previous) {
+		return 404, fmt.Errorf("no such link: %s/%s", c.Name, alias)
+	}
+	c.BridgeLinks = links
+	if err := e.writeContainerHosts(c); err != nil {
+		c.BridgeLinks = previous
+		return 500, err
+	}
+	if err := e.save(c); err != nil {
+		c.BridgeLinks = previous
+		return 500, errors.Join(err, e.writeContainerHosts(c))
+	}
+	return 204, nil
 }
