@@ -2,6 +2,7 @@ package main
 
 import (
 	"codeyard/runtime/shared"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,13 +46,19 @@ func (e *engine) controlWorkload(c *container, op shared.Control) (result shared
 	} else if !c.supportsWorkloadControls() {
 		return result, fmt.Errorf("operation requires a shared container")
 	}
-	conn, err := net.DialTimeout("unix", socket, time.Second)
+	return sendWorkloadControl(context.Background(), socket, c.ID, op)
+}
+
+func sendWorkloadControl(ctx context.Context, socket, id string, op shared.Control) (result shared.ControlReply, err error) {
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return result, err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	err = json.NewEncoder(conn).Encode(shared.Request{ID: c.ID, Control: &op})
+	err = json.NewEncoder(conn).Encode(shared.Request{ID: id, Control: &op})
 	if err == nil {
 		err = json.NewDecoder(conn).Decode(&result)
 	}

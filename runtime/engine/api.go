@@ -489,7 +489,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.Backend = peer.Backend
 			}
 		}
-		if s.buildxWorker() {
+		if s.buildxWorker() || (c.Backend == "" && s.HostConfig.NetworkMode == "host") {
 			c.Backend = "dedicated"
 		}
 		if runtime.GOOS == "linux" {

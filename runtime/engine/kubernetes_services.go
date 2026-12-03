@@ -7,24 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
-
-	"codeyard/runtime/shared"
 )
 
-type localService struct {
-	address  string
-	listener net.Listener
-	cancel   context.CancelFunc
-}
-
-func listClusterServices(ctx context.Context, root string) (map[uint16]string, error) {
+func listClusterServices(ctx context.Context, root string) (map[uint16]serviceTarget, error) {
 	data, err := os.ReadFile(filepath.Join(root, "kubernetes", "kubeconfig"))
 	if err != nil {
 		return nil, err
@@ -89,7 +79,7 @@ func listClusterServices(ctx context.Context, root string) (map[uint16]string, e
 	if err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&list); err != nil {
 		return nil, err
 	}
-	wanted := map[uint16]string{}
+	wanted := map[uint16]serviceTarget{}
 	for _, item := range list.Items {
 		s := item.Spec
 		ip, err := netip.ParseAddr(s.ClusterIP)
@@ -101,9 +91,9 @@ func listClusterServices(ctx context.Context, root string) (map[uint16]string, e
 				continue
 			}
 			if _, exists := wanted[p.Port]; exists {
-				wanted[p.Port] = ""
+				wanted[p.Port] = serviceTarget{}
 			} else {
-				wanted[p.Port] = ip.String()
+				wanted[p.Port] = serviceTarget{clusterIP: ip.String()}
 			}
 		}
 	}
@@ -113,72 +103,7 @@ func listClusterServices(ctx context.Context, root string) (map[uint16]string, e
 // Follow Service changes for this VM lifetime. Close old clients as well as
 // listeners when a service changes its destination or loses ownership of a port.
 func publishClusterServices(root, socket string, done <-chan struct{}) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		select {
-		case <-done:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	active := map[uint16]localService{}
-	defer func() {
-		for _, service := range active {
-			service.cancel()
-			service.listener.Close()
-		}
-	}()
-	tick := time.NewTicker(3 * time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-		wanted, err := listClusterServices(ctx, root)
-		if err != nil {
-			continue
-		}
-		for port, l := range active {
-			if wanted[port] != l.address {
-				l.cancel()
-				l.listener.Close()
-				delete(active, port)
-			}
-		}
-		for port, address := range wanted {
-			if address == "" || active[port].listener != nil {
-				continue
-			}
-			ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
-			if err != nil {
-				continue
-			}
-			serviceCtx, closeService := context.WithCancel(ctx)
-			active[port] = localService{address, ln, closeService}
-			go serveClusterPort(serviceCtx, ln, socket, shared.Request{Forward: port, ServiceIP: address})
-		}
-	}
-}
-func serveClusterPort(ctx context.Context, ln net.Listener, socket string, req shared.Request) {
-	slots := make(chan struct{}, 128)
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		select {
-		case slots <- struct{}{}:
-			go func() {
-				defer func() { <-slots }()
-				stop := context.AfterFunc(ctx, func() { conn.Close() })
-				defer stop()
-				relayGuestPort(socket, req, conn.(*net.TCPConn))
-			}()
-		default:
-			conn.Close()
-		}
-	}
+	publishGuestServices(socket, done, 3*time.Second, func(ctx context.Context) (map[uint16]serviceTarget, error) {
+		return listClusterServices(ctx, root)
+	})
 }

@@ -668,6 +668,8 @@ func (e *engine) start(c *container) (err error) {
 	e.monitorHealth(c)
 	if c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
 		go publishClusterServices(e.root, c.control, c.done)
+	} else if c.Spec.HostConfig.NetworkMode == "host" {
+		go publishVMHostPorts(c.control, c.ID, c.done)
 	}
 	go func() {
 		err := cmd.Wait()
