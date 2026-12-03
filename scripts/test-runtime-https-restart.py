@@ -78,7 +78,17 @@ def verify(bundle, store):
                 expect(replacement, mode)
             run("docker", "rm", "-f", mode)
             print(f"{mode}: HTTPS via {addresses}, both restarts and conflict on {address} verified", flush=True)
-            service = 'while true; do printf "HTTP/1.0 200 OK\\r\\n\\r\\n%s\\n" "$0" | nc -l -p 8080 >/dev/null; done'
+            # A response delimited by EOF must finish while the client still has
+            # its write half open. Consume the request before closing the service.
+            service = r"""echo "$0" >/tmp/body
+cat >/tmp/respond <<'SH'
+#!/bin/sh
+while IFS= read -r line && [ "${#line}" -gt 1 ]; do :; done
+printf 'HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n'
+cat /tmp/body
+SH
+chmod +x /tmp/respond
+exec nc -ll -p 8080 -e /tmp/respond"""
             extra = ["--expose", "8080"] if mode == "shared" else ["--expose", "8001", "--expose", "8002"]
             run("docker", "run", "-d", "--label", f"io.codeyard.runtime={mode}", "--name", mode,
                 "--network", "none", *extra, "alpine", "sh", "-ec", service, mode)
