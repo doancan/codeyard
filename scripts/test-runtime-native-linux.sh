@@ -65,7 +65,7 @@ test ! -e "$tmp/store/containers/$id/native-bundle"
   echo written >/scratch/value
   test "$(cat /scratch/value)" = written
   grep -q "CapEff:.*0000000000000000" /proc/self/status'
-if docker create --network bridge --label io.codeyard.runtime=native alpine:3.22.8 true; then exit 1; fi
+if docker create --network none -p 8080 --label io.codeyard.runtime=native alpine:3.22.8 true; then exit 1; fi
 echo 'Native Linux host kernel, user, environment, writable root persistence, signals, pause, resource limits, read-only root and tmpfs verified'
 
 
