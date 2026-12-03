@@ -84,7 +84,7 @@ func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]u
 	return slices.Compact(ports), nil
 }
 
-func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge bool) {
+func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge bool, gateway6 string) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return
@@ -93,7 +93,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	// Binary yamux frames immediately follow the JSON object.
-	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: !bridge, BridgeLoopback: bridge, HostLoopbackTunnel: true, ForwardIPv6: strings.HasSuffix(network, "6"), UDP: strings.HasPrefix(network, "udp")})
+	request, err := json.Marshal(shared.Request{ID: id, HostLoopback: !bridge, BridgeLoopback: bridge, BridgeGateway6: gateway6, HostLoopbackTunnel: true, ForwardIPv6: strings.HasSuffix(network, "6"), UDP: strings.HasPrefix(network, "udp")})
 	if err != nil {
 		return
 	}

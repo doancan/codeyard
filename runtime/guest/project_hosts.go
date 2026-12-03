@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -42,8 +43,18 @@ func (h *projectHosts) refresh() error {
 	if !bytes.HasPrefix(contents, []byte("127.0.0.1 localhost\n")) {
 		return fmt.Errorf("incomplete project hosts file")
 	}
-	if h.gateway != "" && (h.keepNAT || bytes.Count(contents, []byte("\n")) > 2) && !bytes.Contains(contents, []byte(" host.docker.internal\n")) {
-		contents = append(contents, []byte(h.gateway+" host.docker.internal\n")...)
+	if h.gateway != "" && (h.keepNAT || bytes.Count(contents, []byte("\n")) > 2) {
+		row := []byte(h.gateway + " host.docker.internal\n")
+		i := bytes.Index(contents, []byte(" host.docker.internal\n"))
+		if i == -1 {
+			contents = append(contents, row...)
+		} else {
+			start := bytes.LastIndexByte(contents[:i], '\n') + 1
+			if bytes.ContainsRune(contents[start:i], ':') {
+				// Keep the existing IPv4 gateway first on dual-stack bridges.
+				contents = slices.Insert(contents, start, row...)
+			}
+		}
 	}
 	extra, err := shared.ExtraHostRows(h.extraHosts, h.gateway)
 	if err != nil {

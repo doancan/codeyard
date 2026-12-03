@@ -151,6 +151,8 @@ type container struct {
 	AdditionalNetworks                []endpoint      `json:",omitempty"`
 	trunk                             *projectTrunk
 	stopBridgeLoopback                func()
+	stopBridgeLoopback6               func()
+	bridgeGateway6                    string
 	control                           string
 	lastSample                        shared.Sample
 	signal                            func(os.Signal) error

@@ -347,6 +347,9 @@ func (e *engine) writeContainerHosts(c *container) error {
 		}
 	}
 	rows := e.hostRows(ids)
+	if gateway := e.bridgeGateway6(c); gateway != "" {
+		rows = append(rows, gateway+" host.docker.internal")
+	}
 	if host := c.Spec.Hostname; host != "" && (host != c.ID[:12] || c.Spec.Domainname != "") {
 		ip := c.IPAddress
 		if ip == "" && c.DefaultNAT {
