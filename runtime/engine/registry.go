@@ -10,11 +10,10 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
 
-func registryLogin(w http.ResponseWriter, r *http.Request) {
+func registryLogin(root string, w http.ResponseWriter, r *http.Request) {
 	var body json.RawMessage
 	if err := decode(r, &body); err != nil {
 		problem(w, 400, "invalid registry credentials")
@@ -43,7 +42,17 @@ func registryLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	round, err := transport.NewWithContext(r.Context(), reg, authn.FromConfig(credentials), remote.DefaultTransport, nil)
+	settings, err := readRegistrySettings(root)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	base, err := settings.directTransport(r.Context(), reg.RegistryStr())
+	if err != nil {
+		problem(w, 502, err)
+		return
+	}
+	round, err := transport.NewWithContext(r.Context(), reg, authn.FromConfig(credentials), base, nil)
 	if err != nil {
 		problem(w, 401, "registry authentication failed")
 		return

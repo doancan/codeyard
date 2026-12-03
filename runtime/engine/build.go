@@ -122,7 +122,7 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	mirrors, err := pullMirrors(filepath.Join(e.root, "images"))
+	settings, err := readRegistrySettings(e.root)
 	if err != nil {
 		reject(400, err)
 		return
@@ -131,12 +131,12 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	if network == "host" {
 		flags += " --allow-insecure-entitlement network.host"
 	}
-	if len(mirrors) != 0 {
-		config, err := buildkitMirrors(mirrors)
-		if err != nil {
-			reject(400, err)
-			return
-		}
+	config, err := settings.buildkitConfig()
+	if err != nil {
+		reject(400, err)
+		return
+	}
+	if config != "" {
 		if err := os.WriteFile(filepath.Join(input, "buildkitd.toml"), []byte(config), 0600); err != nil {
 			reject(500, err)
 			return

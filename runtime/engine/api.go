@@ -175,7 +175,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": machine, "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": 1, "MemTotal": 1024 << 20})
 	case path == "/auth" && method == "POST":
-		registryLogin(w, r)
+		registryLogin(e.root, w, r)
 	case path == "/build" && method == "POST":
 		e.buildImage(w, r)
 	case pruningImages:

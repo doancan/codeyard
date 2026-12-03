@@ -333,8 +333,12 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 	if ref.Name() == "index.docker.io/library/alpine:3.22.8" && wanted != "linux/arm64" {
 		return imageRecord{}, fmt.Errorf("tag reserved for bundled Alpine; choose another tag")
 	}
+	settings, err := readRegistrySettings(filepath.Dir(dir))
+	if err != nil {
+		return imageRecord{}, err
+	}
 	if ref.Context().RegistryStr() == name.DefaultRegistry && strings.HasPrefix(ref.Context().RepositoryStr(), "library/") {
-		mirrors, err := pullMirrors(dir)
+		mirrors, err := settings.mirrors()
 		if err != nil {
 			return imageRecord{}, err
 		}
@@ -347,7 +351,7 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 			if _, ok := ref.(name.Digest); ok {
 				source = repo.Digest(ref.Identifier())
 			}
-			record, err := fetchImage(ctx, dir, ref, source, wanted, mirror.Scheme+"://"+mirror.Host, progress, remote.WithAuth(authn.Anonymous), remote.WithTransport(mirrorTransport{mirror}))
+			record, err := fetchImage(ctx, dir, ref, source, wanted, mirror.Scheme+"://"+mirror.Host, progress, remote.WithAuth(authn.Anonymous), remote.WithTransport(registryOriginTransport{mirror.Host, mirror.Scheme, settings.allowsPrivate(mirror.Host)}))
 			if err == nil {
 				return record, nil
 			}
@@ -356,7 +360,11 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 			}
 		}
 	}
-	return fetchImage(ctx, dir, ref, ref, wanted, "", progress, auth)
+	base, err := settings.directTransport(ctx, ref.Context().RegistryStr())
+	if err != nil {
+		return imageRecord{}, err
+	}
+	return fetchImage(ctx, dir, ref, ref, wanted, "", progress, auth, remote.WithTransport(base))
 }
 
 func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wanted, mirror string, progress *pullProgress, options ...remote.Option) (imageRecord, error) {
@@ -519,7 +527,15 @@ func pushImage(ctx context.Context, dir string, target name.Tag, auth remote.Opt
 	if err != nil {
 		return record, "", err
 	}
-	if err := remote.Write(target, img, auth, remote.WithContext(ctx)); err != nil {
+	settings, err := readRegistrySettings(filepath.Dir(dir))
+	if err != nil {
+		return record, "", err
+	}
+	base, err := settings.directTransport(ctx, target.Context().RegistryStr())
+	if err != nil {
+		return record, "", err
+	}
+	if err := remote.Write(target, img, auth, remote.WithContext(ctx), remote.WithTransport(base)); err != nil {
 		return record, "", err
 	}
 	digest, err := img.Digest()
