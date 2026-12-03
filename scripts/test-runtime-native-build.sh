@@ -47,12 +47,33 @@ CMD ["printenv","SUMMARY"]
 DOCKERFILE
 defaults=$("$runtime" build-native -f Args "$tmp/context")
 custom=$(FORWARDED=host "$runtime" build-native -f Args --build-arg 'CLI=with space' --build-arg FORWARDED --build-arg BLANK= "$tmp/context")
+cat >"$tmp/context/Stages" <<'DOCKERFILE'
+FROM native-check:local AS Base
+ARG FLAVOR=common
+ENV ROLE=base
+CMD ["printenv","ROLE"]
+FROM base AS development
+ENV ROLE=debug-$FLAVOR
+LABEL development=yes
+FROM missing-local-stage:unused AS expensive
+RUN false
+FROM BASE AS release
+ENV ROLE=release-$FLAVOR
+DOCKERFILE
+dev=$("$runtime" build-native -f Stages --target development --build-arg FLAVOR=custom "$tmp/context")
+release=$("$runtime" build-native -f Stages "$tmp/context")
+if "$runtime" build-native -t native-check:local -f Stages --target absent "$tmp/context"; then exit 1; fi
 test ! -e "$tmp/store/docker.sock"
 test ! -e "$tmp/store/builder"
 test "$("$runtime" run --network none native-check:local)" = 'yard:1001:3.22.8'
 test "$("$runtime" run --network none "$child")" = 'child:1001:3.22.8'
 test "$("$runtime" run --network none "$defaults")" = 'stage-env/default::fallback'
 test "$("$runtime" run --network none "$custom")" = 'stage-env/with space:host:'
+test "$("$runtime" run --network none "$dev")" = 'debug-custom'
+test "$("$runtime" run --network none "$release")" = 'release-common'
+test "$("$runtime" run --network none "$release" cat /etc/alpine-release)" = '3.22.8'
+test "$(docker image inspect -f '{{index .Config.Labels "development"}}' "$dev")" = yes
+test -z "$(docker image inspect -f '{{index .Config.Labels "development"}}' "$release")"
 docker image inspect "$custom" >"$tmp/args.json"
 python3 - "$tmp/args.json" <<'PYARGS'
 import json, sys
@@ -71,4 +92,4 @@ for image in (a,b):
     assert image["Config"]["Labels"]["owner"] == "yard"
 PY
 docker history --no-trunc --format '{{.CreatedBy}}' "$child" | grep -F 'ENV NAME=child'
-echo 'Native build arguments, scopes, inherited filesystem and configuration, and failed retag verified'
+echo 'Native build arguments, named targets, inherited filesystem and configuration, and failed retag verified'
