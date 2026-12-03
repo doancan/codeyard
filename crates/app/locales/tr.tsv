@@ -5781,3 +5781,8 @@ Attach to {}	{} konteynerine bağla
 Attach	Bağla
 No USB devices	USB cihazı yok
 Disconnected USB device	Bağlantısı kesilmiş USB cihazı
+Local domains	Yerel alan adları
+HTTP port	HTTP portu
+HTTPS port	HTTPS portu
+Choose two different ports between 1 and 65535.	1 ile 65535 arasında iki farklı port seçin.
+Copy CA certificate path	CA sertifikasının yolunu kopyala

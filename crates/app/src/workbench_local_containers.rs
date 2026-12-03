@@ -6,6 +6,8 @@ mod batch;
 mod builds;
 #[path = "workbench_runtime_cluster.rs"]
 mod cluster;
+#[path = "workbench_runtime_domains.rs"]
+mod domains;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
 #[path = "workbench_runtime_panes.rs"]
@@ -199,6 +201,7 @@ struct Location {
 
 #[derive(Default)]
 pub struct Local {
+    domains: Option<domains::Form>,
     usb: usb::Panel,
     cluster_pods: Option<(String, String)>,
     pull: pull::Pull,
@@ -745,6 +748,7 @@ impl Workbench {
                     w.remote.docker.local.form = None;
                     w.remote.docker.local.selected.clear();
                     w.remote.docker.local.config_task = None;
+                    w.remote.docker.local.domains = None;
                     w.remote.docker.local.section = tab;
                     w.remote.docker.local.image = None;
                     w.remote.docker.local.project = None;
@@ -1158,7 +1162,10 @@ impl Workbench {
                 Section::Containers | Section::Compose => &data.containers,
                 Section::Images => &data.images,
                 Section::Volumes => &data.volumes,
-                Section::Networks => &data.networks,
+                Section::Networks => {
+                    list = list.child(self.domain_controls(p, cx));
+                    &data.networks
+                }
                 Section::Usb => return shell(view.child(list.child(self.usb_view(p, cx)))),
                 Section::Kubernetes => return shell(view.child(list.child(self.cluster_view(data, p, cx)))),
                 Section::Builds => return shell(view.child(list.child(builds::history(data, &self.remote.docker.monitor.browser.query, p, cx)))),
