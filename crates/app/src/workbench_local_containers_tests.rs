@@ -847,6 +847,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let matches = report["matches"].as_array().unwrap();
     let diff_ids = config["rootfs"]["diff_ids"].as_array().unwrap();
     let mut observed_layers = std::collections::BTreeSet::new();
+    let mut checked_description = false;
     for fixable_only in [false, true] {
         if fixable_only {
             press(cx, "scan-fixable");
@@ -860,7 +861,21 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
             let end = (start + 5).min(count);
             let labels = cx.update(|window, app| crate::a11y_controls::snapshot(window, app).into_iter().map(|node| node.label).collect::<Vec<_>>());
             assert!(labels.contains(&format!("{}–{end} of {count} matches", (start + 1).min(count))));
-            for m in &visible[start..end] {
+            for (i, m) in visible[start..end].iter().enumerate() {
+                let description = m["vulnerability"]["description"].as_str().map(str::trim).filter(|s| !s.is_empty());
+                let selector: &'static str = Box::leak(format!("scan-description-{i}").into_boxed_str());
+                let name = format!("Description · {} · {}", m["vulnerability"]["id"].as_str().unwrap(), m["artifact"]["name"].as_str().unwrap());
+                assert_eq!(labels.contains(&name), description.is_some(), "description control for {name}, page starts at {start}");
+                if let Some(description) = description.filter(|_| !checked_description) {
+                    let shown =
+                        |cx: &mut gpui::VisualTestContext| cx.update(|w, a| crate::a11y_controls::snapshot(w, a).iter().any(|n| n.label == description));
+                    assert!(!shown(cx));
+                    press(cx, selector);
+                    assert!(shown(cx));
+                    press(cx, selector);
+                    assert!(!shown(cx));
+                    checked_description = true;
+                }
                 let field = |object: &str, key: &str| m[object][key].as_str().unwrap();
                 let mut expected = format!(
                     "{} · {} · {} {}",
@@ -896,6 +911,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
             press(cx, "scan-prev");
         }
     }
+    assert!(checked_description);
     assert_eq!(observed_layers.into_iter().collect::<Vec<_>>(), [0, 1]);
     docker(&["rmi", "original:local"]);
     wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
