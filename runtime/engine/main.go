@@ -182,7 +182,7 @@ func run() error {
 		return buildCLI(root, os.Args[2:])
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "build-native" {
-		return buildNative(root, os.Args[2:])
+		return buildNative(root, os.Args[2:], false)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "scan" {
 		return scanCLI(root, os.Args[2:])

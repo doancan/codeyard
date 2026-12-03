@@ -102,7 +102,7 @@ func copyFromImage(tw *tar.Writer, img v1.Image, sources []string, dest string, 
 	firstCopy := map[string]string{}
 	for _, raw := range sources {
 		if strings.ContainsAny(raw, "*?[") {
-			return fmt.Errorf("wildcard sources require codeyard-runtime build")
+			return fmt.Errorf("wildcard sources require codeyard-runtime build --builder buildkit")
 		}
 		src, err := resolveCopySource(entries, path.Join("/", raw))
 		if err != nil {
@@ -142,7 +142,7 @@ func copyFromImage(tw *tar.Writer, img v1.Image, sources []string, dest string, 
 			switch h.Typeflag {
 			case tar.TypeDir, tar.TypeReg, tar.TypeSymlink:
 			default:
-				return fmt.Errorf("special source %q requires codeyard-runtime build", name)
+				return fmt.Errorf("special source %q requires codeyard-runtime build --builder buildkit", name)
 			}
 			if strings.Contains(out, "/.wh.") {
 				return fmt.Errorf("reserved layer path %q", out)
@@ -157,10 +157,10 @@ func copyFromImage(tw *tar.Writer, img v1.Image, sources []string, dest string, 
 				return fmt.Errorf("destination type conflict at %q", out)
 			}
 			if t := types[out]; t != 0 && t != tar.TypeReg && t != tar.TypeDir {
-				return fmt.Errorf("special destination %q requires codeyard-runtime build", out)
+				return fmt.Errorf("special destination %q requires codeyard-runtime build --builder buildkit", out)
 			}
 			if written[out] {
-				return fmt.Errorf("overlapping sources at %q require codeyard-runtime build", out)
+				return fmt.Errorf("overlapping sources at %q require codeyard-runtime build --builder buildkit", out)
 			}
 			h.Name = strings.TrimPrefix(out, "/")
 			h.PAXRecords = maps.Clone(h.PAXRecords)

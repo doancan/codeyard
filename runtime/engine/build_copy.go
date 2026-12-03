@@ -77,7 +77,7 @@ func copyDestinationTypes(img v1.Image) (map[string]byte, error) {
 func copyParents(tw *tar.Writer, types map[string]byte, dir string) error {
 	if t := types[dir]; t != 0 {
 		if t != tar.TypeDir {
-			return fmt.Errorf("destination parent %q requires codeyard-runtime build", dir)
+			return fmt.Errorf("destination parent %q requires codeyard-runtime build --builder buildkit", dir)
 		}
 		return nil
 	}
@@ -91,10 +91,11 @@ func copyParents(tw *tar.Writer, types map[string]byte, dir string) error {
 	return nil
 }
 
+func unsupportedCopyOptions(cp *instructions.CopyCommand) bool {
+	return cp.Chown != "" || cp.Parents || len(cp.ExcludePatterns) > 0 || len(cp.SourceContents) > 0
+}
+
 func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyCommand, img, source v1.Image, workdir, tmp string) (v1.Layer, error) {
-	if cp.Chown != "" || cp.Parents || len(cp.ExcludePatterns) > 0 || len(cp.SourceContents) > 0 {
-		return nil, fmt.Errorf("these COPY options require codeyard-runtime build")
-	}
 	var mode int64 = -1
 	if cp.Chmod != "" {
 		n, err := strconv.ParseUint(cp.Chmod, 8, 12)
@@ -144,7 +145,7 @@ func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyComm
 	for _, raw := range cp.SourcePaths {
 		src := path.Clean(strings.TrimLeft(raw, "/"))
 		if !filepath.IsLocal(src) || strings.ContainsAny(src, "*?[") {
-			return nil, fmt.Errorf("source %q requires codeyard-runtime build", raw)
+			return nil, fmt.Errorf("source %q requires codeyard-runtime build --builder buildkit", raw)
 		}
 		base, err := root.Lstat(src)
 		if err != nil {
@@ -156,7 +157,7 @@ func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyComm
 				return nil, err
 			}
 			if !info.IsDir() {
-				return nil, fmt.Errorf("indirect source %q requires codeyard-runtime build", src)
+				return nil, fmt.Errorf("indirect source %q requires codeyard-runtime build --builder buildkit", src)
 			}
 		}
 		dst := dest
@@ -198,16 +199,16 @@ func nativeCopyLayer(root *os.Root, dockerfile string, cp *instructions.CopyComm
 				return err
 			}
 			if !info.Mode().IsRegular() && !info.IsDir() {
-				return fmt.Errorf("source %q requires codeyard-runtime build", name)
+				return fmt.Errorf("source %q requires codeyard-runtime build --builder buildkit", name)
 			}
 			if t := types[out]; t != 0 && (t == tar.TypeDir) != info.IsDir() {
 				return fmt.Errorf("destination type conflict at %q", out)
 			}
 			if t := types[out]; t != 0 && t != tar.TypeDir && t != tar.TypeReg {
-				return fmt.Errorf("special destination %q requires codeyard-runtime build", out)
+				return fmt.Errorf("special destination %q requires codeyard-runtime build --builder buildkit", out)
 			}
 			if written[out] {
-				return fmt.Errorf("overlapping sources at %q require codeyard-runtime build", out)
+				return fmt.Errorf("overlapping sources at %q require codeyard-runtime build --builder buildkit", out)
 			}
 			if name == src && info.IsDir() && types[out] == tar.TypeDir {
 				return nil

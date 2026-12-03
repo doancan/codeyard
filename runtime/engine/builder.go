@@ -51,6 +51,13 @@ func builderCLI(root string, args []string) error {
 	return atomicJSON(filepath.Join(root, "builder.json"), args[1])
 }
 
+type buildKitFallback struct {
+	reason string
+	args   []string
+}
+
+func (f *buildKitFallback) Error() string { return f.reason }
+
 func buildCLI(root string, args []string) error {
 	var name string
 	if len(args) > 0 && (args[0] == "--builder" || strings.HasPrefix(args[0], "--builder=")) {
@@ -73,7 +80,12 @@ func buildCLI(root string, args []string) error {
 		}
 	}
 	if name == "native" {
-		return buildNative(root, args)
+		err := buildNative(root, args, true)
+		if fallback, ok := err.(*buildKitFallback); ok {
+			fmt.Fprintf(os.Stderr, "Using BuildKit: %s\n", fallback.reason)
+			return localDockerCommand(root, fallback.args)
+		}
+		return err
 	}
 	return localDockerCommand(root, append([]string{"build"}, args...))
 }

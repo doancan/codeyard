@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -47,7 +48,7 @@ func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[s
 }
 
 // Build from a local base, starting a guest only when a reachable step executes RUN.
-func buildNative(root string, args []string) (resultErr error) {
+func buildNative(root string, args []string, allowBuildKit bool) (resultErr error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
@@ -96,6 +97,9 @@ func buildNative(root string, args []string) (resultErr error) {
 		record.Tags = []string{target.Name()}
 	}
 	defer func() {
+		if _, delegated := resultErr.(*buildKitFallback); delegated {
+			return
+		}
 		failure := resultErr
 		if ctx.Err() != nil && failure != nil {
 			failure = ctx.Err()
@@ -105,6 +109,30 @@ func buildNative(root string, args []string) (resultErr error) {
 		}
 		record.finish(root, failure)
 	}()
+	requireBuildKit := func(reason string) error {
+		if !allowBuildKit {
+			return fmt.Errorf("%s requires codeyard-runtime build --builder buildkit", reason)
+		}
+		// Native -f is relative to the context. Docker resolves -f from the caller's directory.
+		contextDir, err := filepath.Abs(flags.Arg(0))
+		if err != nil {
+			return err
+		}
+		dockerArgs := []string{"build", "-f", filepath.Join(contextDir, *dockerfile)}
+		if *tag != "" {
+			dockerArgs = append(dockerArgs, "-t", *tag)
+		}
+		if *platform != "" {
+			dockerArgs = append(dockerArgs, "--platform", *platform)
+		}
+		if *selected != "" {
+			dockerArgs = append(dockerArgs, "--target", *selected)
+		}
+		for _, key := range slices.Sorted(maps.Keys(overrides)) {
+			dockerArgs = append(dockerArgs, "--build-arg", key+"="+overrides[key])
+		}
+		return &buildKitFallback{reason: reason, args: append(dockerArgs, contextDir)}
+	}
 	context, err := os.OpenRoot(flags.Arg(0))
 	if err != nil {
 		return err
@@ -131,7 +159,7 @@ func buildNative(root string, args []string) (resultErr error) {
 		return fmt.Errorf("Dockerfile exceeds 4 MiB")
 	}
 	if _, _, _, custom := parser.DetectSyntax(data); custom {
-		return fmt.Errorf("custom Dockerfile frontends require codeyard-runtime build")
+		return requireBuildKit("custom Dockerfile frontend")
 	}
 	tree, err := parser.Parse(bytes.NewReader(data))
 	if err != nil {
@@ -160,6 +188,40 @@ func buildNative(root string, args []string) (resultErr error) {
 	chain, err := nativeBuildStages(nodes, *selected, globals, lex)
 	if err != nil {
 		return err
+	}
+
+	// Check the entire reachable graph before a RUN can change anything.
+	commands := make(map[*parser.Node]instructions.Command)
+	for _, stage := range chain {
+		for _, node := range stage.nodes {
+			reason := func(detail string) error { return requireBuildKit(fmt.Sprintf("line %d: %s", node.StartLine, detail)) }
+			switch strings.ToUpper(node.Value) {
+			case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
+			default:
+				return reason(node.Value)
+			}
+			if len(node.Heredocs) > 0 {
+				return reason("heredoc")
+			}
+			command, err := instructions.ParseCommand(node)
+			if err != nil {
+				return err
+			}
+			switch c := command.(type) {
+			case *instructions.RunCommand:
+				if len(c.CmdLine) == 0 {
+					return fmt.Errorf("line %d: missing command", node.StartLine)
+				}
+				if detail := unsupportedRunOption(c); detail != "" {
+					return reason(detail)
+				}
+			case *instructions.CopyCommand:
+				if unsupportedCopyOptions(c) {
+					return reason("COPY options")
+				}
+			}
+			commands[node] = command
+		}
 	}
 
 	lock, err := lockImages(root, false)
@@ -212,7 +274,7 @@ func buildNative(root string, args []string) (resultErr error) {
 				return fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
 			}
 			if len(base.Config.OnBuild) > 0 {
-				return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build")
+				return fmt.Errorf("base image ONBUILD triggers require codeyard-runtime build --builder buildkit")
 			}
 			img, err = cachedOCIImage(dir, base)
 			if err != nil {
@@ -236,18 +298,7 @@ func buildNative(root string, args []string) (resultErr error) {
 		cmdSet := false
 		for _, node := range stage.nodes {
 			record.logMessage(fmt.Sprintf("line %d: %s", node.StartLine, node.Original))
-			switch strings.ToUpper(node.Value) {
-			case "RUN", "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
-			default:
-				return fmt.Errorf("line %d: %s requires codeyard-runtime build", node.StartLine, node.Value)
-			}
-			if len(node.Heredocs) > 0 {
-				return fmt.Errorf("line %d: heredocs require codeyard-runtime build", node.StartLine)
-			}
-			cmd, err := instructions.ParseCommand(node)
-			if err != nil {
-				return err
-			}
+			cmd := commands[node]
 			history := v1.History{CreatedBy: node.Original, EmptyLayer: true}
 			if strings.EqualFold(node.Value, "COPY") || strings.EqualFold(node.Value, "RUN") {
 				if layerDir == "" {
@@ -271,9 +322,6 @@ func buildNative(root string, args []string) (resultErr error) {
 						}
 					}
 				case *instructions.RunCommand:
-					if err = validateNativeRun(instruction); err != nil {
-						break
-					}
 					if worker == nil {
 						worker, err = startNativeRunWorker(ctx)
 					}
@@ -438,7 +486,7 @@ func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvG
 			return nil, fmt.Errorf("line %d: FROM expanded to an empty image reference", stage.from.StartLine)
 		}
 		if len(stage.from.Flags) > 0 && (len(stage.from.Flags) != 1 || stage.platform == "") {
-			return nil, fmt.Errorf("line %d: FROM flags require codeyard-runtime build", stage.from.StartLine)
+			return nil, fmt.Errorf("line %d: FROM flags require codeyard-runtime build --builder buildkit", stage.from.StartLine)
 		}
 		if stage.platform != "" {
 			p, _, err := lex.ProcessWord(stage.platform, globals)
