@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -109,7 +110,20 @@ func scanHistory(root, reference string, asJSON bool) error {
 		}
 	}
 	dir := filepath.Join(root, "scans", hash)
-	entries, err := os.ReadDir(dir)
+	// Snapshot the list and summaries together while a writer may be retiring scans.
+	lock, err := os.Open(dir)
+	if err == nil {
+		defer lock.Close()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	var entries []os.DirEntry
+	if lock != nil {
+		entries, err = os.ReadDir(dir)
+	}
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -145,7 +159,7 @@ func scanHistory(root, reference string, asJSON bool) error {
 			r.Summary = historySummary(r.Path, entry.IsDir())
 		}
 		stamp, _, _ := strings.Cut(name, "-")
-		if t, err := time.Parse("20060102T150405.000000000Z", stamp); err == nil {
+		if t, err := time.Parse(scanTimeFormat, stamp); err == nil {
 			r.Created = t.Format("2006-01-02 15:04:05.000 UTC")
 		}
 		reports = append(reports, r)
@@ -157,6 +171,85 @@ func scanHistory(root, reference string, asJSON bool) error {
 		fmt.Println(r.Path)
 	}
 	return nil
+}
+
+const scanTimeFormat = "20060102T150405.000000000Z"
+const scanHistoryLimit = 20
+
+// Only expire entries named by this engine. Both storage formats use the
+// completion timestamp and a numeric temporary-directory suffix.
+func pruneScans(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	kept := 0
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		name := entry.Name()
+		stem := name
+		path := filepath.Join(dir, name)
+		if entry.IsDir() {
+			info, err := os.Lstat(filepath.Join(path, "report.json"))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+		} else if entry.Type().IsRegular() && strings.HasSuffix(name, ".json") {
+			stem = strings.TrimSuffix(name, ".json")
+		} else {
+			continue
+		}
+		stamp, suffix, ok := strings.Cut(stem, "-")
+		if !ok || suffix == "" || strings.Trim(suffix, "0123456789") != "" {
+			continue
+		}
+		if _, err := time.Parse(scanTimeFormat, stamp); err != nil {
+			continue
+		}
+		kept++
+		if kept <= scanHistoryLimit {
+			continue
+		}
+		if entry.IsDir() {
+			for _, file := range []string{"sbom.cdx.json", "summary.json", "report.json"} {
+				if err := os.Remove(filepath.Join(path, file)); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishScan(dir, output, suffix string) (string, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	lock, err := os.Open(dir)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(dir, time.Now().UTC().Format(scanTimeFormat)+"-"+suffix)
+	if err := os.Rename(output, dest); err != nil {
+		return "", err
+	}
+	if err := pruneScans(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "prune scan history:", err)
+	}
+	return dest, nil
 }
 
 func scanCLI(root string, args []string) error {
@@ -240,11 +333,8 @@ func scanCLI(root string, args []string) error {
 		return err
 	}
 	dir := filepath.Join(root, "scans", hash)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	dest := filepath.Join(dir, time.Now().UTC().Format("20060102T150405.000000000Z")+"-"+filepath.Base(stage)[len(".scan-"):])
-	if err := os.Rename(output, dest); err != nil {
+	dest, err := publishScan(dir, output, strings.TrimPrefix(filepath.Base(stage), ".scan-"))
+	if err != nil {
 		return err
 	}
 	if asJSON {

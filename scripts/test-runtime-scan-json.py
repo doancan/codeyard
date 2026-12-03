@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check the public scan CLI against a real Grype database in a disposable store."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +26,7 @@ def main(runtime):
 
         # Mix an older single-file report with new atomic report directories.
         prior_path = Path(previous[0]["path"])
-        legacy_path = prior_path.parent.parent / "20200101T000000.000000000Z-legacy.json"
+        legacy_path = prior_path.parent.parent / "20200101T000000.000000000Z-1.json"
         legacy_path.write_text(json.dumps({"matches": []}))
 
         output = scan("--json", "alpine")
@@ -52,7 +54,47 @@ def main(runtime):
             assert bom["bomFormat"] == "CycloneDX"
             assert any(c.get("name") == "busybox" for c in bom["components"])
         assert scan("--history", image).decode().splitlines() == [latest["path"], earlier["path"], str(legacy_path)]
-        print(f"{image}: {len(report['matches'])} matches, stdout matches the new history report")
+        # Seed real report contents in both historical formats. Two new scans
+        # finish against the same image ID, one invoked through its tag.
+        directory = legacy_path.parent
+        seeds = []
+        for n in range(18):
+            name = f"20190101T000000.{n:09d}Z-1"
+            if n % 2:
+                path = directory / (name + ".json")
+                path.write_bytes(prior_path.read_bytes())
+                seeds.append(path)
+            else:
+                group = directory / name
+                shutil.copytree(prior_path.parent, group)
+                seeds.append(group / "report.json")
+        note = seeds[0].parent / "personal-note.txt"
+        note.write_text("preserve")
+        other = directory.parent / ("a" * 64)
+        other.mkdir()
+        other_file = other / seeds[1].name
+        other_file.write_bytes(seeds[1].read_bytes())
+        before = json.loads(scan("--history", "--json", image))
+        assert len(before) == 21
+        failing = Path(root) / "test-bin"
+        failing.mkdir()
+        grype = failing / "grype"
+        grype.write_text("#!/bin/sh\nexit 17\n")
+        grype.chmod(0o700)
+        failed = subprocess.run([runtime, "scan", image], env={**env, "PATH": str(failing) + os.pathsep + env["PATH"]},
+                                capture_output=True)
+        assert failed.returncode and b"exit status 17" in failed.stderr
+        assert json.loads(scan("--history", "--json", image)) == before
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outputs = list(executor.map(lambda ref: scan("--json", ref), (image, "alpine")))
+        after = json.loads(scan("--history", "--json", image))
+        assert len(after) == 20 and after[2:] == before[:-3]
+        assert sorted(Path(entry["path"]).read_bytes() for entry in after[:2]) == sorted(outputs)
+        assert all(not path.exists() for path in seeds[:3])
+        assert list(seeds[0].parent.iterdir()) == [note] and note.read_text() == "preserve"
+        assert not seeds[2].parent.exists()
+        assert other_file.is_file()
+        print(f"{image}: {len(report['matches'])} matches, newest 20 retained after concurrent scans")
 
 
 if __name__ == "__main__":
