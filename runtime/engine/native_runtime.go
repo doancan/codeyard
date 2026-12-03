@@ -34,9 +34,6 @@ func validateNativeContainer(c *container, image imageRecord) error {
 	if runtime.GOOS != "linux" || image.platform() != "linux/"+runtime.GOARCH {
 		return fmt.Errorf("native containers require a matching Linux host and image architecture")
 	}
-	if c.Spec.OpenStdin {
-		return fmt.Errorf("native container stdin attachment is unsupported")
-	}
 	h := c.Spec.HostConfig
 	if h.NetworkMode == "none" && len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 {
 		return fmt.Errorf("network none cannot be combined with project networks")
@@ -510,6 +507,22 @@ func (e *engine) startNative(c *container) (result error) {
 			break
 		}
 	}
+	// Keep the ownership/signal stream on supervisor stdin. Workload input uses
+	// a separate descriptor after the optional network and NFS descriptors.
+	if c.Spec.OpenStdin {
+		read, write, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer read.Close()
+		cmd.Args = append(cmd.Args, "stdin")
+		cmd.ExtraFiles = append(cmd.ExtraFiles, read)
+		input := c.inputPipe()
+		go func() {
+			defer write.Close()
+			io.Copy(write, input.reader)
+		}()
+	}
 	controlDir, err := os.MkdirTemp("/tmp", "cy-oci-exec-")
 	if err != nil {
 		return err
@@ -659,7 +672,7 @@ func (e *engine) startNative(c *container) (result error) {
 
 // The owning Engine closes stdin on exit. Queue signals received while runc
 // is creating its namespaces and terminate the workload on lost ownership.
-func superviseNative(root, id string, network, nfs bool) (int, error) {
+func superviseNative(root, id string, network, nfs, openStdin bool) (int, error) {
 	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" {
 		return 125, fmt.Errorf("invalid container ID")
 	}
@@ -670,6 +683,19 @@ func superviseNative(root, id string, network, nfs bool) (int, error) {
 	}
 	syscall.CloseOnExec(4)
 	defer ready.Close()
+	var input *os.File
+	if openStdin {
+		fd := 5 // lease and readiness always occupy descriptors 3 and 4
+		if network {
+			fd++
+		}
+		if nfs {
+			fd++
+		}
+		syscall.CloseOnExec(fd)
+		input = os.NewFile(uintptr(fd), "workload stdin")
+		defer input.Close()
+	}
 	var hostNet *os.File
 	if nfs {
 		hostNet = os.NewFile(6, "engine network namespace")
@@ -702,6 +728,9 @@ func superviseNative(root, id string, network, nfs bool) (int, error) {
 	defer release()
 	cmd := nativeRunc(root, "run", "--pid-file", pidfile, "--bundle", bundle, id)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if input != nil {
+		cmd.Stdin = input
+	}
 	if err := cmd.Start(); err != nil {
 		return 125, err
 	}

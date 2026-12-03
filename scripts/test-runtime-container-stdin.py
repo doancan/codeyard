@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Docker attach and Compose run input through each VM backend."""
+"""Check Docker attach and Compose run input (default backends: dedicated and shared)."""
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +8,7 @@ import time
 import tempfile
 
 
-def main(bundle):
+def main(bundle, backends):
     with tempfile.TemporaryDirectory(prefix="cy-stdin-", dir="/tmp") as tmp:
         root = Path(tmp)
         env = dict(os.environ, CODEYARD_RUNTIME_STORE=str(root / "store"), DOCKER_CONFIG=str(root / "docker"),
@@ -22,7 +22,7 @@ def main(bundle):
 
         run("codeyard-runtime", "start")
         try:
-            for backend in ("dedicated", "shared"):
+            for backend in backends:
                 opts = ["--label", f"io.codeyard.runtime={backend}", "--network", "none"]
                 payload = bytes(range(256)) * 257
                 got = run("docker", "run", "--rm", "-i", *opts, "alpine", "cat", data=payload)
@@ -64,10 +64,16 @@ def main(bundle):
 """)
                 got = run("codeyard-runtime", "compose", "run", "--rm", "-T", "copy", data=payload)
                 assert got == payload, (backend, "compose", len(got))
+                if backend == "native":
+                    run("docker", "network", "create", "--internal", "stdin-net")
+                    got = run("docker", "run", "--rm", "-i", "--network", "stdin-net", "--label",
+                              "io.codeyard.runtime=native", "alpine", "cat", data=payload)
+                    assert got == payload, "native input while using the network descriptor"
+                    run("docker", "network", "rm", "stdin-net")
                 print(f"{backend}: binary echo, {len(large)} bytes consumed, Compose stdin and EOF verified", flush=True)
         finally:
             run("codeyard-runtime", "shutdown")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(), sys.argv[2:] or ("dedicated", "shared"))
