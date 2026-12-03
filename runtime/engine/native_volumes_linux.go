@@ -4,12 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 
-	"codeyard/runtime/shared"
 	oci "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
 )
@@ -64,12 +61,6 @@ func nativeLaunchBundle(root, dir string) (string, func(), error) {
 		}
 	}()
 	sources := map[string]string{}
-	writable := map[string]bool{}
-	for _, m := range c.mounts() {
-		if m.Type == "volume" && !m.ReadOnly {
-			writable[m.Source] = true
-		}
-	}
 	e := &engine{root: root}
 	for _, m := range c.mounts() {
 		if m.Type == "tmpfs" {
@@ -90,27 +81,19 @@ func nativeLaunchBundle(root, dir string) (string, func(), error) {
 				return "", nil, err
 			}
 			locks = append(locks, lock)
-			if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
 				return "", nil, fmt.Errorf("attach native volume %s: %w", m.Source, err)
 			}
 			target, err := os.MkdirTemp(stage, "disk-")
 			if err != nil {
 				return "", nil, err
 			}
-			options := "loop,nodev,nosuid"
-			if !writable[m.Source] {
-				options += ",ro"
-			}
-			cmd := exec.Command("mount", "-t", "ext4", "-o", options, "--", filepath.Join(diskDir, "ext4.disk"), target)
-			if output, err := cmd.CombinedOutput(); err != nil {
+			source, err = mountNativeVolume(diskDir, target)
+			if err != nil {
 				os.Remove(target)
-				return "", nil, fmt.Errorf("mount native volume %s: %w: %s", m.Source, err, strings.TrimSpace(string(output)))
+				return "", nil, fmt.Errorf("mount native volume %s: %w", m.Source, err)
 			}
 			mounts = append(mounts, target)
-			source, err = shared.VolumeDataDirectory(target, !writable[m.Source])
-			if err != nil {
-				return "", nil, err
-			}
 			sources[m.Source] = source
 		}
 		attachment := filepath.Join(stage, fmt.Sprintf("attachment-%d", len(mounts)))

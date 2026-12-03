@@ -35,6 +35,17 @@ if docker cp "$ro:/storage/missing" "$tmp/missing"; then exit 1; fi
 docker export -o "$tmp/export.tar" "$ro"
 if tar -tf "$tmp/export.tar" storage/allowed >/dev/null 2>&1; then exit 1; fi
 test -z "$(find "$tmp/store/containers/$ro" -name '.native-volumes-*' -print -quit)"
+# Separate offline requests race to acquire the same free backing device.
+docker cp "$tmp/input" "$ro:/storage/parallel-ro-root" &
+first=$!
+docker cp "$tmp/input" "$id:/data/parallel" &
+second=$!
+wait "$first"
+wait "$second"
+docker cp "$id:/data/parallel-ro-root" "$tmp/from-ro-root"
+cmp "$tmp/input" "$tmp/from-ro-root"
+docker cp "$ro:/storage/parallel" "$tmp/from-writer"
+cmp "$tmp/input" "$tmp/from-writer"
 docker rm "$ro" >/dev/null
 anonymous=$(docker create "${native[@]}" -v /scratch "$image" sh -ec 'echo retained >>/scratch/history; cat /scratch/history')
 for run in 1 2; do
@@ -45,9 +56,29 @@ test "$(docker logs "$anonymous" | wc -l)" = 3
 volume=$(docker inspect -f '{{(index .Mounts 0).Name}}' "$anonymous")
 docker rm -v "$anonymous" >/dev/null
 if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
-holder=$(docker run -d "${native[@]}" -v transfer:/data "$image" sleep 90)
-if docker start "$id" >/dev/null 2>&1; then exit 1; fi
+# A read-only first attachment must allow a later writer in another namespace.
+reader=$(docker run -d "${native[@]}" -v transfer:/data:ro "$image" sleep 90)
+writer=$(docker run -d "${native[@]}" -v transfer:/data "$image" sleep 90)
+docker exec "$writer" sh -ec 'echo shared >/data/concurrent'
+test "$(docker exec "$reader" cat /data/concurrent)" = shared
+if docker exec "$reader" touch /data/denied; then exit 1; fi
+disk="$tmp/store/volumes/transfer/ext4.disk"
+test "$(losetup -j "$disk" | wc -l)" = 1
+docker cp "$tmp/input" "$id:/data/from-offline"
+test "$(docker exec "$reader" cat /data/from-offline)" = offline
 if flock -n "$tmp/store/volumes/transfer/.lock" true; then exit 1; fi
-docker rm -f "$holder" >/dev/null
+if docker run --rm --network none --label io.codeyard.runtime=dedicated -v transfer:/data "$image" true 2>"$tmp/vm-error"; then exit 1; fi
+grep -q 'already attached' "$tmp/vm-error"
+docker rm -f "$writer" >/dev/null
+test "$(docker exec "$reader" cat /data/concurrent)" = shared
+if flock -n "$tmp/store/volumes/transfer/.lock" true; then exit 1; fi
+docker rm -f "$reader" >/dev/null
 flock -w 5 "$tmp/store/volumes/transfer/.lock" true
 test "$(docker run --rm --network none --label io.codeyard.runtime=dedicated -v transfer:/data:ro "$image" wc -l /data/nested/runs | awk '{print $1}')" = 2
+
+vm=$(docker run -d --network none --label io.codeyard.runtime=shared -v transfer:/data "$image" sleep 90)
+if docker start "$id" >/dev/null 2>&1; then exit 1; fi
+test "$(docker exec "$vm" cat /data/concurrent)" = shared
+docker rm -f "$vm" >/dev/null
+docker start "$id" >/dev/null
+test "$(docker wait "$id")" = 0

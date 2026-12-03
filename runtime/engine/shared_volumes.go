@@ -289,6 +289,23 @@ func (e *engine) seedGuestVolume(v shared.Volume, image string) error {
 	return nil
 }
 
+// A mounted volume is already initialized. As with concurrent shared-guest
+// attachments, do not seed an active native filesystem from a second kernel.
+func (e *engine) prepareContainerVolume(c *container, m mount, image string) error {
+	if c.Backend == "native" {
+		for _, peer := range e.containers {
+			if peer.Backend == "native" && peer.Status == "running" {
+				for _, active := range peer.mounts() {
+					if active.Type == "volume" && active.Source == m.Source {
+						return nil
+					}
+				}
+			}
+		}
+	}
+	return e.prepareVolume(m, image)
+}
+
 func (e *engine) prepareVolumes(c *container, img imageRecord) error {
 	var image string
 	if img.Disk != "" {
@@ -296,7 +313,7 @@ func (e *engine) prepareVolumes(c *container, img imageRecord) error {
 	}
 	for _, m := range c.mounts() {
 		if m.Type == "volume" {
-			err := e.prepareVolume(m, image)
+			err := e.prepareContainerVolume(c, m, image)
 			if errors.Is(err, syscall.EWOULDBLOCK) {
 				// Another kernel owns the disk. Retry when this container starts.
 				c.PendingVolumeMounts = append(c.PendingVolumeMounts, m)
@@ -322,7 +339,7 @@ func (e *engine) preparePendingVolumes(c *container) error {
 		image = img.ID
 	}
 	for _, m := range c.PendingVolumeMounts {
-		if err := e.prepareVolume(m, image); err != nil {
+		if err := e.prepareContainerVolume(c, m, image); err != nil {
 			return err
 		}
 	}
