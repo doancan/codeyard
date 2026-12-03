@@ -123,6 +123,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.browseFiles(w, r)
 	case path == "/codeyard/import-volume" && method == "POST":
 		e.publishImportedVolume(w, r)
+	case path == "/codeyard/engine-status" && method == "GET":
+		reply(w, 200, e.activity())
 	case path == "/codeyard/inventory" && method == "GET":
 		data, err := e.inventory()
 		if err != nil {

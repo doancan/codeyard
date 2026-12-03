@@ -20,6 +20,8 @@ The local runtime keeps running when you quit Codeyard. Enable `window.stopRunti
 
 Run `codeyard-runtime start-at-login enable` to start the engine in its current store at the next desktop sign-in. macOS uses a user LaunchAgent and Linux uses XDG desktop autostart. Run `start-at-login` to read the preference or `start-at-login disable` to remove the entry. Both changes preserve the current engine session. On Ubuntu ARM64, an unprivileged Xfce session started the enabled engine and a second fresh session left it stopped after disabling the entry. [Login entry test](../scripts/test-runtime-start-at-login.py), [Xfce session test](../scripts/test-runtime-xfce-login.sh)
 
+Use `codeyard-runtime engine status` to check the engine socket, shared VM state, number of dedicated VMs, and running and stopped container counts. Add `--json` for scripts. An offline socket returns exit code 1 and omits workload counts. The command leaves a cold store untouched and preserves the shared VM’s idle deadline. [Engine status test](../scripts/test-runtime-engine-status.py)
+
 ## Command line
 
 The runner is `Codeyard.app/Contents/MacOS/codeyard-runtime`. These examples
