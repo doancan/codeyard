@@ -370,7 +370,7 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		config["mounts"] = append(config["mounts"].([]any), map[string]any{"type": "bind", "source": local, "destination": "/run/codeyard-network", "options": []string{"bind", "ro", "nosuid", "nodev"}})
 	}
 	// Keep a namespace handle for direct port access, including loopback-only workloads.
-	ns, release, err := attachNetwork(req.ID, shared.Attachment{MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
+	ns, release, err := attachNetwork(req.ID, shared.Attachment{OmitBridgeIPv4: req.OmitBridgeIPv4, IsolatePeers: req.IsolatePeers, MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
 	if err != nil {
 		return 125, err
 	}

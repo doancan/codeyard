@@ -252,10 +252,10 @@ func (ns *networkNS) attachInterface(ep shared.Attachment) error {
 			return err
 		}
 		b = &projectBridge{ns: ns, bridge: link}
-		if ep.Internal {
+		if !ep.Internal {
+			err = connectUplink(b, gateway, prefix, ep.IsolatePeers)
+		} else if !ep.OmitBridgeIPv4 {
 			err = ns.handle.AddrAdd(b.bridge, &netlink.Addr{IPNet: &net.IPNet{IP: gateway, Mask: net.CIDRMask(prefix, 32)}})
-		} else {
-			err = connectUplink(b, gateway, prefix)
 		}
 		if err != nil {
 			ns.close()
@@ -303,6 +303,9 @@ func (ns *networkNS) attachInterface(ep shared.Attachment) error {
 	created := err == nil
 	if err == nil {
 		err = b.ns.handle.LinkSetMaster(link, b.bridge)
+	}
+	if err == nil && ep.IsolatePeers {
+		err = b.ns.handle.LinkSetIsolated(link, true)
 	}
 	if err == nil {
 		err = b.ns.handle.LinkSetUp(link)

@@ -273,6 +273,8 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 	}
 	req.ProjectDNS = c.Spec.HostConfig.NetworkMode != "none"
 	if c.NetworkID != "" {
+		req.OmitBridgeIPv4 = e.networks[c.NetworkID].omitBridgeIPv4()
+		req.IsolatePeers = e.networks[c.NetworkID].isolatePeers()
 		req.ProjectMTU = e.networks[c.NetworkID].mtu()
 		req.IPv6CIDR = c.endpoints()[0].ipv6CIDR(e.networks[c.NetworkID])
 		req.Network, req.Address = c.NetworkID, c.IPAddress
@@ -281,7 +283,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 
 		for _, ep := range c.AdditionalNetworks {
 			prefix, gw := e.networks[ep.NetworkID].pool()
-			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{MTU: e.networks[ep.NetworkID].mtu(), Internal: e.networks[ep.NetworkID].Internal, IPv6CIDR: ep.ipv6CIDR(e.networks[ep.NetworkID]), Network: ep.NetworkID, Address: ep.IPAddress, Gateway: gw.String(), Prefix: prefix.Bits()})
+			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{OmitBridgeIPv4: e.networks[ep.NetworkID].omitBridgeIPv4(), IsolatePeers: e.networks[ep.NetworkID].isolatePeers(), MTU: e.networks[ep.NetworkID].mtu(), Internal: e.networks[ep.NetworkID].Internal, IPv6CIDR: ep.ipv6CIDR(e.networks[ep.NetworkID]), Network: ep.NetworkID, Address: ep.IPAddress, Gateway: gw.String(), Prefix: prefix.Bits()})
 		}
 	}
 	release, err := e.lockVolumes(volumes)

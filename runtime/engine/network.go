@@ -42,6 +42,17 @@ type projectNetwork struct {
 	macs                             map[string]string
 }
 
+const gatewayModeOption = "com.docker.network.bridge.gateway_mode_ipv4"
+const inhibitIPv4Option = "com.docker.network.bridge.inhibit_ipv4"
+
+func (n *projectNetwork) omitBridgeIPv4() bool {
+	return n.Internal && (n.Options[gatewayModeOption] == "isolated" || n.Options[inhibitIPv4Option] == "true")
+}
+
+const iccOption = "com.docker.network.bridge.enable_icc"
+
+func (n *projectNetwork) isolatePeers() bool { return n.Options[iccOption] == "false" }
+
 const hostBindingOption = "com.docker.network.bridge.host_binding_ipv4"
 
 const mtuOption = "com.docker.network.driver.mtu"
@@ -444,7 +455,7 @@ func (e *engine) newProjectTrunk(id string) (*projectTrunk, *os.File, error) {
 			tag := binary.BigEndian.Uint16(buf[14:16]) & 0xfff
 			dest, src := net.HardwareAddr(buf[:6]).String(), net.HardwareAddr(buf[6:12]).String()
 			t.switchMu.Lock()
-			if n := t.networks[tag]; n != nil {
+			if n := t.networks[tag]; n != nil && !n.isolatePeers() {
 				n.macs[src] = t.id
 				destination := n.macs[dest]
 				for id, port := range n.ports {

@@ -313,6 +313,18 @@ func (e *engine) createProjectNetwork(request resourceRequest, reuse bool) (*pro
 		return nil, 400, errors.New("unsupported network configuration")
 	}
 	for key, value := range request.Options {
+		if key == gatewayModeOption {
+			if value != "nat" && !(value == "isolated" && request.Internal) {
+				return nil, 400, fmt.Errorf("bridge IPv4 gateway mode must be nat, or isolated on an internal network")
+			}
+			continue
+		}
+		if key == iccOption || key == inhibitIPv4Option {
+			if value != "true" && value != "false" {
+				return nil, 400, fmt.Errorf("bridge option %s requires true or false", key)
+			}
+			continue
+		}
 		if key == hostBindingOption {
 			if !validBindingIP(value) {
 				return nil, 400, fmt.Errorf("invalid bridge host binding IPv4 address %q", value)
@@ -355,7 +367,7 @@ func (e *engine) createProjectNetwork(request resourceRequest, reuse bool) (*pro
 		return nil, 400, err
 	}
 	if existing := e.network(request.Name); existing != nil {
-		if existing.Attachable != n.Attachable || existing.mtu() != n.mtu() || existing.Name != n.Name || existing.Internal != n.Internal || existing.EnableIPv6 != n.EnableIPv6 || !maps.Equal(existing.Labels, n.Labels) || !reflect.DeepEqual(existing.IPAM, n.IPAM) {
+		if existing.Attachable != n.Attachable || existing.mtu() != n.mtu() || existing.isolatePeers() != n.isolatePeers() || existing.omitBridgeIPv4() != n.omitBridgeIPv4() || existing.Options[hostBindingOption] != n.Options[hostBindingOption] || existing.Name != n.Name || existing.Internal != n.Internal || existing.EnableIPv6 != n.EnableIPv6 || !maps.Equal(existing.Labels, n.Labels) || !reflect.DeepEqual(existing.IPAM, n.IPAM) {
 			return nil, 409, fmt.Errorf("network %s has conflicting settings", n.Name)
 		}
 		return existing, 200, nil
