@@ -16,3 +16,7 @@ func nativeLaunchBundle(root, dir string) (string, func(), error) {
 }
 
 func isolateNativeNetwork(cmd *exec.Cmd) {}
+
+func nativeHealthCommand(args []string) error {
+	return fmt.Errorf("native health checks require Linux")
+}

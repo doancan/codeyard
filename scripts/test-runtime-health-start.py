@@ -15,7 +15,7 @@ def utc_timestamp(value):
     return datetime.fromisoformat(seconds).replace(microsecond=int((fraction + "000000")[:6]))
 
 
-def verify(engine, root):
+def verify(engine, root, backends):
     env = dict(os.environ, CODEYARD_RUNTIME_STORE=str(root), DOCKER_HOST=f"unix://{root}/docker.sock")
     env.pop("DOCKER_CONTEXT", None)
 
@@ -41,7 +41,7 @@ def verify(engine, root):
         run("docker", "exec", seed, "true")
         run("docker", "commit", seed, "health-cadence:test")
         run("docker", "rm", "-f", seed)
-        for backend in ("shared", "dedicated"):
+        for backend in backends:
             container = run("docker", "run", "-d", "--network", "none", "--label", f"io.codeyard.runtime={backend}",
                             "health-cadence:test", "sleep", "120")
             state = wait_health(container, lambda s: any(p["Output"].strip() == "waiting" for p in s["Log"]))
@@ -69,4 +69,4 @@ def verify(engine, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        verify(Path(sys.argv[1]).resolve(), Path(tmp))
+        verify(Path(sys.argv[1]).resolve(), Path(tmp), sys.argv[2:] or ("shared", "dedicated"))
