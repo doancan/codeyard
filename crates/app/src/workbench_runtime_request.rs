@@ -70,7 +70,7 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
             response(client.delete(format!("{ENGINE}/codeyard/build-cache")).send())?;
         }
         Request::Project(project, action) => {
-            // Compose can start and stop existing services by project label alone.
+            // Compose can manage existing services by project label alone.
             let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
             let helper = host::codeyard_runtime_helper("codeyard-runtime");
             let output = std::process::Command::new(helper)

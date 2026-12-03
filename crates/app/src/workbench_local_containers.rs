@@ -1381,16 +1381,20 @@ impl Workbench {
                                 .child(div().text_size(px(text::XXS.0)).text_color(c(muted)).child(crate::i18n::tf("{} of {} running", &[&running, &total]))),
                         );
                     if !local.working {
-                        for (action, label) in [("start", crate::i18n::t("Start")), ("stop", crate::i18n::t("Stop"))] {
+                        for (action, label, icon, color, visible) in [
+                            ("start", crate::i18n::t("Start"), "play", p.success, running < total),
+                            ("restart", crate::i18n::t("Restart"), "refresh-cw", muted, running > 0),
+                            ("stop", crate::i18n::t("Stop"), "square", p.danger, running > 0),
+                        ] {
                             let project = row.project.clone();
-                            if (action == "start" && running == total) || (action == "stop" && running == 0) {
+                            if !visible {
                                 continue;
                             }
                             group = group.child(icon_action(
                                 format!("runtime-project-{action}-{project}"),
-                                if action == "start" { "play" } else { "square" },
+                                icon,
                                 format!("{label} {project}"),
-                                if action == "start" { p.success } else { p.danger },
+                                color,
                                 p,
                                 cx,
                                 move |w, _, cx| w.local_request(Request::Project(project.clone(), action), cx),

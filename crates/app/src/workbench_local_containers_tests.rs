@@ -327,6 +327,15 @@ fn runtime_project_and_batch_controls_use_the_selected_project(cx: &mut gpui::Te
         wb.read_with(cx, |w, _| w.remote.docker.local.project_output.as_ref().is_some_and(|(_, s)| s.contains("panel-api") && s.contains("panel-db")))
     });
     press(cx, "project-back");
+    let started = |id: &str| -> String {
+        let state: serde_json::Value = client.get(format!("{ENGINE}/containers/{id}/json")).send().unwrap().error_for_status().unwrap().json().unwrap();
+        state["State"]["StartedAt"].as_str().unwrap().to_owned()
+    };
+    let before: Vec<_> = members.iter().map(|(id, _)| (id, started(id))).collect();
+    press(cx, "runtime-project-restart-panelproject");
+    crate::qa_integration_tests::wait_secs(cx, 45, "both Compose services restarted with their original IDs", |cx| {
+        wb.read_with(cx, |w, _| !w.remote.docker.local.working) && before.iter().all(|(id, old)| started(id) != *old)
+    });
     let ids = wb.read_with(cx, |w, _| {
         let data = w.remote.docker.local.inventory.as_ref().unwrap();
         assert_eq!(data.containers.iter().find(|r| r.service == "api").unwrap().depends_on, ["db"]);
