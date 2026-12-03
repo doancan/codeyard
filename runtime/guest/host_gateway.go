@@ -5,12 +5,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"syscall"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
+
+func uplinkAddress(ipv6 bool) string {
+	nic, err := net.InterfaceByName("eth0")
+	if err != nil {
+		return ""
+	}
+	addresses, err := nic.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, address := range addresses {
+		prefix, ok := address.(*net.IPNet)
+		if !ok || prefix.IP.IsLoopback() || prefix.IP.IsUnspecified() || (prefix.IP.To4() == nil) != ipv6 {
+			continue
+		}
+		if ipv6 && prefix.IP.IsLinkLocalUnicast() {
+			return prefix.IP.String() + "%" + nic.Name
+		}
+		return prefix.IP.String()
+	}
+	return ""
+}
 
 func hostGateway() string {
 	routes, _ := netlink.RouteList(nil, netlink.FAMILY_V4)

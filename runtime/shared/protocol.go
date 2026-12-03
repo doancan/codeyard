@@ -81,15 +81,21 @@ type Change struct {
 	Kind int
 }
 type UDPSocket struct {
+	Wildcard  bool `json:",omitempty"`
 	IPv6      bool `json:",omitempty"`
 	Port      uint16
 	Inode     uint64
 	Connected bool `json:",omitempty"`
 }
+type WildcardTCP struct {
+	Port uint16
+	IPv6 bool `json:",omitempty"`
+}
 type ControlReply struct {
-	ListeningTCP6 []uint16    `json:",omitempty"`
-	UDPSockets    []UDPSocket `json:",omitempty"`
-	ListeningTCP  []uint16    `json:",omitempty"`
+	WildcardTCP   []WildcardTCP `json:",omitempty"`
+	ListeningTCP6 []uint16      `json:",omitempty"`
+	UDPSockets    []UDPSocket   `json:",omitempty"`
+	ListeningTCP  []uint16      `json:",omitempty"`
 	Changes       []Change
 	Error         string
 	Processes     [][]string
@@ -123,6 +129,7 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	ForwardWildcard      bool     `json:",omitempty"`
 	ForwardIPv6          bool     `json:",omitempty"`
 	NetworkPeer          string   `json:",omitempty"`
 	HostsOwner           string   `json:",omitempty"`
