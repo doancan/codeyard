@@ -186,6 +186,21 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		return err
 	}
 	nodes := tree.AST.Children
+	// Count the entire Dockerfile before expanding ARGs or selecting a target.
+	const maxInstructions = 100_000
+	if len(nodes) > maxInstructions {
+		return fmt.Errorf("Dockerfile has %d instructions; maximum is %d", len(nodes), maxInstructions)
+	}
+	const maxStages = 10_000
+	stages := 0
+	for _, node := range nodes {
+		if strings.EqualFold(node.Value, "FROM") {
+			stages++
+			if stages > maxStages {
+				return fmt.Errorf("line %d: Dockerfile exceeds the maximum of %d stages", node.StartLine, maxStages)
+			}
+		}
+	}
 	wanted, err := normalPlatform(*platform)
 	if err != nil {
 		return err
