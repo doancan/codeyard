@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,4 +22,8 @@ func nativeVolumeTransfer(ctx context.Context, bundle, method, path string, in i
 }
 func nativeVolumeArchive(bundle, method, path string) error {
 	return fmt.Errorf("native filesystem access requires Linux")
+}
+
+func nativeBundleChanges(ctx context.Context, bundle string) (json.RawMessage, error) {
+	return nil, fmt.Errorf("native filesystem access requires Linux")
 }

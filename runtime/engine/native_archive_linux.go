@@ -120,5 +120,8 @@ func nativeOfflineArchive(method, file string) error {
 	if err := os.Chdir("/"); err != nil {
 		return err
 	}
+	if method == "DIFF" {
+		return nativeRootChanges(file)
+	}
 	return fsarchive.Process(method, file)
 }
