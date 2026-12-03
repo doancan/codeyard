@@ -678,6 +678,7 @@ func (e *engine) start(c *container) (err error) {
 	if c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
 		go publishClusterServices(e.root, c.control, c.done)
 	} else if c.Spec.HostConfig.NetworkMode == "host" {
+		startVMLoopback(c.control, func() string { return c.ID }, c.done)
 		go publishVMHostPorts(c.control, c.ID, c.done)
 	}
 	go func() {

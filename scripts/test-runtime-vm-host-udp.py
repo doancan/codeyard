@@ -11,9 +11,12 @@ import tempfile
 import threading
 import time
 
+from runtime_loopback_probe import start_loopback_probe
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("engine")
 parser.add_argument("--ipv6", action="store_true")
+parser.add_argument("--peer-group", action="store_true", help="probe a sidecar in a dedicated VM")
 args = parser.parse_args()
 family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
 loopback = "::1" if args.ipv6 else "127.0.0.1"
@@ -71,9 +74,8 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
     worker.start()
     try:
         run(args.engine, "start")
-        for backend in ("dedicated", "shared"):
-            label = "io.codeyard.runtime=" + backend
-            cid = run("docker", "run", "-d", "--label", label, "--network", "host", "alpine", "sleep", "120")
+        for backend in (("dedicated",) if args.peer_group else ("dedicated", "shared")):
+            cid, owner = start_loopback_probe(run, args.peer_group, backend, "host")
             # A connected UDP socket can receive ECONNREFUSED until the first
             # port inventory arrives. Establish readiness with a disposable client.
             deadline = time.monotonic() + 20
@@ -86,6 +88,8 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
                     raise RuntimeError(f"{backend}: {loopback} UDP unreachable")
             with client(cid) as proc:
                 first = await_reply(proc, prefix)
+                if owner:
+                    run("docker", "stop", "-t", "1", owner)
                 packet = bytes(range(256)) * 4
                 assert exchange(proc, packet) == prefix + packet
                 assert seen[first] == seen[packet]
@@ -94,12 +98,15 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
                 await_reply(proc, b"")
                 run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/udp.pid)"')
                 await_reply(proc, prefix)
-            isolated = run("docker", "run", "-d", "--label", label, "--network", "none", "alpine", "sleep", "60")
+            isolated, offline_owner = start_loopback_probe(run, args.peer_group, backend, "none")
             with client(isolated) as probe:
                 packet = secrets.token_bytes(20)
                 assert exchange(probe, packet) == b"" and packet not in seen
             run("docker", "rm", "-f", isolated, cid)
-            print(f"{backend} {loopback}: host UDP, packet boundaries, stable source, local precedence, "
+            if owner:
+                run("docker", "rm", "-f", owner, offline_owner)
+            subject = "dedicated sidecar after owner stop" if owner else backend
+            print(f"{subject} {loopback}: host UDP, packet boundaries, stable source, local precedence, "
                   "host recovery and none isolation verified", flush=True)
     finally:
         stop.set()

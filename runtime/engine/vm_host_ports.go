@@ -33,10 +33,13 @@ func (s localService) close() {
 	s.listener.Close()
 }
 
-func publishVMHostPorts(socket, container string, done <-chan struct{}) {
+func startVMLoopback(socket string, participant func() string, done <-chan struct{}) {
 	for _, network := range []string{"tcp4", "tcp6", "udp4", "udp6"} {
-		go exposeHostLoopback(socket, container, done, network)
+		go exposeHostLoopback(socket, participant, done, network)
 	}
+}
+
+func publishVMHostPorts(socket, container string, done <-chan struct{}) {
 	knownUDP := map[uint64]shared.UDPSocket{}
 	publishGuestServices(socket, done, time.Second, func(ctx context.Context) (map[servicePort]serviceTarget, error) {
 		result, err := sendWorkloadControl(ctx, socket, container, shared.Control{Action: "listeners"})

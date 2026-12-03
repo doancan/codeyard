@@ -2,6 +2,7 @@ package main
 
 import (
 	"codeyard/runtime/shared"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -139,6 +140,8 @@ func (b *projectBridge) attachTrunk(tag uint16, mtu int) error {
 // and project trunks. The final participant releases its private NAT interface.
 var hostNetworkNS *networkNS
 var hostParticipants int
+var hostLoopbackContext context.Context
+var cancelHostLoopback context.CancelFunc
 
 func attachNetwork(container, peer string, host bool, primary shared.Attachment, extra []shared.Attachment) (string, func(), error) {
 	projectMu.Lock()
@@ -159,6 +162,7 @@ func attachNetwork(container, peer string, host bool, primary shared.Attachment,
 				return "", nil, err
 			}
 			hostNetworkNS = ns
+			hostLoopbackContext, cancelHostLoopback = context.WithCancel(context.Background())
 		}
 		hostParticipants++
 		activeNet[container] = hostNetworkNS
@@ -168,6 +172,7 @@ func attachNetwork(container, peer string, host bool, primary shared.Attachment,
 			delete(activeNet, container)
 			hostParticipants--
 			if hostParticipants == 0 {
+				cancelHostLoopback()
 				for _, p := range hostNetworkNS.ports {
 					_ = hostNetworkNS.handle.LinkDel(p.link)
 					p.release()
