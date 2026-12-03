@@ -73,7 +73,7 @@ func hostLoopbackPorts(network string, known map[string]uint16) ([]uint16, error
 	return slices.Compact(ports), nil
 }
 
-func exposeHostLoopback(socket, id string, done <-chan struct{}, network string) {
+func exposeHostLoopback(socket string, participant func() string, done <-chan struct{}, network string) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return
 	}
@@ -88,7 +88,7 @@ func exposeHostLoopback(socket, id string, done <-chan struct{}, network string)
 	}()
 	if runtime.GOOS == "darwin" || network != "tcp4" {
 		for ctx.Err() == nil {
-			serveLoopbackTunnel(ctx, socket, id, network)
+			serveLoopbackTunnel(ctx, socket, participant(), network)
 			select {
 			case <-ctx.Done():
 				return
@@ -121,7 +121,7 @@ func exposeHostLoopback(socket, id string, done <-chan struct{}, network string)
 				continue
 			}
 			conn.SetWriteDeadline(time.Now().Add(time.Second))
-			err = json.NewEncoder(conn).Encode(shared.Request{ID: id, HostLoopback: true})
+			err = json.NewEncoder(conn).Encode(shared.Request{ID: participant(), HostLoopback: true})
 		}
 		if err == nil {
 			conn.SetWriteDeadline(time.Now().Add(time.Second))
@@ -130,6 +130,42 @@ func exposeHostLoopback(socket, id string, done <-chan struct{}, network string)
 		if err != nil {
 			conn.Close()
 			conn = nil
+		}
+	}
+}
+
+// All host-mode workloads in one guest use the same network namespace. Keep
+// its relay sockets and UDP associations until the final participant exits.
+type guestLoopback struct {
+	socket  string
+	members map[string]bool
+	done    chan struct{}
+}
+
+// Registration and release run under the engine lock; retries select a live
+// participant because the guest checks namespace membership on each connection.
+func (e *engine) joinHostLoopback(vm *sharedMachine, socket, id string) func() {
+	group := vm.loopback
+	if group == nil || group.socket != socket {
+		group = &guestLoopback{socket: socket, members: map[string]bool{}, done: make(chan struct{})}
+		vm.loopback = group
+		startVMLoopback(socket, func() string {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			for member := range group.members {
+				return member
+			}
+			return ""
+		}, group.done)
+	}
+	group.members[id] = true
+	return func() {
+		delete(group.members, id)
+		if len(group.members) == 0 {
+			close(group.done)
+			if vm.loopback == group {
+				vm.loopback = nil
+			}
 		}
 	}
 }

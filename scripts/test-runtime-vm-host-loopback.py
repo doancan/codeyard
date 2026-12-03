@@ -10,9 +10,12 @@ import tempfile
 import threading
 import time
 
+from runtime_loopback_probe import start_loopback_probe
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("engine")
 parser.add_argument("--ipv6", action="store_true")
+parser.add_argument("--peer-group", action="store_true", help="probe a sidecar in a dedicated VM")
 args = parser.parse_args()
 engine = args.engine
 loopback = "::1" if args.ipv6 else "127.0.0.1"
@@ -56,10 +59,12 @@ with tempfile.TemporaryDirectory() as store, Server((loopback, 0), Handler) as h
 
     try:
         run(engine, "start")
-        for backend in ("dedicated", "shared"):
-            cid = run("docker", "run", "-d", "--label", "io.codeyard.runtime=" + backend,
-                      "--network", "host", "alpine", "sleep", "90")
+        for backend in (("dedicated",) if args.peer_group else ("dedicated", "shared")):
+            cid, owner = start_loopback_probe(run, args.peer_group, backend, "host")
             expect_host(cid)
+            if owner:
+                run("docker", "stop", "-t", "1", owner)
+                expect_host(cid)
             run("docker", "exec", "-d", cid, "sh", "-ec",
                 'echo $$ >/tmp/local.pid; exec nc -ll -s "$2" -p "$1" -e cat', "sh", str(port), loopback)
             run("docker", "exec", cid, "sh", "-ec",
@@ -73,18 +78,20 @@ with tempfile.TemporaryDirectory() as store, Server((loopback, 0), Handler) as h
                 remaining = run("docker", "run", "-d", "--label", "io.codeyard.runtime=shared",
                                 "--network", "host", "alpine", "sleep", "90")
                 expect_host(remaining)
-            isolated = run("docker", "run", "-d", "--label", "io.codeyard.runtime=" + backend,
-                           "--network", "none", "alpine", "sleep", "90")
+            isolated, offline_owner = start_loopback_probe(run, args.peer_group, backend, "none")
             result = subprocess.run(["docker", "exec", isolated, "wget", "-T", "2", "-O-", url],
                                     env=env, capture_output=True, timeout=30)
             if result.returncode == 0 or b"Connection refused" not in result.stderr:
                 raise RuntimeError(f"{backend} isolated VM probe: {result}")
             run("docker", "rm", "-f", isolated)
             run("docker", "rm", "-f", cid)
+            if owner:
+                run("docker", "rm", "-f", owner, offline_owner)
             if backend == "shared":
                 expect_host(remaining)
                 run("docker", "rm", "-f", remaining)
-            print(f"{backend}: host HTTP, guest-local precedence, host HTTP after guest release, and none isolation verified", flush=True)
+            subject = "dedicated sidecar after owner stop" if owner else backend
+            print(f"{subject} {loopback}: host HTTP, guest-local precedence, host HTTP after guest release, and none isolation verified", flush=True)
     finally:
         run(engine, "shutdown")
         host.shutdown()

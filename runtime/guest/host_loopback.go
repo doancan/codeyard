@@ -49,6 +49,7 @@ func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, 
 			projectMu.Unlock()
 			return
 		}
+		ctx := hostLoopbackContext
 		fd, err := unix.FcntlInt(uintptr(ns.fd), unix.F_DUPFD_CLOEXEC, 0)
 		projectMu.Unlock()
 		if err != nil {
@@ -56,7 +57,7 @@ func serveHostLoopback(input io.Reader, output io.Writer, id string, dedicated, 
 		}
 		file := os.NewFile(uintptr(fd), "host-network")
 		defer file.Close()
-		cmd = exec.Command("/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", "host-loopback", gateway)
+		cmd = exec.CommandContext(ctx, "/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", "host-loopback", gateway)
 		cmd.ExtraFiles = []*os.File{file}
 	}
 	stdin, err := cmd.StdinPipe()

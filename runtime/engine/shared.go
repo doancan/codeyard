@@ -18,8 +18,9 @@ import (
 
 // The store's engine owns this guest across all editor windows and CLI clients.
 type sharedMachine struct {
-	dataDir             string        // guest-visible images, roots and volumes; empty for the store-wide VM
-	trunk               *projectTrunk // accessed under the engine lock
+	loopback            *guestLoopback // accessed under the engine lock
+	dataDir             string         // guest-visible images, roots and volumes; empty for the store-wide VM
+	trunk               *projectTrunk  // accessed under the engine lock
 	mu                  sync.Mutex
 	cmd                 *exec.Cmd
 	exited              chan struct{}
@@ -420,6 +421,11 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		waitFor(&preparation)
 	}
 	c.prepared = preparation
+	var leaveLoopback func()
+	if req.HostNetwork {
+		leaveLoopback = e.joinHostLoopback(vm, socket, c.ID)
+		go publishVMHostPorts(socket, c.ID, c.done)
+	}
 	go func() {
 		dec := json.NewDecoder(conn)
 		var lock sync.Mutex
@@ -454,13 +460,13 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		completeWait(&preparation, 125)
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if leaveLoopback != nil {
+			leaveLoopback()
+		}
 		cleanup()
 		c.OOMKilled = oom
 		e.finish(c, code)
 	}()
-	if req.HostNetwork {
-		go publishVMHostPorts(socket, c.ID, c.done)
-	}
 	return nil
 }
 
