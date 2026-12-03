@@ -4,7 +4,13 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
     let socket = runtime_socket()?;
     if matches!(action, Request::Boot | Request::Create(_)) {
         let helper = host::codeyard_runtime_helper("codeyard-runtime-engine");
-        let out = std::process::Command::new(helper).arg("start").output().map_err(|e| e.to_string())?;
+        let mut launch = std::process::Command::new(helper);
+        // Preserve cold starts, including installations with an older runtime. Only
+        // an explicit Start click releases a stop recorded by the engine CLI.
+        if matches!(action, Request::Boot) && socket.with_file_name("engine-stopped.json").try_exists().map_err(|e| e.to_string())? {
+            launch.arg("engine");
+        }
+        let out = launch.arg("start").output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
