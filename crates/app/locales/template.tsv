@@ -3829,6 +3829,7 @@ Stop cluster
 Stop editing	
 Stop selected	
 Stop terminal	
+Stop the local container runtime and its running containers when Codeyard quits	
 Stopped	
 Stopped.	
 Stopping installation and cleaning temporary files…	

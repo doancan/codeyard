@@ -18,6 +18,7 @@ pub const RESTRICTED_KEYS: &[&str] = &[
 /// Not read from any layer but the user's own file, even in a trusted folder: the gate is global, so one
 /// repo touching it would open it for every folder. `is_user_only` applies it to every non-user layer.
 pub const USER_ONLY_KEYS: &[&str] = &[
+    "window.stopRuntimeOnQuit",
     "modules.containers.enabled",
     "modules.database.enabled",
     "modules.webPreview.enabled",
