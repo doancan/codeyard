@@ -26,13 +26,19 @@ fetch() {
 fetch "$iso" dd3cec79d32a726d40bace8fc97c2d04f58d7da9dd9084e62a817ed6228181b7
 fetch "$root" 36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4
 # Files and terminals in a local container must work even when its network is disabled.
-agent=codeyard-agent-aarch64-unknown-linux-musl
 mkdir -p "$out/agents"
-if [ -f "${AGENTS_DIR:-target/agents}/$agent" ]; then
-    cp "${AGENTS_DIR:-target/agents}/$agent" "$out/agents/$agent"
-else
-    fetch "$agent" d5a8258ea79db7d151298d1cb21959bc7d457929b7e5d2f5f26c3a04ed79aa6d "https://github.com/doancan/codeyard/releases/download/v0.13.2/$agent"
-    cp "$out/cache/$agent" "$out/agents/$agent"
+bundle_agent() {
+    local agent=codeyard-agent-$1-unknown-linux-musl
+    if [[ -f "${AGENTS_DIR:-target/agents}/$agent" ]]; then
+        cp "${AGENTS_DIR:-target/agents}/$agent" "$out/agents/$agent"
+    else
+        fetch "$agent" "$2" "https://github.com/doancan/codeyard/releases/download/v0.13.2/$agent"
+        cp "$out/cache/$agent" "$out/agents/$agent"
+    fi
+}
+bundle_agent aarch64 d5a8258ea79db7d151298d1cb21959bc7d457929b7e5d2f5f26c3a04ed79aa6d
+if [[ $target_os == linux && ${CODEYARD_RUNTIME_ARCH:-arm64} == amd64 ]]; then
+    bundle_agent x86_64 80a8ce559a329bb372ea97c18a8a0f49d35ffe21fce87527d59bdc538fe27d8c
 fi
 compose_base=https://github.com/docker/compose/releases/download/v5.6.0
 case "$target_os/${CODEYARD_RUNTIME_ARCH:-arm64}" in
@@ -97,13 +103,41 @@ chmod 755 "$tmp/codeyard-init"
 cp "$out/cache/$root" "$tmp/alpine.tar.gz"
 cp "$out/cache/$root" "$out/guest/alpine.tar.gz"
 (cd "$tmp" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. mkfs codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
-cat "$tmp/boot/initramfs-virt" > "$tmp/initramfs"
-padding=$(( (4 - $(wc -c < "$tmp/initramfs") % 4) % 4 ))
-dd if=/dev/zero bs=1 count="$padding" 2>/dev/null >> "$tmp/initramfs"
-cat "$tmp/overlay" >> "$tmp/initramfs"
-mv -f "$tmp/initramfs" "$out/guest/initramfs"
+finish_initramfs() {
+    local stage=$1 destination=$2 padding
+    cat "$stage/boot/initramfs-virt" > "$stage/initramfs"
+    padding=$(( (4 - $(wc -c < "$stage/initramfs") % 4) % 4 ))
+    if (( padding )); then
+        dd if=/dev/zero bs=1 count="$padding" 2>/dev/null >> "$stage/initramfs"
+    fi
+    cat "$stage/overlay" >> "$stage/initramfs"
+    mv -f "$stage/initramfs" "$destination"
+}
+finish_initramfs "$tmp" "$out/guest/initramfs"
 if [[ $target_os == linux ]]; then
-    # The guest kernel is arm64 on both supported Linux host architectures.
+    # Shared VMs also run amd64 user programs in the arm64 guest.
+    if [[ ${CODEYARD_RUNTIME_ARCH:-arm64} == amd64 ]]; then
+        x86_base=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64
+        x86_iso=alpine-virt-3.22.8-x86_64.iso
+        x86_root=alpine-minirootfs-3.22.8-x86_64.tar.gz
+        fetch "$x86_iso" 93ccf2243ee4fc19c78063774f92ff3d328390bae76bda5bfeaf42db46ce5059 "$x86_base/$x86_iso"
+        fetch "$x86_root" 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5 "$x86_base/$x86_root"
+        x86="$tmp/x86"
+        mkdir -p "$x86" "$out/guest/x86_64"
+        "$archive_tool" -xf "$out/cache/$x86_iso" -C "$x86" boot/vmlinuz-virt boot/initramfs-virt boot/modloop-virt
+        mv -f "$x86/boot/vmlinuz-virt" "$out/guest/x86_64/Image"
+        cp "$tmp/codeyard-init" "$tmp/codeyard-dhcp" "$x86/"
+        cp "$out/cache/$x86_root" "$x86/alpine.tar.gz"
+        (cd runtime/guest && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$x86/codeyard-agent" .)
+        (cd "$x86" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
+        finish_initramfs "$x86" "$out/guest/x86_64/initramfs"
+        tar -xOf "$x86/alpine.tar.gz" ./lib/apk/db/installed > "$out/guest/x86_64/alpine-package-manifest"
+        cat >> "$out/guest/SOURCES" <<'EOF'
+Dedicated amd64 workloads use the corresponding x86_64 Alpine 3.22.8
+virt ISO and minirootfs from https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/.
+The package manifest for that filesystem is in x86_64/alpine-package-manifest.
+EOF
+    fi
     emu=qemu-user-static_8.2.2+ds-0ubuntu1.18_arm64.deb
     fetch "$emu" 0565144632acc09b92da93e5ef9a2f44fa092797c5b0949744351b184ad948a8 "https://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu/$emu"
     "$archive_tool" -xOf "$out/cache/$emu" data.tar.zst | "$archive_tool" -xf - -C "$tmp" ./usr/bin/qemu-x86_64-static ./usr/share/doc/qemu-user-static/copyright

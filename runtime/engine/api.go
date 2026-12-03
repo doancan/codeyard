@@ -165,11 +165,15 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/_ping" && (method == "GET" || method == "HEAD"):
 		w.Write([]byte("OK"))
 	case path == "/version" && method == "GET":
-		reply(w, 200, object{"Version": "0.1.0", "ApiVersion": apiVersion, "MinAPIVersion": "1.44", "Os": "linux", "Arch": "arm64", "Platform": object{"Name": "Codeyard Runtime"}})
+		reply(w, 200, object{"Version": "0.1.0", "ApiVersion": apiVersion, "MinAPIVersion": "1.44", "Os": "linux", "Arch": defaultImageArch(), "Platform": object{"Name": "Codeyard Runtime"}})
 	case path == "/system/df" && method == "GET":
 		e.diskUsage(w, r)
 	case path == "/info" && method == "GET":
-		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": "aarch64", "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": 1, "MemTotal": 1024 << 20})
+		machine := "aarch64"
+		if defaultImageArch() == "amd64" {
+			machine = "x86_64"
+		}
+		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": machine, "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": 1, "MemTotal": 1024 << 20})
 	case path == "/auth" && method == "POST":
 		registryLogin(w, r)
 	case path == "/build" && method == "POST":
