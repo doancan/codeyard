@@ -2,18 +2,25 @@
 """Check engine ownership, concurrent OCI jobs and shared-guest isolation on macOS."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
+import tarfile
 import tempfile
 import time
+from urllib.parse import urlsplit
+
+from test_runtime_kubernetes import check_cluster
 
 parser = argparse.ArgumentParser()
 parser.add_argument("app", type=Path)
 parser.add_argument("--idle", action="store_true", help="verify the guest retires after a minute without jobs")
 parser.add_argument("--editors", action="store_true", help="also open and close two isolated editor instances")
+parser.add_argument("--kubernetes", action="store_true", help="start a dedicated k3s VM and run a pod")
 args = parser.parse_args()
 helpers = args.app.resolve() / "Contents/MacOS"
 docker = shutil.which("docker") or "/Applications/Docker.app/Contents/Resources/bin/docker"
@@ -36,6 +43,13 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
         assert (store / "engine.log").read_text().count("listening on") == 1
         assert "another Codeyard Runtime" not in (store / "engine.log").read_text()
         socket_stat = (store / "docker.sock").stat()
+        assert run(client + flags + ["--memory", "64m", "alpine", "cat", "/sys/fs/cgroup/memory.max"]) == str(64 << 20)
+        oom = run(client + ["create", "--memory", "12m", "alpine", "tail", "/dev/zero"])
+        run(client + ["start", oom])
+        assert run(client + ["wait", oom]) == "137"
+        state = json.loads(run(client + ["inspect", oom]))[0]["State"]
+        assert state["OOMKilled"], state
+        run(client + ["rm", oom])
         name = "owner-check"
         run(client + flags + ["--detach", "--name", name, "alpine", "sh", "-c",
                               "trap 'exit 42' TERM; echo owner >/private-marker; echo READY; while :; do sleep .2; done"])
@@ -44,6 +58,32 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
             time.sleep(.1)
             if time.monotonic() > limit:
                 raise AssertionError("owner not present")
+        processes = run(client + ["top", name])
+        assert "sleep" in processes or "sh" in processes
+        run(client + ["pause", name])
+        assert run(client + ["inspect", "--format", "{{.State.Paused}}", name]) == "true"
+        run(client + ["unpause", name])
+        run(client + ["update", "--memory", "64m", name])
+        assert run(client + ["exec", name, "cat", "/sys/fs/cgroup/memory.max"]) == str(64 << 20)
+        run(client + ["exec", name, "sh", "-c", "mkdir /changes; echo new >/changes/file; rm /etc/alpine-release; echo changed >/etc/issue"])
+        changes = run(client + ["diff", name]).splitlines()
+        assert {"A /changes/file", "D /etc/alpine-release", "C /etc/issue"} <= set(changes), changes
+        archive = subprocess.check_output(client + ["export", name], env=env, timeout=30)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as exported:
+            assert exported.extractfile("changes/file").read() == b"new\n"
+            assert "etc/alpine-release" not in exported.getnames()
+        payload = root / "payload"
+        payload.write_bytes(os.urandom(512 * 1024))
+        run(client + ["cp", payload, f"{name}:/changes/copied"])
+        run(client + ["cp", f"{name}:/changes/copied", root / "roundtrip"])
+        assert (root / "roundtrip").read_bytes() == payload.read_bytes()
+        run(client + ["commit", name, "snapshot:tested"])
+        assert run(client + ["inspect", "--format", "{{.State.Paused}}", name]) == "false"
+        assert run(client + flags + ["snapshot:tested", "cat", "/changes/file"]) == "new"
+        run(client + ["save", "-o", root / "snapshot.tar", "snapshot:tested"])
+        run(client + ["rmi", "snapshot:tested"])
+        run(client + ["load", "-i", root / "snapshot.tar"])
+        assert run(client + flags + ["snapshot:tested", "cat", "/changes/file"]) == "new"
         # A peer prints its namespace IDs; verify another simultaneous job gets its own.
         ns = 'for n in pid mnt net; do readlink "/proc/self/ns/$n"; done'
         script = 'echo secret >/secret-marker; cat /proc/sys/kernel/random/boot_id; ' + ns + '; echo READY; sleep 4'
@@ -106,6 +146,40 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
                                  "http://site:8080"]) == project
         for identifier in servers.values():
             run(client + ["rm", "-f", identifier])
+        run(client + ["network", "create", "--subnet", "192.168.83.0/27", "--gateway", "192.168.83.29", "custom"])
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        site = run(client + ["run", "-d", "--network", "custom", "--ip", "192.168.83.22", "-p", f"{port}:8080",
+                             "busybox:1.37", "sh", "-c", "echo tls-tested >/tmp/index.html; exec httpd -f -p 8080 -h /tmp"])
+        routes = run(client + ["exec", site, "ip", "route"])
+        assert "192.168.83.0/27" in routes and "192.168.83.29" in routes
+        info = json.loads(run(["curl", "-fsS", "--unix-socket", store / "docker.sock", "-X", "POST",
+                               f"http://localhost/containers/{site}/codeyard-https?port={port}"]))
+        url = urlsplit(info["URL"])
+        assert run(["curl", "-fsS", "--noproxy", "*", "--cacert", info["CA"], "--resolve",
+                    f"{url.hostname}:{url.port}:127.0.0.1", info["URL"]]) == "tls-tested"
+        run(client + ["rm", "-f", site])
+        with socket.socket() as sock:
+            assert sock.connect_ex(("127.0.0.1", url.port)) != 0
+        with socket.socket(type=socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        echo = run(client + ["run", "-d", "-p", f"{port}:5353/udp", "busybox:1.37", "udpsvd", "-E", "0.0.0.0", "5353", "cat"])
+        run(client + ["exec", echo, "true"])
+        with socket.socket(type=socket.SOCK_DGRAM) as first, socket.socket(type=socket.SOCK_DGRAM) as second:
+            for peer, packet in [(first, b"first\0packet"), (second, b"second"), (first, b"again")]:
+                peer.settimeout(5)
+                peer.sendto(packet, ("127.0.0.1", port))
+                assert peer.recv(1024) == packet
+        run(client + ["rm", "-f", echo])
+        machine = [helpers / "codeyard-runtime", "machine"]
+        run(machine + ["create", "test"])
+        run(machine + ["exec", "test", "sh", "-c", "echo machine >/persistent"])
+        run(machine + ["stop", "test"])
+        run(machine + ["start", "test"])
+        assert run(machine + ["exec", "test", "cat", "/persistent"]) == "machine"
+        run(machine + ["delete", "test"])
         custom = run(client + flags + ["-e", "FIRST=custom value", "--workdir", "/tmp", "--entrypoint", "sh",
                                        "alpine", "-c", 'printf "%s:%s" "$PWD" "$FIRST"'])
         assert custom == "/tmp:custom value", custom
@@ -123,6 +197,8 @@ with tempfile.TemporaryDirectory(prefix="cy-shared-test-", dir="/tmp") as tmp:
         identifier = run(cli + ["-d", "alpine", "sleep", "30"])
         assert run(client + ["inspect", "--format", "{{.State.Running}}", identifier]) == "true"
         run(client + ["kill", identifier])
+        if args.kubernetes:
+            check_cluster(helpers / "codeyard-runtime", env)
         if args.idle:
             time.sleep(63)
             assert run(cli + ["alpine", "cat", "/proc/sys/kernel/random/boot_id"]) != boot

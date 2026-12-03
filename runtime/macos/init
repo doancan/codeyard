@@ -1,13 +1,23 @@
 #!/bin/sh
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+# The service manager and exec sessions share the machine's PID namespace.
+if [ "${1:-}" = systemd-init ]; then
+    set -eu
+    shift
+    mount -t proc proc /proc
+    mount -t proc proc /workload/proc
+    /codeyard-agent "$(cat /codeyard-systemd-control)" &
+    (IFS= read -r request </dev/hvc3 && [ "$request" = stop ] && chroot /workload /bin/systemctl --no-block exit) &
+    exec /codeyard-agent start "$@"
+fi
 /bin/busybox --install -s /bin
 mount -t devtmpfs devtmpfs /dev || exit 125
 power_off() { poweroff -f; }
 trap power_off EXIT
 set -eu
 stty -F /dev/hvc0 -opost
-stty -F /dev/hvc2 -opost
 exec 2>/dev/hvc2
+stty -F /dev/hvc2 -opost
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mkdir /workload
@@ -17,35 +27,65 @@ shift
 /sbin/modprobe -a loop squashfs virtio_net
 mount -t squashfs -o loop,ro /modloop-virt /.modloop
 mount -o bind /.modloop/modules /lib/modules
+/sbin/modprobe -a virtio_rng virtio_blk
+register_x86_64() {
+    mount -t binfmt_misc none /proc/sys/fs/binfmt_misc || return 1
+    printf '%s:%s:F' ':codeyard-x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff' "$1" >/proc/sys/fs/binfmt_misc/register || [ -f /proc/sys/fs/binfmt_misc/codeyard-x86_64 ]
+}
+setup_rosetta() {
+    /sbin/modprobe -a binfmt_misc virtiofs || return 1
+    mkdir -p /rosetta /proc/sys/fs/binfmt_misc || return 1
+    mount -t virtiofs -o ro codeyard-rosetta /rosetta || return 1
+    register_x86_64 /rosetta/rosetta
+}
+if [ -x /qemu-x86_64-static ]; then
+    /sbin/modprobe binfmt_misc
+    register_x86_64 /qemu-x86_64-static
+elif [ -f /codeyard-enable-rosetta ]; then
+    setup_rosetta || echo "Rosetta registration failed" >&2
+fi
+if [ -f /codeyard-file-port ]; then
+    /sbin/modprobe fuse
+fi
 if [ -f /codeyard-shared ]; then
     /sbin/modprobe af_packet
     /sbin/modprobe -a nf_tables nft_nat nft_masq nft_ct
     ip link set eth0 up
     mkdir -p /etc
     udhcpc -q -n -i eth0 -s /codeyard-dhcp >/dev/null 2>&1 || true
+    /sbin/modprobe 8021q
     /sbin/modprobe bridge
     /sbin/modprobe veth
     /sbin/modprobe overlay
-    /sbin/modprobe virtio_rng
-    /sbin/modprobe vmw_vsock_virtio_transport
-    /sbin/modprobe virtiofs
+    if [ -f /codeyard-shared-serial ]; then
+        /sbin/modprobe -a 9pnet_virtio 9pnet_fd 9p
+        shared_mount() { mount -t 9p -o "trans=virtio,version=9p2000.L,cache=mmap,$1" "$2" "$3"; }
+        agent_mode=shared-serial
+    else
+        /sbin/modprobe vmw_vsock_virtio_transport
+        /sbin/modprobe virtiofs
+        shared_mount() { mount -t virtiofs -o "$1" "$2" "$3"; }
+        agent_mode=shared
+    fi
     mkdir -p /layers
     mount -t tmpfs tmpfs /layers
     mkdir -p /sys/fs/cgroup /layers/alpine /layers/cache /images /run
-    mount -t virtiofs -o ro,nodev,nosuid,noexec codeyard-images /images
-    mount -t tmpfs -o size=384m,nodev,nosuid tmpfs /layers/cache
+    shared_mount ro,nodev,nosuid,noexec codeyard-images /images
+    /sbin/modprobe ext4
+    LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -F -t ext4 -m 0 -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 /dev/vda
+    mount -t ext4 -o nodev,nosuid /dev/vda /layers/cache
     mkdir /binds /volume-disks /root-disks
-    mount -t virtiofs -o nodev,nosuid,noexec codeyard-roots /root-disks
+    shared_mount nodev,nosuid,noexec codeyard-roots /root-disks
     slot=0
-    while [ "$slot" -lt 16 ]; do
+    while [ "$agent_mode" = shared ] && [ "$slot" -lt 16 ]; do
         mkdir "/binds/$slot"
         mount -t virtiofs -o nodev,nosuid "codeyard-bind-$slot" "/binds/$slot"
         slot=$((slot + 1))
     done
-    mount -t virtiofs -o nodev,nosuid,noexec codeyard-volumes /volume-disks
-    /sbin/modprobe ext4
+    shared_mount nodev,nosuid,noexec codeyard-volumes /volume-disks
     mount -t cgroup2 none /sys/fs/cgroup
     echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control
+    if grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then echo +cpu > /sys/fs/cgroup/cgroup.subtree_control; fi
     tar -xzf /alpine.tar.gz -C /layers/alpine
     # pivot_root requires a mount-backed guest root; the kernel's initial
     # ramfs cannot be used as the old root of an OCI container.
@@ -64,10 +104,11 @@ if [ -f /codeyard-shared ]; then
     mount --bind /lib/modules /shared-system/lib/modules
     ln -s /bin/busybox /shared-system/sbin/modprobe
     if [ -f /etc/resolv.conf ]; then cp /etc/resolv.conf /shared-system/resolv.conf; fi
+    if [ -f /codeyard-file-port ]; then cp /codeyard-file-port /shared-system/; fi
     cp /runc /codeyard-agent /shared-system/
     # runc exec joins the container mount namespace. Give that namespace a
     # mount-backed system root before any containers start.
-    exec /bin/busybox switch_root /shared-system /codeyard-agent shared
+    exec /bin/busybox switch_root /shared-system /codeyard-agent "$agent_mode"
 fi
 /sbin/modprobe af_packet
 ip link set lo up
@@ -75,7 +116,6 @@ if [ ! -f /codeyard-offline ]; then
     ip link set eth0 up
     udhcpc -q -n -i eth0 -s /codeyard-dhcp >/dev/null 2>&1
 fi
-/sbin/modprobe virtio_blk
 unpack_image() {
     if [ -f /codeyard-image-disk ]; then
         tar -xzpf /dev/vda -C "$1"
@@ -87,7 +127,7 @@ if [ -f /codeyard-root ]; then
     . /codeyard-root
     /sbin/modprobe ext4
     if [ "$fresh_root" = 1 ]; then
-        LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -t ext4 "$root_device"
+        LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -t ext4 "$root_device" || { printf '125\n' >/dev/hvc1; exit 125; }
     fi
     if [ -f /codeyard-format-only ]; then
         sync
@@ -106,24 +146,101 @@ if [ -f /codeyard-root ]; then
 else
     unpack_image /workload
 fi
+# Maintenance boots expose only the persisted filesystem to the archive helper.
+if [ -f /codeyard-archive-only ]; then
+    mode=$(cat /codeyard-archive-only)
+    if [ "$mode" = control ]; then /sbin/modprobe vmw_vsock_virtio_transport; fi
+    . /codeyard-archive-storage
+    if [ -f /codeyard-readonly-root ]; then mount -o remount,bind,ro /workload; fi
+    /codeyard-agent "$mode" &
+    IFS= read -r request </dev/hvc3
+    sync
+    printf '0\n' >/dev/hvc1
+    exit 0
+fi
 mkdir -p /workload/etc
-if [ -f /etc/resolv.conf ]; then cp /etc/resolv.conf /workload/etc/resolv.conf; fi
+/codeyard-agent configure-resolver
 mkdir -p /workload/proc /workload/dev /workload/sys
 mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /workload/sys
 mount -t proc proc /workload/proc
 mount -t tmpfs tmpfs /workload/dev
-for device in null zero urandom random; do
+for device in null zero full urandom random; do
     touch "/workload/dev/$device"
     mount -o bind "/dev/$device" "/workload/dev/$device"
 done
 mkdir -p /workload/dev/shm
-mount -t tmpfs -o size=64m,mode=1777 tmpfs /workload/dev/shm
+shm_size=64m
+if [ -f /codeyard-shm-size ]; then shm_size=$(cat /codeyard-shm-size); fi
+mount -t tmpfs -o "size=$shm_size,mode=1777" tmpfs /workload/dev/shm
 ln -s /proc/self/fd /workload/dev/fd
+setup_workload_cgroup() {
+    mount -t cgroup2 none /sys/fs/cgroup
+    echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control
+    if grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then echo +cpu > /sys/fs/cgroup/cgroup.subtree_control; fi
+    mkdir -p /sys/fs/cgroup/codeyard-workload/processes
+    if [ -f /codeyard-cpu-quota ]; then
+        echo "$(cat /codeyard-cpu-quota) 100000" > /sys/fs/cgroup/codeyard-workload/cpu.max || exit 1
+    fi
+    if [ -f /codeyard-pids-limit ]; then
+        cat /codeyard-pids-limit > /sys/fs/cgroup/codeyard-workload/pids.max || exit 1
+    fi
+    if [ -f /codeyard-memory-limit ]; then
+        cat /codeyard-memory-limit > /sys/fs/cgroup/codeyard-workload/memory.max
+    fi
+}
+seal_workload_root() {
+    /codeyard-agent prepare-workdir && mount -o remount,bind,ro /workload
+}
+setup_workload_usb() {
+    /sbin/modprobe xhci-pci
+    mkdir -p /dev/bus/usb /workload/dev/bus/usb
+    mount -o bind /dev/bus/usb /workload/dev/bus/usb
+}
+setup_workload_terminal() {
+    mkdir -p /dev/pts /workload/dev/pts
+    mount -t devpts devpts /dev/pts -o mode=0620,ptmxmode=0666
+    mount -o bind /dev/pts /workload/dev/pts
+    ln -s pts/ptmx /workload/dev/ptmx
+    touch /workload/dev/tty
+    mount -o bind /dev/tty /workload/dev/tty
+}
+if [ -f /codeyard-default-nat ]; then
+    /codeyard-agent prepare-nat-hosts
+elif [ ! -f /codeyard-offline ] && [ ! -f /codeyard-project-hosts ]; then
+    /codeyard-agent host-gateway
+fi
+setup_kubernetes() {
+    touch /codeyard-k3s
+    mkdir -p /workload/run
+    mount -t tmpfs tmpfs /workload/run
+    hostname codeyard
+    echo '127.0.0.1 localhost codeyard' >> /workload/etc/hosts
+    /sbin/modprobe -a overlay bridge br_netfilter veth vxlan nf_conntrack nf_nat ip_tables iptable_nat iptable_filter xt_conntrack xt_comment xt_addrtype xt_MASQUERADE nf_tables || true
+    mkdir -p /workload/lib/modules
+    mount --bind /lib/modules /workload/lib/modules
+    mount -o remount,bind,ro /workload/lib/modules
+    touch /workload/dev/kmsg
+    mount --bind /dev/kmsg /workload/dev/kmsg
+    echo 1 > /proc/sys/net/ipv4/ip_forward
+    echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
+}
+# Report a setup failure before powering down, just as for a workload exit.
+trap 'printf "125\n" >/dev/hvc1; power_off' EXIT
 . /codeyard-setup
+trap power_off EXIT
 status=0
-/codeyard-agent start "$@" </dev/null >/dev/hvc0 &
-workload=$!
-(IFS= read -r request </dev/hvc3 && [ "$request" = stop ] && kill -TERM "$workload") &
-wait "$workload" || status=$?
+if [ -f /codeyard-systemd-control ]; then
+    mkdir -p /sys/fs/cgroup/codeyard-workload/manager
+    # Only an ancestor PID namespace can forcibly kill the machine's PID 1.
+    mkfifo -m 600 /codeyard-machine-kill
+    (IFS= read -r request </codeyard-machine-kill && [ "$request" = 1 ] &&
+        echo 1 >/sys/fs/cgroup/codeyard-workload/cgroup.kill) &
+    unshare -fpm /codeyard-init systemd-init "$@" </dev/null >/dev/hvc0 || status=$?
+else
+    /codeyard-agent start "$@" </dev/null >/dev/hvc0 &
+    workload=$!
+    (IFS= read -r request </dev/hvc3 && [ "$request" = stop ] && kill -TERM "$workload") &
+    wait "$workload" || status=$?
+fi
 sync
 printf '%s\n' "$status" >/dev/hvc1

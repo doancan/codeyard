@@ -1,6 +1,7 @@
 package main
 
 import (
+	"codeyard/runtime/shared"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,22 +42,30 @@ func problem(w http.ResponseWriter, code int, err any) {
 func decode(r *http.Request, v any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(v)
 }
-func matchFilters(c *container, raw string) bool {
-	var filters map[string][]string
-	if raw != "" && json.Unmarshal([]byte(raw), &filters) != nil {
-		var legacy map[string]map[string]bool
-		if json.Unmarshal([]byte(raw), &legacy) != nil {
-			return false
-		}
-		filters = map[string][]string{}
-		for key, choices := range legacy {
-			for value, wanted := range choices {
-				if wanted {
-					filters[key] = append(filters[key], value)
-				}
+func parseFilters(raw string) (map[string][]string, error) {
+	filters := map[string][]string{}
+	if raw == "" {
+		return filters, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &filters); err == nil && filters != nil {
+		return filters, nil
+	}
+	var legacy map[string]map[string]bool
+	if err := json.Unmarshal([]byte(raw), &legacy); err != nil || legacy == nil {
+		return nil, fmt.Errorf("invalid filters")
+	}
+	filters = make(map[string][]string, len(legacy))
+	for key, values := range legacy {
+		filters[key] = nil
+		for value, wanted := range values {
+			if wanted {
+				filters[key] = append(filters[key], value)
 			}
 		}
 	}
+	return filters, nil
+}
+func matchesContainerFilters(c *container, filters map[string][]string) bool {
 	for key, values := range filters {
 		found := false
 		for _, v := range values {
@@ -71,8 +81,10 @@ func matchFilters(c *container, raw string) bool {
 				found = found || strings.Contains(c.Name, strings.Trim(v, "^/$"))
 			case "id":
 				found = found || strings.HasPrefix(c.ID, v)
+			case "health":
+				found = found || c.healthStatus() == v
 			case "status":
-				found = found || c.Status == v
+				found = found || c.state() == v
 			}
 		}
 		if !found {
@@ -88,9 +100,27 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if os.Getenv("CODEYARD_RUNTIME_TRACE") == "1" {
 		fmt.Fprintln(os.Stderr, method, path, q.Get("all"), q.Get("filters"))
 	}
+	deletingImage := strings.HasPrefix(path, "/images/") && method == "DELETE"
+	pruningImages := path == "/images/prune" && method == "POST"
+	if (strings.HasPrefix(path, "/images/") && path != "/images/search") || path == "/commit" || path == "/build" || path == "/containers/create" || path == "/codeyard/import-container" || path == "/codeyard/inventory" || path == "/system/df" {
+		lock, err := lockImages(e.root, deletingImage || pruningImages)
+		if err != nil {
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				problem(w, 409, "image store is busy")
+			} else {
+				problem(w, 500, err)
+			}
+			return
+		}
+		defer lock.Close()
+	}
 	w.Header().Set("API-Version", apiVersion)
 	w.Header().Set("OSType", "linux")
 	switch {
+	case path == "/events" && method == "GET":
+		e.streamEvents(w, r)
+	case path == "/codeyard/import-volume" && method == "POST":
+		e.publishImportedVolume(w, r)
 	case path == "/codeyard/inventory" && method == "GET":
 		data, err := e.inventory()
 		if err != nil {
@@ -98,6 +128,10 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, data)
+	case path == "/codeyard/build-cache" && method == "DELETE":
+		e.pruneBuildDisk(w, r, true)
+	case path == "/build/prune" && method == "POST":
+		e.pruneBuildDisk(w, r, false)
 	case path == "/codeyard/shutdown" && method == "POST":
 		var expected []string
 		confirm := q.Get("confirm") == "1"
@@ -132,12 +166,35 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("OK"))
 	case path == "/version" && method == "GET":
 		reply(w, 200, object{"Version": "0.1.0", "ApiVersion": apiVersion, "MinAPIVersion": "1.44", "Os": "linux", "Arch": "arm64", "Platform": object{"Name": "Codeyard Runtime"}})
+	case path == "/system/df" && method == "GET":
+		e.diskUsage(w, r)
 	case path == "/info" && method == "GET":
 		reply(w, 200, object{"Name": "Codeyard Runtime", "OSType": "linux", "Architecture": "aarch64", "ServerVersion": "0.1.0", "OperatingSystem": "Codeyard Runtime", "NCPU": 1, "MemTotal": 1024 << 20})
 	case path == "/auth" && method == "POST":
 		registryLogin(w, r)
 	case path == "/build" && method == "POST":
 		e.buildImage(w, r)
+	case pruningImages:
+		e.pruneImages(w, r)
+	case deletingImage:
+		e.removeImage(w, strings.TrimPrefix(path, "/images/"), q.Get("expectedID"))
+	case method == "GET" && (path == "/images/get" || strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/get")):
+		refs := q["names"]
+		if path != "/images/get" {
+			refs = []string{strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/get")}
+		}
+		platforms, err := parseArchivePlatforms(q["platform"])
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		e.saveImages(w, refs, platforms)
+	case path == "/commit" && method == "POST":
+		e.commitImage(w, r)
+	case path == "/images/search" && method == "GET":
+		searchImages(w, r)
+	case path == "/images/json" && method == "GET":
+		e.listImages(w, r)
 	case path == "/images/load" && method == "POST":
 		e.loadArchive(w, r)
 	case path == "/images/create" && method == "POST":
@@ -154,12 +211,16 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
-		record, err := pull(r.Context(), filepath.Join(e.root, "images"), image, true, auth)
+		record, err := pullPlatform(r.Context(), filepath.Join(e.root, "images"), image, true, auth, q.Get("platform"))
 		if err != nil {
 			problem(w, 502, err)
 			return
 		}
+		e.imageEvent(record, "pull", image)
 		reply(w, 200, object{"status": "Image ready", "id": record.ID})
+		if record.pulledDigest != "" {
+			json.NewEncoder(w).Encode(object{"status": "Digest: " + record.pulledDigest})
+		}
 	case strings.HasPrefix(path, "/images/") && method == "POST" && (strings.HasSuffix(path, "/tag") || strings.HasSuffix(path, "/push")):
 		source := strings.TrimPrefix(path, "/images/")
 		split := strings.LastIndexByte(source, '/')
@@ -178,10 +239,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		dir := filepath.Join(e.root, "images")
 		if action == "tag" {
-			if err := tagImage(dir, source, target); err != nil {
+			record, err := tagImage(dir, source, target)
+			if err != nil {
 				problem(w, 400, err)
 				return
 			}
+			e.imageEvent(record, "tag", target.Name())
 			w.WriteHeader(201)
 			return
 		}
@@ -190,12 +253,36 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
-		digest, err := pushImage(r.Context(), dir, target, auth)
+		record, digest, err := pushImage(r.Context(), dir, target, auth)
 		if err != nil {
 			problem(w, 502, err)
 			return
 		}
+		e.imageEvent(record, "push", target.Name())
 		reply(w, 200, object{"status": digest, "aux": object{"Digest": digest, "Tag": target.TagStr()}})
+	case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/history") && method == "GET":
+		dir := filepath.Join(e.root, "images")
+		ref := strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/history")
+		record, err := readImage(dir, ref)
+		if err != nil {
+			problem(w, 404, err)
+			return
+		}
+		platform, err := historyPlatform(q["platform"])
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		rows, err := imageHistory(dir, record, platform)
+		if errors.Is(err, errHistoryPlatform) {
+			problem(w, 404, err)
+			return
+		}
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		reply(w, 200, rows)
 	case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/json") && method == "GET":
 		image := strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/json")
 		record, err := readImage(filepath.Join(e.root, "images"), image)
@@ -203,25 +290,141 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 404, err)
 			return
 		}
-		reply(w, 200, object{"Id": record.ID, "RepoTags": []string{record.Reference}, "Config": record.Config, "Architecture": "arm64", "Os": "linux", "Size": record.Size, "RootFS": object{"Type": "layers", "Layers": []string{}}})
+		layers := []string{}
+		details := object{"Id": record.ID, "Config": record.dockerConfig(), "Architecture": strings.TrimPrefix(record.platform(), "linux/"), "Os": "linux", "Size": record.Size, "Created": "", "Comment": "", "Author": ""}
+		if record.PullMirror != "" {
+			details["CodeyardPullMirror"] = record.PullMirror
+		}
+		if record.Manifest != "" || record.ID == bundledAlpineID {
+			img, err := cachedOCIImage(filepath.Join(e.root, "images"), record)
+			if err != nil {
+				problem(w, 500, err)
+				return
+			}
+			cfg, err := img.ConfigFile()
+			if err != nil {
+				problem(w, 500, err)
+				return
+			}
+			details["Author"] = cfg.Author
+			if !cfg.Created.IsZero() {
+				details["Created"] = cfg.Created.Format(time.RFC3339Nano)
+			}
+			if n := len(cfg.History); n > 0 {
+				details["Comment"] = cfg.History[n-1].Comment
+			}
+			if cfg.Variant != "" {
+				details["Variant"] = cfg.Variant
+			}
+			if cfg.OSVersion != "" {
+				details["OsVersion"] = cfg.OSVersion
+			}
+			for _, digest := range cfg.RootFS.DiffIDs {
+				layers = append(layers, digest.String())
+			}
+		}
+		summaries, err := localImageSummaries(filepath.Join(e.root, "images"), record.ID)
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		summary := summaries[record.ID]
+		if summary == nil {
+			problem(w, 404, "image no longer exists")
+			return
+		}
+		details["RepoTags"] = summary.RepoTags
+		details["RepoDigests"] = summary.RepoDigests
+		details["RootFS"] = object{"Type": "layers", "Layers": layers}
+		reply(w, 200, details)
 	case strings.HasPrefix(path, "/networks") || strings.HasPrefix(path, "/volumes"):
 		e.resource(w, r, path)
-	case path == "/containers/create" && method == "POST":
-		var s spec
-		if err := decode(r, &s); err != nil {
+	case (path == "/containers/create" || path == "/codeyard/import-container") && method == "POST":
+		var request struct {
+			spec
+			ImportedVolumes  []volumeImport
+			ImportedNetworks []resourceRequest
+		}
+		if err := decode(r, &request); err != nil {
 			problem(w, 400, err)
 			return
+		}
+		s := request.spec
+		if (len(request.ImportedVolumes) > 0 || len(request.ImportedNetworks) > 0) && path != "/codeyard/import-container" {
+			problem(w, 400, "unexpected import resources")
+			return
+		}
+		if name, set := s.Labels[httpsNameLabel]; set && !validHTTPSName(name) {
+			problem(w, 400, httpsNameLabel+" must contain a valid relative DNS name")
+			return
+		}
+		platform, err := normalPlatform(q.Get("platform"))
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		img, err := readImage(filepath.Join(e.root, "images"), s.Image)
+		if errors.Is(err, errAmbiguousImage) {
+			problem(w, 409, err)
+			return
+		}
+		if err == nil && q.Get("platform") != "" && img.platform() != platform {
+			problem(w, 404, "No such image for "+platform)
+			return
+		}
+		if err != nil {
+			problem(w, 404, "No such image: "+s.Image)
+			return
+		}
+		if s.HostConfig.ShmSize == 0 {
+			s.HostConfig.ShmSize = defaultShmSize
+		}
+		s.resolveCommand(img.Config)
+		if s.WorkingDir == "" {
+			s.WorkingDir = img.Config.WorkingDir
+		}
+		if s.WorkingDir != "" && !filepath.IsAbs(s.WorkingDir) {
+			problem(w, 400, "working directory must be absolute")
+			return
+		}
+		if len(s.Entrypoint) == 0 && len(s.Cmd) == 0 {
+			problem(w, 400, "no command specified")
+			return
+		}
+		for port := range img.Config.ExposedPorts {
+			if s.ExposedPorts == nil {
+				s.ExposedPorts = map[string]struct{}{}
+			}
+			s.ExposedPorts[port] = struct{}{}
+		}
+		if s.StopSignal == "" {
+			s.StopSignal = img.Config.StopSignal
 		}
 		if _, err := s.arguments(); err != nil {
 			problem(w, 400, err)
 			return
 		}
-		img, err := readImage(filepath.Join(e.root, "images"), s.Image)
-		if err != nil {
-			problem(w, 404, "No such image: "+s.Image)
+		for path := range img.Config.Volumes {
+			if s.Volumes == nil {
+				s.Volumes = map[string]struct{}{}
+			}
+			s.Volumes[path] = struct{}{}
+		}
+		s.Healthcheck = s.Healthcheck.inherit(img.dockerConfig().Healthcheck)
+		if err := s.Healthcheck.validate(); err != nil {
+			problem(w, 400, err)
 			return
 		}
 		id := makeID()
+		if s.Hostname == "" {
+			s.Hostname = id[:12]
+		}
+		for _, value := range []string{s.Hostname, s.Domainname} {
+			if value != "" && (len(value) > 64 || !validName.MatchString(value)) {
+				problem(w, 400, "hostname and domainname must be valid host names of at most 64 bytes")
+				return
+			}
+		}
 		name := strings.TrimPrefix(q.Get("name"), "/")
 		if name == "" {
 			name = "codeyard-" + id[:12]
@@ -232,14 +435,43 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		if e.lookup(name) != nil {
-			problem(w, 409, "container name already in use")
+		if holder := e.exactContainer(name); holder != nil {
+			problem(w, 409, containerNameConflict(name, holder.ID))
 			return
 		}
-		c := &container{ID: id, Name: name, Status: "created", Spec: s, ImageID: img.ID, Created: time.Now().UTC(), done: make(chan struct{}), changed: make(chan struct{})}
+		c := &container{HealthShell: img.Config.Shell, ID: id, Name: name, Status: "created", Spec: s, ImageID: img.ID, Created: time.Now().UTC(), done: make(chan struct{}), changed: make(chan struct{})}
+		var createdNetworks []*projectNetwork
+		defer func() {
+			if e.containers[c.ID] != c {
+				for _, n := range createdNetworks {
+					if err := e.removeNetwork(n); err != nil {
+						fmt.Fprintln(os.Stderr, "rolling back imported network:", err)
+					}
+				}
+			}
+		}()
+		for _, request := range request.ImportedNetworks {
+			if _, ok := s.NetworkingConfig.EndpointsConfig[request.Name]; !ok || request.Name == "bridge" || request.Name == "none" || request.Name == "default" {
+				problem(w, 400, "invalid imported network attachment")
+				return
+			}
+			n, status, err := e.createProjectNetwork(request, true)
+			if err != nil {
+				problem(w, status, err)
+				return
+			}
+			if status == 201 {
+				createdNetworks = append(createdNetworks, n)
+			}
+		}
 		c.Backend = s.Labels["io.codeyard.runtime"]
 		if s.buildxWorker() {
 			c.Backend = "dedicated"
+		}
+		if runtime.GOOS == "linux" {
+			if c.Backend == "" {
+				c.Backend = "dedicated"
+			}
 		}
 		if c.Backend == "" {
 			c.Backend = "shared"
@@ -249,7 +481,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				names = append(names, name)
 			}
 			for _, name := range names {
-				if n := e.network(name); n != nil && n.Name != "bridge" {
+				if n, _ := e.resolveNetwork(name); n != nil && n.Name != "bridge" {
 					for _, peer := range e.containers {
 						if peer.NetworkID == n.ID && !peer.sharedGuest() {
 							c.Backend = "dedicated"
@@ -263,8 +495,67 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "unknown Codeyard runtime mode")
 			return
 		}
+		if !c.sharedGuest() && runtime.GOOS != "linux" {
+			for key, bindings := range s.HostConfig.PortBindings {
+				if strings.HasSuffix(key, "/udp") && slices.ContainsFunc(bindings, func(b binding) bool { return b.HostPort != "" && b.HostPort != "0" }) {
+					problem(w, 400, "UDP publishing requires the shared runtime")
+					return
+				}
+			}
+		}
+		if s.HostConfig.ReadonlyRootfs && (!c.supportsWorkloadControls() || s.Labels[machineLabel] != "") {
+			problem(w, 400, "read-only roots require an application container")
+			return
+		}
+		if !c.supportsWorkloadControls() && (s.HostConfig.NanoCPUs != 0 || s.HostConfig.Memory != 0 || s.HostConfig.PidsLimit != nil && *s.HostConfig.PidsLimit > 0) {
+			problem(w, 400, "resource limits are unavailable for system workloads")
+			return
+		}
+		if err = c.assignAnonymousVolumes(); err != nil {
+			problem(w, 400, err)
+			return
+		}
 		if err = e.assignNetwork(c); err != nil {
 			problem(w, 400, err)
+			return
+		}
+		defer func() {
+			if e.containers[c.ID] != c {
+				_ = e.removeAnonymousVolumes(c)
+			}
+		}()
+		var installed []volume
+		defer func() {
+			if e.containers[c.ID] != c {
+				for _, v := range installed {
+					if _, err := e.removeVolume(v); err != nil {
+						fmt.Fprintln(os.Stderr, "rolling back imported volume:", err)
+					}
+				}
+			}
+		}()
+		for _, imp := range request.ImportedVolumes {
+			v, status, err := e.installImportedVolume(imp)
+			if err != nil {
+				problem(w, status, err)
+				return
+			}
+			installed = append(installed, v)
+		}
+		for _, m := range c.mounts() {
+			if m.Type == "volume" {
+				if !validName.MatchString(m.Source) {
+					problem(w, 400, "invalid volume name")
+					return
+				}
+				if _, err := e.ensureVolume(m.Source, nil, nil, c.AnonymousVolumes[m.Source]); err != nil {
+					problem(w, 500, err)
+					return
+				}
+			}
+		}
+		if err = e.prepareVolumes(c, img); err != nil {
+			problem(w, 500, err)
 			return
 		}
 		if err = os.Mkdir(e.path(c, ""), 0700); err == nil {
@@ -280,22 +571,16 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		e.containers[id] = c
 		if err = e.updateHosts(c); err != nil {
-			e.remove(c)
+			e.remove(c, true)
 			problem(w, 500, err)
 			return
 		}
+		e.emit(c, "create")
 		reply(w, 201, object{"Id": id, "Warnings": []string{}})
+	case path == "/containers/prune" && method == "POST":
+		e.pruneContainers(w, r)
 	case path == "/containers/json" && method == "GET":
-		result := []object{}
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		for _, c := range e.containers {
-			if c.Status != "running" && q.Get("all") != "1" && q.Get("all") != "true" || !matchFilters(c, q.Get("filters")) {
-				continue
-			}
-			result = append(result, object{"Id": c.ID, "Names": []string{"/" + c.Name}, "Image": c.Spec.Image, "ImageID": c.ImageID, "Created": c.Created.Unix(), "State": c.Status, "Status": c.Status, "Labels": c.Spec.Labels, "Command": strings.Join(c.Spec.Cmd, " "), "Ports": portSummary(c), "Mounts": mountSummary(c), "NetworkSettings": object{"Networks": e.networksFor(c)}})
-		}
-		reply(w, 200, result)
+		e.listContainers(w, r)
 	case strings.HasPrefix(path, "/exec/"):
 		e.execAction(w, r, strings.TrimPrefix(path, "/exec/"))
 	case strings.HasPrefix(path, "/containers/"):
@@ -314,19 +599,55 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 404, "No such container: "+key)
 		return
 	}
+	if (c.restarting || c.snapshotting || c.archiveDone != nil) && (r.Method == "DELETE" || r.Method == "POST" && action != "wait") {
+		e.mu.Unlock()
+		problem(w, 409, "container lifecycle operation in progress")
+		return
+	}
 	switch r.Method + " " + action {
+	case "POST codeyard-usb":
+		if runtime.GOOS != "linux" || c.sharedGuest() || !c.supportsWorkloadControls() || c.Status != "running" || c.control == "" {
+			e.mu.Unlock()
+			problem(w, 409, "USB changes require a running dedicated Linux application container")
+			return
+		}
+		monitor, done := filepath.Join(filepath.Dir(c.control), "usb.sock"), c.done
+		e.mu.Unlock()
+		if err := e.changeUSB(monitor, done, r.URL.Query().Get("action"), r.URL.Query().Get("port")); err != nil {
+			problem(w, 400, err)
+			return
+		}
+		w.WriteHeader(204)
+	case "POST codeyard-https":
+		defer e.mu.Unlock()
+		addr, err := e.localHTTPS(c, r.URL.Query().Get("port"))
+		if err != nil {
+			problem(w, 409, err)
+			return
+		}
+		reply(w, 200, object{"URL": addr, "CA": filepath.Join(e.root, "https-ca", "ca.pem")})
+	case "GET changes":
+		e.containerChanges(w, r, c)
+	case "POST restart", "POST pause", "POST unpause", "POST update", "GET top":
+		defer e.mu.Unlock()
+		e.workloadAction(w, r, c, action)
 	case "POST rename":
 		defer e.mu.Unlock()
-		next := r.URL.Query().Get("name")
+		next := strings.TrimPrefix(r.URL.Query().Get("name"), "/")
 		if !validName.MatchString(next) {
 			problem(w, 400, "invalid container name")
 			return
 		}
-		if other := e.lookup(next); other != nil && other != c {
-			problem(w, 409, "container name already in use")
+		if next == c.Name {
+			problem(w, 400, "Renaming a container with the same name as its current name")
+			return
+		}
+		if other := e.exactContainer(next); other != nil && other != c {
+			problem(w, 409, containerNameConflict(next, other.ID))
 			return
 		}
 		previous := c.Name
+		previousHost := localHostname(c)
 		c.Name = next
 		if err := e.save(c); err != nil {
 			c.Name = previous
@@ -340,64 +661,154 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			problem(w, 500, err)
 			return
 		}
+		if previousHost != localHostname(c) {
+			c.closeHTTPS()
+			if c.Status == "running" {
+				e.restoreHTTPS(c)
+			}
+		}
+		e.emit(c, "rename", map[string]string{"oldName": "/" + previous})
 		w.WriteHeader(204)
 	case "GET json":
 		defer e.mu.Unlock()
-		reply(w, 200, object{"Id": c.ID, "Name": "/" + c.Name, "Created": c.Created, "Image": c.ImageID, "Config": c.Spec, "HostConfig": c.Spec.HostConfig,
-			"State":           object{"Status": c.Status, "Running": c.Status == "running", "ExitCode": c.ExitCode, "StartedAt": c.Started, "FinishedAt": c.Finished},
-			"NetworkSettings": object{"Ports": c.Spec.HostConfig.PortBindings, "Networks": e.networksFor(c)}, "Mounts": mountSummary(c)})
+		state := object{"Restarting": c.retry != nil, "Status": c.state(), "Paused": c.Paused, "Running": c.Status == "running" || c.retry != nil, "OOMKilled": c.OOMKilled, "ExitCode": c.ExitCode, "StartedAt": c.Started, "FinishedAt": c.Finished}
+		if c.Health != nil {
+			state["Health"] = c.Health
+		}
+		config := c.Spec
+		command := append(append([]string{}, config.Entrypoint...), config.Cmd...)
+		path := ""
+		args := []string{}
+		if len(command) > 0 {
+			path, args = command[0], command[1:]
+		}
+		reply(w, 200, object{"Id": c.ID, "Name": "/" + c.Name, "Created": c.Created, "Image": c.ImageID, "Path": path, "Args": args, "Config": config, "HostConfig": config.HostConfig,
+			"ExecIDs":         e.containerExecIDs(c),
+			"RestartCount":    c.RestartCount,
+			"State":           state,
+			"NetworkSettings": object{"Ports": c.publishedPorts(), "Networks": e.networksFor(c)}, "Mounts": mountSummary(c)})
 	case "POST start":
 		defer e.mu.Unlock()
-		if c.Status == "running" {
+		if c.Status == "running" || c.retry != nil {
 			w.WriteHeader(304)
 			return
 		}
-		if err := e.start(c); err != nil {
+		if err := e.manualStart(c); err != nil {
 			problem(w, 500, err)
 			return
 		}
 		w.WriteHeader(204)
 	case "POST wait":
-		done := c.done
+		var result *waitResult
+		switch r.URL.Query().Get("condition") {
+		case "", "not-running":
+			if c.Status != "running" && c.retry == nil {
+				code := c.ExitCode
+				e.mu.Unlock()
+				reply(w, 200, object{"StatusCode": code})
+				return
+			}
+			result = waitFor(&c.notRunning)
+		case "next-exit":
+			result = waitFor(&c.nextExit)
+		case "removed":
+			result = waitFor(&c.removed)
+		default:
+			e.mu.Unlock()
+			problem(w, 400, "invalid wait condition")
+			return
+		}
 		e.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()
 		select {
-		case <-done:
-			e.mu.Lock()
-			code := c.ExitCode
-			e.mu.Unlock()
-			json.NewEncoder(w).Encode(object{"StatusCode": code})
+		case <-result.ready:
+			json.NewEncoder(w).Encode(object{"StatusCode": result.code})
 		case <-r.Context().Done():
 		}
 	case "POST stop", "POST kill":
+		var grace time.Duration
+		var err error
+		signal := 15
+		if action == "stop" {
+			grace, signal, err = stopOptions(r, c)
+			if err != nil {
+				e.mu.Unlock()
+				problem(w, 400, err)
+				return
+			}
+		}
+		if action == "kill" {
+			signal, err = linuxSignal(r.URL.Query().Get("signal"))
+			if err != nil {
+				e.mu.Unlock()
+				problem(w, 400, err)
+				return
+			}
+			if c.signal == nil && (c.retry == nil || signal != 9 && signal != c.Spec.stopSignal()) {
+				e.mu.Unlock()
+				problem(w, 409, "container is not running")
+				return
+			}
+		}
 		if c.signal == nil {
+			if c.retry != nil {
+				c.ManuallyStopped = true
+				if err := e.save(c); err != nil {
+					c.ManuallyStopped = false
+					e.mu.Unlock()
+					problem(w, 500, err)
+					return
+				}
+				c.cancelRetry()
+				e.mu.Unlock()
+				w.WriteHeader(204)
+				return
+			}
 			e.mu.Unlock()
 			w.WriteHeader(304)
 			return
 		}
-		signal := syscall.SIGTERM
-		if action == "kill" {
-			switch strings.ToUpper(r.URL.Query().Get("signal")) {
-			case "", "KILL", "SIGKILL", "9":
-				signal = syscall.SIGKILL
-			case "TERM", "SIGTERM", "15":
-			default:
-				e.mu.Unlock()
-				problem(w, 400, "supported signals are TERM and KILL")
-				return
+		if action == "stop" {
+			err = e.stopWorkload(c, grace, signal)
+		} else if signal == 9 || signal == 15 || c.supportsWorkloadControls() {
+			err = e.sendLinuxSignal(c, signal)
+		} else {
+			e.mu.Unlock()
+			problem(w, 409, "this workload accepts only TERM and KILL")
+			return
+		}
+		if err == nil {
+			if action == "kill" {
+				e.emit(c, "kill", map[string]string{"signal": strconv.Itoa(signal)})
+			}
+			if action == "stop" || signal == 9 || signal == c.Spec.stopSignal() {
+				c.ManuallyStopped = true
+				if saveErr := e.save(c); saveErr != nil {
+					e.mu.Unlock()
+					problem(w, 500, saveErr)
+					return
+				}
 			}
 		}
-		err := c.signal(signal)
 		done := c.done
 		e.mu.Unlock()
 		if err != nil && !errors.Is(err, os.ErrProcessDone) {
 			problem(w, 500, err)
 			return
 		}
+		if action == "kill" && signal != 9 {
+			w.WriteHeader(204)
+			return
+		}
 		select {
 		case <-done:
+			if action == "stop" {
+				e.mu.Lock()
+				e.emit(c, "stop")
+				e.mu.Unlock()
+			}
 			w.WriteHeader(204)
 		case <-r.Context().Done():
 		}
@@ -408,6 +819,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 				problem(w, 409, "container is running")
 				return
 			}
+			c.ManuallyStopped = true
 			_ = c.signal(syscall.SIGKILL)
 			done := c.done
 			e.mu.Unlock()
@@ -415,26 +827,81 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			e.mu.Lock()
 		}
 		defer e.mu.Unlock()
-		if err := e.remove(c); err != nil {
+		if err := e.remove(c, c.Spec.HostConfig.AutoRemove || r.URL.Query().Get("v") == "1" || r.URL.Query().Get("v") == "true"); err != nil {
 			problem(w, 500, err)
 			return
 		}
 		w.WriteHeader(204)
-	case "PUT archive":
-		defer e.mu.Unlock()
-		if c.Status == "running" || c.sharedGuest() {
-			problem(w, 409, "offline archive import requires a stopped dedicated container")
+	case "HEAD archive", "GET archive", "PUT archive", "GET export":
+		export := action == "export"
+		var preserveOwner bool
+		if raw := r.URL.Query().Get("copyUIDGID"); r.Method == "PUT" && raw != "" {
+			var err error
+			preserveOwner, err = strconv.ParseBool(raw)
+			if err != nil {
+				e.mu.Unlock()
+				problem(w, 400, "invalid copyUIDGID value")
+				return
+			}
+		}
+		if c.Status == "running" && (!c.Paused || export) {
+			socket := e.workloadSocket(c)
+			id, stopped, dedicated := c.ID, c.done, !c.sharedGuest()
+			e.mu.Unlock()
+			if dedicated {
+				if err := awaitGuest(r.Context(), socket, stopped); err != nil {
+					problem(w, 503, err)
+					return
+				}
+			}
+			liveArchive(w, r, shared.Request{ID: id, Export: export}, socket, preserveOwner)
 			return
 		}
-		if err := e.queueArchive(c, r); err != nil {
-			problem(w, 400, err)
+		if c.Status != "running" {
+			if r.Method == "PUT" && c.Spec.HostConfig.ReadonlyRootfs && c.archiveRootOnly() {
+				e.mu.Unlock()
+				problem(w, 409, "container filesystem is read-only")
+				return
+			}
+			release, err := e.beginOfflineArchive(c)
+			if err != nil {
+				e.mu.Unlock()
+				problem(w, 409, err)
+				return
+			}
+			if !export {
+				err = e.preparePendingVolumes(c)
+			}
+			e.mu.Unlock()
+			defer release()
+			if err != nil {
+				problem(w, 409, err)
+				return
+			}
+			status, err := e.withOfflineArchive(r.Context(), c, export, func(req shared.Request, socket string) error {
+				liveArchive(w, r, req, socket, preserveOwner)
+				return nil
+			})
+			if err != nil {
+				problem(w, status, err)
+			}
 			return
 		}
-		w.WriteHeader(200)
+		e.mu.Unlock()
+		problem(w, 409, "archive access requires an unpaused container")
 	case "POST exec":
 		defer e.mu.Unlock()
+		if !c.sharedGuest() && c.control == "" && c.Status == "running" {
+			problem(w, 501, "this backend has no guest exec channel")
+			return
+		}
 		e.createExec(w, r, c)
 	case "GET stats":
+		if !c.sharedGuest() && c.control == "" && c.Status == "running" {
+			e.mu.Unlock()
+			problem(w, 501, "this backend has no guest statistics channel")
+			return
+		}
 		if c.Status != "running" {
 			e.mu.Unlock()
 			problem(w, 409, "stats require a running container")
@@ -477,8 +944,18 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
-		follow := r.URL.Query().Get("follow")
-		_ = e.stream(c, w, follow == "1" || follow == "true", r.Context().Done())
+		options, err := parseLogOptions(r.URL.Query())
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		if options.filtered() {
+			if err := e.filteredLogs(c, w, r.Context(), options); err != nil && r.Context().Err() == nil {
+				fmt.Fprintln(os.Stderr, "read container log:", err)
+			}
+			return
+		}
+		_ = e.stream(c, w, options.follow, r.Context().Done())
 	case "POST attach":
 		e.mu.Unlock()
 		conn, rw, err := w.(http.Hijacker).Hijack()
@@ -551,6 +1028,9 @@ func serve(root string, args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	e.stop = cancel
+	e.mu.Lock()
+	e.restorePolicies()
+	e.mu.Unlock()
 
 	go func() { <-ctx.Done(); server.Close() }()
 	fmt.Fprintln(os.Stderr, "Codeyard Runtime listening on", path)
@@ -561,10 +1041,17 @@ func serve(root string, args []string) error {
 		return err
 	}
 	e.mu.Lock()
+	e.shuttingDown = true
 	var waits []chan struct{}
 	for _, c := range e.containers {
+		c.cancelRetry()
+		if c.archiveDone != nil {
+			waits = append(waits, c.archiveDone)
+		}
 		if c.signal != nil {
-			c.signal(syscall.SIGTERM)
+			if err := e.stopWorkload(c, 10*time.Second, c.Spec.stopSignal()); err != nil {
+				_ = c.signal(syscall.SIGKILL)
+			}
 			waits = append(waits, c.done)
 		}
 	}

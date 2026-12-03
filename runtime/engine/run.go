@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,8 +20,24 @@ import (
 	"syscall"
 )
 
+// Docker expands a bare environment key in the client. An unset key remains
+// bare in the API request so the runtime removes the inherited value.
+func cliEnvironment(value string) (string, error) {
+	key, _, assigned := strings.Cut(value, "=")
+	if key == "" {
+		return "", fmt.Errorf("expected -e KEY or KEY=VALUE")
+	}
+	if !assigned {
+		if inherited, ok := os.LookupEnv(key); ok {
+			return key + "=" + inherited, nil
+		}
+	}
+	return value, nil
+}
+
 func runSpec(args []string, shared bool) (s spec, detached bool, name string, err error) {
 	s.HostConfig.AutoRemove = true
+	s.pullPolicy = "missing"
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
 		args = args[1:]
@@ -27,6 +45,9 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 			break
 		}
 		switch flag {
+		case "--read-only":
+			s.HostConfig.ReadonlyRootfs = true
+			continue
 		case "--dedicated":
 			shared = false
 			s.Labels = map[string]string{"io.codeyard.runtime": "dedicated"}
@@ -37,46 +58,135 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 		case "-d", "--detach":
 			detached = true
 			continue
+		case "-P", "--publish-all":
+			s.HostConfig.PublishAllPorts = true
+			continue
 		case "--rm":
 			continue
-		case "-e", "-v", "-p", "--name", "--network":
+		}
+		flag, value, inline := strings.Cut(flag, "=")
+		switch flag {
+		case "--entrypoint", "-u", "--user", "-w", "--workdir", "-h", "--hostname", "-e", "--env", "-v", "--volume", "-p", "--publish", "--name", "--network", "-m", "--memory", "--platform", "--cpus", "--security-opt", "--cap-drop", "--tmpfs", "--pull":
 		default:
 			return s, false, "", fmt.Errorf("unknown run option %s", flag)
 		}
-		if len(args) == 0 {
-			return s, false, "", fmt.Errorf("missing value for %s", flag)
+		if !inline {
+			if len(args) == 0 {
+				return s, false, "", fmt.Errorf("missing value for %s", flag)
+			}
+			value, args = args[0], args[1:]
 		}
-		value := args[0]
-		args = args[1:]
 		switch flag {
+		case "--pull":
+			switch value {
+			case "always", "missing", "never":
+				s.pullPolicy = value
+			default:
+				return s, false, "", fmt.Errorf("invalid pull policy %q (expected always, missing or never)", value)
+			}
+		case "--entrypoint":
+			s.Entrypoint = []string{value}
+		case "-u", "--user":
+			s.User = value
+		case "-w", "--workdir":
+			s.WorkingDir = value
+		case "-h", "--hostname":
+			s.Hostname = value
+		case "--tmpfs":
+			target, opts, _ := strings.Cut(value, ":")
+			if s.HostConfig.Tmpfs == nil {
+				s.HostConfig.Tmpfs = map[string]string{}
+			}
+			if _, ok := s.HostConfig.Tmpfs[target]; ok {
+				return s, false, "", fmt.Errorf("duplicate tmpfs mount %s", target)
+			}
+			s.HostConfig.Tmpfs[target] = opts
+		case "--cap-drop":
+			s.HostConfig.CapDrop = append(s.HostConfig.CapDrop, value)
+		case "--security-opt":
+			s.HostConfig.SecurityOpt = append(s.HostConfig.SecurityOpt, value)
+		case "--cpus":
+			quantity, ok := new(big.Rat).SetString(value)
+			if !ok || strings.Trim(value, "0123456789.") != "" {
+				return s, false, "", fmt.Errorf("invalid CPU limit %q", value)
+			}
+			quantity.Mul(quantity, big.NewRat(1_000_000_000, 1))
+			if !quantity.IsInt() || !quantity.Num().IsInt64() {
+				return s, false, "", fmt.Errorf("invalid CPU limit %q", value)
+			}
+			s.HostConfig.NanoCPUs = quantity.Num().Int64()
+			if err := validateNanoCPUs(s.HostConfig.NanoCPUs); err != nil {
+				return s, false, "", err
+			}
+		case "--platform":
+			s.platform, err = normalPlatform(value)
+			if err != nil {
+				return s, false, "", err
+			}
+		case "-m", "--memory":
+			multiplier := int64(1)
+			for _, unit := range []struct {
+				suffix string
+				bytes  int64
+			}{{"k", 1 << 10}, {"m", 1 << 20}, {"g", 1 << 30}} {
+				if strings.HasSuffix(strings.ToLower(value), unit.suffix) {
+					value = value[:len(value)-1]
+					multiplier = unit.bytes
+					break
+				}
+			}
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < 0 || n > math.MaxInt64/multiplier {
+				return s, false, "", fmt.Errorf("invalid memory limit")
+			}
+			s.HostConfig.Memory = n * multiplier
 		case "--name":
 			name = value
 		case "--network":
 			s.HostConfig.NetworkMode = value
-		case "-e":
-			key, _, ok := strings.Cut(value, "=")
-			if !ok || key == "" {
-				return s, false, "", fmt.Errorf("expected -e KEY=VALUE")
+		case "-e", "--env":
+			value, err = cliEnvironment(value)
+			if err != nil {
+				return s, false, "", err
 			}
 			s.Env = append(s.Env, value)
-		case "-v":
+		case "-v", "--volume":
 			s.HostConfig.Binds = append(s.HostConfig.Binds, value)
-		case "-p":
-			host, guest, _ := strings.Cut(value, ":")
+		case "-p", "--publish":
+			host, guest, explicit := strings.Cut(value, ":")
+			if !explicit {
+				guest, host = host, ""
+			}
+			guest, proto, hasProto := strings.Cut(guest, "/")
+			if !hasProto {
+				proto = "tcp"
+			}
+			if proto != "udp" && proto != "tcp" {
+				return s, false, "", fmt.Errorf("expected TCP or UDP")
+			}
+			if host == "" {
+				host = "0"
+			}
 			h, e1 := strconv.ParseUint(host, 10, 16)
 			g, e2 := strconv.ParseUint(guest, 10, 16)
-			if e1 != nil || e2 != nil || h == 0 || g == 0 {
-				return s, false, "", fmt.Errorf("expected -p HOST:GUEST with ports in 1…65535")
+			if e1 != nil || e2 != nil || g == 0 {
+				return s, false, "", fmt.Errorf("expected -p [HOST:]GUEST with a valid port")
 			}
 			if s.HostConfig.PortBindings == nil {
 				s.HostConfig.PortBindings = map[string][]binding{}
 			}
-			port := fmt.Sprintf("%d/tcp", g)
+			port := fmt.Sprintf("%d/%s", g, proto)
 			s.HostConfig.PortBindings[port] = append(s.HostConfig.PortBindings[port], binding{HostPort: strconv.FormatUint(h, 10)})
 		}
 	}
 	if len(args) == 0 || args[0] == "" {
 		return s, false, "", fmt.Errorf("expected an image name")
+	}
+	if platform := os.Getenv("DOCKER_DEFAULT_PLATFORM"); s.platform == "" && platform != "" {
+		s.platform, err = normalPlatform(platform)
+		if err != nil {
+			return s, false, "", err
+		}
 	}
 	s.Image = args[0]
 	if len(args) > 1 {
@@ -117,22 +227,36 @@ func runCLI(root string, args []string, shared bool) (int, error) {
 		if res.StatusCode/100 != 2 {
 			defer res.Body.Close()
 			msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-			return nil, fmt.Errorf("%s %s: %s", method, path, msg)
+			return res, fmt.Errorf("%s %s: %s", method, path, msg)
 		}
 		return res, nil
 	}
-	if _, err := readImage(filepath.Join(root, "images"), s.Image); os.IsNotExist(err) {
-		res, err := request("POST", "/images/create?fromImage="+url.QueryEscape(s.Image), nil)
+	pull := func() error {
+		res, err := request("POST", "/images/create?fromImage="+url.QueryEscape(s.Image)+"&platform="+url.QueryEscape(s.platform), nil)
 		if err != nil {
+			return err
+		}
+		return res.Body.Close()
+	}
+	if s.pullPolicy == "always" {
+		if err := pull(); err != nil {
 			return 125, err
 		}
-		res.Body.Close()
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return 125, err
 	}
-	res, err := request("POST", "/containers/create?name="+url.QueryEscape(name), bytes.NewReader(data))
+	create := func() (*http.Response, error) {
+		return request("POST", "/containers/create?name="+url.QueryEscape(name)+"&platform="+url.QueryEscape(s.platform), bytes.NewReader(data))
+	}
+	res, err := create()
+	if err != nil && res != nil && res.StatusCode == http.StatusNotFound && s.pullPolicy == "missing" {
+		if err := pull(); err != nil {
+			return 125, err
+		}
+		res, err = create()
+	}
 	if err != nil {
 		return 125, err
 	}
@@ -153,7 +277,7 @@ func runCLI(root string, args []string, shared bool) (int, error) {
 	}()
 	var wait, logs *http.Response
 	if !detached {
-		wait, err = request("POST", path+"/wait", nil)
+		wait, err = request("POST", path+"/wait?condition=next-exit", nil)
 		if err != nil {
 			return 125, err
 		}

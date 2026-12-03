@@ -82,10 +82,10 @@ func TestPrivateRegistryPull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tagImage(dir, ref.Name(), target); err != nil {
+	if _, err := tagImage(dir, ref.Name(), target); err != nil {
 		t.Fatal(err)
 	}
-	pushed, err := pushImage(context.Background(), dir, target, auth)
+	_, pushed, err := pushImage(context.Background(), dir, target, auth)
 	if err != nil {
 		t.Fatal(err)
 	}

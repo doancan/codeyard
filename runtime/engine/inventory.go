@@ -2,9 +2,6 @@ package main
 
 import (
 	"codeyard/runtime/shared"
-	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,8 +14,15 @@ import (
 type inventoryRow struct {
 	ID, Name, Detail, State, Project string
 	Created                          string   `json:",omitempty"`
+	Command                          []string `json:",omitempty"`
+	WorkingDir                       string   `json:",omitempty"`
+	Bundled                          bool     `json:",omitempty"`
 	Service                          string   `json:",omitempty"`
+	ComposeFiles                     []string `json:",omitempty"`
+	DependsOn                        []string `json:",omitempty"`
 	SupportsExec                     bool     `json:",omitempty"`
+	Paused                           bool     `json:",omitempty"`
+	OOMKilled                        bool     `json:",omitempty"`
 	ExitCode                         *int     `json:",omitempty"`
 	Mounts                           []string `json:",omitempty"`
 	Ports                            []string `json:",omitempty"`
@@ -30,6 +34,7 @@ type inventoryRow struct {
 
 type inventory struct {
 	Containers, Images, Volumes, Networks []inventoryRow
+	BuildCacheBytes                       *int64 `json:",omitempty"`
 }
 
 // Host allocation excludes sparse holes in ext4 disk images.
@@ -42,8 +47,15 @@ func allocatedBytes(path string) *int64 {
 	return &bytes
 }
 
+func (e *engine) containerDiskBytes(id string) *int64 {
+	if n := allocatedBytes(filepath.Join(e.root, "containers", id, "root-volume", "ext4.disk")); n != nil {
+		return n
+	}
+	return allocatedBytes(filepath.Join(e.root, "shared-roots", id, "ext4.disk"))
+}
+
 func (e *engine) inventory() (inventory, error) {
-	result := inventory{[]inventoryRow{}, []inventoryRow{}, []inventoryRow{}, []inventoryRow{}}
+	result := inventory{Containers: []inventoryRow{}, Images: []inventoryRow{}, Volumes: []inventoryRow{}, Networks: []inventoryRow{}, BuildCacheBytes: allocatedBytes(filepath.Join(e.root, "builder", "root-volume", "ext4.disk"))}
 	volumeUsers, networkUsers, imageUsers := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	e.mu.Lock()
 	var active []string
@@ -54,7 +66,20 @@ func (e *engine) inventory() (inventory, error) {
 		} else if c.Status == "running" && c.control != "" {
 			dedicated[c.ID] = c.control
 		}
-		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.Status, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
+		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running" && !c.Paused && (c.sharedGuest() || c.control != ""), ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.state(), Paused: c.Paused, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
+		if row.Project != "" {
+			for _, file := range strings.Split(c.Spec.Labels["com.docker.compose.project.config_files"], ",") {
+				if file != "" {
+					row.ComposeFiles = append(row.ComposeFiles, file)
+				}
+			}
+			for _, dep := range strings.Split(c.Spec.Labels["com.docker.compose.depends_on"], ",") {
+				if name, _, _ := strings.Cut(dep, ":"); name != "" {
+					row.DependsOn = append(row.DependsOn, name)
+				}
+			}
+			sort.Strings(row.DependsOn)
+		}
 		imageUsers[c.ImageID] = append(imageUsers[c.ImageID], c.Name)
 		for _, ep := range c.endpoints() {
 			networkUsers[ep.NetworkID] = append(networkUsers[ep.NetworkID], c.Name)
@@ -71,9 +96,16 @@ func (e *engine) inventory() (inventory, error) {
 		}
 		if c.Status == "exited" {
 			code := c.ExitCode
+			row.OOMKilled = c.OOMKilled
 			row.ExitCode = &code
 		}
-		for port, bindings := range c.Spec.HostConfig.PortBindings {
+		published := c.publishedPorts()
+		for port := range c.Spec.ExposedPorts {
+			if len(published[port]) == 0 {
+				row.Ports = append(row.Ports, port)
+			}
+		}
+		for port, bindings := range published {
 			for _, b := range bindings {
 				row.Ports = append(row.Ports, "127.0.0.1:"+b.HostPort+" → "+port)
 			}
@@ -121,42 +153,42 @@ func (e *engine) inventory() (inventory, error) {
 	e.mu.Unlock()
 	for i := range result.Containers {
 		row := &result.Containers[i]
-		row.AllocatedBytes = allocatedBytes(filepath.Join(e.root, "containers", row.ID, "root-volume", "ext4.disk"))
-		if row.AllocatedBytes == nil {
-			row.AllocatedBytes = allocatedBytes(filepath.Join(e.root, "shared-roots", row.ID, "ext4.disk"))
-		}
+		row.AllocatedBytes = e.containerDiskBytes(row.ID)
 	}
-	volumes, err := os.ReadDir(filepath.Join(e.root, "volumes"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return result, err
-	}
-	for _, v := range volumes {
-		if v.IsDir() {
-			result.Volumes = append(result.Volumes, inventoryRow{Name: v.Name(), Detail: "ext4", UsedBy: volumeUsers[v.Name()], AllocatedBytes: allocatedBytes(filepath.Join(e.root, "volumes", v.Name(), "ext4.disk"))})
-		}
-	}
-	base, err := readImage(filepath.Join(e.root, "images"), "alpine")
+	volumes, err := e.localVolumes()
 	if err != nil {
 		return result, err
 	}
-	result.Images = append(result.Images, inventoryRow{ID: base.ID, UsedBy: imageUsers[base.ID], Name: "alpine:3.22.8", Detail: "linux/arm64"})
-	images, err := os.ReadDir(filepath.Join(e.root, "images"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, v := range volumes {
+		detail := "ext4"
+		if device := v.Options["device"]; device != "" {
+			detail = device
+		}
+		result.Volumes = append(result.Volumes, inventoryRow{Name: v.Name, Detail: detail, UsedBy: volumeUsers[v.Name], AllocatedBytes: allocatedBytes(filepath.Join(e.root, "volumes", v.Name, "ext4.disk"))})
+	}
+	base, err := readImage(filepath.Join(e.root, "images"), bundledAlpineID)
+	if err != nil {
 		return result, err
 	}
-	for _, f := range images {
-		if !strings.HasSuffix(f.Name(), ".json") || strings.HasSuffix(f.Name(), ".config.json") {
-			continue
+	result.Images = append(result.Images, inventoryRow{ID: base.ID, UsedBy: imageUsers[base.ID], Name: "alpine:3.22.8", Bundled: true, Command: base.Config.Cmd, Detail: "linux/arm64"})
+	images, err := readImageRecords(filepath.Join(e.root, "images"), true)
+	if err != nil {
+		return result, err
+	}
+	named := map[string]bool{base.ID: true}
+	for _, image := range images {
+		if image.Reference != "" {
+			named[image.ID] = true
 		}
-		data, err := os.ReadFile(filepath.Join(e.root, "images", f.Name()))
-		if err != nil {
-			return result, err
+	}
+	for _, image := range images {
+		if image.Reference == "" {
+			if named[image.ID] {
+				continue
+			}
+			image.Reference = image.ID
 		}
-		var image imageRecord
-		if err := json.Unmarshal(data, &image); err != nil {
-			return result, err
-		}
-		result.Images = append(result.Images, inventoryRow{ID: image.ID, UsedBy: imageUsers[image.ID], AllocatedBytes: allocatedBytes(image.Disk), Name: image.Reference, Detail: "linux/arm64"})
+		result.Images = append(result.Images, inventoryRow{ID: image.ID, UsedBy: imageUsers[image.ID], AllocatedBytes: allocatedBytes(image.Disk), Name: image.Reference, WorkingDir: image.Config.WorkingDir, Command: append(append([]string{}, image.Config.Entrypoint...), image.Config.Cmd...), Detail: image.platform()})
 	}
 	for _, rows := range [][]inventoryRow{result.Containers, result.Images, result.Networks, result.Volumes} {
 		for _, row := range rows {

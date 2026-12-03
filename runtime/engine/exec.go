@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,13 +18,14 @@ import (
 type execSession struct {
 	spec             shared.Exec
 	container        string
+	lifetime         <-chan struct{}
 	started, running bool
 	code             int
 	expires          time.Time
 }
 
 func (e *engine) createExec(w http.ResponseWriter, r *http.Request, c *container) {
-	if c.Status != "running" {
+	if c.Status != "running" || c.Paused {
 		problem(w, 409, "exec requires a running container")
 		return
 	}
@@ -46,8 +48,22 @@ func (e *engine) createExec(w http.ResponseWriter, r *http.Request, c *container
 			delete(e.execs, id)
 		}
 	}
-	e.execs[spec.ID] = &execSession{spec: spec, container: c.ID, expires: now.Add(5 * time.Minute)}
+	e.execs[spec.ID] = &execSession{spec: spec, container: c.ID, lifetime: c.done, expires: now.Add(5 * time.Minute)}
+	e.emit(c, "exec_create: "+strings.Join(spec.Cmd, " "), map[string]string{"execID": spec.ID})
 	reply(w, 201, object{"Id": spec.ID})
+}
+
+// Caller holds e.mu. Created sessions leave the list on completion or expiry.
+func (e *engine) containerExecIDs(c *container) []string {
+	var ids []string
+	now := time.Now()
+	for id, s := range e.execs {
+		if c.Status == "running" && s.container == c.ID && s.lifetime == c.done && (s.running || !s.started && now.Before(s.expires)) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 func (e *engine) execAction(w http.ResponseWriter, r *http.Request, path string) {
 	id, action, _ := strings.Cut(path, "/")
@@ -61,7 +77,9 @@ func (e *engine) execAction(w http.ResponseWriter, r *http.Request, path string)
 	e.shared.mu.Lock()
 	socket := e.shared.socket
 	e.shared.mu.Unlock()
-	if c := e.containers[s.container]; c != nil && !c.sharedGuest() {
+	c := e.containers[s.container]
+	dedicated := c != nil && !c.sharedGuest()
+	if dedicated {
 		socket = c.control
 	}
 	switch r.Method + " " + action {
@@ -96,13 +114,15 @@ func (e *engine) execAction(w http.ResponseWriter, r *http.Request, path string)
 			problem(w, 400, err)
 			return
 		}
-		if s.started || e.containers[s.container].Status != "running" {
+		if s.started || time.Now().After(s.expires) || c == nil || s.lifetime != c.done || c.Status != "running" || c.Paused {
 			e.mu.Unlock()
 			problem(w, 409, "exec cannot start")
 			return
 		}
 		s.started, s.running = true, true
+		e.emit(c, "exec_start: "+strings.Join(s.spec.Cmd, " "), map[string]string{"execID": id})
 		spec := s.spec
+		stopped := c.done
 		if start.ConsoleSize[0] > 0 {
 			spec.ConsoleSize = start.ConsoleSize
 		}
@@ -110,12 +130,24 @@ func (e *engine) execAction(w http.ResponseWriter, r *http.Request, path string)
 		finish := func(code int) {
 			e.mu.Lock()
 			s.code, s.running = code, false
+			e.emit(c, "exec_die", map[string]string{"execID": id, "exitCode": strconv.Itoa(code)})
 			s.expires = time.Now().Add(5 * time.Minute)
 			e.mu.Unlock()
 		}
+		if dedicated {
+			if err := awaitGuest(r.Context(), socket, stopped); err != nil {
+				finish(126)
+				problem(w, 503, err)
+				return
+			}
+		}
 		guest, err := net.DialTimeout("unix", socket, time.Second)
 		if err == nil {
-			err = json.NewEncoder(guest).Encode(shared.Request{ID: s.container, Exec: &spec})
+			enc := json.NewEncoder(guest)
+			err = enc.Encode(shared.Request{ID: s.container, Exec: &spec})
+			if err == nil && start.Detach && spec.AttachStdin && !spec.Tty {
+				err = enc.Encode(shared.Input{EOF: true})
+			}
 		}
 		if err != nil {
 			if guest != nil {
@@ -191,11 +223,12 @@ func execOutput(guest io.Reader, w io.Writer, tty bool) int {
 			}
 			binary.BigEndian.PutUint32(hdr[4:], uint32(len(event.Data)))
 			if _, err := w.Write(hdr[:]); err != nil {
-				return 126
+				w = io.Discard
 			}
 		}
 		if _, err := w.Write(event.Data); err != nil {
-			return 126
+			// The process can outlive its output client. Keep reading its exit status.
+			w = io.Discard
 		}
 	}
 }

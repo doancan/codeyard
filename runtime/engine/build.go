@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -37,8 +38,9 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "Dockerfile must be inside the build context")
 		return
 	}
-	if p := q.Get("platform"); p != "" && p != "linux/arm64" && p != "linux/arm64/v8" {
-		problem(w, 400, "builder supports linux/arm64")
+	platform, err := normalPlatform(q.Get("platform"))
+	if err != nil {
+		problem(w, 400, err)
 		return
 	}
 	var buildArgs map[string]*string
@@ -87,6 +89,24 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	mirrors, err := pullMirrors(filepath.Join(e.root, "images"))
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	flags := "--oci-worker-snapshotter=native --oci-worker-net=host"
+	if len(mirrors) != 0 {
+		config, err := buildkitMirrors(mirrors)
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		if err := os.WriteFile(filepath.Join(input, "buildkitd.toml"), []byte(config), 0600); err != nil {
+			problem(w, 500, err)
+			return
+		}
+		flags += " --config=/codeyard-input/buildkitd.toml"
+	}
 	f, err := os.Create(filepath.Join(input, "context.tar"))
 	if err != nil {
 		problem(w, 500, err)
@@ -124,7 +144,8 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	script := "set -eu\nctx=$(mktemp -d)\ntrap 'rm -rf \"$ctx\"' EXIT\ntar -xf /codeyard-input/context.tar -C \"$ctx\"\nbuildctl-daemonless.sh build --progress plain --frontend dockerfile.v0 --local context=\"$ctx\" --local dockerfile=\"$ctx\" \"$@\""
-	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDKITD_FLAGS=--oci-worker-snapshotter=native --oci-worker-net=host", builder.ID, script, "build", "--opt", "filename=" + dockerfile, "--output", "type=docker,name=" + tags[0].Name() + ",dest=/codeyard-output/image.tar"}
+	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDKITD_FLAGS=" + flags, builder.ID, script, "build", "--opt", "filename=" + dockerfile, "--output", "type=docker,name=" + tags[0].Name() + ",dest=/codeyard-output/image.tar"}
+	argv = append(argv, "--opt", "platform="+platform)
 	if target := q.Get("target"); target != "" {
 		argv = append(argv, "--opt", "target="+target)
 	}
@@ -143,6 +164,17 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd := exec.CommandContext(r.Context(), e.runner, argv...)
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_BUILDER=1", "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_ROOT_VOLUME="+root, `CODEYARD_RUNTIME_OVERRIDES={"Entrypoint":["/bin/sh","-c"]}`)
+	if runtime.GOOS == "linux" {
+		// QEMU stages its boot files beside the socket. The engine owns this
+		// directory so cancellation also cleans up an interrupted launcher.
+		controlDir, err := os.MkdirTemp("/tmp", "cy-build-")
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer os.RemoveAll(controlDir)
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_CONTROL="+filepath.Join(controlDir, "agent.sock"))
+	}
 	life, err := cmd.StdinPipe()
 	if err != nil {
 		fail(err)
@@ -181,16 +213,18 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	record, err := storeImage(dir, tags[0], img)
+	record, err := storeImage(dir, tags[0], img, "")
 	if err != nil {
 		fail(err)
 		return
 	}
+	e.imageEvent(record, "tag", tags[0].Name())
 	for _, tag := range tags[1:] {
-		if err := tagImage(dir, record.ID, tag); err != nil {
+		if _, err := tagImage(dir, record.ID, tag); err != nil {
 			fail(err)
 			return
 		}
+		e.imageEvent(record, "tag", tag.Name())
 	}
 	send(object{"stream": "Successfully built " + strings.TrimPrefix(record.ID, "sha256:")[:12] + "\n", "aux": object{"ID": record.ID}})
 }

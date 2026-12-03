@@ -6,20 +6,32 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"codeyard/runtime/shared"
+
 	"golang.org/x/sys/unix"
 )
 
 const sharedPort = 131071
 
-func sharedGuest() error {
+func sharedGuest(serial bool) error {
+	if _, err := os.Stat("/codeyard-file-port"); err == nil {
+		go func() {
+			if err := serveFileTransport(); err != nil {
+				fmt.Fprintln(os.Stderr, "file transport:", err)
+			}
+		}()
+	}
 	if err := os.MkdirAll("/run/oci", 0700); err != nil {
 		return err
 	}
@@ -30,6 +42,9 @@ func sharedGuest() error {
 	template, err := os.ReadFile("/run/oci/config.json")
 	if err != nil {
 		return err
+	}
+	if serial {
+		return serialControl(template)
 	}
 	return guestListener(template, sharedPort)
 }
@@ -59,86 +74,77 @@ func guestListener(template []byte, port uint32) error {
 			unix.Close(client)
 			continue
 		}
-		go func() {
-			conn := os.NewFile(uintptr(client), "guest-client")
-			defer conn.Close()
-			var req shared.Request
-			dec := json.NewDecoder(io.LimitReader(conn, 4<<20))
-			if err := dec.Decode(&req); err != nil {
-				return
-			}
-			if req.Resize != "" {
-				resizeExec(req.Resize, req.Size)
-				return
-			}
-			if req.Exec != nil {
-				// The control header is bounded, stdin can continue for the life of the terminal.
-				input := json.NewDecoder(io.MultiReader(dec.Buffered(), conn))
-				out := &eventWriter{encoder: json.NewEncoder(conn)}
-				var code int
-				var err error
-				if template == nil {
-					cfg, _ := json.Marshal(req.Exec)
-					cmd := exec.Command("/codeyard-agent", "exec-child")
-					cmd.Env = []string{"CODEYARD_EXEC=" + string(cfg)}
-					code, err = runExec(cmd, req.Exec, input, out)
-				} else {
-					code, err = execInContainer(req.ID, req.Exec, input, out)
-				}
-				if err != nil {
-					out.send(shared.Event{Stream: "stderr", Data: []byte(err.Error() + "\n")})
-				}
-				out.send(shared.Event{Stream: "exit", Code: code})
-				return
-			}
-			if len(req.Stats) > 0 {
-				_ = json.NewEncoder(conn).Encode(samples(req.Stats, template == nil))
-				return
-			}
-			if template == nil {
-				return
-			}
-			if req.Forward != 0 {
-				forwardSharedPort(conn, req.ID, req.Forward)
-				return
-			}
-			out := &eventWriter{encoder: json.NewEncoder(conn)}
-			code := 0
-			if !req.Ping {
-				select {
-				case slots <- struct{}{}:
-					defer func() { <-slots }()
-					ctx, cancel := context.WithCancel(context.Background())
-					defer cancel()
-					term := make(chan struct{}, 1)
-					go func() {
-						for {
-							var signal shared.Signal
-							if err := dec.Decode(&signal); err != nil || signal.Kill {
-								cancel()
-								return
-							}
-							select {
-							case term <- struct{}{}:
-							default:
-							}
-						}
-					}()
-					var err error
-					code, err = isolatedRun(ctx, term, template, req, out)
-					if err != nil {
-						out.send(shared.Event{Stream: "stderr", Data: []byte(err.Error() + "\n")})
-						code = 125
-					}
-				default:
-					out.send(shared.Event{Stream: "stderr", Data: []byte("shared guest is busy\n")})
-					code = 125
-				}
-			}
-			out.send(shared.Event{Stream: "exit", Code: code})
-			unix.Shutdown(client, unix.SHUT_RDWR)
-		}()
+		go serveGuest(os.NewFile(uintptr(client), "guest-client"), template, slots)
 	}
+}
+
+func serveGuest(conn *os.File, template []byte, slots chan struct{}) {
+	defer conn.Close()
+	var req shared.Request
+	dec := json.NewDecoder(io.LimitReader(conn, 4<<20))
+	if err := dec.Decode(&req); err != nil {
+		return
+	}
+	if req.ServiceIP != "" {
+		ip, err := netip.ParseAddr(req.ServiceIP)
+		_, marker := os.Stat("/codeyard-k3s")
+		if template == nil && marker == nil && req.Forward != 0 && err == nil && netip.MustParsePrefix("10.43.0.0/16").Contains(ip) {
+			if _, err := conn.Write([]byte{1}); err == nil {
+				fd, err := unix.Dup(int(conn.Fd()))
+				if err == nil {
+					bridgeTo(fd, "tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(int(req.Forward))))
+				}
+			}
+		}
+		return
+	}
+	if handleProcessRequest(conn, dec, req, template == nil) {
+		return
+	}
+	if req.Forward != 0 {
+		forwardSharedPort(conn, req.ID, req.Forward, req.UDP)
+		return
+	}
+	out := &eventWriter{encoder: json.NewEncoder(conn)}
+	code := 0
+	if !req.Ping {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			term := make(chan struct{}, 1)
+			go func() {
+				for {
+					var signal shared.Signal
+					if err := dec.Decode(&signal); err != nil || signal.Kill {
+						cancel()
+						return
+					}
+					select {
+					case term <- struct{}{}:
+					default:
+					}
+				}
+			}()
+			var err error
+			code, err = isolatedRun(ctx, term, template, req, out)
+			if err != nil {
+				out.send(shared.Event{Stream: "stderr", Data: []byte(err.Error() + "\n")})
+				code = 125
+			}
+		default:
+			out.send(shared.Event{Stream: "stderr", Data: []byte("shared guest is busy\n")})
+			code = 125
+		}
+	}
+	event := shared.Event{Stream: "exit", Code: code}
+	if req.Ping {
+		event.HostGateway = hostGateway()
+		event.SupportsPrepared = template != nil
+	}
+	out.send(event)
+	unix.Shutdown(int(conn.Fd()), unix.SHUT_RDWR)
 }
 
 type eventWriter struct {
@@ -167,6 +173,33 @@ func (s outputStream) Write(b []byte) (int, error) {
 func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req shared.Request, out *eventWriter) (int, error) {
 	if len(req.Args) == 0 {
 		return 125, fmt.Errorf("missing command")
+	}
+	ready := make(chan struct{})
+	prepared := sync.OnceFunc(func() {
+		if req.ID != "" {
+			preparingBundles.Delete(req.ID)
+			close(ready)
+		}
+	})
+	if req.ID != "" {
+		if _, active := preparingBundles.LoadOrStore(req.ID, ready); active {
+			return 125, fmt.Errorf("container is already starting")
+		}
+		defer prepared()
+	}
+	return withWorkloadLayers(req, func(layers workloadLayers) (int, error) {
+		return runMounted(ctx, term, template, req, out, prepared, layers)
+	})
+}
+
+var mountedRoots sync.Map
+
+func withWorkloadLayers(req shared.Request, use func(workloadLayers) (int, error)) (int, error) {
+	if req.RootID != "" {
+		if _, busy := mountedRoots.LoadOrStore(req.RootID, true); busy {
+			return 125, fmt.Errorf("container filesystem is busy")
+		}
+		defer mountedRoots.Delete(req.RootID)
 	}
 	bundle, err := os.MkdirTemp("/run", "job-")
 	if err != nil {
@@ -211,9 +244,35 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 		return 125, err
 	}
 	defer unix.Unmount(root, unix.MNT_DETACH)
+	return use(workloadLayers{bundle, layer, filepath.Join(upperBase, "upper")})
+}
+
+func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req shared.Request, out *eventWriter, prepared func(), layers workloadLayers) (int, error) {
+	bundle := layers.bundle
+	root := filepath.Join(bundle, "rootfs")
 	var config map[string]any
 	if err := json.Unmarshal(template, &config); err != nil {
 		return 125, err
+	}
+	if req.ShmSize > 0 {
+		found := false
+		for _, entry := range config["mounts"].([]any) {
+			m := entry.(map[string]any)
+			if m["destination"] == "/dev/shm" && m["type"] == "tmpfs" {
+				options := []string{}
+				for _, opt := range m["options"].([]any) {
+					if value := opt.(string); !strings.HasPrefix(value, "size=") {
+						options = append(options, value)
+					}
+				}
+				m["options"] = append(options, "size="+strconv.FormatInt(req.ShmSize, 10))
+				found = true
+				break
+			}
+		}
+		if !found {
+			return 125, fmt.Errorf("missing /dev/shm mount in OCI configuration")
+		}
 	}
 	for _, v := range req.Volumes {
 		source, release, err := mountSharedVolume(v)
@@ -227,7 +286,12 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 		}
 		config["mounts"] = append(config["mounts"].([]any), map[string]any{"type": "bind", "source": source, "destination": v.Target, "options": options})
 	}
-	config["root"] = map[string]any{"path": "rootfs", "readonly": false}
+	for _, m := range req.Tmpfs {
+		mounts := config["mounts"].([]any)
+		mounts = slices.DeleteFunc(mounts, func(entry any) bool { return entry.(map[string]any)["destination"] == m.Target })
+		config["mounts"] = append(mounts, map[string]any{"type": "tmpfs", "source": "tmpfs", "destination": m.Target, "options": m.Options})
+	}
+	config["root"] = map[string]any{"path": "rootfs", "readonly": req.ReadonlyRootfs}
 	proc := config["process"].(map[string]any)
 	if req.User != "" {
 		identity, err := imageUser(root, req.User)
@@ -258,31 +322,66 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 		if !filepath.IsAbs(req.WorkingDir) {
 			return 125, fmt.Errorf("working directory must be absolute")
 		}
+		if req.ReadonlyRootfs && filepath.Clean(req.WorkingDir) != "/" {
+			fs, err := os.OpenRoot(root)
+			if err != nil {
+				return 125, err
+			}
+			err = fs.MkdirAll(strings.TrimPrefix(filepath.Clean(req.WorkingDir), "/"), 0755)
+			fs.Close()
+			if err != nil {
+				return 125, err
+			}
+		}
 		proc["cwd"] = req.WorkingDir
 	}
 	// Keep the OCI workload confined while allowing image entrypoints to prepare
 	// writable directories and drop privileges before starting their service.
 	caps := []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL", "CAP_SETGID", "CAP_SETUID", "CAP_SETPCAP", "CAP_NET_BIND_SERVICE", "CAP_SYS_CHROOT", "CAP_SETFCAP"}
+	drop, err := shared.CapabilityMask(req.CapDrop)
+	if err != nil {
+		return 125, err
+	}
+	caps = slices.DeleteFunc(caps, func(cap string) bool {
+		bit, _ := shared.CapabilityMask([]string{cap})
+		return drop&bit != 0
+	})
 	proc["capabilities"] = map[string]any{"bounding": caps, "permitted": caps, "effective": caps}
 	id := req.ID
 	digest, idErr := hex.DecodeString(id)
 	if idErr != nil || len(digest) != 32 {
 		return 125, fmt.Errorf("invalid container ID")
 	}
-	config["hostname"] = id
+	config["hostname"] = id[:12]
+	if req.Hostname != "" {
+		config["hostname"] = req.Hostname
+	}
+	if req.Domainname != "" {
+		config["domainname"] = req.Domainname
+	}
 	linux := config["linux"].(map[string]any)
-	if req.Network != "" {
-		ns, release, err := attachNetwork(req.ID, req.Network, req.Address, req.AdditionalNetworks)
+	if req.ProjectDNS {
+		source := filepath.Join("/root-disks", id, "dns")
+		local, stop, err := sharedProjectHosts(ctx, source, bundle, req.HostGateway)
 		if err != nil {
 			return 125, err
 		}
-		defer release()
-		for _, raw := range linux["namespaces"].([]any) {
-			entry := raw.(map[string]any)
-			if entry["type"] == "network" {
-				entry["path"] = ns
-			}
+		defer stop()
+		config["mounts"] = append(config["mounts"].([]any), map[string]any{"type": "bind", "source": local, "destination": "/run/codeyard-network", "options": []string{"bind", "ro", "nosuid", "nodev"}})
+	}
+	// Keep a namespace handle for direct port access, including loopback-only workloads.
+	ns, release, err := attachNetwork(req.ID, shared.Attachment{MTU: req.ProjectMTU, Internal: req.Internal, Tag: req.ProjectTag, IPv6CIDR: req.IPv6CIDR, Network: req.Network, Address: req.Address, Gateway: req.Gateway, Prefix: req.Prefix}, req.AdditionalNetworks)
+	if err != nil {
+		return 125, err
+	}
+	defer release()
+	for _, raw := range linux["namespaces"].([]any) {
+		entry := raw.(map[string]any)
+		if entry["type"] == "network" {
+			entry["path"] = ns
 		}
+	}
+	if req.Network != "" || req.ProjectDNS {
 		fs, err := os.OpenRoot(root)
 		if err != nil {
 			return 125, err
@@ -298,27 +397,43 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 			if req.ProjectDNS {
 				err = fs.Symlink("/run/codeyard-network/hosts", "etc/hosts")
 			} else {
-				err = fs.WriteFile("etc/hosts", []byte("127.0.0.1 localhost\n::1 localhost\n"+req.Address+" "+id[:12]+"\n"), 0644)
-			}
-		}
-		if err == nil {
-			if resolv, readErr := os.ReadFile("/resolv.conf"); readErr == nil {
-				if un := fs.Remove("etc/resolv.conf"); un != nil && !os.IsNotExist(un) {
-					err = un
-				} else {
-					err = fs.WriteFile("etc/resolv.conf", resolv, 0644)
+				hosts := "127.0.0.1 localhost\n::1 localhost\n" + req.Address + " " + id[:12] + "\n"
+				if req.HostGateway != "" {
+					hosts += req.HostGateway + " host.docker.internal\n"
 				}
+				err = fs.WriteFile("etc/hosts", []byte(hosts), 0644)
 			}
 		}
+
 		fs.Close()
 		if err != nil {
 			return 125, err
 		}
 	}
+	if req.ProjectDNS || req.Network != "" || req.Configured() {
+		if err := configureResolver(root, "/resolv.conf", req.DNSConfig); err != nil {
+			return 125, err
+		}
+	}
 	linux["cgroupsPath"] = "/" + id
 	resources := linux["resources"].(map[string]any)
-	resources["memory"] = map[string]any{"limit": 128 << 20}
-	resources["pids"] = map[string]any{"limit": 128}
+	if req.CPUQuota > 0 {
+		resources["cpu"] = map[string]any{"period": 100000, "quota": req.CPUQuota}
+	}
+	limit := req.Memory
+	if limit == 0 {
+		limit = 128 << 20
+	}
+	resources["memory"] = map[string]any{"limit": limit}
+	pidsLimit := int64(128)
+	if req.PidsLimit != nil {
+		pidsLimit = *req.PidsLimit
+	}
+	if pidsLimit > 0 {
+		resources["pids"] = map[string]any{"limit": pidsLimit}
+	} else {
+		delete(resources, "pids")
+	}
 	data, err := json.Marshal(config)
 	if err != nil {
 		return 125, err
@@ -326,9 +441,15 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 	if err = os.WriteFile(filepath.Join(bundle, "config.json"), data, 0600); err != nil {
 		return 125, err
 	}
-	execBundles.Store(id, bundle)
+	execBundles.Store(id, layers)
 	defer execBundles.Delete(id)
-	cmd := exec.CommandContext(ctx, "/runc", "run", "--pid-file", filepath.Join(bundle, "init.pid"), "--bundle", bundle, id)
+	prepared()
+	if req.ReportPrepared {
+		if err := out.send(shared.Event{Stream: "prepared"}); err != nil {
+			return 125, err
+		}
+	}
+	cmd := exec.CommandContext(ctx, "/runc", "run", "--keep", "--pid-file", filepath.Join(bundle, "init.pid"), "--bundle", bundle, id)
 	cmd.Stdout = outputStream{out, "stdout"}
 	cmd.Stderr = outputStream{out, "stderr"}
 	// Kill the OCI workload before releasing its writable layer on disconnect.
@@ -347,32 +468,149 @@ func isolatedRun(ctx context.Context, term <-chan struct{}, template []byte, req
 			return
 		case <-term:
 		}
-		deadline := time.Now().Add(10 * time.Second)
-		for life.Err() == nil && time.Now().Before(deadline) {
+		for life.Err() == nil {
 			if exec.CommandContext(life, "/runc", "kill", id, "TERM").Run() == nil {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		timer := time.NewTimer(time.Until(deadline))
-		defer timer.Stop()
-		select {
-		case <-life.Done():
-		case <-timer.C:
-			exec.CommandContext(life, "/runc", "kill", id, "KILL").Run()
-		}
+
 	}()
 	err = cmd.Run()
 	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		del := exec.CommandContext(cleanup, "/runc", "delete", "--force", id)
-
-		del.Run()
+		// Exit 137 alone is ambiguous. Only report OOM when the kernel recorded a kill.
+		if events, readErr := os.ReadFile(filepath.Join("/sys/fs/cgroup", id, "memory.events")); readErr == nil {
+			for _, line := range strings.Split(string(events), "\n") {
+				key, count, ok := strings.Cut(line, " ")
+				if ok && key == "oom_kill" && count != "0" {
+					out.send(shared.Event{Stream: "oom"})
+					break
+				}
+			}
+		}
+	}
+	cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	exec.CommandContext(cleanup, "/runc", "delete", "--force", id).Run()
+	if ctx.Err() != nil {
+		return 137, nil
+	}
+	if err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() >= 0 {
 			return cmd.ProcessState.ExitCode(), nil
 		}
 		return 125, err
 	}
 	return 0, nil
+}
+
+func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Request, dedicated bool) bool {
+	if dedicated && req.Forward != 0 {
+		network := "tcp4"
+		if req.UDP {
+			network = "udp4"
+		}
+		peer, err := net.DialTimeout(network, net.JoinHostPort("127.0.0.1", strconv.Itoa(int(req.Forward))), 2*time.Second)
+		if err != nil {
+			return true
+		}
+		defer peer.Close()
+		if _, err := conn.Write([]byte{1}); err != nil {
+			return true
+		}
+		if req.UDP {
+			relayDatagrams(peer, conn, conn)
+		} else {
+			go func() { io.Copy(peer, conn); peer.(*net.TCPConn).CloseWrite() }()
+			io.Copy(conn, peer)
+		}
+		return true
+	}
+	if req.SeedVolume != nil {
+		var err error
+		if dedicated {
+			err = fmt.Errorf("volume preparation requires the shared guest")
+		} else {
+			err = seedVolume(req.Image, *req.SeedVolume)
+		}
+		reply := shared.Event{Stream: "volume-ready"}
+		if err != nil {
+			reply = shared.Event{Stream: "error", Data: []byte(err.Error())}
+		}
+		json.NewEncoder(conn).Encode(reply)
+		return true
+	}
+	if req.Probe != nil {
+		json.NewEncoder(conn).Encode(healthProbe(req.ID, req.Probe, dedicated))
+		return true
+	}
+	if req.Control != nil && req.Control.Action == "changes" && (dedicated || req.RootID != "") {
+		var result shared.ControlReply
+		var err error
+		if dedicated {
+			result.Changes, err = dedicatedChanges()
+		} else {
+			_, err = withWorkloadLayers(req, func(layers workloadLayers) (int, error) {
+				changes, err := layers.changes()
+				result.Changes = changes
+				return 0, err
+			})
+		}
+		if err != nil {
+			result.Error = err.Error()
+		}
+		json.NewEncoder(conn).Encode(result)
+		return true
+	}
+	if req.Export {
+		serveExport(req, dedicated, &eventWriter{encoder: json.NewEncoder(conn)})
+		return true
+	}
+	if req.Archive != nil {
+		serveArchive(req, dedicated, io.MultiReader(dec.Buffered(), conn), conn)
+		return true
+	}
+	if req.Control != nil {
+		var reply shared.ControlReply
+		if !dedicated {
+			reply = lifecycle(req.ID, req.Control)
+		} else {
+			reply = dedicatedLifecycle(req.Control)
+		}
+		json.NewEncoder(conn).Encode(reply)
+		return true
+	}
+	if req.Resize != "" {
+		resizeExec(req.Resize, req.Size)
+		return true
+	}
+	if req.Exec != nil {
+		// The control header is bounded, stdin can continue for the life of the terminal.
+		input := json.NewDecoder(io.MultiReader(dec.Buffered(), conn))
+		out := &eventWriter{encoder: json.NewEncoder(conn)}
+		var code int
+		var err error
+		if dedicated {
+			cfg, _ := json.Marshal(req.Exec)
+			cmd := exec.Command("/codeyard-agent", "exec-child")
+			cmd.Env = []string{"CODEYARD_EXEC=" + string(cfg)}
+			code, err = runExec(cmd, req.Exec, input, out)
+		} else {
+			code, err = execInContainer(req.ID, req.Exec, "", func(cmd *exec.Cmd) (int, error) { return runExec(cmd, req.Exec, input, out) })
+		}
+		if err != nil {
+			out.send(shared.Event{Stream: "stderr", Data: []byte(err.Error() + "\n")})
+		}
+		out.send(shared.Event{Stream: "exit", Code: code})
+		return true
+	}
+	if len(req.Stats) > 0 {
+		_ = json.NewEncoder(conn).Encode(samples(req.Stats, dedicated))
+		return true
+	}
+
+	if dedicated && req.Ping {
+		json.NewEncoder(conn).Encode(shared.Event{Stream: "exit"})
+	}
+	return dedicated
 }

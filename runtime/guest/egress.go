@@ -37,7 +37,7 @@ func natRules(fd int, outbound string, isolate bool) error {
 	return conn.Flush()
 }
 
-func connectUplink(b *projectBridge, gateway net.IP) error {
+func connectUplink(b *projectBridge, gateway net.IP, prefix int) error {
 	if !guestRouterReady {
 		host, err := netns.Get()
 		if err != nil {
@@ -91,7 +91,7 @@ func connectUplink(b *projectBridge, gateway net.IP) error {
 	if err := h.RouteAdd(&netlink.Route{LinkIndex: up.Attrs().Index, Gw: addr(1).IP}); err != nil {
 		return err
 	}
-	if err := h.AddrAdd(b.bridge, &netlink.Addr{IPNet: &net.IPNet{IP: gateway, Mask: net.CIDRMask(24, 32)}}); err != nil {
+	if err := h.AddrAdd(b.bridge, &netlink.Addr{IPNet: &net.IPNet{IP: gateway, Mask: net.CIDRMask(prefix, 32)}}); err != nil {
 		return err
 	}
 	return natRules(int(b.ns.fd), "uplink", false)
