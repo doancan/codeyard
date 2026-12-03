@@ -16,7 +16,7 @@ import (
 
 // The supervisor keeps both the disk locks and the mount namespace alive until
 // runc exits. The persistent bundle never contains a transient mount source.
-func nativeLaunchBundle(root, dir string) (string, func(), error) {
+func nativeLaunchBundle(root, dir string, hostNet *os.File) (string, func(), error) {
 	var c container
 	state, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err != nil {
@@ -73,13 +73,15 @@ func nativeLaunchBundle(root, dir string) (string, func(), error) {
 		if m.Type == "tmpfs" {
 			continue
 		}
+		var driver volume
 		if m.Type == "volume" {
-			m, err = e.resolveVolumeMount(m)
+			driver, err = e.readVolume(m.Source)
 			if err != nil {
 				return "", nil, err
 			}
-			if m.nfs != nil {
-				return "", nil, fmt.Errorf("native NFS volumes are unavailable")
+			m, err = resolveDriverMount(m, driver, false)
+			if err != nil {
+				return "", nil, err
 			}
 		}
 		source := m.Source
@@ -95,20 +97,25 @@ func nativeLaunchBundle(root, dir string) (string, func(), error) {
 		} else if existing, found := sources[m.Source]; found {
 			source = existing
 		} else {
-			diskDir := filepath.Join(root, "volumes", m.Source)
-			lock, err := os.OpenFile(filepath.Join(diskDir, ".lock"), os.O_RDWR|syscall.O_NOFOLLOW, 0)
+			target, err := os.MkdirTemp(stage, "volume-")
 			if err != nil {
 				return "", nil, err
 			}
-			locks = append(locks, lock)
-			if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
-				return "", nil, fmt.Errorf("attach native volume %s: %w", m.Source, err)
+			if m.nfs != nil {
+				source = target
+				err = attachNativeNFS(target, driver.Options, hostNet)
+			} else {
+				diskDir := filepath.Join(root, "volumes", m.Source)
+				var lock *os.File
+				lock, err = os.OpenFile(filepath.Join(diskDir, ".lock"), os.O_RDWR|syscall.O_NOFOLLOW, 0)
+				if err == nil {
+					locks = append(locks, lock)
+					err = unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+				}
+				if err == nil {
+					source, err = mountNativeVolume(diskDir, target)
+				}
 			}
-			target, err := os.MkdirTemp(stage, "disk-")
-			if err != nil {
-				return "", nil, err
-			}
-			source, err = mountNativeVolume(diskDir, target)
 			if err != nil {
 				os.Remove(target)
 				return "", nil, fmt.Errorf("mount native volume %s: %w", m.Source, err)

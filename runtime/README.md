@@ -244,7 +244,9 @@ With a privileged Linux engine, iproute2 and `/dev/net/tun`, native containers c
 
 On the default bridge and user-defined external bridges, a privileged native engine uses `slirp4netns` for outbound IPv4 and DNS. Install `slirp4netns` alongside iproute2 to use this mode. Docker selects it when a native container has no network option. For the runtime CLI, select it with `codeyard-runtime run --native --network bridge IMAGE COMMAND`. A container starting on an external network receives its uplink before the application starts. Connecting the first external bridge enables outbound access on a running container. Disconnecting the last one removes the uplink and preserves its internal connections. Docker DNS server, search and option settings are supported.
 
-Native health checks require a delegated cgroup v2 hierarchy with `cgroup.kill`. Use a VM backend for host-directory and NFS mounts and process statistics.
+A privileged Linux engine also supports host file and directory bind mounts and Docker local-driver NFS volumes. For NFS, the host kernel must support the requested protocol version. The engine uses its own network to resolve and mount the export, including for containers on an internal bridge or with `--network none`. Networked native containers use `nsenter` from util-linux for this step. Read-only settings and volume subpaths apply to both running containers and offline `docker cp` operations.
+
+Use `docker top` to list processes and `docker stats` to read CPU, memory and PID counters from the workload's delegated cgroup v2 hierarchy. Native health checks additionally require `cgroup.kill`. Use `docker diff` to list changes to the persistent filesystem before startup, while running or paused, and after exit.
 
 ## Linux QEMU runtime
 

@@ -50,8 +50,16 @@ func (e *engine) resolveVolumeMount(m mount) (mount, error) {
 	if err != nil {
 		return m, err
 	}
+	return resolveDriverMount(m, v, true)
+}
+
+func resolveDriverMount(m mount, v volume, resolveNFS bool) (mount, error) {
+	if len(v.Options) == 0 {
+		return m, nil
+	}
 	if v.Options["type"] == "nfs" {
-		m.nfs, err = parseNFSVolume(v.Options, true)
+		var err error
+		m.nfs, err = parseNFSVolume(v.Options, resolveNFS)
 		if err == nil {
 			m.ReadOnly = m.ReadOnly || m.nfs.ReadOnly
 		}

@@ -34,7 +34,7 @@ func nativeVolumeArchive(bundle, method, path string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	dir := filepath.Dir(bundle)
-	stage, release, err := nativeLaunchBundle(filepath.Dir(filepath.Dir(dir)), dir)
+	stage, release, err := nativeLaunchBundle(filepath.Dir(filepath.Dir(dir)), dir, nil)
 	if err != nil {
 		return err
 	}

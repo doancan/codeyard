@@ -559,13 +559,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					problem(w, 400, "invalid volume name")
 					return
 				}
-				v, err := e.ensureVolume(m.Source, nil, nil, c.AnonymousVolumes[m.Source])
-				if err != nil {
+				if _, err := e.ensureVolume(m.Source, nil, nil, c.AnonymousVolumes[m.Source]); err != nil {
 					problem(w, 500, err)
-					return
-				}
-				if c.Backend == "native" && v.Options["type"] == "nfs" {
-					problem(w, 400, "native NFS volumes are unavailable")
 					return
 				}
 			}
