@@ -26,6 +26,9 @@ func guestFilesCheck(base string) diagnostic {
 	files := []string{"Image", "initramfs", "shared-initramfs", "alpine.tar.gz"}
 	if runtime.GOOS == "linux" {
 		files = append(files, "amd64-initramfs")
+		if runtime.GOARCH == "amd64" {
+			files = append(files, "x86_64/Image", "x86_64/initramfs")
+		}
 	}
 	for _, name := range files {
 		path := filepath.Join(guest, name)
@@ -80,9 +83,14 @@ func diagnosticChecks(root string) ([]diagnostic, error) {
 		}
 		checks = append(checks, hv)
 	} else {
-		for _, tool := range []struct{ name, install string }{
+		type dependency struct{ name, install string }
+		deps := []dependency{
 			{"python3", "Python 3"}, {"cpio", "GNU cpio"}, {"mke2fs", "e2fsprogs"}, {"qemu-system-aarch64", "QEMU for AArch64"},
-		} {
+		}
+		if runtime.GOARCH == "amd64" {
+			deps = append(deps, dependency{"qemu-system-x86_64", "QEMU for x86-64"})
+		}
+		for _, tool := range deps {
 			name := tool.name
 			path, err := exec.LookPath(name)
 			if err != nil && name == "mke2fs" {
@@ -97,9 +105,10 @@ func diagnosticChecks(root string) ([]diagnostic, error) {
 			if err != nil {
 				d = diagnostic{name, "error", "Executable unavailable: " + name, "Install " + tool.install + "."}
 			}
-			if name == "qemu-system-aarch64" && err == nil {
+			if strings.HasPrefix(name, "qemu-system-") && err == nil {
 				accelerator := "TCG software emulation"
-				if runtime.GOARCH == "arm64" && unix.Access("/dev/kvm", unix.R_OK|unix.W_OK) == nil {
+				native := (runtime.GOARCH == "arm64" && name == "qemu-system-aarch64") || (runtime.GOARCH == "amd64" && name == "qemu-system-x86_64")
+				if native && unix.Access("/dev/kvm", unix.R_OK|unix.W_OK) == nil {
 					accelerator = "KVM acceleration"
 				}
 				d.Detail += " (" + accelerator + ")"

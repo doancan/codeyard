@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -73,9 +74,18 @@ func (r imageRecord) platform() string {
 	}
 	return "linux/" + r.Architecture
 }
+func defaultImageArch() string {
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		return "amd64"
+	}
+	return "arm64"
+}
+
 func normalPlatform(p string) (string, error) {
 	switch p {
-	case "", "linux/arm64", "linux/arm64/v8":
+	case "":
+		return "linux/" + defaultImageArch(), nil
+	case "linux/arm64", "linux/arm64/v8":
 		return "linux/arm64", nil
 	case "linux/amd64":
 		return p, nil
@@ -308,7 +318,7 @@ func pullPlatform(ctx context.Context, dir, image string, refresh bool, auth rem
 	if err != nil {
 		return imageRecord{}, err
 	}
-	if record, err := readImage(dir, image); err == nil && (platform == "" && !refresh || record.platform() == wanted) && (!refresh || record.Disk == "") {
+	if record, err := readImage(dir, image); err == nil && (platform == "" && (!refresh || record.Disk == "") || record.platform() == wanted) && (!refresh || record.Disk == "") {
 		return record, nil
 	} else if errors.Is(err, errAmbiguousImage) {
 		return imageRecord{}, err
