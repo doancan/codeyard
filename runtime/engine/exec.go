@@ -16,12 +16,12 @@ import (
 )
 
 type execSession struct {
-	spec             shared.Exec
-	container        string
-	lifetime         <-chan struct{}
-	started, running bool
-	code             int
-	expires          time.Time
+	spec              shared.Exec
+	container, socket string
+	lifetime          <-chan struct{}
+	started, running  bool
+	code              int
+	expires           time.Time
 }
 
 func (e *engine) createExec(w http.ResponseWriter, r *http.Request, c *container) {
@@ -48,7 +48,7 @@ func (e *engine) createExec(w http.ResponseWriter, r *http.Request, c *container
 			delete(e.execs, id)
 		}
 	}
-	e.execs[spec.ID] = &execSession{spec: spec, container: c.ID, lifetime: c.done, expires: now.Add(5 * time.Minute)}
+	e.execs[spec.ID] = &execSession{spec: spec, container: c.ID, socket: c.control, lifetime: c.done, expires: now.Add(5 * time.Minute)}
 	e.emit(c, "exec_create: "+strings.Join(spec.Cmd, " "), map[string]string{"execID": spec.ID})
 	reply(w, 201, object{"Id": spec.ID})
 }
@@ -74,14 +74,9 @@ func (e *engine) execAction(w http.ResponseWriter, r *http.Request, path string)
 		problem(w, 404, "unknown exec ID")
 		return
 	}
-	e.shared.mu.Lock()
-	socket := e.shared.socket
-	e.shared.mu.Unlock()
+	socket := s.socket
 	c := e.containers[s.container]
 	dedicated := c != nil && !c.sharedGuest()
-	if dedicated {
-		socket = c.control
-	}
 	switch r.Method + " " + action {
 	case "GET json":
 		defer e.mu.Unlock()

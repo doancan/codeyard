@@ -74,7 +74,7 @@ func (e *engine) containerChanges(w http.ResponseWriter, r *http.Request, c *con
 		return nil
 	}
 	if c.Status == "running" {
-		id, socket, done, dedicated := c.ID, e.workloadSocket(c), c.done, !c.sharedGuest()
+		id, socket, done, dedicated := c.ID, c.control, c.done, !c.sharedGuest()
 		e.mu.Unlock()
 		if dedicated {
 			if err := awaitGuest(r.Context(), socket, done); err != nil {

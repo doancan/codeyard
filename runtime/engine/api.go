@@ -898,7 +898,7 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			return
 		}
 		if c.Status == "running" && (!c.Paused || export) {
-			socket := e.workloadSocket(c)
+			socket := c.control
 			id, stopped, dedicated := c.ID, c.done, !c.sharedGuest()
 			e.mu.Unlock()
 			if dedicated {
@@ -959,13 +959,13 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 409, "archive access requires an unpaused container")
 	case "POST exec":
 		defer e.mu.Unlock()
-		if !c.sharedGuest() && c.control == "" && c.Status == "running" {
+		if c.control == "" && c.Status == "running" {
 			problem(w, 501, "this backend has no guest exec channel")
 			return
 		}
 		e.createExec(w, r, c)
 	case "GET stats":
-		if !c.sharedGuest() && c.control == "" && c.Status == "running" {
+		if c.control == "" && c.Status == "running" {
 			e.mu.Unlock()
 			problem(w, 501, "this backend has no guest statistics channel")
 			return

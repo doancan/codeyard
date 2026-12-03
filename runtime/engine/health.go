@@ -165,7 +165,7 @@ func (e *engine) monitorHealth(c *container) {
 		state.Log = c.Health.Log
 	}
 	c.Health = state
-	socket, stop, started := e.workloadSocket(c), c.done, c.Started
+	socket, stop, started := c.control, c.done, c.Started
 	go func() {
 		for {
 			e.mu.Lock()

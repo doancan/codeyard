@@ -38,15 +38,10 @@ func (e *engine) controlWorkload(c *container, op shared.Control) (result shared
 	if c.Backend == "native" && op.Action != "connect" && op.Action != "disconnect" && op.Action != "top" {
 		return result, e.nativeControl(c, op)
 	}
-	socket := c.control
-	if c.sharedGuest() {
-		e.shared.mu.Lock()
-		socket = e.shared.socket
-		e.shared.mu.Unlock()
-	} else if !c.supportsWorkloadControls() {
+	if !c.supportsWorkloadControls() {
 		return result, fmt.Errorf("operation requires a shared container")
 	}
-	return sendWorkloadControl(context.Background(), socket, c.ID, op)
+	return sendWorkloadControl(context.Background(), c.control, c.ID, op)
 }
 
 func sendWorkloadControl(ctx context.Context, socket, id string, op shared.Control) (result shared.ControlReply, err error) {
