@@ -125,3 +125,23 @@ if [[ ${2:-} == --cross-platform ]]; then
     test "$(echo "$output" | tail -1 | xargs)" = '62 0'
 fi
 echo 'Native build platform selection and executable architecture verified'
+
+mkdir -p "$tmp/context/assets/nested"
+printf 'offline\n' >"$tmp/context/assets/nested/message"
+printf 'private\n' >"$tmp/context/assets/private"
+printf 'assets/private\n' >"$tmp/context/Copy.dockerignore"
+cat >"$tmp/context/Copy" <<'DOCKERFILE'
+FROM alpine:3.22.8 AS base
+ARG SRC=assets
+COPY ${SRC} /srv/assets/
+FROM base AS release
+COPY --chmod=0750 assets/nested/message /etc/
+CMD ["sh","-ec","test ! -e /srv/assets/private; test \"$(stat -c %a /etc/message)\" = 750; cmp /srv/assets/nested/message /etc/message; cat /etc/message"]
+DOCKERFILE
+copied=$("$runtime" build-native -f Copy -t native-copy:test "$tmp/context")
+test "$("$runtime" run --network none "$copied")" = offline
+test "$(docker image inspect -f '{{len .RootFS.Layers}}' "$copied")" = 3
+echo 'COPY assets/private /private' >> "$tmp/context/Copy"
+if "$runtime" build-native -f Copy -t native-copy:test "$tmp/context"; then exit 1; fi
+test "$(docker image inspect -f '{{.Id}}' native-copy:test)" = "$copied"
+echo 'Native COPY directory, exclusions, permissions and inherited OCI layers verified'
