@@ -124,14 +124,21 @@ if [ -f /codeyard-shared ]; then
     LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -F -t ext4 -m 0 -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 "$@"
     mount -t ext4 -o nodev,nosuid /dev/vda /layers/cache
     mkdir /binds /volume-disks /root-disks
-    shared_mount nodev,nosuid,noexec codeyard-roots /root-disks
+    if [ "$agent_mode" = shared ]; then
+        mkdir /disks
+        shared_mount nodev,nosuid,noexec codeyard-disks /disks
+        mount -o bind /disks/roots /root-disks
+        mount -o bind /disks/volumes /volume-disks
+    else
+        shared_mount nodev,nosuid,noexec codeyard-roots /root-disks
+        shared_mount nodev,nosuid,noexec codeyard-volumes /volume-disks
+    fi
     slot=0
     while [ "$agent_mode" = shared ] && [ "$slot" -lt 16 ]; do
         mkdir "/binds/$slot"
         mount -t virtiofs -o nodev,nosuid "codeyard-bind-$slot" "/binds/$slot"
         slot=$((slot + 1))
     done
-    shared_mount nodev,nosuid,noexec codeyard-volumes /volume-disks
     mount -t cgroup2 none /sys/fs/cgroup
     echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control
     if grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then echo +cpu > /sys/fs/cgroup/cgroup.subtree_control; fi

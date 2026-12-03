@@ -217,8 +217,13 @@ do {
     }
     let applicationUSB = !shared && !preparingTemplate && !kubernetes &&
         environment["CODEYARD_RUNTIME_BUILDER"] != "1" && environment["CODEYARD_RUNTIME_CONTROL"] != nil
-    if #available(macOS 15, *), applicationUSB {
-        setup += "setup_workload_usb\n"
+    let usbOwner = shared ? environment["CODEYARD_RUNTIME_USB_OWNER"] ?? "" : ""
+    if #available(macOS 15, *) {
+        if applicationUSB {
+            setup += "setup_workload_usb\n"
+        } else if !usbOwner.isEmpty {
+            try archive.write(contentsOf: entry("codeyard-usb-owner", Data(usbOwner.utf8)))
+        }
     }
     if kubernetes || environment["CODEYARD_RUNTIME_BUILDER"] == "1" {
         setup += "mount -t cgroup2 none /workload/sys/fs/cgroup\n"
@@ -293,7 +298,7 @@ do {
     boot.initialRamdiskURL = initrd
     boot.commandLine = "console=hvc0 quiet loglevel=0 rdinit=/codeyard-init panic=-1"
     let config = VZVirtualMachineConfiguration()
-    if #available(macOS 15, *), applicationUSB {
+    if #available(macOS 15, *), applicationUSB || !usbOwner.isEmpty {
         config.usbControllers = [VZXHCIControllerConfiguration()]
     }
     config.bootLoader = boot
@@ -328,13 +333,16 @@ do {
         device.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: images, readOnly: true))
         let volumeURL = URL(fileURLWithPath: store).appendingPathComponent("volumes")
         try files.createDirectory(at: volumeURL, withIntermediateDirectories: true)
-        let volumesDevice = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-volumes")
-        volumesDevice.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: volumeURL, readOnly: false))
         let rootsURL = URL(fileURLWithPath: store).appendingPathComponent("shared-roots")
         try files.createDirectory(at: rootsURL, withIntermediateDirectories: true)
-        let rootsDevice = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-roots")
-        rootsDevice.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: rootsURL, readOnly: false))
-        config.directorySharingDevices = [device, volumesDevice, rootsDevice]
+        // Both disk directories use the same guest mount flags. One virtiofs
+        // device leaves room for xHCI alongside the balloon and all bind slots.
+        let disks = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-disks")
+        disks.share = VZMultipleDirectoryShare(directories: [
+            "roots": VZSharedDirectory(url: rootsURL, readOnly: false),
+            "volumes": VZSharedDirectory(url: volumeURL, readOnly: false)
+        ])
+        config.directorySharingDevices = [device, disks]
         for slot in 0..<16 {
             let binds = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-bind-\(slot)")
             binds.share = VZMultipleDirectoryShare(directories: [:])
