@@ -769,9 +769,8 @@ Container ID
 Container Resources	
 Container actions…	
 Container details are unavailable. Refresh details to try again.	
-Container identity	
-Enable container environments	
 Container environments are turned off.	
+Container identity	
 Container module is off. Enable modules.containers.enabled in Settings.	
 Container operation cancelled. Existing containers and volumes are kept.	
 Container operation running. See Output for progress; Docker: Cancel Operation stops it.	
@@ -1257,6 +1256,7 @@ Download Page
 Download a schema from {}?	
 Download schemas from SchemaStore and cache them (off: only local and cached schemas)	
 Downloaded to {} ({})	
+Downloading	
 Downloading Codeyard {}	
 Downloading Codeyard {}. Click for details.	
 Downloading Microsoft's js-debug (about 1.2 MB)…	
@@ -1410,6 +1410,7 @@ Enable Database Manager in the activity bar and command palette and allow schedu
 Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)	
 Enable Web Preview in Settings > Modules to preview HTML files.	
 Enable background scheduling	
+Enable container environments	
 Enable container environments (user settings only; disconnect containers before disabling)	
 Enabled	
 Enables nothing else	
@@ -1537,6 +1538,7 @@ Extensions: New Extension…
 Extensions: Open Market	
 Extensions: Show Extensions	
 External image: open the link to view it.	
+Extracting	
 F4 steps through the search results, ⇧F4 goes back.	
 Failed	
 Failed with code {}: {}	
@@ -1882,6 +1884,9 @@ Image ID
 Image and arguments for a new local container	
 Image exceeds 20 MB.	
 Image history	
+Image pull ended before completion	
+Image ready	
+Image reference	
 Image unavailable	
 Image: {}	
 Images	
@@ -1970,6 +1975,7 @@ Interface scale of every window, from 0.75 (75%) to 2 (200%); View: Zoom In and 
 Interface scale: {}%	
 Interrupted	
 Into a folder on this computer or the connected host	
+Invalid image pull response	
 Invalid pattern	
 Invalid string	
 It brings its own programs, built for each platform. They run on the computer that holds the workspace (this one, or the SSH server) with your rights.	
@@ -2886,6 +2892,8 @@ Pull also fetches all tags
 Pull failed: {}	
 Pull from…	
 Pull has conflicts: resolve them in Source Control (or Git: Abort Merge)	
+Pull image	
+Pull image…	
 Pull request #{}	
 Pull request #{} has no head on {} (it may have been closed or deleted); refresh the list	
 Pull request changes	
@@ -3185,6 +3193,7 @@ Resize column {}
 Resolve Conflicts	
 Resolve the file conflict before debugging.	
 Resolved {} conflict|Resolved {} conflicts	
+Resolving	
 Resources	
 Respect .gitignore	
 Response	

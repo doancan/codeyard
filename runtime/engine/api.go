@@ -215,13 +215,28 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
-		record, err := pullPlatform(r.Context(), filepath.Join(e.root, "images"), image, true, auth, q.Get("platform"))
+		var progress *pullProgress
+		if q.Get("progress") == "1" {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			progress = &pullProgress{w: w, ctx: r.Context()}
+			progress.phase("Resolving", 0)
+		}
+		record, err := pullPlatform(r.Context(), filepath.Join(e.root, "images"), image, true, auth, q.Get("platform"), progress)
 		if err != nil {
-			problem(w, 502, err)
+			if progress != nil {
+				json.NewEncoder(w).Encode(object{"error": err.Error()})
+			} else {
+				problem(w, 502, err)
+			}
 			return
 		}
 		e.imageEvent(record, "pull", image)
-		reply(w, 200, object{"status": "Image ready", "id": record.ID})
+		ready := object{"status": "Image ready", "id": record.ID}
+		if progress != nil {
+			json.NewEncoder(w).Encode(ready)
+		} else {
+			reply(w, 200, ready)
+		}
 		if record.pulledDigest != "" {
 			json.NewEncoder(w).Encode(object{"status": "Digest: " + record.pulledDigest})
 		}

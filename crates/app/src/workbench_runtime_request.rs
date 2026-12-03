@@ -23,11 +23,6 @@ pub(super) fn request(action: Request) -> Result<Snapshot, String> {
             let steps = response(client.get(format!("{ENGINE}/images/{id}/history")).send())?.json().map_err(|e| e.to_string())?;
             image_history = Some(image_detail::History { id, steps });
         }
-        Request::PullImage(name, platform) => {
-            response(
-                client.post(format!("{ENGINE}/images/create")).query(&[("fromImage", name), ("platform", platform)]).timeout(Duration::from_secs(300)).send(),
-            )?;
-        }
         Request::RemoveImage(name, id) => {
             response(client.delete(format!("{ENGINE}/images/{name}")).query(&[("expectedID", id)]).send())?;
         }

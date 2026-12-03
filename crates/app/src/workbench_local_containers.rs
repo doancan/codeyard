@@ -8,6 +8,8 @@ mod image_detail;
 mod panes;
 #[path = "workbench_runtime_project.rs"]
 mod project;
+#[path = "workbench_runtime_pull.rs"]
+mod pull;
 #[path = "workbench_runtime_scan.rs"]
 mod scan;
 use crate::a11y_controls::{Control, click_on};
@@ -175,6 +177,7 @@ struct Location {
 
 #[derive(Default)]
 pub struct Local {
+    pull: pull::Pull,
     scans: std::collections::HashMap<String, scan::Scan>,
     image_history: Option<image_detail::History>,
     panes: panes::Panes,
@@ -291,7 +294,6 @@ pub(super) enum Request {
     Batch(Vec<batch::Item>),
     ClearBuildCache,
     ImageHistory(String),
-    PullImage(String, String),
     RemoveImage(String, String),
     Boot,
     Project(String, &'static str),
@@ -620,6 +622,15 @@ impl Workbench {
                 let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
             } else {
+                if section == Section::Images && local.inventory.is_some() && local.pull.task.is_none() && local.pull.reference.is_none() {
+                    let label = crate::i18n::t("Pull image…");
+                    head = head.child(control("pull-open".into(), label, label.into(), true, p, cx, |w, win, cx| {
+                        let field = cx.new(|cx| TextField::new("registry/repository:tag", cx).with_tab_stop());
+                        win.focus(&field.focus_handle(cx));
+                        w.remote.docker.local.pull.reference = Some(field);
+                        cx.notify();
+                    }));
+                }
                 let label = crate::i18n::t("Run image…");
                 head = head.child(control("runtime-run".into(), label, label.into(), true, p, cx, |w, window, cx| {
                     w.open_create_form("alpine", window, cx);
@@ -802,6 +813,9 @@ impl Workbench {
             return shell(self.runtime_project_view(name, *tab, p, cx));
         }
         let mut view = div().flex_1().min_w_0().min_h_0().flex().flex_col().child(head);
+        if listing && section == Section::Images && (local.pull.reference.is_some() || local.pull.status.is_some()) {
+            view = view.child(self.pull_controls(p, cx).px(px(18.)).py(px(6.)));
+        }
         if let Some(error) = &local.error {
             view = view.child(div().px(px(16.)).py(px(8.)).text_color(c(p.warning)).child(error.clone()));
         }
