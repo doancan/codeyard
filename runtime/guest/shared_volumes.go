@@ -56,23 +56,9 @@ func mountSharedVolume(v shared.Volume) (string, func(), error) {
 			_ = syscall.Unmount(dir, 0)
 		}
 	}()
-	data := filepath.Join(dir, "data")
-	if info, err := os.Lstat(data); os.IsNotExist(err) {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return "", nil, err
-		}
-		if len(entries) == 0 || len(entries) == 1 && entries[0].Name() == "lost+found" {
-			if err := os.Mkdir(data, 0755); err != nil {
-				return "", nil, err
-			}
-		} else {
-			data = dir
-		}
-	} else if err != nil {
+	data, err := shared.VolumeDataDirectory(dir, false)
+	if err != nil {
 		return "", nil, err
-	} else if !info.IsDir() {
-		return "", nil, fmt.Errorf("invalid volume data directory")
 	}
 	data, releasePath, err := stageVolumeSubpath(data, v.Subpath)
 	if err != nil {

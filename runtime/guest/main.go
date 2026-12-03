@@ -384,19 +384,9 @@ func mountVolume(device, target, mode, subpath string) error {
 	if err := syscall.Mount(device, staging, "ext4", flags, ""); err != nil {
 		return err
 	}
-	data := filepath.Join(staging, "data")
-	if _, err := os.Stat(data); os.IsNotExist(err) {
-		entries, err := os.ReadDir(staging)
-		if err != nil {
-			return err
-		}
-		if !readOnly && (len(entries) == 0 || len(entries) == 1 && entries[0].Name() == "lost+found") {
-			if err := os.Mkdir(data, 0755); err != nil {
-				return err
-			}
-		} else {
-			data = staging
-		}
+	data, err := shared.VolumeDataDirectory(staging, readOnly)
+	if err != nil {
+		return err
 	}
 	data, release, err := stageVolumeSubpath(data, subpath)
 	if err != nil {
