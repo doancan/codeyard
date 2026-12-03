@@ -134,6 +134,12 @@ func (e *engine) withOfflineSharedArchive(c *container, export bool, use archive
 	if err != nil {
 		return 500, err
 	}
+	e.mu.Lock()
+	vm := e.guestMachine(c)
+	e.mu.Unlock()
+	if err := e.prepareGuestImage(c, img); err != nil {
+		return 500, err
+	}
 	rootID, err := e.sharedRoot(c, true)
 	if err != nil {
 		return 500, err
@@ -152,7 +158,7 @@ func (e *engine) withOfflineSharedArchive(c *container, export bool, use archive
 		if err != nil {
 			return 400, err
 		}
-		release, err := e.lockVolumes(&e.shared, volumes)
+		release, err := e.lockVolumes(vm, volumes)
 		if err != nil {
 			return 409, err
 		}
@@ -160,15 +166,15 @@ func (e *engine) withOfflineSharedArchive(c *container, export bool, use archive
 		req.Volumes = append(volumes, files...)
 	}
 	e.mu.Lock()
-	lease, err := e.shared.acquire(e)
-	socket := e.shared.socket
+	lease, err := vm.acquire(e)
+	socket := vm.socket
 	e.mu.Unlock()
 	if err != nil {
 		return 503, err
 	}
 	lease.Close()
-	defer e.shared.release()
-	unregister, err := e.shared.registerBinds(req.Volumes)
+	defer vm.release()
+	unregister, err := vm.registerBinds(req.Volumes)
 	if err != nil {
 		return 409, err
 	}

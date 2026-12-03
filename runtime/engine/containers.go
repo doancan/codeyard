@@ -134,6 +134,7 @@ type container struct {
 	snapshotting                      bool
 	restarting                        bool
 	ID, Name, Status                  string
+	PeerGroup                         string `json:",omitempty"`
 	Backend                           string `json:",omitempty"`
 	Created                           time.Time
 	Started, Finished                 time.Time
@@ -163,6 +164,7 @@ type engine struct {
 	events       eventJournal
 	buildMu      sync.Mutex
 	shuttingDown bool
+	groups       map[string]*sharedMachine
 	shared       sharedMachine
 	volumeMu     sync.Mutex
 	leases       map[string]*volumeLease
@@ -176,7 +178,7 @@ type engine struct {
 
 func makeID() string { var bytes [32]byte; rand.Read(bytes[:]); return hex.EncodeToString(bytes[:]) }
 func (c *container) sharedGuest() bool {
-	return c.Backend == "shared" || c.Spec.Labels["io.codeyard.runtime"] == "shared"
+	return c.PeerGroup != "" || c.Backend == "shared" || c.Spec.Labels["io.codeyard.runtime"] == "shared"
 }
 
 func (e *engine) path(c *container, file string) string {
@@ -250,6 +252,9 @@ func (e *engine) load() error {
 			c.ManuallyStopped = *record.ManuallyStopped
 		} else {
 			c.ManuallyStopped = c.Status == "exited"
+		}
+		if c.PeerGroup != "" && !validPeerGroup(c.PeerGroup) {
+			return fmt.Errorf("invalid VM group for %s", entry.Name())
 		}
 		if c.ID != entry.Name() {
 			return fmt.Errorf("invalid container record %s", entry.Name())
@@ -782,7 +787,7 @@ func (e *engine) remove(c *container, volumes bool) error {
 	}
 	c.cancelRetry()
 	if c.sharedGuest() {
-		if err := os.RemoveAll(filepath.Join(e.root, "shared-roots", c.ID)); err != nil {
+		if err := os.RemoveAll(e.guestRoot(c)); err != nil {
 			return err
 		}
 	}
@@ -810,7 +815,7 @@ func (e *engine) remove(c *container, volumes bool) error {
 	}
 	completeWait(&c.nextExit, c.ExitCode)
 	completeWait(&c.removed, c.ExitCode)
-	err := e.updateHosts(c)
+	err := errors.Join(e.updateHosts(c), e.removeEmptyGroup(c))
 	if volumes {
 		err = errors.Join(err, e.removeAnonymousVolumes(c))
 	}

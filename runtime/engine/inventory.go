@@ -53,11 +53,11 @@ func allocatedBytes(path string) *int64 {
 	return &bytes
 }
 
-func (e *engine) containerDiskBytes(id string) *int64 {
+func (e *engine) containerDiskBytes(id, sharedRoot string) *int64 {
 	if n := allocatedBytes(filepath.Join(e.root, "containers", id, "root-volume", "ext4.disk")); n != nil {
 		return n
 	}
-	return allocatedBytes(filepath.Join(e.root, "shared-roots", id, "ext4.disk"))
+	return allocatedBytes(filepath.Join(sharedRoot, "ext4.disk"))
 }
 
 func (e *engine) inventory() (inventory, error) {
@@ -74,6 +74,7 @@ func (e *engine) inventory() (inventory, error) {
 	e.usbMu.Unlock()
 	e.mu.Lock()
 	guests := map[string][]string{}
+	diskRoots := make([]string, 0, len(e.containers))
 	for _, c := range e.containers {
 		if c.Name == clusterName && c.Spec.Image == clusterImage && c.Spec.Labels[clusterLabel] == "1" {
 			result.ClusterID = c.ID
@@ -135,6 +136,7 @@ func (e *engine) inventory() (inventory, error) {
 		}
 		sort.Strings(row.Ports)
 		result.Containers = append(result.Containers, row)
+		diskRoots = append(diskRoots, e.guestRoot(c))
 	}
 	for _, n := range e.networks {
 		result.Networks = append(result.Networks, inventoryRow{ID: n.ID, UsedBy: networkUsers[n.ID], Name: n.Name, Detail: n.Driver, Project: n.Labels["com.docker.compose.project"]})
@@ -167,9 +169,9 @@ func (e *engine) inventory() (inventory, error) {
 		}
 	}
 	e.mu.Unlock()
-	for i := range result.Containers {
+	for i, root := range diskRoots {
 		row := &result.Containers[i]
-		row.AllocatedBytes = e.containerDiskBytes(row.ID)
+		row.AllocatedBytes = e.containerDiskBytes(row.ID, root)
 	}
 	volumes, err := e.localVolumes()
 	if err != nil {
