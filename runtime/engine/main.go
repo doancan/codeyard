@@ -25,7 +25,7 @@ func runtimeHelp() {
 	fmt.Println("Engine: start, shutdown, engine start|stop|restart|status [--json], start-at-login [enable|disable], context, doctor, diag, bench")
 	fmt.Println("Workloads: run, exec, compose, buildx, machine, k8s, https, usb")
 	fmt.Println("Build: builder [status], builder use native|buildkit, build [--builder native|buildkit] [OPTIONS] CONTEXT")
-	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
+	fmt.Println("Build: build-native [-q] [--iidfile FILE] [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
 	fmt.Println("Import: import-images, import-container, import-volume")
 	fmt.Println("Docker CLI commands targeting this runtime:")

@@ -114,6 +114,10 @@ func atomicJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return atomicWrite(path, b)
+}
+
+func atomicWrite(path string, b []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".pending-")
 	if err != nil {
 		return err

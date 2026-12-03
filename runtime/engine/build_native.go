@@ -51,6 +51,10 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
+	var quiet bool
+	flags.BoolVar(&quiet, "quiet", false, "print only the image ID on success")
+	flags.BoolVar(&quiet, "q", false, "print only the image ID on success")
+	iidFile := flags.String("iidfile", "", "write the output image ID to a file")
 	var tags buildTags
 	flags.Func("t", "output image tag (repeatable)", tags.add)
 	flags.Func("tag", "output image tag (repeatable)", tags.add)
@@ -84,10 +88,20 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		return err
 	}
 	if flags.NArg() != 1 || !filepath.IsLocal(*dockerfile) {
-		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
+		return fmt.Errorf("usage: codeyard-runtime build-native [-q] [--iidfile FILE] [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
+	}
+	if *iidFile != "" {
+		// Remove stale results before reading the context (which may include this path).
+		if err := syscall.Unlink(*iidFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("clear image ID file %s: %w", *iidFile, err)
+		}
 	}
 	record := newBuildRecord("Native", *dockerfile, *platform)
 	record.Tags = tags.names()
+	var runOutput io.Writer = &record
+	if !quiet {
+		runOutput = io.MultiWriter(os.Stderr, &record)
+	}
 	defer func() {
 		if _, delegated := resultErr.(*buildKitFallback); delegated {
 			return
@@ -97,6 +111,9 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 			failure = ctx.Err()
 		}
 		if failure != nil {
+			if quiet && len(record.log) > 0 {
+				fmt.Fprintln(os.Stderr, string(record.log))
+			}
 			record.logMessage("ERROR: " + failure.Error())
 		}
 		record.finish(root, failure)
@@ -112,6 +129,12 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 			return err
 		}
 		dockerArgs := []string{"build", "-f", filepath.Join(contextDir, *dockerfile)}
+		if quiet {
+			dockerArgs = append(dockerArgs, "--quiet")
+		}
+		if *iidFile != "" {
+			dockerArgs = append(dockerArgs, "--iidfile", *iidFile)
+		}
 		for _, tag := range record.Tags {
 			dockerArgs = append(dockerArgs, "-t", tag)
 		}
@@ -323,7 +346,7 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 						worker, err = startNativeRunWorker(ctx)
 					}
 					if err == nil {
-						layer, err = worker.layer(ctx, instruction, img, cfg, changed, expansion, layerDir, io.MultiWriter(os.Stderr, &record))
+						layer, err = worker.layer(ctx, instruction, img, cfg, changed, expansion, layerDir, runOutput)
 					}
 				}
 				if err != nil {
@@ -371,6 +394,11 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 		return err
 	}
 	record.setOutput(result.ID, img)
+	if *iidFile != "" {
+		if err := atomicWrite(*iidFile, []byte(result.ID)); err != nil {
+			return fmt.Errorf("write image ID file: %w", err)
+		}
+	}
 	fmt.Println(result.ID)
 	return nil
 }
