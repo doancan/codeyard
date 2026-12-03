@@ -234,7 +234,7 @@ func (e *engine) workloadAction(w http.ResponseWriter, r *http.Request, c *conta
 			problem(w, 400, err)
 			return
 		}
-		var limit, nanoCPUs int64
+		var limit, nanoCPUs, shares int64
 		var pids *int64
 		var policy restartPolicy
 		for key, raw := range opts {
@@ -244,6 +244,17 @@ func (e *engine) workloadAction(w http.ResponseWriter, r *http.Request, c *conta
 					return
 				}
 				if err := policy.validate(c.Spec.HostConfig.AutoRemove); err != nil {
+					problem(w, 400, err)
+					return
+				}
+				continue
+			}
+			if key == "CpuShares" {
+				if err := json.Unmarshal(raw, &shares); err != nil {
+					problem(w, 400, err)
+					return
+				}
+				if err := validateCPUShares(shares); err != nil {
 					problem(w, 400, err)
 					return
 				}
@@ -280,11 +291,11 @@ func (e *engine) workloadAction(w http.ResponseWriter, r *http.Request, c *conta
 				return
 			}
 		}
-		if limit == 0 && nanoCPUs == 0 && policy.Name == "" && pids == nil {
+		if limit == 0 && shares == 0 && nanoCPUs == 0 && policy.Name == "" && pids == nil {
 			problem(w, 400, "specify a resource limit or restart policy")
 			return
 		}
-		if (limit != 0 || pids != nil || nanoCPUs != 0) && !c.supportsWorkloadControls() {
+		if (limit != 0 || pids != nil || shares != 0 || nanoCPUs != 0) && !c.supportsWorkloadControls() {
 			problem(w, 400, "resource limits are unavailable for system workloads")
 			return
 		}
@@ -293,6 +304,9 @@ func (e *engine) workloadAction(w http.ResponseWriter, r *http.Request, c *conta
 			return
 		}
 		old := c.Spec.HostConfig
+		if shares != 0 {
+			c.Spec.HostConfig.CPUShares = shares
+		}
 		if nanoCPUs != 0 {
 			c.Spec.HostConfig.NanoCPUs = nanoCPUs
 		}
@@ -310,9 +324,10 @@ func (e *engine) workloadAction(w http.ResponseWriter, r *http.Request, c *conta
 			problem(w, 500, err)
 			return
 		}
-		if (limit != 0 || pids != nil || nanoCPUs != 0) && c.Status == "running" {
+		if (limit != 0 || pids != nil || shares != 0 || nanoCPUs != 0) && c.Status == "running" {
 			change := shared.Control{Action: "memory", Memory: limit}
-			if nanoCPUs != 0 || pids != nil {
+			if shares != 0 || nanoCPUs != 0 || pids != nil {
+				change.CPUWeight = shared.CPUWeight(shares)
 				change.CPUQuota = shared.CPUQuota(nanoCPUs)
 				change.Action, change.PidsLimit = "resources", pids
 			}

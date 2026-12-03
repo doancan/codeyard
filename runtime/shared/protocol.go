@@ -1,7 +1,10 @@
 // Package shared defines messages for the experimental ephemeral Alpine runner.
 package shared
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 type NFSVolume struct {
 	Device, Options   string
@@ -49,8 +52,20 @@ type Attachment struct {
 // CPUQuota converts Docker nanocpus to microseconds per 100 ms period.
 func CPUQuota(nanoCPUs int64) int64 { return nanoCPUs / 10_000 }
 
+// CPUWeight maps cgroup v1 shares to the cgroup v2 scheduler weight.
+func CPUWeight(shares int64) int64 {
+	if shares == 0 {
+		return 0
+	}
+	logShares := math.Log2(float64(shares))
+	weight := math.Pow(10, (logShares*logShares+125*logShares)/612-7.0/34)
+	// Round away floating-point noise before taking the upper integer weight.
+	return int64(math.Ceil(math.Round(weight*1e9) / 1e9))
+}
+
 type Control struct {
 	Columns    []string    `json:",omitempty"`
+	CPUWeight  int64       `json:",omitempty"`
 	CPUQuota   int64       `json:",omitempty"`
 	Signal     int         `json:",omitempty"`
 	NoEgress   bool        `json:",omitempty"`
@@ -105,6 +120,7 @@ type Request struct {
 	Tmpfs                []Tmpfs  `json:",omitempty"`
 	CapDrop              []string `json:",omitempty"`
 	ReadonlyRootfs       bool     `json:",omitempty"`
+	CPUWeight            int64    `json:",omitempty"`
 	CPUQuota             int64    `json:",omitempty"`
 	Hostname, Domainname string
 	DNSConfig

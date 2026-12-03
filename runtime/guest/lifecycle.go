@@ -73,6 +73,9 @@ func setWorkloadLimits(dir string, op *shared.Control) (reply shared.ControlRepl
 		previous    []byte
 	}
 	var changes []setting
+	if op.CPUWeight > 0 {
+		changes = append(changes, setting{file: "cpu.weight", value: strconv.FormatInt(op.CPUWeight, 10)})
+	}
 	if op.CPUQuota > 0 {
 		changes = append(changes, setting{file: "cpu.max", value: fmt.Sprintf("%d 100000", op.CPUQuota)})
 	}

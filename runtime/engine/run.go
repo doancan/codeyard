@@ -66,7 +66,7 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 		}
 		flag, value, inline := strings.Cut(flag, "=")
 		switch flag {
-		case "--entrypoint", "-u", "--user", "-w", "--workdir", "-h", "--hostname", "-e", "--env", "-v", "--volume", "-p", "--publish", "--name", "--network", "-m", "--memory", "--platform", "--cpus", "--security-opt", "--cap-drop", "--tmpfs", "--pull":
+		case "--entrypoint", "-u", "--user", "-w", "--workdir", "-h", "--hostname", "-e", "--env", "-v", "--volume", "-p", "--publish", "--name", "--network", "-m", "--memory", "--platform", "--cpus", "-c", "--cpu-shares", "--security-opt", "--cap-drop", "--tmpfs", "--pull":
 		default:
 			return s, false, "", fmt.Errorf("unknown run option %s", flag)
 		}
@@ -105,6 +105,14 @@ func runSpec(args []string, shared bool) (s spec, detached bool, name string, er
 			s.HostConfig.CapDrop = append(s.HostConfig.CapDrop, value)
 		case "--security-opt":
 			s.HostConfig.SecurityOpt = append(s.HostConfig.SecurityOpt, value)
+		case "-c", "--cpu-shares":
+			s.HostConfig.CPUShares, err = strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return s, false, "", fmt.Errorf("invalid CPU shares %q", value)
+			}
+			if err = validateCPUShares(s.HostConfig.CPUShares); err != nil {
+				return s, false, "", err
+			}
 		case "--cpus":
 			quantity, ok := new(big.Rat).SetString(value)
 			if !ok || strings.Trim(value, "0123456789.") != "" {

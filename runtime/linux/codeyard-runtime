@@ -160,6 +160,9 @@ setup_workload_terminal
     limit = int(os.environ.get("CODEYARD_RUNTIME_MEMORY", 0))
     if limit > 0:
         entries["codeyard-memory-limit"] = str(limit)
+    cpu_weight = int(os.environ.get("CODEYARD_RUNTIME_CPU_WEIGHT", 0))
+    if cpu_weight > 0:
+        entries["codeyard-cpu-weight"] = str(cpu_weight)
     cpu_quota = int(os.environ.get("CODEYARD_RUNTIME_CPU_QUOTA", 0))
     if cpu_quota > 0:
         entries["codeyard-cpu-quota"] = str(cpu_quota)

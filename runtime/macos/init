@@ -178,6 +178,9 @@ setup_workload_cgroup() {
     echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control
     if grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then echo +cpu > /sys/fs/cgroup/cgroup.subtree_control; fi
     mkdir -p /sys/fs/cgroup/codeyard-workload/processes
+    if [ -f /codeyard-cpu-weight ]; then
+        cat /codeyard-cpu-weight > /sys/fs/cgroup/codeyard-workload/cpu.weight || exit 1
+    fi
     if [ -f /codeyard-cpu-quota ]; then
         echo "$(cat /codeyard-cpu-quota) 100000" > /sys/fs/cgroup/codeyard-workload/cpu.max || exit 1
     fi
