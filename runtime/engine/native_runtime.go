@@ -38,12 +38,28 @@ func validateNativeContainer(c *container, image imageRecord) error {
 	if h.NetworkMode != "none" || len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 || len(h.PortBindings) > 0 || h.PublishAllPorts || h.Configured() || len(h.ExtraHosts) > 0 || c.Spec.Domainname != "" {
 		return fmt.Errorf("native workloads currently require --network none without network overrides")
 	}
-	if len(c.Spec.Volumes) > 0 || len(h.Binds) > 0 {
-		return fmt.Errorf("native persistent mounts are unavailable")
+	if (!c.archiveRootOnly() || len(c.Spec.Volumes) > 0) && os.Geteuid() != 0 {
+		return fmt.Errorf("native ext4 volume attachment requires a privileged Linux engine")
 	}
-	for _, m := range h.Mounts {
-		if m.Type != "tmpfs" {
-			return fmt.Errorf("native persistent mounts are unavailable")
+	for _, bind := range h.Binds {
+		parts := strings.Split(bind, ":")
+		if len(parts) < 2 || len(parts) > 3 {
+			return fmt.Errorf("invalid native volume %q", bind)
+		}
+		if len(parts) == 3 {
+			for _, flag := range strings.Split(parts[2], ",") {
+				if flag != "rw" && flag != "ro" && flag != "nocopy" {
+					return fmt.Errorf("unsupported volume mode %q", flag)
+				}
+			}
+		}
+	}
+	for _, m := range c.mounts() {
+		if m.Type == "tmpfs" {
+			continue
+		}
+		if m.Type != "volume" || (m.Source != "" && !validName.MatchString(m.Source)) || !filepath.IsAbs(m.Target) || m.Target == "/" || filepath.Clean(m.Target) != m.Target {
+			return fmt.Errorf("native persistent mounts require a named or anonymous local volume and absolute destination")
 		}
 	}
 	if c.Spec.Healthcheck != nil && len(c.Spec.Healthcheck.Test) > 0 && c.Spec.Healthcheck.Test[0] != "NONE" {
@@ -289,6 +305,9 @@ func (e *engine) startNative(c *container) error {
 	if err != nil {
 		return err
 	}
+	if err := e.preparePendingVolumes(c); err != nil {
+		return err
+	}
 	configPath := filepath.Join(bundle, "config.json")
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
@@ -311,6 +330,10 @@ func (e *engine) startNative(c *container) error {
 		return err
 	}
 	cmd := exec.Command(exe, "native-supervise", c.ID)
+	if !c.archiveRootOnly() {
+		// runc and the volume helper share a private mount namespace.
+		cmd = exec.Command("unshare", "--mount", "--propagation", "private", "--", exe, "native-supervise", c.ID)
+	}
 	ready, notifyReady, err := os.Pipe()
 	if err != nil {
 		return err
@@ -425,7 +448,12 @@ func superviseNative(root, id string) (int, error) {
 		return 125, err
 	}
 	defer closeSocket()
-	cmd := nativeRunc(root, "run", "--pid-file", pidfile, "--bundle", filepath.Join(dir, "native-bundle"), id)
+	bundle, release, err := nativeLaunchBundle(root, dir)
+	if err != nil {
+		return 125, err
+	}
+	defer release()
+	cmd := nativeRunc(root, "run", "--pid-file", pidfile, "--bundle", bundle, id)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return 125, err
