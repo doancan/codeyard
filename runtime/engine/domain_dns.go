@@ -49,8 +49,8 @@ func (e *engine) dnsAnswer(packet []byte) []byte {
 	default:
 		q := query.Questions[0]
 		response.Questions = query.Questions
-		host := strings.TrimSuffix(strings.ToLower(q.Name.String()), ".")
-		if q.Class != dnsmessage.ClassINET || !strings.HasSuffix(host, ".localhost") {
+		host := canonicalDomain(strings.TrimSuffix(strings.ToLower(q.Name.String()), "."))
+		if q.Class != dnsmessage.ClassINET || host == "" {
 			response.RCode = dnsmessage.RCodeRefused
 			break
 		}
@@ -165,6 +165,13 @@ func (d *domainRouter) configureDNS(port uint16, persist bool) error {
 			return err
 		}
 		next = &domainDNS{port: port, tcp: tcp, udp: udp}
+		d.engine.mu.Lock()
+		_, err = openAliasCA(d.engine.root)
+		d.engine.mu.Unlock()
+		if err != nil {
+			next.close()
+			return err
+		}
 	}
 	if persist {
 		if err := atomicJSON(filepath.Join(d.engine.root, "domain-dns.json"), port); err != nil {
@@ -174,6 +181,7 @@ func (d *domainRouter) configureDNS(port uint16, persist bool) error {
 	}
 	d.dns.close()
 	d.dns = next
+	d.aliasEnabled.Store(next != nil)
 	if next != nil {
 		next.serve(d.engine)
 	}
@@ -219,7 +227,7 @@ func (d *domainRouter) dnsAdmin(w http.ResponseWriter, r *http.Request) {
 	if d.dns != nil {
 		port = d.dns.port
 	}
-	reply(w, 200, object{"Port": port, "Error": d.dnsError})
+	reply(w, 200, object{"Port": port, "Error": d.dnsError, "AliasCA": filepath.Join(d.engine.root, aliasCADir, "ca.pem")})
 }
 
 func domainsDNSCLI(root string, args []string) error {

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -13,6 +14,7 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("bundle", type=Path)
+parser.add_argument("--existing-ca", type=Path, help="seed a disposable store with an earlier engine’s test https-ca directory")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--linux-system-dns", action="store_true", help="use the runtime listener on port 53 in a private mount namespace")
 mode.add_argument("--linux-resolved", action="store_true", help="use the active systemd-resolved stub on 127.0.0.53")
@@ -43,6 +45,8 @@ def lookup(port, name, kind, tcp=False, server="127.0.0.1"):
     return flags & 15, address
 
 with tempfile.TemporaryDirectory() as store:
+    if args.existing_ca:
+        shutil.copytree(args.existing_ca, Path(store) / "https-ca")
     env = dict(os.environ, CODEYARD_RUNTIME_STORE=store, DOCKER_HOST=f"unix://{store}/docker.sock")
     env.pop("DOCKER_CONTEXT", None)
 
@@ -61,8 +65,8 @@ SH
 chmod +x /tmp/serve
 exec nc -ll -p 8080 -e /tmp/serve""", token)
 
-    def probe(host, scheme, port, address="127.0.0.1"):
-        return run("curl", "-fsS", "--noproxy", "*", "--cacert", ca, "--max-time", "3",
+    def probe(host, scheme, port, address="127.0.0.1", authority=None):
+        return run("curl", "-fsS", "--noproxy", "*", "--cacert", authority or (alias_ca if host.endswith(".codeyard.local") else ca), "--max-time", "3",
                    "--resolve", f"{host}:{port}:{address}", f"{scheme}://{host}:{port}/", check=False)
 
     def expect(host, token, plain, secure):
@@ -90,11 +94,14 @@ exec nc -ll -p 8080 -e /tmp/serve""", token)
             info = json.loads(configure(http, https).stdout)
             assert (info["HTTP"], info["HTTPS"]) == (http, https)
             ca = info["CA"]
+            original_ca = Path(ca).read_bytes()
             with socket.socket() as available:
                 available.bind(("127.0.0.1", 0))
                 dns = 53 if args.linux_system_dns else available.getsockname()[1]
             assert json.loads(run(cli, "domains", "dns").stdout)["Port"] == 0
-            assert json.loads(run(cli, "domains", "dns", str(dns)).stdout)["Port"] == dns
+            dns_info = json.loads(run(cli, "domains", "dns", str(dns)).stdout)
+            assert dns_info["Port"] == dns
+            alias_ca = dns_info["AliasCA"]
             with socket.socket(type=socket.SOCK_DGRAM) as used:
                 used.bind(("127.0.0.1", 0))
                 assert run(cli, "domains", "dns", str(used.getsockname()[1]), check=False).returncode
@@ -106,7 +113,11 @@ exec nc -ll -p 8080 -e /tmp/serve""", token)
                    "--label", "io.codeyard.domains.port=8080")
             expect("one.localhost", "dedicated", http, https)
             expect("api.demo.localhost", "shared", http, https)
-            for name in ("one.localhost", "api.demo.localhost"):
+            expect("one.codeyard.local", "dedicated", http, https)
+            expect("api.demo.codeyard.local", "shared", http, https)
+            assert probe("one.codeyard.local", "https", https, authority=ca).returncode == 60
+            assert probe("one.localhost", "https", https, authority=alias_ca).returncode == 60
+            for name in ("one.localhost", "api.demo.localhost", "one.codeyard.local", "api.demo.codeyard.local"):
                 for tcp in (True, False):
                     assert lookup(dns, name, 1, tcp) == (0, "127.0.0.1")
                     assert lookup(dns, name, 28, tcp) == (0, "::1")
@@ -126,7 +137,10 @@ exec nc -ll -p 8080 -e /tmp/serve""", token)
                     resolv.write_text(f"nameserver {address}\noptions timeout:1 attempts:1\n")
                     prefix = ["unshare", "--mount", "--propagation", "private", "sh", "-ec",
                               'mount --bind "$1" /etc/resolv.conf; shift; exec "$@"', "sh", str(resolv)]
-                for host, body in (("one.localhost", "dedicated"), ("api.demo.localhost", "shared")):
+                services = [("one.localhost", "dedicated", ca), ("api.demo.localhost", "shared", ca)]
+                if args.linux_system_dns:
+                    services += [("one.codeyard.local", "dedicated", alias_ca), ("api.demo.codeyard.local", "shared", alias_ca)]
+                for host, body, authority in services:
                     run(*prefix, sys.executable, "-c", """
 import http.client, ssl, sys
 host, port, ca, body = sys.argv[1:]
@@ -134,7 +148,7 @@ c = http.client.HTTPSConnection(host, int(port), timeout=4, context=ssl.create_d
 c.request("GET", "/")
 r = c.getresponse()
 assert r.status == 200 and r.read().strip() == body.encode()
-""", host, str(https), ca, body)
+""", host, str(https), authority, body)
             if args.linux_resolved:
                 print("systemd-resolved returned loopback A/AAAA and both VMs served HTTPS with Codeyard DNS off")
                 run(cli, "domains", "dns", str(dns))
@@ -165,6 +179,12 @@ assert r.status == 200 and r.read().strip() == body.encode()
             run(cli, "domains", "dns", "off")
             with socket.socket() as closed:
                 assert closed.connect_ex(("127.0.0.1", dns)) != 0
+            assert probe("new.codeyard.local", "http", https).returncode
+            assert probe("new.codeyard.local", "https", http).returncode
+            expect("new.localhost", "dedicated", https, http)
+            assert Path(ca).read_bytes() == original_ca
+            if args.existing_ca:
+                assert original_ca == (args.existing_ca / "ca.pem").read_bytes()
             run(cli, "domains", "off")
             assert probe("new.localhost", "https", http).returncode
             print("Shared HTTP/HTTPS hostnames, IPv4/IPv6, port conflict rollback, live swap, "

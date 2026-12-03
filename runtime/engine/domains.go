@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -47,17 +48,33 @@ type domainRouter struct {
 	ports        domainPorts
 	active       map[uint16]domainEndpoint
 	dns          *domainDNS
+	aliasEnabled atomic.Bool
 	dnsError     string
 	startupError string
+}
+
+// Both public suffixes use the same container, Compose and label naming rules.
+func canonicalDomain(host string) string {
+	if prefix, ok := strings.CutSuffix(host, "."+aliasZone); ok && len(host) <= 253 {
+		return prefix + ".localhost"
+	}
+	if strings.HasSuffix(host, ".localhost") {
+		return host
+	}
+	return ""
 }
 
 func (d *domainRouter) route(host string) (*domainRoute, int, error) {
 	e := d.engine
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	canonical := canonicalDomain(host)
+	if canonical == "" || (canonical != host && !d.aliasEnabled.Load()) {
+		return nil, http.StatusNotFound, fmt.Errorf("unknown runtime hostname")
+	}
 	var containerMatch *container
 	for _, c := range e.containers {
-		if c.Status != "running" || localHostname(c) != host {
+		if c.Status != "running" || localHostname(c) != canonical {
 			continue
 		}
 		if containerMatch != nil {
@@ -69,7 +86,7 @@ func (d *domainRouter) route(host string) (*domainRoute, int, error) {
 		return nil, http.StatusNotFound, fmt.Errorf("unknown runtime hostname")
 	}
 	c := containerMatch
-	if c.domain == nil {
+	if c.domains[host] == nil {
 		port := c.Spec.Labels[domainPortLabel]
 		if port != "" {
 			port += "/tcp"
@@ -78,7 +95,12 @@ func (d *domainRouter) route(host string) (*domainRoute, int, error) {
 		if err != nil {
 			return nil, http.StatusConflict, err
 		}
-		ca, err := openLocalCA(e.root)
+		var ca localCA
+		if host == canonical {
+			ca, err = openLocalCA(e.root)
+		} else {
+			ca, err = openAliasCA(e.root)
+		}
 		if err != nil {
 			return nil, 500, err
 		}
@@ -87,9 +109,12 @@ func (d *domainRouter) route(host string) (*domainRoute, int, error) {
 			return nil, 500, err
 		}
 		proxy, transport := e.httpProxy(c, target)
-		c.domain = &domainRoute{proxy, transport, config}
+		if c.domains == nil {
+			c.domains = make(map[string]*domainRoute)
+		}
+		c.domains[host] = &domainRoute{proxy, transport, config}
 	}
-	return c.domain, 200, nil
+	return c.domains[host], 200, nil
 }
 
 func (d *domainRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +123,7 @@ func (d *domainRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host = h
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if !strings.HasSuffix(host, ".localhost") || (r.TLS != nil && !strings.EqualFold(strings.TrimSuffix(r.TLS.ServerName, "."), host)) {
+	if canonicalDomain(host) == "" || (r.TLS != nil && !strings.EqualFold(strings.TrimSuffix(r.TLS.ServerName, "."), host)) {
 		http.Error(w, "unknown runtime hostname", http.StatusMisdirectedRequest)
 		return
 	}

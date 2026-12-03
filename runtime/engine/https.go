@@ -42,8 +42,19 @@ type httpsService struct {
 
 func serial() (*big.Int, error) { return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128)) }
 func openLocalCA(root string) (localCA, error) {
+	return openDomainCA(root, "https-ca", "localhost", "Codeyard Local Runtime CA")
+}
+
+const aliasCADir = "https-codeyard-local-ca"
+const aliasZone = "codeyard.local"
+
+func openAliasCA(root string) (localCA, error) {
+	return openDomainCA(root, aliasCADir, aliasZone, "Codeyard Local Domain CA")
+}
+
+func openDomainCA(root, directory, zone, commonName string) (localCA, error) {
 	var ca localCA
-	dir := filepath.Join(root, "https-ca")
+	dir := filepath.Join(root, directory)
 	load := func() error {
 		pair, err := tls.LoadX509KeyPair(filepath.Join(dir, "ca.pem"), filepath.Join(dir, "key.pem"))
 		if err != nil {
@@ -80,7 +91,7 @@ func openLocalCA(root string) (localCA, error) {
 		return ca, err
 	}
 	now := time.Now()
-	tmpl := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: "Codeyard Local Runtime CA"}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(5, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, PermittedDNSDomainsCritical: true, PermittedDNSDomains: []string{"localhost"}}
+	tmpl := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: commonName}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(5, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, PermittedDNSDomainsCritical: true, PermittedDNSDomains: []string{zone}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		return ca, err
@@ -227,10 +238,10 @@ func listenHTTPSLoopback(preferred int) ([]net.Listener, error) {
 }
 
 func (c *container) closeHTTPS() {
-	if c.domain != nil {
-		c.domain.transport.CloseIdleConnections()
-		c.domain = nil
+	for _, route := range c.domains {
+		route.transport.CloseIdleConnections()
 	}
+	c.domains = nil
 	for _, svc := range c.https {
 		svc.server.Close()
 		for _, listener := range svc.listeners {
