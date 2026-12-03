@@ -102,6 +102,22 @@ func serveNativeExec(ctx context.Context, conn net.Conn, root, id string, links 
 	stderr := nativeExecStream{&mu, enc, "stderr"}
 	body := io.MultiReader(header.Buffered(), conn)
 	switch {
+	case req.ID == id && req.Control != nil && req.Control.Action == "top":
+		dir, err := nativeWorkloadGroup(filepath.Join(root, "containers", id), id)
+		if err != nil {
+			enc.Encode(shared.ControlReply{Error: err.Error()})
+			return
+		}
+		enc.Encode(shared.WorkloadProcesses(dir, req.Control.Columns))
+	case len(req.Stats) == 1 && req.Stats[0] == id:
+		result := map[string]shared.Sample{}
+		dir, err := nativeWorkloadGroup(filepath.Join(root, "containers", id), id)
+		if err == nil {
+			if sample, err := shared.WorkloadSample(dir); err == nil {
+				result[id] = sample
+			}
+		}
+		enc.Encode(result)
 	case links != nil && req.ID == id && req.Control != nil:
 		var reply shared.ControlReply
 		if err := links.change(req.Control.Action, req.Control.Attachment); err != nil {
@@ -190,37 +206,45 @@ func nativeArchive(ctx context.Context, root, id string, op shared.Archive, body
 
 // Read the init process's cgroup as seen by the supervisor, including any
 // delegation prefix supplied by its host. Only operate under the workload.
-func nativeHealthProbe(ctx context.Context, root, id string, probe *shared.Probe) shared.ProbeResult {
-	dir := filepath.Join(root, "containers", id)
-	fail := func(err error) shared.ProbeResult { return shared.ProbeResult{ExitCode: -1, Output: err.Error()} }
+func nativeWorkloadGroup(dir, id string) (string, error) {
 	pid, err := nativePID(dir)
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		path, ok := strings.CutPrefix(line, "0::/")
 		if !ok || !filepath.IsLocal(path) || filepath.Base(path) != id {
 			continue
 		}
-		return shared.RunHealthProbe(ctx, filepath.Join("/sys/fs/cgroup", path), probe, func(group string, output *os.File, run func(*exec.Cmd) (int, error)) (int, error) {
-			helper, err := os.Open("/proc/self/exe")
-			if err != nil {
-				return -1, err
-			}
-			defer helper.Close()
-			args := append([]string{"/proc/self/fd/3", "native-health-command"}, probe.Cmd...)
-			return ociexec.InBundle(filepath.Join(dir, "native-bundle"), &shared.Exec{Cmd: args}, func(process string) (int, error) {
-				cmd := nativeRunc(root, "exec", "--preserve-fds", "2", "--cgroup", group, "--process", process, id)
-				cmd.ExtraFiles = []*os.File{helper, output}
-				return run(cmd)
-			})
-		})
+		return filepath.Join("/sys/fs/cgroup", path), nil
 	}
-	return fail(fmt.Errorf("native health checks require a delegated cgroup v2 workload"))
+	return "", fmt.Errorf("native workload requires a delegated cgroup v2")
+}
+
+func nativeHealthProbe(ctx context.Context, root, id string, probe *shared.Probe) shared.ProbeResult {
+	dir := filepath.Join(root, "containers", id)
+	fail := func(err error) shared.ProbeResult { return shared.ProbeResult{ExitCode: -1, Output: err.Error()} }
+	group, err := nativeWorkloadGroup(dir, id)
+	if err != nil {
+		return fail(err)
+	}
+	return shared.RunHealthProbe(ctx, group, probe, func(group string, output *os.File, run func(*exec.Cmd) (int, error)) (int, error) {
+		helper, err := os.Open("/proc/self/exe")
+		if err != nil {
+			return -1, err
+		}
+		defer helper.Close()
+		args := append([]string{"/proc/self/fd/3", "native-health-command"}, probe.Cmd...)
+		return ociexec.InBundle(filepath.Join(dir, "native-bundle"), &shared.Exec{Cmd: args}, func(process string) (int, error) {
+			cmd := nativeRunc(root, "exec", "--preserve-fds", "2", "--cgroup", group, "--process", process, id)
+			cmd.ExtraFiles = []*os.File{helper, output}
+			return run(cmd)
+		})
+	})
 }
 
 // Give the check its output descriptor directly. Background children can

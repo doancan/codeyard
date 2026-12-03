@@ -24,6 +24,7 @@ type Volume struct {
 
 type Sample struct {
 	CPU, System, Memory, Limit, Pids uint64
+	OnlineCPUs                       int
 	Time                             int64
 }
 

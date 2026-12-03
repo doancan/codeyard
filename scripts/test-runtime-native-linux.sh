@@ -39,6 +39,39 @@ docker logs "$id" | grep -qx '67108864'
 docker logs "$id" | grep -qx '32'
 docker pause "$id" >/dev/null
 test "$(docker inspect -f '{{.State.Paused}}' "$id")" = true
+peer=$(docker run -d --network none --label io.codeyard.runtime=native --memory 32m "$image" sleep 317)
+docker top "$peer" -eo pid,args | awk 'NR==2 && $2=="sleep" && $3==317 {found=1} END {exit !(found && NR==2)}'
+docker stats --no-stream --format '{{.PIDs}}' "$peer" | grep -qx 1
+python3 - "$id" <<'PYCOUNTERS'
+import http.client, json, os, pathlib, socket, sys
+cid = sys.argv[1]
+def get(endpoint):
+    client = http.client.HTTPConnection("localhost")
+    client.sock = socket.socket(socket.AF_UNIX)
+    client.sock.settimeout(15)
+    client.sock.connect(os.environ["DOCKER_HOST"].removeprefix("unix://"))
+    client.request("GET", f"/containers/{cid}/{endpoint}")
+    response = client.getresponse()
+    assert response.status == 200, response.read()
+    data = json.load(response)
+    client.close()
+    return data
+
+pid = (pathlib.Path(os.environ["CODEYARD_RUNTIME_STORE"]) / "containers" / cid / "native.pid").read_text().strip()
+membership = pathlib.Path(f"/proc/{pid}/cgroup").read_text().split("0::/")[1].strip()
+group = pathlib.Path("/sys/fs/cgroup") / membership
+assert group.name == cid
+top = get("top")
+assert {row[0] for row in top["Processes"]} == set((group / "cgroup.procs").read_text().split())
+stats = get("stats?stream=false&one-shot=true")
+assert stats["pids_stats"]["current"] == int((group / "pids.current").read_text())
+assert stats["memory_stats"]["limit"] == int((group / "memory.max").read_text())
+assert stats["memory_stats"]["usage"] > 0
+usage = dict(line.split() for line in (group / "cpu.stat").read_text().splitlines())
+assert stats["cpu_stats"]["cpu_usage"]["total_usage"] == int(usage["usage_usec"]) * 1000
+assert stats["cpu_stats"]["online_cpus"] == sum(line.startswith("cpu") and line[3].isdigit() for line in pathlib.Path("/proc/stat").read_text().splitlines())
+PYCOUNTERS
+docker rm -f "$peer" >/dev/null
 docker unpause "$id" >/dev/null
 docker update --memory 96m "$id" >/dev/null
 docker kill --signal USR2 "$id" >/dev/null
