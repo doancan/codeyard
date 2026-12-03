@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the public scan CLI against a real Grype database in a disposable store."""
+from collections import Counter
 import json
 import os
 import re
@@ -24,7 +25,7 @@ def main(runtime):
         # Mix an older single-file report with new atomic report directories.
         prior_path = Path(previous[0]["path"])
         legacy_path = prior_path.parent.parent / "20200101T000000.000000000Z-legacy.json"
-        legacy_path.write_bytes(prior_path.read_bytes())
+        legacy_path.write_text(json.dumps({"matches": []}))
 
         output = scan("--json", "alpine")
         report = json.loads(output)
@@ -39,6 +40,13 @@ def main(runtime):
         assert earlier == previous[0] and latest["path"] != earlier["path"]
         assert Path(latest["path"]).read_bytes() == output
         assert legacy["path"] == str(legacy_path) and "sbom" not in legacy
+        for entry in [latest, earlier, legacy]:
+            matches = json.loads(Path(entry["path"]).read_bytes())["matches"]
+            assert entry["summary"] == {
+                "total": len(matches),
+                "fixable": sum(bool(m["vulnerability"].get("fix", {}).get("versions")) for m in matches),
+                "severities": Counter(m["vulnerability"]["severity"] for m in matches),
+            }
         for entry in [latest, earlier]:
             bom = json.loads(Path(entry["sbom"]).read_bytes())
             assert bom["bomFormat"] == "CycloneDX"

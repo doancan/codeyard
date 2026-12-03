@@ -39,6 +39,62 @@ func exportScanImage(root, reference, archive string) (string, error) {
 	return sha256File(record.ID)
 }
 
+type scanSummary struct {
+	Total      int            `json:"total"`
+	Fixable    int            `json:"fixable"`
+	Severities map[string]int `json:"severities"`
+}
+
+func summarizeScan(source io.Reader) (*scanSummary, error) {
+	var result struct {
+		Matches []struct {
+			Vulnerability struct {
+				Severity string
+				Fix      struct{ Versions []string }
+			}
+		}
+	}
+	decoder := json.NewDecoder(source)
+	if err := decoder.Decode(&result); err != nil {
+		return nil, fmt.Errorf("read Grype report: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("unexpected data after Grype report")
+	}
+	if result.Matches == nil {
+		return nil, errors.New("Grype report is missing matches")
+	}
+	summary := &scanSummary{Total: len(result.Matches), Severities: map[string]int{}}
+	for _, m := range result.Matches {
+		severity := m.Vulnerability.Severity
+		if severity == "" {
+			severity = "Unknown"
+		}
+		summary.Severities[severity]++
+		if len(m.Vulnerability.Fix.Versions) > 0 {
+			summary.Fixable++
+		}
+	}
+	return summary, nil
+}
+
+func historySummary(path string, grouped bool) *scanSummary {
+	if grouped {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "summary.json"))
+		var summary scanSummary
+		if err == nil && json.Unmarshal(data, &summary) == nil && summary.Severities != nil {
+			return &summary
+		}
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	summary, _ := summarizeScan(file)
+	return summary
+}
+
 // Full IDs keep previous reports accessible after a tag moves or is removed.
 func scanHistory(root, reference string, asJSON bool) error {
 	hash, err := sha256File(reference)
@@ -58,9 +114,10 @@ func scanHistory(root, reference string, asJSON bool) error {
 		return err
 	}
 	type report struct {
-		Path    string `json:"path"`
-		Created string `json:"created"`
-		SBOM    string `json:"sbom,omitempty"`
+		Path    string       `json:"path"`
+		Created string       `json:"created"`
+		SBOM    string       `json:"sbom,omitempty"`
+		Summary *scanSummary `json:"summary,omitempty"`
 	}
 	reports := make([]report, 0, len(entries))
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -83,6 +140,9 @@ func scanHistory(root, reference string, asJSON bool) error {
 			// Earlier releases stored just the report as a single file.
 		default:
 			continue
+		}
+		if asJSON {
+			r.Summary = historySummary(r.Path, entry.IsDir())
 		}
 		stamp, _, _ := strings.Cut(name, "-")
 		if t, err := time.Parse("20060102T150405.000000000Z", stamp); err == nil {
@@ -172,20 +232,12 @@ func scanCLI(root string, args []string) error {
 		return err
 	}
 	defer file.Close()
-	var result struct {
-		Matches []struct {
-			Vulnerability struct{ Severity string }
-		}
+	summary, err := summarizeScan(file)
+	if err != nil {
+		return err
 	}
-	decoder := json.NewDecoder(file)
-	if err := decoder.Decode(&result); err != nil {
-		return fmt.Errorf("read Grype report: %w", err)
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return errors.New("unexpected data after Grype report")
-	}
-	if result.Matches == nil {
-		return errors.New("Grype report is missing matches")
+	if err := atomicJSON(filepath.Join(output, "summary.json"), summary); err != nil {
+		return err
 	}
 	dir := filepath.Join(root, "scans", hash)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -202,11 +254,8 @@ func scanCLI(root string, args []string) error {
 		_, err = io.Copy(os.Stdout, file)
 		return err
 	}
-	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", reference, hash, len(result.Matches))
-	counts := map[string]int{}
-	for _, match := range result.Matches {
-		counts[match.Vulnerability.Severity]++
-	}
+	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", reference, hash, summary.Total)
+	counts := summary.Severities
 	var severities []string
 	for level := range counts {
 		severities = append(severities, level)
