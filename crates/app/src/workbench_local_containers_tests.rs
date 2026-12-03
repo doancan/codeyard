@@ -729,7 +729,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     std::fs::write(dir.path().join("package.json"), r#"{"name":"lodash","version":"4.17.15"}"#).unwrap();
     std::fs::write(
         dir.path().join("Dockerfile"),
-        "FROM alpine:3.22.8\nCOPY package.json /app/node_modules/lodash/package.json\nLABEL purpose=build-security\n",
+        "FROM alpine:3.22.8\nLABEL source=fixture\nCOPY package.json /app/node_modules/lodash/package.json\nLABEL purpose=build-security\n",
     )
     .unwrap();
     let engine = host::codeyard_runtime_helper("codeyard-runtime-engine");
@@ -879,6 +879,9 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
                         observed_layers.insert(i);
                         let origin = if i == 0 { "From the base image" } else { "Added by this build" };
                         expected.push_str(&format!(" · Layer {} · {origin}", i + 1));
+                        if i == 1 {
+                            expected.push_str(" · COPY package.json /app/node_modules/lodash/package.json");
+                        }
                     }
                 }
                 assert!(labels.contains(&expected), "missing {expected}");
