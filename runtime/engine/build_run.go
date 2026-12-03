@@ -78,7 +78,7 @@ func (w *nativeRunWorker) close() error {
 	return os.RemoveAll(w.root)
 }
 
-func (w *nativeRunWorker) layer(ctx context.Context, cmd *instructions.RunCommand, img v1.Image, cfg *v1.ConfigFile, config dockerImageConfig, env []string, tmp string) (v1.Layer, error) {
+func (w *nativeRunWorker) layer(ctx context.Context, cmd *instructions.RunCommand, img v1.Image, cfg *v1.ConfigFile, config dockerImageConfig, env []string, tmp string, output io.Writer) (v1.Layer, error) {
 	// A build step runs exactly the selected command. Image entrypoints,
 	// anonymous volumes and health checks apply when the final image runs.
 	step := cfg.DeepCopy()
@@ -114,7 +114,7 @@ func (w *nativeRunWorker) layer(ctx context.Context, cmd *instructions.RunComman
 	if err != nil {
 		return nil, err
 	}
-	err = copyContainerLogs(logs, os.Stderr, os.Stderr)
+	err = copyContainerLogs(logs, output, output)
 	logs.Close()
 	if err != nil {
 		return nil, err
