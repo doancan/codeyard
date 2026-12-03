@@ -67,8 +67,9 @@ fi
 docker restart -t 1 "$sidecar" >/dev/null
 test "$(namespace "$sidecar")" = "$(namespace "$main")"
 docker exec "$sidecar" sh -ec "$echo_check"
+boot_before_stop=$(docker exec "$sidecar" cat /proc/sys/kernel/random/boot_id)
 docker stop "$main" >/dev/null
-docker exec "$sidecar" true
+test "$(docker exec "$sidecar" cat /proc/sys/kernel/random/boot_id)" = "$boot_before_stop"
 docker stop "$sidecar" >/dev/null
 if docker start "$sidecar" >/dev/null 2>&1; then
     echo "Started a sidecar with a stopped network owner" >&2
@@ -77,6 +78,14 @@ fi
 echo 'Compose sidecar loopback, namespace identity, rename, namespace lifetime across restart and stopped owner verified'
 
 if [[ "$PEER_RUNTIME_BACKEND" == dedicated ]]; then
+    "$engine" vm-settings set --cpus 2 >/dev/null
+    docker start "$main" >/dev/null
+    test "$(docker exec "$main" cat /proc/sys/kernel/random/boot_id)" != "$boot_before_stop"
+    test "$(docker exec "$main" grep -c '^processor' /proc/cpuinfo)" = 2
+    docker stop "$main" >/dev/null
+    "$engine" vm-settings reset >/dev/null
+    echo 'Last member stop released the dedicated VM; next boot applied updated CPU settings'
+
     printf 'saved in owner root\n' >"$tmp/marker"
     docker cp "$tmp/marker" "$main:/peer-marker"
     "$engine" shutdown
