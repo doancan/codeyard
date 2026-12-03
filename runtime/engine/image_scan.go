@@ -1,0 +1,137 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+)
+
+// Finish exporting while the image-store read lock protects the layers.
+// Database updates and analysis can then proceed independently of the store.
+func exportScanImage(root, reference, archive string) (string, error) {
+	lock, err := lockImages(root, false)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	dir := filepath.Join(root, "images")
+	record, err := readImage(dir, reference)
+	if err != nil {
+		return "", err
+	}
+	image, err := cachedOCIImage(dir, record)
+	if err != nil {
+		return "", err
+	}
+	if err := tarball.WriteToFile(archive, name.MustParseReference("codeyard-scan:local"), image); err != nil {
+		return "", err
+	}
+	return sha256File(record.ID)
+}
+
+// Full IDs keep previous reports accessible after a tag moves or is removed.
+func scanHistory(root, reference string) error {
+	hash, err := sha256File(reference)
+	if err != nil {
+		record, err := readImage(filepath.Join(root, "images"), reference)
+		if err != nil {
+			return err
+		}
+		hash, err = sha256File(record.ID)
+		if err != nil {
+			return err
+		}
+	}
+	dir := filepath.Join(root, "scans", hash)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".json") {
+			fmt.Println(filepath.Join(dir, entry.Name()))
+		}
+	}
+	return nil
+}
+
+func scanCLI(root string, args []string) error {
+	if len(args) == 2 && args[0] == "--history" && args[1] != "" {
+		return scanHistory(root, args[1])
+	}
+	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return errors.New("usage: codeyard-runtime scan [--history] IMAGE")
+	}
+	scanner, err := exec.LookPath("grype")
+	if err != nil {
+		return errors.New("install Grype and add grype to PATH to scan local images")
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(root, ".scan-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	archive := filepath.Join(stage, "image.tar")
+	hash, err := exportScanImage(root, args[0], archive)
+	if err != nil {
+		return fmt.Errorf("export local image %q: %w", args[0], err)
+	}
+	report := filepath.Join(stage, "report.json")
+	cmd := exec.Command(scanner, "docker-archive:"+archive, "-o", "json", "--file", report)
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("Grype scan: %w", err)
+	}
+	file, err := os.Open(report)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var result struct {
+		Matches []struct {
+			Vulnerability struct{ Severity string }
+		}
+	}
+	if err := json.NewDecoder(file).Decode(&result); err != nil {
+		return fmt.Errorf("read Grype report: %w", err)
+	}
+	if result.Matches == nil {
+		return errors.New("Grype report is missing matches")
+	}
+	dir := filepath.Join(root, "scans", hash)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	dest := filepath.Join(dir, time.Now().UTC().Format("20060102T150405.000000000Z")+"-"+filepath.Base(stage)[len(".scan-"):]+".json")
+	if err := os.Rename(report, dest); err != nil {
+		return err
+	}
+	fmt.Printf("Image: %s (sha256:%s)\nMatches: %d\n", args[0], hash, len(result.Matches))
+	counts := map[string]int{}
+	for _, match := range result.Matches {
+		counts[match.Vulnerability.Severity]++
+	}
+	var severities []string
+	for level := range counts {
+		severities = append(severities, level)
+	}
+	sort.Strings(severities)
+	for _, level := range severities {
+		fmt.Printf("  %s: %d\n", level, counts[level])
+	}
+	fmt.Println("Report:", dest)
+	return nil
+}
