@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -48,6 +50,7 @@ func prepareBuildSources(input, dir string) (bool, error) {
 	var p policy.Policy
 	seen := make(map[string]bool)
 	rules := make(map[string]bool)
+	contexts := make(map[string]string)
 	var bundledDigest string
 	store := filepath.Join(input, "sources")
 	for _, r := range refs {
@@ -118,6 +121,23 @@ func prepareBuildSources(input, dir string) (bool, error) {
 			repo = strings.TrimPrefix(repo, "index.")
 		}
 		pinned := repo + "@" + r.Manifest
+		// The registry resolved this index to this platform manifest during the
+		// pull. Other platforms must still be able to resolve through the registry.
+		index := r.Source
+		if digest, ok := ref.(name.Digest); ok && index == "" {
+			index = digest.DigestStr()
+		}
+		if _, err := sha256File(index); err == nil && index != r.Manifest {
+			platform := r.platform()
+			familiarRepo := familiarImageName(repo)
+			names := []string{familiarRepo + "@" + index}
+			if tagged {
+				names = append(names, familiarRepo+":"+tag.TagStr()+"@"+index)
+			}
+			for _, n := range names {
+				contexts[n+"::"+platform] = "oci-layout://codeyard@" + r.Manifest
+			}
+		}
 		selectors := []string{pinned, repo + ":*@" + r.Manifest}
 		if localTag {
 			selectors = append(selectors, repo+":"+tag.TagStr())
@@ -136,6 +156,15 @@ func prepareBuildSources(input, dir string) (bool, error) {
 	}
 	if len(p.Rules) == 0 {
 		return false, nil
+	}
+	if len(contexts) > 0 {
+		var options strings.Builder
+		for _, key := range slices.Sorted(maps.Keys(contexts)) {
+			options.WriteString("context:" + key + "=" + contexts[key] + "\n")
+		}
+		if err := os.WriteFile(filepath.Join(input, "index-contexts"), []byte(options.String()), 0600); err != nil {
+			return false, err
+		}
 	}
 	return true, atomicJSON(filepath.Join(input, "sources.json"), &p)
 }

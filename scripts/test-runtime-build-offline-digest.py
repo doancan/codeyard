@@ -58,15 +58,24 @@ def main():
         return subprocess.check_output(cmd, env=env, text=True).strip()
 
     blobs = {}
-    manifest = image(blobs, "arm64")["digest"]
+    platforms = []
+    for architecture in ("arm64", "amd64"):
+        desc = image(blobs, architecture)
+        platforms.append({**desc, "platform": {"os": "linux", "architecture": architecture}})
+    manifest = platforms[0]["digest"]
+    media = "application/vnd.oci.image.index.v1+json"
+    index = encode({"schemaVersion": 2, "mediaType": media, "manifests": platforms})
+    index_digest = digest(index)
+    blobs[index_digest] = (media, index)
+    tags = {"fixture": manifest, "multi": index_digest}
 
     class Registry(BaseHTTPRequestHandler):
         def answer(self, body):
             key = self.path.rsplit("/", 1)[-1]
             if self.path == "/v2/":
                 media, data = "application/json", b"{}"
-            elif self.path.startswith("/v2/test/base/") and (key == "fixture" or key in blobs):
-                media, data = blobs[manifest if key == "fixture" else key]
+            elif self.path.startswith("/v2/test/base/") and (key in tags or key in blobs):
+                media, data = blobs[tags.get(key, key)]
             else:
                 self.send_error(404)
                 return
@@ -90,25 +99,39 @@ def main():
     try:
         run(runtime, "info")
         run("docker", "tag", "alpine:3.22.8", "cy-digest-runner:local")
-        with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
-            repo = f"127.0.0.1:{server.server_port}/test/base"
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            try:
-                run("docker", "pull", "--platform", "linux/arm64", repo + ":fixture")
-            finally:
-                server.shutdown()
-                thread.join()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "Dockerfile").write_text(
-                'ARG BASE\nFROM ${BASE} AS fetched\nFROM cy-digest-runner:local\n'
-                'COPY --from=fetched /platform-marker /observed\nCMD ["cat","/observed"]\n'
+                'ARG BASE\nARG SOURCE_PLATFORM\nFROM --platform=${SOURCE_PLATFORM} ${BASE} AS fetched\n'
+                'FROM cy-digest-runner:local\nCOPY --from=fetched /platform-marker /observed\nCMD ["cat","/observed"]\n'
             )
-            for ref in [repo + "@" + manifest, repo + ":arbitrary@" + manifest]:
-                run(runtime, "build", "--builder", "buildkit", "--build-arg", "BASE=" + ref, "-t", "cy-digest-result:test", directory)
+
+            def build(ref, architecture):
+                return [runtime, "build", "--builder", "buildkit", "--build-arg", "BASE=" + ref,
+                        "--build-arg", "SOURCE_PLATFORM=linux/" + architecture, "-t", "cy-digest-result:test", directory]
+
+            with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+                repo = f"127.0.0.1:{server.server_port}/test/base"
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    run("docker", "pull", "--platform", "linux/arm64", repo + ":fixture")
+                    run("docker", "pull", "--platform", "linux/arm64", repo + ":multi")
+                    # The host can pull here. The worker's loopback cannot reach this registry.
+                    proc = subprocess.run(build(repo + "@" + index_digest, "amd64"), env=env,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    assert proc.returncode and "connection refused" in proc.stdout, proc.stdout
+                    run("docker", "pull", "--platform", "linux/amd64", repo + ":multi")
+                finally:
+                    server.shutdown()
+                    thread.join()
+            pins = [(repo + "@" + manifest, "arm64"), (repo + ":arbitrary@" + manifest, "arm64")]
+            for arch in ("arm64", "amd64"):
+                pins += [(repo + "@" + index_digest, arch), (repo + ":multi@" + index_digest, arch)]
+            for ref, arch in pins:
+                run(*build(ref, arch))
                 observed = run(runtime, "run", "--rm", "--network", "none", "cy-digest-result:test")
-                assert observed == "arm64", (ref, observed)
+                assert observed == arch, (ref, arch, observed)
                 print(f"{ref} returned {observed} with the registry stopped", flush=True)
     finally:
         subprocess.run([runtime, "shutdown"], env=env, check=False)

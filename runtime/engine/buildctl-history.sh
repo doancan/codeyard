@@ -6,6 +6,11 @@ if [ "$2" != build ]; then
 fi
 ref_file=$(mktemp)
 trap 'rm -f "$ref_file"' EXIT
+if [ -f /codeyard-input/index-contexts ]; then
+    while IFS= read -r context; do
+        set -- "$@" --opt "$context"
+    done </codeyard-input/index-contexts
+fi
 buildctl "$@" --ref-file "$ref_file"
 
 # History is optional. Select this solve while its daemon is still running.
