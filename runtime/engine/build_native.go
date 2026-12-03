@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -43,6 +44,7 @@ func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[s
 func buildNative(root string, args []string) error {
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
 	tag := flags.String("t", "", "output image tag")
+	selected := flags.String("target", "", "named build stage to produce")
 	dockerfile := flags.String("f", "Dockerfile", "Dockerfile relative to the context")
 	overrides := make(map[string]string)
 	flags.Func("build-arg", "build argument NAME[=VALUE] (repeatable)", func(raw string) error {
@@ -67,7 +69,7 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	if flags.NArg() != 1 || !filepath.IsLocal(*dockerfile) {
-		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--build-arg NAME[=VALUE]] DIRECTORY")
+		return fmt.Errorf("usage: codeyard-runtime build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--build-arg NAME[=VALUE]] DIRECTORY")
 	}
 	var target name.Reference
 	if *tag != "" {
@@ -126,33 +128,12 @@ func buildNative(root string, args []string) error {
 		}
 		nodes = nodes[1:]
 	}
-	if len(nodes) == 0 || !strings.EqualFold(nodes[0].Value, "FROM") || len(nodes[0].Flags) != 0 || nodes[0].Next == nil || nodes[0].Next.Next != nil {
-		return fmt.Errorf("native build requires a single FROM with a local image reference")
-	}
 	globals := shell.EnvsFromSlice(globalEnv)
-	baseName, _, err := lex.ProcessWord(nodes[0].Next.Value, globals)
+	chain, err := nativeStageChain(nodes, *selected, globals, lex)
 	if err != nil {
 		return err
 	}
-	if baseName == "" {
-		return fmt.Errorf("FROM expanded to an empty image reference")
-	}
-	changes := commitChanges{escape: tree.EscapeToken}
-	for _, node := range nodes[1:] {
-		switch strings.ToUpper(node.Value) {
-		case "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
-		default:
-			return fmt.Errorf("line %d: %s requires codeyard-runtime build", node.StartLine, node.Value)
-		}
-		if len(node.Heredocs) > 0 {
-			return fmt.Errorf("line %d: heredocs require codeyard-runtime build", node.StartLine)
-		}
-		cmd, err := instructions.ParseCommand(node)
-		if err != nil {
-			return err
-		}
-		changes.commands = append(changes.commands, cmd)
-	}
+	baseName := chain[0].base
 	lock, err := lockImages(root, false)
 	if err != nil {
 		return err
@@ -178,13 +159,33 @@ func buildNative(root string, args []string) error {
 		return err
 	}
 	changed := base.dockerConfig()
-	if err := changes.applyWithArgs(&changed, overrides, globals); err != nil {
-		return err
-	}
-	if len(changes.commands) != 0 {
-		cfg.Created = v1.Time{Time: time.Now().UTC()}
-		for _, node := range nodes[1:] {
-			cfg.History = append(cfg.History, v1.History{Created: cfg.Created, CreatedBy: node.Original, EmptyLayer: true})
+	expansion := changed.Env
+	for _, stage := range chain {
+		changes := commitChanges{escape: tree.EscapeToken}
+		for _, node := range stage.nodes {
+			switch strings.ToUpper(node.Value) {
+			case "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
+			default:
+				return fmt.Errorf("line %d: %s requires codeyard-runtime build", node.StartLine, node.Value)
+			}
+			if len(node.Heredocs) > 0 {
+				return fmt.Errorf("line %d: heredocs require codeyard-runtime build", node.StartLine)
+			}
+			cmd, err := instructions.ParseCommand(node)
+			if err != nil {
+				return err
+			}
+			changes.commands = append(changes.commands, cmd)
+		}
+		expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals)
+		if err != nil {
+			return err
+		}
+		if len(stage.nodes) > 0 {
+			cfg.Created = v1.Time{Time: time.Now().UTC()}
+			for _, node := range stage.nodes {
+				cfg.History = append(cfg.History, v1.History{Created: cfg.Created, CreatedBy: node.Original, EmptyLayer: true})
+			}
 		}
 	}
 	img, err = withDockerConfig(img, cfg, changed)
@@ -197,4 +198,72 @@ func buildNative(root string, args []string) error {
 	}
 	fmt.Println(result.ID)
 	return nil
+}
+
+type nativeStage struct {
+	from   *parser.Node
+	base   string
+	parent int
+	nodes  []*parser.Node
+}
+
+// FROM can inherit a previous stage. Build only ancestors of the selected
+// target so unrelated stages need neither a local base nor a worker.
+func nativeStageChain(nodes []*parser.Node, selected string, globals shell.EnvGetter, lex *shell.Lex) ([]nativeStage, error) {
+	var stages []nativeStage
+	names := make(map[string]int)
+	for _, node := range nodes {
+		if !strings.EqualFold(node.Value, "FROM") {
+			if len(stages) == 0 {
+				return nil, fmt.Errorf("expected FROM before line %d", node.StartLine)
+			}
+			last := &stages[len(stages)-1]
+			last.nodes = append(last.nodes, node)
+			continue
+		}
+		parsed, err := instructions.ParseInstruction(node)
+		if err != nil {
+			return nil, err
+		}
+		from := parsed.(*instructions.Stage)
+		base, _, err := lex.ProcessWord(from.BaseName, globals)
+		if err != nil {
+			return nil, err
+		}
+		parent, exists := names[strings.ToLower(base)]
+		if !exists {
+			parent = -1
+		}
+		if from.Name != "" {
+			if _, duplicate := names[from.Name]; duplicate {
+				return nil, fmt.Errorf("duplicate stage name %q", from.Name)
+			}
+			names[from.Name] = len(stages)
+		}
+		stages = append(stages, nativeStage{from: node, base: base, parent: parent})
+	}
+	if len(stages) == 0 {
+		return nil, fmt.Errorf("native build requires a FROM instruction")
+	}
+	target := len(stages) - 1
+	if selected != "" {
+		var ok bool
+		target, ok = names[strings.ToLower(selected)]
+		if !ok {
+			return nil, fmt.Errorf("unknown build target %q", selected)
+		}
+	}
+	var chain []nativeStage
+	for i := target; i >= 0; i = stages[i].parent {
+		stage := stages[i]
+		if stage.base == "" {
+			return nil, fmt.Errorf("line %d: FROM expanded to an empty image reference", stage.from.StartLine)
+		}
+		if len(stage.from.Flags) > 0 {
+			return nil, fmt.Errorf("line %d: FROM flags require codeyard-runtime build", stage.from.StartLine)
+		}
+		chain = append(chain, stage)
+	}
+	slices.Reverse(chain)
+	return chain, nil
 }

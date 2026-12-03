@@ -57,11 +57,11 @@ func commitCommand(line instructions.ShellDependantCmdLine, imageShell []string)
 }
 
 func (changes commitChanges) apply(config *dockerImageConfig) error {
-	return changes.applyWithArgs(config, nil, nil)
+	_, err := changes.applyWithArgs(config, config.Env, nil, nil)
+	return err
 }
 
-func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides map[string]string, globals shell.EnvGetter) error {
-	expansion := config.Env
+func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion []string, overrides map[string]string, globals shell.EnvGetter) ([]string, error) {
 	lex := shell.NewLex(changes.escape)
 	cmdSet := false
 	for _, command := range changes.commands {
@@ -69,7 +69,7 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides 
 			var err error
 			expansion, err = buildArgEnv(arg, expansion, overrides, globals, lex)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
@@ -79,7 +79,7 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides 
 				value, _, err := lex.ProcessWord(word, env)
 				return value, err
 			}); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		switch c := command.(type) {
@@ -130,13 +130,13 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides 
 			for _, expr := range c.Ports {
 				words, err := lex.ProcessWords(expr, env)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				ports = append(ports, words...)
 			}
 			exposed, _, err := nat.ParsePortSpecs(ports)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if config.ExposedPorts == nil {
 				config.ExposedPorts = make(map[string]struct{})
@@ -150,7 +150,7 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides 
 			}
 			for _, volume := range c.Volumes {
 				if strings.TrimSpace(volume) == "" {
-					return fmt.Errorf("volume path is empty")
+					return nil, fmt.Errorf("volume path is empty")
 				}
 				if c.Unset {
 					delete(config.Volumes, volume)
@@ -162,7 +162,7 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides 
 			config.OnBuild = append(config.OnBuild, c.Expression)
 		case *instructions.StopSignalCommand:
 			if _, err := linuxSignal(c.Signal); err != nil {
-				return err
+				return nil, err
 			}
 			config.StopSignal = c.Signal
 		case *instructions.HealthCheckCommand:
@@ -172,12 +172,12 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, overrides 
 				StartInterval: h.StartInterval,
 			}
 			if err := config.Healthcheck.validate(); err != nil {
-				return err
+				return nil, err
 			}
 			config.Config.Healthcheck = &config.Healthcheck.HealthConfig
 		default:
-			return fmt.Errorf("unsupported change %s", command.Name())
+			return nil, fmt.Errorf("unsupported change %s", command.Name())
 		}
 	}
-	return nil
+	return expansion, nil
 }
