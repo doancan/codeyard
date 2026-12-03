@@ -9,6 +9,8 @@ struct Size {
     memory_mib: u64,
     #[serde(default, rename = "swapMiB")]
     swap_mib: u64,
+    #[serde(default, rename = "diskGiB")]
+    disk_gib: u64,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +35,7 @@ enum Change {
 
 #[derive(Default)]
 pub(super) struct Form {
-    pub(super) fields: Option<[Entity<TextField>; 3]>,
+    pub(super) fields: Option<[Entity<TextField>; 4]>,
     status: Option<Status>,
     error: Option<String>,
     task: Option<gpui::Task<()>>,
@@ -69,10 +71,14 @@ impl Workbench {
                 form.task = None;
                 match result {
                     Ok(status) => {
-                        let fields = form.fields.get_or_insert_with(|| ["1", "1024", "0"].map(|hint| cx.new(|cx| TextField::new(hint, cx).with_tab_stop())));
-                        for (field, value) in
-                            fields.iter().zip([status.saved.cpus.to_string(), status.saved.memory_mib.to_string(), status.saved.swap_mib.to_string()])
-                        {
+                        let fields =
+                            form.fields.get_or_insert_with(|| ["1", "1024", "0", "2"].map(|hint| cx.new(|cx| TextField::new(hint, cx).with_tab_stop())));
+                        for (field, value) in fields.iter().zip([
+                            status.saved.cpus.to_string(),
+                            status.saved.memory_mib.to_string(),
+                            status.saved.swap_mib.to_string(),
+                            status.saved.disk_gib.max(2).to_string(),
+                        ]) {
                             field.update(cx, |f, cx| f.set_text(&value, cx));
                         }
                         form.status = Some(status);
@@ -107,10 +113,17 @@ impl Workbench {
                     None => t("No shared VM capacity reported").to_owned(),
                 })
                 .child(tf(
-                    "Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap",
-                    &[&status.next_boot.cpus.to_string(), &status.next_boot.memory_mib.to_string(), &status.next_boot.swap_mib.to_string()],
+                    "Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap, {} GiB minimum root disk",
+                    &[
+                        &status.next_boot.cpus.to_string(),
+                        &status.next_boot.memory_mib.to_string(),
+                        &status.next_boot.swap_mib.to_string(),
+                        &status.next_boot.disk_gib.max(2).to_string(),
+                    ],
                 ));
-            for (label, field) in [t("Saved vCPU count"), t("Saved memory (MiB)"), t("Swap (MiB, 0 disables)")].into_iter().zip(fields) {
+            for (label, field) in
+                [t("Saved vCPU count"), t("Saved memory (MiB)"), t("Swap (MiB, 0 disables)"), t("Minimum root disk (GiB)")].into_iter().zip(fields)
+            {
                 panel = panel.child(label).child(div().border_1().border_color(c(p.border)).rounded(px(4.)).p(px(4.)).child(field.clone()));
             }
             let previous = status.saved;
@@ -120,8 +133,9 @@ impl Workbench {
                     let cpus = fields[0].read(cx).text().trim().parse();
                     let memory = fields[1].read(cx).text().trim().parse();
                     let swap = fields[2].read(cx).text().trim().parse();
-                    if let (Ok(cpus), Ok(memory_mib), Ok(swap_mib)) = (cpus, memory, swap) {
-                        w.vm_request(Change::Set(previous, Size { cpus, memory_mib, swap_mib }), cx);
+                    let disk = fields[3].read(cx).text().trim().parse();
+                    if let (Ok(cpus), Ok(memory_mib), Ok(swap_mib), Ok(disk_gib)) = (cpus, memory, swap, disk) {
+                        w.vm_request(Change::Set(previous, Size { cpus, memory_mib, swap_mib, disk_gib }), cx);
                     } else if let Some(form) = &mut w.remote.docker.local.vm_settings {
                         form.error = Some(t("Enter whole numbers for VM resources.").into());
                         cx.notify();
