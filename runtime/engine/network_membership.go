@@ -43,8 +43,8 @@ func (e *engine) changeMembership(w http.ResponseWriter, r *http.Request, name, 
 		problem(w, 409, "this workload does not support project network changes")
 		return
 	}
-	if c.Backend == "native" && (c.Status == "running" || !n.Internal) {
-		problem(w, 409, "native bridge membership changes require a stopped container and an internal network")
+	if c.Backend == "native" && !n.Internal {
+		problem(w, 409, "native bridge membership changes require an internal network")
 		return
 	}
 	if !c.sharedGuest() && (c.Status == "running" && c.trunk == nil || n.Name == "bridge") {

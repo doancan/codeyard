@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"codeyard/runtime/shared"
@@ -20,7 +25,65 @@ func isolateNativeNetwork(cmd *exec.Cmd) {
 
 // The supervisor owns the TAP and runc joins its isolated network namespace.
 // Each VLAN is attached to the same engine switch used by VM workloads.
-func startNativeInterfaces() (func(), error) {
+type nativeLinks struct {
+	mu               sync.RWMutex
+	endpoints        []shared.Attachment
+	forwarding       context.Context
+	cancelForwarding context.CancelFunc
+}
+
+func (links *nativeLinks) primaryAddress() (string, context.Context) {
+	links.mu.RLock()
+	defer links.mu.RUnlock()
+	if len(links.endpoints) == 0 {
+		return "", nil
+	}
+	return links.endpoints[0].Address, links.forwarding
+}
+
+func (links *nativeLinks) change(action string, a *shared.Attachment) error {
+	if a == nil || a.Tag == 0 || a.Tag > 4094 || !a.Internal {
+		return fmt.Errorf("invalid native project attachment")
+	}
+	links.mu.Lock()
+	defer links.mu.Unlock()
+	i := slices.IndexFunc(links.endpoints, func(ep shared.Attachment) bool { return ep.Tag == a.Tag })
+	switch action {
+	case "connect":
+		if i >= 0 {
+			return fmt.Errorf("native project interface already exists")
+		}
+		if err := addNativeInterface(*a); err != nil {
+			return err
+		}
+		if len(links.endpoints) == 0 {
+			links.forwarding, links.cancelForwarding = context.WithCancel(context.Background())
+		}
+		links.endpoints = append(links.endpoints, *a)
+	case "disconnect":
+		if i < 0 {
+			return fmt.Errorf("native project interface does not exist")
+		}
+		if err := nativeIP("link", "del", nativeInterfaceName(a.Tag)); err != nil {
+			return err
+		}
+		links.endpoints = slices.Delete(links.endpoints, i, i+1)
+		if i == 0 {
+			// An address released by this process may be allocated to a peer.
+			links.cancelForwarding()
+			if len(links.endpoints) > 0 {
+				links.forwarding, links.cancelForwarding = context.WithCancel(context.Background())
+			}
+		}
+	default:
+		return fmt.Errorf("unknown project operation %q", action)
+	}
+	return nil
+}
+
+func nativeInterfaceName(tag uint16) string { return fmt.Sprintf("eth%d", tag-1) }
+
+func (links *nativeLinks) start() (func(), error) {
 	port := os.NewFile(5, "project switch port")
 	syscall.CloseOnExec(5)
 	var attachments []shared.Attachment
@@ -46,51 +109,15 @@ func startNativeInterfaces() (func(), error) {
 	if err := unix.IoctlIfreq(int(tap.Fd()), unix.TUNSETIFF, req); err != nil {
 		return nil, err
 	}
-	ip := func(args ...string) error {
-		out, err := exec.Command("ip", args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("ip %s: %w: %s", strings.Join(args, " "), err, out)
-		}
-		return nil
-	}
-	if err := ip("link", "set", "lo", "up"); err != nil {
+	if err := nativeIP("link", "set", "lo", "up"); err != nil {
 		return nil, err
 	}
-	mtu := 1500
+	if err := nativeIP("link", "set", "cytrunk", "up"); err != nil {
+		return nil, err
+	}
 	for _, a := range attachments {
-		if a.MTU > mtu {
-			mtu = a.MTU
-		}
-	}
-	if err := ip("link", "set", "cytrunk", "mtu", strconv.Itoa(mtu), "up"); err != nil {
-		return nil, err
-	}
-	for i, a := range attachments {
-		name := fmt.Sprintf("eth%d", i)
-		if err := ip("link", "add", "link", "cytrunk", "name", name, "type", "vlan", "id", strconv.Itoa(int(a.Tag))); err != nil {
+		if err := links.change("connect", &a); err != nil {
 			return nil, err
-		}
-		if a.MTU > 0 {
-			if err := ip("link", "set", name, "mtu", strconv.Itoa(a.MTU)); err != nil {
-				return nil, err
-			}
-		}
-		addr, err := netip.ParseAddr(a.Address)
-		if err != nil || !addr.Is4() {
-			return nil, fmt.Errorf("invalid native IPv4 endpoint %q", a.Address)
-		}
-		octets := addr.As4()
-		mac := fmt.Sprintf("02:43:%02x:%02x:%02x:%02x", octets[0], octets[1], octets[2], octets[3])
-		if err := ip("link", "set", name, "address", mac, "up"); err != nil {
-			return nil, err
-		}
-		if err := ip("addr", "add", fmt.Sprintf("%s/%d", a.Address, a.Prefix), "dev", name); err != nil {
-			return nil, err
-		}
-		if a.IPv6CIDR != "" {
-			if err := ip("-6", "addr", "add", a.IPv6CIDR, "dev", name); err != nil {
-				return nil, err
-			}
 		}
 	}
 	relay := func(dst, src *os.File) {
@@ -109,4 +136,57 @@ func startNativeInterfaces() (func(), error) {
 	go relay(tap, port)
 	ok = true
 	return func() { unix.Shutdown(5, unix.SHUT_RDWR); port.Close(); tap.Close() }, nil
+}
+
+func nativeIP(args ...string) error {
+	out, err := exec.Command("ip", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ip %s: %w: %s", strings.Join(args, " "), err, out)
+	}
+	return nil
+}
+
+func addNativeInterface(a shared.Attachment) (result error) {
+	name := nativeInterfaceName(a.Tag)
+	mtu := a.MTU
+	if mtu == 0 {
+		mtu = 1500
+	}
+	trunk, err := net.InterfaceByName("cytrunk")
+	if err != nil {
+		return err
+	}
+	if mtu > trunk.MTU {
+		if err := nativeIP("link", "set", "cytrunk", "mtu", strconv.Itoa(mtu)); err != nil {
+			return err
+		}
+	}
+	if err := nativeIP("link", "add", "link", "cytrunk", "name", name, "type", "vlan", "id", strconv.Itoa(int(a.Tag))); err != nil {
+		return err
+	}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, nativeIP("link", "del", name))
+		}
+	}()
+	if err := nativeIP("link", "set", name, "mtu", strconv.Itoa(mtu)); err != nil {
+		return err
+	}
+	addr, err := netip.ParseAddr(a.Address)
+	if err != nil || !addr.Is4() {
+		return fmt.Errorf("invalid native IPv4 endpoint %q", a.Address)
+	}
+	mac := shared.ProjectMAC(net.IP(addr.AsSlice())).String()
+	if err := nativeIP("link", "set", name, "address", mac, "up"); err != nil {
+		return err
+	}
+	if err := nativeIP("addr", "add", fmt.Sprintf("%s/%d", a.Address, a.Prefix), "dev", name); err != nil {
+		return err
+	}
+	if a.IPv6CIDR != "" {
+		if err := nativeIP("-6", "addr", "add", a.IPv6CIDR, "dev", name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
