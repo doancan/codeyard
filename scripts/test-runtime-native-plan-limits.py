@@ -69,7 +69,27 @@ def main(runtime):
         dockerfile.write_text("FROM scratch AS parent\nONBUILD LABEL triggered=yes\nFROM parent AS chosen\nFROM scratch\n" + "LABEL unused=yes\n" * 99996)
         result = subprocess.run(build, env=env, capture_output=True, text=True)
         assert result.returncode and "100001 instructions including ONBUILD triggers" in result.stderr and not iid.exists()
-        print("Native builds passed at the stage, instruction and image lookup limits and rejected each overflow")
+        # Each trigger discovers one otherwise unreachable stage. An explicit
+        # COPY shortcut makes all the same stages reachable in the first pass.
+        for depth, shortcut in [(16, False), (17, False), (17, True)]:
+            lines = ["FROM scratch AS s0", "COPY marker /marker"]
+            for n in range(1, depth + 1):
+                lines += [f"FROM scratch AS parent{n}", f"ONBUILD COPY --from=s{n-1} /marker /marker",
+                          f"FROM parent{n} AS s{n}"]
+            lines.append(f"FROM s{depth} AS chosen")
+            if shortcut:
+                lines.extend(f"COPY --from=s{n} /marker /extra{n}" for n in range(depth))
+            dockerfile.write_text("\n".join(lines) + "\n")
+            result = subprocess.run(build, env=env, capture_output=True, text=True)
+            history = json.loads((store / "build-history.json").read_text())[0]
+            assert history["Builder"] == "Native"
+            if depth == 17 and not shortcut:
+                assert result.returncode and "more than 16 rounds" in result.stderr and not iid.exists(), result
+                assert history["State"] == "failed"
+            else:
+                assert result.returncode == 0 and iid.read_text().strip() == history["ImageID"], result
+                assert history["State"] == "succeeded"
+        print("Native stage, instruction, lookup and ONBUILD round limits verified")
 
 
 if __name__ == "__main__":
