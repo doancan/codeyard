@@ -99,3 +99,39 @@ func TestIndependentGuestLifetimes(t *testing.T) {
 		t.Fatalf("sidecar after owner exit: %+v", result)
 	}
 }
+
+func TestVolumeLeaseKernelOwnership(t *testing.T) {
+	e := &engine{root: t.TempDir()}
+	other := &sharedMachine{}
+	vol := shared.Volume{Name: "data"}
+	scratch := shared.Volume{Name: "scratch"}
+	// The lease manager only opens the lock; no guest mounts these fixtures.
+	for _, v := range []shared.Volume{vol, scratch} {
+		dir := filepath.Join(e.root, "volumes", v.Name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ext4.disk"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acquire := func(vm *sharedMachine, volumes ...shared.Volume) func() {
+		t.Helper()
+		release, err := e.lockVolumes(vm, volumes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	a := acquire(&e.shared, vol)
+	b := acquire(&e.shared, vol)
+	a()
+	if release, err := e.lockVolumes(other, []shared.Volume{scratch, vol}); err == nil {
+		release()
+		t.Fatal("two kernels acquired the same writable disk")
+	}
+	// The earlier scratch acquisition in the failed request rolled back.
+	acquire(&e.shared, scratch)()
+	b()
+	acquire(other, vol)()
+}

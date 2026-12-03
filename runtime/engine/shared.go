@@ -318,7 +318,7 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 			req.AdditionalNetworks = append(req.AdditionalNetworks, shared.Attachment{OmitBridgeIPv4: e.networks[ep.NetworkID].omitBridgeIPv4(), IsolatePeers: e.networks[ep.NetworkID].isolatePeers(), MTU: e.networks[ep.NetworkID].mtu(), Internal: e.networks[ep.NetworkID].Internal, IPv6CIDR: ep.ipv6CIDR(e.networks[ep.NetworkID]), Network: ep.NetworkID, Address: ep.IPAddress, Gateway: gw.String(), Prefix: prefix.Bits()})
 		}
 	}
-	release, err := e.lockVolumes(volumes)
+	release, err := e.lockVolumes(&e.shared, volumes)
 	if err != nil {
 		file.Close()
 		return err

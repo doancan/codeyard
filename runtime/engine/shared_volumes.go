@@ -16,8 +16,9 @@ import (
 )
 
 type volumeLease struct {
-	lock *os.File
-	uses int
+	guest *sharedMachine
+	lock  *os.File
+	uses  int
 }
 
 func sharedVolumes(h hostConfig) ([]shared.Volume, error) {
@@ -62,7 +63,7 @@ func sharedVolumes(h hostConfig) ([]shared.Volume, error) {
 	return result, nil
 }
 
-func (e *engine) lockVolumes(volumes []shared.Volume) (func(), error) {
+func (e *engine) lockVolumes(guest *sharedMachine, volumes []shared.Volume) (func(), error) {
 	if len(volumes) == 0 {
 		return func() {}, nil
 	}
@@ -87,6 +88,10 @@ func (e *engine) lockVolumes(volumes []shared.Volume) (func(), error) {
 			continue
 		}
 		l := e.leases[v.Name]
+		if l != nil && l.guest != guest {
+			releaseLocked()
+			return nil, fmt.Errorf("volume %s is already attached to another VM", v.Name)
+		}
 		if l == nil {
 			dir := filepath.Join(e.root, "volumes", v.Name)
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -112,7 +117,7 @@ func (e *engine) lockVolumes(volumes []shared.Volume) (func(), error) {
 				releaseLocked()
 				return nil, err
 			}
-			l = &volumeLease{lock: lock}
+			l = &volumeLease{lock: lock, guest: guest}
 			e.leases[v.Name] = l
 		}
 		l.uses++
@@ -252,7 +257,7 @@ func (e *engine) prepareVolume(m mount, image string) error {
 		}
 		return e.seedHostDirectory(resolved.Source, m.Target, image)
 	}
-	release, err := e.lockVolumes([]shared.Volume{v})
+	release, err := e.lockVolumes(&e.shared, []shared.Volume{v})
 	if err != nil {
 		return err
 	}
