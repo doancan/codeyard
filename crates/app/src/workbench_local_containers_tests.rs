@@ -729,6 +729,45 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
     } else {
         assert!(cx.debug_bounds("scan-advisory-0").is_none());
     }
+    let matches = report["matches"].as_array().unwrap();
+    for fixable_only in [false, true] {
+        if fixable_only {
+            press(cx, "scan-fixable");
+        }
+        let mut visible =
+            matches.iter().filter(|m| !fixable_only || m["vulnerability"]["fix"]["versions"].as_array().is_some_and(|v| !v.is_empty())).collect::<Vec<_>>();
+        visible.sort_by_key(|m| severity.iter().position(|&s| m["vulnerability"]["severity"] == s).unwrap_or(severity.len()));
+        let count = visible.len();
+        let mut start = 0;
+        loop {
+            let end = (start + 5).min(count);
+            let labels = cx.update(|window, app| crate::a11y_controls::snapshot(window, app).into_iter().map(|node| node.label).collect::<Vec<_>>());
+            assert!(labels.contains(&format!("{}–{end} of {count} matches", (start + 1).min(count))));
+            for m in &visible[start..end] {
+                let field = |object: &str, key: &str| m[object][key].as_str().unwrap();
+                let mut expected = format!(
+                    "{} · {} · {} {}",
+                    field("vulnerability", "severity"),
+                    field("vulnerability", "id"),
+                    field("artifact", "name"),
+                    field("artifact", "version")
+                );
+                if let Some(versions) = m["vulnerability"]["fix"]["versions"].as_array().filter(|v| !v.is_empty()) {
+                    expected.push_str(" · Fixed in ");
+                    expected.push_str(&versions.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>().join(", "));
+                }
+                assert!(labels.contains(&expected), "missing {expected}");
+            }
+            if end == count {
+                break;
+            }
+            press(cx, "scan-next");
+            start = end;
+        }
+        if start > 0 {
+            press(cx, "scan-prev");
+        }
+    }
     docker(&["rmi", "original:local"]);
     wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
     crate::qa_integration_tests::wait_secs_describing(

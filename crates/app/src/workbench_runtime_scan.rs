@@ -3,13 +3,15 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct Scan {
+    page: usize,
+    fixable_only: bool,
     task: Option<gpui::Task<()>>,
     result: Option<Result<Reports, String>>,
 }
 
 struct Reports {
     history: Vec<ReportEntry>,
-    match_count: usize,
+    fixable_count: usize,
     findings: Vec<Finding>,
 }
 
@@ -31,9 +33,19 @@ struct Vulnerability {
     severity: String,
     #[serde(rename = "dataSource")]
     data_source: Option<String>,
+    fix: Option<Fix>,
+}
+
+#[derive(Deserialize)]
+struct Fix {
+    versions: Option<Vec<String>>,
 }
 
 impl Vulnerability {
+    fn fix_versions(&self) -> &[String] {
+        self.fix.as_ref().and_then(|fix| fix.versions.as_deref()).unwrap_or_default()
+    }
+
     fn advisory(&self) -> Option<reqwest::Url> {
         let url = reqwest::Url::parse(self.data_source.as_deref()?).ok()?;
         (url.scheme() == "https" && url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
@@ -74,9 +86,8 @@ fn reports(id: &str, run: bool) -> Result<Reports, String> {
             _ => 5,
         });
     }
-    let match_count = findings.len();
-    findings.truncate(5);
-    Ok(Reports { history, match_count, findings })
+    let fixable_count = findings.iter().filter(|f| !f.vulnerability.fix_versions().is_empty()).count();
+    Ok(Reports { history, fixable_count, findings })
 }
 
 impl Workbench {
@@ -93,6 +104,7 @@ impl Workbench {
             let result = work.await;
             this.update(cx, |w, cx| {
                 let scan = w.remote.docker.local.scans.entry(id).or_default();
+                scan.page = 0;
                 scan.result = Some(result);
                 scan.task = None;
                 cx.notify();
@@ -114,7 +126,8 @@ impl Workbench {
             actions = actions.child(control(key.into(), label, label.into(), false, p, cx, move |w, _, cx| w.load_scan(id.clone(), run, cx)));
         }
         view = view.child(actions);
-        let Some(result) = scan.and_then(|s| s.result.as_ref()) else { return view };
+        let Some(scan) = scan else { return view };
+        let Some(result) = &scan.result else { return view };
         let data = match result {
             Ok(data) => data,
             Err(err) => return view.child(div().text_color(c(p.warning)).child(err.clone())),
@@ -122,11 +135,54 @@ impl Workbench {
         if data.history.is_empty() {
             return view.child(crate::i18n::t("No scans yet."));
         }
-        let summary = crate::i18n::tf("Latest scan · {} matches", &[&data.match_count]);
+        let summary = crate::i18n::tf("Latest scan · {} matches", &[&data.findings.len()]);
         view =
             view.child(div().relative().child(summary.clone()).child(crate::a11y_controls::said(surface, "scan-summary", accesskit::Role::Heading, summary)));
-        for (i, f) in data.findings.iter().enumerate() {
-            let text = format!("{} · {} · {} {}", f.vulnerability.severity, f.vulnerability.id, f.artifact.name, f.artifact.version);
+        const PAGE_SIZE: usize = 5;
+        let count = if scan.fixable_only { data.fixable_count } else { data.findings.len() };
+        let start = scan.page * PAGE_SIZE;
+        let mut paging = div().flex().flex_wrap().gap(px(8.));
+        let filter_id = id.to_owned();
+        let label = crate::i18n::t("With a fix");
+        paging = paging.child(control("scan-fixable".into(), label, label.into(), scan.fixable_only, p, cx, move |w, _, cx| {
+            if let Some(scan) = w.remote.docker.local.scans.get_mut(&filter_id) {
+                scan.fixable_only = !scan.fixable_only;
+                scan.page = 0;
+                cx.notify();
+            }
+        }));
+        for (key, label, page) in [
+            ("scan-prev", crate::i18n::t("Previous page"), scan.page.checked_sub(1)),
+            ("scan-next", crate::i18n::t("Next page"), (start + PAGE_SIZE < count).then_some(scan.page + 1)),
+        ] {
+            if let Some(page) = page {
+                let id = id.to_owned();
+                paging = paging.child(control(key.into(), label, label.into(), false, p, cx, move |w, _, cx| {
+                    if let Some(scan) = w.remote.docker.local.scans.get_mut(&id) {
+                        scan.page = page;
+                        cx.notify();
+                    }
+                }));
+            }
+        }
+        let end = (start + PAGE_SIZE).min(count);
+        let first = (start + 1).min(count);
+        let range = crate::i18n::tf("{}–{} of {} matches", &[&first, &end, &count]);
+        view = view.child(paging.child(div().relative().child(range.clone()).child(crate::a11y_controls::said(
+            surface,
+            "scan-range",
+            accesskit::Role::Label,
+            range,
+        ))));
+        for (i, f) in data.findings.iter().filter(|f| !scan.fixable_only || !f.vulnerability.fix_versions().is_empty()).skip(start).take(PAGE_SIZE).enumerate()
+        {
+            let mut package = format!("{} {}", f.artifact.name, f.artifact.version);
+            let versions = f.vulnerability.fix_versions();
+            if !versions.is_empty() {
+                package.push_str(" · ");
+                package.push_str(&crate::i18n::tf("Fixed in {}", &[&versions.join(", ")]));
+            }
+            let text = format!("{} · {} · {package}", f.vulnerability.severity, f.vulnerability.id);
             let key = format!("scan-match-{i}");
             if let Some(url) = f.vulnerability.advisory() {
                 let selector = format!("scan-advisory-{i}");
@@ -138,15 +194,7 @@ impl Workbench {
                     .underline()
                     .child(f.vulnerability.id.clone());
                 let link = click_on(link, Control::new(surface, key, accesskit::Role::Link, text), cx, move |_, _, _, cx| cx.open_url(url.as_str()));
-                view = view.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .child(f.vulnerability.severity.clone())
-                        .child(link)
-                        .child(format!("{} {}", f.artifact.name, f.artifact.version)),
-                );
+                view = view.child(div().flex().flex_wrap().gap(px(6.)).child(f.vulnerability.severity.clone()).child(link).child(package));
             } else {
                 view = view.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(surface, key, accesskit::Role::Label, text)));
             }
