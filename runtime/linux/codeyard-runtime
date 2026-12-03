@@ -264,6 +264,8 @@ mount -t 9p -o trans=virtio,version=9p2000.L,nodev,nosuid,noexec inbox /inbox
 umount /inbox
 """
             storage_step(". /codeyard-inbox-setup\n")
+        if overrides.get("CodeyardNFSVolumes"):
+            storage_step("/codeyard-agent mount-nfs || exit 125\n")
         if overrides.get("CodeyardBindFiles"):
             storage_step("/codeyard-agent mount-files || exit 125\n")
         if "codeyard-archive-only" in entries:

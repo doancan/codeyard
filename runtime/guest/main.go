@@ -308,6 +308,8 @@ func main() {
 		err = forward(os.Args[2])
 	case len(os.Args) == 2 && os.Args[1] == "file-transport":
 		err = serveFileTransport()
+	case len(os.Args) == 2 && os.Args[1] == "mount-nfs":
+		err = mountDedicatedNFS()
 	case len(os.Args) == 2 && os.Args[1] == "mount-files":
 		err = mountDedicatedFiles()
 	case len(os.Args) == 5 && os.Args[1] == "mount9p":

@@ -29,6 +29,7 @@ type volumeOptions struct {
 	Subpath string `json:",omitempty"`
 }
 type mount struct {
+	nfs                  *shared.NFSVolume
 	hostVolume           bool           // Launch-time bind backed by a named host directory.
 	bindSubpath          string         // Set only on a launch-time bind resolved from a named volume.
 	TmpfsOptions         *tmpfsOptions  `json:",omitempty"`
@@ -376,7 +377,7 @@ func (h hostConfig) appendMountArgs(args []string) ([]string, error) {
 				return nil, fmt.Errorf("invalid volume subpath %q", subpath)
 			}
 		}
-		if m.Type == "tmpfs" {
+		if m.Type == "tmpfs" || m.nfs != nil {
 			continue
 		}
 		if m.Type != "volume" && m.Type != "bind" {
@@ -394,7 +395,11 @@ func (h hostConfig) appendMountArgs(args []string) ([]string, error) {
 func (h hostConfig) addStorageSettings(settings map[string]any, files []shared.Volume) {
 	subpaths := map[string]string{}
 	var hostVolumes []string
+	var remote []shared.Volume
 	for _, m := range h.Mounts {
+		if m.nfs != nil {
+			remote = append(remote, shared.Volume{Name: m.Source, Target: m.Target, Subpath: m.subpath(), ReadOnly: m.ReadOnly, NFS: m.nfs})
+		}
 		if m.hostVolume {
 			hostVolumes = append(hostVolumes, m.Target)
 		}
@@ -405,6 +410,7 @@ func (h hostConfig) addStorageSettings(settings map[string]any, files []shared.V
 	if len(hostVolumes) > 0 {
 		settings["CodeyardHostVolumes"] = hostVolumes
 	}
+	settings["CodeyardNFSVolumes"] = remote
 	settings["CodeyardVolumeSubpaths"] = subpaths
 	settings["CodeyardBindFiles"] = files
 }

@@ -246,6 +246,9 @@ do {
             storageStep("/codeyard-agent mount share\(index) " + quote(share.destination) + " " + mode + " " + quote(subpaths[share.destination] ?? "") + " || exit 125\n")
         }
     }
+    if let volumes = imageConfig["CodeyardNFSVolumes"] as? [[String:Any]], !volumes.isEmpty {
+        storageStep("/codeyard-agent mount-nfs || exit 125\n")
+    }
     if let files = imageConfig["CodeyardBindFiles"] as? [[String:Any]], !files.isEmpty {
         storageStep("/codeyard-agent mount-files || exit 125\n")
     }

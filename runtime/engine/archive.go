@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -82,9 +83,13 @@ func (e *engine) withOfflineArchive(ctx context.Context, c *container, export bo
 	}
 	cmd := exec.Command(e.runner, append(args, c.ImageID)...)
 	cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_ARCHIVE_ONLY=1",
-		"CODEYARD_RUNTIME_NETWORK_NONE=1", "CODEYARD_RUNTIME_STORE="+e.root,
+		"CODEYARD_RUNTIME_STORE="+e.root,
 		"CODEYARD_RUNTIME_OVERRIDES="+string(settingsJSON), "CODEYARD_RUNTIME_MACHINE_HOME="+c.Spec.Labels[machineLabel+".home"],
 		"CODEYARD_RUNTIME_CONTROL="+socket, "CODEYARD_RUNTIME_ROOT_VOLUME="+rootVolume)
+	// Only a maintenance guest reading a remote export needs an uplink.
+	if !slices.ContainsFunc(launch.HostConfig.Mounts, func(m mount) bool { return m.nfs != nil }) {
+		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_NETWORK_NONE=1")
+	}
 	if c.Spec.HostConfig.ReadonlyRootfs {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_READONLY_ROOT=1")
 	}
