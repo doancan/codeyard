@@ -102,7 +102,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	deletingImage := strings.HasPrefix(path, "/images/") && method == "DELETE"
 	pruningImages := path == "/images/prune" && method == "POST"
-	if (strings.HasPrefix(path, "/images/") && path != "/images/search") || path == "/commit" || path == "/build" || path == "/containers/create" || path == "/codeyard/import-container" || path == "/codeyard/inventory" || path == "/system/df" {
+	if (strings.HasPrefix(path, "/images/") && path != "/images/search") || path == "/commit" || path == "/containers/create" || path == "/codeyard/import-container" || path == "/codeyard/inventory" || path == "/system/df" {
 		lock, err := lockImages(e.root, deletingImage || pruningImages)
 		if err != nil {
 			if errors.Is(err, syscall.EWOULDBLOCK) {
