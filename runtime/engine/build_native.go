@@ -303,7 +303,8 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 	// Triggers may require another frontend, so inspect all of them before RUN.
 	bases := make(map[int]imageRecord)
 	declared := make(map[int][]string)
-	chain, err = graph.schedule(globals, lex, func(stage nativeStage) ([]*parser.Node, error) {
+	var addsDependency bool
+	resolveTriggers := func(stage nativeStage) ([]*parser.Node, error) {
 		var triggers []string
 		if stage.parent >= 0 {
 			var cached bool
@@ -349,12 +350,48 @@ func buildNative(root string, args []string, allowBuildKit bool) (resultErr erro
 			if strings.EqualFold(node.Value, "ONBUILD") {
 				return nil, fmt.Errorf("nested ONBUILD trigger")
 			}
+			if strings.EqualFold(node.Value, "COPY") {
+				cmd, err := instructions.ParseCommand(node)
+				if err != nil {
+					return nil, err
+				}
+				if cmd.(*instructions.CopyCommand).From != "" {
+					addsDependency = true
+				}
+			}
 			inherited = append(inherited, node)
 		}
 		return inherited, nil
-	})
-	if err != nil {
-		return err
+	}
+	// Resolve a whole reachable set per round so parallel branches and stages
+	// already reachable through ordinary COPY do not consume extra rounds.
+	const maxOnbuildRounds = 16
+	resolved := make(map[int][]*parser.Node)
+	for round := 0; ; round++ {
+		addsDependency = false
+		for i, stage := range chain {
+			if _, ok := resolved[stage.id]; ok {
+				continue
+			}
+			triggers, err := resolveTriggers(stage)
+			if err != nil {
+				return err
+			}
+			resolved[stage.id] = triggers
+			if len(triggers) > 0 {
+				chain[i].nodes = append(triggers, stage.nodes...)
+			}
+		}
+		if !addsDependency {
+			break
+		}
+		if round == maxOnbuildRounds {
+			return fmt.Errorf("ONBUILD triggers keep adding dependencies: more than %d rounds", maxOnbuildRounds)
+		}
+		chain, err = graph.schedule(globals, lex, resolved)
+		if err != nil {
+			return err
+		}
 	}
 	if err := validate(chain); err != nil {
 		return err
@@ -615,7 +652,7 @@ func nativeBuildStages(nodes []*parser.Node, selected string, globals shell.EnvG
 }
 
 // Include sources introduced by inherited triggers before ordering dependencies.
-func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inherited func(nativeStage) ([]*parser.Node, error)) ([]nativeStage, error) {
+func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inherited map[int][]*parser.Node) ([]nativeStage, error) {
 	var chain []nativeStage
 	done := make(map[int]bool)
 	var visit func(int) error
@@ -647,14 +684,8 @@ func (g *nativeStageGraph) schedule(globals shell.EnvGetter, lex *shell.Lex, inh
 				return fmt.Errorf("line %d: %w", stage.from.StartLine, err)
 			}
 		}
-		if inherited != nil {
-			triggers, err := inherited(stage)
-			if err != nil {
-				return err
-			}
-			if len(triggers) > 0 {
-				stage.nodes = append(triggers, stage.nodes...)
-			}
+		if triggers := inherited[i]; len(triggers) > 0 {
+			stage.nodes = append(triggers, stage.nodes...)
 		}
 		var deps []int
 		if stage.parent >= 0 {
