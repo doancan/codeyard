@@ -50,6 +50,12 @@ func liveArchive(w http.ResponseWriter, r *http.Request, req shared.Request, soc
 		exportContainer(w, r, req, socket)
 		return
 	}
+	serveFileArchive(w, r, preserveOwner, func(method, file string, in io.Reader, out io.Writer) (bool, error) {
+		return archiveStream(r.Context(), socket, req, method, file, in, out)
+	})
+}
+
+func serveFileArchive(w http.ResponseWriter, r *http.Request, preserveOwner bool, transfer func(method, file string, in io.Reader, out io.Writer) (bool, error)) {
 	file := r.URL.Query().Get("path")
 	if !path.IsAbs(file) {
 		problem(w, 400, "specify an absolute container path")
@@ -60,7 +66,7 @@ func liveArchive(w http.ResponseWriter, r *http.Request, req shared.Request, soc
 		if preserveOwner {
 			method = shared.ArchivePutOwned
 		}
-		_, err := archiveStream(r.Context(), socket, req, method, file, r.Body, io.Discard)
+		_, err := transfer(method, file, r.Body, io.Discard)
 		if err != nil {
 			problem(w, 400, err)
 			return
@@ -69,7 +75,7 @@ func liveArchive(w http.ResponseWriter, r *http.Request, req shared.Request, soc
 		return
 	}
 	var stat bytes.Buffer
-	if _, err := archiveStream(r.Context(), socket, req, "HEAD", file, nil, &stat); err != nil {
+	if _, err := transfer("HEAD", file, nil, &stat); err != nil {
 		status := 500
 		if errors.Is(err, os.ErrNotExist) {
 			status = 404
@@ -87,7 +93,7 @@ func liveArchive(w http.ResponseWriter, r *http.Request, req shared.Request, soc
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-tar")
-	started, err := archiveStream(r.Context(), socket, req, "GET", file, nil, w)
+	started, err := transfer("GET", file, nil, w)
 	if err != nil {
 		if started {
 			panic(http.ErrAbortHandler)
