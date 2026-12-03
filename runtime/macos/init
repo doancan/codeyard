@@ -51,6 +51,18 @@ else
 fi
 mount -o bind /.modloop/modules /lib/modules
 /sbin/modprobe -a virtio_rng virtio_blk
+if grep -qw 'codeyard[.]swap=1' /proc/cmdline; then
+    swap_device=
+    for serial in /sys/block/vd*/serial; do
+        [ -r "$serial" ] && [ "$(cat "$serial")" = codeyard-swap ] || continue
+        disk=${serial%/serial}
+        swap_device=/dev/${disk##*/}
+        break
+    done
+    [ -b "$swap_device" ] || { echo 'VM swap disk missing' >&2; exit 125; }
+    mkswap "$swap_device" >/dev/null
+    swapon "$swap_device"
+fi
 register_x86_64() {
     mount -t binfmt_misc none /proc/sys/fs/binfmt_misc || return 1
     printf '%s:%s:F' ':codeyard-x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff' "$1" >/proc/sys/fs/binfmt_misc/register || [ -f /proc/sys/fs/binfmt_misc/codeyard-x86_64 ]
@@ -96,7 +108,20 @@ if [ -f /codeyard-shared ]; then
     mkdir -p /sys/fs/cgroup /layers/alpine /layers/cache /images /run
     shared_mount ro,nodev,nosuid,noexec codeyard-images /images
     /sbin/modprobe ext4
-    LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -F -t ext4 -m 0 -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 /dev/vda
+    set -- /dev/vda
+    for arg in $(cat /proc/cmdline); do
+        case "$arg" in
+            codeyard.swap_offset=*)
+                offset=${arg#*=}
+                device=$(losetup -f)
+                losetup -o "$offset" "$device" /dev/vda
+                mkswap "$device" >/dev/null
+                swapon "$device"
+                set -- -b 4096 /dev/vda "$((offset / 4096))"
+                ;;
+        esac
+    done
+    LD_LIBRARY_PATH=/mkfs/lib:/mkfs/usr/lib MKE2FS_CONFIG=/mkfs/etc/mke2fs.conf /mkfs/sbin/mke2fs -q -F -t ext4 -m 0 -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 "$@"
     mount -t ext4 -o nodev,nosuid /dev/vda /layers/cache
     mkdir /binds /volume-disks /root-disks
     shared_mount nodev,nosuid,noexec codeyard-roots /root-disks

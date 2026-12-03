@@ -15,13 +15,14 @@ import (
 type vmSettings struct {
 	CPUs      int   `json:"cpus"`
 	MemoryMiB int64 `json:"memoryMiB"`
+	SwapMiB   int64 `json:"swapMiB,omitempty"`
 }
 
 func defaultVMSettings() vmSettings {
 	if runtime.GOOS == "darwin" {
-		return vmSettings{1, 1024}
+		return vmSettings{CPUs: 1, MemoryMiB: 1024}
 	}
-	return vmSettings{1, 768}
+	return vmSettings{CPUs: 1, MemoryMiB: 768}
 }
 
 func (s vmSettings) validate() error {
@@ -31,6 +32,9 @@ func (s vmSettings) validate() error {
 	// The shared Mac VM can return 256 MiB to the host via its balloon.
 	if s.MemoryMiB < 512 || s.MemoryMiB > (1<<63-1)>>20 {
 		return fmt.Errorf("VM memory must be at least 512 MiB and fit in a signed 64-bit byte count")
+	}
+	if s.SwapMiB < 0 || s.SwapMiB > 1<<20 {
+		return fmt.Errorf("VM swap must be between 0 and 1048576 MiB")
 	}
 	return nil
 }
@@ -109,11 +113,12 @@ func vmSettingsCLI(root string, args []string) error {
 		flags := flag.NewFlagSet("vm-settings set", flag.ContinueOnError)
 		flags.IntVar(&s.CPUs, "cpus", s.CPUs, "virtual CPUs per VM")
 		flags.Int64Var(&s.MemoryMiB, "memory-mib", s.MemoryMiB, "guest memory in MiB")
+		flags.Int64Var(&s.SwapMiB, "swap-mib", s.SwapMiB, "temporary disk-backed swap per VM in MiB")
 		if err = flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NFlag() == 0 || flags.NArg() != 0 {
-			return fmt.Errorf("usage: vm-settings set [--cpus N] [--memory-mib N]")
+			return fmt.Errorf("usage: vm-settings set [--cpus N] [--memory-mib N] [--swap-mib N]")
 		}
 		if err = s.validate(); err != nil {
 			return err
