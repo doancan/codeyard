@@ -818,7 +818,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let scanned: Vec<_> = std::fs::read_dir(store.join("scans")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(scanned, [std::ffi::OsString::from(id.trim_start_matches("sha256:"))]);
     let folder = store.join("scans").join(&scanned[0]);
-    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path().join("report.json");
     let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(file).unwrap()).unwrap();
     let severity = ["Critical", "High", "Medium", "Low", "Negligible"];
     let first = report["matches"]
@@ -940,7 +940,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     crate::qa_integration_tests::wait_secs(cx, 120, "bundled Alpine scan report", |cx| cx.debug_bounds("open-scan-0").is_some());
     let bundled_id = wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().unwrap().images.iter().find(|row| row.bundled).unwrap().id.clone());
     let dir = store.join("scans").join(bundled_id.trim_start_matches("sha256:"));
-    let file = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+    let file = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path().join("report.json");
     let report: serde_json::Value = serde_json::from_reader(std::fs::File::open(file).unwrap()).unwrap();
     let target = &report["source"]["target"];
     assert_ne!(target["imageID"].as_str().unwrap(), bundled_id);
