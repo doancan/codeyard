@@ -844,6 +844,7 @@ fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
         wb.update(cx, |w, cx| {
             let fields = w.remote.docker.local.vm_settings.as_ref().unwrap().fields.as_ref().unwrap();
             fields[1].update(cx, |f, cx| f.set_text(value, cx));
+            fields[2].update(cx, |f, cx| f.set_text("64", cx));
         });
     };
     edit(cx, "100");
@@ -853,7 +854,10 @@ fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
     edit(cx, "896");
     press(cx, "vm-apply");
     press(cx, "vm-close");
-    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(), serde_json::json!({"cpus":1,"memoryMiB":896}));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(),
+        serde_json::json!({"cpus":1,"memoryMiB":896,"swapMiB":64})
+    );
     press(cx, "vm-open");
     press(cx, "vm-reset");
     press(cx, "vm-close");

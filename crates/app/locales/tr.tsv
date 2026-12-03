@@ -5793,9 +5793,10 @@ Separate entries with commas.	Girdileri virgülle ayırın.
 VM resources	VM kaynakları
 Shared VM at boot · {} vCPU, {} MiB usable	Açılışta paylaşılan VM · {} vCPU, {} MiB kullanılabilir
 No shared VM capacity reported	Paylaşılan VM kapasitesi bildirilmedi
-Next VM boot · {} vCPU, {} MiB	Sonraki VM açılışı · {} vCPU, {} MiB
+Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap	Sonraki VM açılışı · {} vCPU, {} MiB RAM, {} MiB takas
 Saved vCPU count	Kayıtlı vCPU sayısı
 Saved memory (MiB)	Kayıtlı bellek (MiB)
-Enter whole numbers for CPU and memory.	CPU ve bellek için tam sayı girin.
+Enter whole numbers for VM resources.	VM kaynakları için tam sayı girin.
 Restore defaults	Varsayılanları geri yükle
 Reload	Yeniden yükle
+Swap (MiB, 0 disables)	Takas alanı (MiB, 0 kapatır)
