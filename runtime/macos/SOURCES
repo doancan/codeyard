@@ -21,6 +21,8 @@ https://github.com/docker/cli/tree/v29.9.3
 The standalone Compose client is distributed by Docker under Apache-2.0.
 Its upstream license and release SBOM accompany this file.
 https://github.com/docker/compose/releases/tag/v5.6.0
+The bundled Buildx client includes its upstream Apache-2.0 license and release SBOM.
+https://github.com/docker/buildx/releases/tag/v0.38.0
 The optional shared guest uses the upstream runc v1.6.0 arm64 binary.
 Its Apache-2.0 license is in runc-LICENSE-v1.6.0.
 https://github.com/opencontainers/runc/releases/tag/v1.6.0

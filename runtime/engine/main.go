@@ -25,7 +25,7 @@ const dockerCommands = "build ps create start stop restart pause unpause kill wa
 func runtimeHelp() {
 	fmt.Println("Usage: codeyard-runtime COMMAND [ARGUMENTS]")
 	fmt.Println("Engine: start, shutdown, context, doctor, diag, bench")
-	fmt.Println("Workloads: run, exec, compose, machine, k8s, https, usb")
+	fmt.Println("Workloads: run, exec, compose, buildx, machine, k8s, https, usb")
 	fmt.Println("Build: build-native [-t TAG] [-f DOCKERFILE] [--target STAGE] [--platform PLATFORM] [--build-arg NAME[=VALUE]] DIRECTORY")
 	fmt.Println("Security: scan IMAGE")
 	fmt.Println("Import: import-images, import-container, import-volume")
@@ -229,7 +229,10 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(record)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "compose" {
-		return compose(root, os.Args[2:])
+		return runBundledClient(root, "codeyard-compose", os.Args[2:])
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "buildx" {
+		return runBundledClient(root, "docker-buildx", os.Args[2:])
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "serve" {
 		return serve(root, os.Args[2:])

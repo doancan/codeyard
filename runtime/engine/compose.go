@@ -66,7 +66,7 @@ func ensureEngine(root string) error {
 	}
 	return nil
 }
-func compose(root string, args []string) error {
+func runBundledClient(root, name string, args []string) error {
 	if err := ensureEngine(root); err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func compose(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	plugin := filepath.Join(filepath.Dir(exe), "codeyard-compose")
+	plugin := filepath.Join(filepath.Dir(exe), name)
 	return syscall.Exec(plugin, append([]string{plugin}, args...), localDockerEnv(root))
 }
 
