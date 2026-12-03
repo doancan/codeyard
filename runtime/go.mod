@@ -11,6 +11,7 @@ require (
 	github.com/hugelgupf/p9 v0.5.1
 	github.com/klauspost/compress v1.20.2
 	github.com/moby/buildkit v0.35.1
+	github.com/moby/patternmatcher v0.6.1
 	github.com/ulikunitz/xz v0.5.18
 	github.com/vishvananda/netlink v1.3.1
 	github.com/vishvananda/netns v0.0.5

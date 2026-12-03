@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
 	"github.com/moby/buildkit/frontend/dockerfile/shell"
@@ -40,7 +41,7 @@ func buildArgEnv(command *instructions.ArgCommand, env []string, overrides map[s
 	return env, nil
 }
 
-// Build a metadata-only derivative of a local image without a worker VM.
+// Build a derivative of a local image without a worker VM.
 func buildNative(root string, args []string) error {
 	flags := flag.NewFlagSet("build-native", flag.ContinueOnError)
 	tag := flags.String("t", "", "output image tag")
@@ -173,11 +174,17 @@ func buildNative(root string, args []string) error {
 	}
 	changed := base.dockerConfig()
 	expansion := changed.Env
+	var layerDir string
+	defer func() {
+		if layerDir != "" {
+			os.RemoveAll(layerDir)
+		}
+	}()
 	for _, stage := range chain {
-		changes := commitChanges{escape: tree.EscapeToken}
+		cmdSet := false
 		for _, node := range stage.nodes {
 			switch strings.ToUpper(node.Value) {
-			case "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
+			case "COPY", "ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "STOPSIGNAL", "USER":
 			default:
 				return fmt.Errorf("line %d: %s requires codeyard-runtime build", node.StartLine, node.Value)
 			}
@@ -188,17 +195,44 @@ func buildNative(root string, args []string) error {
 			if err != nil {
 				return err
 			}
-			changes.commands = append(changes.commands, cmd)
-		}
-		expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals)
-		if err != nil {
-			return err
-		}
-		if len(stage.nodes) > 0 {
-			cfg.Created = v1.Time{Time: time.Now().UTC()}
-			for _, node := range stage.nodes {
-				cfg.History = append(cfg.History, v1.History{Created: cfg.Created, CreatedBy: node.Original, EmptyLayer: true})
+			history := v1.History{CreatedBy: node.Original, EmptyLayer: true}
+			if cp, ok := cmd.(*instructions.CopyCommand); ok {
+				if layerDir == "" {
+					layerDir, err = os.MkdirTemp(dir, ".build-")
+					if err != nil {
+						return err
+					}
+				}
+				if err := cp.Expand(func(word string) (string, error) {
+					value, _, err := lex.ProcessWord(word, shell.EnvsFromSlice(expansion))
+					return value, err
+				}); err != nil {
+					return err
+				}
+				layer, err := nativeCopyLayer(context, *dockerfile, cp, img, changed.WorkingDir, layerDir)
+				if err != nil {
+					return fmt.Errorf("line %d: COPY: %w", node.StartLine, err)
+				}
+				img, err = mutate.AppendLayers(img, layer)
+				if err != nil {
+					return err
+				}
+				diff, err := layer.DiffID()
+				if err != nil {
+					return err
+				}
+				cfg.RootFS.DiffIDs = append(cfg.RootFS.DiffIDs, diff)
+				history.EmptyLayer = false
+			} else {
+				changes := commitChanges{escape: tree.EscapeToken, commands: []instructions.Command{cmd}}
+				expansion, err = changes.applyWithArgs(&changed, expansion, overrides, globals, &cmdSet)
+				if err != nil {
+					return err
+				}
 			}
+			cfg.Created = v1.Time{Time: time.Now().UTC()}
+			history.Created = cfg.Created
+			cfg.History = append(cfg.History, history)
 		}
 	}
 	img, err = withDockerConfig(img, cfg, changed)

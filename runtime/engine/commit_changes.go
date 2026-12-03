@@ -57,13 +57,13 @@ func commitCommand(line instructions.ShellDependantCmdLine, imageShell []string)
 }
 
 func (changes commitChanges) apply(config *dockerImageConfig) error {
-	_, err := changes.applyWithArgs(config, config.Env, nil, nil)
+	cmdSet := false
+	_, err := changes.applyWithArgs(config, config.Env, nil, nil, &cmdSet)
 	return err
 }
 
-func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion []string, overrides map[string]string, globals shell.EnvGetter) ([]string, error) {
+func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion []string, overrides map[string]string, globals shell.EnvGetter, cmdSet *bool) ([]string, error) {
 	lex := shell.NewLex(changes.escape)
-	cmdSet := false
 	for _, command := range changes.commands {
 		if arg, ok := command.(*instructions.ArgCommand); ok {
 			var err error
@@ -85,10 +85,10 @@ func (changes commitChanges) applyWithArgs(config *dockerImageConfig, expansion 
 		switch c := command.(type) {
 		case *instructions.CmdCommand:
 			config.Cmd = commitCommand(c.ShellDependantCmdLine, config.Shell)
-			cmdSet = true
+			*cmdSet = true
 		case *instructions.EntrypointCommand:
 			config.Entrypoint = commitCommand(c.ShellDependantCmdLine, config.Shell)
-			if !cmdSet {
+			if !*cmdSet {
 				config.Cmd = nil
 			}
 		case *instructions.EnvCommand:
