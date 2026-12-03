@@ -736,6 +736,7 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
         let path = store.join("build-history.json");
         let mut records: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(records[0].as_object_mut().unwrap().remove("Layers").is_some());
+        assert_eq!(records[0].as_object_mut().unwrap().remove("BaseLayerCount"), Some(1.into()));
         std::fs::write(path, serde_json::to_vec(&records).unwrap()).unwrap();
     }
     request(Request::Boot).unwrap();
@@ -781,7 +782,12 @@ fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
         let labels = cx.update(|win, app| crate::a11y_controls::snapshot(win, app).into_iter().map(|node| node.label).collect::<Vec<_>>());
         for (i, layer) in layers.iter().enumerate() {
             let text = format!("{} · {} B · {}", i + 1, layer["size"].as_u64().unwrap(), layer["digest"].as_str().unwrap());
-            assert!(labels.contains(&text), "missing layer {text}");
+            let expected = match (legacy, i) {
+                (true, _) => text,
+                (false, 0) => format!("From the base image · {text}"),
+                (false, _) => format!("Added by this build · {text}"),
+            };
+            assert!(labels.contains(&expected), "missing layer {expected}");
         }
     };
     let layer_button: &'static str = Box::leak(format!("build-layers-{record}").into_boxed_str());

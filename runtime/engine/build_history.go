@@ -20,6 +20,7 @@ type buildLayer struct {
 }
 
 type buildRecord struct {
+	BaseLayerCount                           *int          `json:",omitempty"`
 	Layers                                   *[]buildLayer `json:",omitempty"`
 	ID, Builder, Dockerfile, Platform, State string
 	Tags                                     []string
