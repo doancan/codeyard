@@ -1,7 +1,8 @@
 Codeyard Runtime Linux guest
 
 The guest uses Alpine Linux 3.22.8 (aarch64). The kernel, boot-time tools and
-kernel modules come from alpine-virt-3.22.8-aarch64.iso. The offline Alpine
+kernel modules come from alpine-virt-3.22.8-aarch64.iso on macOS and
+alpine-standard-3.22.8-aarch64.iso on Linux. The offline Alpine
 filesystem comes from alpine-minirootfs-3.22.8-aarch64.tar.gz.
 Distribution archives and signatures:
 https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/
@@ -10,7 +11,7 @@ https://gitlab.alpinelinux.org/alpine/aports/-/tree/v3.22.8
 https://distfiles.alpinelinux.org/distfiles/v3.22/
 The adjacent alpine-package-manifest records the package versions, source
 commits and license identifiers in the offline image. The Linux kernel is
-6.12.115, built using Alpine's linux-lts aport and virt configuration.
+6.12.115, built using Alpine's linux-lts aport with the virt or lts configuration.
 The adjacent guest-agent-notices.txt contains the Go component notices.
 The ext4 formatter uses e2fsprogs 1.47.2-r2 and its libraries from that same ISO.
 The engine-notices.txt file covers the linked Go host engine dependencies.

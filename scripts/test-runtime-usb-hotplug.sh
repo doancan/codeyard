@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Pass the port of a disposable test peripheral that can leave the host.
 set -euo pipefail
-launcher=${1:?usage: test-runtime-usb-hotplug.sh LAUNCHER PORT}
+launcher=${1:?usage: test-runtime-usb-hotplug.sh LAUNCHER PORT [--serial-loopback]}
 port=${2:?provide the Linux port of a test USB peripheral}
+loopback=${3:-}
+if [[ $# -gt 3 || -n $loopback && $loopback != --serial-loopback ]]; then exit 2; fi
 store=$(mktemp -d)
 export CODEYARD_RUNTIME_STORE="$store" DOCKER_HOST="unix://$store/docker.sock"
 unset DOCKER_CONTEXT
@@ -34,10 +36,32 @@ if descriptor; then exit 1; fi
 "$launcher" usb attach "$port" usb-target
 for ((i=0;i<20;i++)); do if descriptor; then break; fi; sleep .25; done
 descriptor
+if [[ $loopback == --serial-loopback ]]; then
+    # The designated serial adapter must echo its TX line back to RX.
+    serial=$(docker exec "$id" sh -ec 'for i in $(seq 1 100); do
+        for tty in /dev/ttyUSB* /dev/ttyACM*; do
+            if [ -c "$tty" ]; then echo "$tty"; exit; fi
+        done
+        sleep .1
+    done; exit 1')
+    docker exec --user 65534:20 "$id" timeout 20 sh -ec '
+        test "$(id -u):$(id -g)" = 65534:20
+        stty -F "$1" raw -echo 115200
+        exec 3<>"$1"
+        msg="Codeyard USB serial loopback"
+        printf %s "$msg" >&3
+        reply=$(dd bs=1 count="${#msg}" <&3 2>/dev/null)
+        test "$reply" = "$msg"
+    ' sh "$serial"
+fi
 if "$launcher" usb attach "$port" usb-target; then exit 1; fi
 "$launcher" usb detach "$port" usb-target
 for ((i=0;i<20;i++)); do if ! descriptor; then break; fi; sleep .25; done
 if descriptor; then exit 1; fi
+if [[ $loopback == --serial-loopback ]]; then
+    docker exec "$id" sh -ec 'for i in $(seq 1 100); do [ ! -e "$1" ] && exit; sleep .1; done; exit 1' sh "$serial"
+    echo "Serial loopback and TTY removal passed"
+fi
 docker exec "$id" true
 test "$(docker inspect -f '{{.State.StartedAt}}' "$id")" = "$started"
 docker rm -f "$id" >/dev/null

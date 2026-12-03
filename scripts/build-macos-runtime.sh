@@ -13,7 +13,15 @@ out=$(cd "$out" && pwd)
 tmp=$(mktemp -d "$out/build.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 base=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64
-iso=alpine-virt-3.22.8-aarch64.iso
+flavor=virt
+iso_hash=dd3cec79d32a726d40bace8fc97c2d04f58d7da9dd9084e62a817ed6228181b7
+if [[ $target_os == linux ]]; then
+    flavor=lts
+    iso=alpine-standard-3.22.8-aarch64.iso
+    iso_hash=f61e76fcbe477597d9eae61f7ad539c1120fdd197c46f7eca00b8a9cccc9d54f
+else
+    iso=alpine-virt-3.22.8-aarch64.iso
+fi
 root=alpine-minirootfs-3.22.8-aarch64.tar.gz
 fetch() {
     local name=$1 hash=$2 url=${3:-$base/$1}
@@ -23,7 +31,7 @@ fetch() {
         mv "$tmp/$name" "$out/cache/$name"
     fi
 }
-fetch "$iso" dd3cec79d32a726d40bace8fc97c2d04f58d7da9dd9084e62a817ed6228181b7
+fetch "$iso" "$iso_hash"
 fetch "$root" 36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4
 # Files and terminals in a local container must work even when its network is disabled.
 mkdir -p "$out/agents"
@@ -55,8 +63,8 @@ cp "$out/cache/compose-sbom-v5.6.0-$compose_asset.json" "$out/guest/compose-sbom
 cp "$out/cache/docker-compose-v5.6.0-$compose_asset" "$out/codeyard-compose"
 chmod 755 "$out/codeyard-compose"
 if [[ $target_os == darwin ]]; then codesign --force --sign - "$out/codeyard-compose"; fi
-"$archive_tool" -xf "$out/cache/$iso" -C "$tmp" boot/vmlinuz-virt boot/initramfs-virt boot/modloop-virt
-python3 - "$tmp/boot/vmlinuz-virt" "$out/guest/Image" <<'PY'
+"$archive_tool" -xf "$out/cache/$iso" -C "$tmp" "boot/vmlinuz-$flavor" "boot/initramfs-$flavor" "boot/modloop-$flavor"
+python3 - "$tmp/boot/vmlinuz-$flavor" "$out/guest/Image" <<'PY'
 import gzip, pathlib, struct, sys
 kernel = pathlib.Path(sys.argv[1]).read_bytes()
 offset, length = struct.unpack_from("<II", kernel, 8)
@@ -102,10 +110,27 @@ cp runtime/macos/init "$tmp/codeyard-init"
 chmod 755 "$tmp/codeyard-init"
 cp "$out/cache/$root" "$tmp/alpine.tar.gz"
 cp "$out/cache/$root" "$out/guest/alpine.tar.gz"
-(cd "$tmp" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. mkfs codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
+# The VM mounts only the module tree. The installation ISO also carries
+# firmware for physical machines, which the guest never mounts at /lib/firmware.
+pack_linux_modules() {
+    local stage=$1 destination=$2
+    # Stream the tree to preserve case-distinct module names on macOS hosts.
+    mkdir "$stage/empty"
+    unsquashfs -no-progress -pf - "$stage/boot/modloop-lts" 'modules/*-lts' |
+        mksquashfs "$stage/empty" "$stage/modules.squashfs" -pf - -noappend -all-root -no-xattrs -comp xz -b 1M -no-progress >/dev/null
+    mv "$stage/modules.squashfs" "$destination"
+}
+boot_files=(mkfs codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
+if [[ $target_os == linux ]]; then
+    pack_linux_modules "$tmp" "$out/guest/modloop-lts"
+else
+    mv "$tmp/boot/modloop-virt" "$tmp/modloop-virt"
+    boot_files+=(modloop-virt)
+fi
+(cd "$tmp" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay "${boot_files[@]}")
 finish_initramfs() {
     local stage=$1 destination=$2 padding
-    cat "$stage/boot/initramfs-virt" > "$stage/initramfs"
+    cat "$stage/boot/initramfs-$flavor" > "$stage/initramfs"
     padding=$(( (4 - $(wc -c < "$stage/initramfs") % 4) % 4 ))
     if (( padding )); then
         dd if=/dev/zero bs=1 count="$padding" 2>/dev/null >> "$stage/initramfs"
@@ -118,23 +143,24 @@ if [[ $target_os == linux ]]; then
     # Shared VMs also run amd64 user programs in the arm64 guest.
     if [[ ${CODEYARD_RUNTIME_ARCH:-arm64} == amd64 ]]; then
         x86_base=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64
-        x86_iso=alpine-virt-3.22.8-x86_64.iso
+        x86_iso=alpine-standard-3.22.8-x86_64.iso
         x86_root=alpine-minirootfs-3.22.8-x86_64.tar.gz
-        fetch "$x86_iso" 93ccf2243ee4fc19c78063774f92ff3d328390bae76bda5bfeaf42db46ce5059 "$x86_base/$x86_iso"
+        fetch "$x86_iso" 1b42dcd5607b28e48577b31856d831929172d286c53d61893e3b4b7f1b17e7a3 "$x86_base/$x86_iso"
         fetch "$x86_root" 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5 "$x86_base/$x86_root"
         x86="$tmp/x86"
         mkdir -p "$x86" "$out/guest/x86_64"
-        "$archive_tool" -xf "$out/cache/$x86_iso" -C "$x86" boot/vmlinuz-virt boot/initramfs-virt boot/modloop-virt
-        mv -f "$x86/boot/vmlinuz-virt" "$out/guest/x86_64/Image"
+        "$archive_tool" -xf "$out/cache/$x86_iso" -C "$x86" boot/vmlinuz-lts boot/initramfs-lts boot/modloop-lts
+        pack_linux_modules "$x86" "$out/guest/x86_64/modloop-lts"
+        mv -f "$x86/boot/vmlinuz-lts" "$out/guest/x86_64/Image"
         cp "$tmp/codeyard-init" "$tmp/codeyard-dhcp" "$x86/"
         cp "$out/cache/$x86_root" "$x86/alpine.tar.gz"
         (cd runtime/guest && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$x86/codeyard-agent" .)
-        (cd "$x86" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay -C boot modloop-virt -C .. codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
+        (cd "$x86" && "$archive_tool" --format=newc --uid 0 --gid 0 -cf overlay codeyard-init codeyard-dhcp codeyard-agent alpine.tar.gz)
         finish_initramfs "$x86" "$out/guest/x86_64/initramfs"
         tar -xOf "$x86/alpine.tar.gz" ./lib/apk/db/installed > "$out/guest/x86_64/alpine-package-manifest"
         cat >> "$out/guest/SOURCES" <<'EOF'
 Dedicated amd64 workloads use the corresponding x86_64 Alpine 3.22.8
-virt ISO and minirootfs from https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/.
+standard ISO and minirootfs from https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/.
 The package manifest for that filesystem is in x86_64/alpine-package-manifest.
 EOF
     fi

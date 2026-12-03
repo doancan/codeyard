@@ -334,6 +334,14 @@ def shared_guest(stage, control):
 
 
 def launch(args, stage, initrd, network_fds, control, proxy_command="serial-proxy", kernel=BASE / "guest/Image"):
+    modules = kernel.with_name("modloop-lts")
+    if modules.is_file():
+        # Keep the read-only module image on its own SCSI bus so existing
+        # virtio root and volume disk names stay stable.
+        block = {"driver": "raw", "node-name": "modules", "read-only": True,
+                 "file": {"driver": "file", "filename": str(modules)}}
+        args += ["-blockdev", json.dumps(block), "-device", "virtio-scsi-pci,id=modulebus",
+                 "-device", "scsi-hd,bus=modulebus.0,drive=modules"]
     args += ["-kernel", str(kernel), "-initrd", str(initrd), "-append",
              "console=hvc0 quiet loglevel=0 rdinit=/codeyard-init panic=-1", "-device", "virtio-serial-pci"]
     channels = ["stdio,id=out,signal=off", "file,id=status,path=status", "socket,id=err",
@@ -347,6 +355,21 @@ def launch(args, stage, initrd, network_fds, control, proxy_command="serial-prox
         network_fds = (*network_fds, fd)
     args += ["-chardev", "socket,id=management", "-device",
              "virtserialport,chardev=management,name=org.codeyard.control"]
+    if modules.is_file() and kernel.parent.name != "x86_64":
+        # Alpine's arm64 LTS kernel has no PL031 RTC driver. Sample the host
+        # clock when init asks for it, including on slow software emulation.
+        local, peer = socket.socketpair()
+        with local, peer:
+            args += ["-chardev", f"socket,id=clock,fd={peer.fileno()}", "-device",
+                     "virtserialport,chardev=clock,name=org.codeyard.clock"]
+            def send_clock():
+                try:
+                    if local.recv(1) == b"?":
+                        local.sendall(f"{int(time.time())}\n".encode())
+                except OSError:
+                    pass  # The VM exited during boot.
+            threading.Thread(target=send_clock, daemon=True).start()
+            return supervise(args, stage, (*network_fds, peer.fileno()), control, proxy_command)
     return supervise(args, stage, network_fds, control, proxy_command)
 
 

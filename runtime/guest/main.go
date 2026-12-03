@@ -225,6 +225,8 @@ func start(args []string, extra *shared.Exec) error {
 func main() {
 	var err error
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "usb-serial-nodes":
+		err = mirrorUSBSerialNodes()
 	case len(os.Args) == 2 && os.Args[1] == "mount-tmpfs":
 		err = mountTmpfs()
 	case len(os.Args) == 2 && os.Args[1] == "prepare-workdir":
