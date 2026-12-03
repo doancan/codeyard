@@ -1131,6 +1131,11 @@ func serve(root string, args []string) error {
 
 	go func() { <-ctx.Done(); server.Close() }()
 	fmt.Fprintln(os.Stderr, "Codeyard Runtime listening on", path)
+	stopFinder, finderErr := startFinder(e)
+	if finderErr != nil {
+		fmt.Fprintln(os.Stderr, "start Finder:", finderErr)
+	}
+	defer stopFinder()
 	stopMenu := startMenu(exe, root, path)
 	defer stopMenu()
 	err = server.Serve(listener)
