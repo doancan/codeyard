@@ -63,8 +63,8 @@ def main():
     for name in ("LICENSE-APACHE", "LICENSE-MIT"):
         include(repo / name, f"/usr/share/licenses/codeyard-runtime/{name}")
     contents.append({"type": "symlink", "src": f"{prefix}/codeyard-runtime", "dst": "/usr/bin/codeyard-runtime"})
-    deb_deps = ["python3", "cpio", "e2fsprogs", "qemu-system-arm"]
-    rpm_deps = ["python3", "cpio", "e2fsprogs", "qemu-system-aarch64"]
+    deb_deps = ["ca-certificates", "python3", "cpio", "e2fsprogs", "qemu-system-arm"]
+    rpm_deps = ["ca-certificates", "python3", "cpio", "e2fsprogs", "qemu-system-aarch64"]
     if arch == "amd64":
         deb_deps.append("qemu-system-x86")
         rpm_deps.append("qemu-system-x86")

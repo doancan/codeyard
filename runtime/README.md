@@ -223,7 +223,7 @@ The Linux amd64 package includes x86-64 Engine and Compose executables and a ded
 
 To verify an amd64 bundle, run `scripts/test-linux-runtime-amd64.sh RUNTIME_DIRECTORY` on Linux. The test checks the default pull architecture, guest CPU, exec, restart and volume persistence.
 
-Install Python 3, GNU cpio, e2fsprogs and `qemu-system-aarch64`. The amd64 package also uses `qemu-system-x86_64`. To build from source, install the Go version in `runtime/go.mod`, curl, shasum and bsdtar, then run:
+Install the system CA certificates, Python 3, GNU cpio, e2fsprogs and `qemu-system-aarch64`. The amd64 package also uses `qemu-system-x86_64`. To build from source, install the Go version in `runtime/go.mod`, curl, shasum and bsdtar, then run:
 
 ```sh
 scripts/build-linux-runtime.sh
