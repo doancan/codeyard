@@ -520,6 +520,16 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 		}
 	}
 	cmd := exec.CommandContext(ctx, "/runc", "run", "--keep", "--pid-file", filepath.Join(bundle, "init.pid"), "--bundle", bundle, id)
+	if req.StdinID != "" {
+		workloadInputDirs.Store(req.StdinID, bundle)
+		defer workloadInputDirs.Delete(req.StdinID)
+		input, err := workloadInput(ctx, bundle)
+		if err != nil {
+			return 125, err
+		}
+		defer input.Close()
+		cmd.Stdin = input
+	}
 	cmd.Stdout = outputStream{out, "stdout"}
 	cmd.Stderr = outputStream{out, "stderr"}
 	// Kill the OCI workload before releasing its writable layer on disconnect.
@@ -575,6 +585,10 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 }
 
 func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Request, dedicated bool) bool {
+	if req.AttachInput {
+		serveWorkloadInput(conn, req.StdinID, dedicated)
+		return true
+	}
 	if req.HostLoopback || req.BridgeLoopback {
 		serveHostLoopback(io.MultiReader(dec.Buffered(), conn), conn, req, dedicated)
 		return true

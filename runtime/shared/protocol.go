@@ -131,6 +131,8 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	StdinID              string   `json:",omitempty"`
+	AttachInput          bool     `json:",omitempty"`
 	HostLoopback         bool     `json:",omitempty"`
 	BridgeGateway6       string   `json:",omitempty"`
 	BridgeLoopback       bool     `json:",omitempty"`

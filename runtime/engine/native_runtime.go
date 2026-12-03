@@ -34,6 +34,9 @@ func validateNativeContainer(c *container, image imageRecord) error {
 	if runtime.GOOS != "linux" || image.platform() != "linux/"+runtime.GOARCH {
 		return fmt.Errorf("native containers require a matching Linux host and image architecture")
 	}
+	if c.Spec.OpenStdin {
+		return fmt.Errorf("native container stdin attachment is unsupported")
+	}
 	h := c.Spec.HostConfig
 	if h.NetworkMode == "none" && len(c.Spec.NetworkingConfig.EndpointsConfig) > 0 {
 		return fmt.Errorf("network none cannot be combined with project networks")

@@ -86,7 +86,7 @@ type spec struct {
 	Image, User, WorkingDir, Hostname, Domainname string
 	Cmd, Env, Entrypoint                          []string
 	Labels                                        map[string]string
-	Tty, OpenStdin                                bool
+	Tty, OpenStdin, StdinOnce                     bool
 	HostConfig                                    hostConfig
 	NetworkingConfig                              networking
 }
@@ -113,6 +113,7 @@ func completeWait(slot **waitResult, code int) {
 }
 
 type container struct {
+	input                             *workloadPipe
 	runningNetworkOwner               *container // Original owner of a joined namespace for this run.
 	fileKeys                          []string
 	PendingVolumeMounts               []mount         `json:",omitempty"`
@@ -365,7 +366,7 @@ func (s *spec) arguments() ([]string, error) {
 	if len(h.CapDrop) > 0 && (builder || s.Labels[clusterLabel] == "1" || s.Labels[machineLabel] != "") {
 		return nil, fmt.Errorf("capability drops require an application container")
 	}
-	if s.Tty || s.OpenStdin || h.Privileged && !builder || len(h.CapAdd)+len(h.Devices) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
+	if s.Tty || h.Privileged && !builder || len(h.CapAdd)+len(h.Devices) > 0 || h.PidMode != "" || h.IpcMode != "" && h.IpcMode != "private" {
 		return nil, fmt.Errorf("unsupported container isolation, device or interactive option")
 	}
 	if err := s.Healthcheck.validate(); err != nil {
@@ -519,6 +520,13 @@ func (e *engine) start(c *container) (err error) {
 	if err := e.updatePeerHosts(c); err != nil {
 		return err
 	}
+	if c.Spec.OpenStdin {
+		defer func() {
+			if err == nil {
+				go c.inputPipe().relay(c.control)
+			}
+		}()
+	}
 	if c.sharedGuest() {
 		err := e.startShared(c, launch.HostConfig, files)
 		if err == nil {
@@ -592,7 +600,7 @@ func (e *engine) start(c *container) (err error) {
 	if c.Spec.buildxWorker() {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_BUILDER=1")
 	}
-	settings := map[string]any{"Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir}
+	settings := map[string]any{"CodeyardOpenStdin": c.Spec.OpenStdin, "Entrypoint": c.Spec.Entrypoint, "User": c.Spec.User, "WorkingDir": c.Spec.WorkingDir}
 	launch.HostConfig.addStorageSettings(settings, files)
 	tmpfs, err := c.Spec.HostConfig.temporaryMounts()
 	if err != nil {
@@ -726,6 +734,7 @@ func (e *engine) releaseFileBinds(c *container) {
 
 // Caller holds the engine lock through the exit notification and auto-removal.
 func (e *engine) finish(c *container, code int) {
+	c.closeInput()
 	c.closeBridgeLoopback()
 	e.releaseFileBinds(c)
 	c.boundPorts = nil
@@ -781,10 +790,23 @@ func (e *engine) stream(c *container, w io.Writer, follow bool, stop <-chan stru
 		return err
 	}
 	defer file.Close()
+	return e.streamLog(c, file, w, follow, stop, nil)
+}
+
+func (e *engine) streamLog(c *container, file *os.File, w io.Writer, follow bool, stop, runEnd <-chan struct{}) error {
 	for {
 		e.mu.Lock()
 		changed, ended := c.changed, c.Status == "exited" && c.retry == nil
 		e.mu.Unlock()
+		if runEnd != nil {
+			// start -a attaches to a stopped container before requesting its next run.
+			select {
+			case <-runEnd:
+				ended = true
+			default:
+				ended = false
+			}
+		}
 		if _, err := io.Copy(w, file); err != nil {
 			return err
 		}
@@ -796,6 +818,7 @@ func (e *engine) stream(c *container, w io.Writer, follow bool, stop <-chan stru
 		}
 		select {
 		case <-changed:
+		case <-runEnd:
 		case <-stop:
 			return nil
 		}
@@ -830,6 +853,7 @@ func (e *engine) remove(c *container, volumes bool) error {
 			delete(e.execs, id)
 		}
 	}
+	c.closeInput()
 	if c.Status == "created" {
 		c.Status = "exited"
 		c.ExitCode = 125

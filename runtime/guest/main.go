@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,6 +109,7 @@ func start(args []string, extra *shared.Exec) error {
 	}
 	var cfg struct {
 		v1.Config
+		CodeyardOpenStdin       bool
 		CodeyardNoNewPrivileges bool
 		CodeyardCapDrop         []string
 	}
@@ -119,6 +121,16 @@ func start(args []string, extra *shared.Exec) error {
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	}
+	if extra == nil && cfg.CodeyardOpenStdin {
+		input, err := workloadInput(context.Background(), "/")
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		if err := unix.Dup3(int(input.Fd()), 0, 0); err != nil {
+			return err
+		}
 	}
 	if extra != nil {
 		cfg.Entrypoint = nil

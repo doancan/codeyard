@@ -279,6 +279,9 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		return err
 	}
 	req := shared.Request{ExtraHosts: c.Spec.HostConfig.ExtraHosts, Tmpfs: tmpfs, CapDrop: c.Spec.HostConfig.CapDrop, ReadonlyRootfs: c.Spec.HostConfig.ReadonlyRootfs, CPUWeight: shared.CPUWeight(c.Spec.HostConfig.CPUShares), CPUQuota: shared.CPUQuota(c.Spec.HostConfig.NanoCPUs), Hostname: c.Spec.Hostname, Domainname: c.Spec.Domainname, DNSConfig: c.Spec.HostConfig.DNSConfig, ShmSize: c.Spec.HostConfig.ShmSize, PidsLimit: c.Spec.HostConfig.PidsLimit, Memory: c.Spec.HostConfig.Memory, ID: c.ID, User: user, Args: append(append([]string{}, command.Entrypoint...), command.Cmd...), Env: imageEnvironment(img.Config.Env, c.Spec.Env), WorkingDir: wd}
+	if c.Spec.OpenStdin {
+		req.StdinID = c.inputPipe().id
+	}
 	if img.Disk != "" {
 		req.Image = img.ID
 	}
