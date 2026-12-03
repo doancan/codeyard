@@ -373,6 +373,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "unexpected import resources")
 			return
 		}
+		if port, set := s.Labels[domainPortLabel]; set {
+			if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+				problem(w, 400, domainPortLabel+" must be a TCP port between 1 and 65535")
+				return
+			}
+		}
 		if name, set := s.Labels[httpsNameLabel]; set && !validHTTPSName(name) {
 			problem(w, 400, httpsNameLabel+" must contain a valid relative DNS name")
 			return
@@ -1080,6 +1086,12 @@ func serve(root string, args []string) error {
 	}
 	if err := e.loadNetworks(); err != nil {
 		return err
+	}
+	router, err := startDomainRouter(e)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "start domain router:", err)
+	} else {
+		defer router.close()
 	}
 	server := http.Server{Handler: e, ReadHeaderTimeout: 10 * time.Second}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
