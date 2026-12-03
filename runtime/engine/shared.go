@@ -187,6 +187,12 @@ func (m *sharedMachine) release() {
 	defer m.mu.Unlock()
 	m.active--
 	if m.active == 0 && !m.closed {
+		if m.dataDir != "" {
+			// A dedicated group lives as long as its last workload or
+			// offline filesystem operation. Its next boot reads VM settings.
+			m.stopLocked()
+			return
+		}
 		cmd := m.cmd
 		var timer *time.Timer
 		timer = time.AfterFunc(time.Minute, func() {
