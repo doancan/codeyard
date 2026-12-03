@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Test managed BuildKit with a registry that shuts down after the engine pulls its fixture."""
+import argparse
+import gzip
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import threading
+
+
+def encode(value):
+    return json.dumps(value, separators=(",", ":")).encode()
+
+
+def digest(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def image(blobs, architecture):
+    def add(media, data):
+        key = digest(data)
+        blobs[key] = (media, data)
+        return {"mediaType": media, "size": len(data), "digest": key}
+
+    stream = io.BytesIO()
+    marker = architecture.encode()
+    with tarfile.open(fileobj=stream, mode="w") as tar:
+        entry = tarfile.TarInfo("platform-marker")
+        entry.size = len(marker)
+        tar.addfile(entry, io.BytesIO(marker))
+    raw = stream.getvalue()
+    layer = add("application/vnd.oci.image.layer.v1.tar+gzip", gzip.compress(raw, mtime=0))
+    config = add("application/vnd.oci.image.config.v1+json", encode({
+        "architecture": architecture, "os": "linux", "rootfs": {"type": "layers", "diff_ids": [digest(raw)]},
+    }))
+    media = "application/vnd.oci.image.manifest.v1+json"
+    return add(media, encode({"schemaVersion": 2, "mediaType": media, "config": config, "layers": [layer]}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("disposable_store", type=Path)
+    args = parser.parse_args()
+    runtime = str(args.runtime.resolve())
+    store = args.disposable_store.resolve()
+    env = os.environ.copy()
+    env.pop("DOCKER_CONTEXT", None)
+    env.update(CODEYARD_RUNTIME_STORE=str(store), DOCKER_HOST=f"unix://{store}/docker.sock")
+
+    def run(*cmd):
+        return subprocess.check_output(cmd, env=env, text=True).strip()
+
+    blobs = {}
+    manifest = image(blobs, "arm64")["digest"]
+
+    class Registry(BaseHTTPRequestHandler):
+        def answer(self, body):
+            key = self.path.rsplit("/", 1)[-1]
+            if self.path == "/v2/":
+                media, data = "application/json", b"{}"
+            elif self.path.startswith("/v2/test/base/") and (key == "fixture" or key in blobs):
+                media, data = blobs[manifest if key == "fixture" else key]
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", media)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Docker-Content-Digest", digest(data))
+            self.end_headers()
+            if body:
+                self.wfile.write(data)
+
+        def do_GET(self):
+            self.answer(True)
+
+        def do_HEAD(self):
+            self.answer(False)
+
+        def log_message(self, *_):
+            pass
+
+    try:
+        run(runtime, "info")
+        run("docker", "tag", "alpine:3.22.8", "cy-digest-runner:local")
+        with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+            repo = f"127.0.0.1:{server.server_port}/test/base"
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                run("docker", "pull", "--platform", "linux/arm64", repo + ":fixture")
+            finally:
+                server.shutdown()
+                thread.join()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "Dockerfile").write_text(
+                'ARG BASE\nFROM ${BASE} AS fetched\nFROM cy-digest-runner:local\n'
+                'COPY --from=fetched /platform-marker /observed\nCMD ["cat","/observed"]\n'
+            )
+            for ref in [repo + "@" + manifest, repo + ":arbitrary@" + manifest]:
+                run(runtime, "build", "--builder", "buildkit", "--build-arg", "BASE=" + ref, "-t", "cy-digest-result:test", directory)
+                observed = run(runtime, "run", "--rm", "--network", "none", "cy-digest-result:test")
+                assert observed == "arm64", (ref, observed)
+                print(f"{ref} returned {observed} with the registry stopped", flush=True)
+    finally:
+        subprocess.run([runtime, "shutdown"], env=env, check=False)
+
+
+if __name__ == "__main__":
+    main()

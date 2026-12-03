@@ -105,8 +105,13 @@ func TestPrivateRegistryPull(t *testing.T) {
 	if err != nil || pushed != original.String() {
 		t.Fatalf("pushed %s, expected %s: %v", pushed, original, err)
 	}
-	if ok, err := prepareBuildSources(t.TempDir(), dir); ok || err != nil {
-		t.Fatalf("published or pulled tag selected as local: %v, %v", ok, err)
+	input = t.TempDir()
+	if ok, err := prepareBuildSources(input, dir); !ok || err != nil {
+		t.Fatalf("missing digest policy: %v, %v", ok, err)
+	}
+	data, err = os.ReadFile(filepath.Join(input, "sources.json"))
+	if err != nil || strings.Contains(string(data), target.Name()) || strings.Contains(string(data), ref.Name()) {
+		t.Fatalf("published or pulled tag selected as local: %s, %v", data, err)
 	}
 	alias := target.Context().Tag("unpublished")
 	if _, err := tagImage(dir, target.Name(), alias); err != nil {

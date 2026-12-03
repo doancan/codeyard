@@ -141,7 +141,12 @@ func TestBuildSourcesFromLegacyTagsRequireMatchingHistory(t *testing.T) {
 	if err := atomicJSON(path, record); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := prepareBuildSources(t.TempDir(), dir); found || err != nil {
-		t.Fatalf("accepted reassigned legacy tag: %v, %v", found, err)
+	input = t.TempDir()
+	if found, err := prepareBuildSources(input, dir); !found || err != nil {
+		t.Fatalf("lost immutable source: %v, %v", found, err)
+	}
+	data, err = os.ReadFile(filepath.Join(input, "sources.json"))
+	if err != nil || strings.Contains(string(data), "docker-image://docker.io/library/legacy-base:test") {
+		t.Fatalf("accepted reassigned legacy tag: %s, %v", data, err)
 	}
 }
