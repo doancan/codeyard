@@ -180,7 +180,7 @@ setup_workload_terminal
         guest = guest / "x86_64"
     args, resources = qemu_args(kubernetes, x86=x86)
     if not kubernetes and os.environ.get("CODEYARD_RUNTIME_BUILDER") != "1":
-        args += ["-device", "qemu-xhci,id=cyusb", "-qmp", "unix:../usb.sock,server=on,wait=off"]
+        add_usb_controller(args)
         entries["codeyard-setup"] += "setup_workload_usb\n"
     network_fds = ()
     if os.environ.get("CODEYARD_RUNTIME_DEFAULT_NAT") == "1":
@@ -318,6 +318,10 @@ def qemu_args(kubernetes=False, x86=False):
     return args, resources
 
 
+def add_usb_controller(args):
+    args += ["-device", "qemu-xhci,id=cyusb", "-qmp", "unix:../usb.sock,server=on,wait=off"]
+
+
 def shared_guest(stage, control):
     store = Path(os.environ.get("CODEYARD_RUNTIME_GUEST_DATA") or os.environ["CODEYARD_RUNTIME_STORE"])
     args, resources = qemu_args()
@@ -336,6 +340,9 @@ def shared_guest(stage, control):
             fs += ",readonly=on"
         args += ["-fsdev", fs, "-device", f"virtio-9p-pci,fsdev={tag},mount_tag=codeyard-{tag}"]
     entries = {"codeyard-shared": "", "codeyard-shared-serial": "", "codeyard-args": "set -- shared\n"}
+    if usb_owner := os.environ.get("CODEYARD_RUNTIME_USB_OWNER"):
+        add_usb_controller(args)
+        entries["codeyard-usb-owner"] = usb_owner
     if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
         entries["codeyard-file-port"] = ""
     entries["codeyard-root-bytes"] = str(max(2, resources.get("diskGiB", 2)) << 30)
