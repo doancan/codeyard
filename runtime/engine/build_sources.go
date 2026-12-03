@@ -84,7 +84,7 @@ func readIndexContexts(contexts map[string]string, archive string, r imageRecord
 
 // Snapshot immutable blobs into the read-only build input. Only image source
 // operations are converted, so Dockerfile stage names keep their usual meaning.
-func prepareBuildSources(input, dir string) (bool, error) {
+func prepareBuildSources(input, dir string, request buildSourceRequest) (bool, error) {
 	refs, err := readImageRecords(dir, true)
 	if err != nil {
 		return false, err
@@ -207,6 +207,7 @@ func prepareBuildSources(input, dir string) (bool, error) {
 		return false, nil
 	}
 	if len(contexts) > 0 {
+		request.addIndexAliases(contexts, filepath.Join(input, "context.tar"))
 		var options strings.Builder
 		for _, key := range slices.Sorted(maps.Keys(contexts)) {
 			options.WriteString("context:" + key + "=" + contexts[key] + "\n")

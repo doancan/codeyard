@@ -130,7 +130,7 @@ func TestBuildSourcesFromLegacyTagsRequireMatchingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := t.TempDir()
-	if found, err := prepareBuildSources(input, dir); !found || err != nil {
+	if found, err := prepareBuildSources(input, dir, buildSourceRequest{}); !found || err != nil {
 		t.Fatalf("missing legacy tag: %v, %v", found, err)
 	}
 	data, err := os.ReadFile(filepath.Join(input, "sources.json"))
@@ -142,11 +142,29 @@ func TestBuildSourcesFromLegacyTagsRequireMatchingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	input = t.TempDir()
-	if found, err := prepareBuildSources(input, dir); !found || err != nil {
+	if found, err := prepareBuildSources(input, dir, buildSourceRequest{}); !found || err != nil {
 		t.Fatalf("lost immutable source: %v, %v", found, err)
 	}
 	data, err = os.ReadFile(filepath.Join(input, "sources.json"))
 	if err != nil || strings.Contains(string(data), "docker-image://docker.io/library/legacy-base:test") {
 		t.Fatalf("accepted reassigned legacy tag: %s, %v", data, err)
+	}
+}
+
+func TestDockerfileIndexAliasesStayWithinCachedRepositoryAndPlatform(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("1", 64)
+	const repo = "registry.example/team/image"
+	contexts := map[string]string{repo + "@" + digest + "::linux/arm64": "base"}
+	source := "FROM scratch\n" +
+		"COPY --from=" + repo + ":copy@" + digest + " /src /dst\n" +
+		"RUN --mount=from=" + repo + ":mount@" + digest + ",target=/src true\n" +
+		"COPY --from=registry.example/other/image:copy@" + digest + " /src /other\n"
+	request := buildSourceRequest{platform: "linux/arm64"}
+	if err := request.dockerfileAliases(contexts, strings.NewReader(source)); err != nil {
+		t.Fatal(err)
+	}
+	if len(contexts) != 3 || contexts[repo+":copy@"+digest+"::linux/arm64"] != "base" ||
+		contexts[repo+":mount@"+digest+"::linux/arm64"] != "base" {
+		t.Fatalf("unexpected index aliases: %v", contexts)
 	}
 }

@@ -109,12 +109,13 @@ def main():
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "Dockerfile").write_text(
-                'ARG BASE\nARG SOURCE_PLATFORM\nFROM --platform=${SOURCE_PLATFORM} ${BASE} AS fetched\n'
+                'ARG REPO_AND_TAG\nARG PIN\nARG SOURCE_PLATFORM\nFROM --platform=${SOURCE_PLATFORM} ${REPO_AND_TAG}@${PIN} AS fetched\n'
                 'FROM cy-digest-runner:local\nCOPY --from=fetched /platform-marker /observed\nCMD ["cat","/observed"]\n'
             )
 
             def build(ref, architecture):
-                return [runtime, "build", "--builder", "buildkit", "--build-arg", "BASE=" + ref,
+                name, pin = ref.split("@")
+                return [runtime, "build", "--builder", "buildkit", "--build-arg", "REPO_AND_TAG=" + name, "--build-arg", "PIN=" + pin,
                         "--build-arg", "SOURCE_PLATFORM=linux/" + architecture, "-t", "cy-digest-result:test", directory]
 
             with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
@@ -125,7 +126,7 @@ def main():
                     run("docker", "pull", "--platform", "linux/arm64", repo + ":fixture")
                     run("docker", "pull", "--platform", "linux/arm64", repo + ":multi")
                     # The host can pull here. The worker's loopback cannot reach this registry.
-                    proc = subprocess.run(build(repo + "@" + index_digest, "amd64"), env=env,
+                    proc = subprocess.run(build(repo + ":never-pulled@" + index_digest, "amd64"), env=env,
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     assert proc.returncode and "connection refused" in proc.stdout, proc.stdout
                     run("docker", "pull", "--platform", "linux/amd64", repo + ":multi")
@@ -136,7 +137,8 @@ def main():
                     thread.join()
             pins = [(repo + "@" + manifest, "arm64"), (repo + ":arbitrary@" + manifest, "arm64")]
             for arch in ("arm64", "amd64"):
-                pins += [(repo + "@" + index_digest, arch), (repo + ":multi@" + index_digest, arch)]
+                pins += [(repo + "@" + index_digest, arch), (repo + ":multi@" + index_digest, arch),
+                         (repo + ":never-pulled@" + index_digest, arch)]
             pins.append((repo + "@" + changed_digest, "arm64"))
             for ref, arch in pins:
                 run(*build(ref, arch))
