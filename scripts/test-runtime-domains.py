@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Route two container hostnames through one HTTP and one TLS port."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -10,16 +11,22 @@ import sys
 import tempfile
 import time
 
-bundle = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("bundle", type=Path)
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--linux-system-dns", action="store_true", help="use the runtime listener on port 53 in a private mount namespace")
+mode.add_argument("--linux-resolved", action="store_true", help="use the active systemd-resolved stub on 127.0.0.53")
+args = parser.parse_args()
+bundle = args.bundle.resolve()
 cli = bundle / "codeyard-runtime"
-linux_resolver = sys.argv[2:] == ["--linux-system-dns"]
 
-def lookup(port, name, kind, tcp=False):
+
+def lookup(port, name, kind, tcp=False, server="127.0.0.1"):
     qname = b"".join(bytes([len(label)]) + label.encode() for label in name.split(".")) + b"\0"
     packet = struct.pack("!6H", 41, 256, 1, 0, 0, 0) + qname + struct.pack("!HH", kind, 1)
     with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
         sock.settimeout(3)
-        sock.connect(("127.0.0.1", port))
+        sock.connect((server, port))
         if tcp:
             sock.sendall(struct.pack("!H", len(packet)) + packet)
             with sock.makefile("rb") as stream:
@@ -85,7 +92,7 @@ exec nc -ll -p 8080 -e /tmp/serve""", token)
             ca = info["CA"]
             with socket.socket() as available:
                 available.bind(("127.0.0.1", 0))
-                dns = 53 if linux_resolver else available.getsockname()[1]
+                dns = 53 if args.linux_system_dns else available.getsockname()[1]
             assert json.loads(run(cli, "domains", "dns").stdout)["Port"] == 0
             assert json.loads(run(cli, "domains", "dns", str(dns)).stdout)["Port"] == dns
             with socket.socket(type=socket.SOCK_DGRAM) as used:
@@ -104,23 +111,33 @@ exec nc -ll -p 8080 -e /tmp/serve""", token)
                     assert lookup(dns, name, 1, tcp) == (0, "127.0.0.1")
                     assert lookup(dns, name, 28, tcp) == (0, "::1")
                     assert lookup(dns, name, 16, tcp) == (0, None)
-            if linux_resolver or sys.platform == "darwin":
+            if args.linux_resolved:
+                assert json.loads(run(cli, "domains", "dns", "off").stdout)["Port"] == 0
+                for host in ("one.localhost", "api.demo.localhost"):
+                    for kind, address in ((1, "127.0.0.1"), (28, "::1")):
+                        assert lookup(53, host, kind, server="127.0.0.53") == (0, address)
+            if args.linux_system_dns or args.linux_resolved or sys.platform == "darwin":
                 # A private mount namespace lets glibc use the runtime DNS server
                 # without touching the host/container resolver configuration.
                 prefix = []
-                if linux_resolver:
+                if args.linux_system_dns or args.linux_resolved:
                     resolv = Path(store) / "resolv.conf"
-                    resolv.write_text("nameserver 127.0.0.1\noptions timeout:1 attempts:1\n")
+                    address = "127.0.0.53" if args.linux_resolved else "127.0.0.1"
+                    resolv.write_text(f"nameserver {address}\noptions timeout:1 attempts:1\n")
                     prefix = ["unshare", "--mount", "--propagation", "private", "sh", "-ec",
                               'mount --bind "$1" /etc/resolv.conf; shift; exec "$@"', "sh", str(resolv)]
-                run(*prefix, sys.executable, "-c", """
+                for host, body in (("one.localhost", "dedicated"), ("api.demo.localhost", "shared")):
+                    run(*prefix, sys.executable, "-c", """
 import http.client, ssl, sys
-c = http.client.HTTPSConnection("api.demo.localhost", int(sys.argv[1]), timeout=4,
-                                context=ssl.create_default_context(cafile=sys.argv[2]))
+host, port, ca, body = sys.argv[1:]
+c = http.client.HTTPSConnection(host, int(port), timeout=4, context=ssl.create_default_context(cafile=ca))
 c.request("GET", "/")
 r = c.getresponse()
-assert r.status == 200 and r.read().strip() == b"shared"
-""", str(https), ca)
+assert r.status == 200 and r.read().strip() == body.encode()
+""", host, str(https), ca, body)
+            if args.linux_resolved:
+                print("systemd-resolved returned loopback A/AAAA and both VMs served HTTPS with Codeyard DNS off")
+                run(cli, "domains", "dns", str(dns))
             assert json.loads(run(cli, "domains", "set", "--http", str(http)).stdout)["HTTPS"] == https
             assert run(cli, "domains", "set", "--http", "0", check=False).returncode
             assert configure(http, busy, check=False).returncode
