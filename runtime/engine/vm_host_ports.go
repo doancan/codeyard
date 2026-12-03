@@ -34,7 +34,8 @@ func (s localService) close() {
 }
 
 func publishVMHostPorts(socket, container string, done <-chan struct{}) {
-	go exposeHostLoopback(socket, container, done)
+	go exposeHostLoopback(socket, container, done, false)
+	go exposeHostLoopback(socket, container, done, true)
 	knownUDP := map[uint64]shared.UDPSocket{}
 	publishGuestServices(socket, done, time.Second, func(ctx context.Context) (map[servicePort]serviceTarget, error) {
 		result, err := sendWorkloadControl(ctx, socket, container, shared.Control{Action: "listeners"})
