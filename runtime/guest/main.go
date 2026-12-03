@@ -227,6 +227,10 @@ func main() {
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == "grow-root":
 		err = growMountedRoot(os.Args[2])
+	case len(os.Args) == 3 && os.Args[1] == "usb-serial-hook":
+		err = sendSerialDirectory(os.Args[2])
+	case len(os.Args) == 2 && os.Args[1] == "usb-serial-receive":
+		err = receiveSerialDirectory()
 	case len(os.Args) == 2 && os.Args[1] == "usb-serial-nodes":
 		err = mirrorUSBSerialNodes()
 	case len(os.Args) == 2 && os.Args[1] == "mount-tmpfs":
