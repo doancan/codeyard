@@ -215,6 +215,9 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 		return err
 	}
 	globalEnv := nativePlatformArgs(wanted, *selected, overrides)
+	if err := checkNativeEnvironment(globalEnv); err != nil {
+		return err
+	}
 	lex := dockerfileExpansion{shell.NewLex(tree.EscapeToken), &remaining}
 	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
 		record.logMessage(fmt.Sprintf("line %d: %s", nodes[0].StartLine, nodes[0].Original))
@@ -336,6 +339,9 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 			base, err := readImage(dir, stage.base)
 			if err != nil {
 				return nil, fmt.Errorf("resolve local FROM %q: %w", stage.base, err)
+			}
+			if err := checkNativeEnvironment(base.Config.Env); err != nil {
+				return nil, fmt.Errorf("line %d: %w", stage.from.StartLine, err)
 			}
 			bases[stage.id] = base
 			triggers = base.Config.OnBuild
