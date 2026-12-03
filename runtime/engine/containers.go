@@ -46,7 +46,8 @@ func (m mount) subpath() string {
 }
 
 type hostConfig struct {
-	Tmpfs map[string]string `json:",omitempty"`
+	ExtraHosts []string          `json:",omitempty"`
+	Tmpfs      map[string]string `json:",omitempty"`
 	shared.DNSConfig
 	ShmSize                                int64
 	CPUShares                              int64 `json:"CpuShares"`
@@ -558,6 +559,7 @@ func (e *engine) start(c *container) (err error) {
 	}
 	settings["CodeyardCapDrop"] = c.Spec.HostConfig.CapDrop
 	settings["CodeyardNoNewPrivileges"] = len(c.Spec.HostConfig.SecurityOpt) != 0
+	settings["CodeyardExtraHosts"] = c.Spec.HostConfig.ExtraHosts
 	settings["CodeyardHostname"], settings["CodeyardDomainname"] = c.Spec.Hostname, c.Spec.Domainname
 	if c.Spec.HostConfig.Configured() {
 		settings["CodeyardDNS"] = c.Spec.HostConfig.DNSConfig

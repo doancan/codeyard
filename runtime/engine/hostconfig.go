@@ -1,6 +1,7 @@
 package main
 
 import (
+	"codeyard/runtime/shared"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -49,11 +50,16 @@ func (h *hostConfig) UnmarshalJSON(data []byte) error {
 				return fmt.Errorf("shared memory size must be nonnegative")
 			}
 			continue
-		case "RestartPolicy", "Init", "PidsLimit", "Dns", "DnsOptions", "DnsSearch":
+		case "ExtraHosts", "RestartPolicy", "Init", "PidsLimit", "Dns", "DnsOptions", "DnsSearch":
 			continue
 		}
 		if specified(v) {
 			return fmt.Errorf("unsupported host configuration: %s", key)
+		}
+	}
+	for _, entry := range known.ExtraHosts {
+		if err := validateExtraHost(entry); err != nil {
+			return err
 		}
 	}
 	for _, server := range known.DNS {
@@ -90,6 +96,11 @@ func validateNanoCPUs(n int64) error {
 		return fmt.Errorf("CPU limit must be between 0.01 and 1 CPU")
 	}
 	return nil
+}
+
+func validateExtraHost(entry string) error {
+	_, _, err := shared.SplitExtraHost(entry)
+	return err
 }
 
 func validateCPUShares(n int64) error {

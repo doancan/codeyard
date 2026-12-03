@@ -209,7 +209,7 @@ setup_workload_terminal() {
 }
 if [ -f /codeyard-default-nat ]; then
     /codeyard-agent prepare-nat-hosts
-elif [ ! -f /codeyard-offline ] && [ ! -f /codeyard-project-hosts ]; then
+elif [ ! -f /codeyard-project-hosts ]; then
     /codeyard-agent host-gateway
 fi
 setup_kubernetes() {

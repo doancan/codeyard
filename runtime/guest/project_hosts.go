@@ -20,6 +20,7 @@ type projectHosts struct {
 	dir, gateway string
 	previous     os.FileInfo
 	keepNAT      bool
+	extraHosts   []string
 }
 
 // A shared directory can briefly return ENOENT or ESTALE after a host-side
@@ -43,6 +44,11 @@ func (h *projectHosts) refresh() error {
 	if h.gateway != "" && (h.keepNAT || bytes.Count(contents, []byte("\n")) > 2) && !bytes.Contains(contents, []byte(" host.docker.internal\n")) {
 		contents = append(contents, []byte(h.gateway+" host.docker.internal\n")...)
 	}
+	extra, err := extraHostRows(h.extraHosts, h.gateway)
+	if err != nil {
+		return err
+	}
+	contents = append([]byte(extra), contents...)
 	next := filepath.Join(h.dir, ".staging", "hosts")
 	if err = os.WriteFile(next, contents, 0644); err != nil {
 		return err
@@ -135,7 +141,11 @@ func watchProjectHosts() error {
 		return err
 	}
 	defer source.Close()
-	h := projectHosts{source: source, dir: projectHostsDir, gateway: dedicatedProjectGateway(), keepNAT: defaultNAT()}
+	extra, err := dedicatedExtraHosts()
+	if err != nil {
+		return err
+	}
+	h := projectHosts{extraHosts: extra, source: source, dir: projectHostsDir, gateway: dedicatedProjectGateway(), keepNAT: defaultNAT()}
 
 	h.watch(context.Background())
 	return nil
@@ -158,7 +168,11 @@ func setupProjectHosts() error {
 		return err
 	}
 	defer source.Close()
-	h := projectHosts{source: source, dir: projectHostsDir, gateway: dedicatedProjectGateway(), keepNAT: defaultNAT()}
+	extra, err := dedicatedExtraHosts()
+	if err != nil {
+		return err
+	}
+	h := projectHosts{extraHosts: extra, source: source, dir: projectHostsDir, gateway: dedicatedProjectGateway(), keepNAT: defaultNAT()}
 
 	if err = h.initialize(); err != nil {
 		return err
@@ -192,12 +206,12 @@ func setupProjectHosts() error {
 	return watcher.Process.Release()
 }
 
-func sharedProjectHosts(ctx context.Context, source, bundle, gateway string) (string, func(), error) {
+func sharedProjectHosts(ctx context.Context, source, bundle, gateway string, extra []string) (string, func(), error) {
 	root, err := os.OpenRoot(source)
 	if err != nil {
 		return "", nil, err
 	}
-	h := projectHosts{source: root, dir: filepath.Join(bundle, "project-hosts"), gateway: gateway}
+	h := projectHosts{extraHosts: extra, source: root, dir: filepath.Join(bundle, "project-hosts"), gateway: gateway}
 	if err = h.initialize(); err != nil {
 		root.Close()
 		return "", nil, err

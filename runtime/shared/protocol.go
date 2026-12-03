@@ -113,6 +113,7 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	ExtraHosts           []string `json:",omitempty"`
 	OmitBridgeIPv4       bool     `json:",omitempty"`
 	IsolatePeers         bool     `json:",omitempty"`
 	ProjectMTU           int      `json:",omitempty"`
