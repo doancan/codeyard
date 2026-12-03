@@ -18,8 +18,16 @@ import (
 
 // Load only the public certificate. Trust management must work with the engine
 // stopped and must never create a key or copy one to an OS trust directory.
-func domainCertificate(root string, installing bool) (*x509.Certificate, error) {
-	file, err := os.OpenFile(filepath.Join(root, "https-ca", "ca.pem"), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+func domainCertificate(root, zone string, installing bool) (*x509.Certificate, error) {
+	directory, name := "https-ca", "Codeyard Local Runtime CA"
+	switch zone {
+	case aliasZone:
+		directory, name = aliasCADir, "Codeyard Local Domain CA"
+	case "localhost":
+	default:
+		return nil, fmt.Errorf("unsupported runtime CA zone %q", zone)
+	}
+	file, err := os.OpenFile(filepath.Join(root, directory, "ca.pem"), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("read the runtime CA (enable local HTTPS first): %w", err)
 	}
@@ -47,12 +55,12 @@ func domainCertificate(root string, installing bool) (*x509.Certificate, error) 
 	if err != nil {
 		return nil, err
 	}
-	if !cert.IsCA || cert.Subject.CommonName != "Codeyard Local Runtime CA" || cert.CheckSignatureFrom(cert) != nil {
+	if !cert.IsCA || cert.Subject.CommonName != name || cert.CheckSignatureFrom(cert) != nil {
 		return nil, errors.New("invalid Codeyard runtime CA")
 	}
 	if installing {
-		if !cert.MaxPathLenZero || !cert.PermittedDNSDomainsCritical || !slices.Equal(cert.PermittedDNSDomains, []string{"localhost"}) {
-			return nil, errors.New("the runtime CA must be constrained to localhost")
+		if !cert.MaxPathLenZero || !cert.PermittedDNSDomainsCritical || !slices.Equal(cert.PermittedDNSDomains, []string{zone}) {
+			return nil, fmt.Errorf("the runtime CA must be constrained to %s", zone)
 		}
 		now := time.Now()
 		if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {

@@ -348,8 +348,11 @@ func domainsCLI(root string, args []string) error {
 		method = "PUT"
 		switch args[0] {
 		case "trust", "untrust":
-			if len(args) != 1 {
-				return fmt.Errorf("usage: codeyard-runtime domains %s", args[0])
+			zone := "localhost"
+			if len(args) == 2 {
+				zone = args[1]
+			} else if len(args) != 1 {
+				return fmt.Errorf("usage: codeyard-runtime domains %s [localhost|codeyard.local]", args[0])
 			}
 			if runtime.GOOS != "linux" {
 				return fmt.Errorf("system CA installation is currently supported on Linux")
@@ -358,7 +361,7 @@ func domainsCLI(root string, args []string) error {
 				return fmt.Errorf("system CA changes require administrator privileges; run as root with CODEYARD_RUNTIME_STORE set to %s", root)
 			}
 			install := args[0] == "trust"
-			cert, err := domainCertificate(root, install)
+			cert, err := domainCertificate(root, zone, install)
 			if err != nil {
 				return err
 			}
