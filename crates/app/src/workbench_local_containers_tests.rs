@@ -713,6 +713,16 @@ fn builds_page_shows_persisted_success_and_failure(cx: &mut gpui::TestAppContext
 #[gpui::test]
 #[ignore = "requires packaged runtime helpers, Docker CLI, Grype database and a disposable runtime store"]
 fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppContext) {
+    check_retagged_build(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "requires packaged runtime helpers, Docker CLI and a disposable runtime store"]
+fn legacy_build_layers_follow_local_image_id(cx: &mut gpui::TestAppContext) {
+    check_retagged_build(cx, true);
+}
+
+fn check_retagged_build(cx: &mut gpui::TestAppContext, legacy: bool) {
     let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
     assert!(!store.exists());
     let dir = tempfile::tempdir().unwrap();
@@ -722,6 +732,12 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
     let build = std::process::Command::new(engine).args(["build-native", "-t", "security:local"]).arg(dir.path()).output().unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let id = String::from_utf8(build.stdout).unwrap().trim().to_owned();
+    if legacy {
+        let path = store.join("build-history.json");
+        let mut records: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(records[0].as_object_mut().unwrap().remove("Layers").is_some());
+        std::fs::write(path, serde_json::to_vec(&records).unwrap()).unwrap();
+    }
     request(Request::Boot).unwrap();
     let docker = |args: &[&str]| {
         let out = std::process::Command::new("docker")
@@ -772,6 +788,15 @@ fn build_security_scans_the_original_output_after_retag(cx: &mut gpui::TestAppCo
     press(cx, layer_button);
     check_layers(cx);
     press(cx, layer_button);
+    if legacy {
+        docker(&["rmi", "original:local"]);
+        wb.update(cx, |w, cx| w.local_request(Request::Refresh, cx));
+        crate::qa_integration_tests::wait_secs(cx, 15, "original removed and legacy layers unavailable", |cx| {
+            wb.read_with(cx, |w, _| w.remote.docker.local.inventory.as_ref().is_some_and(|i| i.builds.len() == 1 && i.images.iter().all(|r| r.id != id)))
+                && cx.update(|win, app| crate::a11y_controls::snapshot(win, app).iter().all(|c| !c.label.starts_with("Image layers")))
+        });
+        return;
+    }
     press(cx, Box::leak(format!("build-security-{record}").into_boxed_str()));
     crate::qa_integration_tests::wait_secs(cx, 15, "scan control", |cx| cx.debug_bounds("image-scan").is_some());
     press(cx, "image-scan");

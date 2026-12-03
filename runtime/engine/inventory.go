@@ -206,6 +206,7 @@ func (e *engine) inventory() (inventory, error) {
 	if err != nil {
 		return result, err
 	}
+	resolveLocalBuildLayers(filepath.Join(e.root, "images"), result.Builds, images)
 	named := map[string]bool{base.ID: true}
 	for _, image := range images {
 		if image.Reference != "" {
