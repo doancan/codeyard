@@ -303,6 +303,8 @@ func main() {
 		}
 	case len(os.Args) == 2 && (os.Args[1] == "shared" || os.Args[1] == "shared-serial"):
 		err = sharedGuest(os.Args[1] == "shared-serial")
+	case len(os.Args) == 5 && os.Args[1] == "network-relay":
+		err = networkRelay(os.Args[2], os.Args[3], os.Args[4])
 	case len(os.Args) == 3 && os.Args[1] == "udp-relay":
 		err = relayUDP(os.Args[2])
 	case len(os.Args) == 3 && os.Args[1] == "relay":

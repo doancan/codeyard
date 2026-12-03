@@ -134,9 +134,49 @@ func (b *projectBridge) attachTrunk(tag uint16, mtu int) error {
 	}
 	return b.ns.handle.LinkSetUp(link)
 }
-func attachNetwork(container, peer string, primary shared.Attachment, extra []shared.Attachment) (string, func(), error) {
+
+// Host-mode applications share one namespace, separate from the guest agent
+// and project trunks. The final participant releases its private NAT interface.
+var hostNetworkNS *networkNS
+var hostParticipants int
+
+func attachNetwork(container, peer string, host bool, primary shared.Attachment, extra []shared.Attachment) (string, func(), error) {
 	projectMu.Lock()
 	defer projectMu.Unlock()
+	if host {
+		if peer != "" && (hostNetworkNS == nil || activeNet[peer] != hostNetworkNS) {
+			return "", nil, fmt.Errorf("host network peer has stopped")
+		}
+		if hostNetworkNS == nil {
+			ns, err := newNetworkNS("container")
+			if err != nil {
+				return "", nil, err
+			}
+			// Within the reserved uplink range, outside the router slot pool.
+			err = ns.attachInterface(shared.Attachment{Network: "host", Address: "10.239.255.250", Gateway: "10.239.255.249", Prefix: 30})
+			if err != nil {
+				ns.close()
+				return "", nil, err
+			}
+			hostNetworkNS = ns
+		}
+		hostParticipants++
+		activeNet[container] = hostNetworkNS
+		return fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), hostNetworkNS.fd), func() {
+			projectMu.Lock()
+			defer projectMu.Unlock()
+			delete(activeNet, container)
+			hostParticipants--
+			if hostParticipants == 0 {
+				for _, p := range hostNetworkNS.ports {
+					_ = hostNetworkNS.handle.LinkDel(p.link)
+					p.release()
+				}
+				hostNetworkNS.close()
+				hostNetworkNS = nil
+			}
+		}, nil
+	}
 	if peer != "" {
 		target := activeNet[peer]
 		if target == nil {
@@ -195,7 +235,7 @@ func changeNetwork(id string, op *shared.Control) error {
 	projectMu.Lock()
 	defer projectMu.Unlock()
 	ns := activeNet[id]
-	if ns == nil || ns.handle == nil || op.Attachment == nil {
+	if ns == nil || ns == hostNetworkNS || ns.handle == nil || op.Attachment == nil {
 		return fmt.Errorf("no active project namespace or attachment")
 	}
 	for i, port := range ns.ports {
@@ -372,9 +412,9 @@ func (ns *networkNS) attachInterface(ep shared.Attachment) error {
 	return nil
 }
 
-func forwardSharedPort(conn *os.File, container string, port uint16, udp bool) {
+func forwardSharedPort(conn *os.File, req shared.Request) {
 	projectMu.Lock()
-	network := activeNet[container]
+	network := activeNet[req.ID]
 	if network == nil {
 		projectMu.Unlock()
 		return
@@ -386,11 +426,18 @@ func forwardSharedPort(conn *os.File, container string, port uint16, udp bool) {
 	}
 	ns := os.NewFile(uintptr(fd), "container-network")
 	defer ns.Close()
-	relay := "relay"
-	if udp {
-		relay = "udp-relay"
+	protocol := "tcp4"
+	if req.UDP {
+		protocol = "udp4"
 	}
-	cmd := exec.Command("/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", relay, strconv.Itoa(int(port)))
+	if req.ForwardIPv6 {
+		protocol = protocol[:3] + "6"
+	}
+	scope := "loopback"
+	if req.ForwardWildcard {
+		scope = "interface"
+	}
+	cmd := exec.Command("/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", "network-relay", protocol, scope, strconv.Itoa(int(req.Forward)))
 	cmd.ExtraFiles = []*os.File{ns}
 	cmd.Stdin, cmd.Stdout = conn, conn
 	if _, err := conn.Write([]byte{1}); err != nil {
