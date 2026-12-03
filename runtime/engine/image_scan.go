@@ -72,10 +72,6 @@ func scanCLI(root string, args []string) error {
 	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return errors.New("usage: codeyard-runtime scan [--history] IMAGE")
 	}
-	scanner, err := exec.LookPath("grype")
-	if err != nil {
-		return errors.New("install Grype and add grype to PATH to scan local images")
-	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
@@ -89,8 +85,15 @@ func scanCLI(root string, args []string) error {
 	if err != nil {
 		return fmt.Errorf("export local image %q: %w", args[0], err)
 	}
+	scanner, err := scanExecutable(root)
+	if err != nil {
+		return err
+	}
 	report := filepath.Join(stage, "report.json")
 	cmd := exec.Command(scanner, "docker-archive:"+archive, "-o", "json", "--file", report)
+	if _, configured := os.LookupEnv("GRYPE_CHECK_FOR_APP_UPDATE"); !configured {
+		cmd.Env = append(os.Environ(), "GRYPE_CHECK_FOR_APP_UPDATE=false")
+	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("Grype scan: %w", err)
