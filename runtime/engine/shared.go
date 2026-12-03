@@ -342,6 +342,16 @@ func (e *engine) startShared(c *container, h hostConfig, files []shared.Volume) 
 		release()
 		return err
 	}
+	if runtime.GOOS == "linux" && c.PeerGroup == c.ID {
+		monitor := filepath.Join(filepath.Dir(vm.socket), "usb.sock")
+		if err := e.releaseUSBRun(nil, monitor); err != nil {
+			conn.Close()
+			file.Close()
+			vm.release()
+			release()
+			return err
+		}
+	}
 	req.ReportPrepared = vm.supportsPrepared
 	if req.HostNetwork && !vm.supportsHostNetwork {
 		err = fmt.Errorf("the shared guest does not support host networking")

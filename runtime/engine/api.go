@@ -664,9 +664,13 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 			problem(w, 409, "USB changes require a running dedicated Linux application container")
 			return
 		}
-		monitor, done := filepath.Join(filepath.Dir(c.control), "usb.sock"), c.done
+		c.usbRequested = true
+		target := usbAssignment{monitor: filepath.Join(filepath.Dir(c.control), "usb.sock"), done: c.done}
+		if c.PeerGroup != "" {
+			target.vmExited = e.guestMachine(c).exited
+		}
 		e.mu.Unlock()
-		if err := e.changeUSB(monitor, done, r.URL.Query().Get("action"), r.URL.Query().Get("port")); err != nil {
+		if err := e.changeUSB(target, r.URL.Query().Get("action"), r.URL.Query().Get("port")); err != nil {
 			problem(w, 400, err)
 			return
 		}

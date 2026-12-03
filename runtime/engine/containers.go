@@ -153,6 +153,7 @@ type container struct {
 	stopBridgeLoopback                func()
 	stopBridgeLoopback6               func()
 	bridgeGateway6                    string
+	usbRequested                      bool
 	control                           string
 	lastSample                        shared.Sample
 	signal                            func(os.Signal) error
@@ -163,7 +164,7 @@ type container struct {
 type engine struct {
 	fileExports  sync.Map
 	usbMu        sync.Mutex
-	usbOwners    map[string]<-chan struct{}
+	usbOwners    map[string]usbAssignment
 	switchMu     sync.Mutex // forwarding table for all Ethernet project ports
 	events       eventJournal
 	buildMu      sync.Mutex
@@ -754,6 +755,13 @@ func (e *engine) finish(c *container, code int) {
 	}
 	completeWait(&c.nextExit, code)
 	close(c.done)
+	if c.usbRequested {
+		if err := e.releaseUSBRun(c.done, ""); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			go e.retryUSBRelease(c.done)
+		}
+		c.usbRequested = false
+	}
 	close(c.changed)
 	c.changed = make(chan struct{})
 	if c.Spec.HostConfig.AutoRemove && !c.restarting {
