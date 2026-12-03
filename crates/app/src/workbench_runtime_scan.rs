@@ -29,6 +29,15 @@ struct Finding {
 struct Vulnerability {
     id: String,
     severity: String,
+    #[serde(rename = "dataSource")]
+    data_source: Option<String>,
+}
+
+impl Vulnerability {
+    fn advisory(&self) -> Option<reqwest::Url> {
+        let url = reqwest::Url::parse(self.data_source.as_deref()?).ok()?;
+        (url.scheme() == "https" && url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
+    }
 }
 
 #[derive(Deserialize)]
@@ -118,12 +127,29 @@ impl Workbench {
             view.child(div().relative().child(summary.clone()).child(crate::a11y_controls::said(surface, "scan-summary", accesskit::Role::Heading, summary)));
         for (i, f) in data.findings.iter().enumerate() {
             let text = format!("{} · {} · {} {}", f.vulnerability.severity, f.vulnerability.id, f.artifact.name, f.artifact.version);
-            view = view.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(
-                surface,
-                format!("scan-match-{i}"),
-                accesskit::Role::Label,
-                text,
-            )));
+            let key = format!("scan-match-{i}");
+            if let Some(url) = f.vulnerability.advisory() {
+                let selector = format!("scan-advisory-{i}");
+                let link = div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .cursor_pointer()
+                    .text_color(c(p.accent))
+                    .underline()
+                    .child(f.vulnerability.id.clone());
+                let link = click_on(link, Control::new(surface, key, accesskit::Role::Link, text), cx, move |_, _, _, cx| cx.open_url(url.as_str()));
+                view = view.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .child(f.vulnerability.severity.clone())
+                        .child(link)
+                        .child(format!("{} {}", f.artifact.name, f.artifact.version)),
+                );
+            } else {
+                view = view.child(div().relative().child(text.clone()).child(crate::a11y_controls::said(surface, key, accesskit::Role::Label, text)));
+            }
         }
         for (i, entry) in data.history.iter().enumerate() {
             let label = crate::i18n::t("Open scan report");
@@ -136,5 +162,24 @@ impl Workbench {
             view = view.child(div().flex().flex_wrap().gap(px(8.)).child(button).child(entry.created.clone()));
         }
         view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Vulnerability;
+
+    #[test]
+    fn only_https_advisories_become_links() {
+        for source in
+            [None, Some(""), Some("not a URL"), Some("file:///tmp/report"), Some("http://example.org/advisory"), Some("https://user@example.org/item")]
+        {
+            let finding: Vulnerability = serde_json::from_value(serde_json::json!({"id": "test", "severity": "Low", "dataSource": source})).unwrap();
+            assert!(finding.advisory().is_none());
+        }
+        let older: Vulnerability = serde_json::from_str(r#"{"id":"test","severity":"Low"}"#).unwrap();
+        assert!(older.advisory().is_none());
+        let finding: Vulnerability = serde_json::from_str(r#"{"id":"test","severity":"Low","dataSource":"https://example.org/advisory"}"#).unwrap();
+        assert_eq!(finding.advisory().unwrap().as_str(), "https://example.org/advisory");
     }
 }
