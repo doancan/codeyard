@@ -319,7 +319,7 @@ def qemu_args(kubernetes=False, x86=False):
 
 
 def shared_guest(stage, control):
-    store = Path(os.environ["CODEYARD_RUNTIME_STORE"])
+    store = Path(os.environ.get("CODEYARD_RUNTIME_GUEST_DATA") or os.environ["CODEYARD_RUNTIME_STORE"])
     args, resources = qemu_args()
     drive(args, Path(os.environ["CODEYARD_RUNTIME_IMAGE_CACHE"]), "imagecache", False)
     args += ["-netdev", "user,id=nat", "-device", "virtio-net-pci,netdev=nat,romfile="]

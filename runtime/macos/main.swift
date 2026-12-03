@@ -312,7 +312,7 @@ do {
         config.networkDevices.append(device)
     }
     if !forwarders.isEmpty { config.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
-    if #available(macOS 12, *), shared, let store = environment["CODEYARD_RUNTIME_STORE"] {
+    if #available(macOS 12, *), shared, let store = environment["CODEYARD_RUNTIME_GUEST_DATA"] ?? environment["CODEYARD_RUNTIME_STORE"] {
         let images = URL(fileURLWithPath: store).appendingPathComponent("images")
         try files.createDirectory(at: images, withIntermediateDirectories: true)
         let device = VZVirtioFileSystemDeviceConfiguration(tag: "codeyard-images")

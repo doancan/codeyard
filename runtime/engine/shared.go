@@ -18,6 +18,7 @@ import (
 
 // The store's engine owns this guest across all editor windows and CLI clients.
 type sharedMachine struct {
+	dataDir             string        // guest-visible images, roots and volumes; empty for the store-wide VM
 	trunk               *projectTrunk // accessed under the engine lock
 	mu                  sync.Mutex
 	cmd                 *exec.Cmd
@@ -55,7 +56,11 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 			return nil, err
 		}
 		// Allocate on the runtime store filesystem. Linux /tmp can be memory-backed.
-		cachePath := filepath.Join(e.root, ".shared-image-cache.disk")
+		data := m.dataDir
+		if data == "" {
+			data = e.root
+		}
+		cachePath := filepath.Join(data, ".shared-image-cache.disk")
 		// A previous engine may have exited during boot. Replace the directory
 		// entry before opening the new file so its old inode is never truncated.
 		if err := os.Remove(cachePath); err != nil && !os.IsNotExist(err) {
@@ -79,7 +84,7 @@ func (m *sharedMachine) acquire(e *engine) (net.Conn, error) {
 		}
 		m.socket = filepath.Join(dir, "guest.sock")
 		cmd := exec.Command(e.runner, "shared-guest", m.socket)
-		cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_IMAGE_CACHE="+cachePath)
+		cmd.Env = append(os.Environ(), "CODEYARD_RUNTIME_MANAGED=1", "CODEYARD_RUNTIME_STORE="+e.root, "CODEYARD_RUNTIME_IMAGE_CACHE="+cachePath, "CODEYARD_RUNTIME_GUEST_DATA="+data)
 		life, err := cmd.StdinPipe()
 		if err != nil {
 			os.RemoveAll(dir)
