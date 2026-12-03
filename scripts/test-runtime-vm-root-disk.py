@@ -25,12 +25,16 @@ with tempfile.TemporaryDirectory() as store:
         print(f"{name}: {size} KiB, marker intact", flush=True)
         return size
 
-    names = ("dedicated", "shared")
+    names = ["dedicated", "shared"]
+    if sys.platform == "darwin":
+        names.append("dedicated-offline")
     try:
         run(cli, "start")
         for name in names:
-            run("docker", "run", "-d", "--network", "none", "--name", name, "--label",
-                f"io.codeyard.runtime={name}", "alpine", "sleep", "300")
+            backend = "shared" if name == "shared" else "dedicated"
+            network = "bridge" if name == "dedicated" else "none"
+            run("docker", "run", "-d", "--network", network, "--name", name, "--label",
+                f"io.codeyard.runtime={backend}", "alpine", "sleep", "300")
             run("docker", "exec", name, "sh", "-ec", f"echo {name} >/marker; sync")
             capacity(name, 2)
         run(cli, "vm-settings", "set", "--disk-gib", "3")
@@ -68,8 +72,12 @@ with tempfile.TemporaryDirectory() as store:
         # Model a runner that extended its disposable backing file and exited
         # before ext4 grew. The next boot must finish despite the lower setting.
         del env["CODEYARD_VM_DISK_GIB"]
-        for disk in (Path(store) / "containers" / ids["dedicated"] / "root-volume" / "ext4.disk",
-                     Path(store) / "shared-roots" / ids["shared"] / "ext4.disk"):
+        disks = [Path(store) / "containers" / ids["dedicated"] / "root-volume" / "ext4.disk",
+                 Path(store) / "shared-roots" / ids["shared"] / "ext4.disk"]
+        if "dedicated-offline" in ids:
+            owner = ids["dedicated-offline"]
+            disks.append(Path(store) / "peer-groups" / owner / "shared-roots" / owner / "ext4.disk")
+        for disk in disks:
             with disk.open("r+b") as backing:
                 assert backing.seek(0, os.SEEK_END) == 4 << 30
                 backing.truncate(5 << 30)
