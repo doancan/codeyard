@@ -14,7 +14,9 @@ seed=$(docker run --label io.codeyard.runtime=shared -d alpine sh -ec 'mkdir -p 
 for ((i=0; i<50; i++)); do docker exec "$seed" test -f /fixture/mode && break; sleep .2; done
 docker commit "$seed" diff-base:local >/dev/null
 docker rm -f "$seed" >/dev/null
-for mode in shared dedicated; do
+modes=(shared dedicated)
+if [[ $(uname -s) == Linux ]]; then modes+=(native); fi
+for mode in "${modes[@]}"; do
     id=$(docker create --label "io.codeyard.runtime=$mode" --network none -v /mounted diff-base:local sleep 180)
     baseline=$(docker diff "$id")
     if [[ -n $baseline ]]; then echo "unexpected pristine diff: $baseline" >&2; exit 1; fi
@@ -30,6 +32,11 @@ for mode in shared dedicated; do
         for entry in 'A /fixture/copied' 'C /fixture/file' 'C /fixture/mode' 'D /fixture/remove' 'C /fixture/replace' 'A /fixture/new/nested/added' 'C /fixture/olddirlink' 'A /fixture/olddirlink/child'; do
             grep -Fx "$entry" "$tmp/diff" || { cat "$tmp/diff" >&2; exit 1; }
         done
+        if [[ $mode == native ]]; then
+            grep -Fx 'C /fixture/link' "$tmp/diff"
+            grep -Fx 'C /fixture' "$tmp/diff"
+            if grep -Eq '^D /fixture/(replace|remove)/' "$tmp/diff"; then exit 1; fi
+        fi
         if grep -q 'volume-file' "$tmp/diff"; then exit 1; fi
         test "$(docker inspect -f '{{.State.Status}}' "$id")" = "$state"
     done

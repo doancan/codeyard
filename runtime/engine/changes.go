@@ -17,6 +17,40 @@ func (e *engine) containerChanges(w http.ResponseWriter, r *http.Request, c *con
 		problem(w, 409, "workload changes unavailable")
 		return
 	}
+	if c.Backend == "native" {
+		var done <-chan struct{}
+		bundle := e.path(c, "native-bundle")
+		if c.Status == "running" {
+			done = c.done
+			e.mu.Unlock()
+		} else {
+			release, err := e.beginOfflineArchive(c)
+			e.mu.Unlock()
+			if err != nil {
+				problem(w, 409, err)
+				return
+			}
+			defer release()
+			bundle, err = e.nativeBundle(c)
+			if err != nil {
+				problem(w, 500, err)
+				return
+			}
+		}
+		changes, err := nativeBundleChanges(r.Context(), bundle)
+		select {
+		case <-done:
+			problem(w, 409, "container stopped during diff")
+			return
+		default:
+		}
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		reply(w, 200, changes)
+		return
+	}
 	var result shared.ControlReply
 	query := func(req shared.Request, socket string) error {
 		req.Export = false

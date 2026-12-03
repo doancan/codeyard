@@ -620,11 +620,6 @@ func (e *engine) containerAction(w http.ResponseWriter, r *http.Request, key, ac
 		problem(w, 409, "container lifecycle operation in progress")
 		return
 	}
-	if c.Backend == "native" && action == "changes" {
-		e.mu.Unlock()
-		problem(w, 501, "this operation is unavailable on the native backend")
-		return
-	}
 	switch r.Method + " " + action {
 	case "POST codeyard-usb":
 		if runtime.GOOS != "linux" || c.Backend == "native" || c.sharedGuest() || !c.supportsWorkloadControls() || c.Status != "running" || c.control == "" {
