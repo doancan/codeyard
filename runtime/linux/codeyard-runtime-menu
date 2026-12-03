@@ -1,0 +1,193 @@
+#!/usr/bin/python3
+"""Desktop status item for the engine that owns the supplied Docker socket."""
+import hashlib
+import http.client
+import json
+import locale
+import os
+from pathlib import Path
+import shutil
+import socket
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+except (ValueError, ImportError):
+    sys.exit("Codeyard Runtime tray requires the GTK 3 Python bindings.")
+
+try:
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as Indicator
+except (ValueError, ImportError):
+    Indicator = None
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(sys.argv[1])
+
+
+def request(path, method="GET", body=None):
+    conn = UnixHTTP("localhost", timeout=20)
+    try:
+        conn.request(method, path, body=json.dumps(body) if body is not None else None)
+        res = conn.getresponse()
+        data = res.read()
+        if res.status >= 400:
+            raise ValueError(json.loads(data).get("message", res.reason))
+        return json.loads(data) if data.strip() else None
+    finally:
+        conn.close()
+
+
+def tr(en, turkish):
+    lang = locale.getlocale()[0] or ""
+    return turkish if lang.startswith("tr") else en
+
+
+class Tray:
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=2)
+        self.pending = False
+        self.rows = None
+        self.menu = Gtk.Menu()
+        if Indicator:
+            store = hashlib.sha256(os.fsencode(sys.argv[1])).hexdigest()[:12]
+            self.icon = Indicator.Indicator.new("codeyard-runtime-" + store, "package-x-generic",
+                                                Indicator.IndicatorCategory.APPLICATION_STATUS)
+            self.icon.set_title("Codeyard Runtime")
+            self.icon.set_menu(self.menu)
+            self.icon.set_status(Indicator.IndicatorStatus.ACTIVE)
+        else:
+            self.icon = Gtk.StatusIcon.new_from_icon_name("package-x-generic")
+            self.icon.set_title("Codeyard Runtime")
+            self.icon.set_tooltip_text("Codeyard Runtime")
+            self.icon.connect("popup-menu", self.popup)
+            self.icon.connect("activate", lambda *_: self.popup(self.icon, 1, Gtk.get_current_event_time()))
+        self.render(None)
+        GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_HUP | GLib.IO_IN | GLib.IO_ERR, self.owner_closed)
+        GLib.timeout_add_seconds(2, self.refresh)
+        self.refresh()
+
+    def popup(self, icon, button, timestamp):
+        self.refresh()
+        self.menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, timestamp)
+
+    def owner_closed(self, *_):
+        Gtk.main_quit()
+        return False
+
+    def call(self, task, complete):
+        def worker():
+            try:
+                result, error = task(), None
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                result, error = None, str(exc)
+            GLib.idle_add(complete, result, error)
+        self.pool.submit(worker)
+
+    def refresh(self):
+        if not self.pending:
+            self.pending = True
+            self.call(lambda: request("/containers/json"), self.updated)
+        return True
+
+    def updated(self, rows, error):
+        self.pending = False
+        entries = None if error else sorted(
+            ((r.get("Labels") or {}).get("com.docker.compose.project", ""),
+             (r["Names"] or [r["Id"]])[0].lstrip("/"), r["Id"]) for r in rows)
+        if entries != self.rows:
+            self.rows = entries
+            self.render(entries)
+        return False
+
+    @staticmethod
+    def item(menu, label, action=None):
+        item = Gtk.MenuItem.new_with_label(label)
+        menu.append(item)
+        if action:
+            item.connect("activate", lambda *_: action())
+        return item
+
+    def render(self, entries):
+        for child in self.menu.get_children():
+            child.destroy()
+        if entries is None:
+            summary = tr("Runtime unavailable", "Runtime’a ulaşılamıyor")
+        elif entries:
+            summary = tr(f"{len(entries)} running", f"{len(entries)} container çalışıyor")
+        else:
+            summary = tr("Runtime idle", "Runtime boşta")
+        self.item(self.menu, summary).set_sensitive(False)
+        groups = {"": self.menu}
+        for project, name, cid in entries or []:
+            if project not in groups:
+                groups[project] = Gtk.Menu()
+                self.item(self.menu, project).set_submenu(groups[project])
+            actions = Gtk.Menu()
+            self.item(groups[project], name).set_submenu(actions)
+            self.item(actions, tr("Open in Codeyard", "Codeyard’da aç"), lambda cid=cid: self.open_editor(cid))
+            self.item(actions, tr("Stop container", "Container’ı durdur"),
+                      lambda cid=cid: self.perform("/containers/" + cid + "/stop"))
+        self.menu.append(Gtk.SeparatorMenuItem())
+        self.item(self.menu, tr("Open containers in Codeyard", "Container’ları Codeyard’da aç"),
+                  lambda: self.open_editor(""))
+        self.item(self.menu, tr("Shut down runtime…", "Runtime’ı kapat…"), self.shutdown)
+        self.menu.show_all()
+
+    def open_editor(self, cid):
+        # Packaged editors and PATH installs both accept the container URI.
+        editor = Path(sys.argv[0]).resolve().with_name("codeyard")
+        binary = str(editor) if editor.is_file() else shutil.which("codeyard")
+        if not binary:
+            self.alert(tr("Codeyard editor was not found.", "Codeyard düzenleyicisi bulunamadı."))
+            return
+        try:
+            GLib.spawn_async([binary, "codeyard://containers/" + cid])
+        except GLib.Error as exc:
+            self.alert(str(exc))
+
+    def alert(self, text):
+        dlg = Gtk.MessageDialog(text=text, message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE)
+        dlg.connect("response", lambda dialog, *_: dialog.destroy())
+        dlg.show()
+
+    def perform(self, path, body=None):
+        def finished(_, error):
+            if error:
+                self.alert(error)
+            self.refresh()
+            return False
+        self.call(lambda: request(path, "POST", body), finished)
+
+    def shutdown(self):
+        def confirm(rows, error):
+            if error:
+                self.alert(error)
+                return False
+            ids = [row["Id"] for row in rows]
+            dlg = Gtk.MessageDialog(title="Codeyard Runtime", text=tr("Shut down Codeyard Runtime?", "Codeyard Runtime kapatılsın mı?"))
+            dlg.format_secondary_text(tr(f"Running containers that will stop: {len(ids)}.",
+                                         f"{len(ids)} çalışan container duracak."))
+            dlg.add_button(tr("Cancel", "Vazgeç"), Gtk.ResponseType.CANCEL)
+            dlg.add_button(tr("Shut down", "Kapat"), Gtk.ResponseType.OK)
+            dlg.set_default_response(Gtk.ResponseType.CANCEL)
+            def respond(dialog, answer):
+                dialog.destroy()
+                if answer == Gtk.ResponseType.OK:
+                    self.perform("/codeyard/shutdown?confirm=1", ids)
+            dlg.connect("response", respond)
+            dlg.show()
+            return False
+        self.call(lambda: request("/containers/json"), confirm)
+
+
+if __name__ == "__main__" and Gtk.init_check()[0]:
+    tray = Tray()
+    Gtk.main()

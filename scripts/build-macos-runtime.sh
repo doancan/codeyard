@@ -178,6 +178,7 @@ and qemu-COPYING-v8.2.2. The corresponding source and packaging are at
 https://launchpad.net/ubuntu/+source/qemu/1:8.2.2+ds-0ubuntu1.18
 EOF
     install -m 755 runtime/linux/codeyard-runtime "$out/codeyard-runtime"
+    install -m 755 runtime/linux/codeyard-runtime-menu "$out/codeyard-runtime-menu"
     exit 0
 fi
 xcrun swiftc -O -target arm64-apple-macos11 -framework Virtualization runtime/macos/*.swift -o "$out/codeyard-runtime"

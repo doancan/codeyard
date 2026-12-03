@@ -44,7 +44,7 @@ def main():
             parser.error(f"missing or invalid runtime file: {source}")
         contents.append({"src": str(source), "dst": destination, "file_info": {"mode": mode}})
 
-    for name in ("codeyard-runtime", "codeyard-runtime-engine", "codeyard-compose"):
+    for name in ("codeyard-runtime", "codeyard-runtime-engine", "codeyard-compose", "codeyard-runtime-menu"):
         include(bundle / name, f"{prefix}/{name}", 0o755)
     agents = ["aarch64"] + (["x86_64"] if arch == "amd64" else [])
     for target in agents:
@@ -73,7 +73,11 @@ def main():
         "maintainer": "Codeyard <doancan@users.noreply.github.com>",
         "description": "Codeyard local container runtime with its Docker-compatible engine and Compose client.",
         "homepage": "https://github.com/doancan/codeyard", "license": "MIT OR Apache-2.0",
-        "contents": contents, "overrides": {"deb": {"depends": deb_deps}, "rpm": {"depends": rpm_deps}},
+        "contents": contents,
+        "overrides": {
+            "deb": {"depends": deb_deps, "recommends": ["python3-gi", "gir1.2-gtk-3.0", "gir1.2-ayatanaappindicator3-0.1"]},
+            "rpm": {"depends": rpm_deps, "recommends": ["python3-gobject", "gtk3", "libayatana-appindicator-gtk3"]},
+        },
     }
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
