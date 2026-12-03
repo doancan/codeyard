@@ -503,7 +503,7 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "read-only roots require an application container")
 			return
 		}
-		if !c.supportsWorkloadControls() && (s.HostConfig.NanoCPUs != 0 || s.HostConfig.Memory != 0 || s.HostConfig.PidsLimit != nil && *s.HostConfig.PidsLimit > 0) {
+		if !c.supportsWorkloadControls() && (s.HostConfig.CPUShares != 0 || s.HostConfig.NanoCPUs != 0 || s.HostConfig.Memory != 0 || s.HostConfig.PidsLimit != nil && *s.HostConfig.PidsLimit > 0) {
 			problem(w, 400, "resource limits are unavailable for system workloads")
 			return
 		}

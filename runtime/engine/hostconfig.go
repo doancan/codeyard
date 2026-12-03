@@ -25,6 +25,11 @@ func (h *hostConfig) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "Tmpfs", "PublishAllPorts", "PortBindings", "Binds", "Mounts", "AutoRemove", "Privileged", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "CapAdd", "CapDrop", "Devices", "SecurityOpt":
 			continue
+		case "CpuShares":
+			if err := validateCPUShares(known.CPUShares); err != nil {
+				return err
+			}
+			continue
 		case "NanoCpus":
 			if err := validateNanoCPUs(known.NanoCPUs); err != nil {
 				return err
@@ -83,6 +88,13 @@ func (h *hostConfig) UnmarshalJSON(data []byte) error {
 func validateNanoCPUs(n int64) error {
 	if n != 0 && (n < 10_000_000 || n > 1_000_000_000) {
 		return fmt.Errorf("CPU limit must be between 0.01 and 1 CPU")
+	}
+	return nil
+}
+
+func validateCPUShares(n int64) error {
+	if n != 0 && (n < 2 || n > 262144) {
+		return fmt.Errorf("CPU shares must be zero or between 2 and 262144")
 	}
 	return nil
 }

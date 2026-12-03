@@ -184,6 +184,9 @@ do {
         if let memory = environment["CODEYARD_RUNTIME_MEMORY"], let limit = Int64(memory), limit > 0 {
             try archive.write(contentsOf: entry("codeyard-memory-limit", Data(String(limit).utf8)))
         }
+        if let value = environment["CODEYARD_RUNTIME_CPU_WEIGHT"], let weight = Int64(value), weight > 0 {
+            try archive.write(contentsOf: entry("codeyard-cpu-weight", Data(String(weight).utf8)))
+        }
         if let value = environment["CODEYARD_RUNTIME_CPU_QUOTA"], let quota = Int64(value), quota > 0 {
             try archive.write(contentsOf: entry("codeyard-cpu-quota", Data(String(quota).utf8)))
         }

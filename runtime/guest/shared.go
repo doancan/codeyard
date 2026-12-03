@@ -417,6 +417,9 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 	}
 	linux["cgroupsPath"] = "/" + id
 	resources := linux["resources"].(map[string]any)
+	if req.CPUWeight > 0 {
+		resources["unified"] = map[string]string{"cpu.weight": strconv.FormatInt(req.CPUWeight, 10)}
+	}
 	if req.CPUQuota > 0 {
 		resources["cpu"] = map[string]any{"period": 100000, "quota": req.CPUQuota}
 	}

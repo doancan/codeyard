@@ -49,6 +49,7 @@ type hostConfig struct {
 	Tmpfs map[string]string `json:",omitempty"`
 	shared.DNSConfig
 	ShmSize                                int64
+	CPUShares                              int64 `json:"CpuShares"`
 	NanoCPUs                               int64 `json:"NanoCpus"`
 	PidsLimit                              *int64
 	Memory                                 int64
@@ -525,6 +526,9 @@ func (e *engine) start(c *container) (err error) {
 	cmd.Env = append(cmd.Env, fmt.Sprintf("CODEYARD_RUNTIME_SHM_SIZE=%d", c.Spec.HostConfig.ShmSize))
 	if c.Spec.HostConfig.ReadonlyRootfs {
 		cmd.Env = append(cmd.Env, "CODEYARD_RUNTIME_READONLY_ROOT=1")
+	}
+	if weight := shared.CPUWeight(c.Spec.HostConfig.CPUShares); weight > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("CODEYARD_RUNTIME_CPU_WEIGHT=%d", weight))
 	}
 	if quota := shared.CPUQuota(c.Spec.HostConfig.NanoCPUs); quota > 0 {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("CODEYARD_RUNTIME_CPU_QUOTA=%d", quota))
