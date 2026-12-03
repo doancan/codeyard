@@ -217,9 +217,6 @@ func (m *sharedMachine) close() {
 }
 
 func (m *sharedMachine) projectTag(n *projectNetwork) (uint16, error) {
-	if n.Name == "bridge" {
-		return 0, nil
-	}
 	t := m.trunk
 	if t == nil {
 		return 0, fmt.Errorf("shared network device is unavailable")

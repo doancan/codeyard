@@ -143,6 +143,11 @@ def verify(server, udp, server6, udp6, enabled):
                 assert gateway
                 if enabled:
                     require_host(bridge)
+                    if mode == "dedicated":
+                        peer = run("docker", "run", "-d", "--network", "container:" + bridge, "alpine", "sleep", "120")
+                        require_host(peer)
+                        require_udp(peer, "host.docker.internal")
+                        run("docker", "rm", "-f", peer)
                     run("docker", "exec", "-d", bridge, "nc", "-u", "-l", "-s", "127.0.0.1", "-p", str(port), "-e", "cat")
                     require_udp(bridge, "host.docker.internal")
                     with udp_client(env, bridge, "127.0.0.1", port) as proc:
@@ -172,6 +177,11 @@ def verify(server, udp, server6, udp6, enabled):
                     gateway6 = ipv6_host(private, "fd42:ac::")
                     require_host(private, f"[{gateway6}]", (server6.token,))
                     require_udp(private, gateway6, udp6)
+                    if mode == "dedicated":
+                        peer = run("docker", "run", "-d", "--network", "container:" + private, "alpine", "sleep", "120")
+                        require_host(peer, f"[{gateway6}]", (server6.token,))
+                        require_udp(peer, gateway6, udp6)
+                        run("docker", "rm", "-f", peer)
                     # A wildcard guest listener at an unmapped port must stay guest-local.
                     guest_port = 38007
                     run("docker", "exec", "-d", private, "nc", "-ll", "-s", "::", "-p", str(guest_port), "-e", "cat")
