@@ -111,3 +111,37 @@ func TestBuildSelectorKeepsBackendArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildSourcesFromLegacyTagsRequireMatchingHistory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "images")
+	manifest := "sha256:" + strings.Repeat("1", 64)
+	blobs := filepath.Join(dir, manifest[7:]+".oci", "blobs", "sha256")
+	if err := os.MkdirAll(blobs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const tag = "index.docker.io/library/legacy-base:test"
+	record := imageRecord{Reference: tag, ID: "original", Manifest: manifest}
+	path := filepath.Join(dir, digestName(tag)+".json")
+	if err := atomicJSON(path, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendBuildRecord(root, buildRecord{ImageID: "original", State: "succeeded", Tags: []string{tag}}); err != nil {
+		t.Fatal(err)
+	}
+	input := t.TempDir()
+	if found, err := prepareBuildSources(input, dir); !found || err != nil {
+		t.Fatalf("missing legacy tag: %v, %v", found, err)
+	}
+	data, err := os.ReadFile(filepath.Join(input, "sources.json"))
+	if err != nil || !strings.Contains(string(data), "docker-image://docker.io/library/legacy-base:test") {
+		t.Fatalf("unexpected BuildKit selector: %s, %v", data, err)
+	}
+	record.ID = "replacement"
+	if err := atomicJSON(path, record); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := prepareBuildSources(t.TempDir(), dir); found || err != nil {
+		t.Fatalf("accepted reassigned legacy tag: %v, %v", found, err)
+	}
+}

@@ -95,7 +95,7 @@ func normalPlatform(p string) (string, error) {
 }
 
 type imageRecord struct {
-	pulledDigest  string // Registry manifest or index from this pull, before platform selection.
+	Source        string `json:",omitempty"` // "local" or the digest returned by the source registry. Older records omit it.
 	startInterval time.Duration
 	Architecture  string `json:",omitempty"`
 	ID            string
@@ -392,16 +392,14 @@ func fetchImage(ctx context.Context, dir string, ref, source name.Reference, wan
 	if cfg.OS+"/"+cfg.Architecture != wanted {
 		return imageRecord{}, fmt.Errorf("image does not match %s", wanted)
 	}
-	record, err := storeImageContext(ctx, dir, ref, img, mirror, progress)
-	record.pulledDigest = descriptor.Digest.String()
-	return record, err
+	return storeImageContext(ctx, dir, ref, img, mirror, descriptor.Digest.String(), progress)
 }
 
 func storeImage(dir string, ref name.Reference, img v1.Image, mirror string) (imageRecord, error) {
-	return storeImageContext(context.Background(), dir, ref, img, mirror, nil)
+	return storeImageContext(context.Background(), dir, ref, img, mirror, "local", nil)
 }
 
-func storeImageContext(ctx context.Context, dir string, ref name.Reference, img v1.Image, mirror string, progress *pullProgress) (imageRecord, error) {
+func storeImageContext(ctx context.Context, dir string, ref name.Reference, img v1.Image, mirror, source string, progress *pullProgress) (imageRecord, error) {
 	config, err := img.ConfigFile()
 	if err != nil {
 		return imageRecord{}, err
@@ -494,7 +492,7 @@ func storeImageContext(ctx context.Context, dir string, ref name.Reference, img 
 	if err != nil {
 		return imageRecord{}, err
 	}
-	r := imageRecord{PullMirror: mirror, Architecture: config.Architecture, ID: hash.String(), Manifest: digest.String(), Config: config.Config, Disk: disk, Size: info.Size()}
+	r := imageRecord{Source: source, PullMirror: mirror, Architecture: config.Architecture, ID: hash.String(), Manifest: digest.String(), Config: config.Config, Disk: disk, Size: info.Size()}
 	if ref != nil {
 		r.Reference = ref.Name()
 	}
@@ -522,6 +520,9 @@ func tagImage(dir, source string, target name.Tag) (imageRecord, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return record, err
 	}
+	if record.Reference != target.Name() {
+		record.Source = "local"
+	}
 	record.Reference = target.Name()
 	return record, atomicJSON(filepath.Join(dir, digestName(target.Name())+".json"), record)
 }
@@ -547,7 +548,24 @@ func pushImage(ctx context.Context, dir string, target name.Tag, auth remote.Opt
 		return record, "", err
 	}
 	digest, err := img.Digest()
-	return record, digest.String(), err
+	if err != nil {
+		return record, "", err
+	}
+	if record.Manifest != "" {
+		// Track the manifest/tag pair. A concurrent retag must
+		// not turn the replacement image into a registry-backed source.
+		file, err := registryPublication(dir, record.Manifest, target)
+		if err == nil {
+			err = os.MkdirAll(filepath.Dir(file), 0700)
+		}
+		if err == nil {
+			err = atomicWrite(file, nil)
+		}
+		if err != nil {
+			return record, digest.String(), fmt.Errorf("pushed %s but could not record publication: %w", target.Name(), err)
+		}
+	}
+	return record, digest.String(), nil
 }
 
 func guestDirectory(base string) string {

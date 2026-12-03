@@ -280,8 +280,8 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			reply(w, 200, ready)
 		}
-		if record.pulledDigest != "" {
-			json.NewEncoder(w).Encode(object{"status": "Digest: " + record.pulledDigest})
+		if strings.HasPrefix(record.Source, "sha256:") {
+			json.NewEncoder(w).Encode(object{"status": "Digest: " + record.Source})
 		}
 	case strings.HasPrefix(path, "/images/") && method == "POST" && (strings.HasSuffix(path, "/tag") || strings.HasSuffix(path, "/push")):
 		source := strings.TrimPrefix(path, "/images/")
