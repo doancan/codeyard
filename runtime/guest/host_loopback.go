@@ -1,0 +1,244 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/google/nftables"
+	"github.com/google/nftables/binaryutil"
+	"github.com/google/nftables/expr"
+	"golang.org/x/sys/unix"
+)
+
+// The helper owns the sockets for one control connection. Closing the host
+// stream releases the listeners and terminates all of its active relays.
+func serveHostLoopback(input io.Reader, id string, dedicated bool) {
+	gateway := hostGateway()
+	if net.ParseIP(gateway).To4() == nil {
+		return
+	}
+	cmd := exec.Command("/codeyard-agent", "host-loopback", gateway)
+	if !dedicated {
+		projectMu.Lock()
+		ns := activeNet[id]
+		if ns == nil || ns != hostNetworkNS {
+			projectMu.Unlock()
+			return
+		}
+		fd, err := unix.FcntlInt(uintptr(ns.fd), unix.F_DUPFD_CLOEXEC, 0)
+		projectMu.Unlock()
+		if err != nil {
+			return
+		}
+		file := os.NewFile(uintptr(fd), "host-network")
+		defer file.Close()
+		cmd = exec.Command("/bin/busybox", "nsenter", "--net=/proc/self/fd/3", "/codeyard-agent", "host-loopback", gateway)
+		cmd.ExtraFiles = []*os.File{file}
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		stdin.Close()
+		return
+	}
+	go func() { io.Copy(stdin, input); stdin.Close() }()
+	_ = cmd.Wait()
+}
+
+func hostLoopback(gateway string) error {
+	if net.ParseIP(gateway).To4() == nil {
+		return fmt.Errorf("invalid host gateway")
+	}
+	lock, err := os.OpenFile("/run/codeyard-host-loopback.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	var firewall *nftables.Conn
+	var table *nftables.Table
+	var mapping *nftables.Set
+	var installed []uint16
+	defer func() {
+		if firewall != nil {
+			firewall.DelTable(table)
+			_ = firewall.Flush()
+		}
+	}()
+	active := map[uint16]net.Listener{}
+	defer func() {
+		for _, l := range active {
+			l.Close()
+		}
+	}()
+	dec := json.NewDecoder(os.Stdin)
+	for {
+		var ports []uint16
+		if err := dec.Decode(&ports); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		if firewall == nil {
+			if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+				if errors.Is(err, unix.EWOULDBLOCK) {
+					continue
+				}
+				return err
+			}
+			firewall, table, mapping, err = loopbackFirewall()
+			if err != nil {
+				return err
+			}
+		} else if installed != nil && slices.Equal(installed, ports) {
+			continue
+		}
+		wanted := make(map[uint16]bool, len(ports))
+		for _, p := range ports {
+			if p == 0 || wanted[p] {
+				continue
+			}
+			wanted[p] = true
+			if active[p] != nil {
+				continue
+			}
+			port := strconv.Itoa(int(p))
+			l, err := net.Listen("tcp4", "127.0.0.2:0")
+			if err != nil {
+				continue
+			}
+			active[p] = l
+			go relayHostListener(l, net.JoinHostPort(gateway, port), net.JoinHostPort("127.0.0.1", port))
+		}
+		firewall.FlushSet(mapping)
+		entries := make([]nftables.SetElement, 0, len(wanted))
+		for port := range wanted {
+			if l := active[port]; l != nil {
+				to := uint16(l.Addr().(*net.TCPAddr).Port)
+				entries = append(entries, nftables.SetElement{Key: binaryutil.BigEndian.PutUint16(port), Val: binaryutil.BigEndian.PutUint16(to)})
+			}
+		}
+		if len(entries) > 0 {
+			if err := firewall.SetAddElements(mapping, entries); err != nil {
+				return err
+			}
+		}
+		if err := firewall.Flush(); err != nil {
+			return err
+		}
+		installed = nil
+		if len(entries) == len(wanted) {
+			installed = append([]uint16{}, ports...)
+		}
+		for p, l := range active {
+			if !wanted[p] {
+				l.Close()
+				delete(active, p)
+			}
+		}
+	}
+}
+
+// Match original loopback destinations in one kernel map. All relay sockets
+// listen on an alternate address and ephemeral port, leaving real ports free.
+func loopbackFirewall() (*nftables.Conn, *nftables.Table, *nftables.Set, error) {
+	fw, err := nftables.New()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	const name = "codeyard_host_loopback"
+	tables, err := fw.ListTablesOfFamily(nftables.TableFamilyIPv4)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, old := range tables {
+		if old.Name == name {
+			fw.DelTable(old)
+		}
+	}
+	table := fw.AddTable(&nftables.Table{Name: name, Family: nftables.TableFamilyIPv4})
+	chain := fw.AddChain(&nftables.Chain{Name: "output", Table: table, Type: nftables.ChainTypeNAT, Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityNATDest})
+	mapping := &nftables.Set{Name: "ports", Table: table, KeyType: nftables.TypeInetService, DataType: nftables.TypeInetService, IsMap: true}
+	if err := fw.AddSet(mapping, nil); err != nil {
+		return nil, nil, nil, err
+	}
+	fw.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(relayMark)},
+		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{127, 0, 0, 1}},
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+		&expr.Lookup{SourceRegister: 1, DestRegister: 2, IsDestRegSet: true, SetName: mapping.Name, SetID: mapping.ID},
+		&expr.Immediate{Register: 1, Data: []byte{127, 0, 0, 2}},
+		&expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1, RegProtoMin: 2},
+	}})
+	if err := fw.Flush(); err != nil {
+		return nil, nil, nil, err
+	}
+	return fw, table, mapping, nil
+}
+
+const relayMark = 0x43594c42
+
+// Bypass our own output rule when checking for a guest-local service.
+// The application can bind the original port at any time.
+func dialGuestLocal(address string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 3 * time.Second, Control: func(_, _ string, c syscall.RawConn) error {
+		var optionErr error
+		if err := c.Control(func(fd uintptr) { optionErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, relayMark) }); err != nil {
+			return err
+		}
+		return optionErr
+	}}
+	return d.Dial("tcp4", address)
+}
+
+func relayHostListener(l net.Listener, address, local string) {
+	slots := make(chan struct{}, 128)
+	for {
+		client, err := l.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			go func() {
+				defer func() { <-slots }()
+				defer client.Close()
+				peer, err := dialGuestLocal(local)
+				if errors.Is(err, syscall.ECONNREFUSED) {
+					peer, err = net.DialTimeout("tcp4", address, 3*time.Second)
+				}
+				if err != nil {
+					return
+				}
+				defer peer.Close()
+				sent := make(chan struct{})
+				go func() {
+					io.Copy(peer, client)
+					peer.(*net.TCPConn).CloseWrite()
+					close(sent)
+				}()
+				io.Copy(client, peer)
+				client.(*net.TCPConn).CloseWrite()
+				<-sent
+			}()
+		default:
+			client.Close()
+		}
+	}
+}

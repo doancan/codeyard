@@ -528,6 +528,10 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 }
 
 func handleProcessRequest(conn io.ReadWriter, dec *json.Decoder, req shared.Request, dedicated bool) bool {
+	if req.HostLoopback {
+		serveHostLoopback(io.MultiReader(dec.Buffered(), conn), req.ID, dedicated)
+		return true
+	}
 	if dedicated && req.Forward != 0 {
 		network, family, destination := "tcp", "4", "127.0.0.1"
 		if req.ForwardIPv6 {

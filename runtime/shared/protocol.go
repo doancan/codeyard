@@ -129,6 +129,7 @@ type Tmpfs struct {
 	Options []string
 }
 type Request struct {
+	HostLoopback         bool     `json:",omitempty"`
 	HostNetwork          bool     `json:",omitempty"`
 	ForwardWildcard      bool     `json:",omitempty"`
 	ForwardIPv6          bool     `json:",omitempty"`
