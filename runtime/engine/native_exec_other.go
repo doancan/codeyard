@@ -8,6 +8,10 @@ import (
 	"os/exec"
 )
 
+func runNativeWorkload(cmd *exec.Cmd, bundle, controlDir string) error {
+	return fmt.Errorf("native workloads require Linux")
+}
+
 func nativeExecListener(root, id string, network bool) (string, func(), error) {
 	return "", nil, fmt.Errorf("native exec requires Linux")
 }
