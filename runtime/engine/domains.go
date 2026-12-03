@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -302,6 +303,26 @@ func domainsCLI(root string, args []string) error {
 	if len(args) > 0 {
 		method = "PUT"
 		switch args[0] {
+		case "trust", "untrust":
+			if len(args) != 1 {
+				return fmt.Errorf("usage: codeyard-runtime domains %s", args[0])
+			}
+			if runtime.GOOS != "linux" {
+				return fmt.Errorf("system CA installation is currently supported on Linux")
+			}
+			if os.Geteuid() != 0 {
+				return fmt.Errorf("system CA changes require administrator privileges; run as root with CODEYARD_RUNTIME_STORE set to %s", root)
+			}
+			install := args[0] == "trust"
+			cert, err := domainCertificate(root, install)
+			if err != nil {
+				return err
+			}
+			store, err := systemTrustStore()
+			if err != nil {
+				return err
+			}
+			return store.change(cert, install)
 		case "off", "reset":
 			if len(args) != 1 {
 				return fmt.Errorf("unexpected arguments")
@@ -327,7 +348,7 @@ func domainsCLI(root string, args []string) error {
 			}
 			ports = domainPorts{uint16(*httpPort), uint16(*httpsPort)}
 		default:
-			return fmt.Errorf("usage: codeyard-runtime domains [set --http PORT --https PORT | reset | off]")
+			return fmt.Errorf("usage: codeyard-runtime domains [set --http PORT --https PORT | reset | off | trust | untrust]")
 		}
 	}
 	if err := ensureEngine(root); err != nil {
