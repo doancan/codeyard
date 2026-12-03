@@ -85,7 +85,7 @@ func (e *engine) inventory() (inventory, error) {
 		row := inventoryRow{Created: c.Created.UTC().Format(time.RFC3339), SupportsExec: c.Status == "running" && !c.Paused && c.control != "", ID: c.ID, Name: c.Name, Detail: c.Spec.Image, State: c.state(), Paused: c.Paused, Project: c.Spec.Labels["com.docker.compose.project"], Service: c.Spec.Labels["com.docker.compose.service"]}
 		if row.USBTarget = c.supportsUSB(); row.USBTarget {
 			for port, owner := range owners {
-				if owner == c.done {
+				if owner.done == c.done {
 					row.USBPorts = append(row.USBPorts, port)
 				}
 			}
