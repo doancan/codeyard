@@ -5773,3 +5773,11 @@ Copy kubeconfig path	Kubeconfig yolunu kopyala
 Show pods	Pod’ları göster
 No pods	Pod yok
 Finish cluster setup	Küme kurulumunu tamamla
+Refresh devices	Cihazları yenile
+USB device	USB cihazı
+Detach device	Cihazı ayır
+Attach device…	Cihazı bağla…
+Attach to {}	{} konteynerine bağla
+Attach	Bağla
+No USB devices	USB cihazı yok
+Disconnected USB device	Bağlantısı kesilmiş USB cihazı

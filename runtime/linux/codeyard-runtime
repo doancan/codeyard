@@ -38,7 +38,11 @@ def usb_devices(bus=Path("/sys/bus/usb/devices")):
             name = (port / "product").read_text(errors="replace").strip()
         except FileNotFoundError:
             name = ""
-        devices.append(dict(id=port.name, vendorID=vendor, productID=product, name=name))
+        try:
+            attachable = (port / "bDeviceClass").read_text().strip() != "09"
+        except FileNotFoundError:
+            attachable = False
+        devices.append(dict(id=port.name, vendorID=vendor, productID=product, name=name, attachable=attachable))
     return devices
 
 

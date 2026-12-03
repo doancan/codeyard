@@ -224,6 +224,8 @@ Shared containers and dedicated application containers support `docker pause`, `
 
 ## Host USB devices
 
+Open **Containers → USB** to list host devices, search by port, name or vendor/product ID, and refresh the list with the Engine stopped. On Linux, **Attach device…** lists running dedicated application containers. Choose a container to attach the device, then use **Detach device** to release it.
+
 Run `codeyard-runtime usb list` to see the host port, vendor/product IDs and product name of connected USB devices. Use `usb list --json` for the same fields as a JSON array. The port identifier is the macOS USB location ID or the Linux sysfs device name. Enumeration runs on the host and works while the Engine is stopped.
 
 Dedicated application VMs use an xHCI controller on Linux and on Apple Silicon with macOS 15 or newer. The guest can read USB descriptors through `/dev/bus/usb`. On macOS the controller currently exposes its virtual root hubs. Physical host-device capture on macOS 27 requires an AccessoryAccess-enabled, signed foreground app and a handoff to the VM process. This integration is pending.

@@ -16,6 +16,8 @@ mod project;
 mod pull;
 #[path = "workbench_runtime_scan.rs"]
 mod scan;
+#[path = "workbench_runtime_usb.rs"]
+mod usb;
 use crate::a11y_controls::{Control, click_on};
 use crate::input::TextField;
 use reqwest::blocking::Client;
@@ -32,6 +34,7 @@ enum Section {
     Networks,
     Builds,
     Kubernetes,
+    Usb,
 }
 
 impl Section {
@@ -40,6 +43,7 @@ impl Section {
             Self::Containers => "runtime-cube",
             Self::Compose | Self::Images | Self::Builds => "runtime-stack",
             Self::Volumes => "runtime-volume",
+            Self::Usb => "plug",
             Self::Networks | Self::Kubernetes => "runtime-network",
         }
     }
@@ -53,6 +57,7 @@ impl Section {
             Self::Networks => crate::i18n::t("Networks"),
             Self::Builds => crate::i18n::t("Builds"),
             Self::Kubernetes => "Kubernetes",
+            Self::Usb => "USB",
         }
     }
 }
@@ -105,6 +110,10 @@ struct Inventory {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Row {
+    #[serde(default, rename = "USBTarget")]
+    usb_target: bool,
+    #[serde(default, rename = "USBPorts")]
+    usb_ports: Vec<String>,
     #[serde(rename = "ID")]
     id: String,
     name: String,
@@ -190,6 +199,7 @@ struct Location {
 
 #[derive(Default)]
 pub struct Local {
+    usb: usb::Panel,
     cluster_pods: Option<(String, String)>,
     pull: pull::Pull,
     scans: std::collections::HashMap<String, scan::Scan>,
@@ -306,6 +316,7 @@ impl CreateForm {
 pub(super) enum Request {
     Refresh,
     Cluster(cluster::Action),
+    Usb { id: String, port: String, attach: bool },
     Batch(Vec<batch::Item>),
     ClearBuildCache,
     ImageHistory(String),
@@ -640,7 +651,7 @@ impl Workbench {
                 }
                 let label = crate::i18n::t("Start workspace Compose project");
                 head = head.child(control("runtime-compose-up".into(), label, label.into(), true, p, cx, |w, win, cx| w.run_container_tool(7, win, cx)));
-            } else if !matches!(section, Section::Builds | Section::Kubernetes) {
+            } else if !matches!(section, Section::Builds | Section::Kubernetes | Section::Usb) {
                 if section == Section::Images && local.inventory.is_some() && local.pull.task.is_none() && local.pull.reference.is_none() {
                     let label = crate::i18n::t("Pull image…");
                     head = head.child(control("pull-open".into(), label, label.into(), true, p, cx, |w, win, cx| {
@@ -677,17 +688,26 @@ impl Workbench {
         if !folded {
             tabs = tabs.child(div().px(px(8.)).py(px(5.)).text_size(px(11.)).text_color(c(muted)).font_weight(gpui::FontWeight::SEMIBOLD).child("DOCKER")); // i18n-keep: product name
         }
-        for tab in [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks, Section::Builds, Section::Kubernetes] {
+        for tab in
+            [Section::Containers, Section::Compose, Section::Images, Section::Volumes, Section::Networks, Section::Builds, Section::Kubernetes, Section::Usb]
+        {
             let key = format!("runtime-tab-{}", tab as usize);
-            let count = local.inventory.as_ref().map(|i| match tab {
-                Section::Containers => i.containers.iter().filter(|c| c.project.is_empty()).count(),
-                Section::Compose => i.containers.iter().filter(|c| !c.project.is_empty()).map(|c| &c.project).collect::<std::collections::HashSet<_>>().len(),
-                Section::Images => i.images.len(),
-                Section::Volumes => i.volumes.len(),
-                Section::Networks => i.networks.len(),
-                Section::Builds => i.builds.len(),
-                Section::Kubernetes => usize::from(i.cluster_id.is_some()),
-            });
+            let count = if tab == Section::Usb {
+                local.usb.devices.as_ref().map(Vec::len)
+            } else {
+                local.inventory.as_ref().map(|i| match tab {
+                    Section::Containers => i.containers.iter().filter(|c| c.project.is_empty()).count(),
+                    Section::Compose => {
+                        i.containers.iter().filter(|c| !c.project.is_empty()).map(|c| &c.project).collect::<std::collections::HashSet<_>>().len()
+                    }
+                    Section::Images => i.images.len(),
+                    Section::Volumes => i.volumes.len(),
+                    Section::Networks => i.networks.len(),
+                    Section::Builds => i.builds.len(),
+                    Section::Kubernetes => usize::from(i.cluster_id.is_some()),
+                    Section::Usb => unreachable!(),
+                })
+            };
             let el = div()
                 .id(SharedString::from(key.clone()))
                 .debug_selector({
@@ -734,6 +754,9 @@ impl Workbench {
                     w.remote.docker.local.navigation += 1;
                     w.remote.docker.local.panes = Default::default();
                     w.remote.docker.local.logs = None;
+                    if tab == Section::Usb {
+                        w.read_usb_devices(cx);
+                    }
                     cx.notify();
                 },
             ));
@@ -841,6 +864,9 @@ impl Workbench {
             view = view.child(div().px(px(16.)).py(px(8.)).text_color(c(p.warning)).child(error.clone()));
         }
         let mut list = div().id("runtime-inventory").flex_1().min_h_0().overflow_y_scroll().px(px(18.)).pb(px(16.));
+        if listing && section == Section::Usb {
+            return shell(view.child(list.child(self.usb_view(p, cx))));
+        }
         if let Some(form) = &local.form {
             for (id, label, field) in [
                 ("runtime-image", crate::i18n::t("Image"), &form.image),
@@ -1133,6 +1159,7 @@ impl Workbench {
                 Section::Images => &data.images,
                 Section::Volumes => &data.volumes,
                 Section::Networks => &data.networks,
+                Section::Usb => return shell(view.child(list.child(self.usb_view(p, cx)))),
                 Section::Kubernetes => return shell(view.child(list.child(self.cluster_view(data, p, cx)))),
                 Section::Builds => return shell(view.child(list.child(builds::history(data, &self.remote.docker.monitor.browser.query, p, cx)))),
             };
@@ -1455,6 +1482,7 @@ impl Workbench {
                         Section::Networks => crate::i18n::t("No project networks"),
                         Section::Builds => crate::i18n::t("No builds yet."),
                         Section::Kubernetes => crate::i18n::t("No local cluster"),
+                        Section::Usb => crate::i18n::t("No USB devices"),
                     }
                 };
                 list = list.child(
