@@ -218,7 +218,7 @@ func buildNativeWithTextLimit(root string, args []string, allowBuildKit bool, re
 	if err := checkNativeEnvironment(globalEnv); err != nil {
 		return err
 	}
-	lex := dockerfileExpansion{shell.NewLex(tree.EscapeToken), &remaining}
+	lex := nativeExpansion(tree.EscapeToken, &remaining)
 	for len(nodes) > 0 && strings.EqualFold(nodes[0].Value, "ARG") {
 		record.logMessage(fmt.Sprintf("line %d: %s", nodes[0].StartLine, nodes[0].Original))
 		cmd, err := instructions.ParseCommand(nodes[0])
