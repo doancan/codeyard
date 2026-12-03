@@ -32,8 +32,9 @@ def main():
     if not nfpm:
         parser.error("install nFPM v2 and add nfpm to PATH")
     arch = architecture(bundle / "codeyard-runtime-engine")
-    if architecture(bundle / "codeyard-compose") != arch:
-        parser.error("Engine and Compose architectures differ")
+    for client in ("docker", "codeyard-compose"):
+        if architecture(bundle / client) != arch:
+            parser.error(f"Engine and {client} architectures differ")
     workspace = (repo / "Cargo.toml").read_text().split("[workspace.package]", 1)[1].split("\n[", 1)[0]
     version = re.search(r'^version\s*=\s*"([^"]+)"', workspace, re.M)[1]
     prefix = "/usr/lib/codeyard-runtime"
@@ -44,7 +45,7 @@ def main():
             parser.error(f"missing or invalid runtime file: {source}")
         contents.append({"src": str(source), "dst": destination, "file_info": {"mode": mode}})
 
-    for name in ("codeyard-runtime", "codeyard-runtime-engine", "codeyard-compose", "codeyard-runtime-menu"):
+    for name in ("codeyard-runtime", "codeyard-runtime-engine", "docker", "codeyard-compose", "codeyard-runtime-menu"):
         include(bundle / name, f"{prefix}/{name}", 0o755)
     agents = ["aarch64"] + (["x86_64"] if arch == "amd64" else [])
     for target in agents:

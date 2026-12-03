@@ -55,6 +55,18 @@ case "$target_os/${CODEYARD_RUNTIME_ARCH:-arm64}" in
     linux/amd64) compose_asset=linux-x86_64; compose_sha=40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a; sbom_sha=e07ce82c90ce85c9cf8d76175477cdd40492d1ec73360dca03da1d6e203de46b ;;
     *) echo "Unsupported runtime build target" >&2; exit 1 ;;
 esac
+case "$compose_asset" in
+    darwin-aarch64) cli_os=mac; cli_sha=79145e169bca0b9571d02de8e1cd311a36e0e8fdb4599b6661a87b1bb3afbe13 ;;
+    linux-aarch64) cli_os=linux; cli_sha=1b27fd739378ef938401e81ce5afb73b7ad7432d4f598814a9ff5f826bb464d2 ;;
+    linux-x86_64) cli_os=linux; cli_sha=3fb5d1f13014c18cc54945bc177c58a9056a482dada031e17d12cf2e6922c973 ;;
+esac
+cli_archive="docker-29.9.3-$compose_asset.tgz"
+fetch "$cli_archive" "$cli_sha" "https://download.docker.com/$cli_os/static/stable/${compose_asset#*-}/docker-29.9.3.tgz"
+tar -xOf "$out/cache/$cli_archive" docker/docker > "$out/docker"
+chmod 755 "$out/docker"
+fetch docker-cli-LICENSE-v29.9.3 2d81ea060825006fc8f3fe28aa5dc0ffeb80faf325b612c955229157b8c10dc0 https://raw.githubusercontent.com/docker/cli/v29.9.3/LICENSE
+fetch docker-cli-NOTICE-v29.9.3 a8c869fbda819afb8d80e0ac19bac52e766bc6c19cb38cf94f52d64c4be2aab6 https://raw.githubusercontent.com/docker/cli/v29.9.3/NOTICE
+cp "$out/cache/docker-cli-LICENSE-v29.9.3" "$out/cache/docker-cli-NOTICE-v29.9.3" "$out/guest/"
 fetch "docker-compose-v5.6.0-$compose_asset" "$compose_sha" "$compose_base/docker-compose-$compose_asset"
 fetch compose-LICENSE-v5.6.0 58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd https://raw.githubusercontent.com/docker/compose/v5.6.0/LICENSE
 fetch "compose-sbom-v5.6.0-$compose_asset.json" "$sbom_sha" "$compose_base/docker-compose-$compose_asset.sbom.json"

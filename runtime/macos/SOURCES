@@ -15,6 +15,9 @@ commits and license identifiers in the offline image. The Linux kernel is
 The adjacent guest-agent-notices.txt contains the Go component notices.
 The ext4 formatter uses e2fsprogs 1.47.2-r2 and its libraries from that same ISO.
 The engine-notices.txt file covers the linked Go host engine dependencies.
+The bundled Docker CLI 29.9.3 comes from the Docker static distribution.
+Its upstream LICENSE and NOTICE accompany this file.
+https://github.com/docker/cli/tree/v29.9.3
 The standalone Compose client is distributed by Docker under Apache-2.0.
 Its upstream license and release SBOM accompany this file.
 https://github.com/docker/compose/releases/tag/v5.6.0
