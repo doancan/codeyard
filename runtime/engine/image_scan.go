@@ -39,7 +39,7 @@ func exportScanImage(root, reference, archive string) (string, error) {
 }
 
 // Full IDs keep previous reports accessible after a tag moves or is removed.
-func scanHistory(root, reference string) error {
+func scanHistory(root, reference string, asJSON bool) error {
 	hash, err := sha256File(reference)
 	if err != nil {
 		record, err := readImage(filepath.Join(root, "images"), reference)
@@ -56,21 +56,44 @@ func scanHistory(root, reference string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	paths := []string{}
 	for i := len(entries) - 1; i >= 0; i-- {
 		entry := entries[i]
 		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".json") {
-			fmt.Println(filepath.Join(dir, entry.Name()))
+			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
+	}
+	if asJSON {
+		type report struct {
+			Path    string `json:"path"`
+			Created string `json:"created"`
+		}
+		reports := make([]report, 0, len(paths))
+		for _, path := range paths {
+			stamp, _, _ := strings.Cut(filepath.Base(path), "-")
+			created := filepath.Base(path)
+			if t, err := time.Parse("20060102T150405.000000000Z", stamp); err == nil {
+				created = t.Format("2006-01-02 15:04:05.000 UTC")
+			}
+			reports = append(reports, report{Path: path, Created: created})
+		}
+		return json.NewEncoder(os.Stdout).Encode(reports)
+	}
+	for _, path := range paths {
+		fmt.Println(path)
 	}
 	return nil
 }
 
 func scanCLI(root string, args []string) error {
 	if len(args) == 2 && args[0] == "--history" && args[1] != "" {
-		return scanHistory(root, args[1])
+		return scanHistory(root, args[1], false)
+	}
+	if len(args) == 3 && args[0] == "--history" && args[1] == "--json" && args[2] != "" {
+		return scanHistory(root, args[2], true)
 	}
 	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: codeyard-runtime scan [--history] IMAGE")
+		return errors.New("usage: codeyard-runtime scan [--history [--json]] IMAGE")
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err

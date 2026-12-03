@@ -101,7 +101,7 @@ impl Workbench {
                 }));
             }
         }
-        page = page.child(actions);
+        page = page.child(actions).child(self.runtime_scan_view(&row.id, p, cx));
         let label = crate::i18n::t("Image history");
         if let Some(history) = local.image_history.as_ref().filter(|h| h.id == row.id) {
             let mut list = div().debug_selector(|| "image-history-result".into()).flex().flex_col().gap(px(6.)).child(label);
