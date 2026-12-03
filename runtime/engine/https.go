@@ -323,6 +323,13 @@ func (e *engine) localHTTPS(c *container, port string) (string, error) {
 				}
 			}
 		}
+		if len(choices) == 0 && c.Backend != "native" && c.supportsWorkloadControls() {
+			if live, err := e.controlWorkload(c, shared.Control{Action: "listeners"}); err == nil {
+				for _, p := range live.ListeningTCP {
+					choices = append(choices, strconv.Itoa(int(p))+"/tcp")
+				}
+			}
+		}
 		switch len(choices) {
 		case 0:
 			return "", fmt.Errorf("specify a container port such as 8080/tcp")

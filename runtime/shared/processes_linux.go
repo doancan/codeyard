@@ -10,19 +10,24 @@ import (
 )
 
 // Pin the proc directory and check membership before reading process details.
-func workloadProcessRow(pid, group string, columns []string) ([]string, error) {
+func openWorkloadProcess(pid, group string) (*os.Root, error) {
 	proc, err := os.OpenRoot(filepath.Join("/proc", pid))
 	if err != nil {
 		return nil, err
 	}
-	defer proc.Close()
 	membership, err := proc.ReadFile("cgroup")
 	if err != nil {
+		proc.Close()
 		return nil, err
 	}
 	if !strings.Contains("\n"+string(membership), "\n0::"+strings.TrimPrefix(group, "/sys/fs/cgroup")+"\n") {
+		proc.Close()
 		return nil, os.ErrNotExist
 	}
+	return proc, nil
+}
+
+func workloadProcessRow(proc *os.Root, pid string, columns []string) ([]string, error) {
 	comm, err := proc.ReadFile("comm")
 	if err != nil {
 		return nil, err
@@ -66,7 +71,7 @@ func workloadProcessRow(pid, group string, columns []string) ([]string, error) {
 	return row, nil
 }
 
-func WorkloadProcesses(dir string, columns []string) (reply ControlReply) {
+func walkWorkloadProcesses(dir string, visit func(*os.Root, string) error) error {
 	read := func(path string) error {
 		data, err := os.ReadFile(filepath.Join(path, "cgroup.procs"))
 		if os.IsNotExist(err) {
@@ -76,17 +81,18 @@ func WorkloadProcesses(dir string, columns []string) (reply ControlReply) {
 			return err
 		}
 		for _, pid := range strings.Fields(string(data)) {
-			row, err := workloadProcessRow(pid, path, columns)
+			proc, err := openWorkloadProcess(pid, path)
 			if err == nil {
-				reply.Processes = append(reply.Processes, row)
-			} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ESRCH) {
+				err = visit(proc, pid)
+				proc.Close()
+			}
+			if err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ESRCH) {
 				return err
 			}
-
 		}
 		return nil
 	}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
@@ -94,6 +100,16 @@ func WorkloadProcesses(dir string, columns []string) (reply ControlReply) {
 			return err
 		}
 		return read(path)
+	})
+}
+
+func WorkloadProcesses(dir string, columns []string) (reply ControlReply) {
+	err := walkWorkloadProcesses(dir, func(proc *os.Root, pid string) error {
+		row, err := workloadProcessRow(proc, pid, columns)
+		if err == nil {
+			reply.Processes = append(reply.Processes, row)
+		}
+		return err
 	})
 	if err != nil {
 		reply.Error = err.Error()

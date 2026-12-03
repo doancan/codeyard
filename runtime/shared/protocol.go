@@ -81,9 +81,10 @@ type Change struct {
 	Kind int
 }
 type ControlReply struct {
-	Changes   []Change
-	Error     string
-	Processes [][]string
+	ListeningTCP []uint16 `json:",omitempty"`
+	Changes      []Change
+	Error        string
+	Processes    [][]string
 }
 
 // ArchivePutOwned extracts the numeric ownership recorded in each tar header.

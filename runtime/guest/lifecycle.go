@@ -56,6 +56,8 @@ func lifecycle(id string, op *shared.Control) (reply shared.ControlReply) {
 		} else {
 			reply.Changes = changes
 		}
+	case "listeners":
+		return shared.WorkloadListeners(dir)
 	case "top":
 		return shared.WorkloadProcesses(dir, op.Columns)
 	default:
@@ -172,6 +174,11 @@ func dedicatedLifecycle(op *shared.Control) (reply shared.ControlReply) {
 		return setWorkloadLimits(dir, op)
 	case "memory":
 		return setMemoryLimit(dir, op.Memory)
+	case "listeners":
+		if _, err := os.Stat("/codeyard-systemd-control"); err == nil {
+			return shared.WorkloadListeners(dir)
+		}
+		return shared.WorkloadListeners(filepath.Join(dir, "processes"))
 	case "top":
 		if _, err := os.Stat("/codeyard-systemd-control"); err == nil {
 			return shared.WorkloadProcesses(dir, op.Columns)
