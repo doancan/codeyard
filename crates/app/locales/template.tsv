@@ -770,6 +770,8 @@ Container Resources
 Container actions…	
 Container details are unavailable. Refresh details to try again.	
 Container identity	
+Enable container environments	
+Container environments are turned off.	
 Container module is off. Enable modules.containers.enabled in Settings.	
 Container operation cancelled. Existing containers and volumes are kept.	
 Container operation running. See Output for progress; Docker: Cancel Operation stops it.	

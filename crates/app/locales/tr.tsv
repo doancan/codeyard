@@ -2583,6 +2583,8 @@ image default	imaj varsayılanı
 Ports: {}	Portlar: {}
 Mounts: {}	Bağlama sayısı: {}
 Lifecycle: {}	Yaşam döngüsü: {}
+Enable container environments	Konteyner ortamlarını etkinleştir
+Container environments are turned off.	Konteyner ortamları kapalı.
 Container module is off. Enable modules.containers.enabled in Settings.	Konteyner modülü kapalı. Ayarlar'dan modules.containers.enabled seçeneğini açın.
 Container operation cancelled. Existing containers and volumes are kept.	Docker işlemi iptal edildi. Mevcut konteynerler ve birimler korundu.
 A container operation is running. Use Docker: Cancel Operation before starting another.	Bir Docker işlemi sürüyor. Başka bir işlem başlatmadan önce Docker: İşlemi İptal Et komutunu kullanın.

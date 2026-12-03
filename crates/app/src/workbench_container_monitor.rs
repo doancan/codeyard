@@ -70,9 +70,6 @@ impl Workbench {
     }
 
     pub(super) fn open_container_dashboard(&mut self, cx: &mut Context<Self>) {
-        if !cx.global::<Settings>().docker_enabled {
-            return;
-        }
         self.ensure_container_search(cx);
         self.chrome.panel = None;
         self.tabs.page = Some(Page::Containers);
@@ -83,7 +80,7 @@ impl Workbench {
         self.tabs.large_active = false;
         self.sync_container_monitor(cx);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if self.local_runtime_page() {
+        if cx.global::<Settings>().docker_enabled && self.local_runtime_page() {
             self.local_request(local_containers::Request::Refresh, cx);
         }
 
