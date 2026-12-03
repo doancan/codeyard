@@ -845,6 +845,7 @@ fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
             let fields = w.remote.docker.local.vm_settings.as_ref().unwrap().fields.as_ref().unwrap();
             fields[1].update(cx, |f, cx| f.set_text(value, cx));
             fields[2].update(cx, |f, cx| f.set_text("64", cx));
+            fields[3].update(cx, |f, cx| f.set_text("3", cx));
         });
     };
     edit(cx, "100");
@@ -856,7 +857,7 @@ fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
     press(cx, "vm-close");
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(),
-        serde_json::json!({"cpus":1,"memoryMiB":896,"swapMiB":64})
+        serde_json::json!({"cpus":1,"memoryMiB":896,"swapMiB":64,"diskGiB":3})
     );
     press(cx, "vm-open");
     press(cx, "vm-reset");

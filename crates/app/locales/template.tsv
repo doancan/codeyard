@@ -2233,6 +2233,7 @@ Mine
 Minified	
 Minimize	
 Minimize window	
+Minimum root disk (GiB)	
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	
 Missing value for Cargo option {}	
 Modified	
@@ -2324,7 +2325,7 @@ Newer versions of extensions from a registry: install (by themselves; versions t
 Next	
 Next Match	
 Next Problem	
-Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap	
+Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap, {} GiB minimum root disk	
 Next backup {}	
 Next change	
 Next match (↵)	
