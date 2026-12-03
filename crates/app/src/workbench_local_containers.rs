@@ -10,6 +10,8 @@ mod cluster;
 mod domains;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
+#[path = "workbench_runtime_login.rs"]
+mod login;
 #[path = "workbench_runtime_panes.rs"]
 mod panes;
 #[path = "workbench_runtime_project.rs"]
@@ -206,6 +208,7 @@ struct Location {
 #[derive(Default)]
 pub struct Local {
     domains: Option<domains::Form>,
+    login: login::Preference,
     vm_settings: Option<vm_settings::Form>,
     registries: Option<registries::Form>,
     usb: usb::Panel,
@@ -903,6 +906,9 @@ impl Workbench {
             view = view.child(div().px(px(16.)).py(px(8.)).text_color(c(p.warning)).child(error.clone()));
         }
         let mut list = div().id("runtime-inventory").flex_1().min_h_0().overflow_y_scroll().px(px(18.)).pb(px(16.));
+        if listing && section == Section::Containers {
+            list = list.child(self.runtime_login_control(p, cx));
+        }
         if listing && section == Section::Usb {
             return shell(view.child(list.child(self.usb_view(p, cx))));
         }
