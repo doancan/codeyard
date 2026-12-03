@@ -131,13 +131,10 @@ func (e *engine) matchesContainerNetwork(c *container, values []string) bool {
 	if c.joinsNetwork() {
 		return false
 	}
-	// Standalone dedicated VMs use an implicit NAT uplink for the default bridge.
-	if c.Backend == "dedicated" && !c.sharedGuest() && c.DefaultNAT {
-		if bridge := e.network("bridge"); bridge != nil {
-			for _, value := range values {
-				if value == bridge.Name || value != "" && strings.HasPrefix(bridge.ID, value) {
-					return true
-				}
+	if bridge := e.implicitBridge(c); bridge != nil {
+		for _, value := range values {
+			if value == bridge.Name || value != "" && strings.HasPrefix(bridge.ID, value) {
+				return true
 			}
 		}
 	}
