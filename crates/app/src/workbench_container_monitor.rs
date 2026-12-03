@@ -81,6 +81,7 @@ impl Workbench {
         self.sync_container_monitor(cx);
         #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
         if cx.global::<Settings>().docker_enabled && self.local_runtime_page() {
+            self.runtime_login_request(None, cx);
             self.local_request(local_containers::Request::Refresh, cx);
         }
 

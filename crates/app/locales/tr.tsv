@@ -485,6 +485,7 @@ Your commits on this branch are rewritten on top of it (their hashes change). Co
 Delete branch {}?	{} dalı silinsin mi?
 The branch is fully merged into the current branch.	Dal, geçerli dalla tamamen birleştirilmiş.
 {0} commit{1} only exist on this branch and will be lost (the reflog keeps them for a while).	{0} commit yalnızca bu dalda var ve kaybolacak (reflog onları bir süre saklar).
+Could not read the runtime sign-in preference.	Konteyner motorunun oturum açılışı tercihi okunamadı.
 Could not tell whether it is merged ({}): git will refuse if commits would be lost.	Birleştirilip birleştirilmediği anlaşılamadı ({}): commit kaybolacaksa git silmeyi reddeder.
 Remove remote {}?	{} uzak deposu kaldırılsın mı?
 Only the connection is removed; the remote repository itself is untouched.	Yalnızca bağlantı kaldırılır; uzak depoya dokunulmaz.
@@ -1235,6 +1236,7 @@ Indent of each folder level in the explorer (px)	Gezgin'de her klasör düzeyini
 Ask before moving a file to the Trash	Bir dosyayı Çöp Kutusu'na taşımadan önce sor
 Ignore case unless the query has capital letters	Sorguda büyük harf yoksa büyük/küçük harfi yok say
 Show line numbers in search results	Arama sonuçlarında satır numaralarını göster
+Start runtime at sign-in	Oturum açıldığında konteyner motorunu başlat
 Start search results folded or open	Arama sonuçları daraltılmış ya da açık başlasın
 Commits drawn in the Source Control graph	Kaynak Denetimi grafiğinde çizilen commit sayısı
 Commits listed in the explorer's Timeline	Gezgin'in Zaman Çizelgesi'nde listelenen commit sayısı
@@ -2931,6 +2933,7 @@ Command: {}	Komut: {}
 View: {}	Görünüm: {}
 Source control: {0} (folders with {1})	Kaynak denetimi: {0} ({1} içeren klasörler)
 Read all files in the workspace	Çalışma alanındaki tüm dosyaları okuma
+Read runtime sign-in preference	Konteyner motorunun oturum açılışı tercihini oku
 Read {}	{} okuma
 Read files that can hold passwords and keys	Parola ve anahtar barındırabilecek dosyaları okuma
 Change all files in the workspace	Çalışma alanındaki tüm dosyaları değiştirme
@@ -5261,6 +5264,7 @@ Background scheduling needs repair.	Arka plan zamanlamasının onarılması gere
 Background scheduling…	Arka plan zamanlaması…
 Could not update background scheduling. Reopen Recovery jobs to check its current state.	Arka plan zamanlaması güncellenemedi. Durumu kontrol etmek için Kurtarma işleri menüsünü yeniden açın.
 Disable background scheduling	Arka plan zamanlamasını kapat
+Disable runtime startup at sign-in	Oturum açılışında konteyner motorunu başlatmayı devre dışı bırak
 Enable background scheduling	Arka plan zamanlamasını aç
 Repair background scheduling	Arka plan zamanlamasını onar
 Scheduled backups can run while Codeyard is closed and you are signed in.	Oturumunuz açıkken, Codeyard kapalı olsa da zamanlanmış yedekler çalışabilir.

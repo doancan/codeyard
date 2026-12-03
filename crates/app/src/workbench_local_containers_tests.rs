@@ -888,3 +888,32 @@ fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
     press(cx, "vm-close");
     assert!(!path.exists());
 }
+
+#[gpui::test]
+#[ignore = "requires an isolated home, a stopped runtime, and the bundled runtime engine beside the test binary"]
+fn containers_panel_sets_runtime_start_at_login(cx: &mut gpui::TestAppContext) {
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    let home = std::path::PathBuf::from(std::env::var_os("CODEYARD_TEST_LOGIN_HOME").unwrap());
+    assert_eq!(Some(home.as_os_str()), std::env::var_os("HOME").as_deref());
+    assert_eq!(Some(home.join("config").as_os_str()), std::env::var_os("XDG_CONFIG_HOME").as_deref());
+    let entry = if cfg!(target_os = "macos") {
+        home.join("Library/LaunchAgents/dev.codeyard.runtime.plist")
+    } else {
+        home.join("config/autostart/dev.codeyard.runtime.desktop")
+    };
+    assert!(!entry.exists() && !store.join("docker.sock").exists());
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+    wb.update(cx, |w, cx| w.open_container_dashboard(cx));
+    let press = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, id, |cx| cx.debug_bounds(id).is_some());
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-login-enable");
+    crate::qa_integration_tests::wait_secs(cx, 15, "entry installed", |_| entry.is_file());
+    press(cx, "runtime-login-disable");
+    crate::qa_integration_tests::wait_secs(cx, 15, "entry removed", |_| !entry.exists());
+    assert!(!store.join("docker.sock").exists());
+}

@@ -944,6 +944,7 @@ Could not read the file: {}
 Could not read the history: {}	
 Could not read the import file. Check that it is still available.	
 Could not read the remote URL: {}	
+Could not read the runtime sign-in preference.	
 Could not read the saved copy: {}	
 Could not read the source or save the SQLite copy. Check file access and available space.	
 Could not read the stash: {}	
@@ -1211,6 +1212,7 @@ Disable
 Disable All Breakpoints	
 Disable Breakpoint	
 Disable background scheduling	
+Disable runtime startup at sign-in	
 Disabled	
 Disabled: nothing it contributes applies.	
 Discard	
@@ -2965,6 +2967,7 @@ Read and write
 Read and write the clipboard	
 Read files that can hold passwords and keys	
 Read only	
+Read runtime sign-in preference	
 Read saved Compose configuration	
 Read the clipboard	
 Read {}	
@@ -3782,6 +3785,7 @@ Start and end of a slice must be numbers
 Start cluster	
 Start language servers	
 Start runtime	
+Start runtime at sign-in	
 Start search results folded or open	
 Start selected	
 Start the local runtime to view its resources.	
