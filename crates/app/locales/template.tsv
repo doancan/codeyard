@@ -1473,7 +1473,7 @@ Enter unstages the picked lines
 Enter up to 256 bytes of text to match across searchable columns. Leave blank to clear the search.	
 Enter up to 256 bytes of text to match anywhere in the column.	
 Enter up to 256 bytes of text to match. Leave blank to remove this filter.	
-Enter whole numbers for CPU and memory.	
+Enter whole numbers for VM resources.	
 Enter: path branch	
 Environment	
 Environment for imported connection	
@@ -2324,7 +2324,7 @@ Newer versions of extensions from a registry: install (by themselves; versions t
 Next	
 Next Match	
 Next Problem	
-Next VM boot · {} vCPU, {} MiB	
+Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap	
 Next backup {}	
 Next change	
 Next match (↵)	
@@ -3846,6 +3846,7 @@ Suggestions
 Suggestions pop up while typing (off: only Ctrl+Space)	
 Sunday	
 Supports binary values	
+Swap (MiB, 0 disables)	
 Switch Workspace or Connect to Host…	
 Switch account	
 Switch between 100% and fit	
