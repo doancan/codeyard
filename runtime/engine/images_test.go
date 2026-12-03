@@ -90,7 +90,7 @@ func TestPrivateRegistryPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := t.TempDir()
-	if ok, err := prepareBuildSources(input, dir); !ok || err != nil {
+	if ok, err := prepareBuildSources(input, dir, buildSourceRequest{}); !ok || err != nil {
 		t.Fatalf("prepare local tag: %v, %v", ok, err)
 	}
 	data, err := os.ReadFile(filepath.Join(input, "sources.json"))
@@ -106,7 +106,7 @@ func TestPrivateRegistryPull(t *testing.T) {
 		t.Fatalf("pushed %s, expected %s: %v", pushed, original, err)
 	}
 	input = t.TempDir()
-	if ok, err := prepareBuildSources(input, dir); !ok || err != nil {
+	if ok, err := prepareBuildSources(input, dir, buildSourceRequest{}); !ok || err != nil {
 		t.Fatalf("missing digest policy: %v, %v", ok, err)
 	}
 	data, err = os.ReadFile(filepath.Join(input, "sources.json"))
@@ -118,7 +118,7 @@ func TestPrivateRegistryPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	input = t.TempDir()
-	if ok, err := prepareBuildSources(input, dir); !ok || err != nil {
+	if ok, err := prepareBuildSources(input, dir, buildSourceRequest{}); !ok || err != nil {
 		t.Fatalf("lost unpublished alias: %v, %v", ok, err)
 	}
 	data, err = os.ReadFile(filepath.Join(input, "sources.json"))

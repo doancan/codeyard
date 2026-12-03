@@ -216,7 +216,7 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 	if q.Get("pull") == "1" || q.Get("pull") == "true" {
 		argv = append(argv, "--opt", "image-resolve-mode=pull")
 	} else {
-		local, err := prepareBuildSources(input, dir)
+		local, err := prepareBuildSources(input, dir, buildSourceRequest{dockerfile: dockerfile, platform: platform, target: q.Get("target"), args: buildArgs})
 		if err != nil {
 			fail(err)
 			return

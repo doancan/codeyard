@@ -22,6 +22,13 @@ import (
 
 // Stage a fully decoded tar before inspecting its manifest or publishing tags.
 func copyImageArchive(dst io.Writer, src io.Reader) error {
+	return withDecodedArchive(src, func(r io.Reader) error {
+		_, err := io.Copy(dst, r)
+		return err
+	})
+}
+
+func withDecodedArchive(src io.Reader, read func(io.Reader) error) error {
 	input := bufio.NewReader(src)
 	header, err := input.Peek(6)
 	if err != nil && err != io.EOF {
@@ -55,8 +62,7 @@ func copyImageArchive(dst io.Writer, src io.Reader) error {
 			decoded = r
 		}
 	}
-	_, err = io.Copy(dst, decoded)
-	return err
+	return read(decoded)
 }
 
 // Select a manifest entry by descriptor. Archives can contain the same tag on
