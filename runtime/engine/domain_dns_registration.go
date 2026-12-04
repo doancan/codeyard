@@ -16,17 +16,19 @@ import (
 const dnsmasqDomainHeader = "# Managed by Codeyard Runtime\nserver=/localhost/127.0.0.1#"
 const dnsmasqAliasHeader = "# Managed by Codeyard Runtime\nserver=/localhost/" + aliasZone + "/127.0.0.1#"
 
-const macResolverHeader = "# Managed by Codeyard Runtime\ndomain " + aliasZone + "\nnameserver 127.0.0.1."
+const oldMacResolverHeader = "# Managed by Codeyard Runtime\ndomain " + aliasZone + "\nnameserver 127.0.0.1."
+
+const macResolverHeader = "# Managed by Codeyard Runtime\ndomain " + aliasZone + "\nport "
 
 type resolverFile struct {
-	name, header, previousHeader string
+	name, header, previousHeader, footer string
 }
 
-var dnsmasqResolver = resolverFile{"codeyard-localhost.conf", dnsmasqAliasHeader, dnsmasqDomainHeader}
-var macDomainResolver = resolverFile{name: aliasZone, header: macResolverHeader}
+var dnsmasqResolver = resolverFile{name: "codeyard-localhost.conf", header: dnsmasqAliasHeader, previousHeader: dnsmasqDomainHeader}
+var macDomainResolver = resolverFile{name: aliasZone, header: macResolverHeader, previousHeader: oldMacResolverHeader, footer: "nameserver 127.0.0.1\n"}
 
 func (rule resolverFile) contents(port uint16) []byte {
-	return []byte(fmt.Sprintf("%s%d\n", rule.header, port))
+	return []byte(fmt.Sprintf("%s%d\n%s", rule.header, port, rule.footer))
 }
 
 func dnsmasqService(action string) error {
@@ -58,12 +60,12 @@ func (rule resolverFile) change(dir string, port uint16, restart func() error) e
 		if err != nil {
 			return err
 		}
-		header := rule.header
+		header, footer := rule.header, rule.footer
 		if rule.previousHeader != "" && bytes.HasPrefix(before, []byte(rule.previousHeader)) {
-			header = rule.previousHeader
+			header, footer = rule.previousHeader, ""
 		}
-		old, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(string(before), header), "\n"), 10, 16)
-		if err != nil || old == 0 || string(before) != fmt.Sprintf("%s%d\n", header, old) {
+		old, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(string(before), header), "\n"+footer), 10, 16)
+		if err != nil || old == 0 || string(before) != fmt.Sprintf("%s%d\n%s", header, old, footer) {
 			return fmt.Errorf("unrecognized DNS configuration at %s", path)
 		}
 	} else if !os.IsNotExist(err) {

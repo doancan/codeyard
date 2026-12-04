@@ -23,10 +23,14 @@ func TestMacResolverFile(t *testing.T) {
 	server.serve(&engine{containers: map[string]*container{"test": {Name: "test", Status: "running"}}})
 	defer server.close()
 	apply := func(port uint16) error { return macDomainResolver.change(dir, port, func() error { return nil }) }
+	path := filepath.Join(dir, aliasZone)
+	// Existing installations used a port appended to the nameserver address.
+	if err := os.WriteFile(path, []byte(oldMacResolverHeader+"1053\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := apply(server.port); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, aliasZone)
 	// Open the generated file with Apple's DNS client. This exercises the
 	// custom port without registering a system-wide resolver on the test Mac.
 	out, err := exec.Command("python3", "-c", `

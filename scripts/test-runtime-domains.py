@@ -41,7 +41,7 @@ def mac_resolver(port):
         raise RuntimeError(f"existing resolver rule at {mac_rule}")
     command = ["sudo", "-n", bundle / "codeyard-runtime-engine", "domains", "dns"]
     subprocess.run([*command, "register", str(port)], check=True)
-    expected = f"# Managed by Codeyard Runtime\ndomain codeyard.local\nnameserver 127.0.0.1.{port}\n".encode()
+    expected = f"# Managed by Codeyard Runtime\ndomain codeyard.local\nport {port}\nnameserver 127.0.0.1\n".encode()
     try:
         yield
     finally:
@@ -79,7 +79,11 @@ with tempfile.TemporaryDirectory() as store:
     env.pop("DOCKER_CONTEXT", None)
 
     def run(*args, check=True):
-        return subprocess.run(args, env=env, capture_output=True, text=True, check=check, timeout=90)
+        result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=90)
+        if check and result.returncode:
+            print(result.stderr, file=sys.stderr)
+            result.check_returncode()
+        return result
 
     def create(name, token, *options):
         run("docker", "run", "-d", "--name", name, *options, "--expose", "8080", "alpine", "sh", "-ec",
@@ -189,6 +193,8 @@ c.request("GET", "/")
 r = c.getresponse()
 assert r.status == 200 and r.read().strip() == body.encode()
 """, host, str(https), authority, body, str(args.macos_system_dns and host.endswith(".codeyard.local")))
+                if args.macos_system_dns:
+                    print("macOS resolved both codeyard.local aliases over IPv4 and IPv6, served dedicated and shared HTTPS responses and removed the resolver rule")
             if args.linux_system_dns and Path("/usr/sbin/update-ca-certificates").is_file():
                 # Bind private Debian-family CA directories over their system paths
                 # for every trust operation and client probe in this namespace.
