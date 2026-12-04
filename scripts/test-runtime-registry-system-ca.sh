@@ -48,6 +48,7 @@ reject_tls() {
 restart() { /tmp/engine shutdown; /tmp/engine start; }
 /tmp/engine start
 reject_tls /tmp/docker pull "$tag"
+reject_tls /tmp/docker login -u fixture --password-stdin "$registry" </tmp/password
 if command -v update-ca-certificates >/dev/null; then
     anchor=/usr/local/share/ca-certificates/codeyard-fixture.crt
     refresh() { update-ca-certificates --fresh >/dev/null 2>&1; }
@@ -58,8 +59,10 @@ fi
 cp /tmp/root.crt "$anchor"
 refresh
 restart
+if echo incorrect | /tmp/docker login -u fixture --password-stdin "$registry" >/tmp/error 2>&1; then exit 1; fi
+grep -F 'registry authentication failed' /tmp/error
 /tmp/docker login -u fixture --password-stdin "$registry" </tmp/password
-if /tmp/docker pull other.test:5000/test/enterprise:fixture >/tmp/error 2>&1; then exit 1; fi
+if /tmp/docker login -u fixture --password-stdin other.test:5000 </tmp/password >/tmp/error 2>&1; then exit 1; fi
 grep -E 'not other.test|not valid for|doesn.t match' /tmp/error
 printf 'FROM scratch\nCOPY marker /marker\n' >/tmp/context/Dockerfile
 cat /proc/sys/kernel/random/uuid >/tmp/context/marker

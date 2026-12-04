@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -54,7 +56,7 @@ func registryLogin(root string, w http.ResponseWriter, r *http.Request) {
 	}
 	round, err := transport.NewWithContext(r.Context(), reg, authn.FromConfig(credentials), base, nil)
 	if err != nil {
-		problem(w, 401, "registry authentication failed")
+		registryLoginError(w, err, 401, "registry authentication failed")
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), "GET", reg.Scheme()+"://"+reg.RegistryStr()+"/v2/", nil)
@@ -64,7 +66,7 @@ func registryLogin(root string, w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := round.RoundTrip(req)
 	if err != nil {
-		problem(w, 502, "registry unavailable")
+		registryLoginError(w, err, 502, "registry unavailable")
 		return
 	}
 	defer res.Body.Close()
@@ -73,6 +75,17 @@ func registryLogin(root string, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 200, object{"Status": "Login Succeeded"})
+}
+
+// Report the local TLS verifier's reason without returning registry response
+// bodies or token request URLs, which may carry credentials.
+func registryLoginError(w http.ResponseWriter, err error, status int, fallback string) {
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		problem(w, http.StatusBadGateway, fmt.Errorf("registry TLS certificate verification failed: %w", certErr.Err))
+		return
+	}
+	problem(w, status, fallback)
 }
 
 func buildCredentials(header string) ([]byte, error) {
