@@ -3474,6 +3474,7 @@ Save the current notebook before opening another one.
 Save the file first: a tab with unsaved changes cannot move to another window.	
 Save the file to finish, then stage it in Source Control.	
 Save theme	
+Save to Downloads	
 Save user@host to ~/.ssh/config and connect	
 Save verified password?	
 Saved SQL query.	

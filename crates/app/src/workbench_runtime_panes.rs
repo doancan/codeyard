@@ -158,8 +158,31 @@ impl Workbench {
                     {
                         let alias = format!("container-runtime:codeyard/{id}");
                         let file = path.clone();
+                        let quick_file = file.clone();
+                        let quick_source = source.clone();
+                        let quick_alias = alias.clone();
+                        let label = format!("{} · {}", crate::i18n::t("Save to Downloads"), entry.name);
+                        row = row.child(icon_action(format!("runtime-save-downloads-{path}"), "cloud-download", label, p.text, p, cx, move |w, win, cx| {
+                            match crate::workbench::transfer::downloads_dir() {
+                                Ok(local_dir) => w.begin(
+                                    crate::workbench::transfer::Job::Download {
+                                        alias: quick_alias.clone(),
+                                        source: quick_source.clone(),
+                                        remote: quick_file.clone(),
+                                        is_dir: false,
+                                        local_dir,
+                                    },
+                                    win,
+                                    cx,
+                                ),
+                                Err(error) => {
+                                    w.notify(NoticeSource::Files, Notice::Error(error.to_string().into()));
+                                    cx.notify();
+                                }
+                            }
+                        }));
                         let label = format!("{} · {}", crate::i18n::t("Download…"), entry.name);
-                        row = row.child(icon_action(format!("runtime-download-{path}"), "download", label, p.text, p, cx, move |w, win, cx| {
+                        row = row.child(icon_action(format!("runtime-download-{path}"), "folder-open", label, p.text, p, cx, move |w, win, cx| {
                             w.download_from(alias.clone(), source.clone(), file.clone(), false, win, cx);
                         }));
                     }

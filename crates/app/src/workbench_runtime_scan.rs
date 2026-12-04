@@ -199,9 +199,7 @@ fn reports(id: &str, request: ScanRequest) -> Result<Reports, String> {
 }
 
 fn download_sbom(source: &Path) -> io::Result<PathBuf> {
-    let downloads = dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .ok_or_else(|| io::Error::other(crate::i18n::t("Downloads folder unavailable")))?;
+    let downloads = crate::workbench::transfer::downloads_dir()?;
     let scan = source.parent().and_then(Path::file_name).and_then(|s| s.to_str()).ok_or_else(|| io::Error::other("Missing scan identifier"))?;
     let mut input = std::fs::File::open(source)?;
     std::fs::create_dir_all(&downloads)?;
