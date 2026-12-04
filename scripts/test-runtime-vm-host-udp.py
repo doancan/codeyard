@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify guest-to-host UDP, including handover on an existing client socket."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import os
 import secrets
 import select
@@ -18,35 +18,51 @@ parser.add_argument("engine")
 parser.add_argument("--ipv6", action="store_true")
 add_peer_options(parser)
 args = parser.parse_args()
-family = socket.AF_INET6 if args.ipv6 else socket.AF_INET
 loopback = "::1" if args.ipv6 else "127.0.0.1"
 
-with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_DGRAM) as server:
+@contextmanager
+def udp_service(address, port=0):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as server:
+        server.bind((address, port))
+        server.settimeout(.2)
+        prefix = secrets.token_bytes(8)
+        seen = {}
+        stop = threading.Event()
+
+        def echo():
+            while not stop.is_set():
+                try:
+                    packet, peer = server.recvfrom(65535)
+                except socket.timeout:
+                    continue
+                seen[packet] = peer
+                server.sendto(prefix + packet, peer)
+
+        worker = threading.Thread(target=echo)
+        worker.start()
+        try:
+            yield server.getsockname()[1], prefix, seen
+        finally:
+            stop.set()
+            worker.join()
+
+
+with tempfile.TemporaryDirectory() as store, ExitStack() as services:
     env = dict(os.environ, CODEYARD_RUNTIME_STORE=store, DOCKER_HOST="unix://" + store + "/docker.sock")
     env.pop("DOCKER_CONTEXT", None)
-    server.bind((loopback, 0))
-    port = str(server.getsockname()[1])
-    prefix = secrets.token_bytes(8)
-    seen = {}
-    stop = threading.Event()
-
-    def echo():
-        server.settimeout(.2)
-        while not stop.is_set():
-            try:
-                packet, peer = server.recvfrom(65535)
-            except socket.timeout:
-                continue
-            seen[packet] = peer
-            server.sendto(prefix + packet, peer)
+    number, prefix, seen = services.enter_context(udp_service(loopback))
+    port = str(number)
+    if args.ipv6:
+        _, ipv4_prefix, _ = services.enter_context(udp_service("127.0.0.1", number))
 
     def run(*args):
         return subprocess.check_output(args, env=env, text=True, timeout=90).strip()
 
     @contextmanager
-    def client(cid):
+    def client(cid, address=loopback):
         with subprocess.Popen(["docker", "exec", "-i", cid, "sh", "-ec",
-                               'printf R; exec nc -u "$1" "$2"', "sh", loopback, port],
+                               'printf R; exec nc -u "$1" "$2"', "sh", address, port],
                               env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
                 # Start the datagram deadline after Docker has entered the guest.
@@ -74,8 +90,6 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
             time.sleep(.15)
         raise RuntimeError("UDP service handover timed out")
 
-    worker = threading.Thread(target=echo)
-    worker.start()
     try:
         run(args.engine, "start")
         for backend in (("dedicated",) if args.peer_group else ("dedicated", "shared")):
@@ -100,6 +114,9 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
                 run("docker", "exec", "-d", cid, "sh", "-ec",
                     'echo $$ >/tmp/udp.pid; exec nc -u -l -s "$1" -p "$2" -e cat', "sh", loopback, port)
                 await_reply(proc, b"")
+                if args.ipv6:
+                    with client(cid, "127.0.0.1") as ipv4:
+                        await_reply(ipv4, ipv4_prefix)
                 run("docker", "exec", cid, "sh", "-ec", 'kill "$(cat /tmp/udp.pid)"')
                 await_reply(proc, prefix)
             isolated, offline_owner = start_loopback_probe(run, args.peer_group, backend, "none")
@@ -113,6 +130,4 @@ with tempfile.TemporaryDirectory() as store, socket.socket(family, socket.SOCK_D
             print(f"{subject} {loopback}: host UDP, packet boundaries, stable source, local precedence, "
                   "host recovery and none isolation verified", flush=True)
     finally:
-        stop.set()
-        worker.join()
         run(args.engine, "shutdown")
