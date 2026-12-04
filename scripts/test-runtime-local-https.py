@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Verify the CLI and TLS routing against real HTTP services."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -11,14 +13,18 @@ import time
 import urllib.parse
 
 
-def verify(bundle, store):
+def verify(bundle, store, test_user_trust=False):
     cli = str(bundle / "codeyard-runtime")
     engine = str(bundle / "codeyard-runtime-engine")
     env = dict(os.environ, CODEYARD_RUNTIME_STORE=str(store), DOCKER_HOST=f"unix://{store}/docker.sock")
     env.pop("DOCKER_CONTEXT", None)
 
     def run(*args, check=True):
-        return subprocess.run(args, env=env, capture_output=True, text=True, check=check)
+        result = subprocess.run(args, env=env, capture_output=True, text=True)
+        if check and result.returncode:
+            print(result.stderr, file=sys.stderr)
+            result.check_returncode()
+        return result
 
     def request(endpoint):
         url = urllib.parse.urlsplit(endpoint["URL"])
@@ -50,6 +56,33 @@ def verify(bundle, store):
             "echo web >/tmp/index.html; exec httpd -f -p 8080 -h /tmp")
         ep = json.loads(run(cli, "https", "--json", "web").stdout)
         expect(ep, "web.localhost", "web")
+        if test_user_trust:
+            url = urllib.parse.urlsplit(ep["URL"])
+            probe = ["/usr/bin/curl", "-q", "--noproxy", "*", "--silent", "--show-error",
+                     "--fail", "--max-time", "5", "--resolve",
+                     f"{url.hostname}:{url.port}:127.0.0.1", ep["URL"]]
+            assert run(*probe, check=False).returncode == 60
+            keychain = run("/usr/bin/security", "default-keychain", "-d", "user").stdout.strip().strip('"')
+            der = ssl.PEM_cert_to_DER_cert(Path(ep["CA"]).read_text())
+            fingerprint = hashlib.sha256(der).hexdigest()
+            print(f"Temporary CA SHA-256 {fingerprint}", flush=True)
+            def in_keychain():
+                records = run("/usr/bin/security", "find-certificate", "-a", "-Z", keychain)
+                return f"sha-256 hash: {fingerprint}" in records.stdout.lower()
+
+            assert not in_keychain()
+            try:
+                run(cli, "domains", "trust")
+                try:
+                    assert run(*probe).stdout.strip() == "web"
+                finally:
+                    run(cli, "domains", "untrust")
+                assert run(*probe, check=False).returncode == 60
+            finally:
+                if in_keychain():
+                    run("/usr/bin/security", "delete-certificate", "-t", "-Z", fingerprint, keychain)
+                assert not in_keychain()
+            print("macOS user trust accepted the actual service and removal restored TLS rejection")
         assert run(cli, "https", "web", port).stdout.strip() == ep["URL"]
         run("docker", "rename", "web", "renamed")
         assert request(ep).returncode != 0
@@ -93,5 +126,13 @@ def verify(bundle, store):
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("--test-macos-user-trust", action="store_true",
+                        help="change TLS trust for a temporary CA in the current macOS user keychain")
+    args = parser.parse_args()
+    if args.test_macos_user_trust and sys.platform != "darwin":
+        parser.error("--test-macos-user-trust requires macOS")
     with tempfile.TemporaryDirectory() as work:
-        verify(Path(sys.argv[1]).resolve(), Path(work) / "store")
+        verify(args.bundle.resolve(), Path(work) / "store", args.test_macos_user_trust)

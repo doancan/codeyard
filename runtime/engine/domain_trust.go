@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -68,6 +69,37 @@ func domainCertificate(root, zone string, installing bool) (*x509.Certificate, e
 		}
 	}
 	return cert, nil
+}
+
+// Pass the validated DER snapshot, even if the runtime store is replaced while
+// the user is interacting with the macOS authorization prompt.
+func changeMacDomainTrust(cert *x509.Certificate, install bool) error {
+	args := []string{"remove-trusted-cert"}
+	if install {
+		keychain, err := exec.Command("/usr/bin/security", "default-keychain", "-d", "user").Output()
+		if err != nil {
+			return fmt.Errorf("find default user keychain: %w", err)
+		}
+		path := strings.Trim(strings.TrimSpace(string(keychain)), "\"")
+		if !filepath.IsAbs(path) {
+			return errors.New("no default macOS user keychain found")
+		}
+		args = []string{"add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", path}
+	}
+	dir, err := os.MkdirTemp("", "codeyard-ca-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "ca.der")
+	if err := os.WriteFile(path, cert.Raw, 0600); err != nil {
+		return err
+	}
+	out, err := exec.Command("/usr/bin/security", append(args, path)...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("change user TLS trust: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
 }
 
 type linuxTrustStore struct {
