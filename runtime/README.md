@@ -413,9 +413,7 @@ Docker volume inheritance passed live tests on Apple Silicon and Linux ARM64. Sh
 
 The engine CLI now covers Kiri's explicit stop, start, restart and passive status operations on Apple Silicon and Linux ARM64. The Containers page can resume a stopped engine. The macOS menu and Linux tray can stop the engine after confirming its running workloads. Choose **Stop runtime and keep menu…**, then **Start runtime** to restore eligible workloads. **Shut down runtime…** closes the menu as well. Desktop tests exercised cancellation, confirmed stop and recovery with a single status item on both platforms. [Engine lifecycle](../scripts/test-runtime-engine-power.py), [dashboard start](../scripts/test-runtime-editor-start.py), [menu ownership](engine/menubar.go)
 
-Open work, in priority order:
-
-1. Verify the separate `.codeyard.local` CA through the macOS Networks panel against a live HTTPS service. Its removal action has been exercised with a missing alias certificate after disabling DNS. [Networks panel](../crates/app/src/workbench_runtime_domains.rs)
+On Apple Silicon the Networks panel also granted and revoked trust for the separate `.codeyard.local` CA. System curl pinned the alias to loopback, returned the container response while trusted and rejected it before trust and after removal. The same container’s `.localhost` certificate remained untrusted while alias trust was active. Set `CODEYARD_TEST_PANEL_KEYCHAIN=codeyard.local` in the desktop test above to repeat the alias check. [Panel test](../crates/app/src/workbench_local_containers_tests.rs)
 
 Kiri Share, Windows/WSL2 and Intel Mac are deferred. Physical USB handoff on Mac remains pending a suitably signed application and a test device. The Linux acceptance environment here covers ARM64. Linux amd64 packaging and native-host confinement require separate evidence.
 
