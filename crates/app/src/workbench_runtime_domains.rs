@@ -27,6 +27,11 @@ enum Change {
     Load,
     Router([u16; 2]),
     Dns(u16),
+    #[cfg(target_os = "macos")]
+    Trust {
+        zone: &'static str,
+        install: bool,
+    },
 }
 
 #[derive(Default)]
@@ -36,6 +41,7 @@ pub(super) struct Form {
     dns: Option<DnsStatus>,
     pub(super) dns_field: Option<Entity<TextField>>,
     error: Option<String>,
+    notice: Option<String>,
     task: Option<gpui::Task<()>>,
 }
 
@@ -69,10 +75,22 @@ impl Workbench {
             return;
         }
         form.error = None;
+        form.notice = None;
         form.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    #[cfg(target_os = "macos")]
+                    if let Change::Trust { zone, install } = change {
+                        let output = std::process::Command::new(host::codeyard_runtime_helper("codeyard-runtime-engine"))
+                            .args(["domains", if install { "trust" } else { "untrust" }, zone])
+                            .output()
+                            .map_err(|e| e.to_string())?;
+                        if !output.status.success() {
+                            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+                        }
+                        return Ok((None, None));
+                    }
                     let client = domain_client()?;
                     Ok::<_, String>((
                         (!matches!(change, Change::Dns(_))).then(|| router_status(&client, change)),
@@ -91,6 +109,11 @@ impl Workbench {
                         return;
                     }
                 };
+                #[cfg(target_os = "macos")]
+                if let Change::Trust { zone, install } = change {
+                    let message = if install { crate::i18n::t("HTTPS trust added") } else { crate::i18n::t("HTTPS trust removed") };
+                    form.notice = Some(format!("{zone} · {message}"));
+                }
                 if let Some(result) = router {
                     match result {
                         Ok(status) => {
@@ -137,6 +160,9 @@ impl Workbench {
         }
         if let Some(error) = &form.error {
             panel = panel.child(div().debug_selector(|| "domains-error".into()).text_color(c(p.warning)).child(error.clone()));
+        }
+        if let Some(notice) = &form.notice {
+            panel = panel.child(div().debug_selector(|| "domains-trust-success".into()).child(notice.clone()));
         }
         let mut buttons = div().flex().flex_wrap().gap(px(8.));
         if let (Some(status), Some(fields)) = (&form.status, &form.fields) {
@@ -185,6 +211,10 @@ impl Workbench {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(ca.clone()))
                 }));
             }
+            #[cfg(target_os = "macos")]
+            {
+                buttons = trust_controls(buttons, "localhost", enabled, p, cx);
+            }
         } else {
             let retry = t("Retry");
             buttons = buttons.child(control("domains-retry".into(), retry, retry.into(), false, p, cx, |w, _, cx| w.domain_request(Change::Load, cx)));
@@ -219,6 +249,10 @@ impl Workbench {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(ca.clone()))
                 }));
             }
+            #[cfg(target_os = "macos")]
+            {
+                controls = trust_controls(controls, "codeyard.local", active, p, cx);
+            }
             panel = panel.child(controls);
         }
         let close = t("Close");
@@ -227,4 +261,19 @@ impl Workbench {
             cx.notify();
         }))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn trust_controls(mut row: gpui::Div, zone: &'static str, enabled: bool, p: &Palette, cx: &Context<Workbench>) -> gpui::Div {
+    use crate::i18n::t;
+    for (install, label) in [(true, t("Trust HTTPS certificate")), (false, t("Remove HTTPS trust"))] {
+        if install && !enabled {
+            continue;
+        }
+        let action = if install { "trust" } else { "untrust" };
+        row = row.child(control(format!("domains-{action}-{zone}"), label, format!("{zone} · {label}"), false, p, cx, move |w, _, cx| {
+            w.domain_request(Change::Trust { zone, install }, cx);
+        }));
+    }
+    row
 }

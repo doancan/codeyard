@@ -1891,6 +1891,8 @@ HTTP port
 HTTP: Send Request	
 HTTP: Show Last Response Headers	
 HTTPS port	
+HTTPS trust added	
+HTTPS trust removed	
 Hard reset to {}?	
 Has unsaved changes the language server has not seen: save or revert it first.	
 Has unsaved changes: save or revert it first.	
@@ -3210,6 +3212,7 @@ Remove
 Remove All Breakpoints	
 Remove Breakpoint	
 Remove Expression	
+Remove HTTPS trust	
 Remove Host…	
 Remove TLS client certificate	
 Remove Worktree…	
@@ -4614,6 +4617,7 @@ Trigger
 Triggers	
 Trust Folder	
 Trust Folder and Continue	
+Trust HTTPS certificate	
 Trust Parent Folder and Subfolders	
 Trust Parent Folder “{}” and Subfolders	
 Trust This Folder	

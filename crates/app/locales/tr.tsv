@@ -6017,3 +6017,7 @@ All Recent Projects…	Tüm Son Projeler…
 In {}	{} içinde
 Recent on {}	{} üzerinde son açılanlar
 {} (not connected)	{} (bağlı değil)
+Trust HTTPS certificate	HTTPS sertifikasına güven
+Remove HTTPS trust	HTTPS güvenini kaldır
+HTTPS trust added	HTTPS güveni eklendi
+HTTPS trust removed	HTTPS güveni kaldırıldı

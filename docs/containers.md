@@ -44,6 +44,8 @@ In **Images → Registry settings**, enter Docker Hub mirror URLs in the order t
 
 In **Networks → Local domains**, set the HTTP and HTTPS ports and choose **Apply**. The active ports appear above the fields. **Copy CA certificate path** gives you the certificate for clients such as curl. **Disable** releases both ports. Set **DNS port** and choose **Apply DNS port** to serve container names over local DNS. Use **Copy .codeyard.local CA path** for HTTPS clients accessing those aliases. **Disable DNS** releases the DNS port independently of the HTTP and HTTPS ports.
 
+On macOS, choose **Trust HTTPS certificate** in the HTTP/HTTPS section for `.localhost`, or in the DNS section for `.codeyard.local`. Approve the macOS Keychain prompt to trust that CA for TLS in your account. **Remove HTTPS trust** in the same section revokes trust for that zone, including after its listener has been disabled.
+
 ## Engine selection and prerequisites
 
 In a local workspace, Connect and service-log actions first show the engines supported on this platform,

@@ -656,6 +656,18 @@ fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
         .unwrap();
     assert!(res.status.success(), "{}", String::from_utf8_lossy(&res.stderr));
     assert_eq!(res.stdout, b"ui-web\n");
+    #[cfg(target_os = "macos")]
+    {
+        let ca = store.join("https-ca/ca.pem");
+        let saved = ca.with_extension("saved");
+        std::fs::rename(&ca, &saved).unwrap();
+        press(cx, "domains-trust-localhost");
+        crate::qa_integration_tests::wait_secs(cx, 15, "missing certificate reported", |cx| cx.debug_bounds("domains-error").is_some());
+        std::fs::rename(&saved, &ca).unwrap();
+        if std::env::var("CODEYARD_TEST_PANEL_KEYCHAIN").as_deref() == Ok("1") {
+            test_panel_keychain(cx, &ca, ports[1], press);
+        }
+    }
     let occupied = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     let dns_port = occupied.local_addr().unwrap().port();
     wb.update(cx, |w, cx| {
@@ -692,6 +704,16 @@ fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 15, "DNS listener released", |cx| {
         cx.debug_bounds("domains-dns-disabled").is_some() && std::net::TcpStream::connect(("127.0.0.1", dns_port)).is_err()
     });
+    #[cfg(target_os = "macos")]
+    {
+        // Remove the disposable public certificate so the CLI returns before accessing the keychain.
+        let cert = store.join("https-codeyard-local-ca/ca.pem");
+        std::fs::remove_file(cert).unwrap();
+        press(cx, "domains-untrust-codeyard.local");
+        crate::qa_integration_tests::wait_secs(cx, 15, "alias certificate error reported", |cx| cx.debug_bounds("domains-error").is_some());
+    }
+    #[cfg(target_os = "linux")]
+    assert!(cx.debug_bounds("domains-trust-localhost").is_none());
     assert!(std::net::TcpStream::connect(("127.0.0.1", ports[1])).is_ok());
     press(cx, "domains-off");
     crate::qa_integration_tests::wait_secs(cx, 15, "router ports released", |cx| {
@@ -699,6 +721,45 @@ fn local_https_opens_an_unpublished_service(cx: &mut gpui::TestAppContext) {
     });
     assert!(std::net::TcpStream::connect(("127.0.0.1", ports[0])).is_err());
     assert!(std::process::Command::new(engine).arg("shutdown").status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+fn test_panel_keychain(cx: &mut gpui::VisualTestContext, ca: &std::path::Path, port: u16, press: impl Fn(&mut gpui::VisualTestContext, &'static str)) {
+    use std::process::Command;
+    let probe = || {
+        Command::new("/usr/bin/curl")
+            .env_remove("CURL_CA_BUNDLE")
+            .env_remove("SSL_CERT_FILE")
+            .env_remove("SSL_CERT_DIR")
+            .args(["-q", "-fsS", "--max-time", "5", "--noproxy", "*", &format!("https://ui-web.localhost:{port}/")])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(probe().status.code(), Some(60));
+    let out = Command::new("/usr/bin/openssl").args(["x509", "-noout", "-fingerprint", "-sha256", "-in"]).arg(ca).output().unwrap();
+    assert!(out.status.success());
+    let digest = String::from_utf8(out.stdout).unwrap().trim().split_once('=').unwrap().1.replace(':', "");
+    let out = Command::new("/usr/bin/security").args(["default-keychain", "-d", "user"]).output().unwrap();
+    assert!(out.status.success());
+    let keychain = String::from_utf8(out.stdout).unwrap().trim().trim_matches('"').to_owned();
+    let exercise = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        press(cx, "domains-trust-localhost");
+        crate::qa_integration_tests::wait_secs(cx, 240, "trust added in Keychain", |cx| cx.debug_bounds("domains-trust-success").is_some());
+        let trusted = probe();
+        assert!(trusted.status.success(), "{}", String::from_utf8_lossy(&trusted.stderr));
+        assert_eq!(trusted.stdout, b"ui-web\n");
+        press(cx, "domains-untrust-localhost");
+        crate::qa_integration_tests::wait_secs(cx, 240, "trust removed in Keychain", |cx| cx.debug_bounds("domains-trust-success").is_some());
+        assert_eq!(probe().status.code(), Some(60));
+    }));
+    let out = Command::new("/usr/bin/security").args(["find-certificate", "-a", "-Z", &keychain]).output().unwrap();
+    assert!(out.status.success());
+    if String::from_utf8_lossy(&out.stdout).to_ascii_uppercase().contains(&digest.to_ascii_uppercase()) {
+        assert!(Command::new("/usr/bin/security").args(["delete-certificate", "-t", "-Z", &digest, &keychain]).status().unwrap().success());
+    }
+    if let Err(panic) = exercise {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[gpui::test]
