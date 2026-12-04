@@ -205,7 +205,18 @@ func (e *engine) buildImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	script := "set -eu\nctx=$(mktemp -d)\ntrap 'rm -rf \"$ctx\"' EXIT\ntar -xf /codeyard-input/context.tar -C \"$ctx\"\nbuildctl-daemonless.sh build --progress plain --frontend dockerfile.v0 --local context=\"$ctx\" --local dockerfile=\"$ctx\" \"$@\""
-	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDCTL=sh /codeyard-input/buildctl-history.sh", "-e", "CODEYARD_BUILD_PLATFORM=" + platform, "-e", "BUILDKITD_FLAGS=" + flags, builder.ID, script, "build", "--opt", "filename=" + dockerfile, "--output", "type=docker,name=" + tags[0].Name() + ",dest=/codeyard-output/image.tar"}
+	argv := []string{"run", "-v", input + ":/codeyard-input:ro", "-v", output + ":/codeyard-output", "-e", "DOCKER_CONFIG=/codeyard-input", "-e", "BUILDCTL=sh /codeyard-input/buildctl-history.sh", "-e", "CODEYARD_BUILD_PLATFORM=" + platform, "-e", "BUILDKITD_FLAGS=" + flags}
+	if runtime.GOOS == "linux" {
+		caFile, err := stageBuildCABundle(input)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if caFile != "" {
+			argv = append(argv, "-e", "SSL_CERT_FILE="+caFile)
+		}
+	}
+	argv = append(argv, builder.ID, script, "build", "--opt", "filename="+dockerfile, "--output", "type=docker,name="+tags[0].Name()+",dest=/codeyard-output/image.tar")
 	argv = append(argv, "--opt", "platform="+platform)
 	if network == "host" {
 		argv = append(argv, "--allow", "network.host")
