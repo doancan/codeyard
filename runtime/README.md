@@ -70,7 +70,7 @@ For Docker Hub official images such as `redis`, the Engine tries the origins in 
 
 On Debian and Fedora ARM64, the engine accepts private registry certificates signed by a CA installed in the system trust store. Restart the engine after updating that store. With a disposable CA, the [system trust test](../scripts/test-runtime-registry-system-ca.sh) checks authenticated push and pull, image identity, hostname verification and rejection after CA removal.
 
-On Linux, each managed BuildKit build reads public certificates from the host system PEM bundle or the file selected by `SSL_CERT_FILE`. On Ubuntu 24.04 ARM64, an authenticated `FROM` fetched a private base using a test CA. Removing the CA caused the next forced pull to fail certificate verification without restarting the engine. [BuildKit system CA test](../scripts/test-runtime-buildkit-system-ca.sh).
+On Linux, each managed BuildKit build reads public certificates from the host system PEM bundle or the file selected by `SSL_CERT_FILE`. It also reads certificate files in the colon-separated directories configured through `SSL_CERT_DIR`. On Ubuntu 24.04 ARM64, an authenticated `FROM` fetched a private base using a test CA. The same build succeeded with the CA supplied through the bundle and the directory separately. Removing it from either source caused the next forced pull to fail certificate verification without restarting the engine. [BuildKit system CA test](../scripts/test-runtime-buildkit-system-ca.sh).
 
 For a private registry with a self-signed certificate, add its exact authority to `insecure-registries`, for example `{"insecure-registries":["registry.lan:5000"]}`. This disables certificate verification for that registry during Docker login, push, pull and managed BuildKit builds. The engine checks for HTTPS before using a plaintext registry. Token services and blob endpoints on other authorities still require verified HTTPS. You can also list an IPv4 or IPv6 CIDR, such as `172.16.0.0/12`. It matches literal registry IP addresses. List DNS names separately. A range must fit within a private network or have a prefix length of at least 16 for IPv4 or 48 for IPv6. For a managed Dockerfile build using a range, pull from the registry IP and port once. BuildKit uses that endpoint while the current settings permit it.
 
@@ -415,7 +415,6 @@ Open work, in priority order:
 
 1. Verify that macOS resolves `.codeyard.local` through the registered system rule and reaches dedicated and shared services by name. The existing native resolver test opens the generated rule directly. [macOS resolver test](engine/domain_dns_registration_darwin_test.go)
 2. Verify default-client HTTPS before, during and after installation of the runtime CA in the macOS user keychain. The isolated SSL policy test exercises certificate and hostname validation. [macOS policy test](engine/domain_trust_darwin_test.go)
-3. Extend managed Linux BuildKit to use private registry roots installed through `SSL_CERT_DIR`. The existing implementation reads a PEM bundle from a file. [BuildKit CA handling](engine/build_ca.go)
 
 Kiri Share, Windows/WSL2 and Intel Mac are deferred. Physical USB handoff on Mac remains pending a suitably signed application and a test device. The Linux acceptance environment here covers ARM64. Linux amd64 packaging and native-host confinement require separate evidence.
 

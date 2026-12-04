@@ -28,6 +28,8 @@ if [[ -n ${CODEYARD_TEST_IMAGE_CACHE:-} ]]; then
     mkdir -p "$CODEYARD_RUNTIME_STORE"
     cp -a "$CODEYARD_TEST_IMAGE_CACHE" "$CODEYARD_RUNTIME_STORE/images"
 fi
+mkdir -p "$tmp/roots"
+export SSL_CERT_DIR="$tmp/roots"
 "$engine" start
 printf '%s' "$CODEYARD_TEST_REGISTRY_PASSWORD" | docker login "$registry" -u fixture --password-stdin
 marker=$(cat /proc/sys/kernel/random/uuid)
@@ -44,5 +46,12 @@ test "$(docker run --rm --network none ca-result cat /built)" = "$marker"
 cat "$tmp/original" >"$tmp/trusted"
 if build >"$tmp/error" 2>&1; then echo 'build accepted removed CA' >&2; exit 1; fi
 grep -Ei 'certificate signed by unknown authority' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
+# The bundle now has its original contents. Add only a directory entry.
+cp "$ca" "$tmp/roots/enterprise.pem"
+build
+test "$(docker run --rm --network none ca-result cat /built)" = "$marker"
+rm "$tmp/roots/enterprise.pem"
+if build >"$tmp/error" 2>&1; then echo 'build accepted removed directory CA' >&2; exit 1; fi
+grep -Ei 'certificate signed by unknown authority' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
 test ! -e "$CODEYARD_RUNTIME_STORE/daemon.json"
-echo 'Managed BuildKit resolved authenticated FROM with Linux system CA and rejected it after removal'
+echo 'Managed BuildKit resolved authenticated FROM using the system bundle and SSL_CERT_DIR independently and rejected each after removal'
