@@ -3128,6 +3128,7 @@ Remove from the workspace file
 Remove image	
 Remove it from Recent?	
 Remove key	
+Remove project	
 Remove recovery job	
 Remove recovery job…	
 Remove remote {}?	
@@ -3138,6 +3139,7 @@ Remove saved query?
 Remove saved query…	
 Remove sort column	
 Remove staged change…	
+Remove the containers and project networks for {}? Named volumes are kept.	
 Remove the saved record after checking the target. Confirmed changes stay in the database.	
 Remove this recovery job?	
 Remove trailing spaces when saving	

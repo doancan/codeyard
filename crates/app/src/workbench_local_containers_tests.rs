@@ -364,6 +364,67 @@ fn runtime_project_and_batch_controls_use_the_selected_project(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+#[ignore = "requires packaged runtime helpers and a disposable CODEYARD_RUNTIME_STORE"]
+fn compose_project_removal_preserves_volume_and_other_project(cx: &mut gpui::TestAppContext) {
+    let _language = crate::i18n::LangGuard::set("en");
+    let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
+    assert!(!store.join("docker.sock").exists());
+    let runtime = host::codeyard_runtime_helper("codeyard-runtime");
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(&runtime).args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("compose.yaml");
+    std::fs::write(&file, "services:\n  web:\n    image: alpine\n    command: [sleep, '180']\n    volumes: [data:/data]\nvolumes:\n  data: {}\n").unwrap();
+    for name in ["removeproject", "otherproject"] {
+        run(&["compose", "-f", file.to_str().unwrap(), "-p", name, "up", "-d"]);
+    }
+    run(&["exec", "removeproject-web-1", "sh", "-c", "echo retained >/data/marker"]);
+    let client = engine_client().unwrap();
+    let inspect = |resource: &str| client.get(format!("{ENGINE}/{resource}")).send().unwrap();
+    let other: serde_json::Value = inspect("containers/otherproject-web-1/json").json().unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    wb.update(cx, |w, cx| {
+        cx.global_mut::<Settings>().docker_enabled = true;
+        w.open_container_dashboard(cx);
+    });
+    let press = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        crate::qa_integration_tests::wait_secs(cx, 15, selector, |cx| cx.debug_bounds(selector).is_some());
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "runtime-tab-1");
+    press(cx, "runtime-project-down-removeproject");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(inspect("containers/removeproject-web-1/json").status().is_success());
+    assert!(inspect("networks/removeproject_default").status().is_success());
+    press(cx, "runtime-project-down-removeproject");
+    cx.simulate_prompt_answer("Remove project");
+    crate::qa_integration_tests::wait_secs(cx, 60, "selected project resources removed", |cx| {
+        wb.read_with(cx, |w, _| {
+            w.remote
+                .docker
+                .local
+                .inventory
+                .as_ref()
+                .is_some_and(|i| !i.containers.iter().any(|c| c.project == "removeproject") && !i.networks.iter().any(|n| n.name == "removeproject_default"))
+        })
+    });
+    assert_eq!(inspect("containers/removeproject-web-1/json").status().as_u16(), 404);
+    assert_eq!(inspect("networks/removeproject_default").status().as_u16(), 404);
+    let after: serde_json::Value = inspect("containers/otherproject-web-1/json").json().unwrap();
+    assert_eq!(after["Id"], other["Id"]);
+    assert_eq!(after["State"]["StartedAt"], other["State"]["StartedAt"]);
+    assert_eq!(after["State"]["Running"], true);
+    assert!(inspect("networks/otherproject_default").status().is_success());
+    assert_eq!(run(&["run", "--rm", "-v", "removeproject_data:/data:ro", "alpine", "cat", "/data/marker"]), "retained\n");
+}
+
+#[gpui::test]
 fn untagged_image_actions_follow_container_usage(cx: &mut gpui::TestAppContext) {
     let (wb, cx) = crate::qa_workbench_tests::setup(cx);
     let id = format!("sha256:{}", "a".repeat(64));

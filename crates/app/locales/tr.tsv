@@ -5836,3 +5836,5 @@ Disable DNS	DNS’i kapat
 Choose a DNS port between 1 and 65535.	1 ile 65535 arasında bir DNS bağlantı noktası seçin.
 Copy .codeyard.local CA path	.codeyard.local CA yolunu kopyala
 Restart	Yeniden başlat
+Remove project	Projeyi kaldır
+Remove the containers and project networks for {}? Named volumes are kept.	{} projesinin konteynerleri ve proje ağları kaldırılsın mı? Adlandırılmış birimler korunur.

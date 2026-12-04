@@ -1400,6 +1400,27 @@ impl Workbench {
                                 move |w, _, cx| w.local_request(Request::Project(project.clone(), action), cx),
                             ));
                         }
+                        let project = row.project.clone();
+                        let label = crate::i18n::t("Remove project");
+                        group = group.child(icon_action(
+                            format!("runtime-project-down-{project}"),
+                            "trash",
+                            format!("{label} {project}"),
+                            p.danger,
+                            p,
+                            cx,
+                            move |_, win, cx| {
+                                let detail = crate::i18n::tf("Remove the containers and project networks for {}? Named volumes are kept.", &[&project]);
+                                let answer = crate::questions::file_batch(label, &detail, label, true).ask(win, cx);
+                                let project = project.clone();
+                                cx.spawn(async move |this, cx| {
+                                    if answer.await == Some(0) {
+                                        this.update(cx, |w, cx| w.local_request(Request::Project(project, "down"), cx)).ok();
+                                    }
+                                })
+                                .detach();
+                            },
+                        ));
                     }
                     table = table.child(group);
                 }
