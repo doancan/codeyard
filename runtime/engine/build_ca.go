@@ -72,7 +72,11 @@ func stageBuildCABundle(input string) (string, error) {
 		found = true
 		break
 	}
-	for _, dir := range filepath.SplitList(os.Getenv("SSL_CERT_DIR")) {
+	dirs := []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
+	if override := os.Getenv("SSL_CERT_DIR"); override != "" {
+		dirs = filepath.SplitList(override)
+	}
+	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}

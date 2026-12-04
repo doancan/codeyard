@@ -14,13 +14,16 @@ export CODEYARD_RUNTIME_STORE="$tmp/store" DOCKER_HOST="unix://$tmp/store/docker
 unset DOCKER_CONTEXT DOCKER_TLS_VERIFY SSL_CERT_FILE SSL_CERT_DIR
 cleanup() {
     "$engine" shutdown >/dev/null 2>&1 || true
-    umount /etc/ssl/certs/ca-certificates.crt || true
+    umount /etc/ssl/certs
     rm -rf "$tmp"
 }
 bundle=/etc/ssl/certs/ca-certificates.crt
 cp "$bundle" "$tmp/original"
-cat "$tmp/original" "$ca" >"$tmp/trusted"
-mount --bind "$tmp/trusted" "$bundle"
+cp -a /etc/ssl/certs "$tmp/certs"
+# Replace a distribution symlink with a private regular file before writing.
+rm -f "$tmp/certs/ca-certificates.crt"
+cat "$tmp/original" "$ca" >"$tmp/certs/ca-certificates.crt"
+mount --bind "$tmp/certs" /etc/ssl/certs
 trap cleanup EXIT
 mkdir -p "$DOCKER_CONFIG" "$tmp/base" "$tmp/build"
 printf '%s\n' '{"auths":{"example.invalid":{}}}' >"$DOCKER_CONFIG/config.json"
@@ -43,7 +46,7 @@ printf 'FROM %s\nRUN cp /marker /built\n' "$tag" >"$tmp/build/Dockerfile"
 build() { DOCKER_BUILDKIT=0 docker build --pull --no-cache -t ca-result "$tmp/build"; }
 build
 test "$(docker run --rm --network none ca-result cat /built)" = "$marker"
-cat "$tmp/original" >"$tmp/trusted"
+cat "$tmp/original" >"$bundle"
 if build >"$tmp/error" 2>&1; then echo 'build accepted removed CA' >&2; exit 1; fi
 grep -Ei 'certificate signed by unknown authority' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
 # The bundle now has its original contents. Add only a directory entry.
@@ -53,5 +56,15 @@ test "$(docker run --rm --network none ca-result cat /built)" = "$marker"
 rm "$tmp/roots/enterprise.pem"
 if build >"$tmp/error" 2>&1; then echo 'build accepted removed directory CA' >&2; exit 1; fi
 grep -Ei 'certificate signed by unknown authority' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
+# The engine reads the default directories when SSL_CERT_DIR is unset.
+"$engine" shutdown
+unset SSL_CERT_DIR
+"$engine" start
+install -m 644 "$ca" "$tmp/certs/codeyard-fixture.pem"
+build
+test "$(docker run --rm --network none ca-result cat /built)" = "$marker"
+rm "$tmp/certs/codeyard-fixture.pem"
+if build >"$tmp/error" 2>&1; then echo 'build accepted removed default directory CA' >&2; exit 1; fi
+grep -Ei 'certificate signed by unknown authority' "$tmp/error" || { cat "$tmp/error" >&2; exit 1; }
 test ! -e "$CODEYARD_RUNTIME_STORE/daemon.json"
-echo 'Managed BuildKit resolved authenticated FROM using the system bundle and SSL_CERT_DIR independently and rejected each after removal'
+echo 'Managed BuildKit resolved authenticated FROM using the system bundle, SSL_CERT_DIR and the default certificate directory independently and rejected each after removal'
