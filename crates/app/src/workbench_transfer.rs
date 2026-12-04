@@ -8,6 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
 
+pub(super) fn downloads_dir() -> std::io::Result<PathBuf> {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+        .ok_or_else(|| std::io::Error::other(crate::i18n::t("Downloads folder unavailable")))
+}
+
 /// Shared state of a running transfer (the worker thread writes, the UI reads).
 pub(super) struct TransferRun {
     label: String,

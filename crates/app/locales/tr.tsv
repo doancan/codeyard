@@ -5838,3 +5838,4 @@ Copy .codeyard.local CA path	.codeyard.local CA yolunu kopyala
 Restart	Yeniden başlat
 Remove project	Projeyi kaldır
 Remove the containers and project networks for {}? Named volumes are kept.	{} projesinin konteynerleri ve proje ağları kaldırılsın mı? Adlandırılmış birimler korunur.
+Save to Downloads	İndirilenler’e kaydet

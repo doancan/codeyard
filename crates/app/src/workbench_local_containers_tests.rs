@@ -69,6 +69,11 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
     press(cx, "image-run");
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
+    let downloads_dir = crate::workbench::transfer::downloads_dir().unwrap();
+    std::fs::create_dir_all(&downloads_dir).unwrap();
+    let target = tempfile::Builder::new().prefix("codeyard-panel-").suffix(".bin").tempfile_in(&downloads_dir).unwrap();
+    let filename = target.path().file_name().unwrap().to_str().unwrap();
+    std::fs::write(target.path(), b"existing").unwrap();
     wb.update(cx, |w, cx| {
         let form = w.remote.docker.local.form.as_ref().unwrap();
         form.name.update(cx, |f, cx| f.set_text("panel-web", cx));
@@ -79,7 +84,7 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
         form.command.update(cx, |field, cx| {
             let server = http_fixture(80, "/data/index.html");
             let script = format!(
-                "echo \"$WEB_MARK\" >/data/index.html; {server} & echo panel-file >/tmp/panel.txt; echo panel-verified; echo WARN slow-request >&2; sleep 3; echo live-verified; sleep 180"
+                "echo \"$WEB_MARK\" >/data/index.html; {server} & echo panel-file >/tmp/panel.txt; printf '\\000\\377' >/tmp/{filename}; echo panel-verified; echo WARN slow-request >&2; sleep 3; echo live-verified; sleep 180"
             );
             field.set_text(&shell_words::join(["sh", "-c", &script]), cx)
         });
@@ -208,6 +213,20 @@ fn local_dashboard_operates_a_real_container(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 15, "download from selected container", |_| {
         std::fs::read(downloads.path().join("panel.txt")).is_ok_and(|bytes| bytes == b"panel-file\n")
     });
+    crate::qa_integration_tests::wait_secs(cx, 10, "previous transfer finished", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        wb.read_with(cx, |w, _| w.remote.transfer.is_none())
+    });
+    let save = format!("runtime-save-downloads-/tmp/{filename}");
+    press(cx, &save);
+    crate::qa_integration_tests::wait_secs(cx, 10, "replace prompt", |cx| cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(target.path()).unwrap(), b"existing");
+    press(cx, &save);
+    crate::qa_integration_tests::wait_secs(cx, 10, "replace prompt", |cx| cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Replace");
+    crate::qa_integration_tests::wait_secs(cx, 15, "binary file in Downloads", |_| std::fs::read(target.path()).is_ok_and(|bytes| bytes == [0, 255]));
     press(cx, "runtime-file-/tmp/panel.txt");
     crate::qa_integration_tests::wait_secs(cx, 10, "embedded file preview", |cx| {
         wb.read_with(cx, |w, _| w.remote.docker.local.panes.preview_text() == Some("panel-file\n"))
