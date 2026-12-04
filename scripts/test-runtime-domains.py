@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Route two container hostnames through one HTTP and one TLS port."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -18,9 +19,36 @@ parser.add_argument("--existing-ca", type=Path, help="seed a disposable store wi
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--linux-system-dns", action="store_true", help="use the runtime listener on port 53 in a private mount namespace")
 mode.add_argument("--linux-resolved", action="store_true", help="use the active systemd-resolved stub on 127.0.0.53")
+mode.add_argument("--macos-system-dns", action="store_true", help="temporarily register the codeyard.local resolver on this Mac (requires sudo -v)")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 cli = bundle / "codeyard-runtime"
+
+
+mac_rule = Path("/etc/resolver/codeyard.local")
+if args.macos_system_dns:
+    if sys.platform != "darwin" or os.geteuid() == 0:
+        parser.error("--macos-system-dns requires a regular macOS user session")
+    if os.path.lexists(mac_rule):
+        parser.error(f"existing resolver rule at {mac_rule}")
+    if subprocess.run(["sudo", "-n", "true"]).returncode:
+        parser.error("authorize resolver registration with sudo -v in this terminal first")
+
+
+@contextmanager
+def mac_resolver(port):
+    if os.path.lexists(mac_rule):
+        raise RuntimeError(f"existing resolver rule at {mac_rule}")
+    command = ["sudo", "-n", bundle / "codeyard-runtime-engine", "domains", "dns"]
+    subprocess.run([*command, "register", str(port)], check=True)
+    expected = f"# Managed by Codeyard Runtime\ndomain codeyard.local\nnameserver 127.0.0.1.{port}\n".encode()
+    try:
+        yield
+    finally:
+        if mac_rule.is_symlink() or mac_rule.read_bytes() != expected:
+            raise RuntimeError(f"resolver rule changed during test at {mac_rule}")
+        subprocess.run([*command, "unregister"], check=True)
+        assert not os.path.lexists(mac_rule)
 
 
 def lookup(port, name, kind, tcp=False, server="127.0.0.1"):
@@ -138,17 +166,29 @@ exec nc -ll -p 8080 -e /tmp/serve""", token)
                     prefix = ["unshare", "--mount", "--propagation", "private", "sh", "-ec",
                               'mount --bind "$1" /etc/resolv.conf; shift; exec "$@"', "sh", str(resolv)]
                 services = [("one.localhost", "dedicated", ca), ("api.demo.localhost", "shared", ca)]
-                if args.linux_system_dns:
+                if args.linux_system_dns or args.macos_system_dns:
                     services += [("one.codeyard.local", "dedicated", alias_ca), ("api.demo.codeyard.local", "shared", alias_ca)]
-                for host, body, authority in services:
-                    run(*prefix, sys.executable, "-c", """
-import http.client, ssl, sys
-host, port, ca, body = sys.argv[1:]
+                with mac_resolver(dns) if args.macos_system_dns else nullcontext():
+                    for host, body, authority in services:
+                        run(*prefix, sys.executable, "-c", """
+import http.client, socket, ssl, sys, time
+host, port, ca, body, system_alias = sys.argv[1:]
+deadline = time.monotonic() + 20
+while system_alias == "True":
+    try:
+        for family, expected in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            records = socket.getaddrinfo(host, int(port), family, socket.SOCK_STREAM)
+            assert {record[4][0] for record in records} == {expected}, records
+        break
+    except (socket.gaierror, AssertionError):
+        if time.monotonic() >= deadline:
+            raise
+        time.sleep(.25)
 c = http.client.HTTPSConnection(host, int(port), timeout=4, context=ssl.create_default_context(cafile=ca))
 c.request("GET", "/")
 r = c.getresponse()
 assert r.status == 200 and r.read().strip() == body.encode()
-""", host, str(https), authority, body)
+""", host, str(https), authority, body, str(args.macos_system_dns and host.endswith(".codeyard.local")))
             if args.linux_system_dns and Path("/usr/sbin/update-ca-certificates").is_file():
                 # Bind private Debian-family CA directories over their system paths
                 # for every trust operation and client probe in this namespace.
