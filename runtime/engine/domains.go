@@ -354,16 +354,19 @@ func domainsCLI(root string, args []string) error {
 			} else if len(args) != 1 {
 				return fmt.Errorf("usage: codeyard-runtime domains %s [localhost|codeyard.local]", args[0])
 			}
-			if runtime.GOOS != "linux" {
-				return fmt.Errorf("system CA installation is currently supported on Linux")
+			if runtime.GOOS == "darwin" && os.Geteuid() == 0 {
+				return fmt.Errorf("run domains %s as the macOS login user", args[0])
 			}
-			if os.Geteuid() != 0 {
+			if runtime.GOOS == "linux" && os.Geteuid() != 0 {
 				return fmt.Errorf("system CA changes require administrator privileges; run as root with CODEYARD_RUNTIME_STORE set to %s", root)
 			}
 			install := args[0] == "trust"
 			cert, err := domainCertificate(root, zone, install)
 			if err != nil {
 				return err
+			}
+			if runtime.GOOS == "darwin" {
+				return changeMacDomainTrust(cert, install)
 			}
 			store, err := systemTrustStore()
 			if err != nil {
