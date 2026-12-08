@@ -13,4 +13,32 @@ impl Workbench {
                 Some((ui::local_path(&abs), u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col.saturating_sub(1)).unwrap_or(u32::MAX), 0));
         }
     }
+
+    /// A file handed over by `codeyard FILE` while this window was in front (`cli_open`). With `wait` it is always a tab here,
+    /// whatever folder is open: a commit message is no project to move the window to. Otherwise it opens as a file from Finder.
+    pub(crate) fn open_from_command_line(&mut self, path: &str, at: Option<(usize, usize)>, wait: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let reveal = at.map(|(line, col)| {
+            (ui::local_path(std::path::Path::new(path)), u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col.saturating_sub(1)).unwrap_or(u32::MAX), 0)
+        });
+        if !wait && self.root(cx).is_none() {
+            // The file's folder opens, as on a first start: that starts the tabs over, so the position is kept afterwards.
+            return self.open_path_at(path, at, window, cx);
+        }
+        self.tabs.pending_reveal = reveal;
+        if wait {
+            let local = self.remote.local_host.clone();
+            self.open_file_on(local, path.to_string(), window, cx);
+        } else {
+            self.open_external_file(path, window, cx);
+        }
+    }
+
+    /// Whether a tab or an editor window shows `path` of this computer.
+    pub(crate) fn shows_local_file(&self, path: &str, cx: &App) -> bool {
+        let path = ui::local_path(std::path::Path::new(path));
+        self.all_editors().iter().any(|e| {
+            let e = e.read(cx);
+            e.path == path && e.uses_host(&self.remote.local_host)
+        })
+    }
 }
