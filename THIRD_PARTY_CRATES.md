@@ -140,19 +140,19 @@ Crates marked vendored live in `vendor/`.
 | cpp_demangle | 0.5.1 | MIT OR Apache-2.0 |  |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 |  |
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 |  |
-| cranelift-assembler-x64 | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-assembler-x64-meta | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-bforest | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-bitset | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-codegen | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-codegen-meta | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-codegen-shared | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-control | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-entity | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-frontend | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-isle | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-native | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
-| cranelift-srcgen | 0.137.3 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-assembler-x64 | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-assembler-x64-meta | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-bforest | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-bitset | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-codegen | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-codegen-meta | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-codegen-shared | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-control | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-entity | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-frontend | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-isle | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-native | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
+| cranelift-srcgen | 0.137.4 | Apache-2.0 WITH LLVM-exception |  |
 | crc32fast | 1.5.3 | MIT OR Apache-2.0 |  |
 | critical-section | 1.2.0 | MIT OR Apache-2.0 |  |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 |  |
@@ -461,7 +461,7 @@ Crates marked vendored live in `vendor/`.
 | pico-args | 0.5.0 | MIT |  |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT |  |
 | pin-project-internal | 1.1.13 | Apache-2.0 OR MIT |  |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT |  |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |  |
 | pin-utils | 0.1.1 | MIT OR Apache-2.0 |  |
 | piper | 0.2.5 | MIT OR Apache-2.0 |  |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |  |
@@ -484,8 +484,8 @@ Crates marked vendored live in `vendor/`.
 | profiling-procmacros | 1.0.18 | MIT OR Apache-2.0 |  |
 | psm | 0.1.32 | MIT OR Apache-2.0 |  |
 | pulldown-cmark | 0.13.6 | MIT |  |
-| pulley-interpreter | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| pulley-macros | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
+| pulley-interpreter | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| pulley-macros | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
 | pulp | 0.22.3 | MIT |  |
 | pulp-wasm-simd-flag | 0.1.1 | MIT |  |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 |  |
@@ -574,7 +574,7 @@ Crates marked vendored live in `vendor/`.
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 |  |
 | serde_derive_internals | 0.30.0 | MIT OR Apache-2.0 |  |
 | serde_fmt | 1.1.0 | Apache-2.0 OR MIT |  |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 |  |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 |  |
 | serde_json_lenient | 0.2.4 | MIT/Apache-2.0 |  |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 |  |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 |  |
@@ -760,18 +760,18 @@ Crates marked vendored live in `vendor/`.
 | wasmparser | 0.261.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |
 | wasmparser | 0.262.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |
 | wasmprinter | 0.261.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |
-| wasmtime | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-environ | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-component-macro | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-component-util | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-core | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-cranelift | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-fiber | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-jit-debug | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-jit-icache-coherence | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-unwinder | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-versioned-export-macros | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
-| wasmtime-internal-wit-bindgen | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-environ | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-component-macro | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-component-util | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-core | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-cranelift | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-fiber | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-jit-debug | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-jit-icache-coherence | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-unwinder | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-versioned-export-macros | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
+| wasmtime-internal-wit-bindgen | 50.0.4 | Apache-2.0 WITH LLVM-exception |  |
 | wasmtime-wasi | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
 | wasmtime-wasi-io | 50.0.3 | Apache-2.0 WITH LLVM-exception |  |
 | wast | 262.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |

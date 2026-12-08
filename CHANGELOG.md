@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-08
+
 ### Added
 
+- Database Manager: keyboard shortcuts for daily work. *Esc* or *Cmd+.* (Ctrl+.) cancels a running query or server task, *Cmd+R* refreshes the data tab and *Cmd+Shift+R* the schema, *Cmd+F* searches rows and *Cmd+Shift+F* adds a filter in a data tab, and *Cmd+C* in a grid copies the selected rows as TSV (the cell when no row is selected). A shortcut that has nothing to act on is passed on, so *Find in Files* and clearing a row selection keep working. All are in the palette, with *Database: Clear Filters* and *Database: Copy Selected Rows As…* (TSV, TSV with headers, CSV, JSON, Markdown table, SQL `INSERT` statements quoted for the connected engine). The user guide lists them.
+- Database Manager: the row count below a query result shows how long the query took (*3 rows · 12 ms*).
+- Database Manager: every search and filter chip above a data grid has a **×** that removes it, and **Clear all filters** appears with more than one filter.
+- Database Manager: pasting a `postgres://`, `mysql://`, `mariadb://` or `sqlserver://` URL into **Host** of a new connection fills the engine, host, port, database and user, and moves the password to the masked password field.
+- Projects: the title bar's right toggle (or *Cmd+Alt+B*) opens a list at the right of the window of every open project, this computer first, then one foldable group per SSH host, each with an icon for what it needs from you (waiting for an answer, limit reached, failed, finished, running). Choosing one shows that project in the same window, place and side bar; only its files, Git, editors and terminals change, and nothing stops. *Cmd+Alt+P* finds a project by name (the last one first), *Cmd+`* / *Shift+Cmd+`* (also *Cmd+Alt+Down* / *Up*) go to the next / previous one, *Cmd+Alt+A* to the next one that waits; the *Window* menu has them too. A bell in the title bar counts the projects that wait for you; out of sight they also get a notice, a Notification Center banner, a Dock count and, with `terminal.notificationSound`, a sound. The projects open at quit come back with *Reopen N Projects from Last Time* on the welcome screen.
+- Saved terminal commands (`terminal.commands`): `claude`, `codex` or any command or alias you save is at the top of the New Terminal menu and opens a terminal named after it that runs it, locally or on the SSH host; *Terminal: Save / Run / Remove Saved Command…*.
 - Source Control: the details of a signed commit show its signature status (verified, signed but not checkable here, expired, revoked or bad), GPG or SSH, with the signer in the tooltip.
 - Graph: *Reword…* edits the message of one unpushed commit, *Commit Staged as Fixup* commits the staged changes as `fixup!` of a commit, and *Autosquash Fixup Commits* (graph menu and palette) folds every unpushed `fixup!`/`squash!` commit into the commit it names, like `git rebase -i --autosquash`, with the same all-or-nothing guarantees as squash and reorder.
 - Source Control: when git's `rerere` resolves a conflict by itself during a pull, merge or rebase, the notice names the files and says whether they were staged too, so they are checked before the commit.
@@ -20,39 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings: the file icon row shows a card per icon set with a small file tree in that set's own icons (folder, Rust, TypeScript, JSON, Markdown, Cargo, `.gitignore`), so the set is chosen by looking; the cards have one size and line up.
 - Markdown: the eye button in the file's own tab turns the preview on and off in place (no second tab); *Cmd+Shift+V* and *Esc* do the same. The preview header shows the word count and reading time.
 - `BETA=1 scripts/bundle-macos.sh` builds *Codeyard Beta.app* (own bundle id, black tile with the white logo and a BETA badge, own DMG), so a beta build is never mistaken for the installed Codeyard.
-
-### Fixed
-
-- Source Control: a pull whose every conflict `rerere.autoUpdate` resolved and staged ended in an error (*Automatic merge failed*) although the merge was only waiting for its commit; it now stops like any other conflicted pull.
-- Source Control: a commit that cannot be signed with an SSH key (`gpg.format ssh`) is explained in plain words: no `user.signingkey`, a key file that cannot be read, a key that ssh-agent does not hold or whose passphrase cannot be asked for, and an OpenSSH older than 8.2. A missing `gpg` is named as such instead of the generic gpg-agent hint.
-- Database Manager: ⌘C (Ctrl+C) on a NULL cell copied nothing and left the older clipboard in place; it now copies an empty value and says the cell is NULL. Copying a shortened value says it copied a preview instead of *Copied to clipboard.*
-- Database Manager: the SQL history list shows each query on one line with its start and end and its line count, so queries that differ further down no longer look the same. At 8 SQL tabs the dimmed **New SQL tab** button says to close one first.
-- Database Manager: PostgreSQL, MySQL and SQL Server floating-point values show as `1234567.5` instead of `1.2345675e+06`, and a long text preview no longer ends in `�` when the 192-byte cut fell inside a Turkish or CJK character.
-- Database Manager: *Preview SELECT…* is now **Open as SQL…** and *Copy preview as CSV* is **Copy shown rows as CSV**; its status says how many rows were copied and when rows that are not loaded were left out.
-- macOS Dock menu: the open windows were listed twice, once by macOS (with a check mark) and once by Codeyard. Codeyard's own list is gone; the menu keeps New Window, Open Folder…, Connect to SSH Host…, Recent Projects and Settings….
-- Explorer: **Paste** pastes an image from the clipboard (a screenshot, *Copy Image* in a browser) as a new file, *Pasted image.png*, *Pasted image 2.png*…, on this computer and on an SSH host. The Paste item of the context menu was grayed out unless the copy was made in the Explorer itself; it is now always enabled, so files copied in Finder and images can be pasted from it. On Linux, an image copied after an Explorer copy is not noticed (the file manager clipboard has no change counter there): copy the image again after clearing the Explorer copy, or paste the file.
-
-- Agent mode: *Cmd+Alt+Down / Up* walk the projects while a terminal has the keyboard (the terminal's *previous / next command* took them). A project that waits, runs or fails in a terminal other than its main one now shows in the list, and the tab that waits is the one shown when you walk to it. A launcher session that ends with an error is *Failed* (under *Needs you*) instead of *Done*. Stepping over a project no longer answers what it asks. *New Terminal* and *Focus Next / Previous Terminal* act on the project shown; a new terminal, a closing right panel and a changed filter leave the keyboard in a terminal that is on screen. The pull request panel follows a project that reconnects or changes folder.
-- Agents: a project picked with *Choose project…* is dropped when the window opens another workspace, so the tab follows the workspace again. *Continue with <account>…* is no longer offered for shared history (the conversation is already shared), and *Transfer context to…* is now *Copy context and open <CLI>…*, disabled for a CLI that is not installed.
-
-### Changed
-
-- Diffs: the change marks in the gutter, the diff views and *Stage Selected Lines* use the repository's `diff.algorithm` (`histogram`, `patience`, `minimal` or git's default Myers), and a block of repeated lines (a `}`, a blank line) is placed where git places it, so the blocks shown are the ones `git diff` prints. A changed `diff.algorithm` is picked up with the next status refresh.
-- Source Control: **Sync** and **Pull** follow git's own `pull.rebase`, `branch.<name>.rebase` and `pull.ff` by default, so a pull here does what `git pull` does in a terminal. `"git.rebaseWhenSync"` takes `"git"` (the new default), `"rebase"` or `"merge"`; the older `true` and `false` still mean rebase and merge. With none of git's settings present the pull merges, as before, instead of failing on diverged branches; an interactive `pull.rebase` rebases without opening a todo list.
-- File icons: the seven built-in file icon themes (File Glyphs, Codeyard, Language Badges, Colorful Folders, Minimal, Apple / GitHub and the drawn Material) are replaced by real icon sets, embedded in the app: **Material Icons** (the new default), **Catppuccin Icons** (Mocha on dark color themes, Latte on light ones), **VS Code Icons** and **Seti**, plus *None*. A file is matched by its whole name, then its longest known extension. `"workbench.iconTheme"` values of the old themes still load and mean Material. The sets are MIT-licensed selections of about 300 icons each; their licences ship with the app, and `scripts/icon-sets.py` rebuilds them.
-
-### Added
-
-- Agent mode: **+** in the list adds a folder of this computer as a project (shown at once if a window already holds it, otherwise opened in a window that is not shown, with a terminal); each other row has *Open in its own window* and *Close*, which asks about unsaved changes in the hub. The windows the mode made come to the front when the mode ends or the hub window closes.
-- Agent mode: one window for every open project. The terminal button in the activity bar (or *View: Toggle Agent Mode*) replaces the editor area with a list of the projects (*All / Local / SSH*, *Attention* first, a status dot, the last line of output, the number of extra terminals), the selected project's terminals as tabs (the other projects' terminals keep running), and its Git, Diff, pull requests and Files on the right. The account button switches the agent session's account; a limit message on screen marks the account, and a bar continues the conversation on the free, least used one. Accounts show *Available* or *Limit reached* and, for Claude Code, the tokens spent in the last five hours. A project that starts waiting, hits a limit or finishes out of sight gets a notice whose button opens it, and, with Codeyard in the background (macOS), a banner in Notification Center whose click opens the project; the Dock shows how many projects need you. *Agents: Mark Account as Limited / Available* correct a wrong guess.
-- Agent mode: *Cmd+Alt+Down / Up* step through the projects, *Cmd+Alt+A* jumps to the next one that needs you; a terminal tab has a `×`; opening the mode puts the keyboard in the terminal shown and remembers the project, filter and right tab; projects of one name show their host and branch.
-- Agent mode: the right side is an icon rail (Git, Diff, Pull requests, Files, top to bottom, *Cmd+Alt+G / D / P / F*) with a panel that closes when its icon is pressed again; the repeated summary line is gone.
-- Settings: `agents.claudeTokenBudget` (default `0`): the tokens a Claude Code account may spend in five hours; agent mode's usage bars then show a share of it, with the percentage.
 - Source Control: *Amend* and *Stash* buttons under Commit. Amend adds the staged changes to the last commit (and gives it the message in the box, if there is one) and asks first when that commit is already pushed, because the branch then needs a force push. Stash puts the changes aside; Shift (or having only new files) takes new files too.
-
 - Source Control, Graph: a line has the color of its branch and the branch's label wears it; the checked-out branch is always the accent color, `main` and `develop` keep a color of their own, and a branch keeps its color when the history is reloaded. Commits that are not pushed yet have an up arrow, and `+N` after a label lists the other labels on hover.
 - Source Control: `git.autoPull` (`off`, `open` or `always`; your own settings only) fast-forwards a branch that is only behind its upstream after a background fetch. It waits for tracked changes, commits of the branch's own and a merge or rebase in progress (the sync item's tooltip says why), and never merges or rebases.
-
 - Database Manager is an unfinished alpha preview. Its workflows and supported engines may change. It can be enabled or disabled under Settings → Modules.
 - Database Manager: the SQL Server 2022 preview can review and save up to eight supported cells in the same row with one confirmation. A changed row version prevents the edit from being applied.
 - The database audit collector can capture verified SQLite backups and rotate a private vault against independently stored checkpoints.
@@ -79,8 +57,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Source Control, Worktrees: a right-click menu on a row with *Open Worktree*, *Copy Path*, *Reveal in Finder* and *Remove Worktree…*.
 - Source Control: the section headers and the buttons of the Graph header can be reached with Tab and pressed with Enter or Space.
 
+### Changed
+
+- Database Manager: numbers in data grids are right-aligned and NULL is a dim italic marker, so it cannot be mistaken for the text "NULL".
+- Database Manager: *Copy shown rows as CSV* writes NULL as an empty field (the text "NULL" stays quoted), copies the full text of long values when it is loaded, and says how many values were clipped (they end with "…").
+- When an SSH connection drops, a bar at the top of the window stays until it is back, with Reconnect: the folder, its tabs, the terminals that kept running on the server and the forwarded ports come back where they were. A server out of reach no longer asks to be removed from Recent.
+- Codeyard Dark is a touch softer: a slightly lighter background and slightly dimmer text, for long sessions.
+- Agents: Claude Code, Codex and Antigravity run in the terminal panel instead of a tab of their own. The New Terminal menu starts a session on the project's account (*New Claude Code Session*, *Agent Account: …*), *Agents: Resume Session…* continues one (pinned first), *Agents: Session Actions…* pins, copies or continues a session with another account or CLI, and the agent's terminal is named after the CLI and the account.
+- Diffs: the change marks in the gutter, the diff views and *Stage Selected Lines* use the repository's `diff.algorithm` (`histogram`, `patience`, `minimal` or git's default Myers), and a block of repeated lines (a `}`, a blank line) is placed where git places it, so the blocks shown are the ones `git diff` prints. A changed `diff.algorithm` is picked up with the next status refresh.
+- Source Control: **Sync** and **Pull** follow git's own `pull.rebase`, `branch.<name>.rebase` and `pull.ff` by default, so a pull here does what `git pull` does in a terminal. `"git.rebaseWhenSync"` takes `"git"` (the new default), `"rebase"` or `"merge"`; the older `true` and `false` still mean rebase and merge. With none of git's settings present the pull merges, as before, instead of failing on diverged branches; an interactive `pull.rebase` rebases without opening a todo list.
+- File icons: the seven built-in file icon themes (File Glyphs, Codeyard, Language Badges, Colorful Folders, Minimal, Apple / GitHub and the drawn Material) are replaced by real icon sets, embedded in the app: **Material Icons** (the new default), **Catppuccin Icons** (Mocha on dark color themes, Latte on light ones), **VS Code Icons** and **Seti**, plus *None*. A file is matched by its whole name, then its longest known extension. `"workbench.iconTheme"` values of the old themes still load and mean Material. The sets are MIT-licensed selections of about 300 icons each; their licences ship with the app, and `scripts/icon-sets.py` rebuilds them.
+- Themes: 16 built-in themes instead of 31. Removed: Basalt, Canopy, Codeyard One, Deepwater, Ember, Fjord, Graphite, Meadow, Mulberry, Paper, Porcelain, Quarry, Shore, Studio Dark and Vellum. Kept: Codeyard Dark and Light (also as Midnight and Daylight), Dracula, One Dark, Nord, Solarized Dark and Light, GitHub Dark and Light, Catppuccin Mocha, Tokyo Night, Gruvbox Dark and the two high-contrast themes. A settings file that still names a removed theme gets the "theme not found" notice and the default theme; the palettes are in the git history if you want one as your own theme file.
+- File icons (File Glyphs, Codeyard and Colorful themes): each icon sits on a soft tile of its language colour.
+- The empty editor's logo is a quiet grey instead of mint green. The status bar is 2 px taller, and its first and last entries keep a little room from the window's edges. Activity bar icons are 2 px larger.
+- Codeyard Dark is a graphite black (editor `#111214`, darker side panels) with a flat, saturated blue accent (`#5c96ff`) in place of the pale periwinkle. Codeyard Light is cleaner (pure white editor, crisper borders and text).
+- Welcome: the logo and the product name at the top are gone, so the start cards come first. The cards are taller with a larger icon and an accent border on hover, the section titles have a line under them and the tip of the day sits in a box.
+
 ### Fixed
 
+- Database Manager: the audit journal of approved server writes gave up after half a second when other writes held it, so a busy queue of writes could fail to be recorded; it now waits up to 10 seconds with a growing pause and syncs its folder outside the lock.
+- Database Manager: a SQLite query that hits its time limit says *The query reached its 300 second limit.* (5 seconds for table pages) instead of a bare "interrupted", and a SQLite file that is not a database, encrypted, unreadable, read-only, locked by another program or damaged gets a plain explanation instead of SQLite's error text. Long SQLite queries that can be cancelled get 300 seconds instead of 5.
+- Database Manager: a search or filter whose text holds a NUL character or is too long says why it was refused instead of doing nothing.
+- Database Manager: the jobs list says when saved connections could not be read, instead of silently showing fewer jobs.
+- Database Manager: the relationship list and the schema diagram use the theme's small text size, and a catalog row that changed while the list was drawn no longer risks a crash.
+- Pickers with short entries (saved commands, Go to Project) keep the palette's width instead of shrinking to a strip that cut off the details, and no longer narrow while you filter.
+- Windows: the scheduled database backup task is recognized as Codeyard's own after it is registered (the scheduler gives the user back by name, not by SID), so it installs instead of reporting a conflicting registration.
+- Source Control: a pull whose every conflict `rerere.autoUpdate` resolved and staged ended in an error (*Automatic merge failed*) although the merge was only waiting for its commit; it now stops like any other conflicted pull.
+- Source Control: a commit that cannot be signed with an SSH key (`gpg.format ssh`) is explained in plain words: no `user.signingkey`, a key file that cannot be read, a key that ssh-agent does not hold or whose passphrase cannot be asked for, and an OpenSSH older than 8.2. A missing `gpg` is named as such instead of the generic gpg-agent hint.
+- Database Manager: ⌘C (Ctrl+C) on a NULL cell copied nothing and left the older clipboard in place; it now copies an empty value and says the cell is NULL. Copying a shortened value says it copied a preview instead of *Copied to clipboard.*
+- Database Manager: the SQL history list shows each query on one line with its start and end and its line count, so queries that differ further down no longer look the same. At 8 SQL tabs the dimmed **New SQL tab** button says to close one first.
+- Database Manager: PostgreSQL, MySQL and SQL Server floating-point values show as `1234567.5` instead of `1.2345675e+06`, and a long text preview no longer ends in `�` when the 192-byte cut fell inside a Turkish or CJK character.
+- Database Manager: *Preview SELECT…* is now **Open as SQL…** and *Copy preview as CSV* is **Copy shown rows as CSV**; its status says how many rows were copied and when rows that are not loaded were left out.
+- macOS Dock menu: the open windows were listed twice, once by macOS (with a check mark) and once by Codeyard. Codeyard's own list is gone; the menu keeps New Window, Open Folder…, Connect to SSH Host…, Recent Projects and Settings….
+- Explorer: **Paste** pastes an image from the clipboard (a screenshot, *Copy Image* in a browser) as a new file, *Pasted image.png*, *Pasted image 2.png*…, on this computer and on an SSH host. The Paste item of the context menu was grayed out unless the copy was made in the Explorer itself; it is now always enabled, so files copied in Finder and images can be pasted from it. On Linux, an image copied after an Explorer copy is not noticed (the file manager clipboard has no change counter there): copy the image again after clearing the Explorer copy, or paste the file.
+- Agents: *Continue with <account>…* is no longer offered for shared history (the conversation is already shared), and *Transfer context to…* is now *Copy context and open <CLI>…*, disabled for a CLI that is not installed.
 - Tests: `an_automatic_forward_goes_when_its_server_port_closes` is quarantined (ignored) until the cause of its failure on Linux CI is found; see `docs/testing.md`.
 - Ports: a request to the shared ssh connection (open or close a forward) gives up after 15 seconds instead of waiting for ever on a connection that has stopped answering.
 - Ports: closing an automatic forward is tried again when `ssh -O cancel` fails for a reason that can pass, and a cancel that still fails is written to the log instead of being dropped; before, the local port could stay listening with nothing behind it.
@@ -99,14 +109,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Source Control: search finds *İlhan* by typing "ilhan"; the graph leaves out notes and rewritten-away refs; a failed history read shows its error instead of a stale graph, and a failed stash read keeps the stash list; a commit of tens of thousands of files lists the first 300 in its details and says how many more there are.
 - Explorer: a folder that was closed shows what is in it when it opens again. A closed folder is not watched, so files added or removed meanwhile used to stay unseen until a refresh.
 - Terminal (macOS): with Caps Lock on, letters are typed in capitals. They came out lowercase until Shift was pressed.
-
-### Changed
-
-- Themes: 16 built-in themes instead of 31. Removed: Basalt, Canopy, Codeyard One, Deepwater, Ember, Fjord, Graphite, Meadow, Mulberry, Paper, Porcelain, Quarry, Shore, Studio Dark and Vellum. Kept: Codeyard Dark and Light (also as Midnight and Daylight), Dracula, One Dark, Nord, Solarized Dark and Light, GitHub Dark and Light, Catppuccin Mocha, Tokyo Night, Gruvbox Dark and the two high-contrast themes. A settings file that still names a removed theme gets the "theme not found" notice and the default theme; the palettes are in the git history if you want one as your own theme file.
-- File icons (File Glyphs, Codeyard and Colorful themes): each icon sits on a soft tile of its language colour.
-- The empty editor's logo is a quiet grey instead of mint green. The status bar is 2 px taller, and its first and last entries keep a little room from the window's edges. Activity bar icons are 2 px larger.
-- Codeyard Dark is a graphite black (editor `#111214`, darker side panels) with a flat, saturated blue accent (`#5c96ff`) in place of the pale periwinkle. Codeyard Light is cleaner (pure white editor, crisper borders and text).
-- Welcome: the logo and the product name at the top are gone, so the start cards come first. The cards are taller with a larger icon and an accent border on hover, the section titles have a line under them and the tip of the day sits in a box.
 
 ## [0.13.2] - 2026-11-24
 
@@ -2269,7 +2271,8 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
-[Unreleased]: https://github.com/doancan/codeyard/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/doancan/codeyard/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/doancan/codeyard/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/doancan/codeyard/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/doancan/codeyard/compare/v0.12.9...v0.13.0
