@@ -1,8 +1,94 @@
 //! Workbench: remote connection, workspace trust and recents.
 
 use super::*;
+use sha2::{Digest as _, Sha256};
+
+fn ssh_workspace_host_id(alias: &str, hostname: &str, home: &str) -> Option<String> {
+    if alias.trim().is_empty()
+        || alias == LOCAL_AGENT_ALIAS
+        || !matches!(host::ssh::target_of(alias), host::ssh::Target::Ssh(_))
+        || hostname.trim().is_empty()
+        || home.trim().is_empty()
+    {
+        return None;
+    }
+    let mut digest = Sha256::new();
+    digest.update(b"codeyard:workspace-host:ssh:v1");
+    for field in [alias, hostname, home] {
+        digest.update((field.len() as u64).to_be_bytes());
+        digest.update(field.as_bytes());
+    }
+    Some(digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
 
 impl Workbench {
+    pub(crate) fn open_recent(&mut self, r: RecentWorkspace, window: &mut Window, cx: &mut Context<Self>) {
+        // If already open in another window, switch to it instead of making a second copy.
+        let me = window.window_handle();
+        let key = Some((r.host.clone(), r.path.clone()));
+        let open_elsewhere = cx
+            .windows()
+            .into_iter()
+            .filter(|w| *w != me)
+            .filter_map(|w| w.downcast::<Workbench>())
+            .find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key));
+        if let Some(w) = open_elsewhere {
+            return self.switch_to_project(w.window_id(), window, cx);
+        }
+        if self.workspace_key(cx) == key {
+            return;
+        }
+        let again = r.clone();
+        if self.open_as_new_project(window, cx, move |wb, window, cx| wb.open_recent(again, window, cx)) {
+            return;
+        }
+        match r.host.clone() {
+            None => {
+                let workspace_file = crate::workspace_file::is_workspace_file(&r.path);
+                // If the folder (or workspace file) was deleted or moved, don't open it; ask whether to remove it from the list.
+                if workspace_file && !std::path::Path::new(&r.path).is_file() {
+                    return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
+                }
+                if !workspace_file && !std::path::Path::new(&r.path).is_dir() {
+                    return self.ask_forget_unreachable(r, crate::i18n::t("The folder no longer exists on this computer.").into(), window, cx);
+                }
+                if self.remote.host.is_remote() {
+                    self.disconnect(cx);
+                    if self.remote.host.is_remote() {
+                        return;
+                    }
+                }
+                if workspace_file {
+                    return self.open_path(&r.path, window, cx);
+                }
+                self.set_root(r.path, cx);
+            }
+            Some(alias) => {
+                self.remote.pending_path = Some(r.path.clone());
+                // If it can't connect or the folder is missing on the server, ask about removing (`connect` / `attach_host`).
+                self.persist.opening_recent = Some(r);
+                self.connect(alias, window, cx);
+            }
+        }
+    }
+
+    /// Opaque storage scope for the attached SSH target. A pending target does not own the current workspace.
+    pub(super) fn workspace_host_id(&self) -> Option<String> {
+        if !self.remote.host.is_remote() {
+            return None;
+        }
+        let conn = match &self.remote.conn {
+            Conn::Connecting { .. } => self.remote.connection_origin.as_ref()?,
+            conn => conn,
+        };
+        let alias = match conn {
+            Conn::Connected { alias } | Conn::Reconnecting { alias, .. } | Conn::Failed { alias, .. } => alias,
+            _ => return None,
+        };
+        let info = self.remote.host.info();
+        ssh_workspace_host_id(alias, &info.hostname, &info.home)
+    }
+
     /// Running Docker containers or WSL distros: the selected one becomes the target connected through the agent.
     pub(super) fn show_remote_targets(&mut self, wsl: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !wsl {
@@ -45,6 +131,19 @@ impl Workbench {
     }
 
     pub fn connect(&mut self, alias: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Another host while this window holds a project: a project of its own, so this one's terminals keep running.
+        // (The same host, connected or not, is this project coming back: Reconnect, a reload.)
+        if self.conn_alias().as_deref() != Some(alias.as_str()) && alias != LOCAL_AGENT_ALIAS {
+            let pending = self.remote.pending_path.clone();
+            let target = alias.clone();
+            if self.open_as_new_project(window, cx, move |wb, window, cx| {
+                wb.remote.pending_path = pending;
+                wb.connect(target, window, cx);
+            }) {
+                self.remote.pending_path = None;
+                return;
+            }
+        }
         let bundle = self.remote.bundle.clone();
         let target = alias.clone();
         // The folder's saved session, so the terminals kept in it can be taken back (restore on).
@@ -152,10 +251,8 @@ impl Workbench {
                         let why = crate::i18n::tf("Could not connect to {}: {}", &[&alias, &message]);
                         let told = with_hint(&why, &message, &alias);
                         this.notify(NoticeSource::Remote, Notice::Error(told.into()));
-                        // Connection started from a recent: if it can't be reached anymore, ask whether to remove it from the list.
-                        if let Some(r) = opening_recent {
-                            this.ask_forget_unreachable(r, why, window, cx);
-                        }
+                        // A server out of reach is usually back later (VPN off, a reboot): the notice offers Reconnect, and the recent
+                        // stays. Only a folder that is gone from a reachable server asks to be removed (`attach_host`).
                         this.persist.opening_recent = None;
                         this.remote.conn = if this.remote.host.is_remote() { origin } else { Conn::Failed { alias, message } };
                         cx.notify();
@@ -233,7 +330,12 @@ impl Workbench {
             .detach();
         }
         let ask_folder = chosen.is_none() && workspace_file.is_none() && alias != LOCAL_AGENT_ALIAS;
-        self.replace_root(chosen.unwrap_or(info.home), cx);
+        // A new connection opens no folder until one is chosen: the home folder would be read (and listed, and kept as a project)
+        // only to be replaced a moment later.
+        if !ask_folder {
+            self.replace_root(chosen.unwrap_or(info.home), cx);
+        }
+        self.sync_extension_workspace(Some(window), cx);
         // If the folder could not be replaced (unsaved files), Search Editors of the old connection must say so.
         self.sync_search_editors(cx);
         if let Some(file) = workspace_file {
@@ -245,9 +347,14 @@ impl Workbench {
             self.remote.docker.monitor.browser.terminal_target = None;
             self.open_terminal(window, cx);
         }
-        window.focus(&self.roots.primary.focus_handle(cx));
-        // No folder chosen (new connection): ask which folder to open, like VS Code;
-        // Esc leaves it at the home directory.
+        // The tree holds the focus only when it is drawn: with no folder yet, a focus there would leave every key and command
+        // with nowhere to go once the folder picker closes.
+        if self.root(cx).is_some() {
+            window.focus(&self.roots.primary.focus_handle(cx));
+        } else {
+            window.focus(&self.focus_handle);
+        }
+        // No folder chosen (new connection): ask which folder to open, like VS Code; Esc leaves the window connected without one.
         if ask_folder {
             self.open_remote_folder(window, cx);
         }
@@ -424,6 +531,7 @@ impl Workbench {
         self.tabs._page_sub = None;
         let host = self.remote.host.clone();
         self.roots.primary.update(cx, |t, cx| t.set_root(host, None, cx));
+        self.sync_extension_workspace(None, cx);
         cx.notify();
     }
 
@@ -566,6 +674,18 @@ impl Workbench {
         self.recent_commands.truncate(8);
         if let Some(s) = &self.persist.state {
             let _ = s.set("recent_commands", &self.recent_commands.join("\n"));
+        }
+    }
+}
+
+#[cfg(test)]
+impl Workbench {
+    pub(crate) fn change_extension_test_host(&mut self, remote: Option<(Arc<dyn Host>, &str)>, root: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((host, alias)) = remote {
+            self.remote.pending_path = Some(root.into());
+            self.attach_host(host, alias.into(), window, cx);
+        } else {
+            self.disconnect(cx);
         }
     }
 }

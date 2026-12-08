@@ -43,6 +43,8 @@ pub enum ManualReason {
     Portable,
     /// No installer exists for this system (Linux, Intel Macs).
     OtherSystem,
+    /// *Codeyard Beta.app*: a test build next to the release app. A release would replace it with the wrong bundle.
+    BetaBuild,
 }
 
 /// What `stage_and_install` did; pass it to `relaunch_command`.
@@ -67,6 +69,7 @@ fn kind_for(exe: &Path, macos: bool, windows: bool, writable: &dyn Fn(&Path) -> 
     if macos {
         return match mac_bundle(exe) {
             None => InstallKind::Manual(ManualReason::NotInstalled),
+            Some(app) if app.file_stem().is_some_and(|name| name != "Codeyard") => InstallKind::Manual(ManualReason::BetaBuild),
             Some(app) => match app.parent() {
                 Some(dir) if writable(dir) => InstallKind::MacBundle { app },
                 Some(dir) => InstallKind::Manual(ManualReason::ReadOnlyFolder(dir.to_path_buf())),

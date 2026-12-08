@@ -109,7 +109,7 @@ in-app port forwarding covers local forwards (`-L`, one ssh process each); rever
 ## Quick start
 
 ```
-codeyard [FOLDER | FILE] [-g|--goto FILE[:LINE[:COLUMN]]] [--connect HOST] [--theme ID] [--terminal] [--search TEXT] [--panel NAME] [--no-extensions] [--extension-dev FOLDER] [--install-extension FILE.cyx|ID[@VERSION] [--accept-permissions]] [--update-extensions] [--version]
+codeyard [FOLDER | FILE] [-w|--wait] [-n|--new-window] [-g|--goto FILE[:LINE[:COLUMN]]] [--connect HOST] [--theme ID] [--terminal] [--search TEXT] [--panel NAME] [--no-extensions] [--extension-dev FOLDER] [--install-extension FILE.cyx|ID[@VERSION] [--accept-permissions]] [--update-extensions] [--version]
 ```
 
 - `⇧⌘P` opens the command palette, `⌘P` goes to a file, `⌃R` opens the workspace switcher (recent folders, SSH hosts).

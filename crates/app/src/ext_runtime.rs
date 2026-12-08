@@ -242,9 +242,10 @@ pub struct Process {
     pub last_used: Mutex<Instant>,
 }
 
-/// Every frame the app sent to an exthost, in tests: what an extension could ever see.
+/// Every frame the app sent to an exthost, in tests: what an extension could ever see, with the process id of the exthost it
+/// went to. Tests run in parallel in one process, so a test that cares about the order of frames reads only its own exthost's.
 #[cfg(test)]
-pub static SENT_FOR_TEST: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+pub static SENT_FOR_TEST: Mutex<Vec<(u32, Vec<u8>)>> = Mutex::new(Vec::new());
 
 impl Process {
     /// Start an exthost for one extension and complete the handshake. Frames after `Ready` arrive at `events`,
@@ -325,7 +326,7 @@ impl Process {
         {
             let mut frame = Vec::new();
             let _ = ext_proto::write(&mut frame, msg);
-            SENT_FOR_TEST.lock().unwrap_or_else(|p| p.into_inner()).push(frame);
+            SENT_FOR_TEST.lock().unwrap_or_else(|p| p.into_inner()).push((self.pid, frame));
         }
         *self.last_used.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
         let mut w = self.stdin.lock().unwrap_or_else(|p| p.into_inner());

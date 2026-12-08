@@ -20,6 +20,37 @@ pub fn write_private(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()>
     write_atomic_with(path, data.as_ref(), 0o600)
 }
 
+/// Publish a private file at the named entry, without resolving the destination as a link.
+pub(crate) fn write_private_entry(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(windows)]
+    acl::protect_required(staged.path(), false)?;
+    staged.write_all(data)?;
+    staged.as_file().sync_all()?;
+    match path.symlink_metadata() {
+        Ok(metadata) if metadata.is_file() && !is_reparse_point(&metadata) => {}
+        Ok(_) => return Err(Error::new(ErrorKind::InvalidData, "Expected a regular destination file.")),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    // Persist replaces the directory entry itself, including if it was swapped after the check.
+    staged.persist(path).map(|_| ()).map_err(|error| error.error)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_attributes() & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// New file for writing (fails if it exists), owner-only (on Windows: the protected ACL of `write_private`).
 pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     let mut opts = std::fs::OpenOptions::new();
@@ -151,9 +182,59 @@ pub(crate) mod acl {
         result
     }
 
+    /// The SID (`S-1-5-…`) of an account given by name (`user`, `DOMAIN\user`), or the text itself when it already is one.
+    pub(crate) fn account_sid(name: &str) -> io::Result<String> {
+        if name.starts_with("S-1-") {
+            return Ok(name.to_owned());
+        }
+        let wide: Vec<u16> = std::ffi::OsStr::new(name).encode_wide().chain(Some(0)).collect();
+        let (mut sid_len, mut domain_len) = (0u32, 0u32);
+        let mut kind = windows::Win32::Security::SID_NAME_USE::default();
+        // SAFETY: asking for the sizes only (fails with ERROR_INSUFFICIENT_BUFFER; both lengths are set).
+        let _ = unsafe {
+            windows::Win32::Security::LookupAccountNameW(PCWSTR::null(), PCWSTR(wide.as_ptr()), None, &mut sid_len, None, &mut domain_len, &mut kind)
+        };
+        if sid_len == 0 {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "unknown account"));
+        }
+        // u64 words keep the SID buffer aligned.
+        let mut sid = vec![0u64; (sid_len as usize).div_ceil(8)];
+        let mut domain = vec![0u16; domain_len.max(1) as usize];
+        let psid = windows::Win32::Security::PSID(sid.as_mut_ptr().cast());
+        // SAFETY: both buffers are writable and as long as the first call asked for.
+        unsafe {
+            windows::Win32::Security::LookupAccountNameW(
+                PCWSTR::null(),
+                PCWSTR(wide.as_ptr()),
+                Some(psid),
+                &mut sid_len,
+                Some(PWSTR(domain.as_mut_ptr())),
+                &mut domain_len,
+                &mut kind,
+            )
+        }?;
+        let mut text = PWSTR::null();
+        // SAFETY: `psid` points into `sid`, alive here; `text` receives a LocalAlloc'd string, freed below.
+        unsafe { ConvertSidToStringSidW(psid, &mut text) }?;
+        // SAFETY: a NUL-terminated wide string from ConvertSidToStringSidW.
+        let out = unsafe { text.to_string() }.map_err(io::Error::other);
+        // SAFETY: allocated by ConvertSidToStringSidW, freed once.
+        unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        out
+    }
+
     /// Replaces the ACL of `path` with the owner-only one; a folder's entries are inherited by what is created in it.
     /// A file system without ACLs (FAT, exFAT) is left as it is, as `chmod` does on Unix.
     pub(crate) fn protect(path: &Path, folder: bool) -> io::Result<()> {
+        set_private_acl(path, folder, false)
+    }
+
+    /// Require a protected ACL even when the filesystem does not support one.
+    pub(crate) fn protect_required(path: &Path, folder: bool) -> io::Result<()> {
+        set_private_acl(path, folder, true)
+    }
+
+    fn set_private_acl(path: &Path, folder: bool, required: bool) -> io::Result<()> {
         let inherit = if folder { "OICI" } else { "" };
         let sddl = format!("D:P(A;{inherit};FA;;;{})(A;{inherit};FA;;;SY)(A;{inherit};FA;;;BA)", current_user()?);
         let sddl: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
@@ -170,7 +251,8 @@ pub(crate) mod acl {
             // SAFETY: a NUL-terminated path and the DACL of `sd`, which lives for the call.
             let status = unsafe { SetNamedSecurityInfoW(PCWSTR(name.as_ptr()), SE_FILE_OBJECT, info, None, None, Some(dacl), None) };
             match status {
-                ERROR_SUCCESS | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION => Ok(()),
+                ERROR_SUCCESS => Ok(()),
+                ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION if !required => Ok(()),
                 e => Err(io::Error::from_raw_os_error(e.0 as i32)),
             }
         })();

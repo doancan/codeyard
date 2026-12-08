@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/ext-api/wit: run `UPDATE_DOCS=1 cargo test -p ext-api reference` after changing it. -->
 
-`codeyard:api@1.1.0`. Authors use an SDK, which wraps these calls; this page says what each one does and which permission it needs. Calls that return a `ticket` finish later: the SDK turns them into async functions (Rust) or Promises (TypeScript).
+`codeyard:api@1.3.0`. Authors use an SDK, which wraps these calls; this page says what each one does and which permission it needs. Calls that return a `ticket` finish later: the SDK turns them into async functions (Rust) or Promises (TypeScript).
 
 Every item has the API version that added it. Within a major version a minor only adds: an extension that uses only items of 1.0 runs on every 1.x. An item newer than its interface says so with *since*; `cyx` works out the oldest Codeyard an extension needs from the items it uses.
 
@@ -25,6 +25,7 @@ Needs no permission. Since 1.0.0.
 - type `platform`: enum `macos | linux | windows`
 - type `environment`: record `{ codeyard-version: string, api-version: string, language: string, theme: theme-kind, platform: platform, remote: bool, workspace-trusted: bool }`
 - `info() -> environment`
+- `workspace-host-id() -> option<string>`: Opaque identity of the current SSH workspace target for scoping extension state. None for local workspaces or when the target has no known identity. *Since 1.3.0.*
 
 ## `settings`
 
@@ -145,6 +146,7 @@ Needs no permission. Since 1.0.0.
 - `set(key: string, value: list<u8>) -> result<_, error>`: Fails with `invalid` when the store would grow past its limit.
 - `delete(key: string)`
 - `keys() -> list<string>`
+- `compare-and-set(key: string, expected: option<list<u8>>, replacement: option<list<u8>>) -> result<bool, error>`: Updates a key atomically when its current bytes match `expected`. An absent `expected` matches a missing key. An absent `replacement` deletes the key. Returns false without changing the key when the expectation differs. *Since 1.2.0.*
 
 ## `documents`
 

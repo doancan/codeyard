@@ -152,18 +152,27 @@ fn a_read_only_folder_never_panics() {
 #[test]
 fn only_a_window_run_marks_itself_as_running() {
     let main = include_str!("main.rs");
+    let cli = include_str!("cli_args.rs");
     let begin = main.find("crash::session::begin(").expect("main starts a session");
     assert_eq!(main.matches("crash::session::begin(").count(), 1);
     let start = main.find("fn main()").expect("main");
     let window = main[start..].find("Application::new()").map(|i| i + start).expect("the window run");
     assert!(begin < window && main[begin..window].lines().count() < 8, "begin sits right before the application is created");
-    for exit in ["forward_callback_from_command_line", "accept_permissions_misuse(&args)", "install_extensions(", "update_extensions()", "askpass::client_main"]
-    {
+    for exit in [
+        "forward_callback_from_command_line",
+        "accept_permissions_misuse(&args)",
+        "option_misuse(&args)",
+        "forward_to_running_app(&args)",
+        "install_extensions(",
+        "update_extensions()",
+        "askpass::client_main",
+    ] {
         let at = main[start..].find(exit).map(|i| i + start).unwrap_or_else(|| panic!("{exit} in main"));
         assert!(at < begin, "{exit} comes before begin");
     }
-    let parse = main.find("std::process::exit(0);").expect("-V/--help exits");
-    assert!(parse < start, "the argument parser (with -V and --help) runs outside the session");
+    let parse = main[start..].find("let args = parse_args();").map(|i| i + start).expect("argument parsing in main");
+    assert!(parse < begin && cli.contains("std::process::exit(0);"), "the argument parser (with -V and --help) runs outside the session");
+    assert!(!cli.contains("crash::session::begin"), "command-line argument parsing never starts a session");
     assert!(!main[..start].contains("crash::session::begin"), "no helper called before main starts a session");
 }
 

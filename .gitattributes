@@ -8,3 +8,5 @@ crates/agent/src/shell/** text eol=lf
 crates/app/testdata/** text eol=lf
 # The generated translation template deliberately ends each key with an empty TAB column.
 crates/app/locales/template.tsv whitespace=-blank-at-eol
+# Go sources: the gofmt check of the database workflow lists every file that has CRLF line endings, which a Windows checkout would otherwise give them.
+*.go text eol=lf

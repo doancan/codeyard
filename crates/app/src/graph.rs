@@ -34,6 +34,8 @@ pub struct GraphCommit {
     pub refs: Vec<RefLabel>,
     /// The upstream has this commit and the checked-out branch does not: a pull would bring it in.
     pub incoming: bool,
+    /// The checked-out branch has this commit and its upstream does not: a push would send it.
+    pub outgoing: bool,
 }
 
 /// Whose history is drawn.
@@ -84,18 +86,46 @@ pub struct GraphRow {
     pub width: usize,
 }
 
-const COLORS: usize = 8;
+/// Colors in the rotating palette: one per branch, `lane_color` maps them onto the theme.
+const COLORS: usize = 7;
+
+/// The color of the checked-out branch's line: always the accent color, so the line you are on stands out.
+pub const HEAD_COLOR: usize = COLORS;
+
+/// The name a lane is known by: the first local or remote branch that points at the commit, without its remote (`origin/x` is `x`).
+fn branch_name(c: &GraphCommit) -> Option<&str> {
+    let by = |kind: RefKind| c.refs.iter().find(|r| r.kind == kind);
+    let r = by(RefKind::Local).or_else(|| by(RefKind::Remote))?;
+    Some(if r.kind == RefKind::Remote { r.name.split_once('/').map_or(r.name.as_str(), |(_, n)| n) } else { r.name.as_str() })
+}
+
+/// The color a branch prefers. The same name always gets the same color (the history shown, the limit or a reload change
+/// nothing); the usual trunk names have colors of their own, so `main` is the same color in every repository.
+fn preferred_color(name: &str) -> usize {
+    match name {
+        "main" | "master" | "trunk" => 0,
+        "develop" | "dev" | "development" => 1,
+        _ => {
+            // FNV-1a: fixed by definition, unlike the standard hasher.
+            let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+            (hash % COLORS as u64) as usize
+        }
+    }
+}
+
+/// `preferred` if no running lane has it, else the next free color after it; all in use: `preferred` (lanes then share).
+fn free_color(preferred: usize, lanes: &[Option<(String, usize)>]) -> usize {
+    (0..COLORS).map(|i| (preferred + i) % COLORS).find(|c| !lanes.iter().flatten().any(|(_, used)| used == c)).unwrap_or(preferred % COLORS)
+}
 
 /// Drawing row for each commit. Commits must be ordered children-first (`git log --date-order`).
+///
+/// A lane's color belongs to its branch: the checked-out branch is `HEAD_COLOR`, a branch with a name gets the color its name
+/// prefers (and the next free one if a lane on screen has it), a line without a name (a merged, deleted branch) the next free one.
 pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
     // Lane: summary and color of the commit it's waiting for.
     let mut lanes: Vec<Option<(String, usize)>> = Vec::new();
-    let mut next_color = 0usize;
-    let take_color = |next: &mut usize| {
-        let c = *next % COLORS;
-        *next += 1;
-        c
-    };
+    let mut spare = 0usize;
     let mut rows = Vec::with_capacity(commits.len());
     for c in commits {
         let matching: Vec<usize> = lanes.iter().enumerate().filter(|(_, l)| l.as_ref().is_some_and(|(h, _)| *h == c.hash)).map(|(i, _)| i).collect();
@@ -110,7 +140,14 @@ pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
                 if i == lanes.len() {
                     lanes.push(None);
                 }
-                (i, take_color(&mut next_color), None)
+                let color = if c.refs.iter().any(|r| r.kind == RefKind::Head) {
+                    HEAD_COLOR
+                } else {
+                    let unnamed = spare;
+                    spare += 1;
+                    free_color(branch_name(c).map_or(unnamed, preferred_color), &lanes)
+                };
+                (i, color, None)
             }
         };
         let merge_in: Vec<Lane> = matching.iter().skip(1).map(|&i| (i, lanes[i].as_ref().map_or(0, |l| l.1))).collect();
@@ -138,7 +175,8 @@ pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
                         if j == lanes.len() {
                             lanes.push(None);
                         }
-                        let k = take_color(&mut next_color);
+                        let k = free_color(spare, &lanes);
+                        spare += 1;
                         lanes[j] = Some((p.clone(), k));
                         fork_out.push((j, k));
                     }
@@ -210,6 +248,7 @@ pub fn parse_graph_log(out: &str) -> Vec<GraphCommit> {
                 subject: subject.into(),
                 refs: parse_refs(decor),
                 incoming: false,
+                outgoing: false,
             })
         })
         .collect()
@@ -220,9 +259,9 @@ pub fn log(host: &dyn Host, root: &str, limit: usize, scope: Scope) -> Result<Ve
     let n = format!("-n{limit}");
     let mut args = vec!["log", "--date-order", "--decorate=full", "--date=format:%Y-%m-%d %H:%M", &n, FORMAT];
     if scope == Scope::All {
-        // A stash is a commit with an "index on …" parent (and one for untracked files): the Stashes section lists them, the
-        // graph is for history. `--exclude` applies to the `--all` that follows.
-        args.splice(1..1, ["--exclude=refs/stash", "--all"]);
+        // The branches, tags and remote branches, and HEAD for a detached one. Not `--all`: that adds stashes (commits with an
+        // "index on …" parent; the Stashes section lists them), notes, replaced and rewritten-away refs to the history.
+        args.splice(1..1, ["--branches", "--tags", "--remotes", "HEAD"]);
     }
     let out = host.exec("git", &args, Some(root), None).map_err(|e| e.to_string())?;
     if !out.ok() {
@@ -242,6 +281,16 @@ pub fn incoming(host: &dyn Host, root: &str, limit: usize) -> std::collections::
     // The graph shows `limit` commits at most, so a branch far behind its upstream does not read the rest.
     let n = format!("-n{limit}");
     match host.exec("git", &["rev-list", &n, "HEAD..@{upstream}"], Some(root), None) {
+        Ok(out) if out.ok() => out.stdout_str().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        _ => Default::default(),
+    }
+}
+
+/// Commits the checked-out branch has and its upstream does not (`@{upstream}..HEAD`): what a push would send. Empty without an
+/// upstream (every commit would be "unpushed" then, which says nothing), or without a HEAD.
+pub fn outgoing(host: &dyn Host, root: &str, limit: usize) -> std::collections::HashSet<String> {
+    let n = format!("-n{limit}");
+    match host.exec("git", &["rev-list", &n, "@{upstream}..HEAD"], Some(root), None) {
         Ok(out) if out.ok() => out.stdout_str().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
         _ => Default::default(),
     }
@@ -295,6 +344,74 @@ pub struct CommitDetail {
     /// Full message including the subject line.
     pub message: String,
     pub files: Vec<FileChange>,
+    pub signature: Signature,
+}
+
+/// What git says of a commit's signature (`%G?`), with the signer (`%GS`) when there is one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Signature {
+    #[default]
+    Unsigned,
+    /// `G`: good, from a trusted key.
+    Good(String),
+    /// `U`: good, but the key is not trusted (or, for SSH, not in `gpg.ssh.allowedSignersFile`).
+    Untrusted(String),
+    /// `X`, `Y`: good, but the signature or the key has expired.
+    Expired(String),
+    /// `R`: made with a revoked key.
+    Revoked(String),
+    /// `B`: the signature does not match the commit.
+    Bad(String),
+    /// `E`, or `N` on a commit that carries a signature: it cannot be checked here (no key, no `allowedSignersFile`, no gpg).
+    Unverifiable,
+}
+
+impl Signature {
+    /// From `%G?␟%GS` and whether the commit object has a `gpgsig` header.
+    pub fn parse(out: &str, carries_signature: bool) -> Signature {
+        let (code, signer) = out.trim_end_matches('\n').split_once('\x1f').unwrap_or((out.trim(), ""));
+        let signer = signer.trim().to_string();
+        match code.trim() {
+            "G" => Signature::Good(signer),
+            "U" => Signature::Untrusted(signer),
+            "X" | "Y" => Signature::Expired(signer),
+            "R" => Signature::Revoked(signer),
+            "B" => Signature::Bad(signer),
+            "E" => Signature::Unverifiable,
+            _ if carries_signature => Signature::Unverifiable,
+            _ => Signature::Unsigned,
+        }
+    }
+
+    /// The badge text, its tooltip, and whether it is a warning.
+    pub fn badge(&self) -> Option<(String, String, bool)> {
+        use crate::i18n::{t, tf};
+        let who = |s: &str| if s.is_empty() { String::new() } else { format!(" ({})", tf("signer: {}", &[&s])) };
+        Some(match self {
+            Signature::Unsigned => return None,
+            Signature::Good(s) => (t("Verified").into(), tf("Good signature{}", &[&who(s)]), false),
+            Signature::Untrusted(s) => {
+                (t("Signed").into(), tf("Good signature{}, from a key that is not trusted (for SSH: not in gpg.ssh.allowedSignersFile)", &[&who(s)]), false)
+            }
+            Signature::Expired(s) => (t("Expired").into(), tf("Good signature{}, but it or its key has expired", &[&who(s)]), true),
+            Signature::Revoked(s) => (t("Revoked").into(), tf("Signed{} with a revoked key", &[&who(s)]), true),
+            Signature::Bad(s) => (t("Bad signature").into(), tf("The signature{} does not match the commit", &[&who(s)]), true),
+            Signature::Unverifiable => {
+                (t("Signed").into(), t("Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)").into(), false)
+            }
+        })
+    }
+}
+
+/// The signature of `hash`. Checking costs a few milliseconds, so it is read for one commit at a time.
+pub fn commit_signature(host: &dyn Host, root: &str, hash: &str) -> Signature {
+    let carries = crate::git::git_ok(host, root, &["cat-file", "commit", hash])
+        .map(|raw| raw.split("\n\n").next().unwrap_or("").lines().any(|l| l.starts_with("gpgsig ") || l.starts_with("gpgsig-sha256 ")))
+        .unwrap_or(false);
+    if !carries {
+        return Signature::Unsigned;
+    }
+    crate::git::git_ok(host, root, &["show", "-s", "--format=%G?%x1f%GS", hash]).map_or(Signature::Unverifiable, |out| Signature::parse(&out, true))
 }
 
 impl CommitDetail {
@@ -315,6 +432,7 @@ pub fn parse_detail_head(out: &str, hash: &str) -> CommitDetail {
         parents: parents.split_whitespace().map(str::to_string).collect(),
         message: f.next().unwrap_or("").trim().to_string(),
         files: Vec::new(),
+        signature: Signature::Unsigned,
     }
 }
 
@@ -349,6 +467,7 @@ pub fn parse_changes(out: &str) -> Vec<FileChange> {
 pub fn commit_detail(host: &dyn Host, root: &str, hash: &str) -> Result<CommitDetail, String> {
     let head = crate::git::git_ok(host, root, &["show", "-s", "--date=format:%Y-%m-%d %H:%M", "--format=%an%x1f%ae%x1f%ad%x1f%P%x1f%B", hash])?;
     let mut d = parse_detail_head(&head, hash);
+    d.signature = commit_signature(host, root, hash);
     d.files =
         parse_changes(&crate::git::git_ok(host, root, &["-c", "core.quotepath=off", "show", "--raw", "--numstat", "--format=", "-M", "--first-parent", hash])?);
     Ok(d)
@@ -452,6 +571,49 @@ mod tests {
             subject: hash.into(),
             ..Default::default()
         }
+    }
+
+    fn named(hash: &str, parents: &[&str], refs: &[(&str, RefKind)]) -> GraphCommit {
+        GraphCommit { refs: refs.iter().map(|(n, k)| RefLabel { name: (*n).into(), kind: *k }).collect(), ..c(hash, parents) }
+    }
+
+    #[test]
+    fn a_branch_keeps_its_color_whatever_is_around_it() {
+        // `feature/x` has the same color on its own and in a history with other branches before it.
+        let alone = layout(&[named("f", &["a"], &[("feature/x", RefKind::Local)]), c("a", &[])]);
+        let busy = layout(&[named("o", &["a"], &[("other", RefKind::Local)]), named("f", &["a"], &[("feature/x", RefKind::Local)]), c("a", &[])]);
+        let expected = preferred_color("feature/x");
+        assert_eq!(alone[0].color, expected);
+        // Beside `other` it may only move on if `other` has taken the color.
+        let other = preferred_color("other");
+        assert_eq!(busy[1].color, if other == expected { (expected + 1) % COLORS } else { expected });
+    }
+
+    #[test]
+    fn a_remote_branch_has_the_color_of_the_local_one_with_its_name() {
+        let local = layout(&[named("a", &[], &[("topic", RefKind::Local)])]);
+        let remote = layout(&[named("a", &[], &[("origin/topic", RefKind::Remote)])]);
+        assert_eq!(local[0].color, remote[0].color);
+    }
+
+    #[test]
+    fn the_checked_out_branch_is_the_accent_color_along_its_whole_line() {
+        let rows = layout(&[named("c", &["b"], &[("main", RefKind::Head)]), c("b", &["a"]), c("a", &[])]);
+        assert!(rows.iter().all(|r| r.color == HEAD_COLOR), "{rows:?}");
+        let p = theme::DARK;
+        assert_eq!(lane_color(&p, HEAD_COLOR), p.accent);
+        assert!((0..COLORS).all(|n| lane_color(&p, n) != p.accent), "no other lane may look like the checked-out one");
+    }
+
+    #[test]
+    fn lanes_that_run_side_by_side_get_different_colors() {
+        // Two unnamed tips and a merge's second parent, all alive at once.
+        let rows = layout(&[c("x", &["r"]), c("y", &["r"]), c("m", &["r", "z"]), c("z", &["r"]), c("r", &[])]);
+        let alive: Vec<usize> = rows[2].pass.iter().map(|l| l.1).chain([rows[2].color]).chain(rows[2].fork_out.iter().map(|l| l.1)).collect();
+        let mut sorted = alive.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), alive.len(), "{alive:?}");
     }
 
     #[test]
@@ -707,9 +869,10 @@ const LINE_W: f32 = 1.8;
 /// Height of a graph row: one line, like a tree row.
 pub const ROW_H: f32 = 22.;
 
-/// Lane colors: from the theme colors, in a shuffled order so neighbors are distinguishable.
+/// Lane colors, from the theme colors in an order that keeps neighbors apart. `HEAD_COLOR` (and anything past the palette) is the
+/// accent color, which no other lane uses.
 pub fn lane_color(p: &Palette, n: usize) -> u32 {
-    [p.info, p.success, p.warning, p.syntax_keyword, p.danger, p.syntax_function, p.accent, p.syntax_type][n % COLORS]
+    [p.success, p.syntax_keyword, p.warning, p.syntax_function, p.danger, p.syntax_type, p.info].get(n).copied().unwrap_or(p.accent)
 }
 
 /// Width of the graph (px): `cols` lanes. Each row is only as wide as its own lanes, so text sits right after the
@@ -806,14 +969,14 @@ pub fn lane_element(row: GraphRow, head: bool, merge: bool, incoming: bool, p: P
     .flex_none()
 }
 
-/// (text, background) colors of a branch / tag chip: HEAD is filled with the accent color, the others get colored text and a background
-/// lightly mixed from the color. To hit AA (4.5) for small (10 px) text in every theme, the text darkens/lightens
-/// toward the text color when needed.
-pub fn ref_chip_colors(kind: RefKind, p: &Palette) -> (u32, u32) {
+/// (text, background) colors of a branch / tag chip: HEAD is filled with the accent color, a branch takes the color of its line
+/// in the graph (`lane`, from `lane_color`), so the label and the line it names read as one; a tag is always the warning
+/// color. The others get colored text and a background lightly mixed from the color. To hit AA (4.5) for small (10 px) text in
+/// every theme, the text darkens/lightens toward the text color when needed.
+pub fn ref_chip_colors(kind: RefKind, lane: u32, p: &Palette) -> (u32, u32) {
     let fg = match kind {
         RefKind::Head => return (p.on_accent, p.accent),
-        RefKind::Local => p.info,
-        RefKind::Remote => p.success,
+        RefKind::Local | RefKind::Remote => lane,
         RefKind::Tag => p.warning,
     };
     // Background is 20% of the color; if unreadable (low-contrast themes like Solarized) the mix is reduced and the text is also
@@ -1088,6 +1251,49 @@ mod stash_tests {
         assert!(!run(&["stash", "list"]).unwrap().is_empty(), "the stash exists");
         let subjects: Vec<String> = log(&host, &root, 50, Scope::All).unwrap().into_iter().map(|c| c.subject).collect();
         assert_eq!(subjects, ["base"], "only history is drawn: {subjects:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+
+    #[test]
+    fn signature_codes_are_read_as_git_means_them() {
+        assert_eq!(Signature::parse("G\x1fme@x\n", true), Signature::Good("me@x".into()));
+        assert_eq!(Signature::parse("U\x1fme@x", true), Signature::Untrusted("me@x".into()));
+        assert_eq!(Signature::parse("Y\x1f", true), Signature::Expired(String::new()));
+        assert_eq!(Signature::parse("B\x1fx", true), Signature::Bad("x".into()));
+        assert_eq!(Signature::parse("N\x1f", true), Signature::Unverifiable, "signed, but nothing here can check it");
+        assert_eq!(Signature::parse("N\x1f", false), Signature::Unsigned);
+        assert!(Signature::Unsigned.badge().is_none());
+        assert!(Signature::Bad("x".into()).badge().unwrap().2, "a bad signature is a warning");
+    }
+
+    /// A real SSH-signed commit: "Signed" (cannot be checked) without an allowed-signers file, "Verified" with one.
+    #[test]
+    fn an_ssh_signed_commit_is_verified_with_allowed_signers() {
+        let Some((dir, run)) = crate::git::repo_for_test("graph-signature") else { return };
+        let key = dir.join("key");
+        let made = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "signer@test", "-f"]).arg(&key).output();
+        if !made.is_ok_and(|o| o.status.success()) {
+            return; // no ssh-keygen here
+        }
+        let host = host::local();
+        let root = dir.to_string_lossy().into_owned();
+        let unsigned = run(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        assert_eq!(commit_detail(&host, &root, &unsigned).unwrap().signature, Signature::Unsigned);
+        run(&["config", "gpg.format", "ssh"]).unwrap();
+        run(&["config", "user.signingkey", key.to_str().unwrap()]).unwrap();
+        run(&["commit", "-q", "-S", "--allow-empty", "-m", "signed"]).expect("ssh signing works");
+        let signed = run(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        assert_eq!(commit_detail(&host, &root, &signed).unwrap().signature, Signature::Unverifiable);
+        let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+        let allowed = dir.join("allowed");
+        std::fs::write(&allowed, format!("signer@test {public}")).unwrap();
+        run(&["config", "gpg.ssh.allowedSignersFile", allowed.to_str().unwrap()]).unwrap();
+        assert_eq!(commit_detail(&host, &root, &signed).unwrap().signature, Signature::Good("signer@test".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

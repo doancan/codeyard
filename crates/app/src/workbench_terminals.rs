@@ -805,9 +805,19 @@ impl Workbench {
                     return;
                 }
                 use crate::menu::MenuItem;
-                let (items, launches) = launch_menu_entries(&profiles, &shells, default.as_deref());
-                let mut items: Vec<MenuItem> = items;
-                let mut commands: Vec<MenuCmd> = (0..launches.len()).map(MenuCmd::TerminalLaunch).collect();
+                let (profile_items, launches) = launch_menu_entries(&profiles, &shells, default.as_deref());
+                // Saved commands first: what is started most (claude, codex…), one click away.
+                let saved = Self::saved_commands(cx);
+                let mut items: Vec<MenuItem> = saved.iter().map(|c| MenuItem::new(c)).collect();
+                let mut commands: Vec<MenuCmd> = (0..saved.len()).map(MenuCmd::SavedCommand).collect();
+                items.push(MenuItem::new(crate::i18n::t("Save a Command…")));
+                commands.push(MenuCmd::SaveCommand);
+                // Then the agents (Claude Code, Codex, Antigravity) on the project's account.
+                let (agent_items, agent_commands) = this.agent_menu_entries(cx);
+                items.extend(agent_items.into_iter().enumerate().map(|(i, item)| if i == 0 { item.separator() } else { item }));
+                commands.extend(agent_commands);
+                items.extend(profile_items.into_iter().enumerate().map(|(i, item)| if i == 0 { item.separator() } else { item }));
+                commands.extend((0..launches.len()).map(MenuCmd::TerminalLaunch));
                 let mut actions: Vec<Box<dyn gpui::Action>> = Vec::new();
                 let key = |a: &dyn gpui::Action| Command { label: String::new(), run: Run::Action(a.boxed_clone()) }.shortcut(cx);
                 let fixed: Vec<(&str, Box<dyn gpui::Action>, bool)> = vec![
@@ -873,6 +883,7 @@ impl Workbench {
 
     /// Connection changed: the terminals belong to the old machine, close them.
     pub(super) fn close_all_terminals(&mut self, cx: &mut Context<Self>) {
+        self.close_agent_terminal(cx);
         self.stop_all_task_runs(cx);
         self.close_detached_terminals(cx);
         self.close_editor_terminals(cx);

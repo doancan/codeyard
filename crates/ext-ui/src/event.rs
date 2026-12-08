@@ -1,5 +1,7 @@
 //! What the user did in a view, sent from the host to the extension. `path` is the element's `KeyPath`.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Key, KeyPath, PageToken};
@@ -12,8 +14,14 @@ pub enum Event {
     /// A text-input, checkbox or select changed. Text inputs send this when the user pauses or leaves the field, not on
     /// every keystroke.
     Change { path: KeyPath, value: Value },
-    /// Enter in a single-line text-input.
-    Submit { path: KeyPath, text: String },
+    /// Enter in a single-line text input, or Cmd/Ctrl+Enter in a multiline input.
+    Submit {
+        path: KeyPath,
+        text: String,
+        /// A partial code input selection as a half-open UTF-8 byte range in `text`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<Range<usize>>,
+    },
     /// The selected rows of a list, table or tree, all of them.
     Select { path: KeyPath, rows: Vec<Key> },
     /// Load the next page of a tree level: of the item `item`, or of the top level when none. `page` is the token
@@ -21,6 +29,13 @@ pub enum Event {
     Expand { path: KeyPath, item: Option<Key>, page: PageToken },
     /// A link without a URL was activated.
     Link { path: KeyPath },
+    /// Cmd/Ctrl+Shift+Enter in a SQL code input.
+    SubmitAtCursor {
+        path: KeyPath,
+        text: String,
+        /// The caret's UTF-8 byte offset in the full `text`. For a selection this is the moving endpoint.
+        cursor: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

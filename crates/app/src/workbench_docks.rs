@@ -127,7 +127,7 @@ impl Workbench {
             self.view_window_returned(handle, true, cx);
         }
         if secondary {
-            if self.chrome.panel == Some(view) {
+            if self.primary_side_view() == Some(view) {
                 return self.move_view_to_secondary(cx);
             }
             if !self.chrome.in_secondary.contains(&view) {
@@ -141,6 +141,9 @@ impl Workbench {
             }
             self.chrome.in_secondary.retain(|v| *v != view);
             self.chrome.panel = Some(view);
+            if self.database_page_active() {
+                self.chrome.database_explorer_open = view == Panel::Explorer;
+            }
         }
         self.place_views();
         self.save_views();
@@ -189,7 +192,7 @@ impl Workbench {
     /// Where the views are, for screen readers (the window's description): each side bar's view and the panel's dock.
     pub(super) fn a11y_layout(&self) -> String {
         let mut parts = Vec::new();
-        if let Some(v) = self.chrome.panel {
+        if let Some(v) = self.primary_side_view() {
             parts.push(crate::i18n::tf("Primary side bar: {}", &[&view_name(v)]));
         }
         if let Some(v) = self.chrome.secondary {

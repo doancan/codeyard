@@ -262,8 +262,10 @@ impl Workbench {
             && let Some((tab, ..)) = old.tabs.get(index)
             && current.tabs.iter().any(|(t, ..)| t == tab)
         {
-            self.chrome.bottom = *tab;
-            cx.notify();
+            {
+                self.chrome.bottom = *tab;
+                cx.notify();
+            }
         }
         true
     }

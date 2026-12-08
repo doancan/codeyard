@@ -99,7 +99,7 @@ impl ScmPanel {
                     match ev {
                         FieldEvent::Changed => cx.emit(ScmEvent::Ext(ExtEvent::Typed { root: root.clone(), text })),
                         FieldEvent::Submit => this.ext_accept(&root, cx),
-                        FieldEvent::Escape => {}
+                        FieldEvent::Escape | FieldEvent::SubmitAtCursor { .. } => {}
                     }
                 });
                 ext.fields.insert(s.root.clone(), (field, sub));

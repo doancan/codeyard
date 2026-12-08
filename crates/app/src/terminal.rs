@@ -243,6 +243,9 @@ pub struct TerminalView {
     exit: Option<Option<i32>>,
     error: Option<SharedString>,
     size: TermSize,
+    /// The window that decides the size when more than one draws the terminal (agent mode shows another window's); it stops
+    /// counting when that window is gone. Without it the windows would resize the terminal in turn, without end.
+    size_lead: Option<gpui::WindowId>,
     /// Grid origin and cell width from the last paint (for mouse → cell).
     grid: (Point<Pixels>, Pixels),
     selecting: bool,
@@ -393,6 +396,7 @@ impl TerminalView {
             osc: Default::default(),
             marks: Default::default(),
             focus_handle: cx.focus_handle(),
+            size_lead: None,
         }
     }
 
@@ -527,6 +531,16 @@ impl TerminalView {
         self.exit.is_some()
     }
 
+    /// Exit status reported by the process host, if available.
+    pub(crate) fn exit_code(&self) -> Option<i32> {
+        self.exit.flatten()
+    }
+
+    /// A terminal whose program could not be started.
+    pub(crate) fn launch_failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     fn write(&mut self, data: Vec<u8>) {
         if self.exit.is_some() || self.closed.get() {
             return;
@@ -577,6 +591,18 @@ impl TerminalView {
         if let Some(id) = self.pty {
             self.host.pty_resize(id, cols as u16, rows as u16);
         }
+    }
+
+    /// Lets `window` decide the size (`None`: every window that draws the terminal may); the windows then work it out again.
+    pub fn lead_size(&mut self, window: Option<gpui::WindowId>, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.size_lead, window) != window {
+            cx.notify();
+        }
+    }
+
+    /// Whether `window` may set the size now: no leader, it is the leader, or the leader's window is gone.
+    fn may_set_size(&self, window: gpui::WindowId, cx: &App) -> bool {
+        self.size_lead.is_none_or(|lead| lead == window || !cx.windows().iter().any(|w| w.window_id() == lead))
     }
 
     /// All text including scrollback. Wrapped lines are joined into one (to extract problems from task
@@ -710,7 +736,8 @@ impl TerminalView {
             && !k.modifiers.alt
             && !k.modifiers.platform
             && self.host.is_remote()
-            && let Some(image) = cx.read_from_clipboard().filter(|item| item.text().is_none_or(|t| t.trim().is_empty())).and_then(Self::clipboard_image)
+            && let Some(image) =
+                cx.read_from_clipboard().filter(|item| item.text().is_none_or(|t| t.trim().is_empty())).and_then(crate::terminal_image_paste::from_clipboard)
         {
             cx.stop_propagation();
             self.paste_image(image, cx);
@@ -899,13 +926,6 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn clipboard_image(item: ClipboardItem) -> Option<gpui::Image> {
-        item.into_entries().find_map(|entry| match entry {
-            gpui::ClipboardEntry::Image(image) => Some(image),
-            _ => None,
-        })
-    }
-
     fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
         if self.closed.get() || self.exit.is_some() || self.error.is_some() || (self.pty.is_none() && !self.starting) {
             return;
@@ -942,10 +962,12 @@ impl TerminalView {
 
     fn paste(&mut self, _: &TermPaste, _: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
-        // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text.
-        if self.host.is_remote()
+        // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text. A picture alone
+        // (a screenshot) is saved to a private temporary file and its path is pasted, which is how programs such as Claude Code
+        // take an image in a terminal. Locally Ctrl+V is left to the program, which reads the clipboard itself.
+        if (self.host.is_remote() || cfg!(unix))
             && item.text().is_none_or(|t| t.trim().is_empty())
-            && let Some(image) = Self::clipboard_image(item.clone())
+            && let Some(image) = crate::terminal_image_paste::from_clipboard(item.clone())
         {
             self.paste_image(image, cx);
             return;
@@ -1109,8 +1131,12 @@ impl Element for TerminalElement {
         let cols = ((bounds.size.width - px(PAD_X * 2.)) / cell_w).floor().max(2.) as usize;
         let rows = ((bounds.size.height - px(PAD_Y * 2.)) / line_h).floor().max(1.) as usize;
         let origin = grid_origin(bounds);
+        let me = window.window_handle().window_id();
+        let may_resize = self.view.read(cx).may_set_size(me, cx);
         self.view.update(cx, |v, cx| {
-            v.set_size(cols, rows);
+            if may_resize {
+                v.set_size(cols, rows);
+            }
             v.grid = (origin, cell_w);
             v.refresh_find_soon(cx);
         });

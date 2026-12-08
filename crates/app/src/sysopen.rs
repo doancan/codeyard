@@ -28,12 +28,37 @@ pub fn paths_from_urls(urls: &[String]) -> Vec<String> {
         .collect()
 }
 
+pub(super) fn runtime_link(url: &str) -> Option<&str> {
+    if !cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))) {
+        return None;
+    }
+    let id = url.strip_prefix("codeyard://containers/")?;
+    (id.is_empty() || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))).then_some(id)
+}
+
 /// Apply the request. File: becomes a tab of the open window (project stays). Folder: if open in another window, raise it;
 /// if the active window has no folder, open it there, else in a new window.
 pub fn open_urls(urls: Vec<String>, cx: &mut App) {
     // `codeyard://ext/<id>/callback`: an extension's browser sign-in coming back.
     let (callbacks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with("codeyard://"));
     for u in &callbacks {
+        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+        if let Some(id) = runtime_link(u) {
+            let local = cx
+                .active_window()
+                .and_then(|w| w.downcast::<Workbench>())
+                .into_iter()
+                .chain(cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()))
+                .find(|w| w.read(cx).is_ok_and(|wb| wb.local_runtime_page()));
+            if let Some(w) = local.or_else(|| crate::open_workbench_window(cx)) {
+                w.update(cx, |wb, window, cx| {
+                    wb.open_runtime_link(id, cx);
+                    window.activate_window();
+                })
+                .ok();
+            }
+            continue;
+        }
         crate::workbench::deliver_extension_callback(u, cx);
     }
     let windows = |cx: &App| -> Vec<WindowHandle<Workbench>> { cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect() };
@@ -81,6 +106,16 @@ mod tests {
 
     fn p(urls: &[&str]) -> Vec<String> {
         paths_from_urls(&urls.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    fn container_links_are_distinct_from_extension_callbacks() {
+        let id = "ab".repeat(32);
+        assert_eq!(runtime_link(&format!("codeyard://containers/{id}")), Some(id.as_str()));
+        assert_eq!(runtime_link("codeyard://containers/"), Some(""));
+        assert_eq!(runtime_link("codeyard://containers/bad"), None);
+        assert_eq!(runtime_link("codeyard://ext/example/callback"), None);
     }
 
     #[test]

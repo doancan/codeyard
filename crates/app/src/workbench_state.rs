@@ -149,8 +149,10 @@ pub(super) struct ChromeLayout {
     pub(super) row_nav: super::row_nav_glue::RowNav,
     pub(super) web_preview: super::web_preview_glue::State,
     pub(super) panel: Option<Panel>,
+    pub(super) database_explorer_open: bool,
     /// The bottom panel shows the Problems list instead of the terminal.
     pub(super) bottom: Bottom,
+    pub(super) agents: super::agent_panel::AgentPanel,
     /// The Problems panel's filter and its text field (workbench_problems.rs).
     pub(super) problems: super::panels_glue::ProblemsView,
     pub(super) sidebar_w: f32,
@@ -195,6 +197,8 @@ pub(super) struct ChromeLayout {
     pub(super) activity_hints: std::cell::Cell<(bool, bool)>,
     /// Zen mode: the previous layout is kept here while it is on.
     pub(super) zen: Option<ZenSaved>,
+    /// The project rail's once-a-second refresh (workbench_project_rail.rs).
+    pub(super) rail_tick: Option<gpui::Task<()>>,
     /// Window bounds at the last draw (saved on exit, used at the next launch).
     pub(super) window_bounds: Option<gpui::WindowBounds>,
 }

@@ -117,6 +117,7 @@ status bar reports it.
 
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
+| `git.autoPull` | `off`, `open`, `always` | `off` | Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it |
 | `git.autofetch` | `true` / `false` | `true` | Fetch from the remote in the background while the window is in front |
 | `git.autofetchPeriod` | number 30–86400 | `180` | Seconds between background fetches |
 | `git.confirmSync` | `true` / `false` | `false` | Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it |
@@ -131,7 +132,7 @@ status bar reports it.
 | `git.postCommitCommand` | `none`, `push`, `sync` | `none` | What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it |
 | `git.pruneOnFetch` | `true` / `false` | `true` | Fetch removes remote branches that were deleted on the server |
 | `git.pullTags` | `true` / `false` | `true` | Pull also fetches all tags |
-| `git.rebaseWhenSync` | `true` / `false` | `false` | Pull with rebase instead of a merge commit |
+| `git.rebaseWhenSync` | `git`, `rebase`, `merge` | `git` | How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit |
 | `git.timeline.limit` | number 5–1000 | `100` | Commits listed in the explorer's Timeline |
 
 ## `http`
@@ -172,6 +173,7 @@ status bar reports it.
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `modules.containers.enabled` | `true` / `false` | `false` | Enable container environments (user settings only; disconnect containers before disabling) |
+| `modules.database.enabled` | `true` / `false` | `true` | **Beta.** Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only) |
 | `modules.webPreview.enabled` | `true` / `false` | `false` | Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled) |
 
 ## `ports`
@@ -230,6 +232,7 @@ status bar reports it.
 | `terminal.defaultProfile` | text | empty | Profile new terminals use |
 | `terminal.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the terminal |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |
+| `terminal.notificationSound` | `true` / `false` | `false` | Play a sound when a project starts waiting for you (macOS and Linux) |
 | `terminal.notifications` | `true` / `false` | `true` | Flag a terminal and the taskbar when its program rings the bell or asks for you |
 | `terminal.persistentScrollback` | number 0–10000 | `0` | Lines of each terminal's history kept for the next start, as plain text on this computer (0: none) |
 | `terminal.persistentSessionTimeout` | number 0–1440 | `5` | Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept) |
@@ -270,6 +273,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `window.restoreSession` | `true` / `false` | `true` | Bring a folder's tabs and unsaved changes back when you open it |
 | `window.startup` | `welcome`, `continue`, `blank` | `welcome` | What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window) |
+| `window.stopRuntimeOnQuit` | `true` / `false` | `false` | Stop the local container runtime and its running containers when Codeyard quits |
 
 ## `workbench`
 
@@ -279,7 +283,7 @@ status bar reports it.
 | `workbench.breadcrumbs.enabled` | `true` / `false` | `true` | Show the file path above the editor |
 | `workbench.editor.showTabs` | `true` / `false` | `true` | Show the editor tab bar |
 | `workbench.fontFamily` | text | empty | UI font of the whole window (empty: system font) |
-| `workbench.iconTheme` | `glyphs`, `minimal`, `codeyard`, `badges`, `colorful`, `apple`, `material`, `none` | `glyphs` | File and folder icons |
+| `workbench.iconTheme` | `material`, `catppuccin`, `vscode`, `seti`, `none` | `material` | File and folder icons |
 | `workbench.panel.firstTerminalMaximized` | `true` / `false` | `true` | The first terminal opened in a window fills the whole editor area; restore it with the panel's maximize button |
 | `workbench.panel.openFromMaximized` | `half`, `restore`, `tab` | `half` | When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab |
 | `workbench.reduceMotion` | `auto`, `on`, `off` | `auto` | Leave out animations: the blinking cursor, spinners and sliding panels (auto: follow the system setting) |
@@ -305,6 +309,7 @@ status bar reports it.
 | `files.associations` | object of glob → language | `{}` | Force a language mode for matching files, e.g. `{ "*.tpl": "html" }`. |
 | `editor.formatters` | object of language → formatter | `{}` | Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language. |
 | `terminal.profiles.macos` | object of name → profile | `{}` | Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file. |
+| `terminal.commands` | list of commands | `[]` | Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file. |
 | `terminal.profiles.linux` | object of name → profile | `{}` | Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`. |
 | `terminal.profiles.windows` | object of name → profile | `{}` | Profiles for terminals on Windows, like `terminal.profiles.macos`. |
 | `ports.rules` | object of port or range → rule | `{}` | Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range. |

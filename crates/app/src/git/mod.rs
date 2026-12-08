@@ -1,11 +1,13 @@
 //! Git: the system `git` runs through the agent, with the same code path
 //! locally and over SSH. Only commands and output parsing live here (independent of the UI): `status` is the
-//! working tree and commits, `branch` branches/remotes/rebase/merge, `sync` pull/push/fetch/publish, `log` history and blame, `diff` the line
+//! working tree and commits, `branch` branches/remotes/rebase/merge, `sync` pull/push/fetch/publish, `autopull` the fast-forward after a background fetch, `log` history and blame, `diff` the line
 //! diff and block staging, `lines` staging and unstaging single lines, `stash` the stash. The runner below is shared; everything else is re-exported.
 
 use host::Host;
 
+mod autopull;
 mod branch;
+mod coauthor;
 mod diff;
 mod explain;
 mod ignore;
@@ -15,6 +17,7 @@ mod patch;
 mod permalink;
 mod pull;
 mod refs;
+mod rerere;
 mod rewind;
 mod rewrite;
 mod stash;
@@ -23,7 +26,9 @@ mod sync;
 mod tag;
 mod worktree;
 
+pub use autopull::{AutoPull, Skip, auto_pull};
 pub use branch::*;
+pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
 pub use ignore::*;
@@ -33,8 +38,9 @@ pub use patch::{apply_patch, changes_patch};
 pub use permalink::file_url as web_file_url;
 pub use pull::checkout_pull;
 pub use refs::*;
+pub use rerere::{Reused, reused_note, reused_resolutions};
 pub use rewind::*;
-pub use rewrite::{Rewrite, default_squash_message, rewrite};
+pub use rewrite::{Rewrite, commit_fixup, commit_message, default_squash_message, rewrite};
 pub use stash::*;
 pub use status::*;
 pub use sync::*;

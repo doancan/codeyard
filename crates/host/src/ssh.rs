@@ -101,6 +101,8 @@ impl AgentBundle {
         if let Ok(exe) = std::env::current_exe() {
             dirs.extend(bundle_dirs_for(&exe));
         }
+        #[cfg(target_os = "linux")]
+        dirs.push(PathBuf::from(crate::LINUX_RUNTIME_DIR).join("agents"));
         AgentBundle { dirs, override_dir, published: &[], release_url: String::new() }
     }
 
@@ -403,7 +405,14 @@ pub(crate) fn target_command(alias: &str) -> Command {
         Target::NativeContainer { engine, container } => {
             let program = native_program(engine).unwrap_or("invalid-container-engine");
             let args = ["exec", "-i", container, "sh", "-c"].map(str::to_string);
-            crate::process_command(program, &args, None).unwrap_or_else(|_| Command::new(program))
+            if engine == "codeyard" {
+                let executable = crate::codeyard_runtime_helper(program);
+                let mut cmd = Command::new(executable);
+                cmd.args(args);
+                cmd
+            } else {
+                crate::process_command(program, &args, None).unwrap_or_else(|_| Command::new(program))
+            }
         }
         Target::DevContainerRuntime { engine, workspace, config } => {
             let root = decode_target_path(workspace).unwrap_or_default();
@@ -563,6 +572,7 @@ pub(crate) fn check_target(alias: &str) -> Result<()> {
 fn native_program(engine: &str) -> Option<&'static str> {
     match engine {
         "apple" => Some("container"),
+        "codeyard" => Some("codeyard-runtime"),
         "wslc" => Some("wslc.exe"),
         "podman" => Some("podman"),
         _ => None,

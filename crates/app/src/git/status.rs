@@ -96,6 +96,8 @@ pub struct Status {
     pub refs_stamp: u64,
     /// A merge, rebase, cherry-pick or revert that stopped half-way.
     pub op: crate::repos::OpState,
+    /// The repository's `diff.algorithm` (its own config, then the user's).
+    pub diff_algorithm: super::DiffAlgorithm,
 }
 
 impl Status {
@@ -258,6 +260,7 @@ pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<St
     // One process for HEAD and all refs. Exit code 1 only means "no refs yet" (a repository without commits).
     let refs = git(host, &root, &["show-ref", "--head"]).ok().filter(|o| o.ok() || o.code == Some(1)).map(|o| o.stdout_str()).unwrap_or_default();
     (st.head, st.refs_stamp) = parse_show_ref(&refs);
+    st.diff_algorithm = super::configured_diff_algorithm(host, &root);
     Ok(Some(st))
 }
 
@@ -768,6 +771,26 @@ mod tests {
             commit(&host, &root, "skipped", CommitOptions { no_verify: true, ..Default::default() }).unwrap();
             assert_eq!(run(&["log", "-1", "--format=%s"]).unwrap().trim(), "skipped");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A real `git commit` with SSH signing and a key that is not there: what git prints reaches the plain-words explanation.
+    #[test]
+    fn a_commit_that_ssh_cannot_sign_is_explained() {
+        let Some((dir, run)) = repo("commit-ssh-sign") else { return };
+        let host = host::local();
+        let root = dir.to_string_lossy().into_owned();
+        run(&["config", "gpg.format", "ssh"]).unwrap();
+        run(&["config", "commit.gpgsign", "true"]).unwrap();
+        run(&["config", "user.signingkey", &dir.join("no-such-key.pub").to_string_lossy()]).unwrap();
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        run(&["add", "-A"]).unwrap();
+        let err = commit(&host, &root, "signed", CommitOptions::default()).unwrap_err();
+        let text = crate::git::explain(&err).unwrap_or_default();
+        assert!(text.contains("user.signingkey names cannot be read"), "{err:?} → {text:?}");
+        run(&["config", "--unset", "user.signingkey"]).unwrap();
+        let err = commit(&host, &root, "signed", CommitOptions::default()).unwrap_err();
+        assert!(crate::git::explain(&err).unwrap_or_default().contains("no key is set"), "{err:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

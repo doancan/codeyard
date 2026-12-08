@@ -48,6 +48,12 @@ pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
         "`{}`",
         "Profiles for terminals on macOS: `{ \"zsh\": { \"path\": \"/bin/zsh\", \"args\": [\"-l\"], \"env\": { … }, \"color\": \"info\" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file.",
     ),
+    (
+        "terminal.commands",
+        "list of commands",
+        "`[]`",
+        "Commands kept for a quick start, e.g. `[\"claude\", \"codex\"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.",
+    ),
     ("terminal.profiles.linux", "object of name → profile", "`{}`", "Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`."),
     ("terminal.profiles.windows", "object of name → profile", "`{}`", "Profiles for terminals on Windows, like `terminal.profiles.macos`."),
     (
@@ -142,7 +148,9 @@ pub fn reference_markdown() -> String {
         let mut rows: Vec<_> = CATALOG.iter().filter(|e| e.key.split('.').next() == Some(g)).collect();
         rows.sort_by_key(|e| e.key);
         for e in rows {
-            out.push_str(&format!("| `{}` | {} | {} | {} |\n", e.key, kind_text(&e.kind), default_text(e.key), e.about.replace('|', "\\|")));
+            let about = e.about.replace('|', "\\|");
+            let about = if e.beta { format!("**Beta.** {about}") } else { about };
+            out.push_str(&format!("| `{}` | {} | {} | {} |\n", e.key, kind_text(&e.kind), default_text(e.key), about));
         }
     }
     out.push_str("\n## File-only settings\n\n| Setting | Values | Default | What it does |\n| --- | --- | --- | --- |\n");
@@ -194,8 +202,23 @@ mod tests {
             include_str!("settings_workbench.rs"),
             include_str!("settings_lsp.rs")
         );
+        const READERS: [&str; 13] = [
+            "bool",
+            "bool_or",
+            "quick_suggestions",
+            "choice",
+            "number",
+            "integer",
+            "numbers",
+            "strings",
+            "string",
+            "code_actions",
+            "scale",
+            "pull_mode",
+            "get",
+        ];
         let mut parsed = std::collections::BTreeSet::new();
-        for m in ["bool", "bool_or", "quick_suggestions", "choice", "number", "integer", "numbers", "strings", "string", "code_actions", "scale", "get"] {
+        for m in READERS {
             let needle = format!("r.{m}(\"");
             let mut rest = src;
             while let Some(i) = rest.find(&needle) {
@@ -206,7 +229,7 @@ mod tests {
             }
         }
         // A new reader method (`r.something("key")`) that is not in the list above would hide its keys from this test: fail instead.
-        let known = ["bool", "bool_or", "quick_suggestions", "choice", "number", "integer", "numbers", "strings", "string", "code_actions", "scale", "get"];
+        let known = READERS;
         let mut unknown_methods = std::collections::BTreeSet::new();
         for (at, _) in src.match_indices("r.") {
             if src[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {

@@ -80,6 +80,7 @@ impl Workbench {
                 match state.page.clone() {
                     Some(Page::About(view)) => view.into_any_element(),
                     Some(Page::Settings(view)) => view.into_any_element(),
+                    Some(Page::Database(view)) => view.into_any_element(),
                     Some(Page::Markdown(view)) => view.into_any_element(),
                     Some(Page::Shortcuts(view)) => view.into_any_element(),
                     Some(Page::LanguageServices(view)) => view.into_any_element(),
@@ -273,6 +274,11 @@ impl Workbench {
         let state = self.tabs.group(key.id).expect("layout group has state");
         let (editors, active_ix) = (&state.editors, state.active);
         let diff_here = state.diff_active || state.large_active || state.page_active;
+        // The Markdown preview is shown inside the tab of its file (the eye button toggles it), not as a tab of its own.
+        let previewed = match &state.page {
+            Some(Page::Markdown(v)) if state.page_active => Some(v.read(cx).source()),
+            _ => None,
+        };
         // Files with the same name: folder name next to it (like VS Code "main.rs  a").
         let root = self.root(cx).map(|r| format!("{}/", r.trim_end_matches('/')));
         let rels: Vec<String> = editors
@@ -343,7 +349,8 @@ impl Workbench {
             .px(px(theme::SPACE[3]))
             .children(editors.iter().enumerate().map(|(ix, ed)| {
                 let ed = ed.read(cx);
-                let active = active_ix == Some(ix) && !diff_here;
+                let previewing = previewed.as_ref() == Some(&editors[ix]);
+                let active = (active_ix == Some(ix) && !diff_here) || previewing;
                 let dirty = ed.is_dirty();
                 let (preview, pinned) = (ed.preview, ed.pinned);
                 let group: SharedString = format!("tabg-{}-{ix}", key.id).into();
@@ -416,12 +423,15 @@ impl Workbench {
                     .when(
                         active && ed.path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")),
                         |d| {
+                            let tip = if previewing { crate::i18n::t("Show the Markdown source") } else { crate::i18n::t("Read") };
                             d.child(
-                                ui::icon_button("markdown-read", "eye", crate::i18n::t("Read"), p)
+                                ui::icon_button("markdown-read", if previewing { "code" } else { "eye" }, tip, p)
+                                    .debug_selector(move || if previewing { "markdown-toggle-on" } else { "markdown-toggle-off" }.into())
+                                    .when(previewing, |b| b.bg(c(p.surface_active)))
                                     .relative()
                                     .child(tab_button(
                                         "read",
-                                        crate::i18n::t("Read").into(),
+                                        tip.into(),
                                         name.clone(),
                                         Box::new(|this, w, cx| this.open_markdown_preview(&OpenMarkdownPreview, w, cx)),
                                     ))
@@ -721,7 +731,7 @@ impl Workbench {
                         })),
                 )
             })
-            .when_some(state.page.clone().filter(|page| !matches!(page, Page::Search(_) | Page::Terminal(_))), |d, page| {
+            .when_some(state.page.clone().filter(|page| !matches!(page, Page::Search(_) | Page::Terminal(_) | Page::Markdown(_))), |d, page| {
                 let active = state.page_active;
                 let (glyph, title): (&str, String) = match &page {
                     Page::Welcome => ("rocket", crate::i18n::t("Welcome").into()),
@@ -730,6 +740,7 @@ impl Workbench {
                     Page::Extension => ("blocks", self.extension_page_title()),
                     Page::ExtensionInspector => ("bug-play", crate::i18n::t("Extension Inspector").into()),
                     Page::Settings(_) => ("settings", crate::i18n::t("Settings").into()),
+                    Page::Database(_) => ("database", crate::i18n::t("Database Manager").into()),
                     Page::Markdown(v) => ("eye", v.read(cx).title(cx)),
                     Page::Shortcuts(_) => ("keyboard", crate::i18n::t("Keyboard Shortcuts").into()),
                     Page::LanguageServices(_) => ("code", crate::i18n::t("Language Services").into()),
@@ -826,6 +837,9 @@ impl Workbench {
             v.read(cx).focus_search(window, cx);
         }
         if let Some(Page::About(v)) = &self.tabs.page {
+            window.focus(&v.focus_handle(cx));
+        }
+        if let Some(Page::Database(v)) = &self.tabs.page {
             window.focus(&v.focus_handle(cx));
         }
         cx.notify();
@@ -1018,8 +1032,9 @@ impl Workbench {
             .justify_end()
             .gap(px(2.))
             .pr(px(theme::SPACE[3]))
+            .children(self.waiting_chip(p, cx))
             .child(
-                switch("tb-sidebar", "panel-left", side_tip.clone(), self.chrome.panel.is_some(), cx)
+                switch("tb-sidebar", "panel-left", side_tip.clone(), self.primary_side_view().is_some(), cx)
                     .child(self.ctl(crate::i18n::t("Title bar"), "tb-sidebar", side_tip, cx, |this, w, cx| this.toggle_sidebar(&ToggleSidebar, w, cx)))
                     .on_click(cx.listener(|this, _, w, cx| {
                         cx.stop_propagation();
@@ -1035,7 +1050,7 @@ impl Workbench {
                     })),
             )
             .child(
-                switch("tb-secondary", "panel-right", secondary_tip.clone(), self.chrome.secondary.is_some(), cx)
+                switch("tb-secondary", "panel-right", secondary_tip.clone(), self.chrome.secondary.is_some() || Self::projects_open(cx), cx)
                     .child(self.ctl(crate::i18n::t("Title bar"), "tb-secondary", secondary_tip, cx, |this, _, cx| this.toggle_secondary(cx)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
@@ -1180,8 +1195,8 @@ impl Workbench {
             return self.welcome_view(p, cx);
         }
         if idle {
-            let (_, _, mark) = super::welcome_glue::brand_colors(p);
-            return center(p).child(icon("codeyard-mark", 96., mark).text_color(ui::ca(mark, 0.18))).into_any_element();
+            // A quiet grey of the theme's own muted text, so the mark sits behind the window instead of drawing the eye.
+            return center(p).child(icon("codeyard-mark", 96., p.text_muted).text_color(ui::ca(p.text_muted, 0.2))).into_any_element();
         }
         if has_root {
             let opening = self.tabs.opening.is_some();

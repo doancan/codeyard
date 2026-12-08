@@ -90,11 +90,19 @@ pub trait Host {
     fn start(&mut self, call: Call) -> Ticket;
     fn note(&mut self, note: Note);
     fn env(&mut self) -> Env;
+    /// `env.workspace-host-id` (API 1.3).
+    fn workspace_host_id(&mut self) -> Option<String> {
+        None
+    }
     fn setting(&mut self, key: &str) -> Option<String>;
     fn storage_get(&mut self, key: &str) -> Option<Vec<u8>>;
     fn storage_set(&mut self, key: &str, value: &[u8]) -> Result<(), Error>;
     fn storage_delete(&mut self, key: &str);
     fn storage_keys(&mut self) -> Vec<String>;
+    /// `storage.compare-and-set` (API 1.2). Hosts without it return an error.
+    fn storage_compare_and_set(&mut self, _key: &str, _expected: Option<&[u8]>, _replacement: Option<&[u8]>) -> Result<bool, Error> {
+        Err(Error::Invalid("this host has no atomic storage updates".into()))
+    }
     fn folders(&mut self) -> Vec<Uri>;
     fn every(&mut self, seconds: u32) -> u64;
     fn start_progress(&mut self, title: &str, cancellable: bool) -> u64;
@@ -204,6 +212,10 @@ pub(crate) fn env() -> Env {
     with(|h| h.env())
 }
 
+pub(crate) fn workspace_host_id() -> Option<String> {
+    with(|h| h.workspace_host_id())
+}
+
 pub(crate) fn cancel_ticket(t: Ticket) {
     note(Note::CancelTicket(t));
 }
@@ -258,6 +270,10 @@ pub(crate) fn storage_get(key: &str) -> Option<Vec<u8>> {
 
 pub(crate) fn storage_set(key: &str, value: &[u8]) -> Result<(), Error> {
     with(|h| h.storage_set(key, value))
+}
+
+pub(crate) fn storage_compare_and_set(key: &str, expected: Option<&[u8]>, replacement: Option<&[u8]>) -> Result<bool, Error> {
+    with(|h| h.storage_compare_and_set(key, expected, replacement))
 }
 
 pub(crate) fn storage_delete(key: &str) {

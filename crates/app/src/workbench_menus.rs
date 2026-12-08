@@ -26,7 +26,7 @@ impl Workbench {
         commands.push(MenuCmd::CutEntry);
         items.push(MenuItem::new(crate::i18n::t("Copy")).shortcut(key(&crate::tree::CopyEntry)).enabled(!is_root));
         commands.push(MenuCmd::CopyEntry);
-        items.push(MenuItem::new(crate::i18n::t("Paste")).shortcut(key(&crate::tree::PasteEntry)).enabled(self.roots.file_clip.is_some()));
+        items.push(MenuItem::new(crate::i18n::t("Paste")).shortcut(key(&crate::tree::PasteEntry)));
         commands.push(MenuCmd::PasteEntry);
         items.push(MenuItem::new(crate::i18n::t("Rename…")).shortcut(key(&crate::tree::RenameEntry)).enabled(!is_root).separator());
         commands.push(MenuCmd::Rename);
@@ -408,6 +408,21 @@ impl Workbench {
             }
             MenuCmd::OpenTerminal => self.new_terminal_in(Some(dir), window, cx),
             MenuCmd::TerminalLaunch(ix) => self.launch_from_menu(ix, window, cx),
+            MenuCmd::SavedCommand(ix) => self.run_saved_command(ix, window, cx),
+            MenuCmd::SaveCommand => self.save_terminal_command(&SaveTerminalCommand, window, cx),
+            MenuCmd::AgentProvider(provider) => self.select_agent_provider(provider, cx),
+            MenuCmd::AgentNew(provider) => self.new_agent_session(provider, window, cx),
+            MenuCmd::AgentResume => self.resume_agent_session(&ResumeAgentSession, window, cx),
+            MenuCmd::AgentAccounts => self.open_agent_accounts(window, cx),
+            MenuCmd::AgentProfile(profile) => self.select_agent_profile(profile, window, cx),
+            MenuCmd::AgentHistory(mode) => self.select_agent_history(mode, cx),
+            MenuCmd::AgentAddAccount => self.add_agent_account_from_menu(window, cx),
+            MenuCmd::AgentRefreshUsage => self.refresh_agent_account_usage(cx),
+            MenuCmd::AgentSignIn => self.sign_in_agent(window, cx),
+            MenuCmd::AgentPin => self.toggle_agent_pin(&target.path, cx),
+            MenuCmd::AgentCopyContext => self.copy_agent_context(&target.path, None, window, cx),
+            MenuCmd::AgentContinueIn(provider) => self.copy_agent_context(&target.path, Some(provider), window, cx),
+            MenuCmd::AgentHandoff(profile) => self.request_agent_handoff(&target.path, profile, window, cx),
             MenuCmd::ExtViewChoice(ix) => self.ext_view_choice_from_menu(ix, window, cx),
             MenuCmd::SelectForCompare => {
                 self.notify(
@@ -480,8 +495,26 @@ impl Workbench {
                     self.scm.update(cx, |s, cx| s.commit_op_in(Some(repo), target.path, op, window, cx));
                 }
             }
+            MenuCmd::CommitCheckoutBranch(nth) => {
+                let branch = self.scm.read(cx).commit_by_hash(&target.path).and_then(|c| crate::scm::switchable_branches(&c).into_iter().nth(usize::from(nth)));
+                if let (Some(branch), Some(repo)) = (branch, self.vcs.menu_repo.clone()) {
+                    self.git_checkout(repo.root, branch, false, false, window, cx);
+                }
+            }
+            MenuCmd::WorktreeOpen => {
+                let path = target.path;
+                self.scm.update(cx, |s, cx| s.open_worktree(&path, cx));
+            }
+            MenuCmd::WorktreeRemove => {
+                if let Some(root) = self.git_status().map(|s| s.root.clone()) {
+                    self.confirm_remove_worktree(root, target.path, window, cx);
+                }
+            }
             MenuCmd::CommitSquash => self.squash_commits(window, cx),
             MenuCmd::CommitMove { down } => self.move_commit(target.path, down, cx),
+            MenuCmd::CommitReword => self.reword_commit(target.path, window, cx),
+            MenuCmd::CommitFixup => self.fixup_commit(target.path, cx),
+            MenuCmd::CommitAutosquash => self.autosquash_commits(cx),
             // --- git-refs ---
             MenuCmd::GitIgnore => self.git_ignore_path(target.path, target.is_dir, cx),
             MenuCmd::GitOpenChanges => self.git_open_changes(target.path, window, cx),

@@ -1,14 +1,36 @@
 //! The files created on first launch: every setting with its comment, and the keyboard shortcuts file.
 
+use std::path::PathBuf;
+
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("CODEYARD_CONFIG_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    if cfg!(windows) { dirs::config_dir().map(|d| d.join(host::ssh::APP_DIR)) } else { dirs::home_dir().map(|d| d.join(".config").join(host::ssh::APP_DIR)) }
+}
+
+/// Create from the template if the file does not exist.
+pub fn ensure_file(path: &PathBuf, template: &str) -> std::io::Result<()> {
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, template)?;
+    }
+    Ok(())
+}
+
 /// File created on first launch: every setting with its comment.
 pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immediately.
 // Comments and trailing commas are fine.
 {
   // "auto" follows the system (Codeyard Dark / Codeyard Light), or a theme id:
-  // codeyard-dark, codeyard-light, codeyard-one, studio-dark, midnight, graphite, ember, fjord, daylight, paper,
-  // quarry, dracula, one-dark, nord, solarized-dark, solarized-light,
-  // github-light, high-contrast-dark, high-contrast-light, user:<file name>
+  // codeyard-dark, codeyard-light, midnight, daylight, dracula, one-dark, nord, solarized-dark, solarized-light,
+  // github-dark, github-light, catppuccin-mocha, tokyo-night, gruvbox-dark, high-contrast-dark, high-contrast-light,
+  // user:<file name>
   "theme": "auto",
+  // Native database editor (user settings only).
+  "modules.database.enabled": true,
   // Optional HTML/CSS/JS preview. No server runs until explicitly started.
   "modules.webPreview.enabled": false,
   // Web Preview options (user settings only). A running preview restarts when changed.
@@ -70,8 +92,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Extra globs skipped by search (on top of files.exclude).
   // "search.exclude": ["**/dist", "*.min.js"],
 
-  // File and folder icons: "glyphs", "minimal", "codeyard", "badges", "colorful", "apple", "material", "none"
-  "workbench.iconTheme": "glyphs",
+  // File and folder icons: "material", "catppuccin", "vscode", "seti", "none"
+  "workbench.iconTheme": "material",
   "workbench.statusBar.visible": true,
   "workbench.activityBar.visible": true,
   // UI font for the whole window (the editor has its own "editor.fontFamily").
@@ -157,10 +179,15 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Fetch in the background while the window is in front, every this many seconds (30 or more). Not in folders you have not trusted.
   "git.autofetch": true,
   "git.autofetchPeriod": 180,
+  // Fast-forward a branch that is only behind its upstream, by itself, after a fetch: "off", "open" (a repository's first fetch
+  // in a session) or "always". Never with changes in tracked files, commits of its own, or a merge or rebase half done. Your own
+  // settings only: a folder cannot change it.
+  "git.autoPull": "off",
   // Ask before Sync pulls or pushes (your own settings only: a folder cannot change it).
   "git.confirmSync": false,
-  // Pull with rebase instead of a merge commit.
-  "git.rebaseWhenSync": false,
+  // How a pull joins diverged branches: "git" (as git is configured: pull.rebase, branch.<name>.rebase, pull.ff; a merge
+  // when none is set), "rebase" or "merge".
+  "git.rebaseWhenSync": "git",
   // Fetch drops remote branches that no longer exist, pull also fetches all tags, and fetchOnPull fetches every remote first.
   "git.pruneOnFetch": true,
   "git.pullTags": true,

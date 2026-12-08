@@ -14,7 +14,14 @@ impl Workbench {
             .on_action(cx.listener(Self::show_explorer))
             .on_action(cx.listener(Self::switch_editor))
             .on_action(cx.listener(Self::toggle_zen))
+            .on_action(cx.listener(Self::next_project))
+            .on_action(cx.listener(Self::previous_project))
+            .on_action(cx.listener(Self::next_project_needing_me))
+            .on_action(cx.listener(Self::toggle_project_rail))
+            .on_action(cx.listener(Self::mark_agent_account_limited))
+            .on_action(cx.listener(Self::mark_agent_account_available))
             .on_action(cx.listener(Self::install_cyx))
+            .on_action(cx.listener(Self::install_codeyard_command))
             .on_action(cx.listener(Self::new_extension))
             .on_action(cx.listener(Self::toggle_full_screen))
             .on_action(cx.listener(Self::find_todos))
@@ -71,6 +78,15 @@ impl Workbench {
             .on_action(cx.listener(Self::change_terminal_color))
             .on_action(cx.listener(Self::change_terminal_icon))
             .on_action(cx.listener(Self::new_terminal_with_profile))
+            .on_action(cx.listener(Self::pick_saved_command))
+            .on_action(cx.listener(Self::save_terminal_command))
+            .on_action(cx.listener(Self::pick_command_to_forget))
+            .on_action(cx.listener(Self::reopen_last_projects))
+            .on_action(cx.listener(Self::go_to_project))
+            .on_action(cx.listener(Self::new_agent_session_action))
+            .on_action(cx.listener(Self::resume_agent_session))
+            .on_action(cx.listener(Self::agent_session_actions))
+            .on_action(cx.listener(Self::choose_agent_history))
             .on_action(cx.listener(Self::select_default_terminal_profile))
             .on_action(cx.listener(Self::run_without_debugging))
             .on_action(cx.listener(Self::run_to_cursor))
@@ -228,6 +244,11 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &GitPullFrom, window, cx| this.show_sync_target_picker(true, window, cx)))
             .on_action(cx.listener(|this, _: &GitPushTo, window, cx| this.show_sync_target_picker(false, window, cx)))
             .on_action(cx.listener(|this, _: &GitCommitSignedOff, _, cx| this.with_scm(cx, |s, cx| s.commit_signed_off(cx))))
+            .on_action(cx.listener(|this, _: &GitAddCoAuthor, window, cx| this.show_coauthor_picker(window, cx)))
+            .on_action(cx.listener(|this, _: &GitAutosquash, _, cx| {
+                this.vcs.menu_repo = None;
+                this.autosquash_commits(cx);
+            }))
             .on_action(cx.listener(|this, _: &GitCommitNoVerify, _, cx| this.with_scm(cx, |s, cx| s.commit_no_verify(cx))))
             .on_action(cx.listener(|this, _: &GitCommitAndPush, _, cx| this.with_scm(cx, |s, cx| s.commit_and(crate::git::PostCommit::Push, cx))))
             .on_action(cx.listener(|this, _: &GitCommitAndSync, _, cx| this.with_scm(cx, |s, cx| s.commit_and(crate::git::PostCommit::Sync, cx))))
@@ -314,10 +335,8 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &RevealActiveFile, window, cx| {
                 if let Some(path) = this.active_editor().map(|e| e.read(cx).path.clone()) {
-                    this.chrome.panel = Some(Panel::Explorer);
                     this.roots.primary.update(cx, |t, cx| t.reveal(&path, cx));
-                    window.focus(&this.roots.primary.focus_handle(cx));
-                    cx.notify();
+                    this.show_explorer(&ShowExplorer, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CollapseFolders, _, cx| this.roots.primary.update(cx, |t, cx| t.collapse_all(cx))))
@@ -454,6 +473,7 @@ impl Workbench {
             .on_action(cx.listener(Self::data_decode))
             .on_action(cx.listener(Self::clone_repository))
             .on_action(cx.listener(Self::open_settings_page))
+            .on_action(cx.listener(|this, _: &OpenDatabaseManager, window, cx| this.open_database_manager(window, cx)))
             .on_action(cx.listener(Self::quick_open))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::go_to_line))

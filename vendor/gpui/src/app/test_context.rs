@@ -305,6 +305,12 @@ impl TestAppContext {
         self.test_platform.simulate_new_path_selection(select_path);
     }
 
+    /// Completes the platform's pending Open dialog, or dismisses it with `None`.
+    #[track_caller]
+    pub fn simulate_path_selection(&self, paths: Option<Vec<std::path::PathBuf>>) {
+        self.test_platform.simulate_path_selection(paths);
+    }
+
     /// Simulates clicking a button in an platform-level alert dialog.
     #[track_caller]
     pub fn simulate_prompt_answer(&self, button: &str) {
@@ -319,6 +325,11 @@ impl TestAppContext {
     /// Returns true if there's an alert dialog open.
     pub fn pending_prompt(&self) -> Option<(String, String)> {
         self.test_platform.pending_prompt()
+    }
+
+    /// The last path passed to the platform file manager.
+    pub fn revealed_path(&self) -> Option<std::path::PathBuf> {
+        self.test_platform.revealed_path.borrow().clone()
     }
 
     /// All the urls that have been opened with cx.open_url() during this test.

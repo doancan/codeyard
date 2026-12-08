@@ -71,6 +71,16 @@ pub(super) enum OverlayKind {
     TaskInput(Vec<String>),
     /// "Debug: Add Configuration…": the snippets offered.
     LaunchTemplates(Vec<serde_json::Value>),
+    /// "Terminal: Run Saved Command…": the saved commands, then a row to save one.
+    SavedCommand,
+    /// "Terminal: Remove Saved Command…".
+    ForgetCommand,
+    /// "Agents: Session Actions…": the session of each row.
+    AgentSessionMenu(Vec<String>),
+    /// "Agents: Resume Session…": what each row starts.
+    AgentSession(Vec<super::agent_panel::AgentPick>),
+    /// "Projects: Go to Project…": the project of each row.
+    GoToProject(Vec<gpui::WindowId>),
     /// "Terminal: New Terminal with Profile…": what each row opens.
     TerminalLaunch {
         context: InputContext,
@@ -99,6 +109,8 @@ pub(super) enum OverlayKind {
     TerminalIcon {
         terminal: gpui::EntityId,
     },
+    /// `Name <email>` of each author offered for a `Co-authored-by` trailer.
+    CoAuthors(Vec<String>),
     Stashes {
         refs: Vec<String>,
         /// Each stash's message (its position alone may shift) and the repository the list was read from.
@@ -261,6 +273,10 @@ impl InputContext {
 }
 
 pub(super) enum InputPurpose {
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    RuntimeCommand,
+    /// *Terminal: Save Command…*: a command for `terminal.commands`.
+    SaveCommand,
     /// A profile name: create, duplicate or rename.
     Profile(super::settings_ui::profiles_glue::ProfileInput),
     /// `window.input-box` of a code extension: its ticket completes with the text.
@@ -428,6 +444,22 @@ pub(super) enum InputPurpose {
 
 #[derive(Clone, Copy)]
 pub(super) enum MenuCmd {
+    AgentProvider(super::claude_store::Provider),
+    /// The New Terminal menu: a new session of this agent.
+    AgentNew(super::claude_store::Provider),
+    /// The New Terminal menu: *Resume Agent Session…*.
+    AgentResume,
+    /// The New Terminal menu: the agent's accounts.
+    AgentAccounts,
+    AgentProfile(u32),
+    AgentHistory(super::claude_store::HistoryMode),
+    AgentAddAccount,
+    AgentSignIn,
+    AgentRefreshUsage,
+    AgentPin,
+    AgentCopyContext,
+    AgentContinueIn(super::claude_store::Provider),
+    AgentHandoff(u32),
     ContainerTool(usize),
     Container(super::container_overview_glue::ContainerAction),
     NewFile,
@@ -467,12 +499,23 @@ pub(super) enum MenuCmd {
     CopySubject,
     CommitFiles,
     CommitCheckout,
+    /// The nth branch that points at the commit (`scm::switchable_branches`).
+    CommitCheckoutBranch(u8),
     CommitBranch,
     CommitTag,
     CommitCherryPick,
     CommitRevert,
     CommitReset(crate::graph::ResetMode),
     CommitSquash,
+    /// Give an unpushed commit a new message.
+    CommitReword,
+    /// Commit the staged changes as `fixup!` of this commit.
+    CommitFixup,
+    /// Fold every `fixup!` / `squash!` commit into the commit it names.
+    CommitAutosquash,
+    /// Worktree row menu (`MenuTarget::path` = the worktree's folder).
+    WorktreeOpen,
+    WorktreeRemove,
     CommitMove {
         down: bool,
     },
@@ -487,6 +530,10 @@ pub(super) enum MenuCmd {
     Dispatch(usize),
     /// Start the terminal at this index of `Workbench::term_launches` (the New Terminal button's menu).
     TerminalLaunch(usize),
+    /// Run saved command `n` (`terminal.commands`) in a new terminal.
+    SavedCommand(usize),
+    /// Save a new command (*Terminal: Save Command…*).
+    SaveCommand,
     AppSubmenu(usize),
     /// A row of the PORTS table (`MenuTarget::path` = the server port).
     Port(ports_glue::PortMenuCmd),

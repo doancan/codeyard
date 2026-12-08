@@ -4,6 +4,9 @@ use super::notifications_glue::failures::Area;
 use super::*;
 
 /// Whether the activity bar's view buttons continue above and below what is visible.
+/// Icons of the activity bar: a little larger than `layout::ICON_LG`, which the rest of the window uses.
+const ACTIVITY_ICON: f32 = 22.;
+
 fn activity_hints(scroll: &gpui::ScrollHandle) -> (bool, bool) {
     let (offset, max) = (scroll.offset().y, scroll.max_offset().height);
     (offset < px(-0.5), max > px(0.5) && offset > -max + px(0.5))
@@ -36,7 +39,7 @@ impl Workbench {
         items
             .into_iter()
             .map(|(panel, label, badge)| {
-                let shown = self.chrome.panel == Some(panel)
+                let shown = self.primary_side_view() == Some(panel)
                     || (panel == Panel::Containers && self.tabs.page_active && matches!(self.tabs.page, Some(Page::Containers)));
                 (panel, label, badge, shown)
             })
@@ -49,7 +52,14 @@ impl Workbench {
             self.show_containers(cx);
             return;
         }
-        self.chrome.panel = if self.chrome.panel == Some(panel) { None } else { Some(panel) };
+        if panel == Panel::Explorer && self.uses_database_explorer_layout() {
+            self.chrome.database_explorer_open = !self.chrome.database_explorer_open;
+        } else {
+            self.chrome.panel = if self.chrome.panel == Some(panel) { None } else { Some(panel) };
+            if self.database_page_active() && !self.chrome.in_secondary.contains(&panel) && !self.in_view_window(panel) {
+                self.chrome.database_explorer_open = self.chrome.panel == Some(Panel::Explorer);
+            }
+        }
         if self.view_shown(Panel::Explorer) {
             window.focus(&self.roots.primary.focus_handle(cx));
         }
@@ -69,20 +79,23 @@ impl Workbench {
     }
 
     pub(super) fn activity_bar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |(panel, label, badge, selected): (Panel, &'static str, usize, bool), cx: &mut Context<Self>| {
-            let id = super::a11y::view_part(panel);
+        let item = |(panel, label, badge, selected): (Option<Panel>, &'static str, usize, bool), cx: &mut Context<Self>| {
+            let id = panel.map_or("act-database", super::a11y::view_part);
             let name = match panel {
-                Panel::Explorer => "files",
-                Panel::Search => "search",
-                Panel::Scm => "git-branch",
-                Panel::Debug => "bug-play",
-                Panel::Testing => "flask-conical",
-                Panel::Remote => "screen-share",
-                Panel::Extensions => "blocks",
+                Some(Panel::Explorer) => "files",
+                Some(Panel::Search) => "search",
+                Some(Panel::Scm) => "git-branch",
+                Some(Panel::Debug) => "bug-play",
+                Some(Panel::Testing) => "flask-conical",
+                Some(Panel::Remote) => "screen-share",
+                Some(Panel::Extensions) => "blocks",
+                None => "database",
                 _ => "server",
             };
-            // Dragged onto the other side bar, the view moves there.
-            self.view_drag(panel, div().id(id), cx)
+            div()
+                .id(id)
+                // A side view can be dragged to the other side bar.
+                .when_some(panel, |element, panel| self.view_drag(panel, element, cx))
                 .debug_selector(|| id.to_string())
                 .group(id)
                 .relative()
@@ -107,7 +120,7 @@ impl Workbench {
                         // The selected view gets a permanent background (stronger than hover); hover only on unselected ones.
                         .when(selected, |d| d.bg(c(p.surface_active)))
                         .when(!selected, |d| d.group_hover(id, |s| s.bg(c(p.surface_hover))))
-                        .child(icon(name, layout::ICON_LG, if selected { p.accent } else { p.text_muted }).group_hover(id, |s| s.text_color(c(p.text)))),
+                        .child(icon(name, ACTIVITY_ICON, if selected { p.accent } else { p.text_muted }).group_hover(id, |s| s.text_color(c(p.text)))),
                 )
                 .when(badge > 0, |d| {
                     d.child(
@@ -130,7 +143,13 @@ impl Workbench {
                     )
                 })
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into())
-                .on_click(cx.listener(move |this, _, window, cx| this.activity_click(panel, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(panel) = panel {
+                        this.activity_click(panel, window, cx);
+                    } else {
+                        this.open_database_manager(window, cx);
+                    }
+                }))
         };
         // `tip`: tooltip only while the menu is closed so it can't cover the open menu's last row (native apps hide it too).
         let bottom = |id: &'static str, name: &'static str, label: SharedString, badge: Option<(u32, bool)>, tip: bool, cx: &Context<Self>| {
@@ -142,7 +161,8 @@ impl Workbench {
                 .child(super::a11y::part_frame(super::a11y::Part::Control(id), cx))
                 .flex_none()
                 .w(px(layout::ACTIVITYBAR_W))
-                .h(px(layout::ACTIVITYBAR_W))
+                // A little shorter than the view buttons: in a very small window the room for them is what is left above it.
+                .h(px(layout::ACTIVITYBAR_W - 4.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -155,7 +175,7 @@ impl Workbench {
                         .justify_center()
                         .rounded(px(theme::radius::MD))
                         .group_hover(id, |s| s.bg(c(p.surface_hover)))
-                        .child(icon(name, layout::ICON_LG - 2., p.text_muted).group_hover(id, |s| s.text_color(c(p.text)))),
+                        .child(icon(name, ACTIVITY_ICON - 2., p.text_muted).group_hover(id, |s| s.text_color(c(p.text)))),
                 )
                 // An update is on offer, on its way or waiting for a restart: a dot in its tone (a spinner while it works).
                 .when_some(badge, |d, (tone, busy)| {
@@ -240,9 +260,15 @@ impl Workbench {
             .children({
                 let items = self.activity_items(cx);
                 let (own, containers): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.0 != Panel::Containers);
-                let mut out: Vec<gpui::AnyElement> = own.into_iter().map(|i| item(i, cx).into_any_element()).collect();
+                let render_panel = |(panel, label, badge, shown), cx: &mut Context<Self>| item((Some(panel), label, badge, shown), cx).into_any_element();
+                let mut out: Vec<gpui::AnyElement> = Vec::new();
+                out.extend(own.into_iter().map(|i| render_panel(i, cx)));
                 out.extend(self.ext_view_activity_items(p, cx).into_iter().map(|e| e.into_any_element()));
-                out.extend(containers.into_iter().map(|i| item(i, cx).into_any_element()));
+                out.extend(containers.into_iter().map(|panel| render_panel(panel, cx)));
+                if cx.global::<Settings>().database_enabled {
+                    let shown = self.tabs.page_active && matches!(self.tabs.page, Some(Page::Database(_)));
+                    out.push(item((None, crate::i18n::t("Database Manager"), 0, shown), cx).into_any_element());
+                }
                 out
             });
         div()

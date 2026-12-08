@@ -50,23 +50,6 @@ pub(crate) fn brand_colors(p: &Palette) -> (u32, u32, u32) {
     if ui::luminance_is_light(p.bg) { (0xe6f6ef, 0xbfe3d4, 0x137e69) } else { (0x182525, 0x2f4543, 0x67eab1) }
 }
 
-/// Brand header: logo on a tile and the name; no tagline.
-fn brand_header(p: &Palette) -> impl IntoElement {
-    let (tile, edge, mark) = brand_colors(p);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE[6]))
-        .child(
-            div().flex_none().size(px(56.)).flex().items_center().justify_center().rounded(px(14.)).bg(c(tile)).border_1().border_color(c(edge)).child(icon(
-                "codeyard-mark",
-                32.,
-                mark,
-            )),
-        )
-        .child(div().text_size(px(text::DISPLAY.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(c(p.text)).child("Codeyard")) // i18n-keep: product name
-}
-
 impl Workbench {
     pub(super) fn manage_language_services(&mut self, _: &super::ManageLanguageServices, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Page::LanguageServices(view)) = self.tabs.page.clone() {
@@ -165,6 +148,7 @@ impl Workbench {
                 let view = cx.new(SettingsPage::new);
                 self.tabs._page_sub = Some(cx.subscribe_in(&view, window, |this, _, ev: &SettingsEvent, window, cx| match ev {
                     SettingsEvent::Write(key, value) => this.write_setting(key, value.clone(), window, cx),
+                    SettingsEvent::SetTheme(id) => this.choose_theme(id, window, cx),
                     SettingsEvent::PickTheme => this.select_theme(&SelectTheme, window, cx),
                     SettingsEvent::PickIconTheme => this.select_icon_theme(&SelectIconTheme, window, cx),
                     SettingsEvent::OpenJson => this.open_settings(&super::OpenSettings, window, cx),
@@ -291,6 +275,7 @@ impl Workbench {
                     Page::Extension => "extension",
                     Page::ExtensionInspector => "extension-inspector",
                     Page::Settings(_) => "settings",
+                    Page::Database(_) => "database",
                     Page::Markdown(_) => "markdown",
                     Page::Shortcuts(_) => "shortcuts",
                     Page::LanguageServices(_) => "language-services",
@@ -364,46 +349,47 @@ impl Workbench {
         &self,
         id: &'static str,
         glyph: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         action: impl gpui::Action,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let label: SharedString = label.into();
         let shortcut = self.shortcut_of_boxed(action.boxed_clone(), cx);
         let pressed = action.boxed_clone();
         div()
             .id(id)
             .relative()
             .child(crate::a11y_controls::control(
-                crate::a11y_controls::Control::button(crate::i18n::t("Welcome"), id, label, move |window, cx| {
+                crate::a11y_controls::Control::button(crate::i18n::t("Welcome"), id, label.to_string(), move |window, cx| {
                     window.dispatch_action(pressed.boxed_clone(), cx)
                 })
                 .description(shortcut.clone().unwrap_or_default()),
             ))
             .flex_1()
             .min_w_0()
-            .h(px(56.))
+            .h(px(68.))
             .flex()
             .items_center()
             .gap(px(theme::SPACE[5]))
-            .px(px(theme::SPACE[5]))
+            .px(px(theme::SPACE[6]))
             .rounded(px(theme::radius::LG))
             .bg(c(p.surface))
             .border_1()
             .border_color(c(p.border))
             .cursor_pointer()
             // Hover: `surface_hover` fill as before; the border isn't blue, just the existing border made slightly more visible.
-            .hover(|d| d.bg(c(p.surface_hover)).border_color(c(ui::mix(p.border, p.text, 0.07))))
+            .hover(|d| d.bg(c(p.surface_hover)).border_color(ui::ca(p.accent, 0.55)))
             .child(
                 div()
                     .flex_none()
-                    .size(px(32.))
+                    .size(px(40.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(theme::radius::MD))
                     .bg(ui::ca(p.accent, 0.14))
-                    .child(icon(glyph, 18., p.accent)),
+                    .child(icon(glyph, 20., p.accent)),
             )
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .when_some(shortcut, |d, k| d.child(kbd(k, p)))
@@ -414,12 +400,16 @@ impl Workbench {
         Command { label: String::new(), run: Run::Action(action) }.shortcut(cx)
     }
 
-    /// Welcome content: faint logo, start cards, recents, customize, learn, tip of the day.
+    /// Welcome content: start cards, recents, customize, learn, tip of the day.
     /// Version info is not here but under "About" in the gear menu.
     pub(super) fn welcome_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let heading = |h: &'static str| {
             div()
+                .mb(px(theme::SPACE[2]))
                 .pb(px(theme::SPACE[3]))
+                .px(px(theme::SPACE[4]))
+                .border_b_1()
+                .border_color(c(p.border))
                 .text_size(px(text::XS.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(c(p.text_muted))
@@ -575,6 +565,7 @@ impl Workbench {
                     .into_any_element()
             })
             .collect();
+        let last_projects = self.last_projects(cx).len();
         div()
             .id("welcome")
             .size_full()
@@ -591,7 +582,6 @@ impl Workbench {
                         .gap(px(theme::SPACE[9]))
                         .px(px(theme::SPACE[9]))
                         .py(px(56.))
-                        .child(brand_header(p))
                         .child(
                             div()
                                 .flex()
@@ -610,7 +600,22 @@ impl Workbench {
                                         .gap(px(theme::SPACE[4]))
                                         .child(self.start_tile("w-clone", "git-branch", crate::i18n::t("Clone Repository…"), CloneRepository, p, cx))
                                         .child(self.start_tile("w-ssh", "server", crate::i18n::t("Connect over SSH"), ShowRemote, p, cx)),
-                                ),
+                                )
+                                .when(last_projects > 0, |d| {
+                                    d.child(div().flex().gap(px(theme::SPACE[4])).child(self.start_tile(
+                                        "w-last",
+                                        "history",
+                                        crate::i18n::tn(
+                                            "Reopen {} Project from Last Time",
+                                            "Reopen {} Projects from Last Time",
+                                            last_projects,
+                                            &[&last_projects],
+                                        ),
+                                        super::ReopenLastProjects,
+                                        p,
+                                        cx,
+                                    )))
+                                }),
                         )
                         .child(
                             div()
@@ -690,6 +695,12 @@ impl Workbench {
                                 .flex()
                                 .items_center()
                                 .gap(px(theme::SPACE[4]))
+                                .px(px(theme::SPACE[6]))
+                                .py(px(theme::SPACE[5]))
+                                .rounded(px(theme::radius::LG))
+                                .bg(c(p.surface))
+                                .border_1()
+                                .border_color(c(p.border))
                                 .text_size(px(text::XS.0))
                                 .text_color(c(p.text_muted))
                                 .child(icon("lightbulb", 14., p.warning))

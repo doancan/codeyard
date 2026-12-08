@@ -129,20 +129,21 @@ for spdx, f in [("MIT", "LICENSE-MIT"), ("Apache-2.0", "LICENSE-APACHE")]:
     if spdx in lic and not os.path.exists(f): fail(f"Cargo.toml declares {spdx} but {f} is missing")
 if "MIT OR Apache-2.0" not in lic: fail(f"Cargo.toml licence is '{lic}'; README, CONTRIBUTING and LICENSE files assume MIT OR Apache-2.0")
 
-# 7. Command-line flags: README == main.rs --help
-main = read("crates/app/src/main.rs")
-usage = re.search(r'println!\(\s*"usage: ([^"]+)"', main)
-if not usage: fail('crates/app/src/main.rs: the `println!("usage: ...")` help text was not found')
+# 7. Command-line flags: README == CLI --help
+cli_path = "crates/app/src/cli_args.rs"
+cli = read(cli_path)
+usage = re.search(r'println!\(\s*"usage: ([^"]+)"', cli)
+if not usage: fail(f'{cli_path}: the `println!("usage: ...")` help text was not found')
 else:
     flags = set(re.findall(r"--[a-z][a-z-]*", usage.group(1)))
     quick = read("README.md")
     for f in sorted(flags):
-        if f not in quick: fail(f"README.md does not mention the {f} flag (main.rs --help)")
+        if f not in quick: fail(f"README.md does not mention the {f} flag ({cli_path} --help)")
     # every flag the parser accepts is in --help, except the hidden test flag and the standard ones
-    parsed = set(re.findall(r'^\s*(?:"-[A-Za-z]" \| )?"(--[a-z][a-z-]*)"(?: \| "-?-?[A-Za-z-]+")* =>', main, re.M))
-    if not parsed: fail("crates/app/src/main.rs: no `\"--flag\" =>` arms found (flag check is stale)")
+    parsed = set(re.findall(r'^\s*(?:"-[A-Za-z]" \| )?"(--[a-z][a-z-]*)"(?: \| "-?-?[A-Za-z-]+")* =>', cli, re.M))
+    if not parsed: fail(f"{cli_path}: no `\"--flag\" =>` arms found (flag check is stale)")
     for f in sorted(parsed - flags - {"--do", "--help", "--version"}):
-        fail(f"crates/app/src/main.rs parses {f} but --help does not list it")
+        fail(f"{cli_path} parses {f} but --help does not list it")
 
 # 8. Numbers the user guide quotes for features: the code's constant is the source
 def const(path, name):

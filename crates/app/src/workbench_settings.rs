@@ -22,10 +22,18 @@ pub struct Entry {
     pub key: &'static str,
     pub about: &'static str,
     pub kind: Kind,
+    /// The feature behind the setting is still being tested: the Settings page shows a "beta" badge (see `docs/settings-help.md`).
+    pub beta: bool,
 }
 
 const fn e(key: &'static str, about: &'static str, kind: Kind) -> Entry {
-    Entry { key, about, kind }
+    Entry { key, about, kind, beta: false }
+}
+
+/// Marks a catalog entry as beta: `beta(e("some.key", …))`. Use it for a feature that is not finished or still being tested, and
+/// take it off when the feature is released.
+const fn beta(entry: Entry) -> Entry {
+    Entry { beta: true, ..entry }
 }
 
 /// Settings editable from the UI (theme has its own picker; arrays are in the file).
@@ -83,11 +91,7 @@ pub const CATALOG: &[Entry] = &[
         Kind::Bool,
     ),
     e("editor.colorDecorators", crate::i18n::tr("Show a color swatch next to #rrggbb values"), Kind::Bool),
-    e(
-        "workbench.iconTheme",
-        crate::i18n::tr("File and folder icons"),
-        Kind::Choice(&["glyphs", "minimal", "codeyard", "badges", "colorful", "apple", "material", "none"]),
-    ),
+    e("workbench.iconTheme", crate::i18n::tr("File and folder icons"), Kind::Choice(&["material", "catppuccin", "vscode", "seti", "none"])),
     e("workbench.fontFamily", crate::i18n::tr("UI font of the whole window (empty: system font)"), Kind::Text),
     e(
         "ui.scale",
@@ -135,8 +139,19 @@ pub const CATALOG: &[Entry] = &[
     // --- git-sync ---
     e("git.autofetch", crate::i18n::tr("Fetch from the remote in the background while the window is in front"), Kind::Bool),
     e("git.autofetchPeriod", crate::i18n::tr("Seconds between background fetches"), Kind::Number { min: 30., max: 86_400. }),
+    e(
+        "git.autoPull",
+        crate::i18n::tr(
+            "Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it",
+        ),
+        Kind::Choice(&["off", "open", "always"]),
+    ),
     e("git.confirmSync", crate::i18n::tr("Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it"), Kind::Bool),
-    e("git.rebaseWhenSync", crate::i18n::tr("Pull with rebase instead of a merge commit"), Kind::Bool),
+    e(
+        "git.rebaseWhenSync",
+        crate::i18n::tr("How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit"),
+        Kind::Choice(&["git", "rebase", "merge"]),
+    ),
     e("git.pruneOnFetch", crate::i18n::tr("Fetch removes remote branches that were deleted on the server"), Kind::Bool),
     e("git.pullTags", crate::i18n::tr("Pull also fetches all tags"), Kind::Bool),
     e("git.fetchOnPull", crate::i18n::tr("Fetch every remote before pulling"), Kind::Bool),
@@ -183,6 +198,7 @@ pub const CATALOG: &[Entry] = &[
     e("terminal.scrollSensitivity", crate::i18n::tr("Mouse wheel and trackpad scroll speed multiplier"), Kind::Number { min: 0.1, max: 10. }),
     e("terminal.shellIntegration", crate::i18n::tr("Mark prompts, commands and the folder in zsh, bash, fish and PowerShell"), Kind::Bool),
     e("terminal.notifications", crate::i18n::tr("Flag a terminal and the taskbar when its program rings the bell or asks for you"), Kind::Bool),
+    e("terminal.notificationSound", crate::i18n::tr("Play a sound when a project starts waiting for you (macOS and Linux)"), Kind::Bool),
     e(
         "workbench.panel.firstTerminalMaximized",
         crate::i18n::tr("The first terminal opened in a window fills the whole editor area; restore it with the panel's maximize button"),
@@ -210,6 +226,7 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr("What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)"),
         Kind::Choice(&["welcome", "continue", "blank"]),
     ),
+    e("window.stopRuntimeOnQuit", crate::i18n::tr("Stop the local container runtime and its running containers when Codeyard quits"), Kind::Bool),
     e("window.restoreSession", crate::i18n::tr("Bring a folder's tabs and unsaved changes back when you open it"), Kind::Bool),
     e("ports.autoForward", crate::i18n::tr("Forward ports opened on SSH hosts"), Kind::Bool),
     e("ports.localBind", crate::i18n::tr("Where forwarded ports listen: this computer only, or every network interface"), Kind::Choice(&["loopback", "all"])),
@@ -308,6 +325,11 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["once", "always", "never"]),
     ),
     e("modules.containers.enabled", crate::i18n::tr("Enable container environments (user settings only; disconnect containers before disabling)"), Kind::Bool),
+    beta(e(
+        "modules.database.enabled",
+        crate::i18n::tr("Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)"),
+        Kind::Bool,
+    )),
     e(
         "modules.webPreview.enabled",
         crate::i18n::tr("Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)"),
@@ -358,6 +380,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "security.workspaceTrust.enabled" => json!(s.workspace_trust),
         "security.workspaceTrust.startupPrompt" => json!(s.workspace_trust_prompt),
         "modules.containers.enabled" => json!(s.docker_enabled),
+        "modules.database.enabled" => json!(s.database_enabled),
         "modules.webPreview.enabled" => json!(s.web_preview_enabled),
         "webPreview.port" => json!(s.web_preview.port),
         "webPreview.host" => json!(s.web_preview.host.to_string()),
@@ -457,8 +480,9 @@ pub fn current(s: &Settings, key: &str) -> Value {
         // --- git-sync ---
         "git.autofetch" => json!(s.git_autofetch),
         "git.autofetchPeriod" => json!(s.git_autofetch_period),
+        "git.autoPull" => json!(s.git_auto_pull),
         "git.confirmSync" => json!(s.git_confirm_sync),
-        "git.rebaseWhenSync" => json!(s.git_rebase_when_sync),
+        "git.rebaseWhenSync" => json!(s.git_rebase_when_sync.setting_value()),
         "git.pruneOnFetch" => json!(s.git_prune_on_fetch),
         "git.pullTags" => json!(s.git_pull_tags),
         "git.fetchOnPull" => json!(s.git_fetch_on_pull),
@@ -480,12 +504,14 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.confirmOnClose" => json!(s.terminal_confirm_close),
         "terminal.shellIntegration" => json!(s.terminal_shell_integration),
         "terminal.notifications" => json!(s.terminal_notifications),
+        "terminal.notificationSound" => json!(s.terminal_notification_sound),
         "terminal.copyOnSelection" => json!(s.terminal_copy_on_selection),
         "workbench.panel.openFromMaximized" => json!(s.panel_open_from_maximized),
         "workbench.panel.firstTerminalMaximized" => json!(s.panel_first_terminal_maximized),
         "terminal.defaultProfile" => json!(s.terminal_default_profile.clone().unwrap_or_default()),
         "terminal.warnMultilinePaste" => json!(s.terminal_warn_multiline.as_str()),
         "terminal.shell" => json!(s.terminal_shell.clone().unwrap_or_default()),
+        "window.stopRuntimeOnQuit" => json!(s.stop_runtime_on_quit),
         "window.restoreSession" => json!(s.restore_session),
         "window.startup" => json!(s.startup.id()),
         "ports.autoForward" => json!(s.ports_auto_forward),

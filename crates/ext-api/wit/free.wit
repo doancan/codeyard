@@ -1,4 +1,4 @@
-package codeyard:api@1.1.0;
+package codeyard:api@1.3.0;
 
 /// Messages for the extension's log, shown in the Inspector.
 @since(version = 1.0.0)
@@ -49,6 +49,11 @@ interface env {
 
   @since(version = 1.0.0)
   info: func() -> environment;
+
+  /// Opaque identity of the current SSH workspace target for scoping extension state.
+  /// None for local workspaces or when the target has no known identity.
+  @since(version = 1.3.0)
+  workspace-host-id: func() -> option<string>;
 }
 
 /// Calls the host has not answered yet.
@@ -329,6 +334,10 @@ interface storage {
   delete: func(key: string);
   @since(version = 1.0.0)
   keys: func() -> list<string>;
+  /// Updates a key atomically when its current bytes match `expected`. An absent `expected` matches a missing key.
+  /// An absent `replacement` deletes the key. Returns false without changing the key when the expectation differs.
+  @since(version = 1.2.0)
+  compare-and-set: func(key: string, expected: option<list<u8>>, replacement: option<list<u8>>) -> result<bool, error>;
 }
 
 /// The extension's own settings, as declared in its manifest.

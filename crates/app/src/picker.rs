@@ -2,6 +2,7 @@
 //! the query prefix picks the active one ("" files, ">" commands,
 //! ":" line). The theme picker uses a single source.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -59,6 +60,13 @@ pub struct PickItem {
     pub keys: Option<SharedString>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    Name,
+    Path,
+    Text,
+}
+
 pub enum Source {
     /// Short list (commands, themes): `fuzzy::score`.
     List { prefix: &'static str, items: Vec<PickItem> },
@@ -66,9 +74,8 @@ pub enum Source {
     Paths { prefix: &'static str, paths: Arc<Vec<String>>, folded: Arc<Vec<String>>, loading: bool, truncated: bool },
     /// Line number (at most `max`; 0 = no open editor).
     Line { prefix: &'static str, max: usize },
-    /// Free text (like a file name). `verb`: "Create file" → `Create file “name”`.
-    /// `path`: may contain "/" (a path in a subfolder).
-    Input { verb: &'static str, path: bool },
+    /// A name, path or free text input. `verb`: "Create file" → `Create file “name”`.
+    Input { verb: &'static str, kind: InputKind },
     /// Hidden input (password): masked on screen, may be submitted empty.
     Secret { verb: &'static str },
     /// Results come from outside (the language server's symbols): `PickerEvent::Query` fires on every
@@ -110,6 +117,8 @@ pub enum PickerEvent {
     /// Selection changed (live preview).
     Preview(Pick),
     Confirm(Pick),
+    /// The confirmed checked items in original list order.
+    ConfirmMany(Vec<usize>),
     Dismiss,
     /// Active source is `Remote` and the query changed (prefix stripped, trimmed).
     Query(String),
@@ -124,6 +133,8 @@ pub struct PickerA11y {
     pub query: String,
     /// (label, detail) of the first rows.
     pub rows: Vec<(String, Option<String>)>,
+    /// Checked state of the same rows, for a multiple-selection picker.
+    pub checked: Option<Vec<bool>>,
     pub rows_total: usize,
     pub selected: Option<usize>,
     /// Shown instead of rows when there are none.
@@ -133,6 +144,7 @@ pub struct PickerA11y {
     pub input: Option<accesskit::Rect>,
     pub list: Option<accesskit::Rect>,
     pub frames: Vec<Option<accesskit::Rect>>,
+    pub apply: Option<accesskit::Rect>,
 }
 
 /// A part of the picker whose painted bounds the accessibility tree reports.
@@ -142,6 +154,7 @@ enum PickFrame {
     Input,
     List,
     Row(usize),
+    Apply,
 }
 
 struct Row {
@@ -155,12 +168,22 @@ struct Row {
     keys: Option<SharedString>,
 }
 
+struct PinnedItems {
+    source: usize,
+    count: usize,
+    no_matches: SharedString,
+}
+
 pub struct Picker {
     sources: Vec<Source>,
     /// Description above the query box (e.g. ssh's prompt).
     message: Option<SharedString>,
+    stacked_details: bool,
+    action_groups: Option<[usize; 4]>,
     /// Extra search text per source (in item order): checked if the label doesn't match (e.g. the English name of a translated command).
     aliases: std::collections::HashMap<usize, Vec<SharedString>>,
+    /// Leading actions in one list source that stay available while searching.
+    pinned_items: Option<PinnedItems>,
     placeholder: SharedString,
     query: String,
     /// UTF-8 boundaries. `anchor` stays fixed while Shift extends the query selection.
@@ -169,6 +192,8 @@ pub struct Picker {
     marked: Option<Range<usize>>,
     rows: Vec<Row>,
     selected: usize,
+    /// Some for an opt-in static list. Indices refer to the original source, not the filtered rows.
+    checked: Option<BTreeSet<usize>>,
     matcher: Matcher,
     /// Number of recently opened files at the head of the file list (ranked first).
     recent: usize,
@@ -193,13 +218,18 @@ impl Focusable for Picker {
 const MAX_ROWS: usize = 12;
 const MAX_PATH_RESULTS: usize = 200;
 const ROW_H: f32 = 24.;
+const STACKED_ROW_H: f32 = 44.;
+const MANY_HELP: &str = crate::i18n::tr("Click or Tab to toggle · Enter to apply");
 
 impl Picker {
     pub fn new(sources: Vec<Source>, placeholder: &str, query: &str, initial: Option<Pick>, cx: &mut Context<Self>) -> Self {
         let mut p = Picker {
             sources,
             message: None,
+            stacked_details: false,
+            action_groups: None,
             aliases: std::collections::HashMap::new(),
+            pinned_items: None,
             placeholder: placeholder.to_string().into(),
             query: query.to_string(),
             cursor: query.len(),
@@ -207,6 +237,7 @@ impl Picker {
             marked: None,
             rows: Vec::new(),
             selected: 0,
+            checked: None,
             matcher: Matcher::new(Config::DEFAULT.match_paths()),
             recent: 0,
             first_folder: None,
@@ -229,11 +260,61 @@ impl Picker {
         self
     }
 
+    /// Replace the message under the input, e.g. to say why the typed value was not accepted.
+    pub fn set_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.message = Some(message.into());
+        cx.notify();
+    }
+
+    /// Present related actions as a compact menu with keyboard typeahead.
+    pub(crate) fn with_action_menu(mut self, groups: [usize; 4]) -> Self {
+        self.action_groups = Some(groups);
+        self
+    }
+
+    pub(crate) fn is_action_menu(&self) -> bool {
+        self.action_groups.is_some()
+    }
+
+    /// Use a second line for status or metadata that needs the row's full width.
+    pub fn with_stacked_details(mut self) -> Self {
+        self.stacked_details = true;
+        self
+    }
+
+    /// Enable multiple selection for a picker with one static list.
+    pub fn with_many_selection(mut self, initial: impl IntoIterator<Item = usize>) -> Self {
+        if let [Source::List { items, .. }] = self.sources.as_slice() {
+            self.checked = Some(initial.into_iter().filter(|&index| index < items.len()).collect());
+        }
+        self
+    }
+
     /// Extra search text for the items in `source` (`aliases[i]` = alias of item i); only the label gets highlighted.
     pub fn with_aliases(mut self, source: usize, aliases: Vec<SharedString>) -> Self {
         self.aliases.insert(source, aliases);
         self.refilter();
         self
+    }
+
+    /// Keep the first `count` items of a list source above its filtered matches.
+    pub fn with_pinned_items(mut self, source: usize, count: usize, no_matches: &str) -> Self {
+        let initial = if self.query.is_empty() { self.rows.get(self.selected).and_then(|row| row.pick) } else { None };
+        self.pinned_items = Some(PinnedItems { source, count, no_matches: no_matches.to_owned().into() });
+        self.refilter();
+        if let Some(initial) = initial.and_then(|pick| self.rows.iter().position(|row| row.pick == Some(pick))) {
+            self.selected = initial;
+        }
+        self.scroll.scroll_to_item(self.selected, ScrollStrategy::Center);
+        self
+    }
+
+    /// Original item indices for this source in the displayed order, including scrolled rows.
+    pub fn visible_items(&self, source: usize) -> impl Iterator<Item = usize> + '_ {
+        self.rows.iter().filter_map(move |row| match row.pick {
+            Some(Pick::Item { source: row_source, index }) if row_source == source => Some(index),
+            _ => None,
+        })
     }
 
     fn masked(&self) -> bool {
@@ -344,11 +425,17 @@ impl Picker {
             bounds: frame(PickFrame::Picker),
             input: frame(PickFrame::Input),
             list: frame(PickFrame::List),
+            apply: frame(PickFrame::Apply),
             frames: (0..self.rows.len().min(limit)).map(|i| frame(PickFrame::Row(i))).collect(),
             placeholder: self.placeholder.to_string(),
-            message: self.message.as_ref().map(|m| m.to_string()),
+            message: match (&self.message, self.checked.is_some()) {
+                (Some(message), true) => Some(format!("{message}. {}", crate::i18n::t(MANY_HELP))),
+                (None, true) => Some(crate::i18n::t(MANY_HELP).into()),
+                (message, false) => message.as_ref().map(ToString::to_string),
+            },
             query: self.shown_query(),
             rows: self.rows.iter().take(limit).map(|r| (r.label.to_string(), r.detail.as_ref().map(|d| d.to_string()))).collect(),
+            checked: self.checked.as_ref().map(|_| self.rows.iter().take(limit).map(|row| self.is_checked(row.pick).unwrap_or(false)).collect()),
             rows_total: self.rows.len(),
             selected: (!self.rows.is_empty()).then_some(self.selected),
             empty: self.rows.is_empty().then(|| self.empty_message().to_string()),
@@ -361,9 +448,14 @@ impl Picker {
             return;
         }
         self.select(ix, cx);
-        if confirm && let Some(pick) = self.rows[self.selected].pick {
-            cx.emit(PickerEvent::Confirm(pick));
+        if confirm {
+            self.activate_row(ix, cx);
         }
+    }
+
+    /// Accessibility action for the multiple-selection Apply button.
+    pub fn a11y_apply(&self, cx: &mut Context<Self>) {
+        self.apply_checked(cx);
     }
 
     /// Path from the file source (after Confirm).
@@ -387,9 +479,12 @@ impl Picker {
         match &self.sources[si] {
             Source::List { items, .. } => {
                 let alias = self.aliases.get(&si);
+                let pin = self.pinned_items.as_ref().filter(|pin| pin.source == si);
+                let pinned = pin.map_or(0, |pin| pin.count.min(items.len()));
                 let mut scored: Vec<(i32, usize, Vec<usize>)> = items
                     .iter()
                     .enumerate()
+                    .skip(pinned)
                     .filter_map(|(i, it)| match fuzzy::score(&q, &it.label) {
                         Some((s, hits)) => Some((s, i, hits)),
                         None => alias.and_then(|a| a.get(i)).and_then(|a| fuzzy::score(&q, a)).map(|(s, _)| (s, i, Vec::new())),
@@ -398,8 +493,9 @@ impl Picker {
                 if !q.is_empty() {
                     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
                 }
-                self.rows = scored
-                    .into_iter()
+                self.rows = (0..pinned)
+                    .map(|i| (0, i, Vec::new()))
+                    .chain(scored)
                     .map(|(_, i, hits)| Row {
                         pick: Some(Pick::Item { source: si, index: i }),
                         label: items[i].label.clone(),
@@ -409,6 +505,14 @@ impl Picker {
                         keys: items[i].keys.clone(),
                     })
                     .collect();
+                if !q.is_empty()
+                    && let Some(pin) = pin
+                {
+                    self.selected = pinned;
+                    if self.rows.len() == pinned {
+                        self.rows.push(Row { pick: None, label: pin.no_matches.clone(), detail: None, hits: Vec::new(), file: false, keys: None });
+                    }
+                }
             }
             Source::Paths { paths, folded, .. } => {
                 let (paths, folded) = (paths.clone(), folded.clone());
@@ -513,9 +617,14 @@ impl Picker {
             Source::Secret { verb } => {
                 self.rows.push(Row { pick: Some(Pick::Input), label: (*verb).into(), detail: None, hits: Vec::new(), file: false, keys: None });
             }
-            Source::Input { verb, path } => {
+            Source::Input { verb, kind: InputKind::Text } => {
+                let label = if self.query.is_empty() { (*verb).into() } else { format!("{verb} “{}”", self.query).into() };
+                self.rows.push(Row { pick: Some(Pick::Input), label, detail: None, hits: Vec::new(), file: false, keys: None });
+            }
+            Source::Input { verb, kind } => {
+                let path = *kind == InputKind::Path;
                 let name = self.query.trim();
-                let bad_path = *path && (name.ends_with('/') || name.split('/').any(|p| p == "." || p == ".."));
+                let bad_path = path && (name.ends_with('/') || name.split('/').any(|p| p == "." || p == ".."));
                 self.rows.push(if name.is_empty() {
                     Row { pick: None, label: crate::i18n::t("Type a name").into(), detail: None, hits: Vec::new(), file: false, keys: None }
                 } else if bad_path {
@@ -527,7 +636,7 @@ impl Picker {
                         file: false,
                         keys: None,
                     }
-                } else if !*path && (name.contains('/') || name == "." || name == "..") {
+                } else if !path && (name.contains('/') || name == "." || name == "..") {
                     Row {
                         pick: None,
                         label: crate::i18n::t("Names can't contain / or be . or ..").into(),
@@ -587,7 +696,7 @@ impl Picker {
         if let Some(q) = self.remote_query() {
             cx.emit(PickerEvent::Query(q));
         }
-        if let Some(pick) = self.rows.first().and_then(|r| r.pick) {
+        if let Some(pick) = self.rows.get(self.selected).and_then(|r| r.pick) {
             cx.emit(PickerEvent::Preview(pick));
         }
         cx.notify();
@@ -604,9 +713,48 @@ impl Picker {
     }
 
     fn confirm(&mut self, _: &PickConfirm, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pick) = self.rows.get(self.selected).and_then(|r| r.pick) {
+        if self.checked.is_some() {
+            self.apply_checked(cx);
+        } else {
+            self.activate_row(self.selected, cx);
+        }
+    }
+
+    fn apply_checked(&self, cx: &mut Context<Self>) {
+        if let Some(checked) = &self.checked {
+            cx.emit(PickerEvent::ConfirmMany(checked.iter().copied().collect()));
+        }
+    }
+
+    fn is_checked(&self, pick: Option<Pick>) -> Option<bool> {
+        let Some(Pick::Item { source: 0, index }) = pick else { return None };
+        self.checked.as_ref().map(|checked| checked.contains(&index))
+    }
+
+    fn activate_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(pick) = self.rows.get(row).and_then(|row| row.pick) else { return };
+        if let Some(checked) = &mut self.checked {
+            if let Pick::Item { source: 0, index } = pick {
+                if !checked.remove(&index) {
+                    checked.insert(index);
+                }
+                cx.notify();
+            }
+        } else {
             cx.emit(PickerEvent::Confirm(pick));
         }
+    }
+
+    fn toggle_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform || modifiers.function || modifiers.shift {
+            return;
+        }
+        if !event.is_held {
+            self.activate_row(self.selected, cx);
+        }
+        window.prevent_default();
+        cx.stop_propagation();
     }
 
     fn dismiss(&mut self, _: &PickDismiss, _: &mut Window, cx: &mut Context<Self>) {
@@ -803,9 +951,15 @@ impl Render for Picker {
         let entity = cx.entity();
         self.painted.begin(window);
         let focus = self.focus_handle.clone();
-        let rows = self.rows.len().min(MAX_ROWS);
+        let action_menu = self.is_action_menu();
+        let max_rows = if action_menu { ((f32::from(window.viewport_size().height) - 76.) / ROW_H).floor().clamp(1., 14.) as usize } else { MAX_ROWS };
+        let rows = self.rows.len().min(max_rows);
+        let show_query = !action_menu || !self.query.is_empty();
+        let stacked = self.stacked_details;
+        let row_height = if stacked { STACKED_ROW_H } else { ROW_H };
         let selected = self.selected;
         let footer = self.footer();
+        let many = self.checked.is_some();
 
         div()
             .key_context("Picker")
@@ -814,6 +968,7 @@ impl Render for Picker {
             .on_action(cx.listener(Self::next))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
+            .when(many, |d| d.on_key_down(cx.listener(Self::toggle_key)))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(|this, _: &PickLeft, _, cx| this.move_query(QueryMove::Left, false, cx)))
@@ -830,65 +985,82 @@ impl Render for Picker {
             .on_action(cx.listener(Self::cut))
             .relative()
             .child(self.painted.probe(PickFrame::Picker))
-            .w(px(layout::PALETTE_W))
-            .max_w_full()
+            .w_full()
+            .max_w(px(layout::PALETTE_W))
             .flex()
             .flex_col()
-            .p(px(theme::SPACE[3]))
+            .p(px(if action_menu { 5. } else { theme::SPACE[3] }))
             .gap(px(theme::SPACE[2]))
             .bg(c(p.surface_raised))
             .border_1()
             .border_color(c(p.border))
-            .rounded(px(theme::radius::LG))
-            .shadow(vec![BoxShadow { color: ca(0x000000, 0.45).into(), offset: point(px(0.), px(6.)), blur_radius: px(20.), spread_radius: px(0.) }])
+            .rounded(px(if action_menu { theme::radius::MD } else { theme::radius::LG }))
+            .shadow(vec![BoxShadow {
+                color: ca(0x000000, if action_menu { 0.24 } else { 0.45 }).into(),
+                offset: point(px(0.), px(if action_menu { 4. } else { 6. })),
+                blur_radius: px(if action_menu { 14. } else { 20. }),
+                spread_radius: px(0.),
+            }])
             .text_size(px(text::SM.0))
             .when_some(self.message.clone(), |d, m| d.child(div().px(px(theme::SPACE[2])).text_color(c(p.text)).whitespace_normal().child(m)))
-            // Query box
-            .child(
-                div()
-                    .relative()
-                    .h(px(32.))
-                    .px(px(theme::SPACE[3]))
-                    .flex()
-                    .items_center()
-                    .bg(c(p.bg))
-                    .border_1()
-                    .border_color(c(p.accent))
-                    .rounded(px(theme::radius::SM))
-                    .map(|d| {
-                        let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
-                        if self.query.is_empty() {
-                            // Cursor at the start, placeholder dimmed.
-                            d.child(caret).child(div().text_color(c(p.text_muted)).child(self.placeholder.clone()))
-                        } else {
-                            let selection = self.query_selection();
-                            let before = self.shown_part(0..selection.start);
-                            let after = self.shown_part(selection.end..self.query.len());
-                            let d = d.text_color(c(p.text)).child(before);
-                            if selection.is_empty() {
-                                d.child(caret).child(after)
+            .when(!show_query, |menu| {
+                menu.child(
+                    canvas(|_, _, _| {}, {
+                        let focus = focus.clone();
+                        let entity = entity.clone();
+                        move |bounds, _, window, cx| window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx)
+                    })
+                    .absolute()
+                    .size_full(),
+                )
+            })
+            .when(show_query, |menu| {
+                menu.child(
+                    div()
+                        .relative()
+                        .h(px(32.))
+                        .px(px(theme::SPACE[3]))
+                        .flex()
+                        .items_center()
+                        .bg(c(p.bg))
+                        .border_1()
+                        .border_color(c(p.accent))
+                        .rounded(px(theme::radius::SM))
+                        .map(|d| {
+                            let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
+                            if self.query.is_empty() {
+                                // Cursor at the start, placeholder dimmed.
+                                d.child(caret).child(div().text_color(c(p.text_muted)).child(self.placeholder.clone()))
                             } else {
-                                let selected = div().bg(c(p.selection)).child(self.shown_part(selection.clone()));
-                                if self.cursor == selection.start {
-                                    d.child(caret).child(selected).child(after)
+                                let selection = self.query_selection();
+                                let before = self.shown_part(0..selection.start);
+                                let after = self.shown_part(selection.end..self.query.len());
+                                let d = d.text_color(c(p.text)).child(before);
+                                if selection.is_empty() {
+                                    d.child(caret).child(after)
                                 } else {
-                                    d.child(selected).child(caret).child(after)
+                                    let selected = div().bg(c(p.selection)).child(self.shown_part(selection.clone()));
+                                    if self.cursor == selection.start {
+                                        d.child(caret).child(selected).child(after)
+                                    } else {
+                                        d.child(selected).child(caret).child(after)
+                                    }
                                 }
                             }
-                        }
-                    })
-                    .child(self.painted.probe(PickFrame::Input))
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, cx| {
-                                window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    ),
-            )
+                        })
+                        .child(self.painted.probe(PickFrame::Input))
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, cx| {
+                                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
+                        ),
+                )
+            })
             .child(if self.rows.is_empty() {
                 div()
                     .px(px(theme::SPACE[4]))
@@ -910,72 +1082,110 @@ impl Render for Picker {
                                 let highlights = fuzzy::hit_ranges(&row.label, &row.hits).into_iter().map(|r| {
                                     (r, HighlightStyle { color: Some(c(p.accent).into()), font_weight: Some(FontWeight::BOLD), ..Default::default() })
                                 });
-                                div()
+                                let label = div().overflow_hidden().whitespace_nowrap().child(StyledText::new(row.label.clone()).with_highlights(highlights));
+                                let detail = row.detail.clone().map(|detail| {
+                                    div().overflow_hidden().whitespace_nowrap().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(detail)
+                                });
+                                let item = div()
                                     .id(ix)
                                     .relative()
                                     .child(this.painted.probe(PickFrame::Row(ix)))
                                     .w_full()
-                                    .h(px(ROW_H))
+                                    .h(px(row_height))
                                     .flex()
                                     .items_center()
                                     .gap(px(theme::SPACE[4]))
                                     .px(px(theme::SPACE[4]))
                                     .rounded(px(theme::radius::SM))
+                                    .when(this.query.is_empty() && ix > 0 && this.action_groups.is_some_and(|groups| groups.contains(&ix)), |item| {
+                                        item.border_t_1().border_color(c(p.border))
+                                    })
                                     .text_color(c(if row.pick.is_some() { p.text } else { p.text_muted }))
                                     .when(ix == selected, |d| d.bg(c(p.surface_active)))
                                     .hover(|d| d.bg(c(p.surface_hover)))
-                                    .when(row.file, |d| d.child(crate::icon_theme::file_icon_el(&row.label, 14., &p)))
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .max_w(px(layout::PALETTE_W * 0.6))
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .child(StyledText::new(row.label.clone()).with_highlights(highlights)),
-                                    )
-                                    .when_some(row.detail.clone(), |d, det| {
+                                    .when_some(this.is_checked(row.pick), |d, checked| {
                                         d.child(
                                             div()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_size(px(text::XS.0))
-                                                .text_color(c(p.text_muted))
-                                                .child(det),
+                                                .flex_none()
+                                                .size(px(14.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(3.))
+                                                .border_1()
+                                                .border_color(c(if checked { p.accent } else { p.border }))
+                                                .when(checked, |d| d.bg(c(p.accent)).child(crate::ui::icon("check", 11., p.on_accent))),
                                         )
                                     })
-                                    .when_some(row.keys.clone(), |d, keys| {
-                                        // A chord ("⌘K ⌘T") is split on spaces: one chip per keypress.
-                                        d.child(div().flex_1()).child(div().flex_none().flex().gap(px(theme::SPACE[1])).children(keys.split(' ').map(|k| {
-                                            div()
-                                                .px(px(theme::SPACE[2]))
-                                                .rounded(px(theme::radius::SM))
-                                                .border_1()
-                                                .border_color(c(p.border))
-                                                .bg(c(p.surface))
-                                                .text_size(px(text::XS.0))
-                                                .text_color(c(p.text_muted))
-                                                .child(k.to_string())
-                                        })))
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.selected = ix;
-                                            if let Some(pick) = this.rows.get(ix).and_then(|r| r.pick) {
-                                                cx.emit(PickerEvent::Confirm(pick));
-                                            }
-                                        }),
-                                    )
+                                    .when(row.file, |d| d.child(crate::icon_theme::file_icon_el(&row.label, 14., &p)));
+                                let item = if stacked {
+                                    item.child(div().min_w_0().flex_1().flex().flex_col().child(label.truncate()).children(detail.map(gpui::Div::truncate)))
+                                } else {
+                                    if action_menu {
+                                        item.child(label.min_w_0().flex_1().truncate()).children(detail.map(|detail| detail.max_w(px(92.)).truncate()))
+                                    } else {
+                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6))).children(detail.map(gpui::Div::flex_1))
+                                    }
+                                };
+                                item.when_some(row.keys.clone(), |d, keys| {
+                                    // A chord ("⌘K ⌘T") is split on spaces: one chip per keypress.
+                                    d.child(div().flex_1()).child(div().flex_none().flex().gap(px(theme::SPACE[1])).children(keys.split(' ').map(|k| {
+                                        div()
+                                            .px(px(theme::SPACE[2]))
+                                            .rounded(px(theme::radius::SM))
+                                            .border_1()
+                                            .border_color(c(p.border))
+                                            .bg(c(p.surface))
+                                            .text_size(px(text::XS.0))
+                                            .text_color(c(p.text_muted))
+                                            .child(k.to_string())
+                                    })))
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.selected = ix;
+                                        this.activate_row(ix, cx);
+                                    }),
+                                )
                             })
                             .collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(self.scroll.clone())
-                .h(px(rows as f32 * ROW_H));
-                div().relative().child(list).child(self.painted.probe(PickFrame::List)).into_any_element()
+                .w_full()
+                .min_w_0()
+                .h(px((rows as f32 * row_height).min(max_rows as f32 * ROW_H)));
+                div().relative().min_w_0().overflow_hidden().child(list).child(self.painted.probe(PickFrame::List)).into_any_element()
             })
             .when_some(footer, |d, f| d.child(div().px(px(theme::SPACE[4])).text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(f)))
+            .when(many, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(theme::SPACE[2]))
+                        .px(px(theme::SPACE[2]))
+                        .child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(crate::i18n::t(MANY_HELP).to_owned()))
+                        .child(
+                            div()
+                                .id("picker-apply")
+                                .debug_selector(|| "picker-apply".into())
+                                .relative()
+                                .child(self.painted.probe(PickFrame::Apply))
+                                .flex_none()
+                                .cursor_pointer()
+                                .px(px(theme::SPACE[3]))
+                                .py(px(theme::SPACE[1]))
+                                .rounded(px(theme::radius::SM))
+                                .bg(c(p.accent))
+                                .text_color(c(p.on_accent))
+                                .child(crate::i18n::t("Apply").to_owned())
+                                .on_click(cx.listener(|this, _, _, cx| this.apply_checked(cx))),
+                        ),
+                )
+            })
     }
 }
 

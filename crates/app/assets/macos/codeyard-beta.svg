@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Codeyard Beta — macOS app icon</title>
+  <desc>The Codeyard C and Y in white on a black rounded tile, with an orange BETA badge, so a beta build is never mistaken for the release app. Original vector artwork.</desc>
+  <defs>
+    <linearGradient id="tile" x1="180" y1="80" x2="820" y2="944" gradientUnits="userSpaceOnUse"><stop stop-color="#1C1C1E"/><stop offset=".5" stop-color="#0A0A0A"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <linearGradient id="edge" x1="512" y1="72" x2="512" y2="952" gradientUnits="userSpaceOnUse"><stop stop-color="#8E8E93" stop-opacity=".55"/><stop offset=".5" stop-color="#48484A" stop-opacity=".2"/><stop offset="1" stop-color="#636366" stop-opacity=".35"/></linearGradient>
+  </defs>
+  <rect x="72" y="82" width="880" height="880" rx="198" fill="#000" opacity=".12"/>
+  <rect x="72" y="72" width="880" height="880" rx="198" fill="url(#tile)"/>
+  <rect x="74" y="74" width="876" height="876" rx="196" stroke="url(#edge)" stroke-width="4"/>
+  <!-- C and Y, the release app's mark -->
+  <g fill="#FFF">
+    <path d="M514 244 282 378Q268 386 268 402V622Q268 638 282 646L514 780 594 734 366 602V422L514 336 612 393 692 347 514 244Z"/>
+    <path d="M470 428 550 382 630 428 710 382 790 428 676 494V644L584 697V494L470 428Z"/>
+    <path d="M630 520 676 494V644L630 671V520Z" fill="#000" opacity=".28"/>
+  </g>
+  <!-- BETA badge, top right: letters are strokes because the icon converter does not render SVG text -->
+  <rect x="588" y="118" width="264" height="80" rx="40" fill="#FF9F0A"/>
+  <g stroke="#000" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M636 142V174M636 142H650Q666 142 666 151Q666 158 650 158H636M650 158Q668 158 668 166Q668 174 650 174H636"/>
+    <path d="M708 142H684V174H708M684 158H702"/>
+    <path d="M728 142H756M742 142V174"/>
+    <path d="M776 174L790 142L804 174M781 164H799"/>
+  </g>
+</svg>

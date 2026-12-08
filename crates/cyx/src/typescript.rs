@@ -45,6 +45,10 @@ pub const SDK: [(&str, &str); 15] = [
 /// The Node.js major version the build tools and `npm test` (TypeScript without a compile step) need.
 const NODE_MAJOR: u32 = 22;
 
+/// ComponentizeJS imports whole interfaces. Stay on the TypeScript SDK's API so a rebuild of an ordinary
+/// extension does not acquire newer requirements from methods the JavaScript SDK does not use.
+const TYPESCRIPT_API: &str = "1.1.0";
+
 /// Build the component of the TypeScript or JavaScript extension in `dir`; returns where `extension.wasm` was written.
 pub fn build(dir: &Path, m: &Manifest, entry: &str) -> Result<PathBuf, String> {
     let dir = std::fs::canonicalize(dir).map_err(|e| format!("error: {}: {e}", dir.display()))?;
@@ -61,7 +65,7 @@ pub fn build(dir: &Path, m: &Manifest, entry: &str) -> Result<PathBuf, String> {
     let wit = work.join("wit");
     std::fs::create_dir_all(&wit).map_err(|e| format!("error: cannot create {}: {e}", wit.display()))?;
     let interfaces = granted(m);
-    for (name, text) in ext_api::WIT {
+    for (name, text) in ext_api::WIT_1_1 {
         let text = if name == "world.wit" { narrow_world(text, &interfaces) } else { text.to_string() };
         std::fs::write(wit.join(name), text).map_err(|e| format!("error: cannot write {}: {e}", wit.display()))?;
     }
@@ -73,7 +77,7 @@ pub fn build(dir: &Path, m: &Manifest, entry: &str) -> Result<PathBuf, String> {
         "sdk": sdk,
         "wit": wit,
         "interfaces": interfaces,
-        "api": ext_api::VERSION.to_string(),
+        "api": TYPESCRIPT_API,
         "bundle": work.join(BUNDLE),
         "out": partial,
         "map": dir.join(SOURCE_MAP),

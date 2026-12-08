@@ -28,6 +28,7 @@ use cocoa::{
     },
 };
 use core_foundation::{
+    array::CFArray,
     base::{CFRelease, CFType, CFTypeRef, OSStatus, TCFType},
     boolean::CFBoolean,
     data::CFData,
@@ -1140,86 +1141,13 @@ impl Platform for MacPlatform {
         let url = url.to_string();
         let username = username.to_string();
         let password = password.to_vec();
-        self.background_executor().spawn(async move {
-            unsafe {
-                use security::*;
-
-                let url = CFString::from(url.as_str());
-                let username = CFString::from(username.as_str());
-                let password = CFData::from_buffer(&password);
-
-                // First, check if there are already credentials for the given server. If so, then
-                // update the username and password.
-                let mut verb = "updating";
-                let mut query_attrs = CFMutableDictionary::with_capacity(2);
-                query_attrs.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
-                query_attrs.set(kSecAttrServer as *const _, url.as_CFTypeRef());
-
-                let mut attrs = CFMutableDictionary::with_capacity(4);
-                attrs.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
-                attrs.set(kSecAttrServer as *const _, url.as_CFTypeRef());
-                attrs.set(kSecAttrAccount as *const _, username.as_CFTypeRef());
-                attrs.set(kSecValueData as *const _, password.as_CFTypeRef());
-
-                let mut status = SecItemUpdate(
-                    query_attrs.as_concrete_TypeRef(),
-                    attrs.as_concrete_TypeRef(),
-                );
-
-                // If there were no existing credentials for the given server, then create them.
-                if status == errSecItemNotFound {
-                    verb = "creating";
-                    status = SecItemAdd(attrs.as_concrete_TypeRef(), ptr::null_mut());
-                }
-                anyhow::ensure!(status == errSecSuccess, "{verb} password failed: {status}");
-            }
-            Ok(())
-        })
+        self.background_executor()
+            .spawn(async move { upsert_keychain_item(&url, &username, &password, None) })
     }
 
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let url = url.to_string();
-        self.background_executor().spawn(async move {
-            let url = CFString::from(url.as_str());
-            let cf_true = CFBoolean::true_value().as_CFTypeRef();
-
-            unsafe {
-                use security::*;
-
-                // Find any credentials for the given server URL.
-                let mut attrs = CFMutableDictionary::with_capacity(5);
-                attrs.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
-                attrs.set(kSecAttrServer as *const _, url.as_CFTypeRef());
-                attrs.set(kSecReturnAttributes as *const _, cf_true);
-                attrs.set(kSecReturnData as *const _, cf_true);
-
-                let mut result = CFTypeRef::from(ptr::null());
-                let status = SecItemCopyMatching(attrs.as_concrete_TypeRef(), &mut result);
-                match status {
-                    security::errSecSuccess => {}
-                    security::errSecItemNotFound | security::errSecUserCanceled => return Ok(None),
-                    _ => anyhow::bail!("reading password failed: {status}"),
-                }
-
-                let result = CFType::wrap_under_create_rule(result)
-                    .downcast::<CFDictionary>()
-                    .context("keychain item was not a dictionary")?;
-                let username = result
-                    .find(kSecAttrAccount as *const _)
-                    .context("account was missing from keychain item")?;
-                let username = CFType::wrap_under_get_rule(*username)
-                    .downcast::<CFString>()
-                    .context("account was not a string")?;
-                let password = result
-                    .find(kSecValueData as *const _)
-                    .context("password was missing from keychain item")?;
-                let password = CFType::wrap_under_get_rule(*password)
-                    .downcast::<CFData>()
-                    .context("password was not a string")?;
-
-                Ok(Some((username.to_string(), password.bytes().to_vec())))
-            }
-        })
+        self.background_executor().spawn(async move { read_keychain_item(&url, true, None) })
     }
 
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
@@ -1572,6 +1500,220 @@ unsafe extern "C" {
     pub(super) static kTISPropertyLocalizedName: CFStringRef;
 }
 
+pub(crate) fn read_credentials_noninteractive(url: &str) -> Result<Option<(String, Vec<u8>)>> {
+    read_noninteractive_keychain_item(url, None)
+}
+
+pub(crate) fn delete_credentials_noninteractive(url: &str, account: &str) -> Result<()> {
+    delete_keychain_item(url, account, None)
+}
+
+fn upsert_keychain_item(url: &str, username: &str, password: &[u8], keychain: Option<&CFType>) -> Result<()> {
+    use security::*;
+
+    let url = CFString::from(url);
+    let username = CFString::from(username);
+    let password = CFData::from_buffer(password);
+    let search_list = keychain.map(|keychain| CFArray::from_CFTypes(std::slice::from_ref(keychain)));
+
+    // SAFETY: The dictionaries borrow live Core Foundation values. Security
+    // returns no item reference because the add call has a null output pointer.
+    unsafe {
+        let mut query = CFMutableDictionary::with_capacity(3);
+        query.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
+        query.set(kSecAttrServer as *const _, url.as_CFTypeRef());
+        if let Some(search_list) = &search_list {
+            query.set(kSecMatchSearchList as *const _, search_list.as_CFTypeRef());
+        }
+
+        let mut attributes = CFMutableDictionary::with_capacity(5);
+        attributes.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
+        attributes.set(kSecAttrServer as *const _, url.as_CFTypeRef());
+        attributes.set(kSecAttrAccount as *const _, username.as_CFTypeRef());
+        attributes.set(kSecValueData as *const _, password.as_CFTypeRef());
+
+        let status = SecItemUpdate(query.as_concrete_TypeRef(), attributes.as_concrete_TypeRef());
+        if status == errSecItemNotFound {
+            if let Some(keychain) = keychain {
+                attributes.set(kSecUseKeychain as *const _, keychain.as_CFTypeRef());
+            }
+            let status = SecItemAdd(attributes.as_concrete_TypeRef(), ptr::null_mut());
+            anyhow::ensure!(status == errSecSuccess, "creating password failed: {status}");
+        } else {
+            anyhow::ensure!(status == errSecSuccess, "updating password failed: {status}");
+        }
+    }
+    Ok(())
+}
+
+fn delete_keychain_item(url: &str, account: &str, keychain: Option<&CFType>) -> Result<()> {
+    use security::*;
+
+    let url_len = u32::try_from(url.len())?;
+    let account_len = u32::try_from(account.len())?;
+    let keychain = keychain.map_or(ptr::null(), TCFType::as_CFTypeRef);
+    let mut item = ptr::null();
+    // File-backed Keychain handles metadata lookup and deletion without unlocking
+    // an item. Request only the item reference, never the protected password.
+    // SAFETY: Both string pointers are valid for their byte lengths, the optional
+    // keychain is borrowed, and the API returns a retained item on success.
+    let status = unsafe {
+        SecKeychainFindInternetPassword(
+            keychain,
+            url_len,
+            url.as_ptr().cast(),
+            0,
+            ptr::null(),
+            account_len,
+            account.as_ptr().cast(),
+            0,
+            ptr::null(),
+            0,
+            0, // kSecProtocolTypeAny
+            0, // kSecAuthenticationTypeAny
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut item,
+        )
+    };
+    if status == errSecItemNotFound {
+        return Ok(());
+    }
+    anyhow::ensure!(status == errSecSuccess && !item.is_null(), "finding password for deletion failed: {status}");
+    // SAFETY: The successful lookup returned our retained item reference.
+    let item = unsafe { CFType::wrap_under_create_rule(item) };
+    let status = unsafe { SecKeychainItemDelete(item.as_CFTypeRef()) };
+    anyhow::ensure!(status == errSecSuccess || status == errSecItemNotFound, "deleting password failed: {status}");
+    Ok(())
+}
+
+fn read_noninteractive_keychain_item(url: &str, keychain: Option<&CFType>) -> Result<Option<(String, Vec<u8>)>> {
+    // The GUI stores regular file-backed Keychain items. Suppress the legacy
+    // Keychain UI while looking them up from the dedicated command process.
+    let mut allowed = 0;
+    unsafe {
+        anyhow::ensure!(
+            security::SecKeychainGetUserInteractionAllowed(&mut allowed) == security::errSecSuccess
+                && security::SecKeychainSetUserInteractionAllowed(0) == security::errSecSuccess,
+            "Could not disable Keychain interaction"
+        );
+    }
+    let result = read_keychain_item(url, false, keychain);
+    unsafe { security::SecKeychainSetUserInteractionAllowed(allowed) };
+    result
+}
+
+fn read_keychain_item(url: &str, interactive: bool, keychain: Option<&CFType>) -> Result<Option<(String, Vec<u8>)>> {
+    let url = CFString::from(url);
+    let cf_true = CFBoolean::true_value().as_CFTypeRef();
+    let search_list = keychain.map(|keychain| CFArray::from_CFTypes(std::slice::from_ref(keychain)));
+
+    unsafe {
+        use security::*;
+
+        // Find any credentials for the given server URL.
+        let mut attrs = CFMutableDictionary::with_capacity(6);
+        attrs.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
+        attrs.set(kSecAttrServer as *const _, url.as_CFTypeRef());
+        attrs.set(kSecReturnAttributes as *const _, cf_true);
+        attrs.set(kSecReturnData as *const _, cf_true);
+        if !interactive {
+            attrs.set(kSecUseAuthenticationUI as *const _, kSecUseAuthenticationUIFail as *const _);
+        }
+        if let Some(search_list) = &search_list {
+            attrs.set(kSecMatchSearchList as *const _, search_list.as_CFTypeRef());
+        }
+
+        let mut result = CFTypeRef::from(ptr::null());
+        let status = SecItemCopyMatching(attrs.as_concrete_TypeRef(), &mut result);
+        match status {
+            security::errSecSuccess => {}
+            security::errSecItemNotFound | security::errSecUserCanceled => return Ok(None),
+            _ => anyhow::bail!("reading password failed: {status}"),
+        }
+
+        let result = CFType::wrap_under_create_rule(result).downcast::<CFDictionary>().context("keychain item was not a dictionary")?;
+        let username = result.find(kSecAttrAccount as *const _).context("account was missing from keychain item")?;
+        let username = CFType::wrap_under_get_rule(*username).downcast::<CFString>().context("account was not a string")?;
+        let password = result.find(kSecValueData as *const _).context("password was missing from keychain item")?;
+        let password = CFType::wrap_under_get_rule(*password).downcast::<CFData>().context("password was not a string")?;
+
+        Ok(Some((username.to_string(), password.bytes().to_vec())))
+    }
+}
+
+/// A test-only file-backed keychain whose items and searches are explicitly scoped.
+#[cfg(any(test, feature = "test-support"))]
+pub struct MacCredentialFixture(CFType);
+
+#[cfg(any(test, feature = "test-support"))]
+impl MacCredentialFixture {
+    /// Create a fixture in an empty temporary directory. The caller owns directory cleanup.
+    pub fn create(directory: &Path, passphrase: &str) -> Result<Self> {
+        let directory = directory.canonicalize()?;
+        let path = directory.join("codeyard-fixture.keychain");
+        anyhow::ensure!(
+            directory.read_dir()?.next().is_none()
+                && !path.as_os_str().as_bytes().windows(b"/login.keychain".len()).any(|part| part == b"/login.keychain")
+                && !passphrase.is_empty(),
+            "A fresh private keychain fixture directory is required"
+        );
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        let mut keychain = CFTypeRef::from(ptr::null());
+        // SAFETY: The path is NUL-terminated, the passphrase is valid for its given byte length,
+        // and Security returns an owned CF reference on success. This private filename is
+        // neither a login nor a system keychain and is never added to the search list.
+        unsafe {
+            let status = security::SecKeychainCreate(
+                path.as_ptr(),
+                u32::try_from(passphrase.len())?,
+                passphrase.as_ptr().cast(),
+                0,
+                ptr::null(),
+                &mut keychain,
+            );
+            anyhow::ensure!(status == security::errSecSuccess && !keychain.is_null(), "creating fixture keychain failed: {status}");
+            Ok(Self(CFType::wrap_under_create_rule(keychain)))
+        }
+    }
+
+    /// Seed a synthetic Internet password without writing to the default keychain.
+    pub fn insert(&self, url: &str, username: &str, password: &[u8]) -> Result<()> {
+        let url = CFString::from(url);
+        let username = CFString::from(username);
+        let password = CFData::from_buffer(password);
+        // SAFETY: The dictionary and its Core Foundation values are live through the call.
+        unsafe {
+            use security::*;
+            let mut attrs = CFMutableDictionary::with_capacity(5);
+            attrs.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
+            attrs.set(kSecAttrServer as *const _, url.as_CFTypeRef());
+            attrs.set(kSecAttrAccount as *const _, username.as_CFTypeRef());
+            attrs.set(kSecValueData as *const _, password.as_CFTypeRef());
+            attrs.set(kSecUseKeychain as *const _, self.0.as_CFTypeRef());
+            let status = SecItemAdd(attrs.as_concrete_TypeRef(), ptr::null_mut());
+            anyhow::ensure!(status == errSecSuccess, "creating fixture password failed: {status}");
+        }
+        Ok(())
+    }
+
+    /// Upsert an Internet password only in this fixture keychain.
+    pub fn upsert(&self, url: &str, username: &str, password: &[u8]) -> Result<()> {
+        upsert_keychain_item(url, username, password, Some(&self.0))
+    }
+
+    /// Read a fixture item through the normal noninteractive implementation.
+    pub fn read(&self, url: &str) -> Result<Option<(String, Vec<u8>)>> {
+        read_noninteractive_keychain_item(url, Some(&self.0))
+    }
+
+    /// Delete an exact fixture item through the normal noninteractive implementation.
+    pub fn delete(&self, url: &str, account: &str) -> Result<()> {
+        anyhow::ensure!(!url.is_empty() && !account.is_empty(), "Invalid credential identity");
+        delete_keychain_item(url, account, Some(&self.0))
+    }
+}
+
 mod security {
     #![allow(non_upper_case_globals)]
     use super::*;
@@ -1585,11 +1727,44 @@ mod security {
         pub static kSecValueData: CFStringRef;
         pub static kSecReturnAttributes: CFStringRef;
         pub static kSecReturnData: CFStringRef;
+        pub static kSecUseAuthenticationUIFail: CFStringRef;
+        pub static kSecUseAuthenticationUI: CFStringRef;
+        pub static kSecMatchSearchList: CFStringRef;
+        pub static kSecUseKeychain: CFStringRef;
 
+        #[cfg(any(test, feature = "test-support"))]
+        pub fn SecKeychainCreate(
+            path: *const c_char,
+            password_len: u32,
+            password: *const c_void,
+            prompt: u8,
+            access: CFTypeRef,
+            result: *mut CFTypeRef,
+        ) -> OSStatus;
         pub fn SecItemAdd(attributes: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
         pub fn SecItemUpdate(query: CFDictionaryRef, attributes: CFDictionaryRef) -> OSStatus;
         pub fn SecItemDelete(query: CFDictionaryRef) -> OSStatus;
         pub fn SecItemCopyMatching(query: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        pub fn SecKeychainFindInternetPassword(
+            keychain_or_array: CFTypeRef,
+            server_len: u32,
+            server: *const c_char,
+            security_domain_len: u32,
+            security_domain: *const c_char,
+            account_len: u32,
+            account: *const c_char,
+            path_len: u32,
+            path: *const c_char,
+            port: u16,
+            protocol: u32,
+            authentication: u32,
+            password_len: *mut u32,
+            password: *mut *mut c_void,
+            item: *mut CFTypeRef,
+        ) -> OSStatus;
+        pub fn SecKeychainItemDelete(item: CFTypeRef) -> OSStatus;
+        pub fn SecKeychainSetUserInteractionAllowed(state: u8) -> OSStatus;
+        pub fn SecKeychainGetUserInteractionAllowed(state: *mut u8) -> OSStatus;
     }
 
     pub const errSecSuccess: OSStatus = 0;

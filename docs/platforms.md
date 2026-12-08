@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | App | released, daily use, all gates run | builds; the full workspace is tested by blocking Linux CI; no released installer | builds natively (MSVC) and is checked by `scripts/check-windows.ps1` (library tests, path, terminal and resize regressions); ConPTY terminal, menu bar; SSH needs a key or ssh-agent |
 | Agent (target of SSH) | `aarch64-apple-darwin`, a release file | `x86_64` and `aarch64` musl, release files, ≤ 1664 KB | not a target |
-| Installer | `.app` + DMG; Developer ID signing/notarization verified in release CI | none yet | portable ZIP and Inno Setup installer (`scripts/bundle-windows.ps1`), unsigned |
+| Installer | `.app` + DMG; Developer ID signing/notarization verified in release CI | none yet | portable ZIP and Inno Setup installer; Authenticode required for new tags |
 | CI | `macos-latest` job runs the gates; all gates also run locally with `scripts/check.sh` | `linux` job (GPUI-free crates, musl agent size) is blocking; `linux-app` (whole workspace/GPUI) is blocking after four consecutive successful runs | blocking `windows-2022` job running `scripts/check-windows.ps1` |
 
 ## macOS specifics
@@ -32,6 +32,7 @@
 
 ## Linux notes
 
+- The source-built Linux editor uses the separately installed Codeyard Runtime package for its local Containers page. The Linux ARM64 panel has been exercised with real containers, including published HTTP, an interactive shell, file access, Compose services and local HTTPS.
 - The vendored GPUI pulls in `xattr 0.2.3`, which uses `libc::ENOATTR` (missing on Linux); `vendor/xattr` patches it
   (`ENOATTR = ENODATA`) through `[patch.crates-io]`.
 - Tests are written with macOS key names and the test harness maps them to the platform's equivalent
@@ -43,7 +44,10 @@
 
 ## Windows status
 
-Windows x64 is built and released as a ZIP and a setup EXE (unsigned, so SmartScreen warns). Native pieces:
+Windows x64 packages are a portable ZIP and Setup EXE. Existing unsigned releases may show
+SmartScreen warnings. The workflow requires Authenticode on new tags. [Windows signing](releasing.md#windows-authenticode-on-github-actions)
+
+Native pieces:
 
 - The terminal uses ConPTY (Windows 10 1809 or newer); Git and language servers run without `/bin/sh`, resolve npm `.cmd`
   launchers and hide console windows; the application menu bar replaces the macOS global menu.

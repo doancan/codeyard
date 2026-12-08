@@ -84,11 +84,31 @@ impl Workbench {
     pub(super) fn container_dashboard_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.remote.docker.monitor;
         if !cx.global::<Settings>().docker_enabled {
+            let label = crate::i18n::t("Enable container environments");
             return div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(theme::SPACE[3]))
                 .p(px(theme::SPACE[6]))
                 .text_color(c(p.text))
-                .child(crate::i18n::t("Container module is off. Enable modules.containers.enabled in Settings."))
+                .child(crate::i18n::t("Container environments are turned off."))
+                .child(crate::a11y_controls::click_on(
+                    button("enable-containers", label, p).debug_selector(|| "enable-containers".into()),
+                    crate::a11y_controls::Control::button(crate::i18n::t("Containers"), "enable-containers", label.to_string(), |_, _| {}),
+                    cx,
+                    |wb, _, window, cx| {
+                        wb.write_setting("modules.containers.enabled", serde_json::Value::Bool(true), window, cx);
+                        if cx.global::<Settings>().docker_enabled {
+                            wb.show_containers(cx);
+                        }
+                    },
+                ))
                 .into_any_element();
+        }
+        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+        if self.local_runtime_page() {
+            return self.local_container_view(p, cx);
         }
         let context = m
             .host
@@ -289,6 +309,27 @@ pub(super) fn state_label(state: &str) -> String {
 mod tests {
     use super::*;
     use crate::container_history::Tab;
+    #[gpui::test]
+    fn containers_view_enables_module_in_user_settings(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (wb, cx) = crate::qa_workbench_tests::setup_with_config(cx, dir.path());
+        wb.update_in(cx, |wb, window, cx| {
+            wb.run_command_for_test("View: Containers", window, cx);
+            wb.reload_config_for_test(window, cx);
+        });
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("enable-containers").unwrap();
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        wb.read_with(cx, |wb, cx| {
+            assert!(cx.global::<Settings>().docker_enabled);
+            assert_eq!(wb.page_for_test(), Some(("containers", true)));
+            let (path, _) = wb.config_paths().unwrap();
+            let text = std::fs::read_to_string(path).unwrap();
+            assert!(crate::settings::parse_layers_trusted(&text, &[], true).unwrap().0.docker_enabled);
+        });
+    }
+
     #[gpui::test]
     fn container_browser_filters_and_background_refresh_keep_navigation_stable(cx: &mut gpui::TestAppContext) {
         let (wb, cx) = crate::qa_workbench_tests::setup(cx);

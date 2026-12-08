@@ -24,6 +24,7 @@ fn env() -> EnvInfo {
         theme: ThemeKind::Dark,
         platform: Platform::Macos,
         remote: false,
+        workspace_host_id: None,
         workspace_trusted: true,
     }
 }

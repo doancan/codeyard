@@ -4,9 +4,12 @@
 //! Everything stays inside the view's frame (no element floats or overlays), and the frame names the publisher.
 //! State and events are in `workbench_ext_views.rs`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use ext_manifest::ViewLocation;
 use ext_ui::{Element, ImageSource, InputState, Key, KeyPath, Kind, Node, PageToken, Selection, Space, Tone};
-use gpui::{ElementId, KeyDownEvent, uniform_list};
+use gpui::{Bounds, DispatchPhase, ElementId, KeyDownEvent, MouseButton, Pixels, RenderOnce, ScrollHandle, relative, uniform_list};
 
 use super::ext_views_glue::{HostedView, content_hash};
 use super::*;
@@ -90,21 +93,280 @@ fn disabled(e: &Element) -> bool {
         e,
         Element::Button { disabled: true, .. }
             | Element::TextInput { disabled: true, .. }
+            | Element::CodeInput { disabled: true, .. }
             | Element::Checkbox { disabled: true, .. }
             | Element::Select { disabled: true, .. }
     )
 }
 
-/// The node holds a list, table or tree, so it takes the height left and lets its rows scroll.
-fn holds_rows(n: &Node) -> bool {
+const TABLE_COLUMN_MIN: f32 = 116.;
+const TABLE_COLUMN_GAP: f32 = theme::SPACE[3];
+const TABLE_SIDE_PADDING: f32 = theme::SPACE[2];
+
+#[derive(Clone, Copy)]
+struct TableColumn {
+    basis: f32,
+    grow: f32,
+}
+
+fn table_columns(labels: &[String], rows: &[Node]) -> Rc<[TableColumn]> {
+    fn estimate(text: &str) -> f32 {
+        let length = text.chars().take(64).take_while(|&ch| ch != '\n').count();
+        TABLE_COLUMN_MIN.max(8. + 7.5 * length as f32)
+    }
+
+    let mut widths: Vec<_> = labels.iter().map(|label| estimate(label)).collect();
+    let samples = rows.len().min(24);
+    for sample in 0..samples {
+        let row = &rows[sample * (rows.len() - 1) / samples.saturating_sub(1).max(1)];
+        for (width, cell) in widths.iter_mut().zip(&row.children) {
+            let text = match &cell.element {
+                Element::Text { text, .. } | Element::Heading { text, .. } | Element::Badge { text, .. } => text,
+                Element::Button { label, .. } | Element::Link { label, .. } => label,
+                Element::Code { source, .. } => source,
+                _ => continue,
+            };
+            *width = width.max(estimate(text));
+        }
+    }
+    let evenly = widths.iter().all(|&width| width == TABLE_COLUMN_MIN);
+    widths.into_iter().map(|basis| TableColumn { basis, grow: if evenly { 1. } else { basis - TABLE_COLUMN_MIN } }).collect()
+}
+
+fn table_cell(column: TableColumn) -> gpui::Div {
+    let mut cell = div().min_w(px(TABLE_COLUMN_MIN)).truncate();
+    let style = cell.style();
+    style.flex_basis = Some(px(column.basis).into());
+    style.flex_grow = Some(column.grow);
+    cell
+}
+
+#[derive(Default)]
+struct TableScroll {
+    handle: ScrollHandle,
+    grab: Rc<Cell<Option<Pixels>>>,
+    overflow: bool,
+}
+
+struct HorizontalThumb {
+    viewport: Bounds<Pixels>,
+    range: Pixels,
+    width: Pixels,
+    left: Pixels,
+}
+
+impl HorizontalThumb {
+    fn measure(scroll: &ScrollHandle) -> Option<Self> {
+        let range = scroll.max_offset().width;
+        let viewport = scroll.bounds();
+        let track = viewport.size.width;
+        if range <= px(0.) || track <= px(1.) {
+            return None;
+        }
+        let width = (track * (track / (track + range))).max(px(24.).min(track / 2.));
+        let left = (track - width) * (-scroll.offset().x / range);
+        Some(Self { viewport, range, width, left })
+    }
+
+    fn scroll_to(&self, scroll: &ScrollHandle, mouse_x: Pixels, grab: Pixels) {
+        let progress = (mouse_x - self.viewport.left() - grab) / (self.viewport.size.width - self.width);
+        scroll.set_offset(gpui::point(-self.range * progress.clamp(0., 1.), px(0.)));
+    }
+}
+
+#[derive(IntoElement)]
+struct TableViewport {
+    id: String,
+    frame: gpui::Stateful<gpui::Div>,
+    content: AnyElement,
+    palette: Palette,
+    focus: Option<FocusHandle>,
+}
+
+impl RenderOnce for TableViewport {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(ElementId::Name(self.id.clone().into()), cx, |_, _| TableScroll::default());
+        let TableScroll { handle, grab, overflow } = state.read(cx);
+        let overflow = *overflow;
+        let (scroll, drag_grab) = (handle.clone(), grab.clone());
+        let (click_scroll, click_grab) = (handle.clone(), grab.clone());
+        let paint_scroll = handle.clone();
+        let (keyboard, release_grab) = (handle.clone(), grab.clone());
+        let track_id = self.id.clone();
+        let thumb_color = self.palette.text_muted;
+        let track = div()
+            .id(ElementId::Name(self.id.into()))
+            .debug_selector(move || track_id)
+            .flex_none()
+            .h(px(if overflow { 12. } else { 0. }))
+            .bg(c(self.palette.surface))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                if let Some(thumb) = HorizontalThumb::measure(&click_scroll) {
+                    let at = event.position.x - thumb.viewport.left() - thumb.left;
+                    let grab = if at >= px(0.) && at <= thumb.width {
+                        at
+                    } else {
+                        let middle = thumb.width / 2.;
+                        thumb.scroll_to(&click_scroll, event.position.x, middle);
+                        middle
+                    };
+                    click_grab.set(Some(grab));
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                gpui::canvas(
+                    move |_, _, _| HorizontalThumb::measure(&paint_scroll),
+                    move |bounds, thumb, window, cx| {
+                        if overflow != thumb.is_some() {
+                            let overflow = thumb.is_some();
+                            cx.defer(move |cx| {
+                                state.update(cx, |state, cx| {
+                                    state.overflow = overflow;
+                                    cx.notify();
+                                })
+                            });
+                        }
+                        let Some(thumb) = thumb.filter(|_| overflow) else { return };
+                        let origin = bounds.origin + gpui::point(thumb.left, px(3.));
+                        let thumb_bounds = Bounds::new(origin, gpui::size(thumb.width, px(6.)));
+                        let mut fill = gpui::fill(thumb_bounds, ui::ca(thumb_color, if drag_grab.get().is_some() { 0.65 } else { 0.48 }));
+                        fill.corner_radii = px(3.).into();
+                        window.paint_quad(fill);
+                        // Keep dragging after the pointer leaves the track.
+                        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture
+                                && let Some(grab) = drag_grab.get()
+                            {
+                                if event.dragging() {
+                                    thumb.scroll_to(&scroll, event.position.x, grab);
+                                    cx.stop_propagation();
+                                } else {
+                                    drag_grab.set(None);
+                                }
+                                window.refresh();
+                            }
+                        });
+                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, _| {
+                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left && release_grab.take().is_some() {
+                                window.refresh();
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            );
+
+        self.frame
+            .on_key_down(move |event, window, cx| {
+                let key = &event.keystroke;
+                if key.modifiers != gpui::Modifiers::none() || !self.focus.as_ref().is_some_and(|focus| focus.is_focused(window)) {
+                    return;
+                }
+                let direction = match key.key.as_str() {
+                    "left" => 1.,
+                    "right" => -1.,
+                    _ => return,
+                };
+                let range = keyboard.max_offset().width;
+                if range > px(0.) {
+                    let offset = (keyboard.offset().x + px(TABLE_COLUMN_MIN * direction)).clamp(-range, px(0.));
+                    keyboard.set_offset(gpui::point(offset, px(0.)));
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                div()
+                    .id("horizontal-viewport")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_x_scroll()
+                    .track_scroll(handle)
+                    .map(|mut d| {
+                        d.style().restrict_scroll_to_axis = Some(true);
+                        d
+                    })
+                    .child(self.content),
+            )
+            .child(track)
+    }
+}
+
+/// Split panes and virtual row containers fill the available height and manage their own scrolling.
+fn fills_height(n: &Node) -> bool {
     let mut stack = vec![n];
     while let Some(n) = stack.pop() {
-        if n.kind().has_rows() {
+        if n.kind().has_rows() || n.kind() == Kind::Split {
             return true;
         }
         stack.extend(&n.children);
     }
     false
+}
+
+#[derive(IntoElement)]
+struct SplitPanes {
+    id: String,
+    navigator: AnyElement,
+    content: AnyElement,
+    navigator_fills_height: bool,
+    content_fills_height: bool,
+    border: u32,
+}
+
+impl RenderOnce for SplitPanes {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const STACK_AT: f32 = 600.;
+        const NAV_WIDTH: f32 = 220.;
+        const NAV_STACK_MAX_HEIGHT: f32 = 208.;
+        let mode = window.use_keyed_state(ElementId::Name(self.id.clone().into()), cx, |_, _| false);
+        let stacked = *mode.read(cx);
+        // The split's own bounds let narrow docks adapt independently.
+        let measure = gpui::canvas(
+            |bounds, _, _| bounds.size.width < px(STACK_AT),
+            move |_, measured, _, cx| {
+                if measured != stacked {
+                    cx.defer(move |cx| {
+                        mode.update(cx, |value, cx| {
+                            if *value != measured {
+                                *value = measured;
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+        let navigator_id = format!("{}:navigator", self.id);
+        let content_id = format!("{}:content", self.id);
+        let panel = |id: String| div().id(ElementId::Name(id.clone().into())).debug_selector(move || id.clone()).flex().flex_col().min_w_0().min_h_0();
+        let navigator = panel(navigator_id)
+            .flex_none()
+            .border_color(c(self.border))
+            .when(stacked, |d| d.w_full().h(relative(0.42)).max_h(px(NAV_STACK_MAX_HEIGHT)).border_b_1().pb(px(theme::SPACE[4])))
+            .when(!stacked, |d| d.w(px(NAV_WIDTH)).h_full().border_r_1().pr(px(theme::SPACE[4])))
+            .when(!self.navigator_fills_height, |d| d.overflow_y_scroll())
+            .child(self.navigator);
+        let content = panel(content_id).flex_1().when(!self.content_fills_height, |d| d.overflow_y_scroll()).child(self.content);
+        div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .gap(px(theme::SPACE[4]))
+            .when(stacked, |d| d.flex_col())
+            .child(measure)
+            .child(navigator)
+            .child(content)
+    }
 }
 
 /// What every element of one view is drawn with.
@@ -149,22 +411,31 @@ impl Workbench {
         };
         let d = &h.decl;
         let sidebar = d.location == ViewLocation::Sidebar;
-        let header = div()
-            .h(px(layout::VIEW_HEADER_H))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE[2]))
-            .px(px(theme::SPACE[6]))
-            .text_size(px(text::XXS.0))
-            .text_color(c(p.text_muted))
-            .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(if sidebar {
-                crate::i18n::heading(&d.title)
-            } else {
-                d.title.clone()
-            }))
-            .child(div().flex_none().debug_selector(move || format!("ext-view-publisher-{tag}")).child(crate::i18n::tf("by {}", &[&d.publisher()])))
-            .children(self.ext_view_title_menu(id, p, cx));
+        let show_identity = d.shows_identity_header();
+        let title_menu = self.ext_view_title_menu(id, p, cx);
+        let header =
+            (show_identity || title_menu.is_some()).then(|| {
+                div()
+                    .h(px(layout::VIEW_HEADER_H))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE[2]))
+                    .px(px(theme::SPACE[6]))
+                    .text_size(px(text::XXS.0))
+                    .text_color(c(p.text_muted))
+                    .children(show_identity.then(|| {
+                        div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(if sidebar {
+                            crate::i18n::heading(&d.title)
+                        } else {
+                            d.title.clone()
+                        })
+                    }))
+                    .children(show_identity.then(|| {
+                        div().flex_none().debug_selector(move || format!("ext-view-publisher-{tag}")).child(crate::i18n::tf("by {}", &[&d.publisher()]))
+                    }))
+                    .children(title_menu)
+            });
         let draw = Draw { id, tag, h, p: *p };
         let body: AnyElement = match (&h.error, &h.tree) {
             (Some(e), _) => {
@@ -192,7 +463,7 @@ impl Workbench {
                 .into_any_element(),
             (None, Some(tree)) => {
                 let root = self.ext_node(&draw, tree, &Vec::new(), "r", &mut Vec::new(), cx);
-                let grow = holds_rows(tree);
+                let grow = fills_height(tree);
                 div()
                     .id(draw.eid("body"))
                     .flex_1()
@@ -233,7 +504,7 @@ impl Workbench {
                     cx.stop_propagation();
                 }
             })
-            .child(header)
+            .children(header)
             .child(body)
             .into_any_element()
     }
@@ -259,7 +530,7 @@ impl Workbench {
                 .flex_col()
                 .gap(px(space(*gap)))
                 .p(px(space(*pad)))
-                .when(holds_rows(node), |d| d.flex_1().min_h_0())
+                .when(fills_height(node), |d| d.flex_1().min_h_0())
                 .children(children(self, ancestors, cx))
                 .into_any_element(),
             Element::Row { gap, pad } => div()
@@ -269,9 +540,27 @@ impl Workbench {
                 .items_center()
                 .gap(px(space(*gap)))
                 .p(px(space(*pad)))
-                .when(holds_rows(node), |d| d.flex_1().min_h_0())
+                .when(fills_height(node), |d| d.flex_1().min_h_0())
                 .children(children(self, ancestors, cx))
                 .into_any_element(),
+            Element::Split {} => {
+                let [navigator_node, content_node] = node.children.as_slice() else {
+                    return div().into_any_element();
+                };
+                ancestors.push(Kind::Split);
+                let navigator = self.ext_node(draw, navigator_node, &path, &format!("{slot}.0"), ancestors, cx);
+                let content = self.ext_node(draw, content_node, &path, &format!("{slot}.1"), ancestors, cx);
+                ancestors.pop();
+                SplitPanes {
+                    id: format!("ext-view-{}:{slot}:split", draw.tag),
+                    navigator,
+                    content,
+                    navigator_fills_height: fills_height(navigator_node),
+                    content_fills_height: fills_height(content_node),
+                    border: p.border,
+                }
+                .into_any_element()
+            }
             Element::Text { text, tone } => div().min_w_0().text_color(c(tone_color(*tone, p))).child(text.clone()).into_any_element(),
             Element::Heading { text: t, level } => {
                 let size = match level {
@@ -312,7 +601,10 @@ impl Workbench {
                 let b = focus_ring(
                     div()
                         .id(draw.eid(slot))
+                        .debug_selector(|| format!("ext-view-{}:button:{}", draw.tag, path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/")))
                         .flex_none()
+                        .min_w_0()
+                        .max_w_full()
                         .min_h(px(26.))
                         .px(px(theme::SPACE[4]))
                         .flex()
@@ -322,7 +614,7 @@ impl Workbench {
                         .bg(c(bg))
                         .text_color(c(fg))
                         .children(glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg)))
-                        .child(label.clone()),
+                        .child(div().min_w_0().truncate().child(label.clone())),
                     p,
                 );
                 if *disabled {
@@ -335,15 +627,21 @@ impl Workbench {
                     .on_click(cx.listener(move |this, _, w, cx| this.ext_view_click(&view, path.clone(), w, cx)))
                     .into_any_element()
             }
-            Element::TextInput { label, disabled, multiline, .. } => {
+            Element::TextInput { label, disabled, .. } | Element::CodeInput { label, disabled, .. } => {
+                let code = node.kind() == Kind::CodeInput;
+                let multiline = matches!(node.element, Element::TextInput { multiline: true, .. });
                 let field = draw.h.fields.get(&path).map(|(f, _)| f.clone());
                 let input = match field {
                     Some(f) if !*disabled => ui::input_box(draw.eid(slot), p, p.bg, false)
-                        .when(*multiline, |d| d.h_auto().min_h(px(56.)).py(px(theme::SPACE[2])))
+                        .when(multiline, |d| d.h_auto().min_h(px(56.)).py(px(theme::SPACE[2])))
+                        .when(code, |d| d.h_auto().px_0())
                         .child(f)
                         .into_any_element(),
                     _ => ui::input_box(draw.eid(slot), p, p.surface, false)
                         .opacity(0.6)
+                        .when(code, |d| {
+                            d.h(px(crate::input::CODE_VIEW_HEIGHT + 2.)).items_start().py(px(theme::SPACE[2])).overflow_hidden().font_family(ui::MONO_FONT)
+                        })
                         .child(draw.h.state.get(&path).map(|s| s.text.clone()).unwrap_or_default())
                         .into_any_element(),
                 };
@@ -355,6 +653,7 @@ impl Workbench {
                     .child(input)
                     .into_any_element()
             }
+            Element::CodeSuggestions { .. } => div().into_any_element(),
             Element::Checkbox { label, disabled, .. } => {
                 let checked = draw.h.state.get(&path).is_some_and(|s| s.checked);
                 let b = focus_ring(
@@ -559,35 +858,22 @@ impl Workbench {
             Kind::Tree => tree_rows(node, st).len(),
             _ => node.children.len(),
         };
-        let header = match &node.element {
-            Element::Table { columns, .. } => Some(
-                div()
-                    .flex()
-                    .flex_none()
-                    .h(px(layout::ROW_H))
-                    .items_center()
-                    .gap(px(theme::SPACE[3]))
-                    .px(px(theme::SPACE[2]))
-                    .border_b_1()
-                    .border_color(c(p.border))
-                    .text_size(px(text::XS.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(c(p.text_muted))
-                    .children(columns.iter().map(|h| div().flex_1().min_w_0().truncate().child(h.clone()))),
-            ),
-            _ => None,
-        };
         let (view, rows_path) = (draw.id.to_string(), path.clone());
         let mut ancestors = ancestors.to_vec();
         ancestors.push(kind);
         let tag = draw.tag;
         let list_slot = slot.to_string();
+        let tracks = match &node.element {
+            Element::Table { columns, .. } => Some(table_columns(columns, &node.children)),
+            _ => None,
+        };
+        let row_tracks = tracks.clone();
         let list = uniform_list(
             draw.eid(&format!("{slot}:rows")),
             count,
             cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let n = range.len();
-                let rows = this.ext_row_range(&view, tag, &rows_path, &list_slot, &ancestors, range, window, cx);
+                let rows = this.ext_row_range(&view, tag, &rows_path, &list_slot, &ancestors, row_tracks.as_deref(), range, window, cx);
                 this.cfg.exts.views.built_rows.insert(rows_path.clone(), n);
                 rows
             }),
@@ -595,22 +881,67 @@ impl Workbench {
         .when_some(draw.h.scroll.get(&path), |l, s| l.track_scroll(s.clone()))
         .flex_1()
         .min_h(px(layout::ROW_H * (count.clamp(1, 3) as f32)));
-        let (v1, p1) = (draw.id.to_string(), path.clone());
-        focus_ring(div().id(draw.eid(&format!("{slot}:box"))), p)
+        let (v1, p1) = (draw.id.to_string(), path);
+        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), p)
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .rounded(px(theme::radius::SM))
-            .when_some(focus, |d, f| d.track_focus(&f))
+            .when_some(focus.clone(), |d, f| d.track_focus(&f))
             .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, w, cx| {
                 if this.ext_rows_key(&v1, &p1, &ev.keystroke, w, cx) {
                     cx.stop_propagation();
                 }
-            }))
-            .children(header)
-            .child(list)
-            .into_any_element()
+            }));
+        let (Element::Table { columns, .. }, Some(tracks)) = (&node.element, tracks) else {
+            return frame.child(list).into_any_element();
+        };
+
+        let width = px(columns.len() as f32 * TABLE_COLUMN_MIN + columns.len().saturating_sub(1) as f32 * TABLE_COLUMN_GAP + 2. * (TABLE_SIDE_PADDING + 1.));
+        let tag = draw.tag;
+        let header = div()
+            .flex()
+            .flex_none()
+            .h(px(layout::ROW_H))
+            .items_center()
+            .gap(px(TABLE_COLUMN_GAP))
+            .px(px(TABLE_SIDE_PADDING + 1.))
+            .border_b_1()
+            .border_color(c(p.border))
+            .bg(c(p.surface))
+            .text_size(px(text::XS.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(c(p.text_muted))
+            .children(
+                columns
+                    .iter()
+                    .zip(tracks.iter())
+                    .enumerate()
+                    .map(|(i, (label, track))| table_cell(*track).debug_selector(|| format!("ext-view-{tag}:{slot}:header:{i}")).child(label.clone())),
+            );
+        // One horizontal viewport keeps the stationary header and the virtual rows on the same column tracks.
+        // The list handles vertical scrolling within it.
+        TableViewport {
+            id: format!("ext-view-{tag}:{slot}:table-scrollbar"),
+            frame: frame.min_w_0(),
+            content: div()
+                .w_full()
+                .min_w(width)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(header)
+                .child(list.map(|mut l| {
+                    l.style().restrict_scroll_to_axis = Some(true);
+                    l
+                }))
+                .into_any_element(),
+            palette: *p,
+            focus,
+        }
+        .into_any_element()
     }
 
     /// Rows `range` of the list, table or tree at `path`.
@@ -622,6 +953,7 @@ impl Workbench {
         path: &KeyPath,
         slot: &str,
         ancestors: &[Kind],
+        table_tracks: Option<&[TableColumn]>,
         range: std::ops::Range<usize>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -639,7 +971,8 @@ impl Workbench {
                 | Element::Table { selection: Selection::None, .. }
                 | Element::Tree { selection: Selection::None, .. }
         );
-        let tree = (node.kind() == Kind::Tree).then(|| tree_rows(node, st));
+        let kind = node.kind();
+        let tree = (kind == Kind::Tree).then(|| tree_rows(node, st));
         let mut out = Vec::with_capacity(range.len());
         for ix in range {
             let row_base = |selected: bool| {
@@ -656,7 +989,9 @@ impl Workbench {
                     .cursor_pointer()
                     .when(selected, |d| d.bg(c(if focused { ui::focused_selection(&p) } else { p.surface_active })))
                     .when(!selected, |d| d.hover(|d| d.bg(c(p.surface_hover))))
-                    .when(focused && ix == cursor, |d| d.border_1().border_color(c(p.focus_ring)))
+                    .when(kind == Kind::Table || (focused && ix == cursor), |d| {
+                        d.border_1().border_color(ui::ca(p.focus_ring, if focused && ix == cursor { 1. } else { 0. }))
+                    })
             };
             let mut anc = ancestors.to_vec();
             let el = match &tree {
@@ -664,18 +999,17 @@ impl Workbench {
                     let Some(row) = node.children.get(ix) else { continue };
                     let key = row.key.clone().unwrap_or_else(|| Key::new(""));
                     let selected = st.is_some_and(|s| s.selected.contains(&key));
-                    let cells: Vec<AnyElement> = if node.kind() == Kind::Table {
+                    let cells: Vec<AnyElement> = if let Some(tracks) = table_tracks {
                         anc.push(Kind::Row);
                         let mut rp = path.clone();
                         rp.push(key.clone());
                         row.children
                             .iter()
+                            .zip(tracks)
                             .enumerate()
-                            .map(|(i, cell)| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
+                            .map(|(i, (cell, track))| {
+                                table_cell(*track)
+                                    .debug_selector(|| format!("ext-view-{tag}:{slot}:cell:{ix}:{i}"))
                                     .child(self.ext_node(&draw, cell, &rp, &format!("{slot}:{ix}.{i}"), &mut anc, cx))
                                     .into_any_element()
                             })
@@ -685,7 +1019,7 @@ impl Workbench {
                     };
                     let (view, lp) = (id.to_string(), path.clone());
                     row_base(selected)
-                        .gap(px(theme::SPACE[3]))
+                        .gap(px(TABLE_COLUMN_GAP))
                         .children(cells)
                         .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
                             this.ext_view_move_cursor(&view, &lp, ix, cx);

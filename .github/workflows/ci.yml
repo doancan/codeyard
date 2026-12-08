@@ -28,27 +28,62 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether a pull request changes anything that is built or tested. One that only touches documentation (docs/, Markdown, the
+  # changelog) skips clippy, the Linux tests and the Windows build check; the gates below count a skip as passing. fast-checks
+  # (formatting, architecture and the documentation checks) always run. A push, a schedule or a manual run always builds.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          # GitHub lists at most 3000 files: a pull request that large builds.
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          code=$(printf '%s\n' "$files" | grep -Ev '^(docs/.*|.*\.md)$' | grep -c . || true)
+          echo "$count changed files, $code outside the documentation"
+          if [ "$count" -ge 3000 ] || [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+
   # The check branch protection asks for: what a pull request waits for besides Windows and the dependency gates. The tests are
   # advisory there (see the top of this file); `release-ready` is what holds main back. clippy runs on Linux for a pull request
   # (plentiful runners; the macOS ones queue) and on macOS as well on every push, which lints the code only macOS builds.
   lint:
-    needs: [clippy-linux, fast-checks]
+    needs: [changes, clippy-linux, fast-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require clippy, formatting, and the architecture and documentation checks
         env:
+          CHANGES: ${{ needs.changes.result }}
           CLIPPY: ${{ needs.clippy-linux.result }}
           FAST: ${{ needs.fast-checks.result }}
         run: |
+          # A skip counts only when the changes job said there was nothing to build (not when it failed).
+          test "$CHANGES" = success
           echo "clippy: $CLIPPY; formatting, architecture and documentation: $FAST"
-          test "$CLIPPY" = success
+          case "$CLIPPY" in success|skipped) ;; *) exit 1 ;; esac
           test "$FAST" = success
 
   # clippy for the workspace on Linux: libraries and binaries on a pull request, test code too on a push.
+  # On the self-hosted runner (ci05, a build directory that survives between runs) for this repository's own branches and pushes; a
+  # pull request from a fork runs on a hosted runner instead, so no fork code reaches the maintainer's machine.
   clippy-linux:
-    runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
@@ -57,16 +92,25 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
+        if: runner.environment != 'self-hosted'
         with:
           shared-key: ci-linux-clippy
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+      # The checkout removes untracked files, so `target` is a link to a folder outside the workspace that keeps the build state.
+      - name: Persistent build directory
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$HOME/.cache/codeyard-ci/clippy"
+          ln -sfn "$HOME/.cache/codeyard-ci/clippy" target
       - name: GPUI build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config git \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
-            libfontconfig-dev libfreetype-dev libwayland-dev libvulkan-dev
+          deps="build-essential pkg-config git libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev libfreetype-dev libwayland-dev libvulkan-dev"
+          missing=""
+          for d in $deps; do dpkg -s "$d" >/dev/null 2>&1 || missing="$missing $d"; done
+          [ -n "${missing// /}" ] || exit 0
+          sudo -n true 2>/dev/null || { echo "::error::missing packages ($missing) and no passwordless sudo: run 'sudo apt-get install -y $deps' on the runner once"; exit 1; }
+          sudo -n apt-get update
+          sudo -n apt-get install -y --no-install-recommends $deps
       # Our crates only: the patched copies under vendor/ are not linted.
       # --keep-going: every finding of a run is reported, not only the first.
       - run: cargo clippy --locked --workspace --keep-going -- -D warnings
@@ -74,8 +118,8 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
         if: github.event_name != 'pull_request'
 
-  # Formatting, the architecture and documentation checks: no compiler and no GPUI needed, so a Linux runner has them done
-  # in under a minute while clippy is still building.
+  # The usual PR gate checks formatting, architecture, documentation and release verification
+  # while clippy is building. These checks need neither GPUI nor signing credentials.
   fast-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -88,6 +132,16 @@ jobs:
       - run: scripts/arch-check.sh   # also checks the vendor patches (scripts/check-gpui-patches.sh)
       - run: scripts/docs-check.sh
       - run: cargo fmt --all --check
+      - name: Test signed package evidence and notarization orchestration
+        run: |
+          python3 -I -B scripts/test-verify-database-release-evidence.py
+          python3 -I -B scripts/test-verify-database-pilot-history.py
+          python3 -I -B scripts/test-capture-database-pilot-heads.py
+          python3 -I -B scripts/test-find-prebuilt.py
+          python3 -I -B scripts/test-database-saved-sql-smoke.py
+          python3 -I -B scripts/test-macos-notarization.py
+          pwsh -NoLogo -NoProfile -NonInteractive -File scripts/test-windows-predecessor-verification.ps1
+          python3 -I -B scripts/test-windows-mysql-recovery-download.py
 
   # clippy on macOS, on every push (not on a pull request: see `lint`): it lints what only macOS builds, test code included.
   macos-lint:
@@ -118,7 +172,8 @@ jobs:
   # queues behind every other run); macos-tests runs the same tests on macOS on every push. The test binary is built
   # incrementally from the state the last push to develop saved (`linux-incremental`), so a pull request compiles what it changed.
   linux-shard:
-    if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'develop')
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'develop')
     strategy:
       fail-fast: false
       matrix:
@@ -195,7 +250,9 @@ jobs:
   macos-tests:
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
-    timeout-minutes: 60
+    # The workspace tests take about 35 minutes; the two database verification steps after them compile the application once more
+    # (about 15 minutes) and run the native fixtures. 60 minutes cancelled the job in the middle of the last step.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
@@ -220,6 +277,76 @@ jobs:
           CODEYARD_TEST_TIMEOUT_SCALE: "3"
           # Code extensions run in codeyard-exthost inside the OS sandbox, which this runner has: their tests must run.
           CODEYARD_REQUIRE_TOOLS: codeyard-exthost
+      - name: Verify native SQLite recovery jobs
+        env:
+          CODEYARD_TEST_RECOVERY_SCHEDULE: "1"
+          CODEYARD_REQUIRE_TOOLS: native-recovery-schedule-fixture
+        run: |
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          # The test binary the step above built. `-p app` would resolve the features of the dependencies differently from
+          # `--workspace` and build gpui and the whole application again (about half an hour on a hosted runner).
+          cargo test --locked --workspace --no-run --message-format=json > "$fixture/app-tests.json"
+          binary=$(python3 - "$fixture/app-tests.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as report:
+              entries = (json.loads(line) for line in report if line.startswith("{"))
+              binary, = [entry["executable"] for entry in entries
+                         if entry.get("target", {}).get("name") == "codeyard" and entry.get("profile", {}).get("test")
+                         and entry.get("executable")]
+          print(binary)
+          PY
+          )
+          for scenario in \
+            bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselected \
+            recovery_jobs_menu_creates_queues_and_reports_a_backup \
+            recovery_scheduler_publishes_verified_sqlite_without_opening_database_manager \
+            native_database_backs_up_and_restores_sqlite_into_a_new_file; do
+            export CODEYARD_STATE_DIR="$fixture/$scenario/state" CODEYARD_CONFIG_DIR="$fixture/$scenario/config"
+            mkdir -p "$CODEYARD_STATE_DIR" "$CODEYARD_CONFIG_DIR"
+            "$binary" "$scenario" --test-threads=1
+          done
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: extensions/database/driver/go.sum
+      - name: Verify managed database audit, SSH and client certificates
+        env:
+          GOTOOLCHAIN: local
+          TMPDIR: /tmp
+        run: |
+          brew list --versions postgresql@17 >/dev/null || brew install postgresql@17
+          export CODEYARD_TEST_PG_BIN="$(brew --prefix postgresql@17)/bin"
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          cargo test --locked --workspace --no-run --message-format=json > "$fixture/app-tests.json"
+          binary=$(python3 - "$fixture/app-tests.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as report:
+              entries = (json.loads(line) for line in report if line.startswith("{"))
+              binary, = [entry["executable"] for entry in entries
+                         if entry.get("target", {}).get("name") == "codeyard" and entry.get("profile", {}).get("test")
+                         and entry.get("executable")]
+          print(binary)
+          PY
+          )
+          scripts/build-database-driver.sh "$(dirname "$binary")"
+          CODEYARD_TEST_MACOS_PASSWORD_ROTATION_KEYCHAIN=1 \
+            CODEYARD_REQUIRE_TOOLS=native-postgres-password-fixture,codeyard-database-driver \
+            scripts/test-native-postgres-recovery.sh "$binary" saved_postgres_password_rotation_preserves_profile_and_scheduled_backup \
+            --nocapture --test-threads=1
+          (cd extensions/database/driver && go build -mod=readonly -trimpath -o "$fixture/codeyard-audit-receiver" ./cmd/codeyard-audit-receiver)
+          scripts/test-native-database-audit.py "$binary" "$fixture/codeyard-audit-receiver"
+          CODEYARD_REQUIRE_TOOLS=native-database-ssh-fixture scripts/test-native-database-ssh.py \
+            "$binary" native_workspace_connects_to_tls_databases_via_trusted_ssh_bastion --nocapture --test-threads=1
+          CODEYARD_REQUIRE_TOOLS=native-database-client-certificate-fixture scripts/test-native-database-client-connection.py \
+            --command "$binary" native_workspace_reads_with_a_tls_client_certificate --nocapture --test-threads=1
+          "$binary" client_identity_vault_round_trips_in_scoped_macos_keychain --ignored --nocapture --test-threads=1
+          cargo build --locked --workspace --bin codeyard
+          install -m 755 "$(dirname "$binary")/codeyard-database-driver" target/debug/codeyard-database-driver
+          scripts/test-native-database-client-connection.py target/debug/codeyard
 
   # Dependency gate: licences, known vulnerabilities, yanked versions, sources (deny.toml).
   deny:
@@ -307,8 +434,9 @@ jobs:
   # never runs code from a fork: a pull request from another repository is skipped (the runner is a machine of the maintainer's).
   linux-tests:
     # Not for the pull request from develop into main: develop's own full run already tested the same commit.
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, ci05]
+    needs: [changes]
+    if: ${{ needs.changes.outputs.code == 'true' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
@@ -328,8 +456,15 @@ jobs:
           sudo -n true 2>/dev/null || { echo "::error::ci05 has no C toolchain and no passwordless sudo: run 'sudo apt-get install -y build-essential pkg-config git python3-pip' on it once"; exit 1; }
           sudo -n apt-get update
           sudo -n apt-get install -y --no-install-recommends build-essential pkg-config git python3-pip
+      # A hosted runner (CI_LINUX_RUNNER) starts empty, so the build state comes from the cache that pushes to develop and main save.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
+        if: runner.environment != 'self-hosted'
+        with:
+          shared-key: ci-linux-tests
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
       # The checkout removes untracked files, so `target` is a link to a folder outside the workspace that keeps the build state.
       - name: Persistent build directory
+        if: runner.environment == 'self-hosted'
         run: |
           mkdir -p "$HOME/.cache/codeyard-ci/linux-tests"
           ln -sfn "$HOME/.cache/codeyard-ci/linux-tests" target
@@ -418,19 +553,23 @@ jobs:
   # The check branch protection asks for: does everything still compile and pass clippy on Windows (about three minutes
   # with the warm cache). The native tests and the standalone build run in the nightly and manual runs.
   windows:
-    needs: [windows-check]
+    needs: [changes, windows-check]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require the Windows build check
         env:
+          CHANGES: ${{ needs.changes.result }}
           RESULT: ${{ needs.windows-check.result }}
         run: |
+          test "$CHANGES" = success
           echo "Windows build check: $RESULT"
-          test "$RESULT" = success
+          case "$RESULT" in success|skipped) ;; *) exit 1 ;; esac
 
   windows-check:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022
     timeout-minutes: 25
     steps:

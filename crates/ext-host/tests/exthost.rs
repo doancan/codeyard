@@ -57,6 +57,7 @@ fn hello(dir: &Path, compiled: &Path, sha: [u8; 32], granted: &[&str], untrusted
             platform: Platform::Linux,
             remote: false,
             workspace_trusted: !untrusted,
+            workspace_host_id: None,
         },
         settings: vec![("interval".into(), Some("60".into()))],
         folders: vec!["file:///work".into()],

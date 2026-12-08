@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""Run managed Linux workloads with QEMU and the Codeyard guest agent."""
+from contextlib import ExitStack
+import ctypes
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import select
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+BASE = Path(__file__).resolve().parent
+ENGINE = BASE / "codeyard-runtime-engine"
+
+
+def usb_devices(bus=Path("/sys/bus/usb/devices")):
+    devices = []
+    if not bus.exists():
+        return devices
+    for port in sorted(bus.iterdir()):
+        try:
+            vendor = (port / "idVendor").read_text().strip()
+            product = (port / "idProduct").read_text().strip()
+        except FileNotFoundError:
+            # Interface entries lack device descriptors. A device can also unplug here.
+            continue
+        try:
+            name = (port / "product").read_text(errors="replace").strip()
+        except FileNotFoundError:
+            name = ""
+        try:
+            attachable = (port / "bDeviceClass").read_text().strip() != "09"
+        except FileNotFoundError:
+            attachable = False
+        devices.append(dict(id=port.name, vendorID=vendor, productID=product, name=name, attachable=attachable))
+    return devices
+
+
+def list_usb(args):
+    if args[:1] == ["list"]:
+        args = args[1:]
+    if args not in ([], ["--json"]):
+        sys.exit("usage: codeyard-runtime usb [list] [--json]")
+    devices = usb_devices()
+    if args:
+        print(json.dumps(devices))
+    elif devices:
+        print("PORT\tVID:PID\tNAME")
+        for device in devices:
+            name = "".join(c if c.isprintable() else " " for c in device["name"])
+            print(f"{device['id']}\t{device['vendorID']}:{device['productID']}\t{name}")
+    else:
+        print("No USB devices found.")
+
+
+def prepare_initrd(guest, stage, entries, shared=False, amd64=False):
+    overlay = stage / "overlay"
+    overlay.mkdir()
+    for name, data in entries.items():
+        (overlay / name).write_text(data)
+    initrd = stage / "initrd"
+    shutil.copyfile(guest / "initramfs", initrd)
+    with initrd.open("ab") as output:
+        output.write(bytes(-output.tell() % 4))
+        if amd64:
+            with (guest / "amd64-initramfs").open("rb") as emulator:
+                shutil.copyfileobj(emulator, output)
+        if shared:
+            with (guest / "shared-initramfs").open("rb") as runc:
+                shutil.copyfileobj(runc, output)
+        subprocess.run(["cpio", "--quiet", "-o", "-H", "newc"], cwd=overlay,
+                       input="\n".join(entries) + "\n", text=True, stdout=output, check=True)
+    return initrd
+
+
+def writable_disk(directory, size=2 << 30):
+    disk = directory / "ext4.disk"
+    if not disk.exists():
+        with tempfile.NamedTemporaryFile(dir=directory) as temp:
+            temp.truncate(size)
+            mkfs = shutil.which("mke2fs") or shutil.which("mke2fs", path="/usr/sbin:/sbin")
+            if not mkfs:
+                raise FileNotFoundError("mke2fs is required to create the writable disk (install e2fsprogs)")
+            subprocess.run([mkfs, "-q", "-F", "-t", "ext4", temp.name], check=True)
+            os.link(temp.name, disk)
+    return disk
+
+
+def drive(args, disk, name, readonly, snapshot=False):
+    if snapshot:
+        # ext4 can replay a journal even for a read-only mount. Keep any replay
+        # writes in QEMU's temporary overlay and leave the source disk intact.
+        path = str(disk).replace(",", ",,")
+        args.extend(["-drive", f"if=none,id={name},format=raw,file={path},snapshot=on",
+                     "-device", "virtio-blk-pci,drive=" + name])
+        return
+    block = {"driver": "raw", "node-name": name, "read-only": readonly,
+             "file": {"driver": "file", "filename": str(disk)}}
+    args.extend(["-blockdev", json.dumps(block), "-device", "virtio-blk-pci,drive=" + name])
+
+
+def run_guest(stage, cli):
+    guest = BASE / "guest"
+    env, forwards, mounts = [], [], []
+    while cli and cli[0] in ("-e", "-p", "-v"):
+        flag, value = cli[:2]
+        del cli[:2]
+        if flag == "-e":
+            env.append(value)
+        elif flag == "-v":
+            parts = value.split(":")
+            if len(parts) not in (2, 3) or (len(parts) == 3 and parts[2] not in ("ro", "rw")):
+                raise ValueError("expected SOURCE:/destination[:ro|rw]")
+            source, dest = parts[:2]
+            if not dest.startswith("/") or Path(dest) == Path("/") or ".." in Path(dest).parts:
+                raise ValueError("invalid mount destination")
+            mounts.append((source, dest, len(parts) == 3 and parts[2] == "ro"))
+        else:
+            ports, _, protocol = value.partition("/")
+            protocol = protocol or "tcp"
+            if protocol not in ("tcp", "udp"):
+                raise ValueError("expected TCP or UDP")
+            host, dest = map(int, ports.split(":"))
+            if not (0 < host <= 65535 and 0 < dest <= 65535):
+                raise ValueError("invalid published port binding")
+            forwards.append(f"hostfwd={protocol}:127.0.0.1:{host}-:{dest}")
+    if not cli or cli[0].startswith("-"):
+        raise ValueError("expected an image and supported run options")
+    image = json.loads(subprocess.check_output([ENGINE, "image", cli[0]]))
+    arch = image.get("Architecture") or "arm64"
+    if arch not in ("arm64", "amd64"):
+        raise ValueError(f"unsupported Linux image architecture: {arch}")
+    config = image.get("Config") or {}
+    overrides = json.loads(os.environ.get("CODEYARD_RUNTIME_OVERRIDES", "{}"))
+    config.update({k: v for k, v in overrides.items() if v is not None and v != ""})
+    entries = {"codeyard-args": "set -- " + shlex.join(cli) + "\n",
+               "codeyard-env.json": json.dumps(env), "image-config.json": json.dumps(config),
+               "codeyard-setup": """setup_workload_cgroup
+setup_workload_terminal
+"""}
+    if os.environ.get("CODEYARD_RUNTIME_ARCHIVE_ONLY") == "1":
+        entries["codeyard-archive-only"] = "serial-control"
+    kubernetes = os.environ.get("CODEYARD_RUNTIME_K3S") == "1"
+    if kubernetes or os.environ.get("CODEYARD_RUNTIME_BUILDER") == "1":
+        entries["codeyard-setup"] += "mount -t cgroup2 none /workload/sys/fs/cgroup\n"
+    machine_init = os.environ.get("CODEYARD_RUNTIME_MACHINE_INIT")
+    if machine_init in ("openrc", "systemd"):
+        entries["codeyard-setup"] += "chroot /workload /bin/sh -ec 'mkdir -p /run && mount -t tmpfs -o mode=0755,nodev,nosuid tmpfs /run'\n"
+    if kubernetes:
+        entries["codeyard-setup"] += "setup_kubernetes\n"
+    shm_size = int(os.environ.get("CODEYARD_RUNTIME_SHM_SIZE", 0))
+    if shm_size > 0:
+        entries["codeyard-shm-size"] = str(shm_size)
+    limit = int(os.environ.get("CODEYARD_RUNTIME_MEMORY", 0))
+    if limit > 0:
+        entries["codeyard-memory-limit"] = str(limit)
+    cpu_weight = int(os.environ.get("CODEYARD_RUNTIME_CPU_WEIGHT", 0))
+    if cpu_weight > 0:
+        entries["codeyard-cpu-weight"] = str(cpu_weight)
+    cpu_quota = int(os.environ.get("CODEYARD_RUNTIME_CPU_QUOTA", 0))
+    if cpu_quota > 0:
+        entries["codeyard-cpu-quota"] = str(cpu_quota)
+    pids_limit = int(os.environ.get("CODEYARD_RUNTIME_PIDS_LIMIT", 0))
+    if pids_limit > 0:
+        entries["codeyard-pids-limit"] = str(pids_limit)
+    # BuildKit uses the arm64 guest with both workload architectures enabled.
+    builder = os.environ.get("CODEYARD_RUNTIME_BUILDER") == "1"
+    x86 = arch == "amd64" and not builder and (guest / "x86_64/Image").is_file()
+    if x86:
+        guest = guest / "x86_64"
+    args, resources = qemu_args(kubernetes, x86=x86)
+    if not kubernetes and os.environ.get("CODEYARD_RUNTIME_BUILDER") != "1":
+        add_usb_controller(args)
+        entries["codeyard-setup"] += "setup_workload_usb\n"
+    network_fds = ()
+    if os.environ.get("CODEYARD_RUNTIME_DEFAULT_NAT") == "1":
+        entries["codeyard-default-nat"] = ""
+    ports_config = os.environ.get("CODEYARD_RUNTIME_PROJECT_PORTS")
+    if os.environ.get("CODEYARD_RUNTIME_NETWORK_NONE") == "1" and ports_config is None:
+        entries["codeyard-offline"] = ""
+    else:
+        nat = ["user", "id=nat", *forwards]
+        if ports_config is not None:
+            nat.append("net=" + os.environ["CODEYARD_RUNTIME_PROJECT_NAT"])
+        device = "virtio-net-pci,netdev=nat,romfile="
+        if kubernetes:
+            device += ",mac=" + os.environ["CODEYARD_RUNTIME_CLUSTER_MAC"]
+        args += ["-netdev", ",".join(nat), "-device", device]
+        if ports_config is not None:
+            network_fds = (3,)  # Engine's connected Ethernet datagram socket.
+            args += ["-netdev", "dgram,id=project,local.type=fd,local.str=3",
+                     "-device", "virtio-net-pci,netdev=project,romfile="]
+            dns = os.environ["CODEYARD_RUNTIME_HOSTS"].replace(",", ",,")
+            args += ["-fsdev", f"local,id=dns,path={dns},security_model=mapped-xattr,readonly=on",
+                     "-device", "virtio-9p-pci,fsdev=dns,mount_tag=projectdns"]
+            entries["codeyard-project-hosts"] = ""
+            entries["codeyard-project-ports"] = ports_config
+            entries["codeyard-setup"] += """/sbin/modprobe 8021q
+/codeyard-agent setup-project-networks
+/sbin/modprobe 9pnet_virtio
+/sbin/modprobe 9p
+/codeyard-agent mount9p projectdns /run/codeyard-net ro
+/codeyard-agent setup-project-hosts
+"""
+    if image.get("Disk"):
+        entries["codeyard-image-disk"] = ""
+        drive(args, image["Disk"], "image", True)
+    root_volume = Path(os.environ["CODEYARD_RUNTIME_ROOT_VOLUME"])
+    with ExitStack() as locks:
+        lock = locks.enter_context((root_volume / ".lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        size = (8 if kubernetes else max(2, resources.get("diskGiB", 2))) << 30
+        disk = writable_disk(root_volume, size)
+        if not kubernetes:
+            entries["codeyard-root-bytes"] = str(size)
+            if disk.stat().st_size < size:
+                with disk.open("r+b") as image_file:
+                    image_file.truncate(size)
+        drive(args, disk, "rootdisk", False)
+        entries["codeyard-root"] = "fresh_root=0\nroot_device=/dev/" + ("vdb" if image.get("Disk") else "vda") + "\n"
+        archive_storage = []
+        def storage_step(command):
+            entries["codeyard-setup"] += command
+            archive_storage.append(command)
+
+        disk_index = 2 if image.get("Disk") else 1
+        devices = {}
+        for index, (source, dest, readonly) in enumerate(mounts):
+            mode = "ro" if readonly else "rw"
+            subpath = overrides.get("CodeyardVolumeSubpaths", {}).get(dest, "")
+            if Path(source).is_absolute():
+                folder = Path(source).resolve(strict=True)
+                if not folder.is_dir():
+                    raise ValueError("bind source must be an existing directory")
+                tag = f"share{index}"
+                path = str(folder).replace(",", ",,")
+                # Homes and host-backed volumes expose native Unix links on both sides.
+                model = "mapped-xattr"
+                if dest == os.environ.get("CODEYARD_RUNTIME_MACHINE_HOME") or dest in overrides.get("CodeyardHostVolumes", []):
+                    model = "passthrough" if os.geteuid() == 0 else "none"
+                args += ["-fsdev", f"local,id={tag},path={path},security_model={model},readonly={'on' if readonly else 'off'}",
+                         "-device", f"virtio-9p-pci,fsdev={tag},mount_tag={tag}"]
+                subarg = " " + shlex.quote(subpath) if subpath else ""
+                storage_step(f"/sbin/modprobe 9pnet_virtio\n/sbin/modprobe 9p\n/codeyard-agent mount9p {tag} {shlex.quote(dest)} {mode}{subarg} || exit 125\n")
+            else:
+                if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", source):
+                    raise ValueError("invalid volume name")
+                disk_readonly = all(ro for name, _, ro in mounts if name == source)
+                if source not in devices:
+                    directory = Path(os.environ["CODEYARD_RUNTIME_STORE"]) / "volumes" / source
+                    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    lock = locks.enter_context((directory / ".lock").open("a"))
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if disk_index > 25:
+                        raise ValueError("too many volume disks")
+                    devices[source] = "/dev/vd" + chr(ord("a") + disk_index)
+                    disk_index += 1
+                    drive(args, writable_disk(directory), f"volume{index}", disk_readonly, snapshot=disk_readonly)
+                device = devices[source]
+                if readonly and not disk_readonly:
+                    mode = "bind-ro"
+                storage_step(f"/codeyard-agent volume {device} {shlex.quote(dest)} {mode} {shlex.quote(subpath)} || exit 125\n")
+        inbox = os.environ.get("CODEYARD_RUNTIME_INBOX")
+        if inbox:
+            path = inbox.replace(",", ",,")
+            args += ["-fsdev", f"local,id=inbox,path={path},security_model=mapped-xattr",
+                     "-device", "virtio-9p-pci,fsdev=inbox,mount_tag=inbox"]
+            entries["codeyard-inbox-setup"] = """/sbin/modprobe 9pnet_virtio
+/sbin/modprobe 9p
+mkdir -p /inbox
+mount -t 9p -o trans=virtio,version=9p2000.L,nodev,nosuid,noexec inbox /inbox
+/codeyard-agent import-inbox
+umount /inbox
+"""
+            storage_step(". /codeyard-inbox-setup\n")
+        if overrides.get("CodeyardNFSVolumes"):
+            storage_step("/codeyard-agent mount-nfs || exit 125\n")
+        if overrides.get("CodeyardBindFiles"):
+            storage_step("/codeyard-agent mount-files || exit 125\n")
+        if "codeyard-archive-only" in entries:
+            entries["codeyard-archive-storage"] = "".join(archive_storage)
+        if config.get("CodeyardTmpfs"):
+            entries["codeyard-setup"] += "/codeyard-agent mount-tmpfs || exit 125\n"
+        if os.environ.get("CODEYARD_RUNTIME_READONLY_ROOT") == "1":
+            entries["codeyard-setup"] += "seal_workload_root || exit 125\n"
+            entries["codeyard-readonly-root"] = ""
+        if machine_init == "systemd":
+            entries["codeyard-systemd-control"] = "serial-control"
+        else:
+            entries["codeyard-setup"] += "/codeyard-agent serial-control &\n"
+        if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
+            entries["codeyard-file-port"] = ""
+        initrd = prepare_initrd(guest, stage, entries, amd64=not x86 and (arch == "amd64" or builder))
+        return launch(args, resources.get("swapMiB", 0), stage, initrd, network_fds, os.environ["CODEYARD_RUNTIME_CONTROL"], kernel=guest / "Image")
+
+
+def qemu_args(kubernetes=False, x86=False):
+    machine = "x86_64" if x86 else "aarch64"
+    args = ["qemu-system-" + machine, "-nodefaults", "-display", "none", "-no-reboot",
+            "-object", "rng-random,id=entropy,filename=/dev/urandom", "-device", "virtio-rng-pci,rng=entropy"]
+    accelerated = platform.machine() == machine and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    board = "q35" if x86 else "virt"
+    cpu = "max" if x86 else "cortex-a72"
+    resources = {"cpus": 2, "memoryMiB": 3072} if kubernetes else json.loads(
+        subprocess.check_output([ENGINE, "vm-settings"]))
+    args += ["-machine", board + ",accel=" + ("kvm" if accelerated else "tcg"),
+             "-cpu", "host" if accelerated else cpu, "-m", str(resources["memoryMiB"]), "-smp", str(resources["cpus"])]
+    return args, resources
+
+
+def add_usb_controller(args):
+    args += ["-device", "qemu-xhci,id=cyusb", "-qmp", "unix:../usb.sock,server=on,wait=off"]
+
+
+def shared_guest(stage, control):
+    store = Path(os.environ.get("CODEYARD_RUNTIME_GUEST_DATA") or os.environ["CODEYARD_RUNTIME_STORE"])
+    args, resources = qemu_args()
+    drive(args, Path(os.environ["CODEYARD_RUNTIME_IMAGE_CACHE"]), "imagecache", False)
+    args += ["-netdev", "user,id=nat", "-device", "virtio-net-pci,netdev=nat,romfile="]
+    network_fds = ()
+    if os.environ.get("CODEYARD_RUNTIME_SHARED_TRUNK") == "1":
+        network_fds = (3,)
+        args += ["-netdev", "dgram,id=project,local.type=fd,local.str=3",
+                 "-device", "virtio-net-pci,netdev=project,romfile="]
+    for tag, subdir in [("images", "images"), ("roots", "shared-roots"), ("volumes", "volumes")]:
+        folder = store / subdir
+        folder.mkdir(mode=0o700, exist_ok=True)
+        fs = f"local,id={tag},path={str(folder).replace(',', ',,')},security_model=none"
+        if tag == "images":
+            fs += ",readonly=on"
+        args += ["-fsdev", fs, "-device", f"virtio-9p-pci,fsdev={tag},mount_tag=codeyard-{tag}"]
+    entries = {"codeyard-shared": "", "codeyard-shared-serial": "", "codeyard-args": "set -- shared\n"}
+    if usb_owner := os.environ.get("CODEYARD_RUNTIME_USB_OWNER"):
+        add_usb_controller(args)
+        entries["codeyard-usb-owner"] = usb_owner
+    if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
+        entries["codeyard-file-port"] = ""
+    entries["codeyard-root-bytes"] = str(max(2, resources.get("diskGiB", 2)) << 30)
+    initrd = prepare_initrd(BASE / "guest", stage, entries, shared=True, amd64=True)
+    return launch(args, resources.get("swapMiB", 0), stage, initrd, network_fds, control, "shared-serial-proxy")
+
+
+def launch(args, swap_mib, stage, initrd, network_fds, control, proxy_command="serial-proxy", kernel=BASE / "guest/Image"):
+    with ExitStack() as files:
+        command_line = "console=hvc0 quiet loglevel=0 rdinit=/codeyard-init panic=-1"
+        if swap_mib:
+            swap = files.enter_context(tempfile.TemporaryFile(dir=os.environ["CODEYARD_RUNTIME_STORE"]))
+            swap.truncate(swap_mib << 20)
+            fd = swap.fileno()
+            args += ["-blockdev", f"driver=file,node-name=swapfile,filename=/proc/self/fd/{fd}",
+                     "-blockdev", "driver=raw,node-name=swapdisk,file=swapfile",
+                     "-device", "virtio-blk-pci,drive=swapdisk,serial=codeyard-swap"]
+            network_fds = (*network_fds, fd)
+            command_line += " codeyard.swap=1"
+        return boot(args, stage, initrd, network_fds, control, proxy_command, kernel, command_line)
+
+
+def boot(args, stage, initrd, network_fds, control, proxy_command, kernel, command_line):
+    modules = kernel.with_name("modloop-lts")
+    if modules.is_file():
+        # Keep the read-only module image on its own SCSI bus so existing
+        # virtio root and volume disk names stay stable.
+        block = {"driver": "raw", "node-name": "modules", "read-only": True,
+                 "file": {"driver": "file", "filename": str(modules)}}
+        args += ["-blockdev", json.dumps(block), "-device", "virtio-scsi-pci,id=modulebus",
+                 "-device", "scsi-hd,bus=modulebus.0,drive=modules"]
+    args += ["-kernel", str(kernel), "-initrd", str(initrd), "-append",
+             command_line, "-device", "virtio-serial-pci"]
+    channels = ["stdio,id=out,signal=off", "file,id=status,path=status", "socket,id=err",
+                "socket,id=control,path=control,server=on,wait=off"]
+    for channel in channels:
+        name = channel.split("id=")[1].split(",")[0]
+        args += ["-chardev", channel, "-device", "virtconsole,chardev=" + name]
+    if "CODEYARD_RUNTIME_FILE_FD" in os.environ:
+        fd = int(os.environ["CODEYARD_RUNTIME_FILE_FD"])
+        args += ["-chardev", f"socket,id=files,fd={fd}", "-device", "virtserialport,chardev=files,name=org.codeyard.files"]
+        network_fds = (*network_fds, fd)
+    args += ["-chardev", "socket,id=management", "-device",
+             "virtserialport,chardev=management,name=org.codeyard.control"]
+    if modules.is_file() and kernel.parent.name != "x86_64":
+        # Alpine's arm64 LTS kernel has no PL031 RTC driver. Sample the host
+        # clock when init asks for it, including on slow software emulation.
+        local, peer = socket.socketpair()
+        with local, peer:
+            args += ["-chardev", f"socket,id=clock,fd={peer.fileno()}", "-device",
+                     "virtserialport,chardev=clock,name=org.codeyard.clock"]
+            def send_clock():
+                try:
+                    if local.recv(1) == b"?":
+                        local.sendall(f"{int(time.time())}\n".encode())
+                except OSError:
+                    pass  # The VM exited during boot.
+            threading.Thread(target=send_clock, daemon=True).start()
+            return supervise(args, stage, (*network_fds, peer.fileno()), control, proxy_command)
+    return supervise(args, stage, network_fds, control, proxy_command)
+
+
+def supervise(args, stage, network_fds, control, proxy_command):
+    stopping = False
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    parent = os.getpid()
+    def bind_lifetime():
+        if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
+            os._exit(125)
+    def forward_errors(stream):
+        for data in iter(lambda: stream.recv(65536), b""):
+            sys.stderr.buffer.write(data)
+            sys.stderr.buffer.flush()
+
+    receiver, sender = socket.socketpair()
+    args[args.index("socket,id=err")] += f",fd={sender.fileno()}"
+    host, guest = socket.socketpair()
+    args[args.index("socket,id=management")] += f",fd={guest.fileno()}"
+    with host, guest, receiver, sender, subprocess.Popen(args, cwd=stage, stdin=subprocess.DEVNULL,
+                                            pass_fds=(sender.fileno(), guest.fileno(), *network_fds), preexec_fn=bind_lifetime) as vm, \
+            subprocess.Popen([ENGINE, proxy_command, control],
+                             stdin=host, preexec_fn=bind_lifetime) as proxy:
+        host.close()
+        guest.close()
+        sender.close()
+        errors = threading.Thread(target=forward_errors, args=(receiver,), daemon=True)
+        errors.start()
+        try:
+            stop_sent = False
+            while vm.poll() is None:
+                ready, _, _ = select.select([sys.stdin], [], [], 0.1)
+                if ready and not os.read(sys.stdin.fileno(), 1):
+                    break  # Engine exited. Its workload must not outlive it.
+                if stopping and not stop_sent:
+                    with socket.socket(socket.AF_UNIX) as ctl:
+                        try:
+                            ctl.connect(str(stage / "control"))
+                            ctl.sendall(b"stop\n")
+                            stop_sent = True
+                        except OSError:
+                            pass
+        finally:
+            if vm.poll() is None:
+                vm.kill()
+            vm.wait()
+            proxy.terminate()
+            errors.join()
+    status = stage / "status"
+    if status.is_file() and status.read_text().strip().isdigit():
+        return int(status.read_text().strip())
+    return 137 if stopping else 125
+
+
+if __name__ == "__main__":
+    cli = sys.argv[1:]
+    if cli[:1] == ["usb"]:
+        if cli[1:2] in (["attach"], ["detach"]):
+            os.execv(ENGINE, [str(ENGINE), *cli])
+        try:
+            list_usb(cli[1:])
+        except OSError as err:
+            sys.exit(f"codeyard-runtime: {err}")
+        sys.exit(0)
+    if cli[:1] == ["clone-empty-disk"] and len(cli) == 3:
+        sys.exit(2)  # Request the fresh ext4 fallback when no clone template exists.
+    if cli[:1] == ["prepare-root-template"] and len(cli) in (2, 3):
+        size = int(cli[2]) if len(cli) == 3 else 2 << 30
+        if size < 2 << 30 or size % 4096:
+            sys.exit("invalid ext4 disk size")
+        writable_disk(Path(cli[1]), size)
+        sys.exit(0)
+    if os.environ.get("CODEYARD_RUNTIME_MANAGED") != "1" or cli[:1] not in (["run"], ["shared-guest"]):
+        os.execv(ENGINE, [str(ENGINE), *cli])
+    try:
+        control = cli[1] if cli[0] == "shared-guest" else os.environ["CODEYARD_RUNTIME_CONTROL"]
+        control_dir = Path(control).parent
+        with tempfile.TemporaryDirectory(prefix="qemu-", dir=control_dir) as directory:
+            if cli[0] == "shared-guest":
+                sys.exit(shared_guest(Path(directory), control))
+            sys.exit(run_guest(Path(directory), cli[1:]))
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        sys.exit(f"codeyard-runtime: {err}")

@@ -1,4 +1,4 @@
-package codeyard:api@1.1.0;
+package codeyard:api@1.3.0;
 
 /// What the host asks the extension.
 @since(version = 1.0.0)

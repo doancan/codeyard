@@ -17,12 +17,14 @@ use crate::sections;
 use crate::ui::{self, Palette, c, icon, palette, text};
 use crate::{git, github};
 
-/// Branch / tag chip: colors from `graph::ref_chip_colors` (AA in every theme).
-fn ref_chip(r: &RefLabel, p: &Palette) -> gpui::Div {
-    let (fg, bg) = graph::ref_chip_colors(r.kind, p);
+/// Branch / tag chip: a branch wears the color of its line in the graph (`lane`), colors from `graph::ref_chip_colors` (AA in every
+/// theme).
+fn ref_chip(r: &RefLabel, lane: u32, p: &Palette) -> gpui::Div {
+    let (fg, bg) = graph::ref_chip_colors(r.kind, lane, p);
     let glyph = if r.kind == RefKind::Tag { "bookmark" } else { "git-branch" };
     div()
-        .flex_none()
+        .flex_shrink()
+        .min_w_0()
         .max_w(px(110.))
         .flex()
         .items_center()
@@ -34,7 +36,7 @@ fn ref_chip(r: &RefLabel, p: &Palette) -> gpui::Div {
         .text_color(c(fg))
         .bg(c(bg))
         .child(icon(glyph, 9., fg))
-        .child(div().overflow_hidden().whitespace_nowrap().child(r.name.clone()))
+        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(r.name.clone()))
 }
 
 /// Labels in order of importance (HEAD, local, tag, remote); a remote branch with the same name as a local one is not repeated next to it.
@@ -53,7 +55,10 @@ fn ordered_refs(commit: &GraphCommit) -> Vec<&RefLabel> {
 
 /// Most lines of the message body a hover card shows, and the longest of those lines in characters.
 const CARD_MESSAGE_LINES: usize = 3;
-const CARD_LINE_CHARS: usize = 160;
+/// A line of the card is a paragraph of the message (hard-wrapped lines are joined), which the card wraps itself.
+const CARD_LINE_CHARS: usize = 280;
+/// A line at least this long that is followed by a plain line is taken as wrapped (git messages wrap at 72).
+const WRAPPED_LINE_CHARS: usize = 50;
 /// Details kept for hovered commits; the oldest are dropped when it is full (a commit's changes never change, so nothing else
 /// invalidates them).
 const CARD_CACHE: usize = 64;
@@ -73,6 +78,8 @@ pub(super) struct CardSource {
 pub(super) struct CardCache {
     details: Rc<RefCell<HashMap<String, Result<Arc<CommitDetail>, ()>>>>,
     repos: Rc<RefCell<HashMap<String, Option<github::Repo>>>>,
+    /// Commits and repositories being read ahead of the card (see `CardSource::warm`), so one is not read twice at once.
+    warming: Rc<RefCell<std::collections::HashSet<String>>>,
 }
 
 impl CardSource {
@@ -82,6 +89,52 @@ impl CardSource {
 
     fn key(&self, hash: &str) -> String {
         format!("{}\n{hash}", self.root)
+    }
+
+    /// Reads a commit's changes (and the repository's GitHub address) while the pointer rests on its row, half a second before the
+    /// card opens: the card then opens complete instead of growing as the answers come in.
+    pub(super) fn warm<T: 'static>(&self, hash: &str, cx: &mut Context<T>) {
+        let key = self.key(hash);
+        let wanted_detail = !self.cache.details.borrow().contains_key(&key) && self.cache.warming.borrow_mut().insert(key.clone());
+        let repo_key = format!("repo\n{}", self.root);
+        let wanted_repo = !self.cache.repos.borrow().contains_key(&self.root) && self.cache.warming.borrow_mut().insert(repo_key.clone());
+        if wanted_detail {
+            let (host, root, hash) = (self.host.clone(), self.root.clone(), hash.to_string());
+            let task = cx.background_executor().spawn(async move { graph::commit_detail(host.as_ref(), &root, &hash) });
+            let cache = self.cache.clone();
+            cx.spawn(async move |_, _| {
+                let result = task.await.map(Arc::new).map_err(|_| ());
+                cache.store(key.clone(), result);
+                cache.warming.borrow_mut().remove(&key);
+            })
+            .detach();
+        }
+        if wanted_repo {
+            let (host, root) = (self.host.clone(), self.root.clone());
+            let task = {
+                let root = root.clone();
+                cx.background_executor()
+                    .spawn(async move { git::resolved_remote_url(host.as_ref(), &root, "origin").ok().and_then(|url| github::parse_remote(&url)) })
+            };
+            let cache = self.cache.clone();
+            cx.spawn(async move |_, _| {
+                let repo = task.await;
+                cache.repos.borrow_mut().insert(root, repo);
+                cache.warming.borrow_mut().remove(&repo_key);
+            })
+            .detach();
+        }
+    }
+}
+
+impl CardCache {
+    /// Keeps a read result; the oldest are dropped when the cache is full.
+    fn store(&self, key: String, result: Result<Arc<CommitDetail>, ()>) {
+        let mut cache = self.details.borrow_mut();
+        if cache.len() >= CARD_CACHE {
+            cache.clear();
+        }
+        cache.insert(key, result);
     }
 }
 
@@ -101,15 +154,20 @@ pub struct CommitCard {
     pub(super) changes: Changes,
     /// The GitHub repository of the remote, once it is known.
     repo: Option<github::Repo>,
+    /// Whether the remote was looked at: until it was, the card keeps room for the links so it does not grow when they come.
+    repo_known: bool,
+    /// The color of the commit's line in the graph: its branch label wears it.
+    lane: u32,
     _reads: Vec<gpui::Task<()>>,
 }
 
 impl CommitCard {
-    pub(super) fn new(commit: GraphCommit, source: Option<CardSource>, cx: &mut Context<Self>) -> Self {
-        let Some(source) = source else { return Self { commit, changes: Changes::Failed, repo: None, _reads: Vec::new() } };
+    pub(super) fn new(commit: GraphCommit, lane: u32, source: Option<CardSource>, cx: &mut Context<Self>) -> Self {
+        let Some(source) = source else { return Self { commit, changes: Changes::Failed, repo: None, repo_known: true, lane, _reads: Vec::new() } };
         let key = source.key(&commit.hash);
         let known_repo = source.cache.repos.borrow().get(&source.root).cloned();
-        let mut card = Self { commit, changes: Changes::Loading, repo: known_repo.clone().flatten(), _reads: Vec::new() };
+        let mut card =
+            Self { commit, changes: Changes::Loading, repo: known_repo.clone().flatten(), repo_known: known_repo.is_some(), lane, _reads: Vec::new() };
         if known_repo.is_none() {
             card.read_repo(&source, cx);
         }
@@ -122,12 +180,7 @@ impl CommitCard {
         let task = cx.background_executor().spawn(async move { graph::commit_detail(host.as_ref(), &root, &hash) });
         let read = cx.spawn(async move |this, cx| {
             let result = task.await.map(Arc::new).map_err(|_| ());
-            let mut cache = source.cache.details.borrow_mut();
-            if cache.len() >= CARD_CACHE {
-                cache.clear();
-            }
-            cache.insert(key, result.clone());
-            drop(cache);
+            source.cache.store(key, result.clone());
             this.update(cx, |this, cx| {
                 this.changes = result.map_or(Changes::Failed, Changes::Ready);
                 cx.notify();
@@ -150,6 +203,7 @@ impl CommitCard {
             cache.borrow_mut().insert(root, repo.clone());
             this.update(cx, |this, cx| {
                 this.repo = repo;
+                this.repo_known = true;
                 cx.notify();
             })
             .ok();
@@ -169,10 +223,43 @@ fn pull_number(subject: &str) -> Option<u64> {
     number.chars().all(|c| c.is_ascii_digit()).then(|| number.parse().ok()).flatten()
 }
 
+/// Whether a message line starts a list item, a quote, a heading or a code fence: such a line is never joined to the one before.
+fn starts_block(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with(['-', '*', '•', '>', '#', '`', '|'])
+        || t.split_once(['.', ')']).is_some_and(|(n, rest)| !n.is_empty() && n.len() <= 3 && n.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(' '))
+}
+
+/// Joins the lines of a message that were hard-wrapped (at 72 columns, by habit) back into paragraphs, so the narrow card does
+/// not show them as ragged short lines. Blank lines, list items, quotes and short lines stay as they are.
+pub(super) fn reflow(lines: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut previous_len = 0;
+    for line in lines {
+        let len = line.chars().count();
+        let continues = !line.is_empty()
+            && !starts_block(&line)
+            && previous_len >= WRAPPED_LINE_CHARS
+            && out.last().is_some_and(|last| !last.is_empty() && !last.starts_with("```"));
+        match out.last_mut() {
+            Some(last) if continues => {
+                last.push(' ');
+                last.push_str(line.trim_start());
+            }
+            _ => out.push(line),
+        }
+        previous_len = len;
+    }
+    out
+}
+
 /// The rest of the message under its subject line, cut to what a card can hold.
 fn message_body(message: &str) -> Vec<String> {
-    let mut lines: Vec<String> =
-        message.lines().skip(1).map(str::trim_end).skip_while(|l| l.is_empty()).map(|l| l.chars().take(CARD_LINE_CHARS).collect()).collect();
+    let body = message.lines().skip(1).map(str::trim_end).skip_while(|l| l.is_empty()).map(str::to_string);
+    let mut lines: Vec<String> = reflow(body)
+        .into_iter()
+        .map(|l| if l.chars().count() > CARD_LINE_CHARS { l.chars().take(CARD_LINE_CHARS - 1).collect::<String>() + "…" } else { l })
+        .collect();
     while lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
@@ -242,8 +329,12 @@ impl CommitCard {
     }
 }
 
+/// How long the card takes to fade in.
+const CARD_FADE: std::time::Duration = std::time::Duration::from_millis(120);
+
 impl Render for CommitCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui::{Animation, AnimationExt as _};
         let p = *palette(cx);
         let k = &self.commit;
         let refs = ordered_refs(k);
@@ -252,7 +343,8 @@ impl Render for CommitCard {
             _ => Vec::new(),
         };
         let muted = |t: String| div().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(t);
-        div()
+        let card = div()
+            .debug_selector(|| "commit-card".into())
             .w(px(320.))
             .flex()
             .flex_col()
@@ -272,10 +364,23 @@ impl Render for CommitCard {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).overflow_hidden().whitespace_nowrap().child(k.author.clone()))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).overflow_hidden().whitespace_nowrap().text_ellipsis().child(k.author.clone()))
                         .child(muted(format!("{} · {}", k.date, crate::git::short_ago(&k.when)))),
                 ),
             )
+            .when(k.outgoing, |d| {
+                let accent = ui::ensure_contrast(p.accent, p.text, &[p.surface_raised], 4.6);
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE[3]))
+                        .text_size(px(text::XS.0))
+                        .text_color(c(accent))
+                        .child(icon("arrow-up", 12., accent))
+                        .child(crate::i18n::t("Not pushed yet. Sync sends it.")),
+                )
+            })
             .when(k.incoming, |d| {
                 let warning = ui::ensure_contrast(p.warning, p.text, &[p.surface_raised], 4.6);
                 d.child(
@@ -298,7 +403,11 @@ impl Render for CommitCard {
                     .text_color(c(p.text_muted))
                     .children(body.iter().map(|l| div().whitespace_normal().child(if l.is_empty() { " ".to_string() } else { l.clone() })))
             }))
-            .when(!refs.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(theme::SPACE[2])).children(refs.iter().map(|r| ref_chip(r, &p)))))
+            .when(!refs.is_empty(), |d| {
+                d.child(
+                    div().flex().flex_wrap().gap(px(theme::SPACE[2])).children(refs.iter().map(|r| ref_chip(r, graph::lane_color(&p, self.lane as usize), &p))),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -326,21 +435,70 @@ impl Render for CommitCard {
                         )
                     })
                     .child(div().flex_1())
-                    .child(muted(k.email.clone())),
+                    // A long address (a machine name in it) shortens instead of running out of the card.
+                    .child(
+                        muted(k.email.clone()).debug_selector(|| "commit-card-email".into()).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis(),
+                    ),
             )
             .when(k.parents.len() > 1, |d| {
                 let parents = k.parents.iter().map(|h| h.chars().take(7).collect::<String>()).collect::<Vec<_>>().join(" · ");
                 d.child(muted(tf("Parents: {}", &[&parents])))
             })
             .child(self.changes_section(&p))
-            .children(self.repo.as_ref().map(|repo| self.links(repo, &p)))
+            // Until the remote is known the links' row is kept free: the card does not grow when they arrive.
+            .children(match &self.repo {
+                Some(repo) => Some(self.links(repo, &p)),
+                None => (!self.repo_known).then(|| div().h(px(22.))),
+            })
             .child(
                 div()
                     .pt(px(theme::SPACE[2]))
                     .border_t_1()
                     .border_color(c(p.border))
                     .child(muted(crate::i18n::t("Click: details · Double-click: open · Right-click: actions").into())),
-            )
+            );
+        // The card opens with a short fade instead of appearing at once (not with reduced motion).
+        if crate::system_prefs::motion_reduced() {
+            card.into_any_element()
+        } else {
+            card.with_animation("commit-card-in", Animation::new(CARD_FADE), |d, t| d.opacity(t)).into_any_element()
+        }
+    }
+}
+
+/// Which quick buttons of the Graph header were painted in the last frame. The header wraps a button that does not fit out of
+/// sight; such a button must not stay in the Tab order, where focus would vanish into a control nobody can see.
+#[derive(Clone, Default)]
+pub(super) struct HeaderSeen(Rc<RefCell<HashMap<&'static str, bool>>>);
+
+impl HeaderSeen {
+    /// Whether the button is (or, before anything was painted, may be) on screen.
+    fn shows(&self, name: &str) -> bool {
+        self.0.borrow().get(name).copied().unwrap_or(true)
+    }
+
+    /// Records each frame whether the button was painted inside the clipped header. A change draws one more frame, so the
+    /// Tab order catches up with a resize at once.
+    fn probe(&self, name: &'static str) -> impl IntoElement + use<> {
+        let seen = self.0.clone();
+        gpui::canvas(
+            |bounds, window, _| bounds.intersect(&window.content_mask().bounds),
+            move |_, bounds, window, _| {
+                let visible = bounds.size.width > px(0.) && bounds.size.height > px(0.);
+                if seen.borrow_mut().insert(name, visible) != Some(visible) {
+                    window.refresh();
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    #[cfg(test)]
+    pub(super) fn shown_for_test(&self, name: &str) -> bool {
+        self.shows(name)
     }
 }
 
@@ -383,6 +541,8 @@ pub enum GraphOption {
     HideMerges,
     Search,
     Reload,
+    /// Select the commit the checked-out branch is at and scroll it into view.
+    GoToHead,
 }
 
 /// What the "…" menu needs to draw its checks.
@@ -431,6 +591,7 @@ impl ScmPanel {
             GraphOption::HideMerges => self.hide_merges = !self.hide_merges,
             GraphOption::Search => self.toggle_graph_search(window, cx),
             GraphOption::Reload => self.load_graph(cx),
+            GraphOption::GoToHead => self.go_to_head(cx),
         }
         cx.notify();
     }
@@ -471,16 +632,36 @@ impl ScmPanel {
         let flat = mode != GraphView::Graph || searching || only_mine || hide_merges;
         let items = graph::build_items(&g.commits, keep, mode);
         if items.is_empty() {
-            let why = if searching {
-                crate::i18n::t("No commit matches.")
+            let why: String = if searching && self.graph_truncated(cx) {
+                // Older commits are not loaded: "no match" would read as "no such commit in the repository".
+                crate::i18n::tf("No commit among the latest {} matches.", &[&g.commits.len()])
+            } else if searching {
+                crate::i18n::t("No commit matches.").into()
             } else if only_mine {
-                crate::i18n::t("None of these commits is yours.")
+                crate::i18n::t("None of these commits is yours.").into()
             } else {
-                crate::i18n::t("No commits to show.")
+                crate::i18n::t("No commits to show.").into()
             };
             return Err((why.into(), false));
         }
         Ok((g, items, flat))
+    }
+
+    /// How many commits the graph asks git for: the setting, plus what "Load more" added.
+    pub(super) fn graph_limit(&self, cx: &gpui::App) -> usize {
+        (cx.global::<crate::settings::Settings>().graph_limit + self.graph_more).min(super::GRAPH_LIMIT_MAX)
+    }
+
+    /// The history was cut at the limit and the limit can still grow: there may be older commits that are not here.
+    pub(crate) fn graph_truncated(&self, cx: &gpui::App) -> bool {
+        let limit = self.graph_limit(cx);
+        self.graph.as_ref().is_some_and(|g| g.commits.len() >= limit) && limit < super::GRAPH_LIMIT_MAX
+    }
+
+    pub(super) fn load_more_commits(&mut self, cx: &mut Context<Self>) {
+        self.graph_more += super::GRAPH_MORE_STEP;
+        self.load_graph(cx);
+        cx.notify();
     }
 
     /// `fill`: nothing else needs the room, so the graph grows to the bottom of the panel instead of its fixed height.
@@ -502,39 +683,61 @@ impl ScmPanel {
         };
         // The remote round-trip (fetch, pull, push) first, then refresh and the "…" menu.
         let probe = |part: HistoryFrame| crate::painted::probe(&self.a11y_frames, AccessFrame::History(part));
+        let seen = self.header_seen.clone();
         let header = sections::header("scm-graph-header", crate::i18n::t("Graph"), count, open, &p)
+            .debug_selector(|| "scm-graph-header".into())
             .relative()
             .child(probe(HistoryFrame::Header("graph")))
+            // The quick buttons give way (the last ones are cut first) before Reload and "…" do: in a narrow panel the menu holds
+            // all of them again, so it must stay in reach.
             .child(
-                ui::icon_button("scm-graph-search", "search", crate::i18n::t("Search commits"), &p)
-                    .relative()
-                    .child(probe(HistoryFrame::Button("search")))
-                    .when(self.search_open, |d| d.bg(c(p.surface_active)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.toggle_graph_search(window, cx);
-                    })),
+                div()
+                    .flex()
+                    // A button that does not fit wraps to a second, hidden line: it goes whole, not as a cut-off icon.
+                    .flex_wrap()
+                    .h(px(22.))
+                    .flex_shrink()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        ui::icon_button("scm-graph-search", "search", crate::i18n::t("Search commits"), &p)
+                            .relative()
+                            .map(|d| if seen.shows("search") { sections::tabbable(d, &p) } else { d })
+                            .child(seen.probe("search"))
+                            .child(probe(HistoryFrame::Button("search")))
+                            .when(self.search_open, |d| d.bg(c(p.surface_active)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_graph_search(window, cx);
+                            })),
+                    )
+                    .when(has_remote, |d| {
+                        d.child(
+                            ui::icon_button("scm-graph-fetch", "cloud-download", crate::i18n::t("Fetch from all remotes"), &p)
+                                .relative()
+                                .map(|d| if seen.shows("fetch") { sections::tabbable(d, &p) } else { d })
+                                .child(seen.probe("fetch"))
+                                .child(probe(HistoryFrame::Button("fetch")))
+                                .on_click(dispatch(Box::new(crate::workbench::GitFetchAll))),
+                        )
+                        .child(
+                            count_button("scm-graph-pull", "arrow-down", behind, crate::i18n::t("Pull"), &p)
+                                .relative()
+                                .map(|d| if seen.shows("pull") { sections::tabbable(d, &p) } else { d })
+                                .child(seen.probe("pull"))
+                                .child(probe(HistoryFrame::Button("pull")))
+                                .on_click(dispatch(Box::new(crate::workbench::GitPull))),
+                        )
+                        .child(
+                            count_button("scm-graph-push", "arrow-up", ahead, crate::i18n::t("Push"), &p)
+                                .relative()
+                                .map(|d| if seen.shows("push") { sections::tabbable(d, &p) } else { d })
+                                .child(seen.probe("push"))
+                                .child(probe(HistoryFrame::Button("push")))
+                                .on_click(dispatch(Box::new(crate::workbench::GitPush))),
+                        )
+                    }),
             )
-            .when(has_remote, |d| {
-                d.child(
-                    ui::icon_button("scm-graph-fetch", "cloud-download", crate::i18n::t("Fetch from all remotes"), &p)
-                        .relative()
-                        .child(probe(HistoryFrame::Button("fetch")))
-                        .on_click(dispatch(Box::new(crate::workbench::GitFetchAll))),
-                )
-                .child(
-                    count_button("scm-graph-pull", "arrow-down", behind, "Pull", &p)
-                        .relative()
-                        .child(probe(HistoryFrame::Button("pull")))
-                        .on_click(dispatch(Box::new(crate::workbench::GitPull))),
-                )
-                .child(
-                    count_button("scm-graph-push", "arrow-up", ahead, "Push", &p)
-                        .relative()
-                        .child(probe(HistoryFrame::Button("push")))
-                        .on_click(dispatch(Box::new(crate::workbench::GitPush))),
-                )
-            })
             // While history loads or a sync runs, the refresh button turns into the spinner (no extra icon squeezing the title).
             .child(if self.graph_loading || syncing {
                 div()
@@ -550,6 +753,7 @@ impl ScmPanel {
             } else {
                 ui::icon_button("scm-graph-refresh", "refresh-cw", crate::i18n::t("Reload history"), &p)
                     .relative()
+                    .map(|d| sections::tabbable(d, &p))
                     .child(probe(HistoryFrame::Button("refresh")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
@@ -558,7 +762,9 @@ impl ScmPanel {
             })
             .child(
                 ui::icon_button("scm-graph-more", "ellipsis", crate::i18n::t("More Actions…"), &p)
+                    .debug_selector(|| "scm-graph-more".into())
                     .relative()
+                    .map(|d| sections::tabbable(d, &p))
                     .child(probe(HistoryFrame::Button("more")))
                     .on_click(cx.listener(|_, ev: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -601,6 +807,7 @@ impl ScmPanel {
             });
 
         let height = self.section_height("graph", 260.);
+        let truncated_at = self.graph_truncated(cx).then(|| self.graph.as_ref().map_or(0, |g| g.commits.len()));
         let selected = self.selected.as_ref().map(|c| c.hash.clone());
         let body = open.then(|| {
             let (g, items, flat) = match self.graph_items(cx) {
@@ -657,7 +864,8 @@ impl ScmPanel {
             .min_h(px(super::layout::ROW_H + 4.))
             .relative()
             .child(probe(HistoryFrame::Section("graph")))
-            .child(self.top_sash("graph", &p, cx))
+            // Nothing to move while the graph fills the panel under a short list: no edge to grab.
+            .when(!fill, |d| d.child(self.top_sash("graph", &p, cx)))
             .child(header)
             .when(open && filtered, |d| d.child(filters))
             .when(open && self.search_open, |d| {
@@ -674,16 +882,91 @@ impl ScmPanel {
             .when_some(body, |d, body| {
                 d.child(
                     div()
+                        .debug_selector(|| "scm-graph-body".into())
+                        .track_focus(&self.graph_focus)
+                        .tab_index(0)
+                        .key_context("ScmGraph")
+                        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                            if let Some(key) = graph_key(&ev.keystroke.key, ev.keystroke.modifiers) {
+                                this.graph_key(key, cx);
+                                cx.stop_propagation();
+                            }
+                        }))
                         .when(fill, |d| d.flex_1())
                         .when(!fill, |d| d.h(px(height)))
-                        .flex_shrink()
+                        // Under a lack of room the sections above give way first (worktrees, stashes, the change list), so that
+                        // a dragged edge makes the graph as tall as asked instead of the graph giving the room back.
+                        .map(|mut d| {
+                            d.style().flex_shrink = Some(0.01);
+                            d
+                        })
                         .min_h(px(60.))
                         .relative()
                         .child(probe(HistoryFrame::List("graph")))
+                        .child(self.sections.measure("graph"))
                         .child(body),
                 )
             })
+            // The history was cut at the limit: say so, and let one press bring in the next page.
+            .when_some(truncated_at.filter(|_| open), |d, n| {
+                d.child(
+                    div()
+                        .id("scm-graph-more")
+                        .debug_selector(|| "scm-graph-more".into())
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE[3]))
+                        .h(px(super::layout::ROW_H))
+                        .px(px(theme::SPACE[5]))
+                        .border_t_1()
+                        .border_color(c(p.border))
+                        .text_size(px(text::XS.0))
+                        .text_color(c(p.text_muted))
+                        .child(
+                            div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(tf("Showing the latest {} commits.", &[&n])),
+                        )
+                        .child(
+                            div()
+                                .id("scm-graph-more-button")
+                                .flex_none()
+                                .cursor_pointer()
+                                .text_color(c(ui::ensure_contrast(p.accent, p.text, &[p.bg, p.surface], 4.6)))
+                                .hover(|d| d.underline())
+                                .map(|d| sections::tabbable(d, &p))
+                                .child(t("Load more"))
+                                .on_click(cx.listener(|this, _, _, cx| this.load_more_commits(cx))),
+                        ),
+                )
+            })
     }
+}
+
+/// What a key does in the graph's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GraphKey {
+    /// Commits to move by (negative: up); the ends are `isize::MIN` and `isize::MAX`.
+    Step(isize),
+    Open,
+}
+
+/// Rows a Page key moves by.
+const GRAPH_PAGE: isize = 10;
+
+pub(crate) fn graph_key(key: &str, m: gpui::Modifiers) -> Option<GraphKey> {
+    if m.control || m.alt || m.shift || m.function || m.platform {
+        return None;
+    }
+    Some(match key {
+        "up" => GraphKey::Step(-1),
+        "down" => GraphKey::Step(1),
+        "pageup" => GraphKey::Step(-GRAPH_PAGE),
+        "pagedown" => GraphKey::Step(GRAPH_PAGE),
+        "home" => GraphKey::Step(isize::MIN),
+        "end" => GraphKey::Step(isize::MAX),
+        "enter" => GraphKey::Open,
+        _ => return None,
+    })
 }
 
 /// Day header: "Saturday, 24 Oct 2026" and that day's count.
@@ -708,6 +991,7 @@ fn day_header(label: &str, count: usize, h: f32, p: &Palette) -> AnyElement {
 fn row_shell(
     ix: usize,
     k: &GraphCommit,
+    lane: u32,
     h: f32,
     is_sel: bool,
     tooltips: Option<CardSource>,
@@ -716,6 +1000,8 @@ fn row_shell(
     cx: &mut Context<ScmPanel>,
 ) -> gpui::Stateful<gpui::Div> {
     let (entry, menu_entry, card) = (k.clone(), k.clone(), k.clone());
+    let warm_source = tooltips.clone();
+    let warm_hash = k.hash.clone();
     let here = k.refs.iter().any(|r| r.kind == RefKind::Head);
     div()
         .id(("scm-graph", ix))
@@ -734,7 +1020,13 @@ fn row_shell(
         .border_color(c(if is_sel { p.accent } else { p.surface }))
         .when(is_sel, |d| d.bg(c(p.surface_active)))
         .hover(|d| d.bg(c(p.surface_hover)))
-        .when(show_tooltips, |d| d.hoverable_tooltip(move |_, cx| cx.new(|cx| CommitCard::new(card.clone(), tooltips.clone(), cx)).into()))
+        .when(show_tooltips, |d| d.hoverable_tooltip(move |_, cx| cx.new(|cx| CommitCard::new(card.clone(), lane, tooltips.clone(), cx)).into()))
+        // The card opens half a second after the pointer rests: what it shows is read meanwhile.
+        .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+            if let (true, Some(source)) = (*hovered, &warm_source) {
+                source.warm(&warm_hash, cx);
+            }
+        }))
         .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
             this.pick_commit(entry.clone(), ev.modifiers().shift, cx);
             if ev.click_count() >= 2 {
@@ -766,11 +1058,11 @@ fn graph_row(
     let merge = commit.parents.len() > 1;
     let refs = ordered_refs(commit);
     let more = refs.len().saturating_sub(1);
-    row_shell(ix, commit, graph::ROW_H, is_sel, tooltips, show_tooltips, p, cx)
+    let lane = graph::lane_color(p, row.color);
+    row_shell(ix, commit, row.color as u32, graph::ROW_H, is_sel, tooltips, show_tooltips, p, cx)
         .pr(px(theme::SPACE[3]))
         .child(if flat {
             // Rows are skipped, so lines would break: a dot in the commit's lane color stands in for the graph.
-            let color = graph::lane_color(p, row.color);
             div()
                 .w(px(graph::width_px(1)))
                 .flex_none()
@@ -780,8 +1072,8 @@ fn graph_row(
                     div()
                         .size(px(8.))
                         .rounded_full()
-                        .when(merge || commit.incoming, |d| d.border_2().border_color(c(color)))
-                        .when(!merge && !commit.incoming, |d| d.bg(c(color))),
+                        .when(merge || commit.incoming, |d| d.border_2().border_color(c(lane)))
+                        .when(!merge && !commit.incoming, |d| d.bg(c(lane))),
                 )
                 .into_any_element()
         } else {
@@ -799,7 +1091,7 @@ fn graph_row(
                 .child(
                     div()
                         .flex_shrink()
-                        .min_w_0()
+                        .min_w(px(56.))
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_size(px(text::SM.0))
@@ -824,12 +1116,30 @@ fn graph_row(
                     )
                 }),
         )
-        .children(refs.first().map(|r| div().flex_none().ml(px(theme::SPACE[2])).child(ref_chip(r, p))))
+        .children(refs.first().map(|r| {
+            // The label gives way before the subject does.
+            let mut shell = div().min_w_0().ml(px(theme::SPACE[2])).child(ref_chip(r, lane, p));
+            shell.style().flex_shrink = Some(4.);
+            shell
+        }))
         .when(more > 0, |d| {
-            d.child(div().flex_none().ml(px(theme::SPACE[1])).text_size(px(text::BADGE.0)).text_color(c(p.text_muted)).child(format!("+{more}")))
+            // The other labels are in the tooltip, in the order they are drawn in the card.
+            let others = refs.iter().skip(1).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+            d.child(
+                div()
+                    .id(("scm-graph-more-refs", ix))
+                    .flex_none()
+                    .ml(px(theme::SPACE[1]))
+                    .text_size(px(text::BADGE.0))
+                    .text_color(c(p.text_muted))
+                    .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(others.clone().into())).into())
+                    .child(format!("+{more}")),
+            )
         })
         // Not pulled yet: an arrow says where it is going, whatever the row's other columns show.
         .when(commit.incoming, |d| d.child(div().flex_none().ml(px(theme::SPACE[2])).child(icon("arrow-down", 12., p.warning))))
+        // Not pushed yet: the mirror image, so the commits only this computer has are as easy to find as the ones it lacks.
+        .when(commit.outgoing, |d| d.child(div().flex_none().ml(px(theme::SPACE[2])).child(icon("arrow-up", 12., p.accent))))
         .when(show_hash, |d| {
             d.child(
                 div()
@@ -860,7 +1170,7 @@ fn compact_row(
     let merge = commit.parents.len() > 1;
     let refs = ordered_refs(commit);
     let color = graph::lane_color(p, row.color);
-    row_shell(ix, commit, GraphView::Compact.row_height(), is_sel, tooltips, show_tooltips, p, cx)
+    row_shell(ix, commit, row.color as u32, GraphView::Compact.row_height(), is_sel, tooltips, show_tooltips, p, cx)
         .gap(px(theme::SPACE[3]))
         .pl(px(theme::SPACE[4]))
         .pr(px(theme::SPACE[4]))
@@ -884,7 +1194,8 @@ fn compact_row(
                 .when(head, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                 .child(commit.subject.clone()),
         )
-        .children(refs.first().map(|r| ref_chip(r, p)))
+        .children(refs.first().map(|r| ref_chip(r, color, p)))
+        .when(commit.outgoing, |d| d.child(icon("arrow-up", 12., p.accent)))
         .child(
             div().flex_none().w(px(26.)).flex().justify_end().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(crate::git::short_ago(&commit.when)),
         )
@@ -898,6 +1209,10 @@ mod card_tests;
 /// What tests ask of the graph's selection (kept here so `scm.rs` stays within its line limit).
 #[cfg(test)]
 impl ScmPanel {
+    pub fn header_seen_for_test(&self, name: &str) -> bool {
+        self.header_seen.shown_for_test(name)
+    }
+
     pub fn selected_hash(&self) -> Option<String> {
         self.selected.as_ref().map(|c| c.hash.clone())
     }
@@ -954,6 +1269,52 @@ impl ScmPanel {
         let Some(anchor) = anchor else { return self.select_commit(commit, cx) };
         self.range = Some((anchor, commit.hash.clone()));
         self.select_commit(commit, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_graph_for_test(&self, window: &mut Window) {
+        window.focus(&self.graph_focus);
+    }
+
+    /// The commits as listed (filters and search applied, day headers left out) with the row each one is in.
+    fn listed_commits(&self, cx: &gpui::App) -> Option<(Arc<GraphData>, Vec<(usize, usize)>)> {
+        let (g, items, _) = self.graph_items(cx).ok()?;
+        let commits = items.iter().enumerate().filter_map(|(row, item)| if let GraphItem::Commit(ix) = item { Some((row, *ix)) } else { None }).collect();
+        Some((g, commits))
+    }
+
+    /// A key in the graph's list: the selection moves to the commit above or below (the list scrolls to keep it in view), or the
+    /// selected commit opens.
+    pub(super) fn graph_key(&mut self, key: GraphKey, cx: &mut Context<Self>) {
+        let Some((g, commits)) = self.listed_commits(cx) else { return };
+        let Some(last) = commits.len().checked_sub(1) else { return };
+        let current = self.selected.as_ref().and_then(|s| commits.iter().position(|(_, ix)| g.commits[*ix].hash == s.hash));
+        let target = match (key, current) {
+            (GraphKey::Open, Some(at)) => {
+                cx.emit(ScmEvent::OpenCommit(g.commits[commits[at].1].clone()));
+                return;
+            }
+            (GraphKey::Open, None) => return,
+            (GraphKey::Step(isize::MIN), _) => 0,
+            (GraphKey::Step(isize::MAX), _) => last,
+            // Nothing selected yet: the first key lands on the first commit rather than skipping it.
+            (GraphKey::Step(_), None) => 0,
+            (GraphKey::Step(delta), Some(at)) => at.saturating_add_signed(delta).min(last),
+        };
+        let (row, ix) = commits[target];
+        self.pick_commit(g.commits[ix].clone(), false, cx);
+        self.graph_scroll.scroll_to_item(row, gpui::ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Select the commit the checked-out branch is at and bring it into view (a search or a long history moved it away).
+    pub(super) fn go_to_head(&mut self, cx: &mut Context<Self>) {
+        let Some(hash) = self.head_hash() else { return };
+        let Some((g, commits)) = self.listed_commits(cx) else { return };
+        let Some(&(row, ix)) = commits.iter().find(|(_, ix)| g.commits[*ix].hash == hash) else { return };
+        self.pick_commit(g.commits[ix].clone(), false, cx);
+        self.graph_scroll.scroll_to_item(row, gpui::ScrollStrategy::Center);
+        cx.notify();
     }
 
     /// The commit the checked-out branch was at when the graph was read: what a rewrite is pinned to.

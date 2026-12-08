@@ -9,12 +9,14 @@ code they describe.
 | [settings.md](settings.md) | every setting, its values and default (generated from the code) |
 | [troubleshooting.md](troubleshooting.md) | common problems (SSH, language servers, schemas, `.http`) and how to report one |
 | [environment.md](environment.md) | every `CODEYARD_*` environment variable |
+| [decisions/](decisions/0001-agent-mode-keeps-project-windows.md) | why the design is the way it is: one record per decision that was hard to reverse |
 | [architecture.md](architecture.md) | crates, how the workbench is organised, stack choices, budgets and the gates that enforce them |
 | [remote.md](remote.md) | SSH, the agent and its protocol, reconnecting, askpass, file transfer, `~/.ssh/config` editing |
 | [containers.md](containers.md) | optional container module, Docker workflows and research on Apple Container, WSL Containers and Windows guests |
 | [web-preview.md](web-preview.md) | optional HTML/CSS/JavaScript server, browser live refresh, local/SSH/container support and serving boundaries |
 | [editor-services.md](editor-services.md) | schemas, spell check, merge editor, pull requests, `.http`, log follow: how each one works and where it stops |
 | [language-services.md](language-services.md) | explicit local/SSH language-service installation, pinned packages/runtime, cancellation, trust and recovery |
+| [file-icons.md](file-icons.md) | the file icon sets, where they come from, how a name finds its icon and how to rebuild them |
 | [design-tokens.md](design-tokens.md) | colour roles, themes and how tokens become Rust constants |
 | [accessibility.md](accessibility.md) | the AccessKit tree on macOS and Windows, motion and contrast, what is verified, what is missing |
 | [platforms.md](platforms.md) | what runs and what has been verified on macOS, Linux and Windows |
@@ -24,6 +26,9 @@ code they describe.
 | [product-quality-plan.md](product-quality-plan.md) | 2026-10-28 native product findings, prioritized development batches and acceptance criteria |
 | [product-quality-report.md](product-quality-report.md) | delivered Rust/product fixes, integration scope, native walkthrough and validation evidence |
 | [core-workflows-delivery.md](core-workflows-delivery.md) | acceptance requirements and validation evidence for eleven core workflow deliveries |
+| [database-manager-roadmap.md](database-manager-roadmap.md) | Database Manager milestones, current engine coverage and release criteria |
+| [database-policy.md](database-policy.md) | the managed database write policy file: what it allows, how to validate and deploy it |
+| [database-audit-delivery.md](database-audit-delivery.md) | Managed database audit collector, client enrollment and outage behavior |
 | [plugin-architecture.md](plugin-architecture.md) | the extension platform design (runtime, permissions, registry, performance targets, roadmap) |
 | [extensions-spike.md](extensions-spike.md) | the Phase 2 exthost spike: cold start, memory and hot reload measured, and the decisions taken from them |
 | [registry.md](registry.md) | the extension registry: signed index format, client verification, operator commands, running the public registry (hosting, keys, backups, canary, runbook) |

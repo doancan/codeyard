@@ -39,6 +39,28 @@ pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 pub(crate) const DOUBLE_CLICK_DISTANCE: Pixels = px(5.0);
 pub(crate) const KEYRING_LABEL: &str = "zed-github-account";
 
+pub(crate) async fn read_credentials_noninteractive(url: &str) -> Result<Option<(String, Vec<u8>)>> {
+    // Only use an existing session bus and its unlocked default collection.
+    // In particular, do not start an unlock prompt or use the portal backend.
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        return Ok(None);
+    }
+    let service = oo7::dbus::Service::new().await?;
+    let collection = service.default_collection().await?;
+    if collection.is_locked().await? {
+        return Ok(None);
+    }
+    for item in collection.search_items(&vec![("url", url)]).await? {
+        if item.is_locked().await? || item.label().await? != KEYRING_LABEL {
+            continue;
+        }
+        let attributes = item.attributes().await?;
+        let username = attributes.get("username").context("Missing credential account")?;
+        return Ok(Some((username.to_string(), item.secret().await?.to_vec())));
+    }
+    Ok(None)
+}
+
 #[cfg(any(feature = "wayland", feature = "x11"))]
 const FILE_PICKER_PORTAL_MISSING: &str =
     "Couldn't open file picker due to missing xdg-desktop-portal implementation.";

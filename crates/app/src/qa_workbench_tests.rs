@@ -178,17 +178,17 @@ fn qa_files_exclude_double_star_glob_hides_folder_in_tree(cx: &mut TestAppContex
 #[gpui::test]
 fn qa_broken_settings_file_keeps_last_good_settings(cx: &mut TestAppContext) {
     let cfg = fresh("cfg-broken");
-    std::fs::write(cfg.join("settings.jsonc"), r#"{ "theme": "ember", "editor.fontSize": 18 }"#).unwrap();
+    std::fs::write(cfg.join("settings.jsonc"), r#"{ "theme": "dracula", "editor.fontSize": 18 }"#).unwrap();
     let (_wb, cx) = setup_with_config(cx, &cfg);
-    let ember = theme::themes::builtin().into_iter().find(|t| t.id == "ember").unwrap().palette;
-    assert_eq!(cx.update(|_, cx| cx.global::<ActiveTheme>().0), ember);
+    let dracula = theme::themes::builtin().into_iter().find(|t| t.id == "dracula").unwrap().palette;
+    assert_eq!(cx.update(|_, cx| cx.global::<ActiveTheme>().0), dracula);
     std::thread::sleep(std::time::Duration::from_millis(1100)); // new mtime
-    std::fs::write(cfg.join("settings.jsonc"), r#"{ "theme": "ember", "editor.fontSize": 18, "#).unwrap(); // mid-edit
+    std::fs::write(cfg.join("settings.jsonc"), r#"{ "theme": "dracula", "editor.fontSize": 18, "#).unwrap(); // mid-edit
     cx.executor().advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
     let size = cx.update(|_, cx| cx.global::<crate::settings::Settings>().editor_font_size);
     assert_eq!(size, 18., "font size must not reset to the default on a syntax error");
-    assert_eq!(cx.update(|_, cx| cx.global::<ActiveTheme>().0), ember, "theme must not flip on a syntax error");
+    assert_eq!(cx.update(|_, cx| cx.global::<ActiveTheme>().0), dracula, "theme must not flip on a syntax error");
 }
 
 /// An unknown theme id in settings.jsonc should be reported (VS Code: "theme not found").
@@ -561,6 +561,50 @@ fn qa_quick_open_sees_externally_created_file(cx: &mut TestAppContext) {
     cx.simulate_input("brandnew");
     let found = wait_for(cx, "file listed", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap_or_default().iter().any(|l| l == "brandnew.rs"));
     assert!(found);
+}
+
+/// A file created outside the app (a screenshot saved, `git checkout`, a build) shows in the explorer by itself, in the
+/// root and in a folder that is open, without a refresh.
+#[gpui::test]
+fn qa_explorer_shows_files_created_outside(cx: &mut TestAppContext) {
+    let dir = project("tree-external");
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let src = format!("{}/src", ui::local_path(&dir));
+    wb.update(cx, |wb, cx| wb.tree_reveal_dir_for_test(&src, cx));
+    assert!(wait_for(cx, "src opens", |cx| wb.read_with(cx, |wb, cx| wb.tree_row_names_for_test(cx)).iter().any(|n| n == "main.rs")));
+    std::fs::write(dir.join("shot.png"), b"png").unwrap();
+    std::fs::write(dir.join("src/inner.png"), b"png").unwrap();
+    let seen = wait_for(cx, "new files listed", |cx| {
+        let names = wb.read_with(cx, |wb, cx| wb.tree_row_names_for_test(cx));
+        names.iter().any(|n| n == "shot.png") && names.iter().any(|n| n == "inner.png")
+    });
+    let names = wb.read_with(cx, |wb, cx| wb.tree_row_names_for_test(cx));
+    assert!(seen, "rows: {names:?}");
+}
+
+/// A folder that was closed while a file came or went outside is read again when it opens: a closed folder is not watched,
+/// so the rows it kept would be old.
+#[gpui::test]
+fn qa_explorer_reads_a_closed_folder_again_when_it_opens(cx: &mut TestAppContext) {
+    let dir = project("tree-reopen");
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let src = format!("{}/src", ui::local_path(&dir));
+    let names = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| wb.read_with(cx, |wb, cx| wb.tree_row_names_for_test(cx));
+    wb.update(cx, |wb, cx| wb.tree_reveal_dir_for_test(&src, cx));
+    assert!(wait_for(cx, "src opens", |cx| names(&wb, cx).iter().any(|n| n == "main.rs")));
+    wb.update(cx, |wb, cx| wb.tree_toggle_for_test(&src, cx));
+    cx.run_until_parked();
+    assert!(!names(&wb, cx).iter().any(|n| n == "main.rs"), "src is closed");
+    std::fs::write(dir.join("src/inner.png"), b"png").unwrap();
+    std::fs::remove_file(dir.join("src/lib.rs")).unwrap();
+    wb.update(cx, |wb, cx| wb.tree_toggle_for_test(&src, cx));
+    let fresh = wait_for(cx, "src read again", |cx| {
+        let n = names(&wb, cx);
+        n.iter().any(|n| n == "inner.png") && !n.iter().any(|n| n == "lib.rs")
+    });
+    assert!(fresh, "rows: {:?}", names(&wb, cx));
 }
 
 /// Closing a dirty tab: VS Code asks "Save / Don't Save / Cancel". Here the dialog

@@ -8,6 +8,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
 
+/// Where the container panes save files (the runtime is not built for Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(super) fn downloads_dir() -> std::io::Result<PathBuf> {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+        .ok_or_else(|| std::io::Error::other(crate::i18n::t("Downloads folder unavailable")))
+}
+
 /// Shared state of a running transfer (the worker thread writes, the UI reads).
 pub(super) struct TransferRun {
     label: String,
@@ -69,12 +77,12 @@ pub(super) fn human_bytes(n: u64) -> String {
     if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", U[i]) }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) enum Job {
     /// Upload local items to a folder on the server.
     Upload { alias: String, items: Vec<PathBuf>, remote_dir: String },
     /// Download an item from the server into `local_dir` on this computer.
-    Download { alias: String, remote: String, is_dir: bool, local_dir: PathBuf },
+    Download { alias: String, source: Arc<dyn Host>, remote: String, is_dir: bool, local_dir: PathBuf },
     /// Locally: copy items dragged from outside into a folder in the workspace.
     CopyIn { items: Vec<PathBuf>, dest_dir: String },
 }
@@ -140,6 +148,10 @@ impl Workbench {
             cx.notify();
             return;
         };
+        self.download_from(alias, self.remote.host.clone(), remote, is_dir, window, cx);
+    }
+
+    pub(super) fn download_from(&mut self, alias: String, source: Arc<dyn Host>, remote: String, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
         let source_host = self.remote.host.clone();
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
@@ -153,7 +165,7 @@ impl Workbench {
             {
                 this.update_in(cx, |this, window, cx| {
                     if Arc::ptr_eq(&this.remote.host, &source_host) {
-                        this.begin(Job::Download { alias, remote, is_dir, local_dir }, window, cx);
+                        this.begin(Job::Download { alias, source, remote, is_dir, local_dir }, window, cx);
                     }
                 })
                 .ok();
@@ -328,12 +340,11 @@ impl Workbench {
         let up = !matches!(job, Job::Download { .. });
         let run = TransferRun::new(job.label(), up);
         self.remote.transfer = Some(run.clone());
-        let host = self.remote.host.clone();
-        let monitor_host = host.clone();
+        let monitor_host = self.remote.host.clone();
         let thread_run = run.clone();
         let thread_job = job.clone();
         std::thread::spawn(move || {
-            let result = execute(&thread_job, host, &thread_run);
+            let result = execute(&thread_job, &thread_run);
             *thread_run.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
         });
         // Refresh the status bar; report the result when done.
@@ -423,7 +434,7 @@ impl Workbench {
 }
 
 /// On the worker thread: do the work, write progress to `run`, return the result message to show the user.
-fn execute(job: &Job, host: Arc<dyn Host>, run: &TransferRun) -> Result<Done, Fail> {
+fn execute(job: &Job, run: &TransferRun) -> Result<Done, Fail> {
     let step = |n: u64| {
         run.bytes.fetch_add(n, Ordering::Relaxed);
     };
@@ -436,8 +447,8 @@ fn execute(job: &Job, host: Arc<dyn Host>, run: &TransferRun) -> Result<Done, Fa
             }
             Ok(Done::Uploaded { count: items.len(), label: run.label.clone(), size: human_bytes(run.bytes.load(Ordering::Relaxed)), dir: remote_dir.clone() })
         }
-        Job::Download { alias, remote, is_dir, local_dir } => {
-            if !*is_dir && let Ok(meta) = host.stat(remote) {
+        Job::Download { alias, source, remote, is_dir, local_dir } => {
+            if !*is_dir && let Ok(meta) = source.stat(remote) {
                 run.total.store(meta.size, Ordering::Relaxed);
             }
             let shell = host::transfer::shell_for(alias);

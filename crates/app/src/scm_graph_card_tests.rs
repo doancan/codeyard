@@ -20,7 +20,7 @@ fn source(dir: &std::path::Path) -> CardSource {
 
 fn card(cx: &mut TestAppContext, commit: GraphCommit, source: Option<CardSource>) -> (Entity<CommitCard>, &mut VisualTestContext) {
     globals(cx);
-    let (card, cx) = cx.add_window_view(|_, cx| CommitCard::new(commit, source, cx));
+    let (card, cx) = cx.add_window_view(|_, cx| CommitCard::new(commit, 0, source, cx));
     cx.run_until_parked();
     (card, cx)
 }
@@ -126,10 +126,10 @@ fn a_commit_is_read_once_and_a_failure_is_a_failure(cx: &mut TestAppContext) {
     let (first, cx) = card(cx, commit.clone(), Some(src.clone()));
     ready(&first, cx);
     assert_eq!(src.cache.details.borrow().len(), 1);
-    let again = cx.update(|_, cx| cx.new(|cx| CommitCard::new(commit.clone(), Some(src.clone()), cx)));
+    let again = cx.update(|_, cx| cx.new(|cx| CommitCard::new(commit.clone(), 0, Some(src.clone()), cx)));
     assert!(matches!(again.read_with(cx, |c, _| c.changes.clone()), Changes::Ready(_)), "ready the moment it is built: nothing is read again");
     let lost = CardSource::new(Arc::new(host::local()), "/no/such/repository".into(), CardCache::default());
-    let failed = cx.update(|_, cx| cx.new(|cx| CommitCard::new(commit, Some(lost), cx)));
+    let failed = cx.update(|_, cx| cx.new(|cx| CommitCard::new(commit, 0, Some(lost), cx)));
     wait_ticking(cx, "the failure", |cx| failed.read_with(cx, |c, _| !matches!(c.changes, Changes::Loading)));
     assert!(matches!(failed.read_with(cx, |c, _| c.changes.clone()), Changes::Failed), "an unreadable repository is not an empty commit");
 }
@@ -162,6 +162,23 @@ fn a_long_message_body_is_cut_to_what_a_card_holds() {
     assert_eq!(message_body(&format!("S\n\n{wide}"))[0].chars().count(), CARD_LINE_CHARS);
 }
 
+/// A message wrapped at 72 columns reads as paragraphs, not as ragged short lines; lists, quotes, blank lines and short lines stay.
+#[test]
+fn a_hard_wrapped_message_is_joined_into_paragraphs() {
+    let wrapped = "The built-in list is meant to be short and polished: the two\nCodeyard themes, the high-contrast pair and the well-known\npalettes.\n\nSecond paragraph.";
+    assert_eq!(
+        message_body(&format!("Subject\n\n{wrapped}")),
+        vec![
+            "The built-in list is meant to be short and polished: the two Codeyard themes, the high-contrast pair and the well-known palettes.",
+            "",
+            "Second paragraph."
+        ]
+    );
+    let listed = "Changes in this commit, all of them listed below for the reader:\n- one thing\n- another thing\n1. numbered\n> quoted";
+    assert_eq!(reflow(listed.lines().map(String::from)).len(), 5, "list items, numbers and quotes start their own line");
+    assert_eq!(message_body("S\n\nshort\nshort too"), vec!["short", "short too"], "short lines are not wrapped lines");
+}
+
 /// The card of a commit in a repository opened over SSH (the throwaway `sshd`): the changes are read through the agent.
 #[gpui::test]
 fn the_card_reads_a_commit_over_ssh(cx: &mut TestAppContext) {
@@ -183,7 +200,7 @@ fn the_card_reads_a_commit_over_ssh(cx: &mut TestAppContext) {
     let host = wb.read_with(wcx, |wb, _| wb.remote_host_for_test());
     assert_eq!(wb.read_with(wcx, |wb, _| wb.remote_host_label_for_test()), Some(format!("ssh://{}", crate::test_sshd::ALIAS)));
     let source = CardSource::new(host, ui::local_path(&dir), CardCache::default());
-    let card = wcx.update(|_, cx| cx.new(|cx| CommitCard::new(commit, Some(source), cx)));
+    let card = wcx.update(|_, cx| cx.new(|cx| CommitCard::new(commit, 0, Some(source), cx)));
     let detail = ready(&card, wcx);
     let (files, added, deleted) = git_totals(&dir, "HEAD");
     assert_eq!((detail.files.len(), detail.totals()), (files, (added, deleted)));
@@ -282,4 +299,88 @@ fn the_incoming_commits_are_read_over_ssh_too(cx: &mut TestAppContext) {
     });
     let host = wb.read_with(wcx, |wb, _| wb.remote_host_for_test());
     assert_eq!(graph::incoming(host.as_ref(), &ui::local_path(&dir), 1000), std::collections::HashSet::from([theirs]));
+}
+
+/// Search folds case the way a Turkish user types it: "ilhan" finds "İlhan" (İ lowers to i and a combining dot in Rust).
+#[test]
+fn search_finds_a_capital_dotted_i_by_its_lower_case() {
+    let mut commit = GraphCommit { subject: "İstanbul bağlantısı".into(), author: "İlhan Çelik".into(), ..Default::default() };
+    assert!(crate::scm::commit_matches(&commit, "ilhan"));
+    assert!(crate::scm::commit_matches(&commit, "istanbul"));
+    assert!(crate::scm::commit_matches(&commit, "ÇELİK"));
+    commit.subject = "Fix".into();
+    assert!(!crate::scm::commit_matches(&commit, "istanbul"));
+}
+
+/// The graph is branches, tags, remote branches and HEAD: neither a stash nor the commit `git notes add` makes shows in it.
+#[test]
+fn the_graph_leaves_out_stashes_and_notes() {
+    let dir = repo("graph-no-notes");
+    std::fs::write(dir.join("README.md"), "changed\n").unwrap();
+    git_in(&dir, &["stash", "push", "-q", "-m", "parked"]);
+    git_in(&dir, &["notes", "add", "-m", "a note"]);
+    let host = host::local();
+    let log = graph::log(&host, &ui::local_path(&dir), 50, Scope::All).unwrap();
+    let subjects: Vec<&str> = log.iter().map(|c| c.subject.as_str()).collect();
+    assert!(!subjects.iter().any(|s| s.contains("Notes added") || s.contains("parked") || s.contains("index on")), "{subjects:?}");
+    assert!(!log.is_empty(), "the branch's own history is there");
+}
+
+/// A long e-mail address in the card's footer shortens instead of running out of the card.
+#[gpui::test]
+fn a_long_email_stays_inside_the_card(cx: &mut TestAppContext) {
+    let commit = GraphCommit {
+        hash: "a".repeat(40),
+        short: "aaaaaaa".into(),
+        subject: "Subject".into(),
+        author: "Dogan".into(),
+        email: "dogancan.kalipcilar@a-rather-long-machine-name.example.local".into(),
+        date: "2026-11-25 01:00".into(),
+        ..Default::default()
+    };
+    let (_card, cx) = card(cx, commit, None);
+    let card_box = cx.debug_bounds("commit-card").expect("the card is drawn");
+    let email = cx.debug_bounds("commit-card-email").expect("the address is drawn");
+    assert!(email.right() <= card_box.right(), "the address {email:?} runs out of the card {card_box:?}");
+}
+
+/// The card of a merge commit (the "Merge" badge and the parents line share the footer) with the address GitHub gives to people who
+/// hide their own: it stays inside the card, as does a long author name.
+#[gpui::test]
+fn a_merge_commit_with_a_noreply_address_stays_inside_the_card(cx: &mut TestAppContext) {
+    let commit = GraphCommit {
+        hash: "a".repeat(40),
+        short: "16103c0".into(),
+        parents: vec!["a373983".repeat(5), "fb0935a".repeat(5)],
+        subject: "Merge pull request #427 from doancan/perf/activation-compile-apart".into(),
+        author: "A person with a rather long full name and then some more".into(),
+        email: "37839267+doancan@users.noreply.github.com".into(),
+        date: "2026-11-25 05:51".into(),
+        ..Default::default()
+    };
+    let (_card, cx) = card(cx, commit, None);
+    let card_box = cx.debug_bounds("commit-card").expect("the card is drawn");
+    let email = cx.debug_bounds("commit-card-email").expect("the address is drawn");
+    assert!(email.right() <= card_box.right(), "the address {email:?} runs out of the card {card_box:?}");
+    assert!(email.left() >= card_box.left(), "{email:?} {card_box:?}");
+}
+
+/// Resting on a row reads the commit before the card exists: the card is complete the moment it opens, and a second rest on the same
+/// row reads nothing again.
+#[gpui::test]
+fn resting_on_a_row_reads_the_commit_before_the_card_opens(cx: &mut TestAppContext) {
+    let dir = repo("card-warm");
+    let src = source(&dir);
+    let commit = commit_of(&dir, "HEAD");
+    let (first, cx) = card(cx, commit.clone(), None);
+    first.update(cx, |_, cx| src.warm(&commit.hash, cx));
+    assert_eq!(src.cache.warming.borrow().len(), 2, "the commit and the repository are being read");
+    first.update(cx, |_, cx| src.warm(&commit.hash, cx));
+    assert_eq!(src.cache.warming.borrow().len(), 2, "a second rest does not start the same reads again");
+    wait_ticking(cx, "the reads", |_| src.cache.warming.borrow().is_empty());
+    assert_eq!(src.cache.details.borrow().len(), 1);
+    assert!(src.cache.repos.borrow().contains_key(&src.root), "the remote was looked at, whether or not there is one");
+    let opened = cx.update(|_, cx| cx.new(|cx| CommitCard::new(commit, 0, Some(src.clone()), cx)));
+    assert!(matches!(opened.read_with(cx, |c, _| c.changes.clone()), Changes::Ready(_)), "complete when it opens");
+    assert!(opened.read_with(cx, |c, _| c.repo_known), "no room is kept for links that are already known to be missing");
 }

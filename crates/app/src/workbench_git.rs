@@ -66,6 +66,9 @@ pub struct Timeline {
     pub task: Option<gpui::Task<()>>,
 }
 
+/// Branches that get an entry of their own in a commit's menu (the rest are reached through Checkout to…).
+const MAX_BRANCH_ENTRIES: usize = 3;
+
 impl Workbench {
     /// Refresh TIMELINE in the background when the active file or HEAD changes (while visible).
     pub(super) fn sync_timeline(&mut self, cx: &mut Context<Self>) {
@@ -195,6 +198,36 @@ impl Workbench {
         self.chrome.panel = Some(super::Panel::Scm);
         self.scm.update(cx, f);
         cx.notify();
+    }
+
+    /// *Git: Add Co-author…*: the people who wrote this repository's recent commits; the one picked goes into the commit message
+    /// as a `Co-authored-by` trailer.
+    pub(super) fn show_coauthor_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.repo_root(cx) else { return };
+        let host = self.remote.host.clone();
+        let task = cx.background_executor().spawn(async move { git::coauthors(host.as_ref(), &root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(list) if list.is_empty() => {
+                    this.notify(NoticeSource::Git, Notice::Info(crate::i18n::t("No one else has authored a commit in this repository yet.").into()));
+                    cx.notify();
+                }
+                Ok(list) => {
+                    let items = list.iter().map(|who| PickItem { label: who.clone().into(), detail: None, keys: None }).collect();
+                    let picker = cx.new(|cx| {
+                        Picker::new(vec![PickSource::List { prefix: "", items }], crate::i18n::t("Add a co-author to the commit message"), "", None, cx)
+                    });
+                    this.show_overlay(picker, OverlayKind::CoAuthors(list), window, cx);
+                }
+                Err(e) => {
+                    this.notify(NoticeSource::Git, Notice::Error(crate::i18n::tf("Could not list the authors: {}", &[&first_line(&e)]).into()));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Stash picker (pop / apply / drop).
@@ -440,6 +473,7 @@ impl Workbench {
             (crate::i18n::t("Commit (Amend)"), Box::new(GitCommitAmend), true),
             // --- git-sync ---
             (crate::i18n::t("Commit Signed Off"), Box::new(GitCommitSignedOff), false),
+            (crate::i18n::t("Add Co-author…"), Box::new(GitAddCoAuthor), false),
             (crate::i18n::t("Commit (No Verify)"), Box::new(GitCommitNoVerify), false),
             (crate::i18n::t("Commit & Push"), Box::new(GitCommitAndPush), false),
             (crate::i18n::t("Commit & Sync"), Box::new(GitCommitAndSync), false),
@@ -490,6 +524,8 @@ impl Workbench {
         }
         items.push(MenuItem::new(crate::i18n::t("Search Commits")).checked(state.search_open).separator());
         commands.push(MenuCmd::Graph(GraphOption::Search));
+        items.push(MenuItem::new(crate::i18n::t("Go to Current Commit")));
+        commands.push(MenuCmd::Graph(GraphOption::GoToHead));
         // Pull, Push, Fetch and Sync are git terms and stay as they are in every language.
         let mut remote: Vec<(&str, Box<dyn gpui::Action>)> = Vec::new();
         if state.has_remote {
@@ -606,11 +642,40 @@ impl Workbench {
             (MenuItem::new(crate::i18n::t("Reset Hard to Here…")), MenuCmd::CommitReset(ResetMode::Hard)),
             (MenuItem::new(crate::i18n::t("Move Commit Up")).separator(), MenuCmd::CommitMove { down: false }),
             (MenuItem::new(crate::i18n::t("Move Commit Down")), MenuCmd::CommitMove { down: true }),
+            (MenuItem::new(crate::i18n::t("Reword…")), MenuCmd::CommitReword),
+            (MenuItem::new(crate::i18n::t("Commit Staged as Fixup")), MenuCmd::CommitFixup),
+            (MenuItem::new(crate::i18n::t("Autosquash Fixup Commits")), MenuCmd::CommitAutosquash),
         ];
         rows.extend(squash);
+        // A branch that points here is one entry away: the detached checkout is the only one without a branch to go to.
+        let branches = crate::scm::switchable_branches(&commit);
+        let at = rows.iter().position(|(_, cmd)| matches!(cmd, MenuCmd::CommitCheckout)).map_or(rows.len(), |i| i + 1);
+        for (i, name) in branches.iter().enumerate().take(MAX_BRANCH_ENTRIES) {
+            rows.insert(at + i, (MenuItem::new(&crate::i18n::tf("Checkout {}", &[name])), MenuCmd::CommitCheckoutBranch(i as u8)));
+        }
         let (items, commands): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let target = MenuTarget { path: commit.hash, is_dir: false, tab: None };
         self.show_menu(items, commands, Vec::new(), target, position, window, cx);
+    }
+
+    /// Right click on a worktree row: open it here, copy or reveal its folder, remove it.
+    pub(super) fn open_worktree_menu(&mut self, menu: crate::scm::WorktreeMenu, window: &mut Window, cx: &mut Context<Self>) {
+        use super::{MenuCmd, MenuTarget};
+        use crate::menu::MenuItem;
+        let mut rows: Vec<(MenuItem, MenuCmd)> = Vec::new();
+        if menu.can_open {
+            rows.push((MenuItem::new(crate::i18n::t("Open Worktree")), MenuCmd::WorktreeOpen));
+        }
+        rows.push((MenuItem::new(crate::i18n::t("Copy Path")).separator(), MenuCmd::CopyPath));
+        if !self.remote.host.is_remote() {
+            rows.push((MenuItem::new(crate::i18n::t("Reveal in Finder")), MenuCmd::Reveal));
+        }
+        if menu.can_remove {
+            rows.push((MenuItem::new(crate::i18n::t("Remove Worktree…")).separator(), MenuCmd::WorktreeRemove));
+        }
+        let (items, commands): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let target = MenuTarget { path: menu.path, is_dir: true, tab: None };
+        self.show_menu(items, commands, Vec::new(), target, menu.position, window, cx);
     }
 
     /// Open a file of the commit in a diff tab (compared with its parent).
@@ -858,9 +923,12 @@ impl Workbench {
                     crate::i18n::t("Merge"),
                     cx,
                     move |this, cx| {
-                        this.git_task(&crate::i18n::tf("Merging {}…", &[&name]), cx, move |h| match git::merge(h, &root, &name) {
-                            Ok(false) => Ok(crate::i18n::tf("Merged {}", &[&name])),
-                            Ok(true) => Ok(crate::i18n::tf("Merge of {} has conflicts: resolve them in Source Control (or Git: Abort Merge)", &[&name])),
+                        this.git_task(&crate::i18n::tf("Merging {}…", &[&name]), cx, move |h| match git::merge_with_reused(h, &root, &name) {
+                            Ok((false, _)) => Ok(crate::i18n::tf("Merged {}", &[&name])),
+                            Ok((true, reused)) => {
+                                let stopped = crate::i18n::tf("Merge of {} has conflicts: resolve them in Source Control (or Git: Abort Merge)", &[&name]);
+                                Ok(git::reused_note(&reused).map_or_else(|| stopped.clone(), |note| format!("{stopped}. {note}")))
+                            }
                             Err(e) => Err(e),
                         });
                     },
@@ -869,9 +937,12 @@ impl Workbench {
             BranchOp::Rebase => {
                 let cur = self.git_status().and_then(|s| s.branch.clone()).unwrap_or_else(|| "HEAD".into());
                 self.confirm_git(window, &crate::i18n::tf("Rebase {} onto {}?", &[&cur, &name]), crate::i18n::t("Your commits on this branch are rewritten on top of it (their hashes change). Conflicts stop the rebase; resolve them and use Git: Continue Rebase, or Git: Abort Rebase."), crate::i18n::t("Rebase"), cx, move |this, cx| {
-                    this.git_task(&crate::i18n::tf("Rebasing onto {}…", &[&name]), cx, move |h| match git::rebase(h, &root, &name) {
-                        Ok(false) => Ok(crate::i18n::tf("Rebased onto {}", &[&name])),
-                        Ok(true) => Ok(crate::i18n::t("Rebase stopped on conflicts: resolve them, then Git: Continue Rebase (or Abort Rebase)").to_string()),
+                    this.git_task(&crate::i18n::tf("Rebasing onto {}…", &[&name]), cx, move |h| match git::rebase_with_reused(h, &root, &name) {
+                        Ok((false, _)) => Ok(crate::i18n::tf("Rebased onto {}", &[&name])),
+                        Ok((true, reused)) => {
+                            let stopped = crate::i18n::t("Rebase stopped on conflicts: resolve them, then Git: Continue Rebase (or Abort Rebase)");
+                            Ok(git::reused_note(&reused).map_or_else(|| stopped.to_string(), |note| format!("{stopped}. {note}")))
+                        }
                         Err(e) => Err(e),
                     });
                 });
@@ -985,8 +1056,15 @@ impl Workbench {
         f: impl FnOnce(&dyn host::Host) -> Result<String, String> + Send + 'static,
         after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
+        // A sync rewrites the working tree: a checkout or a stash waits for it instead of racing it.
+        if self.vcs.sync.running == Some(super::sync_glue::Running::Sync) {
+            self.notify(NoticeSource::Git, Notice::Info(crate::i18n::t("A sync is running: try again when it is done.").into()));
+            cx.notify();
+            return;
+        }
         self.notify(NoticeSource::Git, Notice::Info(working.to_string().into()));
         cx.notify();
+        self.vcs.sync.local_ops += 1;
         let host = self.remote.host.clone();
         let source_host = host.clone();
         let source_root = self.git_status().map(|status| status.root.clone());
@@ -994,6 +1072,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                this.vcs.sync.local_ops = this.vcs.sync.local_ops.saturating_sub(1);
                 if !std::sync::Arc::ptr_eq(&this.remote.host, &source_host) || this.git_status().map(|status| status.root.clone()) != source_root {
                     return;
                 }

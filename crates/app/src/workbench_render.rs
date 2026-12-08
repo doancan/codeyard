@@ -3,6 +3,74 @@
 use super::*;
 
 impl Workbench {
+    /// While the SSH connection is down: a bar at the top of the window that stays until it is back (a notice can be closed or
+    /// replaced; this cannot be missed). *Reconnect* connects again and brings the folder, its tabs, the terminals that kept
+    /// running on the server and the forwards back where they were.
+    fn connection_banner(&self, top: f32, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let alias = self.conn_alias()?;
+        let (glyph, text): (&str, String) = match &self.remote.conn {
+            Conn::Reconnecting { attempt, .. } => ("loader", crate::i18n::tf("Connection to {0} dropped. Reconnecting… (attempt {1})", &[&alias, attempt])),
+            Conn::Failed { .. } => {
+                ("plug", crate::i18n::tf("Disconnected from {}. Reconnect to go on where you left off: files, terminals and ports come back.", &[&alias]))
+            }
+            _ => return None,
+        };
+        let shortcut = Command { label: String::new(), run: Run::Action(Box::new(ReconnectHost)) }.shortcut(cx);
+        let tip: SharedString = match shortcut {
+            Some(k) => format!("{} ({k})", crate::i18n::t("Reconnect")).into(),
+            None => crate::i18n::t("Reconnect").into(),
+        };
+        Some(
+            div()
+                .id("connection-banner")
+                .debug_selector(|| "connection-banner".into())
+                .absolute()
+                .top(px(top))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE[3]))
+                        .max_w(px(720.))
+                        .px(px(theme::SPACE[4]))
+                        .py(px(theme::SPACE[2]))
+                        .bg(c(p.surface_raised))
+                        .border_1()
+                        .border_color(c(p.border_input))
+                        .rounded(px(theme::radius::MD))
+                        .shadow_lg()
+                        .occlude()
+                        .text_size(px(text::SM.0))
+                        .text_color(c(p.text))
+                        .child(icon(glyph, 15., p.text))
+                        .child(div().flex_1().min_w_0().child(text))
+                        .child(
+                            div()
+                                .id("connection-banner-reconnect")
+                                .flex_none()
+                                .h(px(24.))
+                                .px(px(theme::SPACE[4]))
+                                .flex()
+                                .items_center()
+                                .rounded(px(theme::radius::SM))
+                                .bg(c(p.accent))
+                                .text_color(c(p.on_accent))
+                                .text_size(px(text::XS.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .cursor_pointer()
+                                .hover(|d| d.opacity(0.9))
+                                .child(crate::i18n::t("Reconnect"))
+                                .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into())
+                                .on_click(cx.listener(|this, _, window, cx| this.reconnect_host(&ReconnectHost, window, cx))),
+                        ),
+                ),
+        )
+    }
+
     /// Error card: bottom right, above the status bar; closed with ×.
     fn error_toast(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let Some(Notice::Error(message)) = &self.notice() else { return None };
@@ -28,7 +96,8 @@ impl Workbench {
                 .child(div().flex_none().pt(px(1.)).child(icon("circle-x", 16., p.danger)))
                 .child(div().flex_1().min_w_0().child(message.clone()))
                 .children(self.toast_action_button(p, cx))
-                .when(matches!(self.remote.conn, Conn::Failed { .. }), |d| {
+                // (An SSH project has its Reconnect in the bar at the top.)
+                .when(matches!(self.remote.conn, Conn::Failed { .. }) && self.conn_alias().is_none(), |d| {
                     d.child(
                         div()
                             .id("error-toast-reconnect")
@@ -167,6 +236,8 @@ impl Workbench {
     /// The open picker (command palette, quick open, go to line), `top` below the window's top edge.
     pub(super) fn picker_layer(&self, top: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.overlay.as_ref()?.picker.clone();
+        // A list keeps the palette's width whatever its rows (short names, a filter that leaves one); an action menu fits them.
+        let fixed = !picker.read(cx).is_action_menu();
         Some(
             deferred(
                 div()
@@ -182,7 +253,16 @@ impl Workbench {
                     .px(px(theme::SPACE[3]))
                     // Click outside = Esc.
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.on_overlay_event(&PickerEvent::Dismiss, window, cx)))
-                    .child(div().id("picker-layer").occlude().min_w_0().max_w_full().debug_selector(|| "picker-layer".into()).child(picker)),
+                    .child(
+                        div()
+                            .id("picker-layer")
+                            .occlude()
+                            .min_w_0()
+                            .max_w_full()
+                            .when(fixed, |d| d.w(px(layout::PALETTE_W)))
+                            .debug_selector(|| "picker-layer".into())
+                            .child(picker),
+                    ),
             )
             .into_any_element(),
         )
@@ -202,12 +282,16 @@ impl Render for Workbench {
         }
         let me = window.window_handle().window_id();
         self.chrome.a11y_bounds.clear(me);
+        // Below the title bar, over the top of the editor area.
+        let banner_top = if cfg!(target_os = "windows") { view_editor_glue::WINDOWS_TITLEBAR_H } else { layout::TITLEBAR_H } + theme::SPACE[3];
         let open: Vec<gpui::WindowId> = std::iter::once(me).chain(self.chrome.view_windows.iter().map(|w| w.window.window_id())).collect();
         self.chrome.a11y_bounds.retain(&open);
         crate::a11y_controls::Controls::clear(cx, me);
         let all = open_all_windows(cx);
         crate::a11y_controls::Controls::retain(cx, &all);
         self.step_panel_anim(window);
+        self.sync_agent_project(cx);
+        self.open_clicked_banner(window, cx);
         self.ask_trust_on_open(window, cx);
         // The repository search waits until Source Control is on screen (connecting opens a home folder: no scan unasked).
         if self.view_shown(Panel::Scm) {
@@ -260,6 +344,7 @@ impl Render for Workbench {
                 Page::Extension => self.extension_page(&p, cx),
                 Page::ExtensionInspector => self.extension_inspector(&p, cx),
                 Page::Settings(view) => view.into_any_element(),
+                Page::Database(view) => view.into_any_element(),
                 Page::Markdown(view) => view.into_any_element(),
                 Page::Shortcuts(view) => view.into_any_element(),
                 Page::LanguageServices(view) => view.into_any_element(),
@@ -278,8 +363,9 @@ impl Render for Workbench {
         // A view asked for in the primary side bar that lives in the secondary one opens there.
         self.place_views();
         self.place_window_views(window, cx);
-        let sidebar = self.chrome.panel.map(|panel| self.side_view(panel, &p, cx));
+        let sidebar = self.primary_side_view().map(|panel| self.side_view(panel, &p, cx));
         let secondary = self.chrome.secondary.map(|panel| self.side_view(panel, &p, cx));
+        let rail = self.project_rail(window, &p, cx);
         // While a view is dragged: drop zones over each side (at least `ZONE_MIN` wide, also where no side bar is open).
         const ZONE_MIN: f32 = 180.;
         let bar = if cx.global::<Settings>().activity_bar { layout::ACTIVITYBAR_W } else { 0. };
@@ -492,9 +578,11 @@ impl Render for Workbench {
                                 .child(s),
                         )
                     })
+                    .children(rail)
                     .children(drop_zones),
             )
             .when(self.chrome.zen.is_none() && cx.global::<Settings>().status_bar, |d| d.child(self.status_bar(&p, window.viewport_size().width / px(1.), cx)))
+            .children(self.connection_banner(banner_top, &p, cx))
             .children(self.error_toast(&p, cx))
             .children(self.notifications_panel(&p, cx))
             .children(self.update_dialog(&p, cx))
@@ -512,6 +600,25 @@ impl Render for Workbench {
                 };
                 d.children(self.menu_layer(menu_top, cx)).children(self.picker_layer(picker_top, cx))
             })
+    }
+}
+
+pub struct Tooltip(pub SharedString);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *palette(cx);
+        div()
+            .font_family(ui::UI_FONT)
+            .text_size(px(text::XS.0))
+            .px(px(theme::SPACE[4]))
+            .py(px(theme::SPACE[2]))
+            .bg(c(p.surface_raised))
+            .border_1()
+            .border_color(c(p.border))
+            .rounded(px(theme::radius::MD))
+            .text_color(c(p.text))
+            .child(self.0.clone())
     }
 }
 

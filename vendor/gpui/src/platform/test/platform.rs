@@ -34,6 +34,7 @@ pub(crate) struct TestPlatform {
     current_primary_item: Mutex<Option<ClipboardItem>>,
     pub(crate) prompts: RefCell<TestPrompts>,
     screen_capture_sources: RefCell<Vec<TestScreenCaptureSource>>,
+    pub(crate) revealed_path: RefCell<Option<std::path::PathBuf>>,
     pub opened_url: RefCell<Option<String>>,
     pub text_system: Arc<dyn PlatformTextSystem>,
     #[cfg(target_os = "windows")]
@@ -87,6 +88,7 @@ struct TestPrompt {
 #[derive(Default)]
 pub(crate) struct TestPrompts {
     multiple_choice: VecDeque<TestPrompt>,
+    paths: VecDeque<oneshot::Sender<Result<Option<Vec<PathBuf>>>>>,
     new_path: VecDeque<(PathBuf, oneshot::Sender<Result<Option<PathBuf>>>)>,
 }
 
@@ -116,6 +118,7 @@ impl TestPlatform {
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
             weak: weak.clone(),
+            revealed_path: Default::default(),
             opened_url: Default::default(),
             #[cfg(target_os = "windows")]
             bitmap_factory,
@@ -135,6 +138,18 @@ impl TestPlatform {
             .expect("no pending new path prompt");
         self.background_executor().set_waiting_hint(None);
         tx.send(Ok(select_path(&path))).ok();
+    }
+
+    #[track_caller]
+    pub(crate) fn simulate_path_selection(&self, paths: Option<Vec<PathBuf>>) {
+        let reply = self
+            .prompts
+            .borrow_mut()
+            .paths
+            .pop_front()
+            .expect("no pending open path prompt");
+        self.background_executor().set_waiting_hint(None);
+        reply.send(Ok(paths)).ok();
     }
 
     #[track_caller]
@@ -333,9 +348,13 @@ impl Platform for TestPlatform {
 
     fn prompt_for_paths(
         &self,
-        _options: crate::PathPromptOptions,
+        options: crate::PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<std::path::PathBuf>>>> {
-        unimplemented!()
+        let (sender, receiver) = oneshot::channel();
+        self.background_executor()
+            .set_waiting_hint(Some(format!("PROMPT TO OPEN PATHS: {:?}", options.prompt)));
+        self.prompts.borrow_mut().paths.push_back(sender);
+        receiver
     }
 
     fn prompt_for_new_path(
@@ -357,8 +376,8 @@ impl Platform for TestPlatform {
         true
     }
 
-    fn reveal_path(&self, _path: &std::path::Path) {
-        unimplemented!()
+    fn reveal_path(&self, path: &std::path::Path) {
+        *self.revealed_path.borrow_mut() = Some(path.to_owned());
     }
 
     fn on_quit(&self, _callback: Box<dyn FnMut()>) {}

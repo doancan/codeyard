@@ -286,6 +286,14 @@ impl Workbench {
         self.roots.primary.read(cx).selected_path()
     }
 
+    pub fn tree_row_names_for_test(&self, cx: &App) -> Vec<String> {
+        self.roots.primary.read(cx).row_names()
+    }
+
+    pub fn tree_toggle_for_test(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.roots.primary.update(cx, |t, cx| t.toggle_for_test(path, cx));
+    }
+
     pub fn tree_guide_for_test(&self, cx: &App) -> Option<(usize, usize, usize)> {
         self.roots.primary.read(cx).guide_for_test()
     }
@@ -492,7 +500,13 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let job = super::transfer::Job::Download { alias: alias.into(), remote: remote.to_string_lossy().into_owned(), is_dir, local_dir: local_dir.into() };
+        let job = super::transfer::Job::Download {
+            source: self.remote.host.clone(),
+            alias: alias.into(),
+            remote: remote.to_string_lossy().into_owned(),
+            is_dir,
+            local_dir: local_dir.into(),
+        };
         self.begin(job, window, cx);
     }
 
@@ -990,7 +1004,12 @@ pub struct DialogView {
 impl Workbench {
     #[cfg(unix)]
     pub fn install_cyx_link_for_test(target: &std::path::Path, dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
-        super::cyx_glue::install_link(target, dirs)
+        super::cyx_glue::install_link(target, "cyx", dirs)
+    }
+
+    #[cfg(unix)]
+    pub fn install_command_link_for_test(target: &std::path::Path, name: &str, dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+        super::cyx_glue::install_link(target, name, dirs)
     }
 }
 

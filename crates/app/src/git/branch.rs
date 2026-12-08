@@ -45,20 +45,27 @@ pub fn checkout(host: &dyn Host, root: &str, branch: &str, remote: bool, create:
     git_ok(host, root, &args).map(|_| ())
 }
 
+#[cfg(test)]
 /// Rebase the current branch onto `onto` (non-interactive). `Ok(true)` on conflict: rebase in progress
 /// (resolve the conflicts, then `rebase_continue` or `rebase_abort`).
 pub fn rebase(host: &dyn Host, root: &str, onto: &str) -> Result<bool, String> {
+    rebase_with_reused(host, root, onto).map(|(stopped, _)| stopped)
+}
+
+/// `rebase`, with the conflicts rerere resolved by itself (see `merge_with_reused`).
+pub fn rebase_with_reused(host: &dyn Host, root: &str, onto: &str) -> Result<(bool, Vec<super::Reused>), String> {
     plain_name(onto)?;
     if rebase_in_progress(host, root) {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
     }
     let out = git(host, root, &["-c", "core.editor=true", "rebase", onto])?;
     if out.ok() {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
+    let reused = super::reused_resolutions(&format!("{}\n{}", out.stdout_str(), out.stderr_str()));
     // Conflict: a half-done rebase + an unresolved file (independent of the language of git's output).
-    if rebase_in_progress(host, root) && has_unmerged(host, root) {
-        return Ok(true);
+    if rebase_in_progress(host, root) && (has_unmerged(host, root) || !reused.is_empty()) {
+        return Ok((true, reused));
     }
     Err(failure_text(&out))
 }
@@ -107,16 +114,24 @@ pub fn add_worktree(host: &dyn Host, root: &str, path: &str, branch: &str) -> Re
     }
 }
 
+#[cfg(test)]
 /// Merge the branch into the current branch (`--no-edit`). On conflict `Ok(true)`: merge in progress,
 /// conflicts are resolved in Source Control. Any other failure is `Err`.
 pub fn merge(host: &dyn Host, root: &str, branch: &str) -> Result<bool, String> {
+    merge_with_reused(host, root, branch).map(|(stopped, _)| stopped)
+}
+
+/// `merge`, with the conflicts rerere resolved by itself. A merge whose every conflict rerere staged (`rerere.autoUpdate`) has
+/// nothing unmerged, yet still waits for its commit: it counts as stopped too.
+pub fn merge_with_reused(host: &dyn Host, root: &str, branch: &str) -> Result<(bool, Vec<super::Reused>), String> {
     plain_name(branch)?;
     let out = git(host, root, &["merge", "--no-edit", branch])?;
     if out.ok() {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
-    if merge_in_progress(host, root) && has_unmerged(host, root) {
-        return Ok(true);
+    let reused = super::reused_resolutions(&format!("{}\n{}", out.stdout_str(), out.stderr_str()));
+    if merge_in_progress(host, root) && (has_unmerged(host, root) || !reused.is_empty()) {
+        return Ok((true, reused));
     }
     Err(failure_text(&out))
 }

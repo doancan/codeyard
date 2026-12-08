@@ -107,6 +107,10 @@ pub(crate) fn log(level: LogLevel, message: &str) {
     w::log::log(level, message);
 }
 
+pub(crate) fn workspace_host_id() -> Option<String> {
+    w::env::workspace_host_id()
+}
+
 pub(crate) fn env() -> Env {
     let e = w::env::info();
     Env {
@@ -199,6 +203,10 @@ pub(crate) fn storage_get(key: &str) -> Option<Vec<u8>> {
 
 pub(crate) fn storage_set(key: &str, value: &[u8]) -> Result<(), Error> {
     w::storage::set(key, value).map_err(Into::into)
+}
+
+pub(crate) fn storage_compare_and_set(key: &str, expected: Option<&[u8]>, replacement: Option<&[u8]>) -> Result<bool, Error> {
+    w::storage::compare_and_set(key, expected, replacement).map_err(Into::into)
 }
 
 pub(crate) fn storage_delete(key: &str) {

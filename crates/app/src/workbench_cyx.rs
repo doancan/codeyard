@@ -1,6 +1,8 @@
-//! The two palette commands around `cyx`: "Extensions: Install cyx Command in PATH" puts the `cyx` that ships beside
-//! Codeyard on the user's PATH, so `cyx new` and `cyx dev` work in any terminal; "Extensions: New Extension…" runs
-//! `cyx new` and loads the result in this window as an extension in development (docs/extensions/developer-guide.md).
+//! The palette commands that put Codeyard's programs on the user's PATH and the one that starts an extension:
+//! "Shell Command: Install codeyard Command in PATH" links the running Codeyard as `codeyard`, so `codeyard .` and
+//! `core.editor "codeyard --wait"` work in any terminal; "Extensions: Install cyx Command in PATH" does the same for the `cyx`
+//! that ships beside it, so `cyx new` and `cyx dev` work; "Extensions: New Extension…" runs `cyx new` and loads the result in
+//! this window as an extension in development (docs/extensions/developer-guide.md).
 
 use super::*;
 
@@ -21,15 +23,15 @@ pub(super) fn bundled_cyx() -> Option<std::path::PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Link `target` as `<dir>/cyx`, replacing an older link but never a real file. Returns the link's folder.
+/// Link `target` as `<dir>/<name>`, replacing an older link but never a real file. Returns the link's folder.
 #[cfg(unix)]
-pub(super) fn install_link(target: &std::path::Path, dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+pub(super) fn install_link(target: &std::path::Path, name: &str, dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
     let mut last = String::new();
     for dir in dirs {
         if std::fs::create_dir_all(dir).is_err() {
             continue;
         }
-        let link = dir.join("cyx");
+        let link = dir.join(name);
         match std::fs::symlink_metadata(&link) {
             Ok(m) if !m.file_type().is_symlink() => return Err(crate::i18n::tf("{} exists and is not a link; remove it first", &[&link.display()])),
             Ok(_) => {
@@ -135,7 +137,7 @@ impl Workbench {
 
     #[cfg(unix)]
     fn link_cyx(cyx: &std::path::Path) -> Notice {
-        match install_link(cyx, &link_dirs()) {
+        match install_link(cyx, "cyx", &link_dirs()) {
             Ok(dir) => {
                 let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d == dir));
                 if on_path {
@@ -153,5 +155,39 @@ impl Workbench {
     fn link_cyx(cyx: &std::path::Path) -> Notice {
         let dir = cyx.parent().map(|d| d.display().to_string()).unwrap_or_default();
         Notice::Info(crate::i18n::tf("cyx is in {}; add that folder to PATH to use it in a terminal", &[&dir]).into())
+    }
+
+    /// "Shell Command: Install codeyard Command in PATH": the running Codeyard (inside the app bundle on macOS) as `codeyard`.
+    pub(super) fn install_codeyard_command(&mut self, _: &InstallCodeyardCommand, _: &mut Window, cx: &mut Context<Self>) {
+        let notice = match std::env::current_exe() {
+            Ok(exe) => Self::link_codeyard(&exe),
+            Err(e) => Notice::Error(crate::i18n::tf("Could not install the codeyard command: {}", &[&e]).into()),
+        };
+        self.notify(NoticeSource::App, notice);
+        cx.notify();
+    }
+
+    #[cfg(unix)]
+    fn link_codeyard(exe: &std::path::Path) -> Notice {
+        match install_link(exe, "codeyard", &link_dirs()) {
+            Ok(dir) => {
+                let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d == dir));
+                if on_path {
+                    Notice::Info(
+                        crate::i18n::tf("codeyard is installed in {}: run codeyard . in a new terminal to open its folder here", &[&dir.display()]).into(),
+                    )
+                } else {
+                    Notice::Info(crate::i18n::tf("codeyard is installed in {}; add that folder to PATH in your shell profile", &[&dir.display()]).into())
+                }
+            }
+            Err(e) => Notice::Error(crate::i18n::tf("Could not install the codeyard command: {}", &[&e]).into()),
+        }
+    }
+
+    /// Windows: the installer's folder holds `codeyard.exe`; say where, as for `cyx`.
+    #[cfg(not(unix))]
+    fn link_codeyard(exe: &std::path::Path) -> Notice {
+        let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
+        Notice::Info(crate::i18n::tf("codeyard is in {}; add that folder to PATH to use it in a terminal", &[&dir]).into())
     }
 }

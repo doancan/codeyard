@@ -35,22 +35,9 @@ actions!(
         OpenRecent6,
         OpenRecent7,
         OpenRecent8,
-        OpenRecent9,
-        ShowWindow0,
-        ShowWindow1,
-        ShowWindow2,
-        ShowWindow3,
-        ShowWindow4,
-        ShowWindow5,
-        ShowWindow6,
-        ShowWindow7,
-        ShowWindow8,
-        ShowWindow9
+        OpenRecent9
     ]
 );
-
-/// Open windows at the top of the Dock menu, in the order they were listed (the row number is the digit at the end of the action).
-static DOCK_WINDOWS: std::sync::Mutex<Vec<gpui::AnyWindowHandle>> = std::sync::Mutex::new(Vec::new());
 
 /// "Recently opened" in the Dock menu (the row number is the digit at the end of the action).
 static DOCK_RECENT: std::sync::Mutex<Vec<state::RecentWorkspace>> = std::sync::Mutex::new(Vec::new());
@@ -86,34 +73,26 @@ pub(crate) fn desktop_menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
     menus
 }
 
-/// An open window as the Dock menu shows it: its title, and the workspace it holds (host alias, folder) if any.
+/// An open window as far as the Dock menu cares: the workspace it holds (host alias, folder), if any. The windows themselves are not
+/// listed by the menu: macOS puts them at the top of every Dock menu on its own, and a second list would show each one twice.
 #[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DockWindow {
-    pub title: String,
     pub workspace: Option<(Option<String>, String)>,
 }
 
-/// Open windows the Dock menu lists at most: more would push the shortcuts out of reach, and the window menu has the rest.
-#[cfg(any(target_os = "macos", test))]
-const DOCK_WINDOWS_MAX: usize = 6;
-
-/// Rows of the Dock menu, top to bottom: the open windows (front one first), then what opens something new, then the recent
-/// projects that are not open in a submenu (newest first), then the settings. Built on every platform for the tests; only macOS
-/// has a Dock to show it.
+/// Rows of the Dock menu, top to bottom: what opens something new, then the recent projects that are not open in a window in a
+/// submenu (newest first), then the settings. (The open windows are listed by macOS above these rows.) Built on every platform for
+/// the tests; only macOS has a Dock to show it.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn dock_items(windows: &[DockWindow], recent: &[state::RecentWorkspace]) -> Vec<MenuItem> {
     use MenuItem as I;
-    let mut items = window_items(&windows[..windows.len().min(DOCK_WINDOWS_MAX)]);
-    if !items.is_empty() {
-        items.push(I::separator());
-    }
-    items.extend([
+    let mut items = vec![
         I::action(tr("New Window"), wb::NewWindow),
         I::action(tr("Open Folder…"), wb::AddFolderInNewWindow),
         I::action(tr("Connect to SSH Host…"), wb::ShowRemote),
-    ]);
-    // A project open in a window is already listed above; its recent row would only repeat it.
+    ];
+    // A project open in a window is already in the list macOS shows above; its recent row would only repeat it.
     let closed: Vec<_> = recent_rows(recent)
         .filter(|(_, r)| !windows.iter().any(|w| w.workspace.as_ref().is_some_and(|(host, path)| *host == r.host && *path == r.path)))
         .map(|(ix, r)| recent_item(ix, r))
@@ -150,34 +129,13 @@ pub fn refresh_dock_windows(cx: &mut App) {
     });
 }
 
-/// The open workbench windows (at most six) in the order the window server stacks them, front one first, so the window used last
-/// leads the list. Windows the stack leaves out (minimized ones) follow in opening order. Remembered for the `ShowWindow` actions.
+/// The workspaces the open workbench windows hold (the recent projects that are open are left out of the menu).
 #[cfg(target_os = "macos")]
 fn open_windows(cx: &App) -> Vec<DockWindow> {
-    let mut order = cx.window_stack().unwrap_or_default();
-    for w in cx.windows() {
-        if !order.contains(&w) {
-            order.push(w);
-        }
-    }
-    let mut handles = Vec::new();
-    let mut windows = Vec::new();
-    for w in order {
-        let Some(row) = w
-            .downcast::<wb::Workbench>()
-            .and_then(|h| h.read(cx).ok())
-            .map(|wb| DockWindow { title: wb.window_title().to_string(), workspace: wb.workspace_key(cx) })
-        else {
-            continue;
-        };
-        handles.push(w);
-        windows.push(row);
-        if windows.len() == DOCK_WINDOWS_MAX {
-            break;
-        }
-    }
-    *DOCK_WINDOWS.lock().unwrap_or_else(|e| e.into_inner()) = handles;
-    windows
+    cx.windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<wb::Workbench>().and_then(|h| h.read(cx).ok()).map(|wb| DockWindow { workspace: wb.workspace_key(cx) }))
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -212,15 +170,6 @@ fn open_recent(n: usize, cx: &mut App) {
     });
 }
 
-/// The `n`th window of the Dock menu: bring it to the front (deferred like `open_recent`).
-fn show_window(n: usize, cx: &mut App) {
-    let Some(w) = DOCK_WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).get(n).copied() else { return };
-    cx.defer(move |cx| {
-        cx.activate(true);
-        w.update(cx, |_, window, _| window.activate_window()).ok();
-    });
-}
-
 pub fn install(cx: &mut App) {
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
@@ -245,35 +194,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &OpenRecent7, cx| open_recent(7, cx));
     cx.on_action(|_: &OpenRecent8, cx| open_recent(8, cx));
     cx.on_action(|_: &OpenRecent9, cx| open_recent(9, cx));
-    cx.on_action(|_: &ShowWindow0, cx| show_window(0, cx));
-    cx.on_action(|_: &ShowWindow1, cx| show_window(1, cx));
-    cx.on_action(|_: &ShowWindow2, cx| show_window(2, cx));
-    cx.on_action(|_: &ShowWindow3, cx| show_window(3, cx));
-    cx.on_action(|_: &ShowWindow4, cx| show_window(4, cx));
-    cx.on_action(|_: &ShowWindow5, cx| show_window(5, cx));
-    cx.on_action(|_: &ShowWindow6, cx| show_window(6, cx));
-    cx.on_action(|_: &ShowWindow7, cx| show_window(7, cx));
-    cx.on_action(|_: &ShowWindow8, cx| show_window(8, cx));
-    cx.on_action(|_: &ShowWindow9, cx| show_window(9, cx));
     cx.set_menus(menus(&[]));
-}
-
-/// One Dock row per open window, titled like the window (at most 10).
-#[cfg(any(target_os = "macos", test))]
-fn window_items(windows: &[DockWindow]) -> Vec<MenuItem> {
-    let actions: [Box<dyn gpui::Action>; 10] = [
-        Box::new(ShowWindow0),
-        Box::new(ShowWindow1),
-        Box::new(ShowWindow2),
-        Box::new(ShowWindow3),
-        Box::new(ShowWindow4),
-        Box::new(ShowWindow5),
-        Box::new(ShowWindow6),
-        Box::new(ShowWindow7),
-        Box::new(ShowWindow8),
-        Box::new(ShowWindow9),
-    ];
-    windows.iter().zip(actions).map(|(w, action)| MenuItem::Action { name: w.title.clone().into(), action, os_action: None }).collect()
 }
 
 /// Shared rows for the "Open Recent" submenu and the Dock menu (at most 10).
@@ -511,6 +432,13 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Minimize"), MinimizeWindow),
                 I::action(tr("Zoom"), ZoomWindow),
                 sep(),
+                I::action(tr("Show Projects"), wb::ToggleProjectRail),
+                I::action(tr("Go to Project…"), wb::GoToProject),
+                I::action(tr("Next Project"), wb::NextProject),
+                I::action(tr("Previous Project"), wb::PreviousProject),
+                I::action(tr("Next Project Needing Me"), wb::NextProjectNeedingMe),
+                I::action(tr("Reopen Last Projects"), wb::ReopenLastProjects),
+                sep(),
                 I::action(tr("Focus Left Editor Group"), wb::FocusLeftGroup),
                 I::action(tr("Focus Right Editor Group"), wb::FocusRightGroup),
             ],
@@ -553,18 +481,19 @@ pub(crate) mod tests {
         assert_eq!(REBUILDS.with(Cell::get), 1, "rebuilt once, after the update had finished");
     }
 
-    /// Open windows lead (front one first, at most six), then the shortcuts, then the projects that are not open in a submenu that
-    /// keeps their newest-first order and their own `OpenRecent` row numbers; one open in a window is not listed again.
+    /// The Dock menu starts with the shortcuts, then the recent projects that are not open in a submenu that keeps their newest-first
+    /// order and their own `OpenRecent` row numbers (one open in a window is left out), then Settings. It never lists the windows: macOS
+    /// already puts them at the top of the Dock menu, and a second list showed every window twice.
     #[test]
-    fn the_dock_lists_open_windows_first_then_shortcuts_then_recent_projects_in_a_submenu() {
+    fn the_dock_lists_shortcuts_then_recent_projects_in_a_submenu_and_never_the_windows() {
         use super::{DockWindow, dock_items};
         use gpui::MenuItem;
         let recent = |host: Option<&str>, path: &str| state::RecentWorkspace { host: host.map(Into::into), path: path.into(), last_opened_at: 0 };
         let recents = [recent(None, "/p/front"), recent(None, "/p/old"), recent(Some("box"), "/srv/api"), recent(None, "/p/back")];
         let windows = [
-            DockWindow { title: "main.rs — front".into(), workspace: Some((None, "/p/front".into())) },
-            DockWindow { title: "back".into(), workspace: Some((None, "/p/back".into())) },
-            DockWindow { title: "Codeyard".into(), workspace: None },
+            DockWindow { workspace: Some((None, "/p/front".into())) },
+            DockWindow { workspace: Some((None, "/p/back".into())) },
+            DockWindow { workspace: None },
         ];
         let items = dock_items(&windows, &recents);
         let label = |i: &MenuItem| match i {
@@ -573,23 +502,8 @@ pub(crate) mod tests {
             _ => "---".into(),
         };
         let names: Vec<String> = items.iter().map(label).collect();
-        assert_eq!(
-            names,
-            [
-                "main.rs — front",
-                "back",
-                "Codeyard",
-                "---",
-                "New Window",
-                "Open Folder…",
-                "Connect to SSH Host…",
-                "---",
-                "Recent Projects ▸",
-                "---",
-                "Settings…"
-            ]
-        );
-        let MenuItem::Submenu(recent_menu) = &items[8] else { panic!("the recent projects are a submenu") };
+        assert_eq!(names, ["New Window", "Open Folder…", "Connect to SSH Host…", "---", "Recent Projects ▸", "---", "Settings…"]);
+        let MenuItem::Submenu(recent_menu) = &items[4] else { panic!("the recent projects are a submenu") };
         let rows: Vec<(String, String)> = recent_menu
             .items
             .iter()
@@ -603,17 +517,16 @@ pub(crate) mod tests {
             [("old".into(), "app::OpenRecent1".into()), ("api  (ssh://box)".into(), "app::OpenRecent2".into())],
             "a skipped row keeps the others' numbers"
         );
-        assert!(matches!(&items[0], MenuItem::Action { action, .. } if action.name() == "app::ShowWindow0"));
     }
 
-    /// Many windows and no recent project: the list stays short and no empty submenu is left behind.
+    /// Many windows change nothing about the menu's length, and no recent project leaves no empty submenu behind.
     #[test]
     fn the_dock_stays_short_with_many_windows_and_no_recent_projects() {
-        use super::{DOCK_WINDOWS_MAX, DockWindow, dock_items};
+        use super::{DockWindow, dock_items};
         use gpui::MenuItem;
-        let windows: Vec<DockWindow> = (0..10).map(|n| DockWindow { title: format!("w{n}"), workspace: None }).collect();
+        let windows: Vec<DockWindow> = (0..10).map(|_| DockWindow { workspace: None }).collect();
         let items = dock_items(&windows, &[]);
-        assert_eq!(items.len(), DOCK_WINDOWS_MAX + 1 + 3 + 1 + 1, "windows, a separator, three shortcuts, a separator and Settings");
+        assert_eq!(items.len(), 3 + 1 + 1, "three shortcuts, a separator and Settings");
         assert!(!items.iter().any(|i| matches!(i, MenuItem::Submenu(_))));
     }
 }

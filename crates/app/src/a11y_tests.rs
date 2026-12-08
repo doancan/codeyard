@@ -159,9 +159,11 @@ fn picker_is_a_combo_box_whose_active_descendant_is_the_selected_row() {
         message: None,
         query: ">sav".into(),
         list: list(&["File: Save", "File: Save As…"], 1),
+        checked: None,
         empty: None,
         bounds: None,
         input: None,
+        apply: None,
     });
     s.focus = FocusSnap::Picker;
     let tree = accesskit_consumer::Tree::new(s.to_tree(), true);
@@ -172,6 +174,16 @@ fn picker_is_a_combo_box_whose_active_descendant_is_the_selected_row() {
     let dialog = state.root().children().find(|n| n.role() == Role::Dialog).unwrap();
     let input = dialog.children().next().unwrap();
     assert_eq!((input.role(), input.value().as_deref()), (Role::EditableComboBox, Some(">sav")));
+
+    s.picker.as_mut().unwrap().checked = Some(vec![true, false]);
+    let tree = accesskit_consumer::Tree::new(s.to_tree(), true);
+    let state = tree.state();
+    assert_eq!(state.focus().unwrap().is_selected(), Some(false));
+    let dialog = state.root().children().find(|node| node.role() == Role::Dialog).unwrap();
+    let list = dialog.children().find(|node| node.role() == Role::ListBox).unwrap();
+    assert!(list.is_multiselectable());
+    assert_eq!(list.children().next().unwrap().is_selected(), Some(true));
+    assert!(dialog.children().any(|node| node.role() == Role::Button && node.label().as_deref() == Some("Apply")));
 }
 
 #[test]

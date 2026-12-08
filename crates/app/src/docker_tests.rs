@@ -230,7 +230,15 @@ fn docker_activity_button_opens_full_width_overview_when_enabled(cx: &mut gpui::
     assert_eq!(wb.read_with(cx, |wb, _| wb.panel_for_test()), None);
     assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("containers", true)));
     assert!(cx.debug_bounds("container-dashboard").is_some());
-    assert!(cx.debug_bounds("container-button-Container actions…").is_some());
+    // The local runtime and the Docker overview expose different action controls.
+    let actions = if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        || (cfg!(target_os = "linux") && host::codeyard_runtime_helper("codeyard-runtime-engine").is_file())
+    {
+        "container-tools"
+    } else {
+        "container-button-Container actions…"
+    };
+    assert!(cx.debug_bounds(actions).is_some(), "the overview offers the container actions");
     assert!(wb.read_with(cx, |wb, _| wb.output_lines()).is_empty(), "opening the overview must not launch Docker");
 
     std::fs::write(&path, r#"{"modules.containers.enabled":false}"#).unwrap();

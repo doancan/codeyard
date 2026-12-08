@@ -1,12 +1,15 @@
 ; Codeyard Windows installer (Inno Setup 6).
 ;   iscc /DAppVersion=0.1.0 installer\windows\codeyard.iss
-; Input: target\release\codeyard.exe, the licence texts (installed to {app}\licenses, same list as
+; Input: the staged executables and the licence texts (installed to {app}\licenses, same list as
 ; scripts\licenses.sh). SSH agents are not installed: Codeyard.exe records their hashes and downloads them from the release.
 ; Output: target\windows\Codeyard-<version>-windows-x64-setup.exe
 ; Normally run by scripts\bundle-windows.ps1.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+#ifndef StagedPackageDir
+  #define StagedPackageDir "..\..\target\windows\Codeyard-" + AppVersion + "-windows-x64"
 #endif
 
 [Setup]
@@ -40,8 +43,11 @@ Name: "addtopath"; Description: "Add Codeyard to &PATH (so `codeyard .` works in
 Name: "contextmenu"; Description: "Add ""Open with Codeyard"" to the Explorer context menu"; GroupDescription: "Explorer:"
 
 [Files]
-Source: "..\..\target\release\codeyard.exe"; DestDir: "{app}"; DestName: "Codeyard.exe"; Flags: ignoreversion
-Source: "..\..\target\release\cyx.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\Codeyard.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\cyx.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\codeyard-exthost.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\codeyard-database-driver.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\licenses\database-driver-licenses.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\crates\app\assets\windows\codeyard.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE-MIT"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\LICENSE-APACHE"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -55,6 +61,7 @@ Source: "..\..\vendor\xattr\LICENSE-MIT"; DestDir: "{app}\licenses"; DestName: "
 Source: "..\..\vendor\xattr\LICENSE-APACHE"; DestDir: "{app}\licenses"; DestName: "xattr-LICENSE-APACHE"; Flags: ignoreversion
 Source: "..\..\crates\spell\dicts\en\license"; DestDir: "{app}\licenses"; DestName: "spell-dict-en-license"; Flags: ignoreversion
 Source: "..\..\crates\syntax\LICENSES\*"; DestDir: "{app}\licenses\syntax-LICENSES"; Flags: ignoreversion
+Source: "..\..\crates\app\assets\file-icons\LICENSES\*"; DestDir: "{app}\licenses\file-icons-LICENSES"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Codeyard"; Filename: "{app}\Codeyard.exe"; IconFilename: "{app}\codeyard.ico"

@@ -419,6 +419,10 @@ impl Workbench {
         if cx.global::<Settings>().startup != crate::settings::Startup::Continue {
             return;
         }
+        // Every project of the last run when there were several, else the last folder.
+        if !self.last_projects(cx).is_empty() {
+            return self.reopen_last_projects(&ReopenLastProjects, window, cx);
+        }
         let Some(last) = self.persist.recent.first().cloned() else { return };
         self.reopen(last.host, last.path, window, cx);
     }

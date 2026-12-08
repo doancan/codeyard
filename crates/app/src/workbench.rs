@@ -54,6 +54,9 @@ mod container_monitor_glue;
 mod container_overview_glue;
 #[path = "workbench_docker.rs"]
 mod docker_glue;
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#[path = "workbench_local_containers.rs"]
+pub(crate) mod local_containers;
 // --- data ---
 #[path = "workbench_ext_accounts.rs"]
 mod accounts_glue;
@@ -138,8 +141,30 @@ pub(crate) mod outline_glue;
 #[path = "workbench_palette.rs"]
 mod palette_glue;
 use outline_glue::OutlineState;
+#[path = "workbench_agent_panel.rs"]
+mod agent_panel;
+#[path = "workbench_agent_rpc.rs"]
+mod agent_rpc;
+#[path = "workbench_agent_transfer.rs"]
+mod agent_transfer;
+#[path = "workbench_antigravity_accounts.rs"]
+mod antigravity_accounts;
+#[path = "workbench_antigravity_store.rs"]
+mod antigravity_store;
+#[path = "workbench_claude_store.rs"]
+mod claude_store;
+#[path = "workbench_codex_store.rs"]
+mod codex_store;
 #[path = "workbench_panels.rs"]
 pub(crate) mod panels_glue;
+#[path = "workbench_project_rail.rs"]
+mod project_rail;
+#[path = "workbench_saved_commands.rs"]
+mod saved_commands;
+pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};
+pub(crate) use saved_commands::MAX_SAVED_COMMANDS;
+#[path = "workbench_window_title.rs"]
+mod window_title;
 pub(crate) use notifications_glue::Notice;
 pub(crate) use notifications_glue::model::NoticeSource;
 #[cfg(test)]
@@ -179,11 +204,22 @@ pub(crate) mod refactor_glue;
 mod refs_glue;
 #[path = "workbench_render.rs"]
 mod render_glue;
+pub use render_glue::Tooltip;
 #[path = "workbench_replace.rs"]
 mod replace_glue;
 #[path = "workbench_rewrite.rs"]
 mod rewrite_glue;
 // --- structural ---
+#[path = "workbench_database.rs"]
+mod database_glue;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use database_glue::launchagent_upgrade_continuity;
+pub(crate) use database_glue::{
+    BACKGROUND_BACKUPS_ARG, CHECK_DATABASE_AUDIT_ENROLLMENT_ARG, CHECK_DATABASE_CLIENT_CONNECTION_ARG, CHECK_DATABASE_DRIVER_ARG,
+    CHECK_DATABASE_WRITE_POLICY_ARG, SEND_DATABASE_AUDIT_HEARTBEAT_ARG, check_database_audit_enrollment, check_database_driver_cli,
+    check_database_write_policy_cli, keys as database_keys, run_database_backups_cli, run_database_client_check, send_database_audit_heartbeat,
+    start_database_audit_heartbeat, start_database_recovery_jobs,
+};
 #[path = "workbench_schema.rs"]
 mod schema_glue;
 #[path = "workbench_search_editor.rs"]
@@ -471,6 +507,8 @@ actions!(
         GitPushTo,
         GitFetchAll,
         GitCommitSignedOff,
+        GitAddCoAuthor,
+        GitAutosquash,
         GitCommitNoVerify,
         GitCommitAndPush,
         GitCommitAndSync,
@@ -521,7 +559,23 @@ actions!(
         FindTodos,
         SwitchEditor,
         ToggleZenMode,
+        NextProject,
+        PreviousProject,
+        NextProjectNeedingMe,
+        ToggleProjectRail,
+        RunSavedCommand,
+        SaveTerminalCommand,
+        RemoveSavedCommand,
+        ReopenLastProjects,
+        GoToProject,
+        NewAgentSession,
+        ResumeAgentSession,
+        AgentSessionActions,
+        ChooseAgentHistory,
+        MarkAgentAccountLimited,
+        MarkAgentAccountAvailable,
         InstallCyx,
+        InstallCodeyardCommand,
         NewExtension,
         ToggleFullScreen,
         SelectIconTheme,
@@ -533,6 +587,11 @@ actions!(
         ShowShortcutsPage,
         ShowWelcome,
         OpenSettingsPage,
+        OpenDatabaseManager,
+        OpenDatabaseObject,
+        DatabaseFocusNext,
+        DatabaseFocusPrevious,
+        ActivateDatabaseToolbarControl,
         CloneRepository,
         GitInitRepository,
         OpenMarkdownPreview,
@@ -614,6 +673,7 @@ enum Page {
     /// **Developer: Extension Inspector** (workbench_ext_inspector.rs).
     ExtensionInspector,
     Settings(Entity<crate::settings_page::SettingsPage>),
+    Database(Entity<database_glue::DatabasePage>),
     Markdown(Entity<crate::markdown::MarkdownPreview>),
     Shortcuts(Entity<crate::shortcuts_page::ShortcutsPage>),
     /// A language server's refactoring under review (workbench_refactor.rs).
@@ -1139,6 +1199,7 @@ impl Workbench {
                 crate::scm::ScmEvent::OpenCommit(commit) => this.show_commit_files(commit.clone(), window, cx),
                 crate::scm::ScmEvent::OpenCommitFile(commit, file) => this.open_commit_file(commit.clone(), file.clone(), window, cx),
                 crate::scm::ScmEvent::CommitMenu(commit, position) => this.open_commit_menu(commit.clone(), *position, window, cx),
+                crate::scm::ScmEvent::WorktreeMenu(menu) => this.open_worktree_menu(menu.clone(), window, cx),
                 crate::scm::ScmEvent::FileMenu(path, staged, position) => this.open_scm_file_menu(path, *staged, *position, window, cx),
                 crate::scm::ScmEvent::SectionsChanged(text) => {
                     if let Some(s) = &this.persist.state {
@@ -1166,6 +1227,7 @@ impl Workbench {
             // Terminals in windows of their own or in the editor area belong to this window: they end with it, unless the
             // app is quitting with them kept for the next start (`keep_terminals_for_restart`).
             cx.on_release(|this, cx| {
+                this.close_agent_terminal(cx);
                 if !this.persist.keeping_terminals {
                     this.close_detached_terminals(cx);
                 }
@@ -1197,6 +1259,7 @@ impl Workbench {
                 // Back in this window: commands act on its tabs again, not on an editor's own window.
                 if window.is_window_active() {
                     this.leave_editor_window();
+                    project_rail::set_shown(window.window_handle().window_id(), cx);
                 }
                 // Reduce motion / Increase contrast may have changed in System Settings meanwhile.
                 if window.is_window_active() && crate::system_prefs::refresh(cx) {
@@ -1334,7 +1397,9 @@ impl Workbench {
                 row_nav: row_nav_glue::RowNav::new(cx),
                 web_preview: Default::default(),
                 panel: Some(Panel::Explorer),
+                database_explorer_open: false,
                 bottom: Bottom::Terminal,
+                agents: Default::default(),
                 problems: Default::default(),
                 sidebar_w,
                 resizing_sidebar: false,
@@ -1363,6 +1428,7 @@ impl Workbench {
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
                 zen: None,
+                rail_tick: None,
                 window_bounds: None,
             },
             nav: state_glue::NavState {
@@ -1444,6 +1510,7 @@ impl Workbench {
         wb.poll_autofetch(window, cx);
         wb.listen_fs(cx);
         wb.warn_interrupted_refactor(cx);
+        wb.detect_agent_clis(cx);
         wb
     }
 
@@ -1945,6 +2012,7 @@ impl Workbench {
         self.load_favorites();
         self.restore_forwards(cx);
         self.load_project_settings(cx);
+        self.sync_extension_workspace(None, cx);
         cx.notify();
     }
 
@@ -2262,15 +2330,24 @@ impl Workbench {
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
-        self.chrome.panel = match self.chrome.panel {
-            Some(_) => None,
-            None => Some(Panel::Explorer),
-        };
+        if self.uses_database_explorer_layout() {
+            self.chrome.database_explorer_open = !self.chrome.database_explorer_open;
+        } else {
+            self.chrome.panel = if self.chrome.panel.is_some() { None } else { Some(Panel::Explorer) };
+            if self.database_page_active() {
+                self.chrome.database_explorer_open = self.chrome.panel == Some(Panel::Explorer);
+            }
+        }
         cx.notify();
     }
 
     fn show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        self.chrome.panel = Some(Panel::Explorer);
+        if !self.uses_database_explorer_layout() {
+            self.chrome.panel = Some(Panel::Explorer);
+        }
+        if self.database_page_active() {
+            self.chrome.database_explorer_open = true;
+        }
         window.focus(&self.roots.primary.focus_handle(cx));
         cx.notify();
     }
@@ -2349,8 +2426,9 @@ impl Workbench {
     /// Close the window (others stay open); asks if there are unsaved changes.
     pub fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = crate::questions::close_window_unsaved().ask(window, cx);
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await == Some(0) {
+                this.update_in(cx, |this, window, cx| this.rail_hand_over(window, cx)).ok();
                 cx.update(|window, _| window.remove_window()).ok();
             }
         })
@@ -2366,83 +2444,6 @@ impl Workbench {
         crate::menus::set_dock_menu(cx, &self.persist.recent);
         #[cfg(not(target_os = "macos"))]
         let _ = cx;
-    }
-
-    pub(crate) fn open_recent(&mut self, r: RecentWorkspace, window: &mut Window, cx: &mut Context<Self>) {
-        // If already open in another window, switch to it instead of making a second copy.
-        let me = window.window_handle();
-        let key = Some((r.host.clone(), r.path.clone()));
-        let open_elsewhere = cx
-            .windows()
-            .into_iter()
-            .filter(|w| *w != me)
-            .filter_map(|w| w.downcast::<Workbench>())
-            .find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key));
-        if let Some(w) = open_elsewhere {
-            w.update(cx, |_, window, _| window.activate_window()).ok();
-            return;
-        }
-        match r.host.clone() {
-            None => {
-                let workspace_file = crate::workspace_file::is_workspace_file(&r.path);
-                // If the folder (or workspace file) was deleted or moved, don't open it; ask whether to remove it from the list.
-                if workspace_file && !std::path::Path::new(&r.path).is_file() {
-                    return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
-                }
-                if !workspace_file && !std::path::Path::new(&r.path).is_dir() {
-                    return self.ask_forget_unreachable(r, "The folder no longer exists on this computer.".into(), window, cx);
-                }
-                if self.remote.host.is_remote() {
-                    self.disconnect(cx);
-                    if self.remote.host.is_remote() {
-                        return;
-                    }
-                }
-                if workspace_file {
-                    return self.open_path(&r.path, window, cx);
-                }
-                self.set_root(r.path, cx);
-            }
-            Some(alias) => {
-                self.remote.pending_path = Some(r.path.clone());
-                // If it can't connect or the folder is missing on the server, ask about removing (`connect` / `attach_host`).
-                self.persist.opening_recent = Some(r);
-                self.connect(alias, window, cx);
-            }
-        }
-    }
-
-    // --- View parts ---
-
-    /// "● file — folder" (window title and drawn title bar).
-    fn title_text(&self, cx: &App) -> Option<String> {
-        let root = self.roots.primary.read(cx).root().map(|r| ui::file_name(r).to_string());
-        let file = self.tab_editor().map(|e| {
-            let e = e.read(cx);
-            format!("{}{}", if e.is_dirty() { "● " } else { "" }, e.name)
-        });
-        let parts: Vec<String> = [file, root].into_iter().flatten().collect();
-        (!parts.is_empty()).then(|| parts.join(" — "))
-    }
-
-    /// Title layout: `● file — folder — ssh-host` (● unsaved).
-    fn update_title(&mut self, window: &mut Window, cx: &mut App) {
-        let remote = self.remote.host.is_remote().then(|| self.remote.host.label());
-        let parts: Vec<String> = [self.title_text(cx), remote].into_iter().flatten().collect();
-        let title = if parts.is_empty() { "Codeyard".to_string() } else { parts.join(" — ") };
-        if title != self.title {
-            window.set_window_title(&title);
-            self.title = title;
-            // The Dock menu lists the open windows by title.
-            #[cfg(target_os = "macos")]
-            crate::menus::refresh_dock_windows(cx);
-        }
-    }
-
-    /// The window's title as last set (the Dock menu's window rows).
-    #[cfg(target_os = "macos")]
-    pub(crate) fn window_title(&self) -> &str {
-        &self.title
     }
 }
 
@@ -2558,23 +2559,4 @@ pub(super) fn kbd(k: String, p: &Palette) -> impl IntoElement {
         .text_size(px(text::XS.0))
         .text_color(c(p.text_muted))
         .child(k)
-}
-
-pub struct Tooltip(pub SharedString);
-
-impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *palette(cx);
-        div()
-            .font_family(ui::UI_FONT)
-            .text_size(px(text::XS.0))
-            .px(px(theme::SPACE[4]))
-            .py(px(theme::SPACE[2]))
-            .bg(c(p.surface_raised))
-            .border_1()
-            .border_color(c(p.border))
-            .rounded(px(theme::radius::MD))
-            .text_color(c(p.text))
-            .child(self.0.clone())
-    }
 }

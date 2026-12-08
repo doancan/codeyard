@@ -18,6 +18,19 @@ pub mod ssh_problem;
 mod terminals;
 pub mod transfer;
 
+#[cfg(target_os = "linux")]
+const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
+
+/// Runtime helpers ship alongside the editor on macOS and in a separate package on Linux.
+pub fn codeyard_runtime_helper(name: &str) -> std::path::PathBuf {
+    let beside = std::env::current_exe().map(|path| path.with_file_name(name));
+    #[cfg(target_os = "linux")]
+    if !beside.as_ref().is_ok_and(|path| path.is_file()) {
+        return std::path::Path::new(LINUX_RUNTIME_DIR).join(name);
+    }
+    beside.unwrap_or_else(|_| name.into())
+}
+
 /// Resolve tools without requiring a terminal launch of the editor. Container tools
 /// commonly install outside the GUI process's PATH.
 pub fn find_program(program: &str) -> Option<std::path::PathBuf> {
@@ -999,7 +1012,9 @@ impl RemoteHost {
 
     fn open(t: Transport, connector: Option<Connector>, session: Option<String>, label: impl Into<String>) -> Result<Self> {
         let (info, reader, writer, child, stderr) = handshake(t, session.as_deref())?;
+        let label = label.into();
         let reconnects = connector.is_some();
+        let ssh_identity = (reconnects && label.starts_with("ssh://")).then(|| (info.hostname.clone(), info.home.clone()));
         let shared = Arc::new(Shared { next_id: AtomicU32::new(2), ..Default::default() });
         shared.session.locked().clone_from(&session);
         shared.set_writer(writer).map_err(|e| HostError::Disconnected(e.to_string()))?;
@@ -1008,7 +1023,7 @@ impl RemoteHost {
         let reader_shared = shared.clone();
         std::thread::Builder::new()
             .name("host-reader".into())
-            .spawn(move || reader_loop(reader_shared, reader, connector, session))
+            .spawn(move || reader_loop(reader_shared, reader, connector.map(|connector| Reconnect { connector, ssh_identity }), session))
             .map_err(|e| HostError::Disconnected(e.to_string()))?;
         // Liveness probe on reconnectable (i.e. real, remote) connections: two misses in a row drop it
         // and reconnecting starts. Skipped while already down or reconnecting.
@@ -1045,7 +1060,7 @@ impl RemoteHost {
                 })
                 .ok();
         }
-        Ok(RemoteHost { shared, info, label: label.into(), remote: true })
+        Ok(RemoteHost { shared, info, label, remote: true })
     }
 
     fn disconnected(&self) -> HostError {
@@ -1102,9 +1117,14 @@ impl RemoteHost {
     }
 }
 
+struct Reconnect {
+    connector: Connector,
+    ssh_identity: Option<(String, String)>,
+}
+
 /// Reader thread: dispatch frames; after a drop reconnect (if there is a connector)
 /// and keep reading on the same thread.
-fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>, connector: Option<Connector>, session: Option<String>) {
+fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>, reconnect: Option<Reconnect>, session: Option<String>) {
     loop {
         let why = loop {
             match proto::read_frame::<Response>(&mut reader) {
@@ -1113,7 +1133,7 @@ fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>,
                 Err(e) => break e.to_string(),
             }
         };
-        let (Some(connector), false) = (&connector, shared.closing.load(Ordering::Relaxed)) else {
+        let (Some(Reconnect { connector, ssh_identity }), false) = (&reconnect, shared.closing.load(Ordering::Relaxed)) else {
             shared.fail(why);
             return;
         };
@@ -1147,6 +1167,17 @@ fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>,
                             let _ = c.wait();
                         }
                         shared.fail("closed".into());
+                        return;
+                    }
+                    if ssh_identity.as_ref().is_some_and(|(hostname, home)| *hostname != info.hostname || *home != info.home) {
+                        if let Some(c) = child.as_mut() {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                        }
+                        let why = "the SSH host or account changed; reconnect explicitly to open it".to_string();
+                        *shared.broken.locked() = Some(why.clone());
+                        shared.fail(why.clone());
+                        shared.emit(ConnStatus::Lost(why));
                         return;
                     }
                     if let Err(e) = shared.set_writer(w) {

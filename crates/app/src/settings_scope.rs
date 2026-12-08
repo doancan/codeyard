@@ -7,6 +7,7 @@ use gpui::Global;
 pub const RESTRICTED_KEYS: &[&str] = &[
     "terminal.shell",
     "terminal.defaultProfile",
+    "terminal.commands",
     "terminal.profiles.macos",
     "terminal.profiles.linux",
     "terminal.profiles.windows",
@@ -18,7 +19,9 @@ pub const RESTRICTED_KEYS: &[&str] = &[
 /// Not read from any layer but the user's own file, even in a trusted folder: the gate is global, so one
 /// repo touching it would open it for every folder. `is_user_only` applies it to every non-user layer.
 pub const USER_ONLY_KEYS: &[&str] = &[
+    "window.stopRuntimeOnQuit",
     "modules.containers.enabled",
+    "modules.database.enabled",
     "modules.webPreview.enabled",
     "webPreview.port",
     "webPreview.host",
@@ -50,6 +53,8 @@ pub const USER_ONLY_KEYS: &[&str] = &[
     // A repository must not turn the question before a sync off, or make every commit push by itself.
     "git.confirmSync",
     "git.postCommitCommand",
+    // A repository must not decide that the editor moves its own branch.
+    "git.autoPull",
     // A repository must not make forwarded ports reachable from the network.
     "ports.localBind",
     // A repository must not let programs fill the clipboard, or turn off the checks on what is pasted back: together

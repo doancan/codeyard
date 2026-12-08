@@ -2,8 +2,6 @@
 //! JSONC (comments and trailing commas allowed). A bad value never breaks the app:
 //! that key falls back to its default and a warning is recorded.
 
-use std::path::PathBuf;
-
 use gpui::Global;
 use serde_json::{Map, Value};
 
@@ -46,6 +44,8 @@ pub enum AutoSave {
 pub struct Settings {
     /// Optional Docker / Dev Container module; user settings only.
     pub docker_enabled: bool,
+    /// Native Database Manager; user settings only.
+    pub database_enabled: bool,
     /// Optional static web preview server; user settings only.
     pub web_preview_enabled: bool,
     pub web_preview: crate::web_preview_config::Config,
@@ -70,10 +70,11 @@ pub struct Settings {
     /// Fetch in the background while the window is in front (`git.autofetch`, every `git.autofetchPeriod` seconds).
     pub git_autofetch: bool,
     pub git_autofetch_period: u32,
+    pub git_auto_pull: String,
     /// Ask before a sync that pulls or pushes.
     pub git_confirm_sync: bool,
-    /// Pull with `--rebase` instead of merging.
-    pub git_rebase_when_sync: bool,
+    /// How a pull joins diverged branches: as git is configured (the default), rebase or merge.
+    pub git_rebase_when_sync: crate::git::PullMode,
     pub git_prune_on_fetch: bool,
     pub git_pull_tags: bool,
     /// Fetch every remote before pulling.
@@ -112,6 +113,10 @@ pub struct Settings {
     pub terminal_shell_integration: bool,
     /// The bell and program notifications (OSC 9/777) flag the terminal and the taskbar (`terminal.notifications`).
     pub terminal_notifications: bool,
+    /// A sound when a project starts waiting for the person (`terminal.notificationSound`); off by default.
+    pub terminal_notification_sound: bool,
+    /// Commands kept for a quick start in a new terminal, e.g. `claude`, `codex` (`terminal.commands`).
+    pub terminal_commands: Vec<String>,
     /// When a finished mouse selection goes to the clipboard: "agents" (Claude Code or Codex runs), "always", "off".
     pub terminal_copy_on_selection: String,
     /// What a maximized panel does when something opens in the editor area: "half", "restore" or "tab" (`workbench.panel.openFromMaximized`).
@@ -132,6 +137,7 @@ pub struct Settings {
     pub terminal_sanitize_paste: crate::terminal_paste::Sanitize,
     /// When a paste of several lines asks first (`terminal.warnMultilinePaste`).
     pub terminal_warn_multiline: crate::terminal_paste::WarnMultiline,
+    pub stop_runtime_on_quit: bool,
     pub restore_session: bool,
     /// Whether to start with the welcome screen or continue where you left off.
     pub startup: Startup,
@@ -336,6 +342,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             docker_enabled: false,
+            database_enabled: true,
             web_preview_enabled: false,
             web_preview: crate::web_preview_config::Config::default(),
             theme: "auto".into(),
@@ -355,8 +362,9 @@ impl Default for Settings {
             // --- git-sync ---
             git_autofetch: true,
             git_autofetch_period: 180,
+            git_auto_pull: "off".into(),
             git_confirm_sync: false,
-            git_rebase_when_sync: false,
+            git_rebase_when_sync: crate::git::PullMode::Git,
             git_prune_on_fetch: true,
             git_pull_tags: true,
             git_fetch_on_pull: false,
@@ -379,6 +387,8 @@ impl Default for Settings {
             terminal_right_click: "menu".into(),
             terminal_shell_integration: true,
             terminal_notifications: true,
+            terminal_notification_sound: false,
+            terminal_commands: Vec::new(),
             terminal_copy_on_selection: "agents".into(),
             panel_open_from_maximized: "half".into(),
             panel_first_terminal_maximized: true,
@@ -389,6 +399,7 @@ impl Default for Settings {
             terminal_default_profile: None,
             terminal_sanitize_paste: Default::default(),
             terminal_warn_multiline: Default::default(),
+            stop_runtime_on_quit: false,
             restore_session: true,
             startup: Startup::Welcome,
             hot_exit: true,
@@ -500,6 +511,7 @@ impl Default for Settings {
 #[path = "settings_templates.rs"]
 mod templates;
 pub use templates::{KEYBINDINGS_TEMPLATE, RUST_ANALYZER_TARGET, TEMPLATE, rust_setup};
+pub use templates::{config_dir, ensure_file};
 #[path = "settings_text.rs"]
 mod text;
 pub use text::{Seg, array_items, members, set_path_in, set_string_in, set_value_in, value_range};
@@ -513,6 +525,8 @@ pub use scope::{Scope, ScopedLayer, Sources, is_user_only, name_layer};
 mod keybindings;
 #[path = "settings_lsp.rs"]
 mod lsp_servers;
+#[path = "settings_reader.rs"]
+mod reader;
 #[path = "settings_rust.rs"]
 mod rust;
 #[path = "settings_scale.rs"]
@@ -522,27 +536,10 @@ mod terminal;
 #[path = "settings_workbench.rs"]
 mod workbench;
 pub use keybindings::parse_keybindings;
+use reader::Reader;
 #[cfg(test)]
 pub use scale::UI_SCALE_STEPS;
 pub use scale::{SessionScale, UI_SCALE_ERROR, UI_SCALE_MAX, UI_SCALE_MIN, UnsavedScale, parse_ui_scale, step_ui_scale, ui_scale_percent, ui_scale_value};
-
-pub fn config_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("CODEYARD_CONFIG_DIR") {
-        return Some(PathBuf::from(d));
-    }
-    if cfg!(windows) { dirs::config_dir().map(|d| d.join(host::ssh::APP_DIR)) } else { dirs::home_dir().map(|d| d.join(".config").join(host::ssh::APP_DIR)) }
-}
-
-/// Create from the template if the file does not exist.
-pub fn ensure_file(path: &PathBuf, template: &str) -> std::io::Result<()> {
-    if !path.exists() {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, template)?;
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 pub fn parse(text: &str) -> (Settings, Vec<String>) {
@@ -684,7 +681,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("git.confirmSync") {
         s.git_confirm_sync = v;
     }
-    if let Some(v) = r.bool("git.rebaseWhenSync") {
+    if let Some(v) = r.pull_mode("git.rebaseWhenSync") {
         s.git_rebase_when_sync = v;
     }
     if let Some(v) = r.bool("git.pruneOnFetch") {
@@ -717,6 +714,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     workbench::parse(&mut s, &mut r);
     rust::parse(&mut s, &mut r);
     lsp_servers::parse(&mut s, &mut r);
+    if let Some(v) = r.bool("window.stopRuntimeOnQuit") {
+        s.stop_runtime_on_quit = v;
+    }
     if let Some(v) = r.bool("window.restoreSession") {
         s.restore_session = v;
     }
@@ -846,9 +846,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.colorDecorators") {
         s.color_decorators = v;
-    }
-    if let Some(v) = r.choice("workbench.iconTheme", &["codeyard", "glyphs", "badges", "colorful", "minimal", "apple", "material", "none"]) {
-        s.icon_theme = v;
     }
     if let Some(v) = r.bool("workbench.statusBar.visible") {
         s.status_bar = v;
@@ -1055,6 +1052,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("modules.containers.enabled") {
         s.docker_enabled = v;
     }
+    if let Some(v) = r.bool("modules.database.enabled") {
+        s.database_enabled = v;
+    }
     if let Some(v) = r.bool("lsp.enabled") {
         s.lsp_enabled = v;
     }
@@ -1222,6 +1222,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "terminal.confirmOnClose",
         "terminal.shellIntegration",
         "terminal.notifications",
+        "terminal.notificationSound",
+        "terminal.commands",
         "terminal.copyOnSelection",
         "workbench.panel.openFromMaximized",
         "workbench.panel.firstTerminalMaximized",
@@ -1232,10 +1234,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "terminal.allowClipboardWrite",
         "terminal.rightClick",
         "terminal.allowClearHistory",
+        "window.stopRuntimeOnQuit",
         "window.restoreSession",
         "window.startup",
         "lsp.enabled",
         "modules.containers.enabled",
+        "modules.database.enabled",
         "modules.webPreview.enabled",
         "webPreview.port",
         "webPreview.host",
@@ -1336,161 +1340,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         warnings.push(format!("settings.jsonc: {}", crate::i18n::tf("unknown setting {}", &[&format!("\"{k}\"")])));
     }
     (s, warnings)
-}
-
-struct Reader<'a> {
-    obj: &'a Map<String, Value>,
-    warnings: &'a mut Vec<String>,
-}
-
-impl Reader<'_> {
-    fn warn(&mut self, w: String) {
-        self.warnings.push(format!("settings.jsonc: {w}"));
-    }
-
-    fn get(&self, key: &str) -> Option<&Value> {
-        self.obj.get(key).filter(|v| !v.is_null())
-    }
-
-    fn string(&mut self, key: &str) -> Option<String> {
-        match self.get(key)? {
-            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-            Value::String(_) => None,
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected text", &[&key]));
-                None
-            }
-        }
-    }
-
-    fn bool(&mut self, key: &str) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => Some(*b),
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected true or false", &[&key]));
-                None
-            }
-        }
-    }
-
-    /// A boolean, or one of the words other editors also write for the same setting (`git.autofetch`: "all").
-    fn bool_or(&mut self, key: &str, words: &[(&str, bool)]) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => return Some(*b),
-            Value::String(w) => {
-                if let Some((_, v)) = words.iter().find(|(word, _)| word == w) {
-                    return Some(*v);
-                }
-            }
-            _ => {}
-        }
-        self.warn(crate::i18n::tf("{}: expected true or false", &[&key]));
-        None
-    }
-
-    /// `editor.quickSuggestions`: true or false, or an object with a mode per context (`other`, `comments`, `strings`).
-    /// Only code (`other`) is what the setting here is about; a missing one counts as on.
-    fn quick_suggestions(&mut self, key: &str) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => return Some(*b),
-            Value::Object(o) => match o.get("other") {
-                None => return Some(true),
-                Some(Value::Bool(b)) => return Some(*b),
-                Some(Value::String(mode)) if matches!(mode.as_str(), "on" | "inline") => return Some(true),
-                Some(Value::String(mode)) if mode == "off" => return Some(false),
-                Some(_) => {}
-            },
-            _ => {}
-        }
-        self.warn(crate::i18n::tf("{}: expected true or false", &[&key]));
-        None
-    }
-
-    fn number(&mut self, key: &str, min: f64, max: f64) -> Option<f64> {
-        match self.get(key)?.as_f64() {
-            Some(n) if (min..=max).contains(&n) => Some(n),
-            Some(n) => {
-                self.warn(crate::i18n::tf("{}: {} is out of range ({}–{})", &[&key, &n, &min, &max]));
-                None
-            }
-            None => {
-                self.warn(crate::i18n::tf("{}: expected a number", &[&key]));
-                None
-            }
-        }
-    }
-
-    /// An interface scale (`parse_ui_scale`); anything else warns with `UI_SCALE_ERROR`.
-    fn scale(&mut self, key: &str) -> Option<f32> {
-        let scale = parse_ui_scale(self.get(key)?);
-        if scale.is_none() {
-            self.warn(format!("{key}: {}", crate::i18n::t(UI_SCALE_ERROR)));
-        }
-        scale
-    }
-
-    fn integer(&mut self, key: &str, min: u64, max: u64) -> Option<u64> {
-        let number = self.number(key, min as f64, max as f64)?;
-        if number.fract() != 0. {
-            self.warn(crate::i18n::tf("{}: expected a whole number", &[&key]));
-            return None;
-        }
-        Some(number as u64)
-    }
-
-    /// One of the fixed options; any other value produces a warning.
-    fn choice(&mut self, key: &str, options: &[&str]) -> Option<String> {
-        let v = self.string(key)?;
-        if options.contains(&v.as_str()) {
-            Some(v)
-        } else {
-            self.warn(crate::i18n::tf("{}: unknown value {} ({})", &[&key, &format!("\"{v}\""), &options.join(", ")]));
-            None
-        }
-    }
-
-    fn numbers(&mut self, key: &str, min: f64, max: f64) -> Option<Vec<usize>> {
-        match self.get(key)? {
-            Value::Array(a) if a.iter().all(|v| v.as_f64().is_some_and(|n| (min..=max).contains(&n))) => {
-                let mut v: Vec<usize> = a.iter().filter_map(Value::as_f64).map(|n| n as usize).collect();
-                v.sort_unstable();
-                v.dedup();
-                Some(v)
-            }
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected a list of numbers ({}–{})", &[&key, &min, &max]));
-                None
-            }
-        }
-    }
-
-    /// `{ "source.organizeImports": "explicit" }` (VS Code) or `["source.organizeImports"]`.
-    /// Entries that are `false` / `"never"` are skipped.
-    fn code_actions(&mut self, key: &str) -> Option<Vec<String>> {
-        match self.get(key)? {
-            Value::Object(o) => Some(
-                o.iter()
-                    .filter(|(k, v)| k.starts_with("source") && !matches!(v, Value::Bool(false)) && v.as_str() != Some("never"))
-                    .map(|(k, _)| k.clone())
-                    .collect(),
-            ),
-            Value::Array(a) if a.iter().all(Value::is_string) => Some(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
-            _ => {
-                self.warn(crate::i18n::tf("{0}: expected {1} or a list of kinds", &[&key, &"{ \"source.organizeImports\": \"explicit\" }"]));
-                None
-            }
-        }
-    }
-
-    fn strings(&mut self, key: &str) -> Option<Vec<String>> {
-        match self.get(key)? {
-            Value::Array(a) if a.iter().all(Value::is_string) => Some(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected a list of text", &[&key]));
-                None
-            }
-        }
-    }
 }
 
 #[cfg(test)]

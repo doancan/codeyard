@@ -22,6 +22,28 @@ container/service logs, Output and cancellation. Opening this page never starts 
 Disabling the module hides the activity button and closes its page, restoring Explorer.
 
 
+## Local Codeyard Runtime
+
+On Apple Silicon and Linux, the local dashboard lists standalone containers, Compose services grouped by project, cached images, named volumes and project networks. Use **Run image…** to create a managed container, or start, stop and read logs from its row. In the local **Logs** tab, search the latest 64 KiB of output by literal text, or select **All levels** to show only errors and warnings. Search ignores case and works while updates are paused. Opening the page checks the local socket. **Start runtime** also releases a persistent `engine stop`, wakes the shared VM and resumes eligible workloads. [Editor start test](../scripts/test-runtime-editor-start.py)
+
+On Linux, the Containers page shows the Docker overview until the matching runtime package is installed alongside the source-built editor. On Linux or Apple Silicon with macOS 13 or later, choose **Container actions… → Run with Codeyard Runtime…**
+and enter `alpine echo hello`. In a local folder with a Compose file, **Start Compose Project**
+starts its services. The same menu shows services and logs and stops the project. Codeyard
+ships the VM runner, guest agent, local engine and Compose client in its macOS application.
+See the [runtime guide](../runtime/README.md) for supported operations, storage and command-line examples.
+
+In a running container’s **Files** tab, choose **Save to Downloads** beside a file to save it in your Downloads folder, or use **Download…** to choose another folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt. On macOS, **Reveal in Finder** selects a file or folder on the runtime’s read-only Finder volume. The action appears when the volume is mounted.
+
+On the local **Containers** page, choose **Start runtime at sign-in** to start the engine at your next desktop login. Choose **Disable runtime startup at sign-in** to remove that preference. You can change it while the engine is stopped. To stop running workloads when the editor quits, enable `window.stopRuntimeOnQuit` in user settings.
+
+In **Containers → VM resources**, set the vCPU count, RAM, swap and minimum root disk size, then choose **Apply**. RAM and swap use MiB. Persistent root disks use GiB and grow at the next VM boot when the container starts. A lower setting preserves larger disks. Set swap to zero to disable it at the next VM boot. The panel shows the effective settings for the next VM boot and the capacity reported by the running shared VM at startup. Engine environment overrides can change the effective settings. Choose **Reload** to read current values or **Restore defaults** to clear the saved settings.
+
+In the local **Compose** tab, choose **Restart** on a project row to restart its existing services together. The command uses the project name and preserves the container IDs. Choose **Remove project**, check the project name in the dialog and confirm to stop and remove its containers and project networks. Named volumes keep their data.
+
+In **Images → Registry settings**, enter Docker Hub mirror URLs in the order the engine should try them. For a private registry with a self-signed certificate, enter its host and port or an IPv4 or IPv6 network in the unverified TLS field. A network entry applies to registry addresses written as IP literals. Pull once from that IP and port before using it in a Dockerfile build. Separate entries with commas and choose **Apply**. Clear an entry and apply again to remove it.
+
+In **Networks → Local domains**, set the HTTP and HTTPS ports and choose **Apply**. The active ports appear above the fields. **Copy CA certificate path** gives you the certificate for clients such as curl. **Disable** releases both ports. Set **DNS port** and choose **Apply DNS port** to serve container names over local DNS. Use **Copy .codeyard.local CA path** for HTTPS clients accessing those aliases. **Disable DNS** releases the DNS port independently of the HTTP and HTTPS ports.
+
 ## Engine selection and prerequisites
 
 In a local workspace, Connect and service-log actions first show the engines supported on this platform,

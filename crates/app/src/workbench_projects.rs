@@ -248,6 +248,8 @@ impl Workbench {
             SwitchChoice::Connect(alias) => self.connect(alias, window, cx),
             SwitchChoice::Disconnect => self.disconnect(cx),
             SwitchChoice::Reconnect => self.reconnect_lost(window, cx),
+            // A folder of this computer, as a project of its own when this window already holds one.
+            SwitchChoice::OpenFolder if self.holds_workspace(cx) => self.rail_open_folder(window, cx),
             SwitchChoice::OpenFolder => self.open_folder(&super::OpenFolder, window, cx),
             SwitchChoice::CloneRepository => self.clone_repository(&super::CloneRepository, window, cx),
             SwitchChoice::ConnectByName => {

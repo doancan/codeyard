@@ -45,7 +45,7 @@ pub fn side_by_side(old: &str, new: &str, mode: Whitespace) -> Vec<DiffRow> {
     let (a, b) = (keys(old), keys(new));
     let (a, b): (Vec<&str>, Vec<&str>) = (a.iter().map(String::as_str).collect(), b.iter().map(String::as_str).collect());
     let diff = git::line_diff_config().diff_slices(&a, &b);
-    git::rows_from_ops(diff.ops().iter().map(|op| op.as_tag_tuple()))
+    git::rows_from_ops(git::slide_down(&a, &b, diff.ops().iter().map(|op| op.as_tag_tuple())))
 }
 
 #[cfg(test)]

@@ -115,6 +115,7 @@ impl FileTree {
             FieldEvent::Submit => this.focus_first_match(window, cx),
             FieldEvent::Escape if field.read(cx).text().is_empty() => this.close_filter(window, cx),
             FieldEvent::Escape => field.update(cx, |f, cx| f.set_text("", cx)),
+            FieldEvent::SubmitAtCursor { .. } => {}
         }));
         window.focus(&field.focus_handle(cx));
         self.filter.field = Some(field);
