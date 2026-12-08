@@ -138,7 +138,7 @@ status bar reports it.
 | `git.postCommitCommand` | `none`, `push`, `sync` | `none` | What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it |
 | `git.pruneOnFetch` | `true` / `false` | `true` | Fetch removes remote branches that were deleted on the server |
 | `git.pullTags` | `true` / `false` | `true` | Pull also fetches all tags |
-| `git.rebaseWhenSync` | `true` / `false` | `false` | Pull with rebase instead of a merge commit |
+| `git.rebaseWhenSync` | `git`, `rebase`, `merge` | `git` | How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit |
 | `git.timeline.limit` | number 5–1000 | `100` | Commits listed in the explorer's Timeline |
 
 ## `http`

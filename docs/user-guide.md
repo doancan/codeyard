@@ -1356,7 +1356,9 @@ puts the changes aside (*Git: Stash*): new files stay unless you hold Shift, or 
 lists the result. Neither runs while conflicts wait or another operation of the panel is running.
 
 These settings change the behaviour: `"git.confirmSync"` (default false: Sync pulls and pushes at once; on, it asks
-first), `"git.rebaseWhenSync"` (pull with rebase), `"git.pruneOnFetch"` (default true), `"git.pullTags"`
+first), `"git.rebaseWhenSync"` (`"git"` by default: a pull does what `git pull`
+does in a terminal, following `pull.rebase`, `branch.<name>.rebase` and `pull.ff`, and merges when none of them is set;
+`"rebase"` or `"merge"` decide it here instead; the older `true` and `false` still mean rebase and merge), `"git.pruneOnFetch"` (default true), `"git.pullTags"`
 (default true), `"git.fetchOnPull"` (fetch every remote before pulling), `"git.postCommitCommand"`
 (`none`, `push` or `sync` after each commit), `"git.enableSmartCommit"` (default true: with nothing
 staged the commit button commits all tracked changes; off, it asks you to stage first) and

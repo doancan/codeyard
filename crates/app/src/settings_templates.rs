@@ -188,8 +188,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   "agents.claudeTokenBudget": 0,
   // Ask before Sync pulls or pushes (your own settings only: a folder cannot change it).
   "git.confirmSync": false,
-  // Pull with rebase instead of a merge commit.
-  "git.rebaseWhenSync": false,
+  // How a pull joins diverged branches: "git" (as git is configured: pull.rebase, branch.<name>.rebase, pull.ff; a merge
+  // when none is set), "rebase" or "merge".
+  "git.rebaseWhenSync": "git",
   // Fetch drops remote branches that no longer exist, pull also fetches all tags, and fetchOnPull fetches every remote first.
   "git.pruneOnFetch": true,
   "git.pullTags": true,

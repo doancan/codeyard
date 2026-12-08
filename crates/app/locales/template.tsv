@@ -1892,6 +1892,7 @@ Host name (from ~/.ssh/config) or user@host
 Host name of the server {} may connect to, such as github.example.com	
 Hover	
 Hover an option to preview the result.	
+How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit	
 Hue	
 Identical	
 Identity	
@@ -2936,7 +2937,6 @@ Pull request #{}
 Pull request #{} has no head on {} (it may have been closed or deleted); refresh the list	
 Pull request changes	
 Pull requests	
-Pull with rebase instead of a merge commit	
 Pulled	
 Pulled {} new commit.|Pulled {} new commits.	
 Pulling, Pushing…	

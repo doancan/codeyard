@@ -2248,7 +2248,7 @@ Git: Commit & Sync	Git: Commit ve Eşitle
 Fetch from the remote in the background while the window is in front	Pencere öndeyken uzak depodan arka planda Fetch et
 Seconds between background fetches	Arka plan Fetch'leri arasındaki saniye
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	Eşitleme Pull ya da Push etmeden önce sor. Yalnızca kendi ayarlarınız; bir klasör değiştiremez
-Pull with rebase instead of a merge commit	Merge commit yerine rebase ile Pull et
+How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit	Pull ayrışmış dalları nasıl birleştirir: git ayarına göre (pull.rebase), rebase ile ya da merge commit ile
 Fetch removes remote branches that were deleted on the server	Fetch, sunucuda silinen uzak dalları kaldırsın
 Pull also fetches all tags	Pull tüm etiketleri de getirsin
 Fetch every remote before pulling	Pull'dan önce tüm uzak depoları Fetch et
