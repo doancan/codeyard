@@ -515,6 +515,17 @@ jobs:
             printf '%s\n' "$bin"
           }
           pg_bin=$(fixture_bin postgresql@17 initdb)
+          # Homebrew builds PostgreSQL to read its data files and modules (postgres.bki, dict_snowball) from folders under the
+          # Homebrew prefix that an unlinked keg does not fill: point the two paths the build asks for at the keg.
+          pg_keg=$(brew --prefix postgresql@17)
+          for pg_link in "sharedir share/postgresql" "pkglibdir lib/postgresql"; do
+            read -r pg_kind pg_part <<< "$pg_link"
+            pg_path=$("$pg_bin/pg_config" "--$pg_kind")
+            if [ ! -e "$pg_path" ]; then
+              mkdir -p "$(dirname "$pg_path")"
+              ln -s "$pg_keg/$pg_part" "$pg_path"
+            fi
+          done
           mysql_bin=$(fixture_bin mysql@8.4 mysqld)
           mariadb_bin=$(fixture_bin mariadb@11.8 mariadbd)
           echo "CODEYARD_MACOS_PACKAGE_POSTGRES_BIN=$pg_bin" >> "$GITHUB_ENV"

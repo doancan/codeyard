@@ -47,7 +47,9 @@ def require(condition, message):
 
 def run(command, label, **options):
     result = subprocess.run(command, capture_output=True, timeout=45, **options)
-    require(result.returncode == 0, f'{label} failed (exit {result.returncode})')
+    # The tool's own explanation is what the log needs; it carries no secret (passwords go through files).
+    detail = result.stderr.decode('utf-8', errors='replace').strip()[-2000:]
+    require(result.returncode == 0, f'{label} failed (exit {result.returncode})' + (f': {detail}' if detail else ''))
     return result.stdout
 
 
