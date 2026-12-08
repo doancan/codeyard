@@ -22,8 +22,8 @@ import time
 import uuid
 
 
-IMAGE = ("mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04"
-         "@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f")
+IMAGE = ("mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04"
+         "@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd")
 PROTOCOL = 32
 BANNER = f"codeyard-database-driver native-protocol={PROTOCOL}\n".encode()
 EXPORT_MAGIC = b"CYDBEXP1"
@@ -89,7 +89,14 @@ def advanced_once(counter, next_counter):
 
 
 def run(args, *, timeout=30, **kwargs):
-    return subprocess.run(args, check=True, capture_output=True, timeout=timeout, **kwargs).stdout
+    try:
+        return subprocess.run(args, check=True, capture_output=True, timeout=timeout, **kwargs).stdout
+    except subprocess.CalledProcessError as error:
+        # The command's own explanation (a missing image, a refused mount) is what the log needs.
+        stderr = (error.stderr or b"").decode(errors="replace").strip()
+        if stderr:
+            print(f"{args[0]} {args[1] if len(args) > 1 else ''} failed: {stderr[-2000:]}", file=sys.stderr)
+        raise
 
 
 def private_json(path, content):
