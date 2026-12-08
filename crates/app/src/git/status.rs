@@ -96,6 +96,8 @@ pub struct Status {
     pub refs_stamp: u64,
     /// A merge, rebase, cherry-pick or revert that stopped half-way.
     pub op: crate::repos::OpState,
+    /// The repository's `diff.algorithm` (its own config, then the user's).
+    pub diff_algorithm: super::DiffAlgorithm,
 }
 
 impl Status {
@@ -258,6 +260,7 @@ pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<St
     // One process for HEAD and all refs. Exit code 1 only means "no refs yet" (a repository without commits).
     let refs = git(host, &root, &["show-ref", "--head"]).ok().filter(|o| o.ok() || o.code == Some(1)).map(|o| o.stdout_str()).unwrap_or_default();
     (st.head, st.refs_stamp) = parse_show_ref(&refs);
+    st.diff_algorithm = super::configured_diff_algorithm(host, &root);
     Ok(Some(st))
 }
 

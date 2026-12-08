@@ -157,7 +157,9 @@ impl Workbench {
     }
 
     pub(super) fn apply_git(&mut self, st: Option<Arc<crate::git::Status>>, cx: &mut Context<Self>) {
-        let head_changed = st.as_ref().map(|s| (&s.root, &s.head)) != self.vcs.status.as_ref().map(|s| (&s.root, &s.head));
+        // A new `diff.algorithm` cuts the changes into other blocks: the gutters are worked out again, as for a new HEAD.
+        let algorithm_changed = st.as_ref().is_some_and(|s| crate::git::set_diff_algorithm(s.diff_algorithm));
+        let head_changed = algorithm_changed || st.as_ref().map(|s| (&s.root, &s.head)) != self.vcs.status.as_ref().map(|s| (&s.root, &s.head));
         let marks = Arc::new(st.as_ref().map(|s| s.marks()).unwrap_or_default());
         // Each tree shows the marks of its own root: the new status updates the cache of roots inside the repo
         // (clears the active root's if there is no repo); other roots' marks are kept.
