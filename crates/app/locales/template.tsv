@@ -257,6 +257,7 @@ Automatic forwarding is paused after a failure. Forward a port by hand, or recon
 Automatic forwarding stops at {} forwards: forward other ports by hand.	
 Automatic pull failed: {}	
 Automatic pull is waiting: {}	
+Autosquash Fixup Commits	
 Available	
 BLOB {} bytes · 0x{}	
 Back	
@@ -680,6 +681,7 @@ Commit (No Verify)
 Commit ({})	
 Commit All ({})	
 Commit Signed Off	
+Commit Staged as Fixup	
 Commit all tracked changes when nothing is staged	
 Commit on GitHub	
 Commit or stash your changes first	
@@ -693,6 +695,7 @@ Commits can only be rewritten on a branch, and HEAD is detached.
 Commits drawn in the Source Control graph	
 Commits listed in the explorer's Timeline	
 Commits that exist only on the remote branch are lost for everyone using it.	
+Committed a fixup for {}: Autosquash Fixup Commits folds it in	
 Committed {}	
 Common ancestor	
 Commonly Used	
@@ -1679,6 +1682,7 @@ Focus Right Editor Group
 Fold	
 Fold All	
 Fold line {}	
+Folded {0} fixup commit|Folded {0} fixup commits	
 Folder for build output (empty: the project's own target folder)	
 Folder to clone into	
 Follow	
@@ -1745,6 +1749,7 @@ Git: Add Worktree…
 Git: Add to .gitignore	
 Git: Apply Patch from Clipboard	
 Git: Apply Stash…	
+Git: Autosquash Fixup Commits	
 Git: Blame Line	
 Git: Checkout (Detached)…	
 Git: Checkout to…	
@@ -2247,6 +2252,7 @@ Merged {}
 Merging {}…	
 Message	
 Message (↵ to commit)	
+Message of the commit	
 Message of the squashed commit	
 Metadata for this object is incomplete.	
 Migration SQL preview	
@@ -2616,6 +2622,7 @@ Only When I Ask
 Only a preview is available.	
 Only a published branch can be force-pushed: use Publish Branch first.	
 Only commits that are not pushed can be moved	
+Only commits that are not pushed can be reworded	
 Only commits that are not pushed can be squashed	
 Only in source	
 Only in target	
@@ -3334,6 +3341,10 @@ Reviewed SQL statement
 Reviewed edits applied.	
 Reviewed edits applied. Reload the table to see the new values.	
 Review…	
+Reword	
+Reword commit {}	
+Reworded {}	
+Reword…	
 Rewriting more than {} commits is refused	
 Right is writable	
 Right-click a commit in the Source Control graph to branch, tag, cherry-pick, revert or reset.	
@@ -4167,6 +4178,7 @@ The last command exited with code {}
 The last session ended without closing normally, and no crash report explains why.	
 The local port is busy	
 The managed installation is incomplete or belongs to another catalogue. Reinstall the services to repair it.	
+The message of the commit cannot be empty.	
 The message of the squashed commit cannot be empty.	
 The migration could not be completed. Compare the schemas again.	
 The name has characters this system does not allow.	
@@ -4351,6 +4363,7 @@ There is no breakpoint on this line (F9 adds one).
 There is no commit above to swap with	
 There is no commit below to swap with	
 There is no commit to undo	
+There is no fixup! or squash! commit to fold into a commit that is not pushed.	
 There is no log file yet.	
 There is no open file to run.	
 There is no profile named “{}”.	
@@ -5654,6 +5667,7 @@ your words
 … {} running	
 ← Containers	
 ↓ {} new line|↓ {} new lines	
+↵ for a new line, ⌘↵ to reword, Esc to cancel	
 ↵ for a new line, ⌘↵ to squash, Esc to cancel	
 ↵ next · ⇧↵ previous · Esc	
 ⇧⌘P opens the command palette: every feature has an entry there.	

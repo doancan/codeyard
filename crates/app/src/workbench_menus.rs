@@ -507,6 +507,9 @@ impl Workbench {
             }
             MenuCmd::CommitSquash => self.squash_commits(window, cx),
             MenuCmd::CommitMove { down } => self.move_commit(target.path, down, cx),
+            MenuCmd::CommitReword => self.reword_commit(target.path, window, cx),
+            MenuCmd::CommitFixup => self.fixup_commit(target.path, cx),
+            MenuCmd::CommitAutosquash => self.autosquash_commits(cx),
             // --- git-refs ---
             MenuCmd::GitIgnore => self.git_ignore_path(target.path, target.is_dir, cx),
             MenuCmd::GitOpenChanges => self.git_open_changes(target.path, window, cx),

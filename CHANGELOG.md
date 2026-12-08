@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Graph: *Reword…* edits the message of one unpushed commit, *Commit Staged as Fixup* commits the staged changes as `fixup!` of a commit, and *Autosquash Fixup Commits* (graph menu and palette) folds every unpushed `fixup!`/`squash!` commit into the commit it names, like `git rebase -i --autosquash`, with the same all-or-nothing guarantees as squash and reorder.
 - Source Control: when git's `rerere` resolves a conflict by itself during a pull, merge or rebase, the notice names the files and says whether they were staged too, so they are checked before the commit.
 - Source Control: *Git: Add Co-author…* (also in the "…" menu) picks one of the repository's recent authors and adds a `Co-authored-by:` trailer to the commit message, after any other trailers and never twice.
 - *Shell Command: Install codeyard Command in PATH* links the running Codeyard as `codeyard` in `/usr/local/bin` (or `~/.local/bin`), as the `cyx` command already could, so it can be started and used as `core.editor` from any terminal without the path inside the app bundle.

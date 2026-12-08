@@ -496,6 +496,7 @@ impl Workbench {
             Command::action("Git: Fetch (All Remotes)", GitFetchAll),
             Command::action("Git: Commit Signed Off", GitCommitSignedOff),
             Command::action("Git: Add Co-author…", GitAddCoAuthor),
+            Command::action("Git: Autosquash Fixup Commits", GitAutosquash),
             Command::action("Git: Commit (No Verify)", GitCommitNoVerify),
             Command::action("Git: Commit & Push", GitCommitAndPush),
             Command::action("Git: Commit & Sync", GitCommitAndSync),

@@ -642,6 +642,9 @@ impl Workbench {
             (MenuItem::new(crate::i18n::t("Reset Hard to Here…")), MenuCmd::CommitReset(ResetMode::Hard)),
             (MenuItem::new(crate::i18n::t("Move Commit Up")).separator(), MenuCmd::CommitMove { down: false }),
             (MenuItem::new(crate::i18n::t("Move Commit Down")), MenuCmd::CommitMove { down: true }),
+            (MenuItem::new(crate::i18n::t("Reword…")), MenuCmd::CommitReword),
+            (MenuItem::new(crate::i18n::t("Commit Staged as Fixup")), MenuCmd::CommitFixup),
+            (MenuItem::new(crate::i18n::t("Autosquash Fixup Commits")), MenuCmd::CommitAutosquash),
         ];
         rows.extend(squash);
         // A branch that points here is one entry away: the detached checkout is the only one without a branch to go to.

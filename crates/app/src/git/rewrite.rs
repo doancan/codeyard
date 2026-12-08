@@ -1,4 +1,4 @@
-//! Squashing and reordering the commits that are not pushed yet (#270). The new history is built off to the side, in a temporary
+//! Squashing, rewording, reordering and autosquashing the commits that are not pushed yet (#270). The new history is built off to the side, in a temporary
 //! worktree that starts at the run's parent, and installed with one `update-ref` that names the old tip: the branch has either
 //! the whole new history or stays as it was, and the checkout's index and files are never touched (the tree at the tip is the
 //! same before and after, which is checked, so what is in the index and on disk stays right).
@@ -23,9 +23,15 @@ pub enum Rewrite {
     Squash { run: Vec<String>, message: String },
     /// Swap a commit with its neighbour: `down` with its parent (older), otherwise with its child (newer).
     Move { hash: String, down: bool },
+    /// Give one commit a new message (its changes, author and date stay).
+    Reword { hash: String, message: String },
+    /// What `git rebase -i --autosquash` does: every `fixup! <subject>` and `squash! <subject>` commit is folded into the commit it
+    /// names. A fixup keeps that commit's message; a squash adds its own below it.
+    Autosquash,
 }
 
 /// A commit's step on the way to the new history.
+#[derive(Clone)]
 enum Step {
     /// Replay one commit as it was (its message, author and date).
     Pick(String),
@@ -34,6 +40,8 @@ enum Step {
 }
 
 struct Plan {
+    /// How many fixup and squash commits an autosquash folds in.
+    folded: usize,
     branch: String,
     old_tip: String,
     /// Where the new history starts: the parent of the lowest commit that changes.
@@ -43,8 +51,65 @@ struct Plan {
     swapped: Option<(String, String)>,
 }
 
+/// The fixups of `commits` (hash and subject, oldest first): each target with the commits folded into it, in order, and whether
+/// each is a `squash!` (its message is kept) rather than a `fixup!`. A target is the closest older commit whose subject is the
+/// one named, else whose hash starts with it, else whose subject starts with it, as git matches them; `fixup! fixup! x` folds
+/// into the target of `fixup! x`. A fixup that names nothing here stays where it is.
+fn autosquash_targets(commits: &[(String, String)]) -> Vec<(String, Vec<(String, bool)>)> {
+    let mut out: Vec<(String, Vec<(String, bool)>)> = Vec::new();
+    // The commit each one ended up in, for a fixup of a fixup.
+    let mut lands_in: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    for (i, (hash, subject)) in commits.iter().enumerate() {
+        let (squash, named) = if let Some(rest) = subject.strip_prefix("fixup! ") {
+            (false, rest)
+        } else if let Some(rest) = subject.strip_prefix("squash! ") {
+            (true, rest)
+        } else {
+            continue;
+        };
+        let older = &commits[..i];
+        let found = older
+            .iter()
+            .rev()
+            .find(|(_, s)| s == named)
+            .or_else(|| {
+                (named.len() >= 4 && named.chars().all(|c| c.is_ascii_hexdigit())).then(|| older.iter().rev().find(|(h, _)| h.starts_with(named))).flatten()
+            })
+            .or_else(|| older.iter().rev().find(|(_, s)| s.starts_with(named)));
+        let Some((target, _)) = found else { continue };
+        let target = lands_in.get(target.as_str()).cloned().unwrap_or_else(|| target.clone());
+        lands_in.insert(hash, target.clone());
+        match out.iter_mut().find(|(t, _)| *t == target) {
+            Some((_, fixups)) => fixups.push((hash.clone(), squash)),
+            None => out.push((target, vec![(hash.clone(), squash)])),
+        }
+    }
+    out
+}
+
 fn short(hash: &str) -> &str {
     &hash[..hash.len().min(7)]
+}
+
+/// Commit what is staged as `fixup! <subject of hash>`, to be folded into that commit by an autosquash.
+pub fn commit_fixup(host: &dyn Host, root: &str, hash: &str) -> Result<String, String> {
+    if hash.len() < 4 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(t("The graph does not show the current branch's latest commit. Reload it and try again.").into());
+    }
+    let staged = git(host, root, &["diff", "--cached", "--quiet"])?;
+    if staged.ok() {
+        return Err(t("There is nothing to commit: no change is staged.").into());
+    }
+    let out = git(host, root, &["commit", "-q", "--no-edit", &format!("--fixup={hash}")])?;
+    if !out.ok() {
+        return Err(super::failure_text(&out));
+    }
+    Ok(tf("Committed a fixup for {}: Autosquash Fixup Commits folds it in", &[&short(hash)]))
+}
+
+/// The whole message of `hash`, to edit when rewording it.
+pub fn commit_message(host: &dyn Host, root: &str, hash: &str) -> Result<String, String> {
+    Ok(git_ok(host, root, &["show", "-s", "--format=%B", hash])?.trim_end().to_string())
 }
 
 /// The commits of `run` joined, oldest first, as the starting text of the squashed commit's message.
@@ -64,6 +129,7 @@ pub fn rewrite(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite) 
 
 fn rewrite_limited(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: usize) -> Result<String, String> {
     let plan = plan(host, root, expected_tip, what, limit)?;
+    let plan_folded = plan.folded;
     let dir = format!("{}/codeyard-rewrite-{}", git_ok(host, root, &["rev-parse", "--absolute-git-dir"])?.trim(), now_ms());
     let built = git_ok(host, root, &["worktree", "add", "--detach", "--quiet", &dir, &plan.base]).and_then(|_| build(host, &dir, &plan));
     // Gone in every outcome: a failure, a refusing hook and a conflict leave nothing behind.
@@ -80,6 +146,8 @@ fn rewrite_limited(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewri
     Ok(match what {
         Rewrite::Squash { run, .. } => tn("Squashed {0} commit into {1}", "Squashed {0} commits into {1}", run.len(), &[&short(&new_tip)]),
         Rewrite::Move { hash, .. } => tf("Moved {}", &[&short(hash)]),
+        Rewrite::Reword { hash, .. } => tf("Reworded {}", &[&short(hash)]),
+        Rewrite::Autosquash => tn("Folded {0} fixup commit", "Folded {0} fixup commits", plan_folded, &[]),
     })
 }
 
@@ -132,6 +200,7 @@ fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: 
         .collect();
     let at = |hash: &str| chain.iter().position(|(h, _)| h == hash);
     let mut swapped = None;
+    let mut folded = 0;
     // `lowest` and `highest` are positions in `chain`: the oldest commit that changes has the biggest one.
     let (lowest, highest, steps_for): (usize, usize, Box<dyn Fn(&[String]) -> Vec<Step>>) = match what {
         Rewrite::Squash { run, message } => {
@@ -166,6 +235,57 @@ fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: 
             swapped = Some((hash.clone(), neighbour.clone()));
             (low, high, Box::new(move |c: &[String]| vec![Step::Pick(c[0].clone()), Step::Pick(c[1].clone())]))
         }
+        Rewrite::Reword { hash, message } => {
+            let Some(here) = at(hash) else { return Err(t("Only commits that are not pushed can be reworded").into()) };
+            if message.trim().is_empty() {
+                return Err(t("The message of the commit cannot be empty.").into());
+            }
+            let (hash, message) = (hash.clone(), message.clone());
+            (here, here, Box::new(move |_| vec![Step::Squash(vec![hash.clone()], message.clone())]))
+        }
+        Rewrite::Autosquash => {
+            let subjects: Vec<(String, String)> =
+                run_git(vec!["log".into(), "--first-parent".into(), "--format=%H%x1f%s".into(), "-n".into(), chain.len().to_string(), "HEAD".into()])?
+                    .lines()
+                    .filter_map(|l| l.split_once('\x1f').map(|(h, s)| (h.to_string(), s.to_string())))
+                    .collect();
+            // Oldest first, as the rebase replays them.
+            let oldest_first: Vec<(String, String)> =
+                chain.iter().rev().map(|(h, _)| (h.clone(), subjects.iter().find(|(x, _)| x == h).map(|(_, s)| s.clone()).unwrap_or_default())).collect();
+            let folds = autosquash_targets(&oldest_first);
+            if folds.is_empty() {
+                return Err(t("There is no fixup! or squash! commit to fold into a commit that is not pushed.").into());
+            }
+            folded = folds.iter().map(|(_, f)| f.len()).sum();
+            let target_at = |h: &str| oldest_first.iter().position(|(x, _)| x == h).unwrap_or(0);
+            let first = folds.iter().map(|(target, _)| target_at(target)).min().unwrap_or(0);
+            let mut steps = Vec::new();
+            for (hash, _) in &oldest_first[first..] {
+                if folds.iter().any(|(_, fixups)| fixups.iter().any(|(f, _)| f == hash)) {
+                    continue;
+                }
+                match folds.iter().find(|(target, _)| target == hash) {
+                    None => steps.push(Step::Pick(hash.clone())),
+                    Some((target, fixups)) => {
+                        let mut message = git_ok(host, root, &["show", "-s", "--format=%B", target])?.trim_end().to_string();
+                        for (fixup, squash) in fixups {
+                            if *squash {
+                                // A squash adds its own message, without the line that named the target.
+                                let body = git_ok(host, root, &["show", "-s", "--format=%b", fixup])?.trim().to_string();
+                                if !body.is_empty() {
+                                    message = format!("{message}\n\n{body}");
+                                }
+                            }
+                        }
+                        let mut run = vec![target.clone()];
+                        run.extend(fixups.iter().map(|(f, _)| f.clone()));
+                        steps.push(Step::Squash(run, format!("{message}\n")));
+                    }
+                }
+            }
+            let lowest = chain.len() - 1 - first;
+            (lowest, 0, Box::new(move |_| steps.clone()))
+        }
     };
     // Every commit from the run's oldest to the tip is replayed, so each must be an ordinary single-parent commit; the
     // oldest needs a parent to start from.
@@ -180,10 +300,11 @@ fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: 
     let changed: Vec<String> = match what {
         Rewrite::Squash { run, .. } => run.clone(),
         Rewrite::Move { .. } => vec![chain[highest].0.clone(), chain[lowest].0.clone()],
+        Rewrite::Reword { .. } | Rewrite::Autosquash => Vec::new(),
     };
     let mut steps = steps_for(&changed);
     steps.extend(chain[..highest].iter().rev().map(|(h, _)| Step::Pick(h.clone())));
-    Ok(Plan { branch, old_tip, base, steps, swapped })
+    Ok(Plan { folded, branch, old_tip, base, steps, swapped })
 }
 
 fn checked_out_elsewhere(host: &dyn Host, root: &str, branch: &str) -> Result<bool, String> {

@@ -399,3 +399,77 @@ fn a_commit_message_that_starts_with_a_dash_is_text_not_an_option() {
     assert_eq!(f.git(&["log", "-1", "--format=%s"]).trim(), "--amend --no-verify");
     assert!(!f.git(&["log", "-1", "--format=%B"]).contains("root:"), "no file was read as the message");
 }
+
+#[test]
+fn reword_changes_only_the_message() {
+    let f = fixture("reword");
+    let first = f.commit("a.txt", "a\n", "add a");
+    f.commit("b.txt", "b\n", "add b");
+    let (tip, tree) = (f.head(), f.tree("HEAD"));
+    let author = f.git(&["show", "-s", "--format=%an %aI", &first]);
+    let done = f.rewrite(&tip, &Rewrite::Reword { hash: first.clone(), message: "Add the a file\n\nWith a body.".into() }).unwrap();
+    assert!(done.starts_with("Reworded"), "{done}");
+    assert_eq!(f.subjects(), ["add b", "Add the a file", "base"]);
+    assert_eq!(f.git(&["log", "-1", "--skip=1", "--format=%B"]).trim(), "Add the a file\n\nWith a body.");
+    assert_eq!(f.git(&["show", "-s", "--format=%an %aI", "HEAD~1"]), author, "author and date stay");
+    assert_eq!(f.tree("HEAD"), tree);
+    // An empty message, or a commit that is not there, changes nothing.
+    let before = f.snapshot();
+    assert!(f.rewrite(&f.head(), &Rewrite::Reword { hash: f.head(), message: "  \n".into() }).is_err());
+    assert!(f.rewrite(&f.head(), &Rewrite::Reword { hash: first, message: "x".into() }).is_err(), "the old hash is gone");
+    assert_eq!(f.snapshot(), before);
+}
+
+#[test]
+fn autosquash_folds_fixups_and_squashes_into_the_commits_they_name() {
+    let f = fixture("autosquash");
+    f.commit("a.txt", "a\n", "add a");
+    f.commit("b.txt", "b\n", "add b");
+    f.commit("a.txt", "a fixed\n", "fixup! add a");
+    f.commit("b.txt", "b more\n", "squash! add b\n\nAlso say more in b.");
+    f.commit("c.txt", "c\n", "add c");
+    f.commit("a.txt", "a fixed twice\n", "fixup! fixup! add a");
+    let (tip, tree) = (f.head(), f.tree("HEAD"));
+    // What git itself makes of the same history, on a branch of its own.
+    f.git(&["branch", "by-git", &tip]);
+    let done = f.rewrite(&tip, &Rewrite::Autosquash).unwrap();
+    assert_eq!(done, "Folded 3 fixup commits");
+    let worktree = f.dir.with_extension("by-git");
+    let _ = std::fs::remove_dir_all(&worktree);
+    f.git(&["worktree", "add", "-q", worktree.to_str().unwrap(), "by-git"]);
+    let by_git = crate::test_git::git()
+        .args(["-c", "sequence.editor=true", "-c", "core.editor=true", "rebase", "-q", "-i", "--autosquash", f.git(&["rev-parse", "HEAD~3"]).trim()])
+        .current_dir(&worktree)
+        .output()
+        .unwrap();
+    assert!(by_git.status.success(), "{}", String::from_utf8_lossy(&by_git.stderr));
+    let per_commit = |rev: &str| f.git(&["log", "--format=%s %T", rev]);
+    assert_eq!(per_commit("HEAD"), per_commit("by-git"), "the same commits, subjects and trees as git rebase --autosquash");
+    f.git(&["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+    assert_eq!(f.subjects(), ["add c", "add b", "add a", "base"]);
+    assert_eq!(f.tree("HEAD"), tree, "the files at the tip are the same");
+    assert_eq!(f.git(&["show", "HEAD~2:a.txt"]), "a fixed twice\n", "both fixups are in add a");
+    assert_eq!(f.git(&["log", "-1", "--skip=2", "--format=%B"]).trim(), "add a", "a fixup keeps the message");
+    assert_eq!(f.git(&["log", "-1", "--skip=1", "--format=%B"]).trim(), "add b\n\nAlso say more in b.", "a squash adds its own");
+    // Nothing left to fold: refused, nothing changes.
+    let before = f.snapshot();
+    assert!(f.rewrite(&f.head(), &Rewrite::Autosquash).unwrap_err().contains("no fixup!"));
+    assert_eq!(f.snapshot(), before);
+}
+
+#[test]
+fn autosquash_matches_targets_as_git_does() {
+    let commits = |list: &[(&str, &str)]| list.iter().map(|(h, s)| (h.to_string(), s.to_string())).collect::<Vec<_>>();
+    // By subject, then by hash, then by the start of a subject; the closest older one wins; unknown ones stay.
+    let found = autosquash_targets(&commits(&[
+        ("a1", "add parser"),
+        ("b2", "add parser"),
+        ("c3", "fixup! add parser"),
+        ("d4", "fixup! a1a1"),
+        ("e5", "squash! add pa"),
+        ("f6", "fixup! nothing like it"),
+        ("a1a1a1", "tune"),
+        ("g7", "fixup! a1a1"),
+    ]));
+    assert_eq!(found, [("b2".to_string(), vec![("c3".to_string(), false), ("e5".to_string(), true)]), ("a1a1a1".to_string(), vec![("g7".to_string(), false)])]);
+}
