@@ -225,6 +225,32 @@ fn commit_with_message(
     });
 }
 
+/// *Git: Add Co-author…* lists the other authors of the repository; the one picked goes into the message as a trailer, and the
+/// commit carries it.
+#[gpui::test]
+fn a_picked_coauthor_is_added_to_the_message_and_committed(cx: &mut TestAppContext) {
+    let f = Fixture::new("sync-coauthor");
+    std::fs::write(f.dir.join("ada.txt"), "a\n").unwrap();
+    git_in(&f.dir, &["add", "ada.txt"]);
+    git_in(&f.dir, &["commit", "-q", "-m", "by ada", "--author", "Ada Lovelace <ada@example.com>"]);
+    let (wb, cx) = opened(cx, &f, quiet());
+    let scm = wb.read_with(cx, |wb, _| wb.scm_panel());
+    std::fs::write(f.dir.join("b.txt"), "b\n").unwrap();
+    git_in(&f.dir, &["add", "b.txt"]);
+    refresh(&wb, cx);
+    wait_ticking(cx, "staged", |cx| status(&wb, cx).is_some_and(|s| s.staged().count() == 1));
+    scm.update(cx, |s, cx| s.set_message("Pair on the parser", cx));
+    run(&wb, cx, "Git: Add Co-author…");
+    wait_ticking(cx, "author list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_query(cx).is_some()));
+    cx.simulate_input("ada");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(scm.read_with(cx, |s, cx| s.message_text(cx)), "Pair on the parser\n\nCo-authored-by: Ada Lovelace <ada@example.com>");
+    scm.update(cx, |s, cx| s.commit(cx));
+    wait_ticking(cx, "committed", |cx| head_subject(&f.dir) == "Pair on the parser" && !scm.read_with(cx, |s, _| s.is_busy()));
+    assert!(git_in(&f.dir, &["log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)"]).contains("Ada Lovelace <ada@example.com>"));
+}
+
 #[gpui::test]
 fn commit_variants_add_the_trailer_skip_hooks_and_follow_smart_commit(cx: &mut TestAppContext) {
     let f = Fixture::new("sync-commit");

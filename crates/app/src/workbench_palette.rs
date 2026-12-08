@@ -495,6 +495,7 @@ impl Workbench {
             Command::action("Git: Push to…", GitPushTo),
             Command::action("Git: Fetch (All Remotes)", GitFetchAll),
             Command::action("Git: Commit Signed Off", GitCommitSignedOff),
+            Command::action("Git: Add Co-author…", GitAddCoAuthor),
             Command::action("Git: Commit (No Verify)", GitCommitNoVerify),
             Command::action("Git: Commit & Push", GitCommitAndPush),
             Command::action("Git: Commit & Sync", GitCommitAndSync),
@@ -875,6 +876,13 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.write_setting(key, serde_json::Value::String(value.into()), window, cx);
             }
+            (OverlayKind::CoAuthors(list), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let who = list[*index].clone();
+                self.close_overlay(window, cx);
+                self.chrome.panel = Some(super::Panel::Scm);
+                self.scm.update(cx, |s, cx| s.add_message_trailer(crate::git::CO_AUTHORED_BY, &who, window, cx));
+                cx.notify();
+            }
             (OverlayKind::Stashes { refs, msgs, op, repo }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let (stash, msg, op, repo) = (refs[*index].clone(), msgs.get(*index).cloned(), *op, repo.clone());
                 self.close_overlay(window, cx);
@@ -1167,6 +1175,7 @@ impl Workbench {
                 | OverlayKind::CompareFolder { .. }
                 | OverlayKind::ExceptionFilters(_)
                 | OverlayKind::Stashes { .. }
+                | OverlayKind::CoAuthors(_)
                 | OverlayKind::Settings
                 | OverlayKind::FileHistory { .. }
                 | OverlayKind::CommitFiles { .. }

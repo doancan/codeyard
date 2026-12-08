@@ -95,6 +95,7 @@ Activating the completed installation…
 Active File Only	
 Activity:	
 Add	
+Add Co-author…	
 Add Configuration…	
 Add Cursor Above	
 Add Cursor Below	
@@ -109,6 +110,7 @@ Add SSH Host…
 Add SSH host…	
 Add a CA certificate to use MySQL or MariaDB backup and restore.	
 Add a CA certificate to use PostgreSQL backup and restore on Windows.	
+Add a co-author to the commit message	
 Add a debug configuration	
 Add a host	
 Add account	
@@ -921,6 +923,7 @@ Could not list branches: {}
 Could not list files: {}	
 Could not list stashes: {}	
 Could not list the WSL distributions: {}	
+Could not list the authors: {}	
 Could not list the containers: {}	
 Could not list the installed targets: {}	
 Could not list the server's ports: {}	
@@ -1734,6 +1737,7 @@ Git is paused in this folder: its repository settings run programs ({}). Trust t
 Git: Abort Cherry-pick or Revert	
 Git: Abort Merge	
 Git: Abort Rebase	
+Git: Add Co-author…	
 Git: Add Remote…	
 Git: Add Worktree…	
 Git: Add to .gitignore	
@@ -2451,6 +2455,7 @@ No misspelled word at the cursor.
 No mounted storage	
 No named volumes	
 No notifications	
+No one else has authored a commit in this repository yet.	
 No open pull requests.	
 No other account is free.	
 No outgoing calls found	

@@ -239,6 +239,7 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &GitPullFrom, window, cx| this.show_sync_target_picker(true, window, cx)))
             .on_action(cx.listener(|this, _: &GitPushTo, window, cx| this.show_sync_target_picker(false, window, cx)))
             .on_action(cx.listener(|this, _: &GitCommitSignedOff, _, cx| this.with_scm(cx, |s, cx| s.commit_signed_off(cx))))
+            .on_action(cx.listener(|this, _: &GitAddCoAuthor, window, cx| this.show_coauthor_picker(window, cx)))
             .on_action(cx.listener(|this, _: &GitCommitNoVerify, _, cx| this.with_scm(cx, |s, cx| s.commit_no_verify(cx))))
             .on_action(cx.listener(|this, _: &GitCommitAndPush, _, cx| this.with_scm(cx, |s, cx| s.commit_and(crate::git::PostCommit::Push, cx))))
             .on_action(cx.listener(|this, _: &GitCommitAndSync, _, cx| this.with_scm(cx, |s, cx| s.commit_and(crate::git::PostCommit::Sync, cx))))

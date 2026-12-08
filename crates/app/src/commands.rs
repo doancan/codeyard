@@ -382,6 +382,7 @@ registry! {
     "git.pushTo" => wb::GitPushTo,
     "git.fetchAll" => wb::GitFetchAll,
     "git.commitSignedOff" => wb::GitCommitSignedOff,
+    "git.addCoAuthor" => wb::GitAddCoAuthor,
     "git.commitNoVerify" => wb::GitCommitNoVerify,
     "git.commitAndPush" => wb::GitCommitAndPush,
     "git.commitAndSync" => wb::GitCommitAndSync,

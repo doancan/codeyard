@@ -505,6 +505,7 @@ actions!(
         GitPushTo,
         GitFetchAll,
         GitCommitSignedOff,
+        GitAddCoAuthor,
         GitCommitNoVerify,
         GitCommitAndPush,
         GitCommitAndSync,
