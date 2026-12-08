@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
 
+/// Where the container panes save files (the runtime is not built for Windows).
+#[cfg_attr(windows, allow(dead_code))]
 pub(super) fn downloads_dir() -> std::io::Result<PathBuf> {
     dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))

@@ -3,6 +3,8 @@
 use super::profiles::Store;
 use super::*;
 
+#[path = "workbench_database_connection_url.rs"]
+mod connection_url;
 #[path = "workbench_database_connection_form_view.rs"]
 mod view;
 
@@ -25,6 +27,9 @@ pub(super) struct ConnectionForm {
     database: Entity<TextField>,
     user: Entity<TextField>,
     _fields_changed: [Subscription; 5],
+    _host_url: Subscription,
+    /// The Host text at its last change, to tell a paste from typing.
+    host_seen: String,
     password: Option<String>,
     remember: bool,
     ca: Option<String>,
@@ -92,6 +97,7 @@ impl ConnectionForm {
             field(cx, "", ""),
         ];
         let fields_changed = [&name, &host, &port, &database, &user].map(|field| cx.observe(field, |_, _, cx| cx.notify()));
+        let host_url = cx.observe(&host, |page, host, cx| page.fill_connection_form_from_url(&host, cx));
         Self {
             engine,
             section: Section::General,
@@ -111,6 +117,8 @@ impl ConnectionForm {
             database,
             user,
             _fields_changed: fields_changed,
+            _host_url: host_url,
+            host_seen: String::new(),
             password: None,
             remember: false,
             ca: None,
@@ -141,6 +149,36 @@ impl ConnectionForm {
                 t("Enter a connection name to save."),
                 t("Use a connection name of 1–80 printable characters."),
             ),
+        }
+    }
+
+    fn set_engine(&mut self, engine: Engine, cx: &mut Context<DatabasePage>) {
+        self.engine = engine;
+        self.mysql_session_time_zone = None;
+        self.ssh_bastion = None;
+        if self.client_identity.take().is_some() {
+            self.remember = false;
+        }
+        self.port.update(cx, |field, cx| field.set_text(&engine.port().to_string(), cx));
+    }
+
+    /// Spread a connection URL pasted into the Host field over the form. The password moves to the masked password
+    /// and the Host field keeps only the host, so the secret is never left in plain text.
+    fn apply_url(&mut self, url: connection_url::ConnectionUrl, cx: &mut Context<DatabasePage>) {
+        if url.engine != self.engine {
+            self.set_engine(url.engine, cx);
+        }
+        self.host.update(cx, |field, cx| field.set_text(&url.host, cx));
+        if let Some(port) = url.port {
+            self.port.update(cx, |field, cx| field.set_text(&port.to_string(), cx));
+        }
+        for (field, value) in [(&self.database, url.database), (&self.user, url.user)] {
+            if let Some(value) = value {
+                field.update(cx, |field, cx| field.set_text(&value, cx));
+            }
+        }
+        if let Some(password) = url.password {
+            self.password = Some(password);
         }
     }
 
@@ -240,6 +278,19 @@ impl DatabasePage {
         cx.notify();
     }
 
+    fn fill_connection_form_from_url(&mut self, host: &Entity<TextField>, cx: &mut Context<Self>) {
+        let Some(form) = self.postgres.connection_form.as_mut().filter(|form| &form.host == host) else { return };
+        let text = host.read(cx).text().to_owned();
+        // Only a paste adds several characters in one change. Reacting to typing would split
+        // `postgres://u` into a host of `u` before the rest of the URL is typed.
+        let pasted = text.chars().count() > form.host_seen.chars().count() + 1;
+        form.host_seen.clone_from(&text);
+        let Some(url) = connection_url::parse(&text).filter(|_| pasted) else { return };
+        form.apply_url(url, cx);
+        self.postgres.notice = None;
+        cx.notify();
+    }
+
     fn connection_form_action(&mut self, action: FormAction, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(action, FormAction::CancelVerification) && self.postgres.can_cancel() {
             self.postgres.cancel_work();
@@ -265,13 +316,7 @@ impl DatabasePage {
                 }
             }
             FormAction::Engine(engine) if form.engine != engine => {
-                form.engine = engine;
-                form.mysql_session_time_zone = None;
-                form.ssh_bastion = None;
-                if form.client_identity.take().is_some() {
-                    form.remember = false;
-                }
-                form.port.update(cx, |field, cx| field.set_text(&engine.port().to_string(), cx));
+                form.set_engine(engine, cx);
                 self.postgres.notice = None;
             }
             FormAction::ToggleEnvironment if form.advanced_open && form.section == Section::General => {

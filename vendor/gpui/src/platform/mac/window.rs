@@ -1209,6 +1209,43 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    fn platform_frame(&self) -> Option<[f64; 5]> {
+        let window = self.0.lock().native_window;
+        let frame = unsafe { NSWindow::frame(window) };
+        let number: NSInteger = unsafe { msg_send![window, windowNumber] };
+        Some([frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, number as f64])
+    }
+
+    fn place_at(&self, frame: [f64; 5]) {
+        let window = self.0.lock().native_window;
+        let executor = self.0.lock().executor.clone();
+        // Deferred like `activate`: AppKit calls back into the window while it moves and orders it.
+        executor
+            .spawn(async move {
+                unsafe {
+                    // NSWindowAnimationBehaviorNone: no zoom or fade when it is ordered in or out.
+                    let _: () = msg_send![window, setAnimationBehavior: 2 as NSInteger];
+                    let rect = NSRect::new(NSPoint::new(frame[0], frame[1]), NSSize::new(frame[2], frame[3]));
+                    let _: () = msg_send![window, setFrame: rect display: NO];
+                    let _: () = msg_send![window, orderWindow: NSWindowOrderingMode::NSWindowBelow relativeTo: frame[4] as NSInteger];
+                }
+            })
+            .detach();
+    }
+
+    fn order_out(&self) {
+        let window = self.0.lock().native_window;
+        let executor = self.0.lock().executor.clone();
+        executor
+            .spawn(async move {
+                unsafe {
+                    let _: () = msg_send![window, setAnimationBehavior: 2 as NSInteger];
+                    let _: () = msg_send![window, orderOut: nil];
+                }
+            })
+            .detach();
+    }
+
     fn activate(&self) {
         let window = self.0.lock().native_window;
         let executor = self.0.lock().executor.clone();

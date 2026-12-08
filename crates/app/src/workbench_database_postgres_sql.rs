@@ -128,6 +128,8 @@ pub(in crate::workbench::database_glue::postgres) struct Editor {
     result_revision: u64,
     pub(super) grid: GridNavigation,
     split: ResultsSplit,
+    /// How long the last successful run took, measured from the request to its result.
+    pub(super) elapsed: Option<std::time::Duration>,
     error: Option<String>,
     run_focus: FocusHandle,
     explain_focus: FocusHandle,
@@ -174,6 +176,7 @@ impl Editor {
             result_revision: 0,
             grid: GridNavigation::new(cx),
             split: ResultsSplit::new(cx),
+            elapsed: None,
             error: None,
             run_focus: cx.focus_handle(),
             explain_focus: cx.focus_handle(),
@@ -218,6 +221,7 @@ impl Editor {
         self.result = Some(Results::Single(ResultPreview { preview, widths, mode, statement, parameters }));
         self.result_revision = self.result_revision.wrapping_add(1);
         self.grid.reset();
+        self.elapsed = None;
         self.error = None;
     }
 

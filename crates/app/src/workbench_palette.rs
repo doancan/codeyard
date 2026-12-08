@@ -70,15 +70,25 @@ impl Workbench {
             Command::action("Search: Structural Replace…", crate::search::StructuralReplace),
             Command::action("View: Switch Editor…", SwitchEditor),
             Command::action("Database Manager", OpenDatabaseManager),
+            Command::action("Database: Cancel Running Query", database_keys::CancelDatabaseWork),
+            Command::action("Database: Refresh Data", database_keys::RefreshDatabaseData),
+            Command::action("Database: Refresh Schema", database_keys::RefreshDatabaseSchema),
+            Command::action("Database: Search Rows…", database_keys::SearchDatabaseRows),
+            Command::action("Database: Filter Rows…", database_keys::FilterDatabaseRows),
+            Command::action("Database: Clear Filters", database_keys::ClearDatabaseFilters),
+            Command::action("Database: Copy Selected Rows", database_keys::CopyDatabaseRows),
+            Command::action("Database: Copy Selected Rows As…", database_keys::CopyDatabaseRowsAs),
             Command::action("View: Toggle Zen Mode", ToggleZenMode),
-            Command::action("View: Toggle Agent Mode", ToggleAgentMode),
-            Command::action("Agent Mode: Next Project", AgentModeNextProject),
-            Command::action("Agent Mode: Previous Project", AgentModePreviousProject),
-            Command::action("Agent Mode: Next Project Needing Me", AgentModeNextAttention),
-            Command::action("Agent Mode: Show Git", AgentModeShowGit),
-            Command::action("Agent Mode: Show Diff", AgentModeShowDiff),
-            Command::action("Agent Mode: Show Pull Requests", AgentModeShowPulls),
-            Command::action("Agent Mode: Show Files", AgentModeShowFiles),
+            Command::action("View: Toggle Projects", ToggleProjectRail),
+            Command::action("Projects: Next Project", NextProject),
+            Command::action("Projects: Previous Project", PreviousProject),
+            Command::action("Projects: Next Project Needing Me", NextProjectNeedingMe),
+            Command::action("Projects: Reopen Last Projects", ReopenLastProjects),
+            Command::action("Projects: Go to Project…", GoToProject),
+            Command::action("Agents: New Session", NewAgentSession),
+            Command::action("Agents: Resume Session…", ResumeAgentSession),
+            Command::action("Agents: Session Actions…", AgentSessionActions),
+            Command::action("Agents: Choose Session History…", ChooseAgentHistory),
             Command::action("Agents: Mark Account as Limited", MarkAgentAccountLimited),
             Command::action("Agents: Mark Account as Available", MarkAgentAccountAvailable),
             Command::action("Shell Command: Install codeyard Command in PATH", InstallCodeyardCommand),
@@ -432,6 +442,9 @@ impl Workbench {
             Command::action("Extensions: Install from Folder…", InstallExtensionFromFolder),
             Command::action("Developer: Extension Inspector", ShowExtensionInspector),
             Command::action("Terminal: New Terminal with Profile…", NewTerminalWithProfile),
+            Command::action("Terminal: Run Saved Command…", RunSavedCommand),
+            Command::action("Terminal: Save Command…", SaveTerminalCommand),
+            Command::action("Terminal: Remove Saved Command…", RemoveSavedCommand),
             Command::action("Terminal: Select Default Profile…", SelectDefaultTerminalProfile),
             Command::action("Terminal: Rename…", RenameTerminal),
             Command::action("Terminal: Change Color…", ChangeTerminalColor),
@@ -934,6 +947,35 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.answer_task_input(value, window, cx);
             }
+            (OverlayKind::AgentSessionMenu(ids), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let id = ids[*index].clone();
+                self.close_overlay(window, cx);
+                self.open_agent_session_menu(&id, window, cx);
+            }
+            (OverlayKind::AgentSession(picks), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let pick = picks[*index].clone();
+                self.close_overlay(window, cx);
+                self.start_picked_agent_session(pick, window, cx);
+            }
+            (OverlayKind::GoToProject(ids), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let id = ids[*index];
+                self.close_overlay(window, cx);
+                self.switch_to_project(id, window, cx);
+            }
+            (OverlayKind::ForgetCommand, PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let index = *index;
+                self.close_overlay(window, cx);
+                self.forget_saved_command(index, window, cx);
+            }
+            (OverlayKind::SavedCommand, PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let index = *index;
+                self.close_overlay(window, cx);
+                if index < Self::saved_commands(cx).len() {
+                    self.run_saved_command(index, window, cx);
+                } else {
+                    self.save_terminal_command(&SaveTerminalCommand, window, cx);
+                }
+            }
             (OverlayKind::TerminalLaunch { context, launches }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 if !context.matches(self, cx) {
                     self.close_overlay(window, cx);
@@ -1167,6 +1209,11 @@ impl Workbench {
                 | OverlayKind::TaskInput(_)
                 | OverlayKind::LaunchTemplates(_)
                 | OverlayKind::TerminalLaunch { .. }
+                | OverlayKind::SavedCommand
+                | OverlayKind::ForgetCommand
+                | OverlayKind::GoToProject(_)
+                | OverlayKind::AgentSession(_)
+                | OverlayKind::AgentSessionMenu(_)
                 | OverlayKind::TerminalDefaultProfile { .. }
                 | OverlayKind::WorkspaceTrust { .. }
                 | OverlayKind::TerminalColor { .. }

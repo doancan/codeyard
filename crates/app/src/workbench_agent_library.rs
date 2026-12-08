@@ -1,21 +1,13 @@
-//! Session library controls and explicit account or agent handoffs.
+//! Pinned sessions, a session's actions (pin, copy its recent messages, continue it with another agent or account) and the
+//! handoffs between accounts.
 
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::input::{FieldEvent, TextField};
 
 #[derive(Default)]
 pub(super) struct Library {
-    pub(super) field: Option<Entity<TextField>>,
-    pub(super) query: String,
     pub(super) pins: BTreeSet<String>,
-}
-
-impl Library {
-    pub(super) fn matches(&self, session: &Session) -> bool {
-        self.query.is_empty() || session.title.to_lowercase().contains(&self.query) || session.id.to_lowercase().contains(&self.query)
-    }
 }
 
 #[derive(Clone)]
@@ -27,10 +19,6 @@ pub(super) struct Handoff {
     session: Session,
 }
 
-pub(super) fn section(label: &'static str, p: &Palette) -> Div {
-    div().px(px(theme::SPACE[3])).pt(px(theme::SPACE[2])).text_size(px(text::XS.0)).font_weight(FontWeight::SEMIBOLD).text_color(c(p.text_muted)).child(label)
-}
-
 fn pins_key(state: &AgentPanel) -> Option<String> {
     let project = state.project.as_ref()?;
     Some(match state.mode {
@@ -40,20 +28,6 @@ fn pins_key(state: &AgentPanel) -> Option<String> {
 }
 
 impl Workbench {
-    pub(super) fn ensure_agent_search(&mut self, cx: &mut Context<Self>) {
-        if self.chrome.agents.library.field.is_some() {
-            return;
-        }
-        let field = cx.new(|cx| TextField::new(t("Search sessions…"), cx));
-        self._subs.push(cx.subscribe(&field, |this, field, event: &FieldEvent, cx| {
-            if matches!(event, FieldEvent::Changed) {
-                this.chrome.agents.library.query = field.read(cx).text().trim().to_lowercase();
-                cx.notify();
-            }
-        }));
-        self.chrome.agents.library.field = Some(field);
-    }
-
     pub(super) fn load_agent_pins(&mut self) {
         let key = pins_key(&self.chrome.agents);
         self.chrome.agents.library.pins =
@@ -77,66 +51,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn agent_session_row(&self, session: &Session, compact: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let state = &self.chrome.agents;
-        let selected = state.selected.as_deref() == Some(&session.id);
-        let running = selected && state.running.is_some();
-        let busy = state.running.is_some() || state.transferring;
-        let pinned = state.library.pins.contains(&session.id);
-        let scope = if !state.provider.uses_local_profiles() {
-            t("System account").to_owned()
-        } else if state.mode == HistoryMode::Shared {
-            t("Shared sessions").to_owned()
-        } else {
-            profile_label(state.profile)
-        };
-        let description = format!("{} · {scope}", state.provider.label());
-        let id = session.id.clone();
-        let open = panel_button(SharedString::from(format!("agent-session-{id}")), p)
-            .flex_1()
-            .min_w_0()
-            .border_color(c(if selected { p.border } else { p.surface }))
-            .when(selected, |d| d.bg(c(p.surface_active)))
-            .py(px(theme::SPACE[2]))
-            .child(icon(if pinned { "pin" } else { "history" }, 13., if selected { p.accent } else { p.text_muted }))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(session.title.clone()))
-                    .child(div().truncate().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(description.clone())),
-            )
-            .when(running, |d| d.child(div().size(px(6.)).rounded_full().bg(c(p.accent)).flex_none()));
-        let open = if busy {
-            open.tab_stop(false).cursor_default()
-        } else {
-            let control = Control::new(t("Agents"), format!("agent-session-{id}"), accesskit::Role::Button, session.title.clone())
-                .description(description)
-                .selected(selected);
-            let id = session.id.clone();
-            self.pressable(open, control, cx, move |this, w, cx| this.start_agent(Start::Resume(id.clone()), w, cx))
-        };
-        let mut row = div().flex().items_center().min_w_0().gap(px(theme::SPACE[1])).when(compact, |d| d.w(px(230.)).flex_none()).child(open);
-        if !state.transferring && !state.stopping && (!busy || selected) {
-            let key = format!("agent-session-menu-{id}");
-            let menu = ui::icon_button(SharedString::from(key.clone()), "ellipsis", t("Session actions"), p)
-                .size(px(27.))
-                .tab_index(0)
-                .focus(|d| d.bg(c(p.surface_active)));
-            row = row.child(self.pressable(
-                menu,
-                Control::new(t("Agents"), key, accesskit::Role::Button, tf("Session actions for {}", &[&session.title])),
-                cx,
-                move |this, window, cx| this.open_agent_session_menu(&id, window, cx),
-            ));
-        }
-        row
-    }
-
-    pub(super) fn open_agent_session_menu(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn open_agent_session_menu(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.chrome.agents;
         let Some(session) = state.sessions.iter().find(|session| session.id == id) else { return };
         let available = state.provider == Provider::Claude || session.path.is_some();
@@ -187,7 +102,6 @@ impl Workbench {
                         && state.project.as_ref() == Some(&project)
                         && state.profile == profile
                         && state.mode == mode
-                        && this.chrome.bottom == Bottom::Agents
                     {
                         this.select_agent_provider(target, cx);
                         this.notify(NoticeSource::App, Notice::Info(t("Context copied. Paste it into a new session when ready.").into()));

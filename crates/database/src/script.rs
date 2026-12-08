@@ -8,8 +8,8 @@ use rusqlite::{Connection, ErrorCode};
 
 use super::parameters::{MAX_OCCURRENCES, check_parameter_slots, check_values, required_names, rewrite_parameters};
 use super::{
-    Error, InspectablePreview, MAX_COLUMNS, QUERY_TIMEOUT, QueryCancellation, SqlDialect, SqlParameter, authorize_read, collect_preview_using,
-    open_read_only_until, prepare_read_only, sql_statement_spans,
+    CANCELLABLE_QUERY_TIMEOUT, Error, InspectablePreview, MAX_COLUMNS, QueryCancellation, SqlDialect, SqlParameter, authorize_read, collect_preview_using,
+    name_deadline, open_read_only_until, prepare_read_only, sql_statement_spans,
 };
 
 // Across eight result sets, even lossy UTF-8 expansion of the displayed
@@ -85,7 +85,7 @@ pub fn sqlite_script_with_parameters_and_started(
         return Err(Error::Cancelled);
     }
     let result = preview_script(path, sql, values, cancellation, on_start);
-    if cancellation.is_cancelled() { Err(Error::Cancelled) } else { result }
+    if cancellation.is_cancelled() { Err(Error::Cancelled) } else { name_deadline(result, CANCELLABLE_QUERY_TIMEOUT) }
 }
 
 fn preview_script(
@@ -95,7 +95,7 @@ fn preview_script(
     cancellation: &QueryCancellation,
     on_start: impl FnOnce(),
 ) -> Result<SqlScriptOutcome, Error> {
-    let deadline = Instant::now() + QUERY_TIMEOUT;
+    let deadline = Instant::now() + CANCELLABLE_QUERY_TIMEOUT;
     let spans = sql_statement_spans(sql, SqlDialect::Sqlite).map_err(|_| Error::InvalidQuery)?;
     if spans.is_empty() {
         return Err(Error::InvalidQuery);
@@ -320,7 +320,7 @@ mod tests {
         let writer = Connection::open(file.path()).unwrap();
         writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (73);").unwrap();
         let cancellation = QueryCancellation::default();
-        let mut reader = open_read_only_until(file.path(), Some(&cancellation), Instant::now() + QUERY_TIMEOUT).unwrap();
+        let mut reader = open_read_only_until(file.path(), Some(&cancellation), Instant::now() + CANCELLABLE_QUERY_TIMEOUT).unwrap();
         reader.authorizer(None::<fn(AuthContext<'_>) -> Authorization>).unwrap();
         reader.execute_batch("BEGIN DEFERRED").unwrap();
         reader.authorizer(Some(authorize_read)).unwrap();

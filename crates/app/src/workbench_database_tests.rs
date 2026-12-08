@@ -264,7 +264,10 @@ fn native_sqlite_empty_sql_result_keeps_columns_export_and_grid(cx: &mut gpui::T
         let tree = snapshot.to_tree();
         tree.nodes
             .iter()
-            .find(|(_, node)| node.role() == accesskit::Role::Status && node.label() == Some(label))
+            // A query's count is followed by its run time ("1 row · 3 ms"), which differs on every run.
+            .find(|(_, node)| {
+                node.role() == accesskit::Role::Status && node.label().is_some_and(|text| text == label || text.starts_with(&format!("{label} · ")))
+            })
             .map(|(id, node)| (*id, node.live(), node.is_live_atomic(), tree.focus == *id))
     };
     let count = |cx: &mut gpui::VisualTestContext, selector, label| {

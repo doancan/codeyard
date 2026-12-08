@@ -4,19 +4,20 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::path::PathBuf;
 
-use gpui::{Div, FontWeight, Stateful};
-
+#[path = "workbench_agent_launch.rs"]
+mod launch;
 #[path = "workbench_agent_library.rs"]
 mod library;
 #[path = "workbench_agent_usage.rs"]
 mod usage;
+pub(super) use launch::AgentPick;
 
 use super::antigravity_accounts::{Accounts, Login};
 use super::claude_store::{HistoryMode, Project, Provider, Session, new_session_id};
 use super::*;
 use crate::{
-    a11y_controls::Control,
     i18n::{t, tf},
+    menu::MenuItem,
     terminal::Launch,
 };
 
@@ -55,17 +56,10 @@ pub(super) struct AgentPanel {
     handoff: Option<library::Handoff>,
 }
 
-/// What agent mode needs to know of a project's agent session.
+/// The account a project's agent session runs on (the project rail reads its limits).
 pub(super) struct AgentSummary {
     pub(super) provider: Provider,
     pub(super) profile: u32,
-    pub(super) profile_count: u32,
-    /// Each account keeps a conversation of its own (so continuing on another account copies it first).
-    pub(super) private_history: bool,
-    /// The conversation the terminal is on, once the CLI has saved it.
-    pub(super) session: Option<String>,
-    /// The folder of each account's session files, in profile order.
-    pub(super) profile_dirs: Vec<PathBuf>,
 }
 
 struct Running {
@@ -113,23 +107,6 @@ fn mode_label(mode: HistoryMode) -> &'static str {
     }
 }
 
-fn panel_button(id: impl Into<gpui::ElementId>, p: &Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .min_h(px(30.))
-        .px(px(theme::SPACE[3]))
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE[2]))
-        .cursor_pointer()
-        .tab_index(0)
-        .border_1()
-        .border_color(c(p.border))
-        .rounded(px(theme::radius::MD))
-        .hover(|d| d.bg(c(p.surface_hover)))
-        .focus(|d| d.border_color(c(p.focus_ring)))
-}
-
 fn profile_key(project: &Project) -> String {
     if project.provider == Provider::Antigravity { "agents.antigravity.profile".into() } else { format!("{}.profile", project.state_key()) }
 }
@@ -161,11 +138,12 @@ impl Workbench {
         .detach();
     }
 
-    /// Open the Agents tab and choose the current workspace unless a project was explicitly picked.
+    /// Get the agents ready for this window's folder (the New Terminal menu and *Agents:* commands start them) and show the
+    /// terminals, where an agent runs.
+    #[cfg(test)]
     pub(super) fn open_agents(&mut self, cx: &mut Context<Self>) {
-        self.chrome.bottom = Bottom::Agents;
+        self.chrome.bottom = Bottom::Terminal;
         self.chrome.panel_open = true;
-        self.ensure_agent_search(cx);
         self.detect_agent_clis(cx);
         if self.chrome.agents.running.is_none() && !self.chrome.agents.transferring {
             self.load_agent_project(cx);
@@ -189,8 +167,8 @@ impl Workbench {
             state.chosen_folder = None;
             state.chosen_root = None;
         }
-        if self.chrome.panel_open
-            && self.chrome.bottom == Bottom::Agents
+        // Once the agents were used in this window, they follow its folder.
+        if self.chrome.agents.project.is_some()
             && self.chrome.agents.running.is_none()
             && !self.chrome.agents.transferring
             && self.chrome.agents.requested_folder != self.agent_folder(cx)
@@ -203,35 +181,12 @@ impl Workbench {
         self.chrome.agents.terminal.clone()
     }
 
-    /// A project for the Agents panel and a second account, without the panel on screen (tests of agent mode).
-    #[cfg(test)]
-    pub(super) fn prepare_agent_project_for_test(&mut self, data: PathBuf, folder: PathBuf, cx: &mut Context<Self>) {
-        self.set_data_dir(data);
-        self.chrome.agents.chosen_folder = Some(folder);
-        self.open_agents(cx);
-        self.add_agent_account(cx);
-    }
-
-    /// `terminal` is the agent launcher's terminal (tests of agent mode).
-    #[cfg(test)]
-    pub(super) fn show_agent_terminal_for_test(&mut self, terminal: Entity<TerminalView>) {
-        self.chrome.agents.terminal = Some(terminal);
-    }
-
-    /// The agent session of this window's project, when one has a terminal (agent mode shows its account and limits).
+    /// The agent session of this window's project, when one has a terminal (the project rail reads its account's limits).
     pub(super) fn agent_summary(&self) -> Option<AgentSummary> {
         let state = &self.chrome.agents;
         state.terminal.as_ref()?;
-        let project = state.project.as_ref()?;
-        Some(AgentSummary {
-            provider: state.provider,
-            profile: state.profile,
-            profile_count: state.profile_count,
-            private_history: state.mode == HistoryMode::Private,
-            // Only a conversation the CLI has saved can be handed to another account; a new one has nothing to copy yet.
-            session: state.selected.clone().filter(|id| state.sessions.iter().any(|session| session.id == *id)),
-            profile_dirs: (0..state.profile_count).map(|profile| project.profile(profile)).collect(),
-        })
+        state.project.as_ref()?;
+        Some(AgentSummary { provider: state.provider, profile: state.profile })
     }
 
     pub(super) fn select_agent_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
@@ -300,28 +255,6 @@ impl Workbench {
         self.load_agent_pins();
         self.refresh_agent_sessions(cx);
         self.refresh_selected_agent_usage(cx);
-    }
-
-    fn choose_agent_project(&mut self, cx: &mut Context<Self>) {
-        if self.chrome.agents.running.is_some() || self.chrome.agents.transferring {
-            return;
-        }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("Choose project…").into()) });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                this.update(cx, |this, cx| {
-                    if this.chrome.agents.running.is_none() && !this.chrome.agents.transferring {
-                        this.chrome.agents.chosen_root = this.active_root(cx);
-                        this.chrome.agents.chosen_folder = Some(path);
-                        this.load_agent_project(cx);
-                    }
-                })
-                .ok();
-            }
-        })
-        .detach();
     }
 
     fn refresh_agent_sessions(&mut self, cx: &mut Context<Self>) {
@@ -777,6 +710,14 @@ impl Workbench {
         state.message = None;
         state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation, known_sessions, antigravity });
         state.terminal = Some(terminal.clone());
+        // In the panel's terminal list like any other, named after the agent and its account.
+        let name = if provider.uses_local_profiles() { format!("{} · {}", provider.label(), profile_label(profile)) } else { provider.label().to_owned() };
+        terminal.update(cx, |t, _| t.set_fixed_title(name));
+        self.adopt_terminal(&terminal, window, cx);
+        self.terminals.push(terminal.clone());
+        self.active_terminal = self.terminals.len() - 1;
+        self.chrome.panel_open = true;
+        self.chrome.bottom = Bottom::Terminal;
         window.focus(&terminal.focus_handle(cx));
         cx.notify();
     }
@@ -976,258 +917,6 @@ impl Workbench {
             menu.menu.update(cx, |menu, _| menu.set_anchor(gpui::Corner::TopRight));
         }
     }
-
-    fn agent_button(
-        &self,
-        id: &'static str,
-        label: String,
-        glyph: &'static str,
-        menu: bool,
-        p: &Palette,
-        cx: &mut Context<Self>,
-        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        self.pressable(
-            panel_button(id, p)
-                .debug_selector(move || id.into())
-                .text_color(c(p.text))
-                .font_weight(FontWeight::MEDIUM)
-                .child(icon(glyph, 14., p.text_muted))
-                .child(div().truncate().child(label.clone()))
-                .when(menu, |d| d.child(icon("chevron-down", 12., p.text_muted))),
-            Control::new(t("Agents"), id, accesskit::Role::Button, label),
-            cx,
-            run,
-        )
-    }
-
-    pub(super) fn agent_panel_view(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = &self.chrome.agents;
-        let busy = state.running.is_some() || state.transferring;
-        let pending = state.running.as_ref().is_some_and(|run| run.conversation)
-            && state.selected.as_ref().is_none_or(|id| !state.sessions.iter().any(|session| session.id == *id));
-        let available = state.project.is_some() && !self.remote.host.is_remote();
-        let compact = self.chrome.panel_area.is_some_and(|area| {
-            let width = area.size.width / px(1.);
-            let width = if self.chrome.panel_dock.beside() && !self.chrome.panel_max { width.min(self.chrome.panel_w) } else { width };
-            width < 680.
-        });
-        let identities = || div().flex().flex_wrap().gap(px(theme::SPACE[2]));
-        let bars = identities()
-            .when(state.running.is_some() && !state.stopping, |d| {
-                d.child(self.agent_button("agent-stop", t("Stop terminal").into(), "circle-slash-2", false, p, cx, |this, _, cx| this.stop_agent_terminal(cx)))
-            })
-            .when(state.stopping, |d| d.child(tf("Stopping {}…", &[&state.provider.label()])))
-            .when(state.transferring, |d| d.child(t("Preparing the session on the selected account…")))
-            .when(available && !busy && state.provider == Provider::Claude, |d| {
-                d.child(self.agent_button(HISTORY_BUTTON, mode_label(state.mode).into(), "history", true, p, cx, |this, w, cx| {
-                    this.open_agent_menu(HISTORY_BUTTON, w, cx)
-                }))
-            })
-            .when(available && !busy && state.provider == Provider::Codex, |d| {
-                d.child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(t("Private sessions")))
-            })
-            .when(available && !state.stopping && !state.transferring && state.provider.uses_local_profiles(), |d| {
-                d.child(self.agent_button(PROFILE_BUTTON, profile_label(state.profile), "key-round", true, p, cx, |this, w, cx| {
-                    this.open_agent_menu(PROFILE_BUTTON, w, cx)
-                }))
-            })
-            .when(available && !state.provider.uses_local_profiles(), |d| {
-                d.child(div().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(t("System account")))
-            })
-            .when_some(state.project.as_ref().filter(|_| available), |d, project| {
-                let home = project.profile(state.profile);
-                let label = state
-                    .usage
-                    .label(&home, false)
-                    .unwrap_or_else(|| if project.provider == Provider::Codex { t("Check usage") } else { t("Waiting for usage") }.to_owned());
-                if project.provider == Provider::Codex {
-                    let button = self.agent_button("agent-usage", label, "gauge", false, p, cx, |this, _, cx| {
-                        this.refresh_agent_account_usage(cx);
-                    });
-                    let detail = state.usage.detail(&home).unwrap_or_else(|| t("Refresh usage for all accounts").to_owned());
-                    d.child(button.tooltip(move |_, cx| cx.new(|_| Tooltip(detail.clone().into())).into()))
-                } else {
-                    let detail = state.usage.detail(&home).unwrap_or_else(|| t("Open /usage in the agent terminal for current limits.").to_owned());
-                    d.child(
-                        div()
-                            .id("agent-usage")
-                            .min_h(px(30.))
-                            .flex()
-                            .items_center()
-                            .gap(px(theme::SPACE[2]))
-                            .child(icon("gauge", 14., p.text_muted))
-                            .child(crate::a11y_controls::said(t("Agents"), "agent-usage-label", accesskit::Role::Label, label.clone()))
-                            .child(div().text_size(px(text::XS.0)).child(label))
-                            .tooltip(move |_, cx| cx.new(|_| Tooltip(detail.clone().into())).into()),
-                    )
-                }
-            });
-
-        let mut sessions = div()
-            .id("agent-sessions")
-            .flex_none()
-            .min_w_0()
-            .flex()
-            .gap(px(theme::SPACE[2]))
-            .p(px(theme::SPACE[3]))
-            .bg(c(p.surface))
-            .border_color(c(p.border))
-            .when(compact, |d| d.items_center().border_b_1().overflow_x_scroll())
-            .when(!compact, |d| d.w(px(248.)).flex_col().border_r_1().overflow_y_scroll());
-        if !busy && !self.remote.host.is_remote() {
-            sessions = sessions.child(self.agent_button(PROVIDER_BUTTON, state.provider.label().into(), "terminal", true, p, cx, |this, window, cx| {
-                this.open_agent_menu(PROVIDER_BUTTON, window, cx)
-            }));
-        }
-        if !busy && !self.remote.host.is_remote() {
-            let folder_label = state
-                .project
-                .as_ref()
-                .and_then(|project| project.folder.file_name())
-                .map_or_else(|| t("Choose project…").to_owned(), |name| name.to_string_lossy().into_owned());
-            sessions =
-                sessions.child(self.agent_button("agent-project", folder_label, "folder-open-solid", true, p, cx, |this, _, cx| this.choose_agent_project(cx)));
-        }
-        if !busy && available && (state.provider == Provider::Claude || !state.loading) {
-            sessions = sessions.child(
-                self.agent_button("agent-new-session", t("New session").into(), "plus", false, p, cx, |this, w, cx| this.start_agent(Start::New, w, cx)),
-            );
-        }
-        if available && let Some(field) = &state.library.field {
-            sessions = sessions.child(
-                ui::input_box("agent-search", p, p.bg, false).when(compact, |box_| box_.flex_none().w(px(160.))).child(ui::search_icon(p)).child(field.clone()),
-            );
-        }
-        if pending {
-            sessions = sessions.child(
-                div()
-                    .id("agent-session-pending")
-                    .relative()
-                    .min_h(px(30.))
-                    .px(px(theme::SPACE[3]))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE[2]))
-                    .rounded(px(theme::radius::MD))
-                    .bg(c(p.surface_active))
-                    .child(icon("history", 13., p.accent))
-                    .child(t("New session"))
-                    .child(crate::a11y_controls::said(t("Agents"), "agent-session-pending", accesskit::Role::Label, t("New session"))),
-            );
-        }
-        let (mut pinned, mut recent) = (Vec::new(), Vec::new());
-        for session in &state.sessions {
-            if !state.library.matches(session) {
-                continue;
-            }
-            if state.library.pins.contains(&session.id) {
-                pinned.push(session);
-            } else {
-                recent.push(session);
-            }
-        }
-        if !pinned.is_empty() {
-            if !compact {
-                sessions = sessions.child(library::section(t("Pinned"), p));
-            }
-            sessions = sessions.children(pinned.into_iter().map(|session| self.agent_session_row(session, compact, p, cx)));
-        }
-        if !recent.is_empty() {
-            if !compact {
-                sessions = sessions.child(library::section(t("Sessions"), p));
-            }
-            sessions = sessions.children(recent.into_iter().map(|session| self.agent_session_row(session, compact, p, cx)));
-        } else if !state.library.query.is_empty() && !state.sessions.iter().any(|session| state.library.matches(session)) {
-            sessions = sessions.child(library::section(t("No matching sessions"), p));
-        }
-        if !busy && !state.recoverable.is_empty() {
-            sessions = sessions.child(div().px(px(theme::SPACE[3])).text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(t("Recoverable sessions")));
-            for (index, session) in state.recoverable.iter().enumerate() {
-                if !state.library.matches(session) {
-                    continue;
-                }
-                let label = session.title.clone();
-                let id = session.id.clone();
-                sessions = sessions.child(
-                    self.pressable(
-                        panel_button(("agent-recover", index), p)
-                            .when(compact, |d| d.max_w(px(210.)))
-                            .child(icon("refresh-cw", 13., p.text_muted))
-                            .child(div().truncate().child(label.clone())),
-                        Control::new(t("Agents"), format!("agent-recover-{index}"), accesskit::Role::Button, label),
-                        cx,
-                        move |this, w, cx| this.recover_agent_session(id.clone(), w, cx),
-                    ),
-                );
-            }
-        }
-        let title = state
-            .sessions
-            .iter()
-            .find(|session| Some(session.id.as_str()) == state.selected.as_deref())
-            .map_or_else(|| if pending { t("New session") } else { state.provider.label() }, |session| session.title.as_str());
-        let header = div()
-            .flex_none()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(theme::SPACE[3]))
-            .p(px(theme::SPACE[3]))
-            .border_b_1()
-            .border_color(c(p.border))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().truncate().text_size(px(crate::ui::text::LG.0)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
-                    .when_some(state.project.as_ref(), |d, project| {
-                        let path = ui::local_path(&project.folder);
-                        let workspace = self.active_root(cx).is_some_and(|root| root == path) && self.vcs.scm_root.as_ref().is_none_or(|root| root == &path);
-                        let branch = workspace.then_some(self.vcs.branch.as_ref()).flatten();
-                        let location = branch.map_or_else(|| path.clone(), |branch| format!("{path} · {branch}"));
-                        d.child(div().truncate().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(location))
-                    }),
-            )
-            .child(bars);
-        let mut content = div().flex_1().min_h_0().min_w_0().flex().flex_col();
-        if let Some(message) = &state.message {
-            content = content.child(div().p(px(theme::SPACE[3])).text_color(c(p.text_muted)).child(message.clone()));
-        }
-        if let Some(terminal) = &state.terminal {
-            content = content.child(div().flex_1().min_h_0().min_w_0().pt(px(4.)).pl(px(8.)).child(terminal.clone()));
-        } else if self.remote.host.is_remote() {
-            content = content.child(div().p(px(theme::SPACE[4])).text_color(c(p.text_muted)).child(t("Agent profiles are available in local windows.")));
-        } else if state.message.is_none() {
-            content = content.child(div().p(px(theme::SPACE[4])).text_color(c(p.text_muted)).child(if available {
-                if state.provider == Provider::Antigravity && state.sessions.is_empty() {
-                    t("Start a session to sign in or open Antigravity.")
-                } else {
-                    t("Select a session to continue, or start a new one.")
-                }
-            } else {
-                t("Choose a project to start an agent.")
-            }));
-        }
-        div()
-            .id("agents-panel")
-            .debug_selector(|| "agents-panel".into())
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .when(compact, |d| d.flex_col())
-            .text_size(px(text::SM.0))
-            .text_color(c(p.text))
-            .bg(c(p.bg))
-            .child(sessions)
-            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(header).child(content))
-    }
 }
 
 #[cfg(test)]
@@ -1243,8 +932,7 @@ fn agent_history_preferences_follow_the_selected_project(cx: &mut gpui::TestAppC
         wb.open_agents(cx);
     });
     cx.run_until_parked();
-    let history = cx.debug_bounds(HISTORY_BUTTON).expect("history selector");
-    cx.simulate_click(history.center(), gpui::Modifiers::none());
+    wb.update_in(cx, |wb, window, cx| wb.open_agent_menu(HISTORY_BUTTON, window, cx));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)), Some(vec!["Private sessions".into(), "Shared sessions".into()]));
     cx.simulate_keystrokes("escape");
     #[cfg(unix)]
@@ -1299,7 +987,7 @@ fn agent_history_updates_while_the_conversation_is_open(cx: &mut gpui::TestAppCo
 
 #[cfg(test)]
 #[gpui::test]
-fn agent_session_search_and_pins_follow_the_account(cx: &mut gpui::TestAppContext) {
+fn agent_session_pins_follow_the_account(cx: &mut gpui::TestAppContext) {
     let (wb, cx) = crate::qa_workbench_tests::setup(cx);
     let data = crate::qa_workbench_tests::fresh("agent-library-data");
     let folder = crate::qa_workbench_tests::fresh("agent-library-project");
@@ -1309,18 +997,10 @@ fn agent_session_search_and_pins_follow_the_account(cx: &mut gpui::TestAppContex
         wb.open_agents(cx);
     });
     cx.run_until_parked();
-    wb.update_in(cx, |wb, window, cx| {
-        let field = wb.chrome.agents.library.field.as_ref().expect("session search");
-        window.focus(&field.focus_handle(cx));
-    });
-    cx.simulate_input("  AUTH  ");
     wb.update(cx, |wb, cx| {
         let auth = Session { id: "a".into(), title: "Fix authentication".into(), path: None };
         let readme = Session { id: "b".into(), title: "Update the README".into(), path: None };
-        let state = &mut wb.chrome.agents;
-        assert!(state.library.matches(&auth));
-        assert!(!state.library.matches(&readme));
-        state.sessions = vec![auth, readme];
+        wb.chrome.agents.sessions = vec![auth, readme];
         wb.toggle_agent_pin("a", cx);
         assert!(wb.chrome.agents.library.pins.contains("a"));
         assert!(wb.apply_agent_profile(1, cx));
@@ -1344,8 +1024,7 @@ fn agent_provider_switch_keeps_separate_profiles(cx: &mut gpui::TestAppContext) 
     });
     cx.run_until_parked();
     wb.update(cx, |wb, _| wb.chrome.agents.installed = Some(vec![Provider::Claude, Provider::Codex]));
-    let picker = cx.debug_bounds(PROVIDER_BUTTON).expect("provider selector");
-    cx.simulate_click(picker.center(), gpui::Modifiers::none());
+    wb.update_in(cx, |wb, window, cx| wb.open_agent_menu(PROVIDER_BUTTON, window, cx));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)), Some(vec!["Claude Code".into(), "Codex".into(), "Antigravity CLI is not installed".into()]));
     cx.simulate_keystrokes("down down enter");
     wb.update(cx, |wb, cx| {
@@ -1403,22 +1082,30 @@ fn session_menu_offers_only_actions_that_do_something(cx: &mut gpui::TestAppCont
     assert!(!shared.iter().any(|label| label.starts_with("Continue with")), "{shared:?}");
 }
 
-#[cfg(test)]
-#[gpui::test]
-fn a_conversation_the_cli_has_not_saved_yet_is_not_offered_for_a_hand_off(cx: &mut gpui::TestAppContext) {
-    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
-    let data = crate::qa_workbench_tests::fresh("agent-summary-data");
-    let folder = crate::qa_workbench_tests::fresh("agent-summary-project");
-    wb.update_in(cx, |wb, window, cx| {
-        wb.prepare_agent_project_for_test(data, folder, cx);
-        wb.new_terminal(&crate::workbench::NewTerminal, window, cx);
-        let term = wb.terminals_for_test().remove(0);
-        wb.show_agent_terminal_for_test(term);
-        // A new conversation: the terminal runs, the CLI has saved nothing.
-        wb.chrome.agents.selected = Some("not-saved-yet".into());
-        assert_eq!(wb.agent_summary().expect("a session").session, None, "nothing to hand over: the account is switched instead");
-        // Once it is saved and listed, it can be handed over.
-        wb.chrome.agents.sessions.push(Session { id: "not-saved-yet".into(), title: "t".into(), path: None });
-        assert_eq!(wb.agent_summary().and_then(|a| a.session).as_deref(), Some("not-saved-yet"));
-    });
+impl Workbench {
+    pub(in crate::workbench) fn mark_agent_account_limited(&mut self, _: &MarkAgentAccountLimited, _: &mut Window, cx: &mut Context<Self>) {
+        self.mark_agent_account(true, cx);
+    }
+
+    pub(in crate::workbench) fn mark_agent_account_available(&mut self, _: &MarkAgentAccountAvailable, _: &mut Window, cx: &mut Context<Self>) {
+        self.mark_agent_account(false, cx);
+    }
+
+    /// "Agents: Mark Account as Limited / Available": the account of this project's agent session, by hand.
+    pub(in crate::workbench) fn mark_agent_account(&mut self, limited: bool, cx: &mut Context<Self>) {
+        let Some(agent) = self.agent_summary() else {
+            self.notify(NoticeSource::App, Notice::Info(t("There is no agent session in this project to mark.").into()));
+            return cx.notify();
+        };
+        let (key, now) = (agent.provider.key(), now_secs());
+        if limited {
+            cx.default_global::<crate::agent_accounts::Limits>().mark_by_hand(key, agent.profile, now);
+        } else {
+            cx.default_global::<crate::agent_accounts::Limits>().clear(key, agent.profile, now);
+        }
+        let account = format!("{} · {}", agent.provider.label(), profile_label(agent.profile));
+        let message = if limited { tf("{} is marked as limited.", &[&account]) } else { tf("{} is marked as available.", &[&account]) };
+        self.notify(NoticeSource::App, Notice::Info(message.into()));
+        cx.notify();
+    }
 }

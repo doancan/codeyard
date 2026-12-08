@@ -552,6 +552,16 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn move_tab_to_new_window(&self) {}
     fn toggle_window_tab_overview(&self) {}
     fn set_tabbing_identifier(&self, _identifier: Option<String>) {}
+    /// The window's frame in the platform's own screen coordinates and its window number, to give to another window with
+    /// `place_at`.
+    fn platform_frame(&self) -> Option<[f64; 5]> {
+        None
+    }
+    /// Put the window at a frame `platform_frame` returned (for another window of this app), just behind that window and
+    /// without animation, so it can draw before it is shown; `activate` then brings it to the front.
+    fn place_at(&self, _frame: [f64; 5]) {}
+    /// Take the window off the screen without closing it; `activate` shows it again.
+    fn order_out(&self) {}
 
     #[cfg(target_os = "windows")]
     fn get_raw_handle(&self) -> windows::HWND;

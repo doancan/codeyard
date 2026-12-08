@@ -2335,40 +2335,60 @@ the bottom or the right restores its size.
 
 ## Agents
 
-The **Agents** tab in the bottom panel runs Claude Code, Codex or Antigravity CLI in a terminal of its own, per project. Pick
-the CLI in the first button and the project in the second (by default the folder of the window; a project you pick stays
-until the window opens another workspace). Sessions of that project are listed on the left, searchable and pinnable.
+Claude Code, Codex and Antigravity CLI run in the terminal panel, in a terminal of their own among the others. The New Terminal
+button's menu (`+ ⌄`) starts them: *New Claude Code Session* (and one row per CLI that is installed) opens a session of the
+window's folder on the account shown next to it; *Resume Agent Session…* (also *Agents: Resume Session…*) lists that project's
+sessions, pinned ones first, and continues the one you choose. An agent's terminal is named after the CLI and its account
+(`Claude Code · Work`); one agent session runs per project at a time (choosing another brings the running one forward).
 
-- **Accounts.** Each CLI has accounts of its own (*Personal*, *Work*, …); the account button switches them and adds new ones.
-  Private history keeps a conversation with its account; *Shared sessions* (Claude Code) keeps one history for all accounts.
-- **Session menu (…).** *Continue with <account>…* copies the saved conversation to that account and resumes it there (private
-  history only: shared history is already one folder). *Copy recent messages* puts the last messages on the clipboard.
-  *Copy context and open <CLI>…* does the same and switches to another CLI that is installed; start a new session there and paste.
+- **Accounts.** Each CLI has accounts of its own (*Personal*, *Work*, …); *Agent Account: …* in the same menu switches them, signs
+  in and adds one, with each account's usage where the CLI reports it. *Agents: Choose Session History…*: private history keeps a
+  conversation with its account; *Shared sessions* (Claude Code) keeps one history for all accounts.
+- **Session actions.** *Agents: Session Actions…* picks a session, then: pin or unpin it, *Copy recent messages*, *Continue with
+  <account>…* (copies the saved conversation to that account and resumes it there; private history only) and *Copy context and
+  open <CLI>…* (another installed CLI; start a new session there and paste).
 - Local windows only; inherited API keys and tokens are cleared so the chosen account is the one that is used.
 
-### Agent mode
+### Saved commands
 
-With many projects open, **Agent mode** (the terminal button at the top of the activity bar, or *View: Toggle Agent Mode*) shows
-all of them in one window instead of one window each. It replaces the editor area: the **projects** on the left (a dot says whether
-the project is running, waiting for you, or out of quota; *All / Local / SSH* filters them), the selected project's **terminals**
-in the middle (tabs; `+` opens a shell in that project, on its SSH host if it has one), and its **Git, Diff, PRs and Files** on the
-right. Choosing another project never stops the first one's terminals.
+Commands you start again and again (`claude`, `claude-t`, `codex --yolo`, an alias of your shell) are kept at the top of the New
+Terminal menu: each opens a terminal named after it that types it into your shell, so aliases and functions work, and on an SSH
+project it runs on the host. *Save a Command…* in that menu (or *Terminal: Save Command…*) adds one; *Terminal: Run Saved
+Command…* lists them in the palette and *Terminal: Remove Saved Command…* takes one away. They live in `terminal.commands` in your
+settings (up to 20).
 
-- *Attention* at the top of the list gathers the projects that wait for an answer or hit an account limit; looking at one clears
-  it. A project that starts waiting, hits a limit or finishes out of sight gets a notice with an *Open Project* button. On macOS
-  with Codeyard in the background it is also a banner in Notification Center (a click opens the project), and the Dock icon shows how
-  many there are and bounces once when one more starts waiting.
-- The account button at the right of the tabs switches the agent session's account. At the foot of the list each account says
-  *Available* or *Limit reached · <time>*, and Claude Code accounts show the tokens spent in the last five hours (as a percentage when `agents.claudeTokenBudget` is set). When the agent
-  prints a limit message, a bar offers the account that is free and least used and continues the conversation there.
-  *Agents: Mark Account as Limited* and *Agents: Mark Account as Available* correct a wrong guess.
-- *Cmd+Alt+Down / Up* show the next / previous project, *Cmd+Alt+A* the next one that needs you; a tab's `×` closes that terminal.
-  The right side is an icon rail (Git, Diff, Pull requests, Files; *Cmd+Alt+G / D / P / F*): the icon of the open tab closes the panel.
-  Leaving agent mode and coming back finds the project, filter and right tab as they were.
-- Git (with its graph, changes and commit box) and Files are the project's own views; a file picked in Git shows its diff under
-  **Diff**; **PRs** lists the repository's open GitHub pull requests with their checks.
+### Projects
 
-[agent-mode.md](agent-mode.md) describes how it works and what it does not do yet.
+Every open project is listed at the right of the window: the title bar's right toggle (*Toggle Secondary Side Bar*, when no view
+was moved there), *Cmd+Alt+B* or *Window ▸ Show Projects* opens and closes the list, in every window at once, and it stays as you
+left it at the next start. Projects on this computer come first, then one group per SSH host; a group's header shows how many
+projects it has (or a bell and how many wait for you) and folds the group with a click. Choose a project and the window shows it:
+its files, Git, editors and its own terminals, as you left them, in the same place, with the same side bar view and sizes; whether
+its panel is open or full size stays with each project. Nothing stops when you switch; the terminals of every project keep
+running. (Each project keeps a window of its own behind the scenes; the one you choose draws behind the one you leave before it
+comes forward.) A project opened any other way (*Open Folder…*, *Shift+Cmd+N*, the `codeyard` command, a recent project) takes the
+same place too.
+
+- Each row says what the project needs from you with an icon, without colours: a bell when a program waits for an answer (Claude
+  Code and Codex ring when they wait), a gauge when the agent's account hit its limit, a cross when the agent session failed, a
+  tick when it finished and a spinner while something runs. A waiting project is in bold. The tooltip has the branch, the number of
+  changes and terminals and the last line of the main terminal. Rows keep their place.
+- When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
+  sight, a change gets a notice with *Open Project*; with Codeyard in the background on macOS it is a banner in Notification Center
+  (a click opens the project), and the Dock icon counts the projects that wait and bounces once when one more starts.
+  `terminal.notificationSound` (off by default) also plays a sound.
+- Going to a project that waits opens its terminal panel on the terminal that asked.
+- *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
+  *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and
+  previous project, *Cmd+Alt+A* to the next one that waits for you; all of them work in the terminal too. In a project,
+  *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has the same commands.
+- *Open Folder…* and *Connect to SSH Host…* at the foot of the list add a project; the `×` of a row closes that project where it
+  is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+- When you quit with several projects open, *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last
+  Projects*) brings them all back, each with its terminals; with `window.startup` set to `continue` they come back by themselves.
+- *Agents: Mark Account as Limited / Available* correct a wrong limit guess.
+- On macOS a project in native full screen is only brought forward (a full-screen window has a Space of its own). On Windows and
+  Linux the chosen project's window is brought to the front where it is.
 
 ## Port forwarding
 
@@ -2480,6 +2500,40 @@ Use **Pin first column** above the grid to keep identifying values visible while
 scrolling sideways. The pin follows the open table or SQL result. If the first
 column leaves too little room for other columns, Codeyard keeps the preference
 and applies it when the grid has room again.
+Numbers are right-aligned so their digits line up, and NULL is shown as a dim
+italic *NULL* so it cannot be mistaken for the text "NULL". After a query, the
+row count below the grid also shows how long the query took, for example
+**3 rows · 12 ms**.
+
+### Database Manager keyboard shortcuts
+
+These shortcuts work while the Database Manager has the keyboard. A shortcut
+that has nothing to act on (no data tab, nothing running) is passed on, so
+Cmd+Shift+F still opens *Find in Files* outside a data tab, and Escape still
+clears a row selection when no query runs.
+
+| | macOS | Linux / Windows |
+| --- | --- | --- |
+| Run the statement at the cursor, or the selection | ⌘Enter | Ctrl+Enter |
+| Cancel the running query or server task | Esc or ⌘. | Esc or Ctrl+. |
+| Refresh the data tab (keeps search, filters and sort) | ⌘R | Ctrl+R |
+| Refresh the schema | ⌘⇧R | Ctrl+Shift+R |
+| Search rows in the data tab | ⌘F | Ctrl+F |
+| Add a filter to the data tab | ⌘⇧F | Ctrl+Shift+F |
+| Copy the selected rows as TSV (the cell without a row selection) | ⌘C | Ctrl+C |
+| Open a database object | ⌘⇧O | Ctrl+Shift+O |
+
+Escape cancels a running query even from the SQL editor, unless a picker or the
+suggestion list is open; Escape then closes that first. On Linux and Windows,
+Ctrl+R in a data tab refreshes it instead of opening *Switch Project*. The
+palette also has **Database: Clear Filters** and **Database: Copy Selected Rows
+As…**, which copies the selected rows (or the row of the selected cell) as TSV,
+TSV with headers, CSV, JSON, a Markdown table or SQL `INSERT` statements. JSON
+and SQL need complete values: if a selected value is only partly loaded, nothing
+is copied and the status says to use CSV or TSV, where a clipped value ends with
+"…". In TSV and CSV, text that starts with `=`, `+`, `-` or `@` gets a leading
+`'` so a spreadsheet does not run it as a formula. Each search and filter chip above the grid has a **×** that removes it, and
+**Clear all filters** appears when more than one filter is set.
 
 The SQL editor suggests tables and columns from the active file or connection. Suggestions
 appear as you type. Press Ctrl+Space to show them on demand, use Up or Down to change the
@@ -2494,7 +2548,11 @@ SQL Server.
 Server connections use the companion database driver and require macOS 13 or
 later on Apple Silicon. Local SQLite opens directly in Codeyard. Enter
 `user@host:port database`, choose the TLS trust source, then enter the password
-in the masked field. Use brackets around IPv6 addresses. The default port is
+in the masked field. Pasting a URL such as `postgres://user:secret@host:5432/db`
+(also `mysql://`, `mariadb://`, `sqlserver://`) into **Host** fills the engine,
+host, port, database and user, and moves the password to the masked password;
+query parameters such as `sslmode` are ignored, so set TLS in **Security**.
+Use brackets around IPv6 addresses. The default port is
 5432 for PostgreSQL, 3306 for MySQL and MariaDB, and 1433 for SQL Server. Codeyard verifies the server
 certificate and hostname against the system trust store or a public PEM CA
 bundle of up to 32 KiB. The default query action uses a read-only connection.
@@ -3324,7 +3382,9 @@ the selected column, with SQLite's ASCII case-insensitive matching. Select a
 column header to cycle its sort direction. Filters and sorting apply before
 paging. Changes to the file can shift rows between pages, and views may have
 ties in their ordering. **Copy shown rows as CSV** copies the currently loaded rows
-and visible columns; the status says when more rows exist that were not copied. **Cancel query** stops a running SQL statement and keeps
+and visible columns, with an empty field for NULL and the full text of a long
+value when it is loaded; the status says when more rows exist that were not
+copied and how many values were clipped. **Cancel query** stops a running SQL statement and keeps
 the previous successful results.
 
 For a writable SQLite file, choose **Edit data** in a table's data tab to

@@ -71,71 +71,9 @@ impl DatabasePage {
         )
     }
 
-    pub(super) fn button(&self, action: ToolbarAction, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let action = if matches!(action, ToolbarAction::ProbePostgres) && self.postgres.running_sql() { ToolbarAction::CancelServerQuery } else { action };
-        let (id, label) = match action {
-            ToolbarAction::Open => ("sqlite-open", t("Open local SQLite…")),
-            ToolbarAction::NewConnectionForm => ("database-new-connection", t("New Connection…")),
-            ToolbarAction::OpenObject => ("database-open-object", t("Open database object…")),
-            ToolbarAction::ToggleCatalog => ("database-toggle-catalog", t("Tables and views")),
-            ToolbarAction::ProbePostgres if self.postgres.exporting() => ("postgres-cancel-export", t("Cancel export")),
-            ToolbarAction::CancelServerQuery => ("postgres-cancel-probe", t("Cancel query")),
-            ToolbarAction::ProbePostgres if self.postgres.can_cancel() => ("postgres-cancel-probe", t("Cancel database operation")),
-            ToolbarAction::ProbePostgres => ("postgres-probe", t("Database connections…")),
-            ToolbarAction::SavePostgres => ("postgres-save-profile", t("Save connection…")),
-            ToolbarAction::DisconnectPostgres => ("postgres-disconnect", t("Disconnect")),
-            ToolbarAction::Run => ("sqlite-run", sql_scope::run_label(self.active_sql().map(|field| field.read(cx)))),
-            ToolbarAction::RunScript => ("sqlite-run-script", t("Run script")),
-            ToolbarAction::Explain => ("sqlite-explain", sql_scope::explain_label(self.active_sql().map(|field| field.read(cx)))),
-            ToolbarAction::Format => ("sqlite-format", t("Format SQL")),
-            ToolbarAction::History => ("sqlite-history", t("SQL history…")),
-            ToolbarAction::SavedQueries => ("database-saved-queries", t("Saved queries…")),
-            ToolbarAction::CompareSchemas if self.can_compare_remote_data(cx) => ("database-compare-schemas", t("Compare…")),
-            ToolbarAction::CompareSchemas => ("database-compare-schemas", t("Compare schemas…")),
-            ToolbarAction::CompareData => ("postgres-compare-data", t("Compare data…")),
-            ToolbarAction::SwitchOutput => {
-                ("sqlite-switch-output", if self.tabs.active().is_some_and(|tab| tab.state.showing_plan) { t("Show results") } else { t("Show query plan") })
-            }
-            ToolbarAction::Previous => ("sqlite-page-previous", t("Previous page")),
-            ToolbarAction::Next => ("sqlite-page-next", t("Next page")),
-            ToolbarAction::SearchRows => ("sqlite-browse-search", t("Search rows…")),
-            ToolbarAction::VisibleColumns => ("sqlite-browse-columns", t("Columns…")),
-            ToolbarAction::BuildSelect => ("sqlite-browse-build-select", t("Open as SQL…")),
-            ToolbarAction::DesignTable => ("database-design-table", t("Design table…")),
-            ToolbarAction::SchemaDiagram => ("database-schema-diagram", t("Schema ER diagram")),
-            ToolbarAction::AnalyzeResult => ("database-analyze-result", t("Analyze results…")),
-            ToolbarAction::Notebook => ("database-notebook", t("SQL notebook")),
-            ToolbarAction::Filter => ("sqlite-browse-filter", t("Filter…")),
-            ToolbarAction::EditData => ("sqlite-edit-data", t("Edit data")),
-            ToolbarAction::RefreshData => ("sqlite-browse-refresh", t("Refresh data")),
-            ToolbarAction::RefreshSchema if self.postgres.connected() => ("postgres-refresh-schema", t("Refresh schema")),
-            ToolbarAction::RefreshSchema => ("sqlite-refresh-schema", t("Refresh schema")),
-            ToolbarAction::Structure if self.structure_visible() => ("sqlite-show-data", t("Show data")),
-            ToolbarAction::Structure => ("sqlite-show-structure", t("Structure")),
-            ToolbarAction::CopyDefinition => ("sqlite-copy-definition", t("Copy definition")),
-            ToolbarAction::ClearFilter => ("sqlite-clear-filter", t("Clear all filters")),
-            ToolbarAction::Sort => ("sqlite-browse-sort", t("Sort…")),
-            ToolbarAction::CopyCsv => ("sqlite-copy-preview", t("Copy shown rows as CSV")),
-            ToolbarAction::Inspect => ("sqlite-inspect", t("Inspect cell")),
-            ToolbarAction::InspectRow => ("sqlite-inspect-row", t("Inspect row")),
-            ToolbarAction::Export => ("sqlite-export", t("Export…")),
-            ToolbarAction::ExportRemote => ("postgres-export", t("Export…")),
-            ToolbarAction::ImportRemote => ("postgres-import", t("Import…")),
-            ToolbarAction::ImportLocal => ("sqlite-import", t("Import…")),
-            ToolbarAction::Cancel if self.sqlite_import_work.is_some() => ("sqlite-cancel-import", t("Cancel import")),
-            ToolbarAction::Cancel => (
-                if self.export_cancel.is_some() { "sqlite-cancel-export" } else { "sqlite-cancel-query" },
-                if self.export_cancel.is_some() {
-                    t("Cancel export")
-                } else if self.sqlite_recovery_work.is_some() {
-                    t("Cancel recovery operation")
-                } else {
-                    t("Cancel query")
-                },
-            ),
-        };
-        let focus = &self.toolbar_focus[action as usize];
-        let disabled = match action {
+    /// Whether a toolbar command is unavailable now. Keyboard shortcuts check the same rule as the buttons.
+    pub(super) fn toolbar_disabled(&self, action: ToolbarAction, cx: &App) -> bool {
+        match action {
             ToolbarAction::OpenObject => !self.can_pick_database_object(cx),
             ToolbarAction::NewConnectionForm => !self.can_open_database_connection_form(cx),
             ToolbarAction::ToggleCatalog => false,
@@ -224,7 +162,74 @@ impl DatabasePage {
                         _ => false,
                     }
             }
+        }
+    }
+
+    pub(super) fn button(&self, action: ToolbarAction, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let action = if matches!(action, ToolbarAction::ProbePostgres) && self.postgres.running_sql() { ToolbarAction::CancelServerQuery } else { action };
+        let (id, label) = match action {
+            ToolbarAction::Open => ("sqlite-open", t("Open local SQLite…")),
+            ToolbarAction::NewConnectionForm => ("database-new-connection", t("New Connection…")),
+            ToolbarAction::OpenObject => ("database-open-object", t("Open database object…")),
+            ToolbarAction::ToggleCatalog => ("database-toggle-catalog", t("Tables and views")),
+            ToolbarAction::ProbePostgres if self.postgres.exporting() => ("postgres-cancel-export", t("Cancel export")),
+            ToolbarAction::CancelServerQuery => ("postgres-cancel-probe", t("Cancel query")),
+            ToolbarAction::ProbePostgres if self.postgres.can_cancel() => ("postgres-cancel-probe", t("Cancel database operation")),
+            ToolbarAction::ProbePostgres => ("postgres-probe", t("Database connections…")),
+            ToolbarAction::SavePostgres => ("postgres-save-profile", t("Save connection…")),
+            ToolbarAction::DisconnectPostgres => ("postgres-disconnect", t("Disconnect")),
+            ToolbarAction::Run => ("sqlite-run", sql_scope::run_label(self.active_sql().map(|field| field.read(cx)))),
+            ToolbarAction::RunScript => ("sqlite-run-script", t("Run script")),
+            ToolbarAction::Explain => ("sqlite-explain", sql_scope::explain_label(self.active_sql().map(|field| field.read(cx)))),
+            ToolbarAction::Format => ("sqlite-format", t("Format SQL")),
+            ToolbarAction::History => ("sqlite-history", t("SQL history…")),
+            ToolbarAction::SavedQueries => ("database-saved-queries", t("Saved queries…")),
+            ToolbarAction::CompareSchemas if self.can_compare_remote_data(cx) => ("database-compare-schemas", t("Compare…")),
+            ToolbarAction::CompareSchemas => ("database-compare-schemas", t("Compare schemas…")),
+            ToolbarAction::CompareData => ("postgres-compare-data", t("Compare data…")),
+            ToolbarAction::SwitchOutput => {
+                ("sqlite-switch-output", if self.tabs.active().is_some_and(|tab| tab.state.showing_plan) { t("Show results") } else { t("Show query plan") })
+            }
+            ToolbarAction::Previous => ("sqlite-page-previous", t("Previous page")),
+            ToolbarAction::Next => ("sqlite-page-next", t("Next page")),
+            ToolbarAction::SearchRows => ("sqlite-browse-search", t("Search rows…")),
+            ToolbarAction::VisibleColumns => ("sqlite-browse-columns", t("Columns…")),
+            ToolbarAction::BuildSelect => ("sqlite-browse-build-select", t("Open as SQL…")),
+            ToolbarAction::DesignTable => ("database-design-table", t("Design table…")),
+            ToolbarAction::SchemaDiagram => ("database-schema-diagram", t("Schema ER diagram")),
+            ToolbarAction::AnalyzeResult => ("database-analyze-result", t("Analyze results…")),
+            ToolbarAction::Notebook => ("database-notebook", t("SQL notebook")),
+            ToolbarAction::Filter => ("sqlite-browse-filter", t("Filter…")),
+            ToolbarAction::EditData => ("sqlite-edit-data", t("Edit data")),
+            ToolbarAction::RefreshData => ("sqlite-browse-refresh", t("Refresh data")),
+            ToolbarAction::RefreshSchema if self.postgres.connected() => ("postgres-refresh-schema", t("Refresh schema")),
+            ToolbarAction::RefreshSchema => ("sqlite-refresh-schema", t("Refresh schema")),
+            ToolbarAction::Structure if self.structure_visible() => ("sqlite-show-data", t("Show data")),
+            ToolbarAction::Structure => ("sqlite-show-structure", t("Structure")),
+            ToolbarAction::CopyDefinition => ("sqlite-copy-definition", t("Copy definition")),
+            ToolbarAction::ClearFilter => ("sqlite-clear-filter", t("Clear all filters")),
+            ToolbarAction::Sort => ("sqlite-browse-sort", t("Sort…")),
+            ToolbarAction::CopyCsv => ("sqlite-copy-preview", t("Copy shown rows as CSV")),
+            ToolbarAction::Inspect => ("sqlite-inspect", t("Inspect cell")),
+            ToolbarAction::InspectRow => ("sqlite-inspect-row", t("Inspect row")),
+            ToolbarAction::Export => ("sqlite-export", t("Export…")),
+            ToolbarAction::ExportRemote => ("postgres-export", t("Export…")),
+            ToolbarAction::ImportRemote => ("postgres-import", t("Import…")),
+            ToolbarAction::ImportLocal => ("sqlite-import", t("Import…")),
+            ToolbarAction::Cancel if self.sqlite_import_work.is_some() => ("sqlite-cancel-import", t("Cancel import")),
+            ToolbarAction::Cancel => (
+                if self.export_cancel.is_some() { "sqlite-cancel-export" } else { "sqlite-cancel-query" },
+                if self.export_cancel.is_some() {
+                    t("Cancel export")
+                } else if self.sqlite_recovery_work.is_some() {
+                    t("Cancel recovery operation")
+                } else {
+                    t("Cancel query")
+                },
+            ),
         };
+        let focus = &self.toolbar_focus[action as usize];
+        let disabled = self.toolbar_disabled(action, cx);
         let connection_menu = id == "postgres-probe";
         let menu_open = connection_menu && self.postgres.active_picker().is_some_and(|picker| picker.read(cx).is_action_menu());
         let mut semantic = Control::new(t("Database Manager"), id, accesskit::Role::Button, label).focus(focus.clone());
@@ -334,9 +339,12 @@ impl DatabasePage {
             })
     }
 
-    fn relation_row(&self, position: usize, focused: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let index = self.matches[position];
-        let relation = &self.catalog.as_ref().expect("catalog exists while its list is rendered").relations[index];
+    pub(super) fn relation_row(&self, position: usize, focused: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        // A list frame can outlive the catalog or match list it was laid out for (a reload or a refilter in between),
+        // so a stale position renders an empty row instead of panicking.
+        let Some((index, relation)) = self.matches.get(position).and_then(|&index| Some((index, self.catalog.as_ref()?.relations.get(index)?))) else {
+            return div().h(px(ROW_HEIGHT)).into_any_element();
+        };
         let kind = match relation.kind {
             RelationKind::Table => t("Table"),
             RelationKind::View => t("View"),
@@ -380,7 +388,7 @@ impl DatabasePage {
                 }))
             })
             .child(control(semantic))
-            .child(ui::icon(if relation.kind == RelationKind::Table { "file-data" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
+            .child(ui::icon(if relation.kind == RelationKind::Table { "table" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
             .child(div().flex_1().min_w_0().truncate().child(relation.name.clone()))
             .into_any_element()
     }

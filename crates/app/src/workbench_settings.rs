@@ -161,11 +161,6 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["none", "push", "sync"]),
     ),
     e("git.enableSmartCommit", crate::i18n::tr("Commit all tracked changes when nothing is staged"), Kind::Bool),
-    e(
-        "agents.claudeTokenBudget",
-        crate::i18n::tr("Tokens a Claude Code account may spend in five hours (0: not known); agent mode shows an account's use as a share of it"),
-        Kind::Number { min: 0., max: 10_000_000_000. },
-    ),
     // --- structural ---
     e("search.structural.maxFiles", crate::i18n::tr("Most files a structural search reads and parses"), Kind::Number { min: 1., max: 100_000. }),
     e(
@@ -203,6 +198,7 @@ pub const CATALOG: &[Entry] = &[
     e("terminal.scrollSensitivity", crate::i18n::tr("Mouse wheel and trackpad scroll speed multiplier"), Kind::Number { min: 0.1, max: 10. }),
     e("terminal.shellIntegration", crate::i18n::tr("Mark prompts, commands and the folder in zsh, bash, fish and PowerShell"), Kind::Bool),
     e("terminal.notifications", crate::i18n::tr("Flag a terminal and the taskbar when its program rings the bell or asks for you"), Kind::Bool),
+    e("terminal.notificationSound", crate::i18n::tr("Play a sound when a project starts waiting for you (macOS and Linux)"), Kind::Bool),
     e(
         "workbench.panel.firstTerminalMaximized",
         crate::i18n::tr("The first terminal opened in a window fills the whole editor area; restore it with the panel's maximize button"),
@@ -485,7 +481,6 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "git.autofetch" => json!(s.git_autofetch),
         "git.autofetchPeriod" => json!(s.git_autofetch_period),
         "git.autoPull" => json!(s.git_auto_pull),
-        "agents.claudeTokenBudget" => json!(s.agents_claude_token_budget),
         "git.confirmSync" => json!(s.git_confirm_sync),
         "git.rebaseWhenSync" => json!(s.git_rebase_when_sync.setting_value()),
         "git.pruneOnFetch" => json!(s.git_prune_on_fetch),
@@ -509,6 +504,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.confirmOnClose" => json!(s.terminal_confirm_close),
         "terminal.shellIntegration" => json!(s.terminal_shell_integration),
         "terminal.notifications" => json!(s.terminal_notifications),
+        "terminal.notificationSound" => json!(s.terminal_notification_sound),
         "terminal.copyOnSelection" => json!(s.terminal_copy_on_selection),
         "workbench.panel.openFromMaximized" => json!(s.panel_open_from_maximized),
         "workbench.panel.firstTerminalMaximized" => json!(s.panel_first_terminal_maximized),

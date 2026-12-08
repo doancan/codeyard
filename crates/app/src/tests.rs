@@ -4167,7 +4167,7 @@ fn projects_switcher_and_favorites(cx: &mut TestAppContext) {
     assert_eq!(saved.len(), 1);
     assert_eq!((saved[0].name.as_str(), saved[0].path.as_str()), ("Ana Proje", a.app().as_str()));
 
-    // Switch to B; in ⌃R the saved project is first, choosing it returns to A.
+    // Switch to B; in ⌃R the saved project is first. Choosing it opens A as a project of its own (B, and its terminals, stay).
     open(&wb, &b, cx);
     cx.simulate_keystrokes("ctrl-r");
     let l = labels(cx);
@@ -4175,7 +4175,11 @@ fn projects_switcher_and_favorites(cx: &mut TestAppContext) {
     cx.simulate_input("ana");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), Some(crate::ui::local_path(&a)));
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), Some(crate::ui::local_path(&b)));
+    let handles: Vec<_> = cx.update(|_, cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    let roots: Vec<Option<String>> = handles.into_iter().filter_map(|w| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).ok()).collect();
+    assert!(roots.contains(&Some(crate::ui::local_path(&a))), "{roots:?}");
+    open(&wb, &a, cx);
 
     // Favorites: the active file → in the list; renaming in the tree makes the path follow.
     let lib = crate::ui::local_path(&a.join("src/lib.rs"));

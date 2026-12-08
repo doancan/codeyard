@@ -45,7 +45,7 @@ impl TabState {
         self.column_settings(output).widths(columns, |_| COLUMN_WIDTH)
     }
 
-    fn visible_columns(&self, output: &Output) -> Vec<usize> {
+    pub(super) fn visible_columns(&self, output: &Output) -> Vec<usize> {
         let columns = &output.snapshot.preview.columns;
         if self.sql.is_some() { (0..columns.len()).collect() } else { self.table_column_widths.visible(columns) }
     }
@@ -250,7 +250,10 @@ impl DatabasePage {
         let keys = &event.keystroke;
         let command = if cfg!(target_os = "macos") { keys.modifiers.platform } else { keys.modifiers.control };
         if command && keys.key == "c" {
-            self.copy_inspected_cell(cx);
+            // Selected rows copy as tab-separated lines; without a row selection the cell at the cursor is copied.
+            if output.row_selection.rows().is_empty() || !self.copy_grid_rows(copy_rows::Format::Tsv, cx) {
+                self.copy_inspected_cell(cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -343,7 +346,8 @@ impl DatabasePage {
             "sqlite-table-row-count"
         };
         let count_label = grid::ResultCount::new(&output.snapshot.preview);
-        let count_status = Control::live_status(t("Database Manager"), count_id, count_label.label());
+        let count_text = count_label.timed_label(output.elapsed.filter(|_| !is_plan));
+        let count_status = Control::live_status(t("Database Manager"), count_id, count_text.clone());
         let selector = state.sql.as_ref().zip(state.script.as_ref()).filter(|_| !is_plan).and_then(|(sql, script)| {
             sql.results.render(
                 sql_results::Selection {
@@ -389,7 +393,10 @@ impl DatabasePage {
                     .text_size(px(text::XS.0))
                     .text_color(c(p.text_muted))
                     .child(control(count_status))
-                    .child(count_label.rows),
+                    .child(match output.elapsed.filter(|_| !is_plan) {
+                        Some(elapsed) => format!("{} · {}", count_label.rows, grid::elapsed_label(elapsed)),
+                        None => count_label.rows.clone(),
+                    }),
             )
             .children(output.row_selection.summary().map(|summary| div().text_color(c(p.text_muted)).child(summary)))
             .when_some(count_label.hidden_columns, |el, columns| el.child(div().flex_none().text_color(c(p.text_muted)).child(columns)))
@@ -614,7 +621,7 @@ impl DatabasePage {
                     .when(selected, |element| element.bg(c(p.surface_active)))
                     .when(!selected, |element| element.hover(|element| element.bg(c(p.surface_hover))))
                     .child(control(semantic))
-                    .child(grid_cell_sized(text, subdued, layout.widths[visible_index], p))
+                    .child(grid::value_cell(text, value, subdued, layout.widths[visible_index], p))
                     .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
                         let inspect = event.click_count() > 1;
                         if !inspect || !page.edit_sqlite_grid_cell(key, position, window, cx) {

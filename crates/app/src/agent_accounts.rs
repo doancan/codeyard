@@ -1,4 +1,4 @@
-//! Which agent accounts are out of quota, and which other account to offer when one is.
+//! Which agent accounts are out of quota (the project rail shows a project whose account is as *Limit reached*).
 //!
 //! An account is a provider and a profile number (the Agents panel's *Personal*, *Work*, *Account 3*). The tools say nothing
 //! about their quota except by printing a limit message (`agent_limits`), so an account counts as limited from the moment one is
@@ -72,15 +72,6 @@ impl Limits {
     pub fn limited(&self, provider: &str, profile: u32, now: i64) -> Option<&Mark> {
         self.marks.get(&(provider.to_string(), profile)).filter(|mark| now - mark.since <= BELIEVED_FOR)
     }
-
-    /// The account to offer instead of `current`: not limited, and the least used of those (`used` is the tokens spent
-    /// recently, `None` when unknown, which counts as nothing but loses a tie to an account known to be unused).
-    /// `None` when every other account is limited, or there is none.
-    pub fn best_other(&self, provider: &str, current: u32, count: u32, now: i64, used: &dyn Fn(u32) -> Option<u64>) -> Option<u32> {
-        (0..count)
-            .filter(|profile| *profile != current && self.limited(provider, *profile, now).is_none())
-            .min_by_key(|profile| (used(*profile).unwrap_or(0), used(*profile).is_none(), *profile))
-    }
 }
 
 #[cfg(test)]
@@ -127,30 +118,5 @@ mod tests {
         limits.clear("claude", 0, NOW + 1000);
         limits.mark_by_hand("claude", 0, NOW + 1010);
         assert!(limits.limited("claude", 0, NOW + 1010).is_some(), "by hand always counts");
-    }
-
-    #[test]
-    fn the_account_offered_is_the_least_used_one_that_is_not_limited() {
-        let mut limits = Limits::default();
-        let used = |profile: u32| match profile {
-            0 => Some(900),
-            1 => Some(500),
-            2 => Some(10),
-            _ => None,
-        };
-        assert_eq!(limits.best_other("claude", 0, 3, NOW, &used), Some(2));
-        limits.mark("claude", 2, None, NOW);
-        assert_eq!(limits.best_other("claude", 0, 3, NOW, &used), Some(1), "a limited account is not offered");
-        limits.mark("claude", 1, None, NOW);
-        assert_eq!(limits.best_other("claude", 0, 3, NOW, &used), None, "nothing to offer when every other account is limited");
-        assert_eq!(limits.best_other("claude", 0, 1, NOW, &used), None, "or when there is no other account");
-    }
-
-    #[test]
-    fn an_account_with_unknown_use_loses_a_tie_to_one_known_to_be_unused() {
-        let limits = Limits::default();
-        let used = |profile: u32| (profile == 2).then_some(0);
-        assert_eq!(limits.best_other("codex", 0, 3, NOW, &used), Some(2));
-        assert_eq!(limits.best_other("codex", 0, 3, NOW, &|_| None), Some(1), "all unknown: the first other account");
     }
 }

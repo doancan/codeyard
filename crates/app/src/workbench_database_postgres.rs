@@ -356,6 +356,7 @@ enum Notice {
     RecoveryStatus { message: String, error: bool },
     RecoveryCertificateRequired(Engine),
     Imported(String),
+    RowsCopied(String),
     ImportIssue(String),
     Failed(driver::ProbeError),
 }
@@ -896,7 +897,7 @@ impl DatabasePage {
         self.set_postgres_picker_with_focus(picker, None, confirm, window, cx);
     }
 
-    fn set_postgres_picker_with_focus(
+    pub(super) fn set_postgres_picker_with_focus(
         &mut self,
         picker: Entity<Picker>,
         return_focus: Option<FocusHandle>,
@@ -1377,7 +1378,7 @@ impl DatabasePage {
     }
 }
 
-fn pick_item(label: &str, detail: Option<String>) -> PickItem {
+pub(super) fn pick_item(label: &str, detail: Option<String>) -> PickItem {
     PickItem { label: label.to_owned().into(), detail: detail.map(Into::into), keys: None }
 }
 

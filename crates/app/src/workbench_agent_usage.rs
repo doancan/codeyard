@@ -107,22 +107,6 @@ impl UsageCache {
         })
     }
 
-    pub(super) fn detail(&self, home: &Path) -> Option<String> {
-        let (_, Usage::Available(snapshot)) = self.entries.get(home)? else { return None };
-        let mut lines = snapshot
-            .windows
-            .iter()
-            .map(|window| {
-                let label = window_label(window);
-                window.resets_at.and_then(display_time).map_or_else(|| label.clone(), |time| tf("{0} · resets {1} UTC", &[&label, &time]))
-            })
-            .collect::<Vec<_>>();
-        if let Some(time) = display_time(snapshot.captured_at) {
-            lines.push(tf("Last updated {} UTC", &[&time]));
-        }
-        Some(lines.join("\n"))
-    }
-
     pub(super) fn invalidate(&mut self, home: &Path) {
         self.entries.remove(home);
         self.loading.remove(home);
@@ -276,6 +260,5 @@ fn usage_snapshots_load_under_their_original_profiles(cx: &mut gpui::TestAppCont
         assert_eq!(usage.label(&profiles[0], false).as_deref(), Some("5h · 15% left"));
         assert_eq!(usage.label(&profiles[1], false).as_deref(), Some("5h · 72% left"));
         assert!(usage.label(&profiles[1], true).unwrap().contains(" UTC"));
-        assert!(usage.detail(&profiles[0]).unwrap().contains("Last updated"));
     });
 }

@@ -439,6 +439,32 @@ pub(super) fn row_selector(
         .into_any_element()
 }
 
+/// A data cell. Numbers line up on the right so their digits compare at a glance, and NULL is a dim italic marker
+/// that cannot be mistaken for the text "NULL".
+pub(super) fn value_cell(text: String, cell: &database::Cell, subdued: bool, width: f32, p: &Palette) -> gpui::Div {
+    let element = super::grid_cell_sized(text, subdued, width, p);
+    match value_style(cell) {
+        ValueStyle::Null => element.italic().text_color(c(p.text_muted)),
+        ValueStyle::Number => element.text_right(),
+        ValueStyle::Text => element,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ValueStyle {
+    Null,
+    Number,
+    Text,
+}
+
+pub(super) fn value_style(cell: &database::Cell) -> ValueStyle {
+    match cell {
+        database::Cell::Null => ValueStyle::Null,
+        database::Cell::Integer(_) | database::Cell::Real(_) => ValueStyle::Number,
+        database::Cell::Text { .. } | database::Cell::Blob { .. } => ValueStyle::Text,
+    }
+}
+
 pub(super) struct ResultCount {
     pub(super) rows: String,
     pub(super) hidden_columns: Option<String>,
@@ -457,6 +483,26 @@ impl ResultCount {
             Some(columns) => format!("{} · {columns}", self.rows),
             None => self.rows.clone(),
         }
+    }
+
+    /// The count, followed by how long the query took when it was just run.
+    pub(super) fn timed_label(&self, elapsed: Option<std::time::Duration>) -> String {
+        match elapsed {
+            Some(elapsed) => format!("{} · {}", self.label(), elapsed_label(elapsed)),
+            None => self.label(),
+        }
+    }
+}
+
+/// A query's wall-clock time as people read it: milliseconds below a second, then seconds, then minutes.
+pub(super) fn elapsed_label(elapsed: std::time::Duration) -> String {
+    let millis = elapsed.as_millis();
+    if millis < 1_000 {
+        tf("{} ms", &[&millis])
+    } else if millis < 60_000 {
+        tf("{} s", &[&format!("{:.1}", elapsed.as_secs_f64())])
+    } else {
+        tf("{} min {} s", &[&(millis / 60_000), &(millis % 60_000 / 1_000)])
     }
 }
 

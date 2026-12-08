@@ -13,7 +13,6 @@
 mod access;
 mod agent_accounts;
 mod agent_limits;
-mod agent_usage;
 mod bundled_agents;
 mod cargo_args;
 mod cargo_project;
@@ -320,13 +319,15 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-,", OpenSettingsPage, None),
         KeyBinding::new("secondary-shift-v", OpenMarkdownPreview, None),
         KeyBinding::new("secondary-k z", ToggleZenMode, None),
-        KeyBinding::new("secondary-alt-down", AgentModeNextProject, Some("AgentMode")),
-        KeyBinding::new("secondary-alt-up", AgentModePreviousProject, Some("AgentMode")),
-        KeyBinding::new("secondary-alt-a", AgentModeNextAttention, Some("AgentMode")),
-        KeyBinding::new("secondary-alt-g", AgentModeShowGit, Some("AgentMode")),
-        KeyBinding::new("secondary-alt-d", AgentModeShowDiff, Some("AgentMode")),
-        KeyBinding::new("secondary-alt-p", AgentModeShowPulls, Some("AgentMode")),
-        KeyBinding::new("secondary-alt-f", AgentModeShowFiles, Some("AgentMode")),
+        // The project rail: every focus, the terminal included (where the person spends the day).
+        KeyBinding::new("secondary-`", NextProject, None),
+        KeyBinding::new("secondary-shift-`", PreviousProject, None),
+        KeyBinding::new("secondary-alt-a", NextProjectNeedingMe, None),
+        KeyBinding::new("secondary-alt-b", ToggleProjectRail, None),
+        KeyBinding::new("secondary-alt-p", GoToProject, None),
+        // The backtick needs a dead key on some layouts (Turkish Q among them): the arrows do the same everywhere.
+        KeyBinding::new("secondary-alt-down", NextProject, None),
+        KeyBinding::new("secondary-alt-up", PreviousProject, None),
         KeyBinding::new("secondary-k secondary-q", GoToLastEdit, None),
         KeyBinding::new("secondary-w", CloseEditor, None),
         KeyBinding::new("secondary-q", Quit, None),
@@ -408,6 +409,15 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-o", OpenDatabaseObject, Some("DatabaseWorkspace && !Picker")),
         KeyBinding::new("tab", DatabaseFocusNext, Some("DatabaseWorkspace && !Picker && !code_completion")),
         KeyBinding::new("shift-tab", DatabaseFocusPrevious, Some("DatabaseWorkspace && !Picker")),
+        // Each propagates when it does not apply, so Escape still clears a selection, Cmd+Shift+F still finds in files.
+        // The text field binding is as deep as its own Escape and bound later, so it runs first while work is running.
+        KeyBinding::new("escape", database_keys::CancelDatabaseWork, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("escape", database_keys::CancelDatabaseWork, Some("DatabaseWorkspace > TextField && !Picker && !code_completion")),
+        KeyBinding::new("secondary-.", database_keys::CancelDatabaseWork, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("secondary-r", database_keys::RefreshDatabaseData, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("secondary-shift-r", database_keys::RefreshDatabaseSchema, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("secondary-f", database_keys::SearchDatabaseRows, Some("DatabaseWorkspace && !Picker")),
+        KeyBinding::new("secondary-shift-f", database_keys::FilterDatabaseRows, Some("DatabaseWorkspace && !Picker")),
         KeyBinding::new("enter", ActivateDatabaseToolbarControl, Some("DatabaseToolbar")),
         KeyBinding::new("space", ActivateDatabaseToolbarControl, Some("DatabaseToolbar")),
         KeyBinding::new("up", picker::PickPrev, Some("DatabaseParameterKindOptions")),
@@ -670,8 +680,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-cmd-down", terminal::TermNextCommand, Some("Terminal")),
         // In agent mode a terminal always has the keyboard, so these chords walk the projects there (bound after the terminal's own
         // so that, being as deep, they win).
-        KeyBinding::new("alt-cmd-up", AgentModePreviousProject, Some("AgentMode > Terminal")),
-        KeyBinding::new("alt-cmd-down", AgentModeNextProject, Some("AgentMode > Terminal")),
         KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-g", FindNext, ed),
         KeyBinding::new("cmd-g", FindNext, Some("FindBar")),
@@ -960,15 +968,18 @@ pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::Win
     let first = cx.windows().is_empty();
     let saved =
         first.then(workbench::saved_window_bounds).flatten().filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), b.get_bounds())));
-    // Every other one has the size of the window in front (the active one, else the last opened), a little down and right of it.
-    let front = (!first)
+    // Every other one takes the place of the project on screen (the one in front, or the one that was while Codeyard is in the
+    // background), which steps back: the person sees one window whatever the number of projects.
+    let front_window = (!first)
         .then(|| {
-            let mut windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
-            windows.sort_by_key(|w| Some(w.window_id()) != cx.active_window().map(|a| a.window_id()));
-            windows.first().and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok())
+            let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+            let shown = cx.active_window().map(|a| a.window_id()).or_else(|| workbench::shown_project(cx));
+            windows.iter().find(|w| Some(w.window_id()) == shown).or(windows.last()).copied()
         })
-        .flatten()
-        .filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), *b)));
+        .flatten();
+    let front_place = front_window.and_then(|w| w.update(cx, |_, window, _| (window.bounds(), window.platform_frame(), window.is_fullscreen())).ok());
+    let front = front_place.map(|(b, _, _)| b).filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), *b)));
+    let replaces = show && matches!(front_place, Some((_, Some(_), false)));
     let window = cx
         .open_window(
             WindowOptions {
@@ -981,13 +992,23 @@ pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::Win
                 }),
                 window_min_size: Some(size(px(480.), px(320.))),
                 // Windows: the UI Automation adapter must be attached before the window is first shown.
-                show: show && !cfg!(windows),
-                focus: show,
+                // A window that takes another's place is shown only once it is there and has drawn (no zoom from nowhere).
+                show: show && !cfg!(windows) && !replaces,
+                focus: show && !replaces,
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| Workbench::new(window, cx)),
         )
         .ok()?;
+    // Exactly where the window in front is (its bounds above are only close: the platform frame is exact), and that one hides.
+    if let (true, Some(front_window), Some((_, Some(frame), false))) = (show, front_window, front_place) {
+        window
+            .update(cx, |_, window, cx| {
+                window.place_window_at(frame);
+                workbench::bring_forward_when_drawn(window, Some(front_window.into()), cx);
+            })
+            .ok();
+    }
     #[cfg(any(target_os = "macos", windows))]
     workbench::a11y::attach(window, cx);
     #[cfg(windows)]
@@ -1003,6 +1024,8 @@ pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::Win
                 }
                 // Hot exit: back up and close. If it's off and the buffer is dirty, ask.
                 if wb.update(cx, |wb, cx| wb.prepare_quit(cx)) {
+                    // The next project in the rail takes this window's place (else the screen would empty).
+                    wb.update(cx, |wb, cx| wb.rail_hand_over(window, cx));
                     return true;
                 }
                 wb.update(cx, |wb, cx| wb.confirm_close(window, cx));
@@ -1285,10 +1308,12 @@ fn main() {
                         }
                         continue;
                     }
-                    // `key:tab`, `key:cmd-shift-p`: keystroke; `type:fn`: typing text (into the real window from inside).
+                    // `key:tab`, `key:cmd-shift-p`: keystroke; `type:fn`: typing text (into the window in front: the project rail
+                    // may have put another project's window there).
                     if let Some(spec) = label.strip_prefix("key:").or_else(|| label.strip_prefix("type:")) {
                         let typing = label.starts_with("type:");
-                        cx.update_window(window.into(), |_, window, cx| {
+                        let front = cx.update(|cx| cx.active_window()).ok().flatten().unwrap_or(window.into());
+                        cx.update_window(front, |_, window, cx| {
                             use gpui::{Keystroke, Modifiers};
                             let strokes: Vec<Keystroke> = if typing {
                                 spec.chars().map(|c| Keystroke { modifiers: Modifiers::none(), key: c.to_string(), key_char: Some(c.to_string()) }).collect()
@@ -1340,7 +1365,8 @@ fn main() {
                         }
                         continue;
                     }
-                    window.update(cx, |wb, window, cx| wb.run_command_label(&label, window, cx)).ok();
+                    let front = cx.update(|cx| cx.active_window().and_then(|w| w.downcast::<Workbench>())).ok().flatten().unwrap_or(window);
+                    front.update(cx, |wb, window, cx| wb.run_command_label(&label, window, cx)).ok();
                 }
             })
             .detach();
@@ -1348,11 +1374,12 @@ fn main() {
         // All ssh ControlMasters are closed on every exit, including ⌘Q and the last window closing.
         cx.on_app_quit(|cx| {
             #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
-            if cx.global::<settings::Settings>().stop_runtime_on_quit {
-                if let Err(err) = workbench::local_containers::shutdown_on_quit() {
-                    eprintln!("Codeyard Runtime shutdown: {err}");
-                }
+            if cx.global::<settings::Settings>().stop_runtime_on_quit
+                && let Err(err) = workbench::local_containers::shutdown_on_quit()
+            {
+                eprintln!("Codeyard Runtime shutdown: {err}");
             }
+            workbench::remember_open_projects(cx);
             host::ssh::close_all_masters();
             if let Some(dir) = workbench::crash_dir() {
                 crash::session::end(&dir);

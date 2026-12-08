@@ -182,6 +182,47 @@ pub(crate) mod acl {
         result
     }
 
+    /// The SID (`S-1-5-…`) of an account given by name (`user`, `DOMAIN\user`), or the text itself when it already is one.
+    pub(crate) fn account_sid(name: &str) -> io::Result<String> {
+        if name.starts_with("S-1-") {
+            return Ok(name.to_owned());
+        }
+        let wide: Vec<u16> = std::ffi::OsStr::new(name).encode_wide().chain(Some(0)).collect();
+        let (mut sid_len, mut domain_len) = (0u32, 0u32);
+        let mut kind = windows::Win32::Security::SID_NAME_USE::default();
+        // SAFETY: asking for the sizes only (fails with ERROR_INSUFFICIENT_BUFFER; both lengths are set).
+        let _ = unsafe {
+            windows::Win32::Security::LookupAccountNameW(PCWSTR::null(), PCWSTR(wide.as_ptr()), None, &mut sid_len, None, &mut domain_len, &mut kind)
+        };
+        if sid_len == 0 {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "unknown account"));
+        }
+        // u64 words keep the SID buffer aligned.
+        let mut sid = vec![0u64; (sid_len as usize).div_ceil(8)];
+        let mut domain = vec![0u16; domain_len.max(1) as usize];
+        let psid = windows::Win32::Security::PSID(sid.as_mut_ptr().cast());
+        // SAFETY: both buffers are writable and as long as the first call asked for.
+        unsafe {
+            windows::Win32::Security::LookupAccountNameW(
+                PCWSTR::null(),
+                PCWSTR(wide.as_ptr()),
+                Some(psid),
+                &mut sid_len,
+                Some(PWSTR(domain.as_mut_ptr())),
+                &mut domain_len,
+                &mut kind,
+            )
+        }?;
+        let mut text = PWSTR::null();
+        // SAFETY: `psid` points into `sid`, alive here; `text` receives a LocalAlloc'd string, freed below.
+        unsafe { ConvertSidToStringSidW(psid, &mut text) }?;
+        // SAFETY: a NUL-terminated wide string from ConvertSidToStringSidW.
+        let out = unsafe { text.to_string() }.map_err(io::Error::other);
+        // SAFETY: allocated by ConvertSidToStringSidW, freed once.
+        unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        out
+    }
+
     /// Replaces the ACL of `path` with the owner-only one; a folder's entries are inherited by what is created in it.
     /// A file system without ACLs (FAT, exFAT) is left as it is, as `chmod` does on Unix.
     pub(crate) fn protect(path: &Path, folder: bool) -> io::Result<()> {

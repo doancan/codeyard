@@ -71,7 +71,6 @@ pub struct Settings {
     pub git_autofetch: bool,
     pub git_autofetch_period: u32,
     pub git_auto_pull: String,
-    pub agents_claude_token_budget: u64, // tokens an account may spend in five hours; 0: unknown
     /// Ask before a sync that pulls or pushes.
     pub git_confirm_sync: bool,
     /// How a pull joins diverged branches: as git is configured (the default), rebase or merge.
@@ -114,6 +113,10 @@ pub struct Settings {
     pub terminal_shell_integration: bool,
     /// The bell and program notifications (OSC 9/777) flag the terminal and the taskbar (`terminal.notifications`).
     pub terminal_notifications: bool,
+    /// A sound when a project starts waiting for the person (`terminal.notificationSound`); off by default.
+    pub terminal_notification_sound: bool,
+    /// Commands kept for a quick start in a new terminal, e.g. `claude`, `codex` (`terminal.commands`).
+    pub terminal_commands: Vec<String>,
     /// When a finished mouse selection goes to the clipboard: "agents" (Claude Code or Codex runs), "always", "off".
     pub terminal_copy_on_selection: String,
     /// What a maximized panel does when something opens in the editor area: "half", "restore" or "tab" (`workbench.panel.openFromMaximized`).
@@ -360,7 +363,6 @@ impl Default for Settings {
             git_autofetch: true,
             git_autofetch_period: 180,
             git_auto_pull: "off".into(),
-            agents_claude_token_budget: 0,
             git_confirm_sync: false,
             git_rebase_when_sync: crate::git::PullMode::Git,
             git_prune_on_fetch: true,
@@ -385,6 +387,8 @@ impl Default for Settings {
             terminal_right_click: "menu".into(),
             terminal_shell_integration: true,
             terminal_notifications: true,
+            terminal_notification_sound: false,
+            terminal_commands: Vec::new(),
             terminal_copy_on_selection: "agents".into(),
             panel_open_from_maximized: "half".into(),
             panel_first_terminal_maximized: true,
@@ -521,6 +525,8 @@ pub use scope::{Scope, ScopedLayer, Sources, is_user_only, name_layer};
 mod keybindings;
 #[path = "settings_lsp.rs"]
 mod lsp_servers;
+#[path = "settings_reader.rs"]
+mod reader;
 #[path = "settings_rust.rs"]
 mod rust;
 #[path = "settings_scale.rs"]
@@ -530,6 +536,7 @@ mod terminal;
 #[path = "settings_workbench.rs"]
 mod workbench;
 pub use keybindings::parse_keybindings;
+use reader::Reader;
 #[cfg(test)]
 pub use scale::UI_SCALE_STEPS;
 pub use scale::{SessionScale, UI_SCALE_ERROR, UI_SCALE_MAX, UI_SCALE_MIN, UnsavedScale, parse_ui_scale, step_ui_scale, ui_scale_percent, ui_scale_value};
@@ -1203,7 +1210,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "search.structural.maxFiles",
         "compare.folders.ignore",
         "compare.folders.maxFiles",
-        "agents.claudeTokenBudget",
         "terminal.shell",
         "terminal.fontSize",
         "terminal.lineHeight",
@@ -1216,6 +1222,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "terminal.confirmOnClose",
         "terminal.shellIntegration",
         "terminal.notifications",
+        "terminal.notificationSound",
+        "terminal.commands",
         "terminal.copyOnSelection",
         "workbench.panel.openFromMaximized",
         "workbench.panel.firstTerminalMaximized",
@@ -1332,171 +1340,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         warnings.push(format!("settings.jsonc: {}", crate::i18n::tf("unknown setting {}", &[&format!("\"{k}\"")])));
     }
     (s, warnings)
-}
-
-struct Reader<'a> {
-    obj: &'a Map<String, Value>,
-    warnings: &'a mut Vec<String>,
-}
-
-impl Reader<'_> {
-    fn warn(&mut self, w: String) {
-        self.warnings.push(format!("settings.jsonc: {w}"));
-    }
-
-    fn get(&self, key: &str) -> Option<&Value> {
-        self.obj.get(key).filter(|v| !v.is_null())
-    }
-
-    fn string(&mut self, key: &str) -> Option<String> {
-        match self.get(key)? {
-            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-            Value::String(_) => None,
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected text", &[&key]));
-                None
-            }
-        }
-    }
-
-    fn bool(&mut self, key: &str) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => Some(*b),
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected true or false", &[&key]));
-                None
-            }
-        }
-    }
-
-    /// A boolean, or one of the words other editors also write for the same setting (`git.autofetch`: "all").
-    fn bool_or(&mut self, key: &str, words: &[(&str, bool)]) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => return Some(*b),
-            Value::String(w) => {
-                if let Some((_, v)) = words.iter().find(|(word, _)| word == w) {
-                    return Some(*v);
-                }
-            }
-            _ => {}
-        }
-        self.warn(crate::i18n::tf("{}: expected true or false", &[&key]));
-        None
-    }
-
-    /// `editor.quickSuggestions`: true or false, or an object with a mode per context (`other`, `comments`, `strings`).
-    /// Only code (`other`) is what the setting here is about; a missing one counts as on.
-    fn quick_suggestions(&mut self, key: &str) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => return Some(*b),
-            Value::Object(o) => match o.get("other") {
-                None => return Some(true),
-                Some(Value::Bool(b)) => return Some(*b),
-                Some(Value::String(mode)) if matches!(mode.as_str(), "on" | "inline") => return Some(true),
-                Some(Value::String(mode)) if mode == "off" => return Some(false),
-                Some(_) => {}
-            },
-            _ => {}
-        }
-        self.warn(crate::i18n::tf("{}: expected true or false", &[&key]));
-        None
-    }
-
-    fn number(&mut self, key: &str, min: f64, max: f64) -> Option<f64> {
-        match self.get(key)?.as_f64() {
-            Some(n) if (min..=max).contains(&n) => Some(n),
-            Some(n) => {
-                self.warn(crate::i18n::tf("{}: {} is out of range ({}–{})", &[&key, &n, &min, &max]));
-                None
-            }
-            None => {
-                self.warn(crate::i18n::tf("{}: expected a number", &[&key]));
-                None
-            }
-        }
-    }
-
-    /// An interface scale (`parse_ui_scale`); anything else warns with `UI_SCALE_ERROR`.
-    fn scale(&mut self, key: &str) -> Option<f32> {
-        let scale = parse_ui_scale(self.get(key)?);
-        if scale.is_none() {
-            self.warn(format!("{key}: {}", crate::i18n::t(UI_SCALE_ERROR)));
-        }
-        scale
-    }
-
-    fn integer(&mut self, key: &str, min: u64, max: u64) -> Option<u64> {
-        let number = self.number(key, min as f64, max as f64)?;
-        if number.fract() != 0. {
-            self.warn(crate::i18n::tf("{}: expected a whole number", &[&key]));
-            return None;
-        }
-        Some(number as u64)
-    }
-
-    /// One of the fixed options; any other value produces a warning.
-    /// `git.rebaseWhenSync`: `"git"`, `"rebase"` or `"merge"`, or the older `true` and `false`.
-    fn pull_mode(&mut self, key: &str) -> Option<crate::git::PullMode> {
-        let v = self.get(key)?.clone();
-        let mode = crate::git::PullMode::from_setting(&v);
-        if mode.is_none() {
-            self.warn(crate::i18n::tf("{}: unknown value {} ({})", &[&key, &v.to_string(), &"git, rebase, merge"]));
-        }
-        mode
-    }
-
-    fn choice(&mut self, key: &str, options: &[&str]) -> Option<String> {
-        let v = self.string(key)?;
-        if options.contains(&v.as_str()) {
-            Some(v)
-        } else {
-            self.warn(crate::i18n::tf("{}: unknown value {} ({})", &[&key, &format!("\"{v}\""), &options.join(", ")]));
-            None
-        }
-    }
-
-    fn numbers(&mut self, key: &str, min: f64, max: f64) -> Option<Vec<usize>> {
-        match self.get(key)? {
-            Value::Array(a) if a.iter().all(|v| v.as_f64().is_some_and(|n| (min..=max).contains(&n))) => {
-                let mut v: Vec<usize> = a.iter().filter_map(Value::as_f64).map(|n| n as usize).collect();
-                v.sort_unstable();
-                v.dedup();
-                Some(v)
-            }
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected a list of numbers ({}–{})", &[&key, &min, &max]));
-                None
-            }
-        }
-    }
-
-    /// `{ "source.organizeImports": "explicit" }` (VS Code) or `["source.organizeImports"]`.
-    /// Entries that are `false` / `"never"` are skipped.
-    fn code_actions(&mut self, key: &str) -> Option<Vec<String>> {
-        match self.get(key)? {
-            Value::Object(o) => Some(
-                o.iter()
-                    .filter(|(k, v)| k.starts_with("source") && !matches!(v, Value::Bool(false)) && v.as_str() != Some("never"))
-                    .map(|(k, _)| k.clone())
-                    .collect(),
-            ),
-            Value::Array(a) if a.iter().all(Value::is_string) => Some(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
-            _ => {
-                self.warn(crate::i18n::tf("{0}: expected {1} or a list of kinds", &[&key, &"{ \"source.organizeImports\": \"explicit\" }"]));
-                None
-            }
-        }
-    }
-
-    fn strings(&mut self, key: &str) -> Option<Vec<String>> {
-        match self.get(key)? {
-            Value::Array(a) if a.iter().all(Value::is_string) => Some(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
-            _ => {
-                self.warn(crate::i18n::tf("{}: expected a list of text", &[&key]));
-                None
-            }
-        }
-    }
 }
 
 #[cfg(test)]

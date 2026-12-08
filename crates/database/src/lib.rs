@@ -53,6 +53,7 @@ use inspection::RetainedCells;
 pub use inspection::{ExactCell, InspectablePreview};
 pub use parameters::{SqlParameter, SqlReadMode, SqlReadOutcome, sqlite_read_with_parameters};
 pub use recovery::{SqliteRecoveryError, sqlite_recovery_copy, sqlite_recovery_copy_from_identity};
+pub use rusqlite::ErrorCode as SqliteErrorCode;
 pub use schema::{
     SchemaColumn, SchemaColumnKind, SchemaForeignKey, SchemaForeignKeyColumn, SchemaIndex, SchemaIndexOrigin, SchemaIndexPart, SchemaIndexPartKind,
     SchemaInventory, SchemaRelation, SchemaTrigger, sqlite_schema,
@@ -71,6 +72,8 @@ const MAX_COLUMNS: usize = 32;
 const MAX_TEXT_BYTES: usize = 192;
 const MAX_BLOB_BYTES: usize = 64;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+/// A read the person can cancel needs no short guard: the cap only stops one that was forgotten.
+const CANCELLABLE_QUERY_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// A SQLite table or view in the main schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +141,8 @@ pub enum Error {
     ExportIo(std::io::Error),
     SchemaLimit,
     InvalidSchema(&'static str),
+    /// SQLite stopped the statement at the read's time limit, in whole seconds.
+    TimedOut(u64),
 }
 
 impl std::fmt::Display for Error {
@@ -155,6 +160,7 @@ impl std::fmt::Display for Error {
             Self::ExportIo(error) => error.fmt(formatter),
             Self::SchemaLimit => formatter.write_str("The SQLite schema exceeds the inventory limits."),
             Self::InvalidSchema(message) => formatter.write_str(message),
+            Self::TimedOut(seconds) => write!(formatter, "The query reached its {seconds} second limit."),
         }
     }
 }
@@ -173,8 +179,29 @@ impl std::error::Error for Error {
             | Self::InvalidBrowse(_)
             | Self::InvalidExport(_)
             | Self::SchemaLimit
-            | Self::InvalidSchema(_) => None,
+            | Self::InvalidSchema(_)
+            | Self::TimedOut(_) => None,
         }
+    }
+}
+
+impl Error {
+    /// The SQLite result code behind this error, if SQLite reported one.
+    #[must_use]
+    pub fn sqlite_code(&self) -> Option<rusqlite::ErrorCode> {
+        match self {
+            Self::Sqlite(error) => error.sqlite_error_code(),
+            _ => None,
+        }
+    }
+}
+
+/// Name the time limit when SQLite interrupted a read that nobody cancelled. The progress handler
+/// interrupts at the deadline, so an interruption without a cancellation is the deadline.
+fn name_deadline<T>(result: Result<T, Error>, limit: Duration) -> Result<T, Error> {
+    match result {
+        Err(error) if error.sqlite_code() == Some(rusqlite::ErrorCode::OperationInterrupted) => Err(Error::TimedOut(limit.as_secs())),
+        result => result,
     }
 }
 
@@ -190,8 +217,7 @@ impl From<rusqlite::Error> for Error {
 ///
 /// Returns an error for unreadable databases or catalogs above the object limit.
 pub fn sqlite_relations(path: &Path) -> Result<Vec<Relation>, Error> {
-    let connection = open_read_only(path)?;
-    relations_on_connection(&connection, None)
+    name_deadline(open_read_only(path).and_then(|connection| relations_on_connection(&connection, None)), QUERY_TIMEOUT)
 }
 
 fn relations_on_connection(connection: &Connection, name_length_limit: Option<i64>) -> Result<Vec<Relation>, Error> {
@@ -372,7 +398,7 @@ fn preview_cancellable<T>(
         let connection = open_read_only_with_cancel(path, Some(cancellation))?;
         preview(&connection, sql)
     });
-    if cancellation.is_cancelled() { Err(Error::Cancelled) } else { result }
+    if cancellation.is_cancelled() { Err(Error::Cancelled) } else { name_deadline(result, CANCELLABLE_QUERY_TIMEOUT) }
 }
 
 /// Preview the selected user table or view in the main SQLite schema. Call from a background task.
@@ -386,9 +412,11 @@ pub fn sqlite_relation_preview(path: &Path, relation: &Relation) -> Result<Previ
     }
     let sql = format!("SELECT * FROM main.{}", quote_identifier(&relation.name));
     validate_preview_sql(&sql)?;
-    let connection = open_read_only(path)?;
-    require_relation(&connection, relation)?;
-    preview_on_connection(&connection, &sql)
+    let result = open_read_only(path).and_then(|connection| {
+        require_relation(&connection, relation)?;
+        preview_on_connection(&connection, &sql)
+    });
+    name_deadline(result, QUERY_TIMEOUT)
 }
 
 fn require_relation(connection: &Connection, relation: &Relation) -> Result<(), Error> {
@@ -496,7 +524,8 @@ fn open_read_only(path: &Path) -> Result<Connection, Error> {
 }
 
 fn open_read_only_with_cancel(path: &Path, cancellation: Option<&QueryCancellation>) -> Result<Connection, Error> {
-    open_read_only_until(path, cancellation, Instant::now() + QUERY_TIMEOUT)
+    let limit = if cancellation.is_some() { CANCELLABLE_QUERY_TIMEOUT } else { QUERY_TIMEOUT };
+    open_read_only_until(path, cancellation, Instant::now() + limit)
 }
 
 fn open_read_only_until(path: &Path, cancellation: Option<&QueryCancellation>, deadline: Instant) -> Result<Connection, Error> {
@@ -553,6 +582,35 @@ fn preview_cell(value: ValueRef<'_>) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_reads_name_their_time_limit_and_cancelled_reads_stay_cancelled() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        Connection::open(file.path()).unwrap().execute_batch("CREATE TABLE sample (n INTEGER);").unwrap();
+        // An endless recursive query runs into a deadline that has already passed.
+        let connection = open_read_only_until(file.path(), None, Instant::now()).unwrap();
+        let sql = "WITH RECURSIVE forever(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM forever) SELECT count(*) FROM forever";
+        let interrupted = preview_on_connection(&connection, sql);
+        assert_eq!(interrupted.as_ref().err().and_then(Error::sqlite_code), Some(rusqlite::ErrorCode::OperationInterrupted));
+        let named = name_deadline(interrupted, Duration::from_secs(300)).unwrap_err();
+        assert!(matches!(named, Error::TimedOut(300)));
+        assert_eq!(named.to_string(), "The query reached its 300 second limit.");
+        assert!(matches!(name_deadline(Err::<(), _>(Error::InvalidQuery), QUERY_TIMEOUT), Err(Error::InvalidQuery)));
+
+        let cancellation = QueryCancellation::default();
+        cancellation.cancel();
+        assert!(matches!(sqlite_preview_cancellable(file.path(), sql, &cancellation), Err(Error::Cancelled)));
+        assert!(CANCELLABLE_QUERY_TIMEOUT > QUERY_TIMEOUT);
+    }
+
+    #[test]
+    fn sqlite_errors_expose_their_result_code() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"this is plainly not a SQLite database file, but it is long enough to have a header").unwrap();
+        let error = sqlite_relations(file.path()).unwrap_err();
+        assert_eq!(error.sqlite_code(), Some(rusqlite::ErrorCode::NotADatabase));
+        assert_eq!(Error::InvalidQuery.sqlite_code(), None);
+    }
 
     #[test]
     fn native_catalog_and_preview_preserve_sqlite_value_types() {

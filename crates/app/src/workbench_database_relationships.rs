@@ -215,7 +215,7 @@ fn node_card(node: &Node, focal: bool, p: &Palette) -> gpui::Div {
         .border_color(c(if focal { p.accent } else { p.border }))
         .bg(c(p.surface))
         .p(px(6.))
-        .child(div().text_xs().text_color(c(p.text_muted)).truncate().child(safe_label(&node.schema)))
+        .child(div().text_size(px(theme::text::XS.0)).text_color(c(p.text_muted)).truncate().child(safe_label(&node.schema)))
         .child(div().font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(safe_label(&node.name)))
 }
 

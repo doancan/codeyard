@@ -120,6 +120,7 @@ impl DatabasePage {
         session.sql.clear_error();
         let (id, token) = self.postgres.start_work(WorkKind::Sql(attempt.mode));
         let cancellation = token.clone();
+        let started = std::time::Instant::now();
         let task = self.spawn_sql_read(
             move || {
                 let explain = attempt.mode == SqlMode::Explain;
@@ -150,7 +151,10 @@ impl DatabasePage {
                 }
                 match result {
                     Ok(driver::SqlOutcome::Preview(preview)) => {
-                        session.set_sql_result(owner, attempt.mode, preview, attempt.input.statement().to_owned(), parameters)
+                        session.set_sql_result(owner, attempt.mode, preview, attempt.input.statement().to_owned(), parameters);
+                        if let Some(editor) = session.sql_editor_mut(owner).filter(|_| attempt.mode == SqlMode::Run) {
+                            editor.elapsed = Some(started.elapsed());
+                        }
                     }
                     Ok(driver::SqlOutcome::Parameters(names)) => {
                         let active = session.sql_active() && session.sql.field.entity_id() == owner;

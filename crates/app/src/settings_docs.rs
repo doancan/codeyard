@@ -48,6 +48,12 @@ pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
         "`{}`",
         "Profiles for terminals on macOS: `{ \"zsh\": { \"path\": \"/bin/zsh\", \"args\": [\"-l\"], \"env\": { … }, \"color\": \"info\" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file.",
     ),
+    (
+        "terminal.commands",
+        "list of commands",
+        "`[]`",
+        "Commands kept for a quick start, e.g. `[\"claude\", \"codex\"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.",
+    ),
     ("terminal.profiles.linux", "object of name → profile", "`{}`", "Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`."),
     ("terminal.profiles.windows", "object of name → profile", "`{}`", "Profiles for terminals on Windows, like `terminal.profiles.macos`."),
     (

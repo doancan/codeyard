@@ -52,13 +52,10 @@ impl Workbench {
             self.show_containers(cx);
             return;
         }
-        // A view's button in agent mode (where the side bars are away) leaves it and shows that view.
-        let from_agent_mode = self.chrome.agent_mode.is_some();
-        self.leave_agent_mode(cx);
         if panel == Panel::Explorer && self.uses_database_explorer_layout() {
-            self.chrome.database_explorer_open = from_agent_mode || !self.chrome.database_explorer_open;
+            self.chrome.database_explorer_open = !self.chrome.database_explorer_open;
         } else {
-            self.chrome.panel = if self.chrome.panel == Some(panel) && !from_agent_mode { None } else { Some(panel) };
+            self.chrome.panel = if self.chrome.panel == Some(panel) { None } else { Some(panel) };
             if self.database_page_active() && !self.chrome.in_secondary.contains(&panel) && !self.in_view_window(panel) {
                 self.chrome.database_explorer_open = self.chrome.panel == Some(Panel::Explorer);
             }
@@ -92,7 +89,7 @@ impl Workbench {
                 Some(Panel::Testing) => "flask-conical",
                 Some(Panel::Remote) => "screen-share",
                 Some(Panel::Extensions) => "blocks",
-                None => "file-data",
+                None => "database",
                 _ => "server",
             };
             div()
@@ -264,17 +261,7 @@ impl Workbench {
                 let items = self.activity_items(cx);
                 let (own, containers): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.0 != Panel::Containers);
                 let render_panel = |(panel, label, badge, shown), cx: &mut Context<Self>| item((Some(panel), label, badge, shown), cx).into_any_element();
-                // The mode switch comes first: it changes what the editor area is, the views below change what the side bar is.
-                let agent_mode = bottom("act-agent-mode", "terminal", crate::i18n::t("Agent mode").to_string().into(), None, self.menu.is_none(), cx)
-                    .when(self.chrome.agent_mode.is_some(), |d| d.bg(c(p.surface_active)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.toggle_agent_mode(&ToggleAgentMode, window, cx);
-                        }),
-                    );
-                let mut out: Vec<gpui::AnyElement> = vec![agent_mode.into_any_element()];
+                let mut out: Vec<gpui::AnyElement> = Vec::new();
                 out.extend(own.into_iter().map(|i| render_panel(i, cx)));
                 out.extend(self.ext_view_activity_items(p, cx).into_iter().map(|e| e.into_any_element()));
                 out.extend(containers.into_iter().map(|panel| render_panel(panel, cx)));

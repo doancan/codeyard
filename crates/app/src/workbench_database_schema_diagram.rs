@@ -216,7 +216,7 @@ impl Diagram {
                             .border_t_1()
                             .border_color(c(p.border))
                             .font_family(ui::MONO_FONT)
-                            .child(div().w(px(40.)).flex_none().text_xs().text_color(c(p.accent)).child(keys))
+                            .child(div().w(px(40.)).flex_none().text_size(px(theme::text::XS.0)).text_color(c(p.accent)).child(keys))
                             .child(div().min_w_0().flex_1().child(column.clone()))
                             .child(div().text_color(c(p.text_muted)).child(kind.clone()))
                     }));

@@ -28,28 +28,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether a pull request changes anything that is built or tested. One that only touches documentation (docs/, Markdown, the
+  # changelog) skips clippy, the Linux tests and the Windows build check; the gates below count a skip as passing. fast-checks
+  # (formatting, architecture and the documentation checks) always run. A push, a schedule or a manual run always builds.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          # GitHub lists at most 3000 files: a pull request that large builds.
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          code=$(printf '%s\n' "$files" | grep -Ev '^(docs/.*|.*\.md)$' | grep -c . || true)
+          echo "$count changed files, $code outside the documentation"
+          if [ "$count" -ge 3000 ] || [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+
   # The check branch protection asks for: what a pull request waits for besides Windows and the dependency gates. The tests are
   # advisory there (see the top of this file); `release-ready` is what holds main back. clippy runs on Linux for a pull request
   # (plentiful runners; the macOS ones queue) and on macOS as well on every push, which lints the code only macOS builds.
   lint:
-    needs: [clippy-linux, fast-checks]
+    needs: [changes, clippy-linux, fast-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require clippy, formatting, and the architecture and documentation checks
         env:
+          CHANGES: ${{ needs.changes.result }}
           CLIPPY: ${{ needs.clippy-linux.result }}
           FAST: ${{ needs.fast-checks.result }}
         run: |
+          # A skip counts only when the changes job said there was nothing to build (not when it failed).
+          test "$CHANGES" = success
           echo "clippy: $CLIPPY; formatting, architecture and documentation: $FAST"
-          test "$CLIPPY" = success
+          case "$CLIPPY" in success|skipped) ;; *) exit 1 ;; esac
           test "$FAST" = success
 
   # clippy for the workspace on Linux: libraries and binaries on a pull request, test code too on a push.
   # On the self-hosted runner (ci05, a build directory that survives between runs) for this repository's own branches and pushes; a
   # pull request from a fork runs on a hosted runner instead, so no fork code reaches the maintainer's machine.
   clippy-linux:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -139,7 +172,8 @@ jobs:
   # queues behind every other run); macos-tests runs the same tests on macOS on every push. The test binary is built
   # incrementally from the state the last push to develop saved (`linux-incremental`), so a pull request compiles what it changed.
   linux-shard:
-    if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'develop')
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'develop')
     strategy:
       fail-fast: false
       matrix:
@@ -400,7 +434,8 @@ jobs:
   # never runs code from a fork: a pull request from another repository is skipped (the runner is a machine of the maintainer's).
   linux-tests:
     # Not for the pull request from develop into main: develop's own full run already tested the same commit.
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: [changes]
+    if: ${{ needs.changes.outputs.code == 'true' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') }}
     timeout-minutes: 30
     steps:
@@ -518,19 +553,23 @@ jobs:
   # The check branch protection asks for: does everything still compile and pass clippy on Windows (about three minutes
   # with the warm cache). The native tests and the standalone build run in the nightly and manual runs.
   windows:
-    needs: [windows-check]
+    needs: [changes, windows-check]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require the Windows build check
         env:
+          CHANGES: ${{ needs.changes.result }}
           RESULT: ${{ needs.windows-check.result }}
         run: |
+          test "$CHANGES" = success
           echo "Windows build check: $RESULT"
-          test "$RESULT" = success
+          case "$RESULT" in success|skipped) ;; *) exit 1 ;; esac
 
   windows-check:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022
     timeout-minutes: 25
     steps:

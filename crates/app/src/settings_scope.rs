@@ -7,6 +7,7 @@ use gpui::Global;
 pub const RESTRICTED_KEYS: &[&str] = &[
     "terminal.shell",
     "terminal.defaultProfile",
+    "terminal.commands",
     "terminal.profiles.macos",
     "terminal.profiles.linux",
     "terminal.profiles.windows",

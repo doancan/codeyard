@@ -62,7 +62,7 @@ impl Notice {
             Self::RecoveryCertificateRequired(Engine::Postgres) => t("Add a CA certificate to use PostgreSQL backup and restore on Windows."),
             Self::RecoveryCertificateRequired(Engine::Mysql) => t("Add a CA certificate to use MySQL or MariaDB backup and restore."),
             Self::RecoveryCertificateRequired(Engine::SqlServer) => t("Read-only"),
-            Self::Imported(message) | Self::ImportIssue(message) => message,
+            Self::Imported(message) | Self::ImportIssue(message) | Self::RowsCopied(message) => message,
             Self::Failed(error) => match error {
                 driver::ProbeError::Unavailable => t("The database driver is missing from this Codeyard build."),
                 driver::ProbeError::IncompatibleDriver => t("The database driver is incompatible. Update or reinstall the complete Codeyard package."),
@@ -111,12 +111,18 @@ impl Notice {
                 | Self::NoRelatedRecord
                 | Self::RecoveryStatus { error: false, .. }
                 | Self::Imported(_)
+                | Self::RowsCopied(_)
                 | Self::Failed(driver::ProbeError::Cancelled)
         )
     }
 }
 
 impl PostgresPreview {
+    /// Say what a copy command put on the clipboard, or why it copied nothing.
+    pub(in super::super) fn show_rows_copied(&mut self, message: String) {
+        self.notice = Some(Notice::RowsCopied(message));
+    }
+
     pub(in super::super) fn panel(&self, p: &Palette) -> impl IntoElement {
         let message = if let Some(work) = &self.work {
             (!matches!(work.kind, WorkKind::Profiles)).then(|| {

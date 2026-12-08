@@ -118,6 +118,7 @@ impl DatabasePage {
             PreviewJob::Browse(relation, _) => relation.name.clone(),
         };
         let catalog_revision = self.catalog_revision;
+        let run_started = std::time::Instant::now();
         let run = move || {
             let current_file = || SqliteFileIdentity::read(&path).ok().as_ref() == Some(&identity);
             if !current_file() {
@@ -177,11 +178,13 @@ impl DatabasePage {
                     *next_revision = revision.wrapping_add(1);
                     Output::new(title, preview, statement, revision)
                 };
+                let elapsed = Some(run_started.elapsed());
                 if let Some(tab) = this.tabs.get_mut(tab_id) {
                     match result {
                         Ok(PreviewResult::Query(mode, statement, preview, parameters)) => {
                             let mut result = output(title, preview, Some(statement.clone()));
                             result.parameters = parameters;
+                            result.elapsed = elapsed.filter(|_| matches!(mode, QueryMode::Rows));
                             match mode {
                                 QueryMode::Plan => {
                                     tab.state.plan = Some(GridOutput::new(result));
@@ -210,6 +213,8 @@ impl DatabasePage {
                                     this.history.record(&statement);
                                     let mut result = output(title.clone(), preview, Some(statement));
                                     result.parameters = parameters;
+                                    // The script ran as one read, so each result shows the time of the whole script.
+                                    result.elapsed = elapsed;
                                     if let Some(mut old) = previous.next() {
                                         result.inherit_column_widths(&mut old.output);
                                     }
@@ -231,7 +236,7 @@ impl DatabasePage {
                         Err(database::Error::UnsupportedScriptStatement(ordinal)) => {
                             tab.state.error = Some(tf("Statement {} is unsupported in a read-only script.", &[&ordinal]));
                         }
-                        Err(error) => tab.state.error = Some(error.to_string()),
+                        Err(error) => tab.state.error = Some(sqlite_errors::message(&error)),
                     }
                 }
                 cx.notify();

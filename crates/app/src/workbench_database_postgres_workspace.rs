@@ -1151,7 +1151,7 @@ impl DatabasePage {
                         .on_click(cx.listener(move |page, _, window, cx| page.open_postgres_catalog_index(owner, index, window, cx)))
                 })
                 .child(control(semantic))
-                .child(icon(if relation.kind == "table" { "file-data" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
+                .child(icon(if relation.kind == "table" { "table" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
                 .child(div().min_w_0().flex_1().truncate().child(name))
                 .when(session.catalog_searching, |row| {
                     row.child(div().max_w(px(76.)).truncate().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(schema))

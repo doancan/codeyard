@@ -44,6 +44,8 @@ absent vendor/xattr/src/sys/linux_macos/macos.rs 'uint32_t' "deprecated libc::ui
 # The root Cargo.toml uses the patches, and the version is pinned.
 need Cargo.toml '^gpui = \{ path = "vendor/gpui" \}' "[patch.crates-io] gpui"
 need Cargo.toml '^xattr = \{ path = "vendor/xattr" \}' "[patch.crates-io] xattr"
+need vendor/gpui/src/window.rs 'pub fn place_window_at\(&self, frame: \[f64; 5\]\)' "Window::place_window_at / hide_window for project switching"
+need vendor/gpui/src/platform/mac/window.rs 'msg_send!\[window, orderOut: nil\]' "macOS order_out hides a project window"
 want=$(sed -n 's/^version = "\(.*\)"/\1/p' vendor/gpui/Cargo.toml | head -1)
 need vendor/gpui/PATCHES.md "^# gpui $want," "PATCHES.md title names gpui $want"
 need vendor/gpui/build.rs 'GPUI_PRECOMPILED_SHADERS' "precompiled Windows shaders for cross builds"

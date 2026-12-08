@@ -20,6 +20,8 @@ mod browse;
 mod cells;
 #[path = "workbench_database_edit_choices.rs"]
 mod edit_choices;
+#[path = "workbench_database_keys.rs"]
+pub(crate) mod keys;
 #[path = "workbench_database_notebook.rs"]
 mod notebook;
 #[path = "workbench_database_result_analysis.rs"]
@@ -27,8 +29,8 @@ mod result_analysis;
 use cells::cell_text;
 #[path = "workbench_database_chrome.rs"]
 mod chrome;
-#[path = "workbench_database_csv.rs"]
-mod csv;
+#[path = "workbench_database_copy_rows.rs"]
+mod copy_rows;
 #[path = "workbench_database_drafts.rs"]
 mod drafts;
 #[path = "workbench_database_export.rs"]
@@ -91,6 +93,8 @@ mod sqlite_drafts;
 mod sqlite_edit;
 #[path = "workbench_database_sqlite_edit_ui.rs"]
 mod sqlite_edit_ui;
+#[path = "workbench_database_sqlite_errors.rs"]
+mod sqlite_errors;
 #[path = "workbench_database_sqlite_import.rs"]
 mod sqlite_import;
 #[path = "workbench_database_sqlite_preview.rs"]
@@ -161,6 +165,8 @@ struct Output {
     revision: u64,
     cell: Option<cells::CellPosition>,
     row_selection: grid::RowSelection,
+    /// How long the query took, measured around the read; table pages and plans have none.
+    elapsed: Option<std::time::Duration>,
     inspector_open: bool,
     row_inspector: Option<inspector::RowMode>,
     column_widths: grid::ColumnWidths,
@@ -176,6 +182,7 @@ impl Output {
             revision,
             cell: None,
             row_selection: grid::RowSelection::default(),
+            elapsed: None,
             inspector_open: false,
             row_inspector: None,
             column_widths: grid::ColumnWidths::default(),
@@ -472,7 +479,6 @@ impl Workbench {
         if !cx.global::<Settings>().database_enabled {
             return;
         }
-        self.leave_agent_mode(cx);
         let page = match self.tabs.page.clone() {
             Some(Page::Database(page)) => page,
             _ => {
@@ -823,7 +829,7 @@ impl DatabasePage {
                 std::io::ErrorKind::InvalidInput => t("Choose a regular SQLite file.").to_string(),
                 _ => error.to_string(),
             })?;
-            let relations = database::sqlite_relations(&path).map_err(|error| error.to_string())?;
+            let relations = database::sqlite_relations(&path).map_err(|error| sqlite_errors::message(&error))?;
             if SqliteFileIdentity::read(&path).ok().as_ref() != Some(&identity) {
                 return Err(t("The SQLite file changed while opening it. Try again.").to_string());
             }
@@ -933,13 +939,21 @@ impl DatabasePage {
     fn copy_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(output) = self.tabs.active().and_then(|tab| tab.state.displayed_output()) {
             let preview = &output.snapshot.preview;
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(csv::preview_csv(preview)));
-            let rows = preview.rows.len();
-            self.info = Some(if preview.more_rows {
-                tf("Copied the {} rows shown as CSV. Rows that are not loaded are not included.", &[&rows])
+            let columns: Vec<_> = (0..preview.columns.len()).collect();
+            let rows: Vec<_> = (0..preview.rows.len()).collect();
+            let source = copy_rows::Rows { preview, exact: Some(&output.snapshot), columns: &columns, rows: &rows };
+            let target = copy_rows::SqlTarget { dialect: database::SqlDialect::Sqlite, relation: None };
+            let Ok(copied) = copy_rows::copy(&source, copy_rows::Format::Csv, &target) else { return };
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.text));
+            let mut info = if preview.more_rows {
+                tf("Copied the {} rows shown as CSV. Rows that are not loaded are not included.", &[&copied.rows])
             } else {
-                tn("Copied {} row as CSV.", "Copied {} rows as CSV.", rows, &[])
-            });
+                tn("Copied {} row as CSV.", "Copied {} rows as CSV.", copied.rows, &[])
+            };
+            if copied.clipped > 0 {
+                info = format!("{info} {}", copy_rows::clipped_note(copied.clipped));
+            }
+            self.info = Some(info);
             cx.notify();
         }
     }
@@ -1277,6 +1291,7 @@ impl Render for DatabasePage {
             .on_action(cx.listener(|page, _: &OpenDatabaseObject, window, cx| page.pick_database_object(window, cx)))
             .on_action(|_: &DatabaseFocusNext, window, _| window.focus_next())
             .on_action(|_: &DatabaseFocusPrevious, window, _| window.focus_prev())
+            .map(|element| keys::bind(element, cx))
             .tab_group()
             .relative()
             .size_full()

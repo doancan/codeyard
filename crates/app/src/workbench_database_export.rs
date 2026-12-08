@@ -216,7 +216,7 @@ impl DatabasePage {
                 Ok(summary) => Ok(Some(summary.rows)),
                 Err(PublishError::Cancelled | PublishError::Producer(ReadError::Sqlite(database::Error::Cancelled))) => Ok(None),
                 Err(PublishError::Producer(ReadError::FileChanged)) => Err(t("The SQLite file changed. Open it again.").into()),
-                Err(PublishError::Producer(ReadError::Sqlite(error))) => Err(error.to_string()),
+                Err(PublishError::Producer(ReadError::Sqlite(error))) => Err(sqlite_errors::message(&error)),
                 Err(PublishError::DestinationExists) => Err(t("The export file already exists. Choose a new filename.").to_owned()),
                 Err(PublishError::Io(error)) => Err(error.to_string()),
             }

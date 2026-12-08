@@ -146,17 +146,26 @@ impl Scheduler {
             let actions = definition.Actions().map_err(|_| scheduler_error())?;
             let mut count = 0;
             actions.Count(&mut count).map_err(|_| scheduler_error())?;
-            if bstr(&source)? != SOURCE || bstr(&user)? != self.sid || logon_type != TASK_LOGON_INTERACTIVE_TOKEN || level != TASK_RUNLEVEL_LUA || count != 1 {
-                return Err(foreign_registration());
+            if bstr(&source)? != SOURCE {
+                return Err(rejected("source"));
             }
-            let action = actions.get_Item(1).and_then(|action| action.cast::<IExecAction>()).map_err(|_| foreign_registration())?;
+            // The scheduler hands the principal back as an account name (`MACHINE\user`) although it was registered by SID:
+            // compare the SIDs.
+            let user = bstr(&user)?;
+            if !user.eq_ignore_ascii_case(&self.sid) && crate::fsutil::acl::account_sid(&user).ok().as_deref() != Some(self.sid.as_str()) {
+                return Err(rejected("principal"));
+            }
+            if logon_type != TASK_LOGON_INTERACTIVE_TOKEN || level != TASK_RUNLEVEL_LUA || count != 1 {
+                return Err(rejected("logon type, run level or action count"));
+            }
+            let action = actions.get_Item(1).and_then(|action| action.cast::<IExecAction>()).map_err(|_| rejected("action kind"))?;
             let mut executable = BSTR::new();
             let mut argv = BSTR::new();
             action.Path(&mut executable).and_then(|_| action.Arguments(&mut argv)).map_err(|_| scheduler_error())?;
             let argv = bstr(&argv)?;
-            let parsed = Invocation::from_argv(PathBuf::from(bstr(&executable)?), &parse_arguments(&argv)?).map_err(|_| foreign_registration())?;
+            let parsed = Invocation::from_argv(PathBuf::from(bstr(&executable)?), &parse_arguments(&argv)?).map_err(|_| rejected("command line"))?;
             if arguments(&parsed)? != argv {
-                return Err(foreign_registration());
+                return Err(rejected("command line quoting"));
             }
             Ok(Some((task, parsed)))
         }
@@ -304,6 +313,13 @@ fn quote(arg: &str) -> String {
     quoted.extend(std::iter::repeat_n('\\', 2 * slashes));
     quoted.push('"');
     quoted
+}
+
+/// A registration under this task name that is not this user's backup task. Which check failed goes to the log (the person sees
+/// one message; a test run on Windows names the cause).
+fn rejected(why: &str) -> io::Error {
+    eprintln!("database backups: the scheduled task under this name was not registered by Codeyard for this user ({why})");
+    foreign_registration()
 }
 
 fn parse_arguments(arguments: &str) -> io::Result<Vec<String>> {
