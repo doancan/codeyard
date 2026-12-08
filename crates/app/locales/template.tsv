@@ -685,6 +685,7 @@ Commit unconfirmed
 Commit {}	
 Commits	
 Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	
+Commits are signed with SSH (gpg.format ssh), but no key is set: set user.signingkey to your public key file, or turn commit.gpgsign off.	
 Commits as {0} <{1}>	
 Commits can only be rewritten on a branch, and HEAD is detached.	
 Commits drawn in the Source Control graph	
@@ -3714,6 +3715,10 @@ Sign in to view usage
 Signature help	
 Signature not verified: the token is only decoded, not checked	
 Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.	
+Signing the commit failed: gpg is not installed or not on PATH. Install it, point gpg.program at it, sign with SSH (gpg.format ssh), or turn commit.gpgsign off.	
+Signing the commit failed: ssh-keygen could not use the SSH key. Add the key to ssh-agent (on macOS: ssh-add --apple-use-keychain with the private key) so its passphrase is not asked for, and check that user.signingkey names that key.	
+Signing the commit failed: the SSH key that user.signingkey names cannot be read. Check the path of the .pub file, or turn commit.gpgsign off.	
+Signing with an SSH key needs OpenSSH 8.2 or newer (ssh-keygen -Y sign). Update OpenSSH, or turn commit.gpgsign off.	
 Skip This Version	
 Skip Those Files	
 Skip this field	

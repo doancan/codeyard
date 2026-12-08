@@ -150,8 +150,8 @@ pub fn explain(err: &str) -> Option<String> {
             t("These branches share no history, so git will not merge them. In a terminal, `git merge --allow-unrelated-histories` merges them anyway.").into(),
         );
     }
-    if e.contains("gpg failed to sign the data") {
-        return Some(t("Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.").into());
+    if let Some(text) = explain_signing(&e) {
+        return Some(text);
     }
     if e.contains("git-lfs") && (e.contains("not found") || e.contains("command not found")) {
         return Some(t("This repository uses Git LFS, but git-lfs is not installed on this host.").into());
@@ -159,6 +159,47 @@ pub fn explain(err: &str) -> Option<String> {
     if ["could not resolve host", "failed to connect to", "connection timed out", "network is unreachable", "operation timed out"].iter().any(|n| e.contains(n))
     {
         return Some(t("Cannot reach the server: check the network connection (and a proxy or VPN, if you use one).").into());
+    }
+    None
+}
+
+/// A commit or tag that could not be signed. `gpg.format ssh` signs with `ssh-keygen -Y sign`, whose failures read nothing like
+/// gpg's: each is recognised by what git 2.54 and OpenSSH print for it (`e` is lowercased).
+fn explain_signing(e: &str) -> Option<String> {
+    if e.contains("user.signingkey or gpg.ssh.defaultkeycommand needs to be configured") {
+        return Some(
+            t("Commits are signed with SSH (gpg.format ssh), but no key is set: set user.signingkey to your public key file, or turn commit.gpgsign off.")
+                .into(),
+        );
+    }
+    if e.contains("couldn't load public key") {
+        return Some(
+            t("Signing the commit failed: the SSH key that user.signingkey names cannot be read. Check the path of the .pub file, or turn commit.gpgsign off.")
+                .into(),
+        );
+    }
+    if e.contains("ssh-keygen -y sign is needed") {
+        return Some(t("Signing with an SSH key needs OpenSSH 8.2 or newer (ssh-keygen -Y sign). Update OpenSSH, or turn commit.gpgsign off.").into());
+    }
+    let ssh_key = [
+        "incorrect passphrase supplied to decrypt private key",
+        "couldn't get agent socket",
+        "couldn't find key in agent",
+        "agent refused operation",
+        "no private key found for public key",
+        "read_passphrase: can't open /dev/tty",
+    ];
+    if ssh_key.iter().any(|n| e.contains(n)) {
+        return Some(
+            t("Signing the commit failed: ssh-keygen could not use the SSH key. Add the key to ssh-agent (on macOS: ssh-add --apple-use-keychain with the private key) so its passphrase is not asked for, and check that user.signingkey names that key.")
+                .into(),
+        );
+    }
+    if e.contains("cannot run gpg") {
+        return Some(t("Signing the commit failed: gpg is not installed or not on PATH. Install it, point gpg.program at it, sign with SSH (gpg.format ssh), or turn commit.gpgsign off.").into());
+    }
+    if e.contains("gpg failed to sign the data") {
+        return Some(t("Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.").into());
     }
     None
 }
@@ -298,5 +339,32 @@ mod tests {
         .unwrap();
         assert!(text.contains("f5.txt") && !text.contains("f6.txt") && text.contains("and 4 more"), "{text}");
         assert!(blocking_files("error: pathspec 'x' did not match").is_empty());
+    }
+
+    /// The texts are what git 2.54 and OpenSSH printed for each case with `gpg.format ssh` and `commit.gpgsign true`.
+    #[test]
+    fn ssh_signing_failures_are_told_apart_from_gpg_ones() {
+        let says = |err: &str, part: &str| {
+            let text = explain(err).unwrap_or_default();
+            assert!(text.contains(part), "{err:?} → {text:?}");
+        };
+        says(
+            "error: Couldn't load public key /Users/me/.ssh/missing.pub: No such file or directory?\n\nfatal: failed to write commit object",
+            "user.signingkey names cannot be read",
+        );
+        says("fatal: either user.signingkey or gpg.ssh.defaultKeyCommand needs to be configured", "no key is set");
+        says(
+            "error: Load key \"/Users/me/.ssh/id_ed25519\": incorrect passphrase supplied to decrypt private key?\n\nfatal: failed to write commit object",
+            "ssh-agent",
+        );
+        says("error: Couldn't get agent socket?\n\nfatal: failed to write commit object", "ssh-agent");
+        says("error: Signing file /tmp/.git_signing_buffer_tmpAbC\nCouldn't sign message: agent refused operation?", "ssh-agent");
+        says("error: ssh-keygen -Y sign is needed for ssh signing (available in openssh version 8.2p1+)", "OpenSSH 8.2");
+        says(
+            "error: cannot run gpg: No such file or directory\nerror: gpg failed to sign the data:\n(no gpg output)\nfatal: failed to write commit object",
+            "not installed",
+        );
+        says("error: gpg failed to sign the data\nfatal: failed to write commit object", "gpg-agent");
+        assert!(!explain("error: gpg failed to sign the data").unwrap().contains("ssh"), "gpg's failure does not send the user to ssh-agent");
     }
 }
