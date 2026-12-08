@@ -347,7 +347,13 @@ impl Workbench {
             self.remote.docker.monitor.browser.terminal_target = None;
             self.open_terminal(window, cx);
         }
-        window.focus(&self.roots.primary.focus_handle(cx));
+        // The tree holds the focus only when it is drawn: with no folder yet, a focus there would leave every key and command
+        // with nowhere to go once the folder picker closes.
+        if self.root(cx).is_some() {
+            window.focus(&self.roots.primary.focus_handle(cx));
+        } else {
+            window.focus(&self.focus_handle);
+        }
         // No folder chosen (new connection): ask which folder to open, like VS Code; Esc leaves the window connected without one.
         if ask_folder {
             self.open_remote_folder(window, cx);

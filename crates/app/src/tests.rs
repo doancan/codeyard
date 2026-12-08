@@ -3237,8 +3237,10 @@ fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx);
     wb.update_in(cx, |wb, window, cx| wb.connect(crate::test_sshd::ALIAS.into(), window, cx));
     wait_ticking(cx, "bağlantı ve klasör seçici", |cx| wb.read_with(cx, |wb, _| wb.remote_folder_open()));
-    let home = wb.read_with(cx, |wb, cx| wb.root_for_test(cx)).expect("home directory open");
-    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{}/", home.trim_end_matches('/'))));
+    // No folder is opened before one is chosen (the home folder is where the picker starts, not a project).
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), None);
+    let start = wb.read_with(cx, |wb, cx| wb.overlay_query(cx)).expect("the picker starts at the home folder");
+    assert!(start.starts_with('/') && start.ends_with('/'), "{start}");
 
     // Type the path: the list shows only matching folders (no files).
     cx.update(|_, cx| wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(format!("{base_s}/"), cx)));

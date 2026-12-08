@@ -315,10 +315,9 @@ fn the_switcher_offers_disconnect_while_connected_and_returns_to_this_computer(c
     assert_eq!(conn(&wb, cx), "local", "Disconnect returns to this computer");
 }
 
-/// An SSH recent that can no longer be reached: the failure is explained and the window asks whether to remove
-/// it from Recent; "Remove from Recent" does.
+/// An SSH recent whose server cannot be reached: the failure is explained, the recent stays, and Reconnect is offered.
 #[gpui::test]
-fn an_unreachable_ssh_recent_asks_to_be_removed(cx: &mut TestAppContext) {
+fn an_unreachable_ssh_recent_stays_and_offers_reconnect(cx: &mut TestAppContext) {
     use crate::settings::Startup;
     let Some(_sshd) = crate::test_sshd::start("err-recent-ssh") else { return };
     let home = crate::qa_workbench_tests::fresh("home-recent-ssh");
@@ -326,17 +325,23 @@ fn an_unreachable_ssh_recent_asks_to_be_removed(cx: &mut TestAppContext) {
     // Write an SSH folder into the history (as if it had once been connected to), then restart.
     wb.read_with(cx, |w, _| w.record_recent_for_test(Some("no-such-host.invalid"), "/srv/app"));
     let wb = crate::qa_workbench_tests::restart_with(wb, cx, &home, Startup::Welcome);
-    assert!(wb.read_with(cx, |w, _| w.recent_for_test()).iter().any(|(h, p, _)| h.as_deref() == Some("no-such-host.invalid") && p == "/srv/app"));
+    let listed = |wb: &gpui::Entity<crate::workbench::Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |w, _| w.recent_for_test()).iter().any(|(h, p, _)| h.as_deref() == Some("no-such-host.invalid") && p == "/srv/app")
+    };
+    assert!(listed(&wb, cx));
     let r = state::RecentWorkspace { host: Some("no-such-host.invalid".into()), path: "/srv/app".into(), last_opened_at: 0 };
     wb.update_in(cx, |w, window, cx| w.open_recent(r, window, cx));
-    wait_secs(cx, 40, "the failed connection to ask about the recent", |cx| {
+    // A server out of reach is usually back later (VPN off, a reboot): no question about forgetting it, and the recent stays;
+    // the failure says why and the bar at the top offers Reconnect.
+    wait_secs(cx, 40, "the connection to fail", |cx| {
         tick(cx);
-        cx.has_pending_prompt()
+        conn(&wb, cx).starts_with("failed")
     });
-    assert!(conn(&wb, cx).starts_with("failed"));
-    cx.simulate_prompt_answer("Remove from Recent");
+    assert!(!cx.has_pending_prompt(), "an unreachable server does not ask to be removed from Recent");
+    assert!(listed(&wb, cx));
+    cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    assert!(wb.read_with(cx, |w, _| w.recent_for_test()).iter().all(|(h, _, _)| h.as_deref() != Some("no-such-host.invalid")));
+    assert!(cx.debug_bounds("connection-banner").is_some(), "Reconnect is offered");
 }
 
 /// The Remote Explorer while connected: the host is marked connected and open, its folder is the current one, and the
