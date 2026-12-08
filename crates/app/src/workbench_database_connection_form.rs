@@ -294,7 +294,8 @@ impl DatabasePage {
     fn connection_form_action(&mut self, action: FormAction, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(action, FormAction::CancelVerification) && self.postgres.can_cancel() {
             self.postgres.cancel_work();
-            self.postgres.notice = Some(Notice::QueryCancelled);
+            // A connection or its test is being cancelled here, not a query.
+            self.postgres.notice = Some(Notice::Failed(driver::ProbeError::Cancelled));
             cx.notify();
             return;
         }
@@ -435,7 +436,7 @@ impl DatabasePage {
                     })
                     .unwrap_or(false);
                 if !save_allowed {
-                    return Err(Notice::QueryCancelled);
+                    return Err(Notice::Failed(driver::ProbeError::Cancelled));
                 }
                 let store = cx.background_spawn(async { Store::open_default().map_err(|_| Notice::ProfilesUnavailable) }).await?;
                 if remember {
