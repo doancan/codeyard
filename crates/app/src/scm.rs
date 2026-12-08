@@ -525,6 +525,14 @@ impl ScmPanel {
         window.focus(&self.message.focus_handle(cx));
     }
 
+    /// Add `key: value` to the commit message as git places a trailer (`git::add_trailer`), and put the keyboard there.
+    pub fn add_message_trailer(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = crate::git::add_trailer(self.message.read(cx).text(), key, value);
+        self.message.update(cx, |m, cx| m.set_text(&text, cx));
+        self.focus_message(window, cx);
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub fn set_message(&mut self, text: &str, cx: &mut Context<Self>) {
         self.message.update(cx, |m, cx| m.set_text(text, cx));

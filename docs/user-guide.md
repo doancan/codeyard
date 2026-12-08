@@ -1357,6 +1357,8 @@ was at when the question opened (`--force-with-lease=<branch>:<commit>`), so a p
 The "…" menu and the palette also have *Pull (Rebase)*, *Pull from…* (pick a remote branch),
 *Push to…* (pick a remote), *Fetch (All Remotes)* and *Publish Branch*, and the commit variants
 *Commit Signed Off* (`-s`), *Commit (No Verify)* (skips hooks), *Commit & Push* and *Commit & Sync*.
+*Add Co-author…* lists the people who wrote the repository's recent commits (`.mailmap` applied, you left out); the one you
+pick is added to the message as a `Co-authored-by:` trailer, below a `Signed-off-by:` block if there is one, and only once.
 
 Under the Commit button two quick buttons sit side by side. **Amend** adds the staged changes to the last commit and, when the
 message box has text, gives the commit that message (the same as *Git: Commit (Amend)*); when that commit is already on the

@@ -200,6 +200,36 @@ impl Workbench {
         cx.notify();
     }
 
+    /// *Git: Add Co-author…*: the people who wrote this repository's recent commits; the one picked goes into the commit message
+    /// as a `Co-authored-by` trailer.
+    pub(super) fn show_coauthor_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.repo_root(cx) else { return };
+        let host = self.remote.host.clone();
+        let task = cx.background_executor().spawn(async move { git::coauthors(host.as_ref(), &root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(list) if list.is_empty() => {
+                    this.notify(NoticeSource::Git, Notice::Info(crate::i18n::t("No one else has authored a commit in this repository yet.").into()));
+                    cx.notify();
+                }
+                Ok(list) => {
+                    let items = list.iter().map(|who| PickItem { label: who.clone().into(), detail: None, keys: None }).collect();
+                    let picker = cx.new(|cx| {
+                        Picker::new(vec![PickSource::List { prefix: "", items }], crate::i18n::t("Add a co-author to the commit message"), "", None, cx)
+                    });
+                    this.show_overlay(picker, OverlayKind::CoAuthors(list), window, cx);
+                }
+                Err(e) => {
+                    this.notify(NoticeSource::Git, Notice::Error(crate::i18n::tf("Could not list the authors: {}", &[&first_line(&e)]).into()));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Stash picker (pop / apply / drop).
     pub(super) fn show_stash_picker(&mut self, op: StashOp, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.repo_root(cx) else { return };
@@ -443,6 +473,7 @@ impl Workbench {
             (crate::i18n::t("Commit (Amend)"), Box::new(GitCommitAmend), true),
             // --- git-sync ---
             (crate::i18n::t("Commit Signed Off"), Box::new(GitCommitSignedOff), false),
+            (crate::i18n::t("Add Co-author…"), Box::new(GitAddCoAuthor), false),
             (crate::i18n::t("Commit (No Verify)"), Box::new(GitCommitNoVerify), false),
             (crate::i18n::t("Commit & Push"), Box::new(GitCommitAndPush), false),
             (crate::i18n::t("Commit & Sync"), Box::new(GitCommitAndSync), false),

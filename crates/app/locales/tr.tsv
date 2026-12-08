@@ -5849,3 +5849,8 @@ Could not install the codeyard command: {}	codeyard komutu kurulamadı: {}
 codeyard is installed in {}: run codeyard . in a new terminal to open its folder here	codeyard {} klasörüne kuruldu: bulunduğunuz klasörü burada açmak için yeni bir terminalde codeyard . çalıştırın
 codeyard is installed in {}; add that folder to PATH in your shell profile	codeyard {} klasörüne kuruldu; bu klasörü kabuk profilinizde PATH’e ekleyin
 codeyard is in {}; add that folder to PATH to use it in a terminal	codeyard {} klasöründe; terminalde kullanmak için bu klasörü PATH’e ekleyin
+Git: Add Co-author…	Git: Ortak Yazar Ekle…
+Add Co-author…	Ortak Yazar Ekle…
+No one else has authored a commit in this repository yet.	Bu repoda henüz başka kimse commit yazmamış.
+Add a co-author to the commit message	Commit mesajına ortak yazar ekle
+Could not list the authors: {}	Yazarlar listelenemedi: {}

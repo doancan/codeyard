@@ -99,6 +99,8 @@ pub(super) enum OverlayKind {
     TerminalIcon {
         terminal: gpui::EntityId,
     },
+    /// `Name <email>` of each author offered for a `Co-authored-by` trailer.
+    CoAuthors(Vec<String>),
     Stashes {
         refs: Vec<String>,
         /// Each stash's message (its position alone may shift) and the repository the list was read from.

@@ -7,6 +7,7 @@ use host::Host;
 
 mod autopull;
 mod branch;
+mod coauthor;
 mod diff;
 mod explain;
 mod ignore;
@@ -26,6 +27,7 @@ mod worktree;
 
 pub use autopull::{AutoPull, Skip, auto_pull};
 pub use branch::*;
+pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
 pub use ignore::*;
