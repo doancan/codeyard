@@ -1,14 +1,22 @@
 # Releasing
 
-**Prebuilt files.** `prebuild.yml` calls `release.yml` as a dry run and keeps its files as artifacts for 14 days. It runs as soon as
-a pull request into `develop` (from this repository, never from a fork) is opened or updated, and on every push to `develop`, so most
-of the build is behind a change by the time it is merged and released. It keeps the SSH agents, four macOS binaries and driver notices (`prebuilt-macos`), and the Windows ZIP and setup EXE. When a tag
-is pushed or a signed dry run starts, `release.yml` asks `scripts/find-prebuilt.sh` for a prebuild from the exact candidate commit.
-The macOS executable embeds its build commit. A matching prebuild supplies the agents and binaries for the notarized macOS bundle.
-When the exact prebuild is unavailable, the workflow builds from the candidate commit. Windows signing builds its own executable
-payload in the current run. An unsigned dry run can reuse artifacts from a commit with the same Git tree, including the Windows
-ZIP and setup EXE. If a full CI run (`ci.yml`) of the matching prebuild failed, the release stops. A full run that is still going
-does not delay the release.
+**A release publishes a signed rehearsal.** Every push to `develop` runs `prebuild.yml`, which calls `release.yml` as a signed dry
+run: it builds the agents, the macOS app and the Windows packages, signs and notarizes the macOS files, and runs every check a release
+runs (the signed package and database checks, the in-place upgrade from the last release, managed audit, live SQL Server), then keeps
+the files and the evidence as artifacts for 35 days. A newer push cancels the run still going. A tag looks for the green rehearsal of
+its exact commit (`scripts/find-prebuilt.sh --exact-revision --signed`, waiting up to 45 minutes for one that is still running) and
+only publishes it: it downloads the signed files and the evidence, checks the checksums and binds the evidence to these archives, this
+commit and this version, signs `SHA256SUMS.txt` and creates the release. It needs no macOS or Windows runner and takes minutes.
+Without such a run the tag stops at once and says why. Tag the commit whose rehearsal succeeded; when a job of it failed on a flake,
+rerun only that job (`gh run rerun <id> --failed`) instead of pushing again. To check the tag path without publishing, run
+**Actions → release → Run workflow** on `develop` with **publish_rehearsal**. To build on the tag as before, set the repository
+variable `RELEASE_BUILD_ON_TAG` to `true`. A signed Windows release (`WINDOWS_AUTHENTICODE` not `false`) still builds and signs the
+Windows packages on the tag.
+
+So that the release day changes nothing a build reads, `develop` already carries the next version: right after a release, bump
+`Cargo.toml` to the next version and open its `## [x.y.z] - Unreleased` section at the top of `CHANGELOG.md` (the app embeds the
+changelog, so a heading edited on release day would be a new build). A release is then: wait for the rehearsal of `develop`'s head to
+be green, tag that commit, merge `develop` into `main`. Choosing a different version than the one `develop` carries costs one rehearsal.
 
 **Building on your own Mac.** The `macos` job of `release.yml` (the app build, signature and notarization, about twelve minutes on a hosted
 runner) can run on a Mac of yours, which compiles the same sources in two to three minutes. Install a GitHub Actions runner on it
@@ -325,8 +333,10 @@ warnings in `shaders` and `agents`; all release jobs also had zero such warnings
    `examples/extensions/*/` with a `Cargo.lock`. Update `codeyard-extension`'s version in
    `crates/ext-host/tests/guests/reload/Cargo.lock` by hand. Rebuild `codeyard-exthost` (`cargo build -p ext-host`)
    before running the `cyx` tests locally, which require a matching extension host version.
-3. Add a `## [x.y.z] - date` section to `CHANGELOG.md` (move the "Unreleased" entries into it).
-4. Commit, tag `vX.Y.Z` (annotated), merge `develop` into `main` through a pull request, then push the tag. Then pin the publish action that new extensions get to the
+3. The version and its `## [x.y.z] - Unreleased` changelog section are on `develop` already (above). Wait for the signed rehearsal
+   of `develop`'s head to succeed.
+4. Tag that commit `vX.Y.Z` (annotated) and push the tag, then merge `develop` into `main` through a pull request. After the release,
+   in one commit on `develop`: date the released section, bump to the next version and open its `Unreleased` section. Then pin the publish action that new extensions get to the
    release: in `PUBLISH_WORKFLOW` (`crates/cyx/src/scaffold.rs`) and in every `examples/extensions/*/.github/workflows/publish.yml`,
    replace the commit after `doancan/codeyard/actions/publish@` (the previous release's) with the tag's
    commit (`git rev-parse vX.Y.Z^{commit}`) and a `# vX.Y.Z` comment. The `cyx` of the release itself still writes the
