@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Source Control: when git's `rerere` resolves a conflict by itself during a pull, merge or rebase, the notice names the files and says whether they were staged too, so they are checked before the commit.
 - Source Control: *Git: Add Co-author…* (also in the "…" menu) picks one of the repository's recent authors and adds a `Co-authored-by:` trailer to the commit message, after any other trailers and never twice.
 - *Shell Command: Install codeyard Command in PATH* links the running Codeyard as `codeyard` in `/usr/local/bin` (or `~/.local/bin`), as the `cyx` command already could, so it can be started and used as `core.editor` from any terminal without the path inside the app bundle.
 - Command line: `codeyard FILE` opens the file in the running Codeyard (the window in front) instead of starting a second copy, and `-w` / `--wait` returns when its tab is closed, so `git config --global core.editor "codeyard --wait"` makes Codeyard git's commit editor; with nothing running, `--wait` starts Codeyard first. `-n` / `--new-window` keeps the old behaviour (macOS and Linux; Windows still starts a window per command). An unknown option is refused with exit code 2 instead of being opened as a file named after it.
@@ -20,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Source Control: a pull whose every conflict `rerere.autoUpdate` resolved and staged ended in an error (*Automatic merge failed*) although the merge was only waiting for its commit; it now stops like any other conflicted pull.
 - Source Control: a commit that cannot be signed with an SSH key (`gpg.format ssh`) is explained in plain words: no `user.signingkey`, a key file that cannot be read, a key that ssh-agent does not hold or whose passphrase cannot be asked for, and an OpenSSH older than 8.2. A missing `gpg` is named as such instead of the generic gpg-agent hint.
 - Database Manager: ⌘C (Ctrl+C) on a NULL cell copied nothing and left the older clipboard in place; it now copies an empty value and says the cell is NULL. Copying a shortened value says it copied a preview instead of *Copied to clipboard.*
 - Database Manager: the SQL history list shows each query on one line with its start and end and its line count, so queries that differ further down no longer look the same. At 8 SQL tabs the dimmed **New SQL tab** button says to close one first.

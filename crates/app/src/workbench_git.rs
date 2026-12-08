@@ -920,9 +920,12 @@ impl Workbench {
                     crate::i18n::t("Merge"),
                     cx,
                     move |this, cx| {
-                        this.git_task(&crate::i18n::tf("Merging {}…", &[&name]), cx, move |h| match git::merge(h, &root, &name) {
-                            Ok(false) => Ok(crate::i18n::tf("Merged {}", &[&name])),
-                            Ok(true) => Ok(crate::i18n::tf("Merge of {} has conflicts: resolve them in Source Control (or Git: Abort Merge)", &[&name])),
+                        this.git_task(&crate::i18n::tf("Merging {}…", &[&name]), cx, move |h| match git::merge_with_reused(h, &root, &name) {
+                            Ok((false, _)) => Ok(crate::i18n::tf("Merged {}", &[&name])),
+                            Ok((true, reused)) => {
+                                let stopped = crate::i18n::tf("Merge of {} has conflicts: resolve them in Source Control (or Git: Abort Merge)", &[&name]);
+                                Ok(git::reused_note(&reused).map_or_else(|| stopped.clone(), |note| format!("{stopped}. {note}")))
+                            }
                             Err(e) => Err(e),
                         });
                     },
@@ -931,9 +934,12 @@ impl Workbench {
             BranchOp::Rebase => {
                 let cur = self.git_status().and_then(|s| s.branch.clone()).unwrap_or_else(|| "HEAD".into());
                 self.confirm_git(window, &crate::i18n::tf("Rebase {} onto {}?", &[&cur, &name]), crate::i18n::t("Your commits on this branch are rewritten on top of it (their hashes change). Conflicts stop the rebase; resolve them and use Git: Continue Rebase, or Git: Abort Rebase."), crate::i18n::t("Rebase"), cx, move |this, cx| {
-                    this.git_task(&crate::i18n::tf("Rebasing onto {}…", &[&name]), cx, move |h| match git::rebase(h, &root, &name) {
-                        Ok(false) => Ok(crate::i18n::tf("Rebased onto {}", &[&name])),
-                        Ok(true) => Ok(crate::i18n::t("Rebase stopped on conflicts: resolve them, then Git: Continue Rebase (or Abort Rebase)").to_string()),
+                    this.git_task(&crate::i18n::tf("Rebasing onto {}…", &[&name]), cx, move |h| match git::rebase_with_reused(h, &root, &name) {
+                        Ok((false, _)) => Ok(crate::i18n::tf("Rebased onto {}", &[&name])),
+                        Ok((true, reused)) => {
+                            let stopped = crate::i18n::t("Rebase stopped on conflicts: resolve them, then Git: Continue Rebase (or Abort Rebase)");
+                            Ok(git::reused_note(&reused).map_or_else(|| stopped.to_string(), |note| format!("{stopped}. {note}")))
+                        }
                         Err(e) => Err(e),
                     });
                 });

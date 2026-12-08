@@ -5854,3 +5854,5 @@ Add Co-author…	Ortak Yazar Ekle…
 No one else has authored a commit in this repository yet.	Bu repoda henüz başka kimse commit yazmamış.
 Add a co-author to the commit message	Commit mesajına ortak yazar ekle
 Could not list the authors: {}	Yazarlar listelenemedi: {}
+Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	Git kayıtlı bir çözümü (rerere) yeniden kullandı ve şunları stage'ledi: {}. Commit'lemeden önce sonucu kontrol edin.
+Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	Git şunlar için kayıtlı bir çözümü (rerere) yeniden kullandı: {}. Bu dosyalar çözüldü ama stage'lenmedi: kontrol edip stage'leyin.
