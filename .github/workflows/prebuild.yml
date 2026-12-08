@@ -15,11 +15,12 @@ permissions:
   contents: write
   id-token: write
 
-# One at a time on develop (a push that arrives meanwhile waits and a newer one replaces it); a new push to a pull request
-# replaces that pull request's own run.
+# One at a time on develop, and a newer push cancels the run in progress: a release is tagged on the newest commit, and
+# its tag run waits for that commit's prebuild, so an older run left going only holds the runners (a fix pushed after
+# a failed tag run queued behind the superseded build for twenty minutes).
 concurrency:
-  group: prebuild-${{ github.event_name == 'pull_request' && github.ref || 'develop' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: prebuild-develop
+  cancel-in-progress: true
 
 jobs:
   build:
