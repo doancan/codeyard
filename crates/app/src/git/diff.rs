@@ -46,14 +46,146 @@ fn set(marks: &mut [Option<LineMark>], i: usize, m: LineMark) {
 
 /// (kind, old lines, new lines). Lines are split on `\n`.
 pub fn diff_ops(base: &str, current: &str) -> Vec<(similar::DiffTag, Range<usize>, Range<usize>)> {
-    let diff = line_diff_config().diff_lines(base, current);
-    diff.ops().iter().map(|op| op.as_tag_tuple()).collect()
+    compacted_ops(&line_diff_config().diff_lines(base, current))
 }
 
-/// The line differ every view of a file's changes uses (Myers, giving up on a hard pair after 200 ms).
+/// The operations of a line diff, with blocks slid as git places them (`slide_down`).
+fn compacted_ops(diff: &similar::TextDiff<'_, '_, str>) -> Vec<LineOp> {
+    let (old, new): (Vec<&str>, Vec<&str>) = (diff.iter_old_slices().collect(), diff.iter_new_slices().collect());
+    slide_down(&old, &new, diff.ops().iter().map(|op| op.as_tag_tuple()))
+}
+
+/// One operation of a line diff: (kind, old lines, new lines).
+pub type LineOp = (similar::DiffTag, Range<usize>, Range<usize>);
+
+/// Moves every block of only removed or only added lines down while the line after it is the same as its first, as git does
+/// before it prints a diff: of the places a block of repeated lines (`}`, a blank line) could be shown, git shows the last,
+/// and the views and the line staging have to show the same lines that `git diff` does.
+pub fn slide_down<T: PartialEq + ?Sized>(old: &[&T], new: &[&T], ops: impl IntoIterator<Item = LineOp>) -> Vec<LineOp> {
+    use similar::DiffTag::{Delete, Equal, Insert};
+    // Two blocks of one kind side by side (patience reports them so) are one block, as for git.
+    let mut ops: Vec<LineOp> = ops.into_iter().filter(|(_, o, n)| !(o.is_empty() && n.is_empty())).fold(Vec::new(), |mut out, op| {
+        match out.last_mut() {
+            Some(last) if last.0 == op.0 && last.1.end == op.1.start && last.2.end == op.2.start => {
+                last.1.end = op.1.end;
+                last.2.end = op.2.end;
+            }
+            _ => out.push(op),
+        }
+        out
+    });
+    let mut i = 0;
+    while i < ops.len() {
+        let tag = ops[i].0;
+        if matches!(tag, Delete | Insert) && ops.get(i + 1).is_some_and(|next| next.0 == Equal) {
+            let mut moved = 0;
+            loop {
+                let (block, next) = (&ops[i], &ops[i + 1]);
+                let same = match tag {
+                    Delete => next.1.start < next.1.end && old.get(block.1.start + moved) == old.get(next.1.start),
+                    _ => next.2.start < next.2.end && new.get(block.2.start + moved) == new.get(next.2.start),
+                };
+                if !same {
+                    break;
+                }
+                // The block's first line becomes part of what stays the same before it; its last is the next one along.
+                let next = &mut ops[i + 1];
+                next.1.start += 1;
+                next.2.start += 1;
+                moved += 1;
+            }
+            if moved > 0 {
+                let block = &mut ops[i];
+                // Lines on both sides moved by the same count: the block's own side and the empty one where it sits.
+                block.1 = block.1.start + moved..block.1.end + moved;
+                block.2 = block.2.start + moved..block.2.end + moved;
+                let (o, n) = (block.1.start - moved, block.2.start - moved);
+                match i.checked_sub(1).and_then(|p| ops.get_mut(p)).filter(|p| p.0 == Equal) {
+                    Some(prev) => {
+                        prev.1.end += moved;
+                        prev.2.end += moved;
+                    }
+                    None => {
+                        ops.insert(i, (Equal, o..o + moved, n..n + moved));
+                        i += 1;
+                    }
+                }
+                if ops[i + 1].1.is_empty() {
+                    ops.remove(i + 1);
+                }
+            }
+        }
+        i += 1;
+    }
+    ops
+}
+
+/// git's `diff.algorithm`: how the lines of two versions are matched. Moved or reordered code comes out as different blocks
+/// with each, so the views and "Stage Selected Lines" follow what the repository's git uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffAlgorithm {
+    /// git's default (`myers`, `default`, or not set).
+    #[default]
+    Myers,
+    Minimal,
+    Patience,
+    Histogram,
+}
+
+impl DiffAlgorithm {
+    /// The value of `diff.algorithm`; one git does not know is its default.
+    pub fn from_config(value: &str) -> DiffAlgorithm {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "minimal" => DiffAlgorithm::Minimal,
+            "patience" => DiffAlgorithm::Patience,
+            "histogram" => DiffAlgorithm::Histogram,
+            _ => DiffAlgorithm::Myers,
+        }
+    }
+
+    fn similar(self) -> similar::Algorithm {
+        match self {
+            DiffAlgorithm::Myers => similar::Algorithm::Myers,
+            // The shortest edit script, without the shortcuts; the deadline still bounds a hard pair.
+            DiffAlgorithm::Minimal => similar::Algorithm::RawMyers,
+            DiffAlgorithm::Patience => similar::Algorithm::Patience,
+            DiffAlgorithm::Histogram => similar::Algorithm::Histogram,
+        }
+    }
+}
+
+/// The algorithm of the repository Source Control shows, set with each status it reads (`set_diff_algorithm`). One for the
+/// whole process: every view of a change and the line staging must cut the same blocks, or a picked line would be another.
+static ALGORITHM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+const ALGORITHMS: [DiffAlgorithm; 4] = [DiffAlgorithm::Myers, DiffAlgorithm::Minimal, DiffAlgorithm::Patience, DiffAlgorithm::Histogram];
+
+/// Use `algorithm` from now on; `true` when that is a change (the shown diffs are then out of date).
+pub fn set_diff_algorithm(algorithm: DiffAlgorithm) -> bool {
+    let i = ALGORITHMS.iter().position(|a| *a == algorithm).unwrap_or(0) as u8;
+    ALGORITHM.swap(i, std::sync::atomic::Ordering::Relaxed) != i
+}
+
+pub fn diff_algorithm() -> DiffAlgorithm {
+    ALGORITHMS.get(usize::from(ALGORITHM.load(std::sync::atomic::Ordering::Relaxed))).copied().unwrap_or_default()
+}
+
+/// `diff.algorithm` as git resolves it for the repository at `root` (its own config, then the user's); git's default if unset.
+pub fn configured_diff_algorithm(host: &dyn Host, root: &str) -> DiffAlgorithm {
+    super::git(host, root, &["config", "--get", "diff.algorithm"])
+        .ok()
+        .filter(|o| o.ok())
+        .map_or_else(DiffAlgorithm::default, |o| DiffAlgorithm::from_config(&o.stdout_str()))
+}
+
+/// The line differ every view of a file's changes uses: the algorithm git is set to use, giving up on a hard pair after 200 ms.
 pub fn line_diff_config() -> similar::TextDiffConfig {
+    line_diff_config_with(diff_algorithm())
+}
+
+fn line_diff_config_with(algorithm: DiffAlgorithm) -> similar::TextDiffConfig {
     let mut config = similar::TextDiff::configure();
-    config.algorithm(similar::Algorithm::Myers).timeout(std::time::Duration::from_millis(200));
+    config.algorithm(algorithm.similar()).timeout(std::time::Duration::from_millis(200));
     config
 }
 
@@ -408,6 +540,87 @@ mod tests {
         assert!(err.contains("conflict"), "{err}");
         assert!(has_unmerged(&host, &root), "conflict is still unresolved");
         merge_abort(&host, &root).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const FROB_OLD: &str = "#include <stdio.h>\n\n// Frobs foo heartily\nint frobnitz(int foo)\n{\n    int i;\n    for(i = 0; i < 10; i++)\n    {\n        printf(\"Your answer is: \");\n        printf(\"%d\\n\", foo);\n    }\n}\n\nint fact(int n)\n{\n    if(n > 1)\n    {\n        return fact(n-1) * n;\n    }\n    return 1;\n}\n\nint main(int argc, char **argv)\n{\n    frobnitz(fact(10));\n}\n";
+    const FROB_NEW: &str = "#include <stdio.h>\n\nint fib(int n)\n{\n    if(n > 2)\n    {\n        return fib(n-1) + fib(n-2);\n    }\n    return 1;\n}\n\n// Frobs foo heartily\nint frobnitz(int foo)\n{\n    int i;\n    for(i = 0; i < 10; i++)\n    {\n        printf(\"%d\\n\", foo);\n    }\n}\n\nint main(int argc, char **argv)\n{\n    frobnitz(fib(10));\n}\n";
+
+    /// The removed and added line numbers (from 1) of a diff: what a view paints and what line staging picks from.
+    fn changed_lines(ops: &[(similar::DiffTag, Range<usize>, Range<usize>)]) -> (Vec<usize>, Vec<usize>) {
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        for (tag, o, n) in ops {
+            if *tag != similar::DiffTag::Equal {
+                old.extend(o.clone().map(|i| i + 1));
+                new.extend(n.clone().map(|i| i + 1));
+            }
+        }
+        (old, new)
+    }
+
+    /// The same from `git diff -U0`'s hunk headers (`@@ -a,b +c,d @@`; a missing count is 1).
+    fn git_changed_lines(diff: &str) -> (Vec<usize>, Vec<usize>) {
+        let span = |s: &str| {
+            let (start, count) = s.split_once(',').map_or((s, "1"), |(a, b)| (a, b));
+            let (start, count): (usize, usize) = (start.parse().unwrap(), count.parse().unwrap());
+            (start..start + count).collect::<Vec<_>>()
+        };
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        for line in diff.lines().filter(|l| l.starts_with("@@ ")) {
+            let mut parts = line.split(' ').skip(1);
+            old.extend(span(parts.next().unwrap().trim_start_matches('-')));
+            new.extend(span(parts.next().unwrap().trim_start_matches('+')));
+        }
+        (old, new)
+    }
+
+    /// A removed `}` among several: git shows the last one that could be it, and so do the views.
+    #[test]
+    fn a_block_of_repeated_lines_slides_down_as_in_git() {
+        let ops = |old: &str, new: &str| changed_lines(&compacted_ops(&line_diff_config_with(DiffAlgorithm::Myers).diff_lines(old, new)));
+        assert_eq!(ops("a\n}\n}\n}\nb\n", "a\n}\n}\nb\n"), (vec![4], vec![]), "the removed brace is the last of the three");
+        assert_eq!(ops("a\nb\n", "a\nx\nx\nb\n").1, vec![2, 3]);
+        assert_eq!(ops("x\na\n", "x\nx\na\n"), (vec![], vec![2]), "an added line at the top slides below its twin");
+        assert_eq!(ops("a\nb\nc\n", "a\nb\nc\n"), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_diff_algorithm_is_read_as_git_spells_it() {
+        assert_eq!(DiffAlgorithm::from_config("histogram\n"), DiffAlgorithm::Histogram);
+        assert_eq!(DiffAlgorithm::from_config("Patience"), DiffAlgorithm::Patience);
+        assert_eq!(DiffAlgorithm::from_config("minimal"), DiffAlgorithm::Minimal);
+        assert_eq!(DiffAlgorithm::from_config("default"), DiffAlgorithm::Myers);
+        assert_eq!(DiffAlgorithm::from_config("myers"), DiffAlgorithm::Myers);
+        assert_eq!(DiffAlgorithm::from_config("something-new"), DiffAlgorithm::Myers);
+    }
+
+    /// Code that moved: histogram and patience keep the moved function whole, Myers matches its braces and blank lines with the
+    /// old code. With each algorithm the blocks are the ones `git diff` shows with it.
+    #[test]
+    fn moved_code_is_cut_into_the_blocks_git_shows() {
+        let Some((dir, run)) = repo("diff-algorithm") else { return };
+        let host = host::local();
+        let root = dir.to_string_lossy().into_owned();
+        std::fs::write(dir.join("f.c"), FROB_OLD).unwrap();
+        run(&["add", "-A"]).unwrap();
+        run(&["commit", "-q", "-m", "old"]).unwrap();
+        std::fs::write(dir.join("f.c"), FROB_NEW).unwrap();
+        let mut seen = Vec::new();
+        for (name, algorithm) in [("histogram", DiffAlgorithm::Histogram), ("patience", DiffAlgorithm::Patience), ("myers", DiffAlgorithm::Myers)] {
+            run(&["config", "diff.algorithm", name]).unwrap();
+            assert_eq!(configured_diff_algorithm(&host, &root), algorithm);
+            let git = git_changed_lines(&run(&["diff", "-U0", "--no-color"]).unwrap());
+            let ours = changed_lines(&compacted_ops(&line_diff_config_with(algorithm).diff_lines(FROB_OLD, FROB_NEW)));
+            assert_eq!(ours, git, "{name}");
+            seen.push(ours);
+        }
+        assert_ne!(seen[0], seen[2], "the fixture tells histogram from Myers");
+        // The function the views use goes the same way (the process-wide choice is git's default in tests: changing it here would
+        // change it under the tests running alongside).
+        assert_eq!(changed_lines(&diff_ops(FROB_OLD, FROB_NEW)), seen[2]);
+        // Not set at all: git's default.
+        run(&["config", "--unset", "diff.algorithm"]).unwrap();
+        assert_eq!(configured_diff_algorithm(&host, &root), DiffAlgorithm::Myers);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
