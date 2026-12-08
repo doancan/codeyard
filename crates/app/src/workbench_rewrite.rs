@@ -1,7 +1,7 @@
-//! Workbench: squashing and reordering unpushed commits from the graph (#270). The menu offers *Squash N Commits…* for the range
-//! picked with Shift-click and *Move Commit Up / Down* for one commit; what is allowed, and the refusals with their reasons,
-//! are in `git::rewrite`. Both are pinned to the commit the branch was at in the graph and to the repository the menu was
-//! opened on.
+//! Workbench: squashing, rewording, reordering and autosquashing unpushed commits from the graph (#270). The menu offers *Squash N
+//! Commits…* for the range picked with Shift-click, and *Move Commit Up / Down*, *Reword…*, *Commit Staged as Fixup* and *Autosquash
+//! Fixup Commits* for one commit; what is allowed, and the refusals with their reasons, are in `git::rewrite`. Each is pinned to
+//! the commit the branch was at in the graph and to the repository the menu was opened on.
 
 use super::*;
 use crate::git;
@@ -44,6 +44,48 @@ impl Workbench {
         let Some(repo) = self.vcs.menu_repo.clone() else { return };
         let Some(tip) = self.scm.read(cx).head_hash() else { return self.rewrite_unavailable(cx) };
         self.scm.update(cx, |s, cx| s.rewrite_in(Some(repo), tip, git::Rewrite::Move { hash, down }, cx));
+    }
+
+    /// *Reword…*: the commit's message in the card, to edit; then rewrite.
+    pub(super) fn reword_commit(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repo) = self.vcs.menu_repo.clone() else { return };
+        let Some(tip) = self.scm.read(cx).head_hash() else { return self.rewrite_unavailable(cx) };
+        let (host, root, h) = (self.remote.host.clone(), repo.root.clone(), hash.clone());
+        let task = cx.background_executor().spawn(async move { git::commit_message(host.as_ref(), &root, &h) });
+        cx.spawn_in(window, async move |this, cx| {
+            let message = task.await;
+            this.update_in(cx, |this, window, cx| match message {
+                Ok(message) => this.show_reword_message(&message, hash, tip, Some(repo), window, cx),
+                Err(e) => this.notify_rewrite_failed(e, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Give `hash` the edited `message`.
+    pub(super) fn finish_reword(&mut self, hash: String, tip: String, repo: Option<crate::scm::Target>, message: String, cx: &mut Context<Self>) {
+        let message = message.trim_end();
+        if message.trim().is_empty() {
+            self.notify_rewrite_failed(crate::i18n::t("The message of the commit cannot be empty.").to_string(), cx);
+            return;
+        }
+        self.scm.update(cx, |s, cx| s.rewrite_in(repo, tip, git::Rewrite::Reword { hash, message: format!("{message}\n") }, cx));
+    }
+
+    /// *Commit Staged as Fixup*: the staged changes become `fixup! <subject>` of this commit, for an autosquash to fold in.
+    pub(super) fn fixup_commit(&mut self, hash: String, cx: &mut Context<Self>) {
+        let Some(repo) = self.vcs.menu_repo.clone() else { return };
+        self.scm.update(cx, |s, cx| s.run_in(repo, move |host, root| git::commit_fixup(host, root, &hash), |_, _, _| {}, cx));
+    }
+
+    /// *Autosquash Fixup Commits* (graph menu and *Git: Autosquash Fixup Commits*): every `fixup!` and `squash!` commit that is not
+    /// pushed goes into the commit it names. From the palette it is pinned to the commit the status last read as HEAD.
+    pub(super) fn autosquash_commits(&mut self, cx: &mut Context<Self>) {
+        let repo = self.vcs.menu_repo.take().or_else(|| self.scm.read(cx).target(None).ok());
+        let tip = self.scm.read(cx).head_hash().or_else(|| self.git_status().and_then(|s| s.head.clone()));
+        let (Some(repo), Some(tip)) = (repo, tip) else { return self.rewrite_unavailable(cx) };
+        self.scm.update(cx, |s, cx| s.rewrite_in(Some(repo), tip, git::Rewrite::Autosquash, cx));
     }
 
     fn rewrite_unavailable(&mut self, cx: &mut Context<Self>) {

@@ -489,6 +489,12 @@ pub(super) enum MenuCmd {
     CommitRevert,
     CommitReset(crate::graph::ResetMode),
     CommitSquash,
+    /// Give an unpushed commit a new message.
+    CommitReword,
+    /// Commit the staged changes as `fixup!` of this commit.
+    CommitFixup,
+    /// Fold every `fixup!` / `squash!` commit into the commit it names.
+    CommitAutosquash,
     /// Worktree row menu (`MenuTarget::path` = the worktree's folder).
     WorktreeOpen,
     WorktreeRemove,

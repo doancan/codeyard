@@ -303,3 +303,48 @@ fn the_card_is_a_modal_dialog_with_the_message_field_and_two_buttons(cx: &mut Te
     assert!(result.starts_with("Squashed 2 commits into "), "{result}");
     assert_eq!(f.subjects(), vec!["Done by the screen reader", "ilk"]);
 }
+
+/// *Reword…* on one commit: the card holds its message, ⌘↵ gives it the edited one, and the other commits and the files stay.
+#[gpui::test]
+fn reword_edits_one_message_in_the_card(cx: &mut TestAppContext) {
+    let mut f = started(repo("rewrite-ui-reword"), &[("a.txt", "wip a"), ("b.txt", "add b")], cx);
+    let (a, tree) = (f.hash("HEAD~1"), git_in(&f.dir, &["rev-parse", "HEAD^{tree}"]));
+    f.open_menu_repo();
+    f.wb.update_in(f.cx, |wb, window, cx| wb.reword_commit(a.clone(), window, cx));
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the card", move |cx| wb.read_with(cx, |wb, _| wb.message_dialog_field_for_test().is_some()));
+    let field = f.wb.read_with(f.cx, |wb, _| wb.message_dialog_field_for_test()).unwrap();
+    assert_eq!(field.read_with(f.cx, |t, _| t.text().to_string()), "wip a");
+    field.update(f.cx, |t, cx| t.set_text("Add a\n\nWhy a is needed.", cx));
+    f.cx.simulate_keystrokes("cmd-enter");
+    let result = f.result();
+    assert!(result.starts_with("Reworded "), "{result}");
+    assert_eq!(f.subjects(), vec!["add b", "Add a", "ilk"]);
+    assert_eq!(git_in(&f.dir, &["log", "-1", "--skip=1", "--format=%B"]).trim_end(), "Add a\n\nWhy a is needed.");
+    assert_eq!(git_in(&f.dir, &["rev-parse", "HEAD^{tree}"]), tree);
+}
+
+/// *Commit Staged as Fixup* on a commit, then *Git: Autosquash Fixup Commits* from the palette: the fixup is folded into it.
+#[gpui::test]
+fn a_fixup_commit_is_folded_in_by_the_autosquash_command(cx: &mut TestAppContext) {
+    let mut f = started(repo("rewrite-ui-fixup"), &[("a.txt", "add a"), ("b.txt", "add b")], cx);
+    let a = f.hash("HEAD~1");
+    std::fs::write(f.dir.join("a.txt"), "a, fixed").unwrap();
+    git_in(&f.dir, &["add", "a.txt"]);
+    f.open_menu_repo();
+    f.wb.update(f.cx, |wb, cx| wb.fixup_commit(a.clone(), cx));
+    let result = f.result();
+    assert!(result.starts_with("Committed a fixup for "), "{result}");
+    assert_eq!(f.subjects(), vec!["fixup! add a", "add b", "add a", "ilk"]);
+    let tip = f.hash("HEAD");
+    let scm = f.wb.read_with(f.cx, |wb, _| wb.scm_panel());
+    f.wb.update(f.cx, |wb, cx| wb.refresh_git(0, cx));
+    wait_ticking(f.cx, "the graph", |cx| scm.read_with(cx, |s, _| s.commit_by_hash(&tip).is_some()));
+    scm.update(f.cx, |s, _| s.clear_result_for_test());
+    f.wb.update_in(f.cx, |wb, window, cx| wb.run_command_for_test("Git: Autosquash Fixup Commits", window, cx));
+    let result = f.result();
+    assert_eq!(result, "Folded 1 fixup commit");
+    assert_eq!(f.subjects(), vec!["add b", "add a", "ilk"]);
+    assert_eq!(git_in(&f.dir, &["show", "HEAD~1:a.txt"]), "a, fixed");
+    assert!(git_in(&f.dir, &["status", "--porcelain"]).trim().is_empty(), "the checkout is clean");
+}

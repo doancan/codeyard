@@ -383,6 +383,7 @@ registry! {
     "git.fetchAll" => wb::GitFetchAll,
     "git.commitSignedOff" => wb::GitCommitSignedOff,
     "git.addCoAuthor" => wb::GitAddCoAuthor,
+    "git.autosquash" => wb::GitAutosquash,
     "git.commitNoVerify" => wb::GitCommitNoVerify,
     "git.commitAndPush" => wb::GitCommitAndPush,
     "git.commitAndSync" => wb::GitCommitAndSync,

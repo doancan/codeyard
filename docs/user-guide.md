@@ -612,8 +612,12 @@ branch is either rewritten completely or untouched, and the checkout's files, in
 already on the upstream (or on any remote when there is no upstream), a merge among the commits that would be replayed, the
 repository's first commit, a detached `HEAD`, a branch checked out in another worktree, more than 1000 commits, or when the
 branch moved since the graph was read; a reorder that would conflict names the two commits. Your hooks (`commit-msg`,
-`pre-commit`) and `commit.gpgsign` apply as for a normal commit, and one that refuses stops the rewrite. Editing a commit's
-content, dropping, rewording one commit and rewriting pushed history stay with the terminal. The old commits remain in the
+`pre-commit`) and `commit.gpgsign` apply as for a normal commit, and one that refuses stops the rewrite. *Reword…* opens the same
+card with one commit's message to edit. *Commit Staged as Fixup* commits what is staged as `fixup! <subject>` of the commit
+right-clicked, and *Autosquash Fixup Commits* (also *Git: Autosquash Fixup Commits* in the palette) folds every unpushed
+`fixup!` and `squash!` commit into the commit it names, as `git rebase -i --autosquash` does: a fixup keeps the target's
+message, a squash adds its own body, and a `fixup!` that names no unpushed commit stays where it is. Stopping in the middle to
+edit a commit's content, dropping commits and rewriting pushed history stay with the terminal. The old commits remain in the
 reflog (`git reflog`). The header searches
 commits (message, author, hash, branch), fetches, pulls and pushes (with the counts of commits to pull
 and to push) and reloads; its **…** menu picks the view (Graph, List with times, Days), the scope (all

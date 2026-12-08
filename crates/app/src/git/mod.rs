@@ -40,7 +40,7 @@ pub use pull::checkout_pull;
 pub use refs::*;
 pub use rerere::{Reused, reused_note, reused_resolutions};
 pub use rewind::*;
-pub use rewrite::{Rewrite, default_squash_message, rewrite};
+pub use rewrite::{Rewrite, commit_fixup, commit_message, default_squash_message, rewrite};
 pub use stash::*;
 pub use status::*;
 pub use sync::*;

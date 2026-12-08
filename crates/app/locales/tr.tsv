@@ -5856,3 +5856,17 @@ Add a co-author to the commit message	Commit mesajına ortak yazar ekle
 Could not list the authors: {}	Yazarlar listelenemedi: {}
 Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	Git kayıtlı bir çözümü (rerere) yeniden kullandı ve şunları stage'ledi: {}. Commit'lemeden önce sonucu kontrol edin.
 Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	Git şunlar için kayıtlı bir çözümü (rerere) yeniden kullandı: {}. Bu dosyalar çözüldü ama stage'lenmedi: kontrol edip stage'leyin.
+Reworded {}	{} yeniden adlandırıldı
+Folded {0} fixup commit|Folded {0} fixup commits	{0} fixup commit'i katlandı
+Only commits that are not pushed can be reworded	Yalnızca push edilmemiş commit'lerin mesajı değiştirilebilir
+The message of the commit cannot be empty.	Commit mesajı boş olamaz.
+There is no fixup! or squash! commit to fold into a commit that is not pushed.	Push edilmemiş bir commit'e katlanacak fixup! ya da squash! commit'i yok.
+Committed a fixup for {}: Autosquash Fixup Commits folds it in	{} için fixup commit'i oluşturuldu: Fixup Commit'lerini Autosquash Et onu katlar
+Reword…	Mesajı Değiştir…
+Commit Staged as Fixup	Stage'lenenleri Fixup Olarak Commit'le
+Autosquash Fixup Commits	Fixup Commit'lerini Autosquash Et
+Git: Autosquash Fixup Commits	Git: Fixup Commit'lerini Autosquash Et
+Reword commit {}	{} commit'inin mesajını değiştir
+↵ for a new line, ⌘↵ to reword, Esc to cancel	Yeni satır için ↵, değiştirmek için ⌘↵, vazgeçmek için Esc
+Reword	Değiştir
+Message of the commit	Commit mesajı

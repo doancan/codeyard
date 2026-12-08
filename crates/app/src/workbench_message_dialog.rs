@@ -9,15 +9,40 @@ use crate::i18n::t;
 use crate::input::{FieldEvent, TextField};
 use crate::ui::ca;
 
-/// What the card is editing the message for: the run it squashes and the branch tip the run was read at.
+/// What the card is editing the message for: the run it squashes (or the one commit it rewords) and the branch tip the run was
+/// read at.
 pub(in crate::workbench) struct MessageDialog {
     field: Entity<TextField>,
     run: Vec<String>,
+    /// *Reword…*: `run` is the one commit whose message is edited.
+    reword: bool,
     tip: String,
     repo: Option<crate::scm::Target>,
     /// What had the keyboard when the card opened.
     back: Option<FocusHandle>,
     _sub: Subscription,
+}
+
+impl MessageDialog {
+    /// Title, hint under the field, the button that does it, and the field's name for a screen reader.
+    fn texts(&self) -> (String, &'static str, &'static str, String) {
+        if self.reword {
+            let short = self.run.first().map_or("", |h| &h[..h.len().min(7)]);
+            (
+                crate::i18n::tf("Reword commit {}", &[&short]),
+                t("↵ for a new line, ⌘↵ to reword, Esc to cancel"),
+                t("Reword"),
+                crate::i18n::tr("Message of the commit").to_string(),
+            )
+        } else {
+            (
+                crate::i18n::tf("Squash {} commits into one", &[&self.run.len()]),
+                t("↵ for a new line, ⌘↵ to squash, Esc to cancel"),
+                t("Squash"),
+                crate::i18n::tr("Message of the squashed commit").to_string(),
+            )
+        }
+    }
 }
 
 impl Workbench {
@@ -43,8 +68,24 @@ impl Workbench {
         });
         let back = window.focused(cx);
         window.focus(&field.focus_handle(cx));
-        self.vcs.message_dialog = Some(MessageDialog { field, run, tip, repo, back, _sub });
+        self.vcs.message_dialog = Some(MessageDialog { field, run, reword: false, tip, repo, back, _sub });
         cx.notify();
+    }
+
+    /// The card with the message of `hash` in it, to reword it (the branch was at `tip` in `repo`).
+    pub(super) fn show_reword_message(
+        &mut self,
+        message: &str,
+        hash: String,
+        tip: String,
+        repo: Option<crate::scm::Target>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_squash_message(message, vec![hash], tip, repo, window, cx);
+        if let Some(d) = self.vcs.message_dialog.as_mut() {
+            d.reword = true;
+        }
     }
 
     fn submit_squash_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,12 +93,19 @@ impl Workbench {
         let message = d.field.read(cx).text().to_string();
         if message.trim().is_empty() {
             // Kept open: what was typed is not lost to an empty message.
+            let empty = if d.reword { t("The message of the commit cannot be empty.") } else { t("The message of the squashed commit cannot be empty.") };
             self.vcs.message_dialog = Some(d);
-            self.notify_rewrite_failed(t("The message of the squashed commit cannot be empty.").to_string(), cx);
+            self.notify_rewrite_failed(empty.to_string(), cx);
             return;
         }
         self.restore_focus_after_message(d.back.clone(), window);
-        self.finish_squash(d.run, d.tip, d.repo, message, cx);
+        if d.reword {
+            if let Some(hash) = d.run.into_iter().next() {
+                self.finish_reword(hash, d.tip, d.repo, message, cx);
+            }
+        } else {
+            self.finish_squash(d.run, d.tip, d.repo, message, cx);
+        }
     }
 
     pub(super) fn close_message_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -75,7 +123,7 @@ impl Workbench {
     pub(in crate::workbench) fn message_dialog(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let d = self.vcs.message_dialog.as_ref()?;
         let muted = c(p.text_muted);
-        let count = d.run.len();
+        let (title, hint, action, _) = d.texts();
         let submit = cx.listener(|this, _, window, cx| this.submit_squash_message(window, cx));
         let cancel = cx.listener(|this, _, window, cx| this.close_message_dialog(window, cx));
         let buttons = div()
@@ -83,9 +131,9 @@ impl Workbench {
             .items_center()
             .justify_end()
             .gap(px(theme::SPACE[4]))
-            .child(div().flex_1().min_w_0().text_size(px(text::XS.0)).text_color(muted).child(t("↵ for a new line, ⌘↵ to squash, Esc to cancel")))
+            .child(div().flex_1().min_w_0().text_size(px(text::XS.0)).text_color(muted).child(hint))
             .child(crate::editor::button("squash-message-cancel", t("Cancel"), false, p, move |e, window, cx| cancel(e, window, cx)))
-            .child(crate::editor::button("squash-message-submit", t("Squash"), true, p, move |e, window, cx| submit(e, window, cx)));
+            .child(crate::editor::button("squash-message-submit", action, true, p, move |e, window, cx| submit(e, window, cx)));
         let card = div()
             .id("squash-message-dialog")
             .debug_selector(|| "squash-message-dialog".into())
@@ -104,7 +152,7 @@ impl Workbench {
             .text_size(px(text::BASE.0))
             .text_color(c(p.text))
             .occlude()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::tf("Squash {} commits into one", &[&count])))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
             .child(
                 div()
                     .id("squash-message-field")
@@ -139,17 +187,14 @@ impl Workbench {
     /// What a screen reader gets while the card is open: a modal dialog with the message field and its two buttons.
     pub(in crate::workbench) fn message_dialog_snap(&self, window: &Window, cx: &App) -> Option<super::a11y::DialogSnap> {
         let d = self.vcs.message_dialog.as_ref()?;
+        let (title, hint, action, label) = d.texts();
         Some(super::a11y::DialogSnap {
-            title: crate::i18n::tf("Squash {} commits into one", &[&d.run.len()]),
-            description: t("↵ for a new line, ⌘↵ to squash, Esc to cancel").to_string(),
+            title,
+            description: hint.to_string(),
             progress: None,
-            buttons: vec![t("Cancel").to_string(), t("Squash").to_string()],
+            buttons: vec![t("Cancel").to_string(), action.to_string()],
             focused: None,
-            field: Some(super::a11y::DialogField {
-                label: crate::i18n::tr("Message of the squashed commit").to_string(),
-                text: d.field.read(cx).text().to_string(),
-                focused: d.field.focus_handle(cx).is_focused(window),
-            }),
+            field: Some(super::a11y::DialogField { label, text: d.field.read(cx).text().to_string(), focused: d.field.focus_handle(cx).is_focused(window) }),
         })
     }
 
@@ -165,8 +210,9 @@ impl Workbench {
         if !press {
             return;
         }
+        let action = self.vcs.message_dialog.as_ref().map(|d| d.texts().2);
         match label {
-            Some(l) if l == t("Squash") => self.submit_squash_message(window, cx),
+            Some(l) if Some(l) == action => self.submit_squash_message(window, cx),
             Some(l) if l == t("Cancel") => self.close_message_dialog(window, cx),
             _ => {}
         }

@@ -544,6 +544,11 @@ impl ScmPanel {
     }
 
     #[cfg(test)]
+    pub fn clear_result_for_test(&mut self) {
+        self.result = None;
+    }
+
+    #[cfg(test)]
     pub fn result_text(&self) -> Option<String> {
         self.result.as_ref().map(|(s, _)| s.to_string())
     }
