@@ -142,7 +142,7 @@ impl Workbench {
             let mut steps = Vec::new();
             for op in &list {
                 let step = git::sync(host.as_ref(), &root, op, opts).map_err(|e| (op.clone(), e))?;
-                let stop = matches!(step, SyncStep::Conflicts | SyncStep::RebaseConflicts);
+                let stop = matches!(step, SyncStep::Conflicts(_) | SyncStep::RebaseConflicts(_));
                 steps.push(step);
                 if stop {
                     break;
@@ -176,18 +176,20 @@ impl Workbench {
                 // A failure keeps the command's whole output as its details.
                 let detail = result.as_ref().err().map(|(_, e)| e.clone());
                 let notice = match result {
-                    Ok(steps) if matches!(steps.last(), Some(SyncStep::Conflicts | SyncStep::RebaseConflicts)) => {
+                    Ok(steps) if matches!(steps.last(), Some(SyncStep::Conflicts(_) | SyncStep::RebaseConflicts(_))) => {
                         // The conflicted pull is the last step that ran.
-                        let rebasing = steps.last() == Some(&SyncStep::RebaseConflicts);
+                        let (rebasing, reused) = match steps.last() {
+                            Some(SyncStep::RebaseConflicts(reused)) => (true, reused.as_slice()),
+                            Some(SyncStep::Conflicts(reused)) => (false, reused.as_slice()),
+                            _ => (false, [].as_slice()),
+                        };
                         this.chrome.panel = Some(super::Panel::Scm);
-                        Notice::Info(
-                            if rebasing {
-                                crate::i18n::t("Rebase stopped on conflicts: resolve them, then Git: Continue Rebase (or Abort Rebase)")
-                            } else {
-                                crate::i18n::t("Pull has conflicts: resolve them in Source Control (or Git: Abort Merge)")
-                            }
-                            .into(),
-                        )
+                        let stopped = if rebasing {
+                            crate::i18n::t("Rebase stopped on conflicts: resolve them, then Git: Continue Rebase (or Abort Rebase)")
+                        } else {
+                            crate::i18n::t("Pull has conflicts: resolve them in Source Control (or Git: Abort Merge)")
+                        };
+                        Notice::Info(git::reused_note(reused).map_or_else(|| stopped.to_string(), |note| format!("{stopped}. {note}")).into())
                     }
                     Ok(steps) => {
                         this.vcs.sync.autofetch_error = None;

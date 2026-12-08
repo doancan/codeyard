@@ -1328,7 +1328,9 @@ it does not untrack a file git already tracks.
 **Merge conflicts:** conflicted files are listed under "Merge Changes". In the editor the two
 sides are tinted and the `<<<<<<<` line has "Accept Current | Accept Incoming | Accept Both";
 the palette has accept all and next/previous conflict, and the status bar counts them.
-Staging a file (marking it resolved) is refused while it still has conflict markers.
+Staging a file (marking it resolved) is refused while it still has conflict markers. With `rerere.enabled`, git resolves a
+conflict it has seen before by itself: the notice of the pull, merge or rebase names those files and says whether git also
+staged them (`rerere.autoUpdate`), so they are checked rather than taken for untouched conflicts.
 
 Click the branch in the status bar to switch or create branches. A switch that local changes would block offers
 *Stash & Switch*: the changes (untracked files too) go into a stash first and stay there until *Git: Pop Latest Stash* brings

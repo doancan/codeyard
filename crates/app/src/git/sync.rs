@@ -131,9 +131,10 @@ impl PostCommit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncStep {
     Done,
-    Conflicts,
+    /// The files rerere resolved by itself on the way (`git::reused_note` says what to do with them).
+    Conflicts(Vec<super::Reused>),
     /// The pull rebased (asked for, or by git's own `pull.rebase`) and stopped on conflicts.
-    RebaseConflicts,
+    RebaseConflicts(Vec<super::Reused>),
     /// The branch went to this remote.
     Published(String),
 }
@@ -225,9 +226,9 @@ fn configured_pull(host: &dyn Host, root: &str) -> Configured {
     }
 }
 
-/// `Ok(true)`: the pull stopped on conflicts (a merge or a rebase is in progress; the caller says which to continue).
-/// `from`: a remote and a branch to pull instead of the upstream.
-fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Option<(&str, &str)>) -> Result<bool, String> {
+/// `Ok(Some(_))`: the pull stopped on conflicts (a merge or a rebase is in progress; the caller says which to continue), with
+/// the files rerere resolved by itself. `from`: a remote and a branch to pull instead of the upstream.
+fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Option<(&str, &str)>) -> Result<Option<Vec<super::Reused>>, String> {
     if rebase_in_progress(host, root) {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
     }
@@ -244,15 +245,17 @@ fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Op
     }
     let out = git(host, root, &args)?;
     if out.ok() {
-        return Ok(false);
+        return Ok(None);
     }
     // A tag that is on both sides as different objects (the remote's were recreated) fails the whole fetch, however many
     // commits came in. Local tags are left as they are and the pull goes on without `--tags`.
     if opts.tags && failure_text(&out).contains("would clobber existing tag") {
         return pull(host, root, mode, SyncOptions { tags: false, ..opts }, from);
     }
-    if (merge_in_progress(host, root) || rebase_in_progress(host, root)) && has_unmerged(host, root) {
-        return Ok(true);
+    // Every conflict staged by rerere (`rerere.autoUpdate`) leaves nothing unmerged, but the merge or rebase still waits.
+    let reused = super::reused_resolutions(&format!("{}\n{}", out.stdout_str(), out.stderr_str()));
+    if (merge_in_progress(host, root) || rebase_in_progress(host, root)) && (has_unmerged(host, root) || !reused.is_empty()) {
+        return Ok(Some(reused));
     }
     Err(explain_pull_error(&failure_text(&out)))
 }
@@ -289,10 +292,10 @@ fn push(host: &dyn Host, root: &str, remote: Option<&str>) -> Result<(), String>
 /// Run one step.
 pub fn sync(host: &dyn Host, root: &str, op: &SyncOp, opts: SyncOptions) -> Result<SyncStep, String> {
     // Which one stopped is read from the repository: with `PullMode::Git` only git knew whether it would rebase.
-    let pulled = |conflicts: bool| match conflicts {
-        false => SyncStep::Done,
-        true if rebase_in_progress(host, root) => SyncStep::RebaseConflicts,
-        true => SyncStep::Conflicts,
+    let pulled = |stopped: Option<Vec<super::Reused>>| match stopped {
+        None => SyncStep::Done,
+        Some(reused) if rebase_in_progress(host, root) => SyncStep::RebaseConflicts(reused),
+        Some(reused) => SyncStep::Conflicts(reused),
     };
     match op {
         SyncOp::Pull => pull(host, root, opts.pull, opts, None).map(pulled),
@@ -588,14 +591,37 @@ mod tests {
         let root = r.root();
         r.commit("f.txt", "mine\n");
         r.push_from_elsewhere("f.txt", "theirs\n");
-        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts));
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts(Vec::new())));
         assert!(merge_in_progress(&host, &root));
         crate::git::merge_abort(&host, &root).unwrap();
-        assert_eq!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()), Ok(SyncStep::RebaseConflicts));
+        assert_eq!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()), Ok(SyncStep::RebaseConflicts(Vec::new())));
         assert!(rebase_in_progress(&host, &root));
         // While it is stopped, another pull does not start a second rebase.
         assert!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()).unwrap_err().contains("already in progress"));
         crate::git::rebase_abort(&host, &root).unwrap();
+    }
+
+    /// A conflict met before, with `rerere.autoUpdate`: git resolves and stages it, nothing is left unmerged, and the merge
+    /// still waits for its commit. The pull stops there and names the file (it used to end in an error).
+    #[test]
+    fn a_pull_whose_conflict_rerere_resolved_stops_and_names_the_file() {
+        let Some(r) = Remote::new("sync-rerere") else { return };
+        let host = host::local();
+        let root = r.root();
+        (r.run)(&["config", "rerere.enabled", "true"]).unwrap();
+        (r.run)(&["config", "rerere.autoUpdate", "true"]).unwrap();
+        r.commit("f.txt", "mine\n");
+        r.push_from_elsewhere("f.txt", "theirs\n");
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts(Vec::new())), "the first time it is recorded");
+        std::fs::write(r.dir.join("f.txt"), "both\n").unwrap();
+        (r.run)(&["add", "f.txt"]).unwrap();
+        (r.run)(&["commit", "-q", "--no-edit"]).unwrap();
+        (r.run)(&["reset", "-q", "--hard", "HEAD~1"]).unwrap();
+        let reused = vec![crate::git::Reused { path: "f.txt".into(), staged: true }];
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts(reused)));
+        assert!(merge_in_progress(&host, &root) && !has_unmerged(&host, &root));
+        assert_eq!(std::fs::read_to_string(r.dir.join("f.txt")).unwrap(), "both\n");
+        crate::git::merge_abort(&host, &root).unwrap();
     }
 
     #[test]

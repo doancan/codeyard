@@ -1734,6 +1734,8 @@ Git does not trust this folder because another user owns it. If you trust it, ru
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
 Git identity is not set on this host: commits will be refused. Set user.name and user.email (git config --global …).	
 Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	
+Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	
+Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	
 Git: Abort Cherry-pick or Revert	
 Git: Abort Merge	
 Git: Abort Rebase	
