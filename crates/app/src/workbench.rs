@@ -566,6 +566,7 @@ actions!(
         MarkAgentAccountLimited,
         MarkAgentAccountAvailable,
         InstallCyx,
+        InstallCodeyardCommand,
         NewExtension,
         ToggleFullScreen,
         SelectIconTheme,

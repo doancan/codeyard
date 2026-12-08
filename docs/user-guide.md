@@ -516,7 +516,9 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
   gone you land on the Welcome screen with a note.
 - `"blank"`: an empty window with just the logo.
 
-A folder or file given on the command line always opens, whatever the setting. `codeyard -g src/main.rs:42:7` (or
+*Shell Command: Install codeyard Command in PATH* in the palette links the running Codeyard as `codeyard` in
+`/usr/local/bin` (or `~/.local/bin` when that one is not writable), so a new terminal finds it; on Windows it names the folder
+to add to PATH. A folder or file given on the command line always opens, whatever the setting. `codeyard -g src/main.rs:42:7` (or
 `--goto`) opens the file with the cursor at line 42, column 7; the column is optional. While Codeyard runs (macOS and Linux),
 `codeyard FILE` opens the file as a tab in the window in front instead of starting a second Codeyard, and a folder opens as
 it does from Finder; `-n` (`--new-window`) starts a window of its own anyway, and so does any option that sets up a window

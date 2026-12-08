@@ -914,6 +914,7 @@ Could not forward the debug port over SSH: {}
 Could not forward {} ports automatically: {}	
 Could not inspect Cargo targets: {}	
 Could not install cyx: {}	
+Could not install the codeyard command: {}	
 Could not install the {0} dictionary: {1}.	
 Could not install the {0} dictionary: {1}. Check your internet connection and try again.	
 Could not list branches: {}	
@@ -3641,6 +3642,7 @@ Shape of the cursor
 Shared VM at boot · {} vCPU, {} MiB usable	
 Shared sessions	
 Shares the address, suggested environment and SSH alias. Each recipient chooses TLS trust and enters their own password.	
+Shell Command: Install codeyard Command in PATH	
 Shell for new terminals (empty: login shell)	
 Show All	
 Show Changed Files…	
@@ -4861,6 +4863,9 @@ changes requested
 class	
 click to open · Esc to close	
 closed	
+codeyard is in {}; add that folder to PATH to use it in a terminal	
+codeyard is installed in {}: run codeyard . in a new terminal to open its folder here	
+codeyard is installed in {}; add that folder to PATH in your shell profile	
 color “{}” is not one of accent, success, warning, danger, info, muted	
 condition  ·  log: message with {expr}  ·  hit: 5  ·  empty: plain breakpoint	
 connected	
