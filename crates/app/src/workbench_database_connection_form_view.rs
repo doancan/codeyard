@@ -104,7 +104,9 @@ pub(super) fn render(form: &ConnectionForm, page: &DatabasePage, p: &Palette, cx
                 .overflow_y_scroll()
                 .px(px(16.))
                 .py(px(14.))
-                .child(div().w_full().max_w(px(600.)).flex_none().child(fields)),
+                // A column, so the fields take this width: in a row they took their content's, and a typed host pushed Port and
+                // the password button past the right edge.
+                .child(div().w_full().max_w(px(600.)).flex_none().flex().flex_col().child(fields)),
         )
         .child(
             div()
