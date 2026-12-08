@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -133,6 +134,23 @@ def verify_success_retention(app, state, config, work, recovery, snapshot, sourc
             "History rotation or a failed attempt changed published backups")
 
 
+def without_companion(app, directory):
+    """A copy of the packaged app that lacks only its database companion.
+
+    The executable of a signed macOS bundle is bound to the bundle's Info.plist: copied out on its own, its hardened-runtime
+    signature no longer holds and macOS kills it before it starts. So a bundle is copied whole and the companion removed
+    from the copy; a portable executable is copied alone.
+    """
+    bundle = next((parent for parent in app.parents if parent.suffix == ".app"), None)
+    if sys.platform == "darwin" and bundle is not None:
+        copy = directory / bundle.name
+        shutil.copytree(bundle, copy, symlinks=True)
+        bare_app = copy / app.relative_to(bundle)
+        (bare_app.parent / "codeyard-database-driver").unlink(missing_ok=True)
+        return bare_app
+    return Path(shutil.copy2(app, directory))
+
+
 def verify(app, parent, previous_app=None):
     with tempfile.TemporaryDirectory(prefix="backup fixture ", dir=parent) as scratch:
         work = Path(scratch).resolve(strict=True)
@@ -142,7 +160,7 @@ def verify(app, parent, previous_app=None):
         verify_enrollment_parser(app, state, config, work)
         bare_directory = work / "app without companion"
         bare_directory.mkdir()
-        bare_app = Path(shutil.copy2(app, bare_directory))
+        bare_app = without_companion(app, bare_directory)
         missing = run_app(bare_app, state, config, work, ("--check-database-driver",), expected=1)
         require("database driver is unavailable" in missing.stderr, "Missing companion lacked an actionable diagnostic")
         require(not state.exists() and not config.exists(), "Package diagnostics created application state")
