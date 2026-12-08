@@ -81,6 +81,7 @@ impl Workbench {
             Command::action("Agent Mode: Show Files", AgentModeShowFiles),
             Command::action("Agents: Mark Account as Limited", MarkAgentAccountLimited),
             Command::action("Agents: Mark Account as Available", MarkAgentAccountAvailable),
+            Command::action("Shell Command: Install codeyard Command in PATH", InstallCodeyardCommand),
             Command::action("Extensions: Install cyx Command in PATH", InstallCyx),
             Command::action("Extensions: New Extension…", NewExtension),
             Command::action("View: Toggle Full Screen", ToggleFullScreen),

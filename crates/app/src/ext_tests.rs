@@ -304,6 +304,12 @@ fn cyx_is_linked_into_the_first_writable_folder() {
     std::fs::remove_file(bin.join("cyx")).unwrap();
     std::fs::write(bin.join("cyx"), "someone else's").unwrap();
     assert!(Workbench::install_cyx_link_for_test(&target, std::slice::from_ref(&bin)).unwrap_err().contains("not a link"));
+    // The codeyard command goes the same way, under its own name, beside cyx.
+    let app = root.join("Codeyard.app-codeyard");
+    std::fs::write(&app, "#!/bin/sh\n").unwrap();
+    assert_eq!(Workbench::install_command_link_for_test(&app, "codeyard", &[blocked, bin.clone()]).unwrap(), bin);
+    assert_eq!(std::fs::read_link(bin.join("codeyard")).unwrap(), app);
+    assert_eq!(std::fs::read_to_string(bin.join("cyx")).unwrap(), "someone else's", "cyx is left alone");
 }
 
 #[cfg(unix)]

@@ -25,6 +25,7 @@ impl Workbench {
             .on_action(cx.listener(Self::mark_agent_account_limited))
             .on_action(cx.listener(Self::mark_agent_account_available))
             .on_action(cx.listener(Self::install_cyx))
+            .on_action(cx.listener(Self::install_codeyard_command))
             .on_action(cx.listener(Self::new_extension))
             .on_action(cx.listener(Self::toggle_full_screen))
             .on_action(cx.listener(Self::find_todos))

@@ -1004,7 +1004,12 @@ pub struct DialogView {
 impl Workbench {
     #[cfg(unix)]
     pub fn install_cyx_link_for_test(target: &std::path::Path, dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
-        super::cyx_glue::install_link(target, dirs)
+        super::cyx_glue::install_link(target, "cyx", dirs)
+    }
+
+    #[cfg(unix)]
+    pub fn install_command_link_for_test(target: &std::path::Path, name: &str, dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+        super::cyx_glue::install_link(target, name, dirs)
     }
 }
 

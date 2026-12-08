@@ -142,6 +142,7 @@ registry! {
     "agents.markAccountLimited" => wb::MarkAgentAccountLimited,
     "agents.markAccountAvailable" => wb::MarkAgentAccountAvailable,
     "explorer.toggleFilter" => crate::tree::ToggleFilter,
+    "workbench.installCodeyardCommand" => wb::InstallCodeyardCommand,
     "extensions.installCyx" => wb::InstallCyx,
     "extensions.newExtension" => wb::NewExtension,
     "workbench.toggleFullScreen" => wb::ToggleFullScreen,
