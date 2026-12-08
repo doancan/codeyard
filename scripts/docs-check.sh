@@ -114,8 +114,10 @@ if not toc or toc.group(1).split("\n") != want: fail("docs/user-guide.md: the ta
 cl = read("CHANGELOG.md")
 ver = re.search(r'^version = "([^"]+)"', read("Cargo.toml"), re.M).group(1)
 if f"## [{ver}]" not in cl: fail(f"CHANGELOG.md has no section for the current version {ver}")
-if "## [Unreleased]" not in cl: fail("CHANGELOG.md has no Unreleased section")
 heads = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", cl, re.M)
+# The next version is already the build's version and collects the changes (docs/releasing.md): a release tags a commit
+# whose signed rehearsal already ran, so the release itself changes no file the build reads.
+if not heads or heads[0] != ver: fail(f"CHANGELOG.md: the first section must be the current version {ver}")
 for h in heads:
     if not re.search(rf"^\[{re.escape(h)}\]: ", cl, re.M): fail(f"CHANGELOG.md: no link reference for {h}")
 gt = subprocess.run(["git", "tag"], capture_output=True, text=True)

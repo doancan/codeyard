@@ -1,9 +1,11 @@
 name: prebuild
-# The release files are built once, unsigned (release.yml as a dry run), and kept as artifacts. A release then finds the run that built
-# its exact commit (scripts/find-prebuilt.sh) and signs, notarizes and publishes those files instead of compiling everything again.
+# The release files are built, signed and notarized once per push to develop (release.yml as a signed dry run), every release
+# check runs on them, and they are kept as artifacts. A tag then finds the run of its exact commit (scripts/find-prebuilt.sh
+# --signed) and publishes those files: it builds and verifies nothing for the first time, so a release takes minutes.
 # They are built on every push to develop: a release can only use such a run (find-prebuilt.sh looks for push runs of the exact
 # commit), so a pull request's own prebuild would cost two runner-hours of macOS and Windows that no release could pick up.
-# Without such a run (a commit made straight on main, an expired run) the release builds as before.
+# Without such a run (a commit made straight on main, an expired run) a tag stops at once and says why, unless the repository
+# variable RELEASE_BUILD_ON_TAG is 'true': then it builds and verifies on the tag as before.
 on:
   push:
     branches: [develop]
@@ -26,3 +28,7 @@ jobs:
   build:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     uses: ./.github/workflows/release.yml
+    # A signed rehearsal: sign and notarize the macOS files and run every check a release runs, so a tag only publishes.
+    with:
+      notarize: true
+    secrets: inherit

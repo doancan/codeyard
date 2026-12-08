@@ -12,6 +12,11 @@ name: release
 # that built the same sources to reuse agents and macOS binaries. Signed Windows packages always use a fresh Windows build.
 on:
   workflow_call:
+    inputs:
+      # prebuild.yml sets it: every push to develop is a signed rehearsal, so a tag only publishes what it made.
+      notarize:
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
     # A push to main that changes the dependencies or this file runs the whole thing as a dry run (no tag, no release): it fills the
@@ -26,6 +31,10 @@ on:
         default: false
       rebuild:
         description: Build everything again instead of reusing the files of the prebuild run of the same sources
+        type: boolean
+        default: false
+      publish_rehearsal:
+        description: Do what a tag would (take this commit's signed rehearsal and check it for publication) without publishing
         type: boolean
         default: false
       authenticode:
@@ -123,6 +132,7 @@ jobs:
       - name: Resolve the Windows predecessor before building
         id: windows_predecessor
         env:
+          RELEASE_PREDECESSORS: ${{ github.ref_type == 'tag' || inputs.publish_rehearsal == true || (github.event_name == 'push' && inputs.notarize == true) }}
           CANDIDATE_VERSION: ${{ steps.version.outputs.value }}
           REHEARSAL_VERSION: ${{ inputs.windows_previous_version }}
           REHEARSAL_SHA256: ${{ inputs.windows_previous_sha256 }}
@@ -140,7 +150,8 @@ jobs:
           legacy = evidence["PRE_NATIVE_WINDOWS_PREDECESSORS"]
           raw_candidate = os.environ["CANDIDATE_VERSION"]
           candidate = parse(raw_candidate)
-          tagged = os.environ["GITHUB_REF_TYPE"] == "tag"
+          # The signed rehearsal of a develop push picks the predecessor as its tag will, so the tag can publish its evidence.
+          tagged = os.environ["RELEASE_PREDECESSORS"] == "true"
           version = os.environ["RELEASE_PREVIOUS_VERSION" if tagged else "REHEARSAL_VERSION"]
           digest = os.environ["RELEASE_PREVIOUS_SHA256" if tagged else "REHEARSAL_SHA256"]
           bootstrap = tagged and os.environ["BOOTSTRAP_VERSION"] == raw_candidate
@@ -178,6 +189,7 @@ jobs:
       - name: Resolve the macOS predecessor before building
         id: macos_predecessor
         env:
+          RELEASE_PREDECESSORS: ${{ github.ref_type == 'tag' || inputs.publish_rehearsal == true || (github.event_name == 'push' && inputs.notarize == true) }}
           CANDIDATE_VERSION: ${{ steps.version.outputs.value }}
           SIGNED_MACOS: ${{ github.ref_type == 'tag' || inputs.notarize == true }}
           REHEARSAL_VERSION: ${{ inputs.macos_previous_version }}
@@ -195,7 +207,8 @@ jobs:
           parse = evidence["release_version"]
           legacy = evidence["MACOS_PREDECESSORS"]
           candidate = parse(os.environ["CANDIDATE_VERSION"])
-          tagged = os.environ["GITHUB_REF_TYPE"] == "tag"
+          # The signed rehearsal of a develop push picks the predecessor as its tag will, so the tag can publish its evidence.
+          tagged = os.environ["RELEASE_PREDECESSORS"] == "true"
 
           def fail(message):
               raise SystemExit(f"::error::{message}")
@@ -300,6 +313,8 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.find.outputs.run }}
+      # 'true' when run is a signed rehearsal whose files and evidence are published as they are (nothing is built here).
+      signed: ${{ steps.find.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
@@ -310,7 +325,9 @@ jobs:
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUIRE_EXACT_PREBUILD: ${{ github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true }}
+          REQUIRE_EXACT_PREBUILD: ${{ github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true || inputs.publish_rehearsal == true }}
+          BUILD_ON_TAG: ${{ vars.RELEASE_BUILD_ON_TAG == 'true' }}
+          PUBLISH_REHEARSAL: ${{ inputs.publish_rehearsal == true }}
         run: |
           git fetch --no-tags --depth=200 origin develop
           if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
@@ -319,6 +336,18 @@ jobs:
           fi
           args=()
           if [ "$REQUIRE_EXACT_PREBUILD" = true ]; then args+=(--exact-revision); fi
+          if { [ "$GITHUB_REF_TYPE" = tag ] || [ "$PUBLISH_REHEARSAL" = true ]; } && [ "$BUILD_ON_TAG" != true ]; then
+            # A tag publishes a signed rehearsal of its commit (prebuild.yml on develop) and builds nothing: a release
+            # takes minutes, and no check runs for the first time on the tag.
+            run=$(scripts/find-prebuilt.sh "${args[@]}" --signed)
+            if [ -z "$run" ]; then
+              echo "::error::No green signed rehearsal of $GITHUB_SHA. Tag the develop commit whose prebuild run succeeded (rerun only its failed jobs when one was flaky), or set the repository variable RELEASE_BUILD_ON_TAG=true to build on the tag."
+              exit 1
+            fi
+            { echo "run=$run"; echo signed=true; } >> "$GITHUB_OUTPUT"
+            echo "Publishing the signed rehearsal of prebuild run $run"
+            exit 0
+          fi
           # Exit status 3 (the full CI run of these sources failed) stops the release here.
           run=$(scripts/find-prebuilt.sh "${args[@]}")
           echo "run=$run" >> "$GITHUB_OUTPUT"
@@ -382,7 +411,7 @@ jobs:
 
   macos:
     needs: [verify, prebuilt, agents-linux, agent-macos]
-    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.prebuilt.outputs.run != '' || (needs.agents-linux.result == 'success' && needs.agent-macos.result == 'success')) }}
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.prebuilt.outputs.signed != 'true' && (needs.prebuilt.outputs.run != '' || (needs.agents-linux.result == 'success' && needs.agent-macos.result == 'success')) }}
     # The repository variable MACOS_RUNNER, when set, names the runner of this job (a JSON list of labels, for example
     # ["self-hosted","macOS","ARM64"]): a maintainer's own Mac builds in a fraction of the time a hosted one does (docs/releasing.md).
     # Without it the job runs on a hosted runner as before.
@@ -1209,20 +1238,24 @@ jobs:
 
   live_sqlserver:
     name: Verify SQL Server against the release sources
-    needs: verify
-    if: github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true
+    needs: [verify, prebuilt]
+    if: needs.prebuilt.outputs.signed != 'true' && (github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true)
     uses: ./.github/workflows/live-sqlserver.yml
 
   # The only job that writes to the repository, and only once everything above succeeded.
   publish:
     needs: [verify, prebuilt, macos, macos_machine_audit, windows, windows_signed, live_sqlserver]
+    # A signed rehearsal already passed every check below in its own run; its files and evidence are checked again here.
     if: >-
-      ${{ !cancelled() && needs.verify.result == 'success' && needs.macos.result == 'success'
+      ${{ !cancelled() && needs.verify.result == 'success'
+          && (needs.prebuilt.outputs.signed == 'true' && needs.prebuilt.result == 'success'
+              && (vars.WINDOWS_AUTHENTICODE == 'false' || needs.windows_signed.result == 'success')
+            || needs.macos.result == 'success'
           && ((github.ref_type != 'tag' && inputs.notarize != true && inputs.authenticode != true)
               || needs.live_sqlserver.result == 'success')
           && ((github.ref_type != 'tag' && inputs.notarize != true) || needs.macos_machine_audit.result == 'success')
           && ((((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) && needs.windows_signed.result == 'success')
-              || (!((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) && (needs.windows.result == 'success' || needs.prebuilt.outputs.run != ''))) }}
+              || (!((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) && (needs.windows.result == 'success' || needs.prebuilt.outputs.run != '')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1230,9 +1263,10 @@ jobs:
       contents: write
     env:
       PREBUILT_RUN: ${{ needs.prebuilt.outputs.run }}
+      SIGNED_REHEARSAL: ${{ needs.prebuilt.outputs.signed == 'true' }}
     steps:
       - name: Require live SQL Server evidence for the release commit
-        if: github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true
+        if: needs.prebuilt.outputs.signed != 'true' && (github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true)
         env:
           SQLSERVER_REVISION: ${{ needs.live_sqlserver.outputs.revision }}
         run: |
@@ -1241,7 +1275,24 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+      # A signed rehearsal: publish the files it signed, notarized and verified, with the evidence of every check. The steps
+      # below check them again (checksums, the evidence bound to these exact archives, this commit and version).
+      - name: Take the files and evidence of the signed rehearsal
+        if: env.SIGNED_REHEARSAL == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          take() { gh run download "$PREBUILT_RUN" --repo "$GITHUB_REPOSITORY" --name "$1" --dir "$2"; }
+          take release-macos dist
+          take release-windows dist
+          take release-ssh-agents dist
+          take macos-database-verification database-evidence/macos
+          take macos-machine-audit-verification database-evidence/macos
+          take macos-database-upgrade-verification database-evidence/macos
+          take sqlserver-database-verification database-evidence/sqlserver
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: env.SIGNED_REHEARSAL != 'true'
         with:
           name: release-macos
           path: dist
@@ -1251,17 +1302,17 @@ jobs:
           name: release-windows-signed
           path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: github.ref_type == 'tag' || inputs.notarize == true
+        if: env.SIGNED_REHEARSAL != 'true' && (github.ref_type == 'tag' || inputs.notarize == true)
         with:
           name: macos-database-verification
           path: database-evidence/macos
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: github.ref_type == 'tag' || inputs.notarize == true
+        if: env.SIGNED_REHEARSAL != 'true' && (github.ref_type == 'tag' || inputs.notarize == true)
         with:
           name: macos-machine-audit-verification
           path: database-evidence/macos
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: github.ref_type == 'tag' || inputs.notarize == true
+        if: env.SIGNED_REHEARSAL != 'true' && (github.ref_type == 'tag' || inputs.notarize == true)
         with:
           name: macos-database-upgrade-verification
           path: database-evidence/macos
@@ -1271,18 +1322,18 @@ jobs:
           name: windows-database-verification
           path: database-evidence/windows
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true
+        if: env.SIGNED_REHEARSAL != 'true' && (github.ref_type == 'tag' || inputs.notarize == true || inputs.authenticode == true)
         with:
           name: sqlserver-database-verification
           path: database-evidence/sqlserver
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: env.WINDOWS_AUTHENTICODE != 'true' && env.PREBUILT_RUN == ''
+        if: env.SIGNED_REHEARSAL != 'true' && (env.WINDOWS_AUTHENTICODE != 'true' && env.PREBUILT_RUN == '')
         with:
           name: release-windows
           path: dist
       # A prebuild may supply unsigned Windows packages to an ordinary dry run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
-        if: env.WINDOWS_AUTHENTICODE != 'true' && env.PREBUILT_RUN != ''
+        if: env.SIGNED_REHEARSAL != 'true' && (env.WINDOWS_AUTHENTICODE != 'true' && env.PREBUILT_RUN != '')
         with:
           name: release-windows
           path: dist
@@ -1294,6 +1345,7 @@ jobs:
           path: notes
       # Both builds hash the same agents. Download the current run's copy even when a build reused a prebuild.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24
+        if: env.SIGNED_REHEARSAL != 'true'
         with:
           name: release-ssh-agents
           path: dist
@@ -1317,10 +1369,10 @@ jobs:
           [ "$(grep -c . SHA256SUMS.txt)" -ge 7 ] || { echo "expected at least the DMG, tar.gz, ZIP, setup EXE, RELEASE_NOTES.md and the two Linux agents"; exit 1; }
           ls -l
       - name: Bind signed Database Manager receipts to the release archives
-        if: github.ref_type == 'tag' || inputs.notarize == true || env.WINDOWS_AUTHENTICODE == 'true'
+        if: github.ref_type == 'tag' || inputs.notarize == true || env.WINDOWS_AUTHENTICODE == 'true' || env.SIGNED_REHEARSAL == 'true'
         env:
           APPLICATION_VERSION: ${{ needs.verify.outputs.application_version }}
-          EXPECT_MACOS_EVIDENCE: ${{ github.ref_type == 'tag' || inputs.notarize == true }}
+          EXPECT_MACOS_EVIDENCE: ${{ github.ref_type == 'tag' || inputs.notarize == true || needs.prebuilt.outputs.signed == 'true' }}
           MACOS_PREVIOUS_VERSION: ${{ needs.verify.outputs.macos_previous_version }}
           MACOS_PREVIOUS_SHA256: ${{ needs.verify.outputs.macos_previous_sha256 }}
           WINDOWS_PREVIOUS_VERSION: ${{ needs.verify.outputs.windows_previous_version }}
