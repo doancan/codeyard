@@ -75,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After connecting to an SSH host with no folder chosen yet, closing the folder picker left keys and commands with nowhere to go; they now reach the window.
 - Database Manager: the audit journal of approved server writes gave up after half a second when other writes held it, so a busy queue of writes could fail to be recorded; it now waits up to 10 seconds with a growing pause and syncs its folder outside the lock.
 - Database Manager: a SQLite query that hits its time limit says *The query reached its 300 second limit.* (5 seconds for table pages) instead of a bare "interrupted", and a SQLite file that is not a database, encrypted, unreadable, read-only, locked by another program or damaged gets a plain explanation instead of SQLite's error text. Long SQLite queries that can be cancelled get 300 seconds instead of 5.
 - Database Manager: a search or filter whose text holds a NUL character or is too long says why it was refused instead of doing nothing.
