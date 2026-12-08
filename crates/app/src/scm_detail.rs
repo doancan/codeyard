@@ -79,6 +79,21 @@ impl ScmPanel {
                                     .child(icon("clock", 12., p.text_muted))
                                     .child(crate::git::short_ago(&commit.when)),
                             )
+                            .when_some(d.and_then(|d| d.signature.badge()), |row, (label, tip, warn)| {
+                                let tip: SharedString = tip.into();
+                                row.child(
+                                    div()
+                                        .id("scm-detail-signature")
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(theme::SPACE[1]))
+                                        .text_color(c(if warn { p.danger } else { p.text_muted }))
+                                        .child(icon(if warn { "alert" } else { "lock" }, 12., if warn { p.danger } else { p.text_muted }))
+                                        .child(label)
+                                        .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("scm-detail-hash")
