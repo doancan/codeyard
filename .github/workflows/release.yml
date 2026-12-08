@@ -416,7 +416,7 @@ jobs:
     # ["self-hosted","macOS","ARM64"]): a maintainer's own Mac builds in a fraction of the time a hosted one does (docs/releasing.md).
     # Without it the job runs on a hosted runner as before.
     runs-on: ${{ vars.MACOS_RUNNER && fromJSON(vars.MACOS_RUNNER) || 'macos-latest' }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     permissions:
       actions: read
       contents: read
