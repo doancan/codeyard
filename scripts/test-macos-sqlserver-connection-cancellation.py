@@ -49,15 +49,23 @@ def verify_prelogin(peer):
 
 
 def desktop_steps(port, password):
-    attempt = [
-        "ax-click:Database connections…", "ax-click:New SQL Server connection…", "ax-check:SQL Server address",
-        f"type:reader@127.0.0.1:{port} fixture", "key:enter",
-        "ax-click:Use system trust store", "ax-check:Database password",
-        f"type:{password}", "key:enter", "ax-check:Connecting to the database…",
-        "ax-click:Cancel database operation", "ax-check:Database operation cancelled.",
-        "ax-check:Database connections…",
+    # "New SQL Server connection…" opens the connection form. Fill it once, then connect and cancel twice: the second
+    # attempt proves a cancelled connection leaves the form ready to try again.
+    fill = [
+        "ax-click:Database connections…", "ax-click:New SQL Server connection…", "ax-check:New database connection",
+        # The form opens on the connection name; text fields take no click, so Tab walks to each one.
+        "key:tab", "type:127.0.0.1", "ax-check:Host|127.0.0.1",
+        "key:tab", "key:end backspace backspace backspace backspace", f"type:{port}", f"ax-check:Port|{port}",
+        "key:tab", "type:fixture", "ax-check:Database|fixture",
+        "key:tab", "type:reader", "ax-check:Username|reader",
+        "ax-click:Enter password…", "ax-check:Database password", f"type:{password}", "key:enter",
     ]
-    return ";".join(["Database Manager", *attempt, *attempt, "ax-done"])
+    attempt = [
+        "ax-click:Connect without saving", "ax-check:Connecting to the database…",
+        "ax-click:Cancel database operation", "ax-check:Database operation cancelled.",
+    ]
+    close = ["ax-click:Cancel", "ax-check:Database connections…"]
+    return ";".join(["Database Manager", *fill, *attempt, *attempt, *close, "ax-done"])
 
 
 def observe_cancelled_attempt(listener):
