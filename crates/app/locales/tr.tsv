@@ -5870,3 +5870,15 @@ Reword commit {}	{} commit'inin mesajını değiştir
 ↵ for a new line, ⌘↵ to reword, Esc to cancel	Yeni satır için ↵, değiştirmek için ⌘↵, vazgeçmek için Esc
 Reword	Değiştir
 Message of the commit	Commit mesajı
+signer: {}	imzalayan: {}
+Verified	Doğrulandı
+Good signature{}	Geçerli imza{}
+Signed	İmzalı
+Good signature{}, from a key that is not trusted (for SSH: not in gpg.ssh.allowedSignersFile)	Geçerli imza{}, ancak anahtar güvenilir değil (SSH için: gpg.ssh.allowedSignersFile içinde yok)
+Expired	Süresi dolmuş
+Good signature{}, but it or its key has expired	Geçerli imza{}, ancak imzanın ya da anahtarın süresi dolmuş
+Revoked	İptal edilmiş
+Signed{} with a revoked key	İptal edilmiş bir anahtarla imzalanmış{}
+Bad signature	Geçersiz imza
+The signature{} does not match the commit	İmza{} commit ile eşleşmiyor
+Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	İmzalı, ancak burada doğrulanamıyor: anahtar yok (SSH için gpg.ssh.allowedSignersFile ayarlayın)

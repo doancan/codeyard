@@ -293,6 +293,7 @@ Backup file {}
 Backup frequency	
 Backup source	
 Backup · {}	
+Bad signature	
 Bare repository	
 Before	
 Before switching to {}	
@@ -1529,6 +1530,7 @@ Expand all results
 Expected KEY=value	
 Expected a cargo test command	
 Expected “{}”	
+Expired	
 Explain error {}	
 Explain query	
 Explain selection	
@@ -1852,6 +1854,9 @@ Go: Previous Change
 Go: Previous Problem	
 Go: Symbol in File…	
 Go: Symbol in Workspace…	
+Good signature{}	
+Good signature{}, but it or its key has expired	
+Good signature{}, from a key that is not trusted (for SSH: not in gpg.ssh.allowedSignersFile)	
 Graph	
 Graph starts with every branch	
 Group by	
@@ -3341,6 +3346,7 @@ Reviewed SQL statement
 Reviewed edits applied.	
 Reviewed edits applied. Reload the table to see the new values.	
 Review…	
+Revoked	
 Reword	
 Reword commit {}	
 Reworded {}	
@@ -3734,6 +3740,9 @@ Sign in to this account…
 Sign in to view usage	
 Signature help	
 Signature not verified: the token is only decoded, not checked	
+Signed	
+Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	
+Signed{} with a revoked key	
 Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.	
 Signing the commit failed: gpg is not installed or not on PATH. Install it, point gpg.program at it, sign with SSH (gpg.format ssh), or turn commit.gpgsign off.	
 Signing the commit failed: ssh-keygen could not use the SSH key. Add the key to ssh-agent (on macOS: ssh-add --apple-use-keychain with the private key) so its passphrase is not asked for, and check that user.signingkey names that key.	
@@ -4277,6 +4286,7 @@ The settings folder is gone. Nothing was changed.
 The shared connection was stale. Try again.	
 The shell has exited	
 The shell may run each line as soon as it arrives.	
+The signature{} does not match the commit	
 The source and the target are on different disks.	
 The source table could not be read for transfer.	
 The staged values exceed 1 MiB. Remove a change and try again.	
@@ -4657,6 +4667,7 @@ Values: a number from {} to {}
 Values: {}	
 Variables	
 Variables are not supported	
+Verified	
 Verified SQLite backup saved to {}.	
 Verified archive size {} bytes	
 Verified {} backup saved to {}.	
@@ -5110,6 +5121,7 @@ server downloading agent
 setting	
 settings.jsonc already has the Rust setup.	
 settings.jsonc has no Rust setup to reset.	
+signer: {}	
 size differs	
 skipped	
 source	

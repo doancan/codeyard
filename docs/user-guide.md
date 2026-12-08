@@ -593,7 +593,9 @@ GitHub, the card has links to the commit and, if its subject names one (`Merge p
 to the pull request; the card stays open while the pointer is on it, so the links can be clicked. The changes are read when
 the card shows, once per commit, so scrolling through the graph runs no Git commands. The files are under the graph when you
 click a commit, which is also the way to reach them from the keyboard. Click a commit for its message, files and `+/−` counts below
-the graph (click a file for its diff; double-click for the file list). Right-click for copy hash,
+the graph (click a file for its diff; double-click for the file list). A signed commit shows what git says of its signature
+there: *Verified* (with the signer in the tooltip), *Signed* when the key is not trusted or cannot be checked here (an SSH
+signature needs `gpg.ssh.allowedSignersFile`), and *Expired*, *Revoked* or *Bad signature* in red. Right-click for copy hash,
 create branch or tag here, checkout (detached), cherry-pick, revert and reset (a cherry-pick or revert that conflicts is
 undone, never left half done; for a merge commit the first parent is the mainline). Before a reset Codeyard counts the
 commits that leave the branch: a hard reset always asks and says how many leave, how many exist on no other branch, tag

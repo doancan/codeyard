@@ -344,6 +344,74 @@ pub struct CommitDetail {
     /// Full message including the subject line.
     pub message: String,
     pub files: Vec<FileChange>,
+    pub signature: Signature,
+}
+
+/// What git says of a commit's signature (`%G?`), with the signer (`%GS`) when there is one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Signature {
+    #[default]
+    Unsigned,
+    /// `G`: good, from a trusted key.
+    Good(String),
+    /// `U`: good, but the key is not trusted (or, for SSH, not in `gpg.ssh.allowedSignersFile`).
+    Untrusted(String),
+    /// `X`, `Y`: good, but the signature or the key has expired.
+    Expired(String),
+    /// `R`: made with a revoked key.
+    Revoked(String),
+    /// `B`: the signature does not match the commit.
+    Bad(String),
+    /// `E`, or `N` on a commit that carries a signature: it cannot be checked here (no key, no `allowedSignersFile`, no gpg).
+    Unverifiable,
+}
+
+impl Signature {
+    /// From `%G?␟%GS` and whether the commit object has a `gpgsig` header.
+    pub fn parse(out: &str, carries_signature: bool) -> Signature {
+        let (code, signer) = out.trim_end_matches('\n').split_once('\x1f').unwrap_or((out.trim(), ""));
+        let signer = signer.trim().to_string();
+        match code.trim() {
+            "G" => Signature::Good(signer),
+            "U" => Signature::Untrusted(signer),
+            "X" | "Y" => Signature::Expired(signer),
+            "R" => Signature::Revoked(signer),
+            "B" => Signature::Bad(signer),
+            "E" => Signature::Unverifiable,
+            _ if carries_signature => Signature::Unverifiable,
+            _ => Signature::Unsigned,
+        }
+    }
+
+    /// The badge text, its tooltip, and whether it is a warning.
+    pub fn badge(&self) -> Option<(String, String, bool)> {
+        use crate::i18n::{t, tf};
+        let who = |s: &str| if s.is_empty() { String::new() } else { format!(" ({})", tf("signer: {}", &[&s])) };
+        Some(match self {
+            Signature::Unsigned => return None,
+            Signature::Good(s) => (t("Verified").into(), tf("Good signature{}", &[&who(s)]), false),
+            Signature::Untrusted(s) => {
+                (t("Signed").into(), tf("Good signature{}, from a key that is not trusted (for SSH: not in gpg.ssh.allowedSignersFile)", &[&who(s)]), false)
+            }
+            Signature::Expired(s) => (t("Expired").into(), tf("Good signature{}, but it or its key has expired", &[&who(s)]), true),
+            Signature::Revoked(s) => (t("Revoked").into(), tf("Signed{} with a revoked key", &[&who(s)]), true),
+            Signature::Bad(s) => (t("Bad signature").into(), tf("The signature{} does not match the commit", &[&who(s)]), true),
+            Signature::Unverifiable => {
+                (t("Signed").into(), t("Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)").into(), false)
+            }
+        })
+    }
+}
+
+/// The signature of `hash`. Checking costs a few milliseconds, so it is read for one commit at a time.
+pub fn commit_signature(host: &dyn Host, root: &str, hash: &str) -> Signature {
+    let carries = crate::git::git_ok(host, root, &["cat-file", "commit", hash])
+        .map(|raw| raw.split("\n\n").next().unwrap_or("").lines().any(|l| l.starts_with("gpgsig ") || l.starts_with("gpgsig-sha256 ")))
+        .unwrap_or(false);
+    if !carries {
+        return Signature::Unsigned;
+    }
+    crate::git::git_ok(host, root, &["show", "-s", "--format=%G?%x1f%GS", hash]).map_or(Signature::Unverifiable, |out| Signature::parse(&out, true))
 }
 
 impl CommitDetail {
@@ -364,6 +432,7 @@ pub fn parse_detail_head(out: &str, hash: &str) -> CommitDetail {
         parents: parents.split_whitespace().map(str::to_string).collect(),
         message: f.next().unwrap_or("").trim().to_string(),
         files: Vec::new(),
+        signature: Signature::Unsigned,
     }
 }
 
@@ -398,6 +467,7 @@ pub fn parse_changes(out: &str) -> Vec<FileChange> {
 pub fn commit_detail(host: &dyn Host, root: &str, hash: &str) -> Result<CommitDetail, String> {
     let head = crate::git::git_ok(host, root, &["show", "-s", "--date=format:%Y-%m-%d %H:%M", "--format=%an%x1f%ae%x1f%ad%x1f%P%x1f%B", hash])?;
     let mut d = parse_detail_head(&head, hash);
+    d.signature = commit_signature(host, root, hash);
     d.files =
         parse_changes(&crate::git::git_ok(host, root, &["-c", "core.quotepath=off", "show", "--raw", "--numstat", "--format=", "-M", "--first-parent", hash])?);
     Ok(d)
@@ -1181,6 +1251,49 @@ mod stash_tests {
         assert!(!run(&["stash", "list"]).unwrap().is_empty(), "the stash exists");
         let subjects: Vec<String> = log(&host, &root, 50, Scope::All).unwrap().into_iter().map(|c| c.subject).collect();
         assert_eq!(subjects, ["base"], "only history is drawn: {subjects:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+
+    #[test]
+    fn signature_codes_are_read_as_git_means_them() {
+        assert_eq!(Signature::parse("G\x1fme@x\n", true), Signature::Good("me@x".into()));
+        assert_eq!(Signature::parse("U\x1fme@x", true), Signature::Untrusted("me@x".into()));
+        assert_eq!(Signature::parse("Y\x1f", true), Signature::Expired(String::new()));
+        assert_eq!(Signature::parse("B\x1fx", true), Signature::Bad("x".into()));
+        assert_eq!(Signature::parse("N\x1f", true), Signature::Unverifiable, "signed, but nothing here can check it");
+        assert_eq!(Signature::parse("N\x1f", false), Signature::Unsigned);
+        assert!(Signature::Unsigned.badge().is_none());
+        assert!(Signature::Bad("x".into()).badge().unwrap().2, "a bad signature is a warning");
+    }
+
+    /// A real SSH-signed commit: "Signed" (cannot be checked) without an allowed-signers file, "Verified" with one.
+    #[test]
+    fn an_ssh_signed_commit_is_verified_with_allowed_signers() {
+        let Some((dir, run)) = crate::git::repo_for_test("graph-signature") else { return };
+        let key = dir.join("key");
+        let made = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "signer@test", "-f"]).arg(&key).output();
+        if !made.is_ok_and(|o| o.status.success()) {
+            return; // no ssh-keygen here
+        }
+        let host = host::local();
+        let root = dir.to_string_lossy().into_owned();
+        let unsigned = run(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        assert_eq!(commit_detail(&host, &root, &unsigned).unwrap().signature, Signature::Unsigned);
+        run(&["config", "gpg.format", "ssh"]).unwrap();
+        run(&["config", "user.signingkey", key.to_str().unwrap()]).unwrap();
+        run(&["commit", "-q", "-S", "--allow-empty", "-m", "signed"]).expect("ssh signing works");
+        let signed = run(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        assert_eq!(commit_detail(&host, &root, &signed).unwrap().signature, Signature::Unverifiable);
+        let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+        let allowed = dir.join("allowed");
+        std::fs::write(&allowed, format!("signer@test {public}")).unwrap();
+        run(&["config", "gpg.ssh.allowedSignersFile", allowed.to_str().unwrap()]).unwrap();
+        assert_eq!(commit_detail(&host, &root, &signed).unwrap().signature, Signature::Good("signer@test".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
