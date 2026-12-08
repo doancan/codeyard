@@ -7,8 +7,8 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperati
 use rusqlite::{Connection, ToSql, Transaction, params_from_iter};
 
 use super::{
-    Error, InspectablePreview, MAX_SQL_BYTES, Preview, Relation, RelationKind, RetainedCells, authorize_read, collect_preview, open_read_only,
-    quote_identifier, require_relation, validate_preview_sql,
+    Error, InspectablePreview, MAX_SQL_BYTES, Preview, QUERY_TIMEOUT, Relation, RelationKind, RetainedCells, authorize_read, collect_preview, name_deadline,
+    open_read_only, quote_identifier, require_relation, validate_preview_sql,
 };
 
 /// Maximum number of rows returned for one relation page.
@@ -83,6 +83,10 @@ pub fn sqlite_inspectable_relation_page(path: &Path, relation: &Relation, reques
 }
 
 fn relation_page(path: &Path, relation: &Relation, request: &BrowseRequest, exact: Option<&mut RetainedCells>) -> Result<Preview, Error> {
+    name_deadline(relation_page_until_deadline(path, relation, request, exact), QUERY_TIMEOUT)
+}
+
+fn relation_page_until_deadline(path: &Path, relation: &Relation, request: &BrowseRequest, exact: Option<&mut RetainedCells>) -> Result<Preview, Error> {
     let offset = request
         .page
         .checked_mul(DEFAULT_RELATION_PAGE_SIZE as u32)

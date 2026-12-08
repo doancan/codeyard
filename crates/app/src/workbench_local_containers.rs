@@ -10,6 +10,8 @@ mod cluster;
 mod domains;
 #[path = "workbench_runtime_image.rs"]
 mod image_detail;
+#[path = "workbench_runtime_inventory.rs"]
+mod inventory;
 #[path = "workbench_runtime_login.rs"]
 mod login;
 #[path = "workbench_runtime_panes.rs"]
@@ -28,6 +30,7 @@ mod usb;
 mod vm_settings;
 use crate::a11y_controls::{Control, click_on};
 use crate::input::TextField;
+use inventory::{Inventory, InventoryColumn, Row};
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use std::io::Read;
@@ -66,137 +69,6 @@ impl Section {
             Self::Builds => crate::i18n::t("Builds"),
             Self::Kubernetes => "Kubernetes",
             Self::Usb => "USB",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum InventoryColumn {
-    #[default]
-    Name,
-    State,
-    Ports,
-    Size,
-    Created,
-}
-impl InventoryColumn {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Name => crate::i18n::t("Name"),
-            Self::State => crate::i18n::t("Status"),
-            Self::Ports => crate::i18n::t("Ports"),
-            Self::Size => crate::i18n::t("Disk size"),
-            Self::Created => crate::i18n::t("Created"),
-        }
-    }
-    fn compare(self, a: &Row, b: &Row) -> std::cmp::Ordering {
-        match self {
-            Self::Name => a.name.cmp(&b.name),
-            Self::State => a.state.cmp(&b.state),
-            Self::Ports => a.ports.cmp(&b.ports),
-            Self::Size => a.allocated_bytes.cmp(&b.allocated_bytes),
-            Self::Created => a.created.cmp(&b.created),
-        }
-    }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Inventory {
-    #[serde(default)]
-    finder_available: bool,
-    #[serde(rename = "ClusterID")]
-    cluster_id: Option<String>,
-    containers: Vec<Row>,
-    images: Vec<Row>,
-    volumes: Vec<Row>,
-    networks: Vec<Row>,
-    #[serde(default)]
-    builds: Vec<builds::Build>,
-    build_history_error: Option<String>,
-    default_builder: Option<String>,
-    builder_setting_error: Option<String>,
-    build_cache_bytes: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Row {
-    #[serde(default, rename = "USBTarget")]
-    usb_target: bool,
-    #[serde(default, rename = "USBPorts")]
-    usb_ports: Vec<String>,
-    #[serde(rename = "ID")]
-    id: String,
-    name: String,
-    detail: String,
-    state: String,
-    exit_code: Option<i32>,
-    #[serde(default)]
-    created: String,
-    project: String,
-    #[serde(default)]
-    service: String,
-    #[serde(default)]
-    compose_files: Vec<String>,
-    #[serde(default)]
-    depends_on: Vec<String>,
-    #[serde(default)]
-    ports: Vec<String>,
-    #[serde(default)]
-    mounts: Vec<String>,
-    allocated_bytes: Option<u64>,
-    memory_bytes: Option<u64>,
-    #[serde(default, rename = "OOMKilled")]
-    oom_killed: bool,
-    #[serde(default)]
-    supports_exec: bool,
-    #[serde(default)]
-    paused: bool,
-    #[serde(default)]
-    bundled: bool,
-    #[serde(default)]
-    command: Vec<String>,
-    #[serde(default)]
-    working_dir: String,
-    #[serde(rename = "CPUPercent")]
-    cpu_percent: Option<f64>,
-    #[serde(default)]
-    used_by: Vec<String>,
-}
-
-impl Row {
-    fn web_url(&self, port: u16) -> String {
-        let dns_label =
-            |s: &str| !s.is_empty() && s.len() <= 63 && !s.starts_with('-') && !s.ends_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-        if dns_label(&self.service) && dns_label(&self.project) {
-            format!("http://{}.{}.localhost:{port}", self.service, self.project)
-        } else {
-            format!("http://127.0.0.1:{port}")
-        }
-    }
-
-    fn usage(&self) -> Option<String> {
-        let memory = self.memory_bytes?;
-        let ram = format!("{:.1} MiB RAM", memory as f64 / 1_048_576.0);
-        Some(match self.cpu_percent {
-            Some(cpu) => format!("{cpu:.1}% CPU · {ram}"),
-            None => ram,
-        })
-    }
-
-    fn state_label(&self) -> String {
-        if self.paused {
-            return crate::i18n::t("Paused").into();
-        }
-        if self.oom_killed {
-            return crate::i18n::t("Killed by the memory limit").into();
-        }
-        match (self.state.as_str(), self.exit_code) {
-            ("created", _) => crate::i18n::t("Not started").into(),
-            ("exited", Some(0)) => crate::i18n::t("Completed (exit 0)").into(),
-            ("exited", Some(code)) => crate::i18n::tf("Exited with code {}", &[&code]),
-            _ => super::container_browser_glue::state_label(&self.state),
         }
     }
 }

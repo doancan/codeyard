@@ -50,6 +50,19 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     if let Some(v) = r.bool("terminal.notifications") {
         s.terminal_notifications = v;
     }
+    if let Some(v) = r.bool("terminal.notificationSound") {
+        s.terminal_notification_sound = v;
+    }
+    if let Some(v) = r.strings("terminal.commands") {
+        // One line each (it is typed into the shell with Enter), no duplicates, in the order written.
+        let mut seen = std::collections::HashSet::new();
+        s.terminal_commands = v
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty() && !c.contains(['\n', '\r', '\0']) && seen.insert(c.clone()))
+            .take(crate::workbench::MAX_SAVED_COMMANDS)
+            .collect();
+    }
     if let Some(v) = r.choice("terminal.copyOnSelection", &["agents", "always", "off"]) {
         s.terminal_copy_on_selection = v;
     }

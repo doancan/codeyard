@@ -36,9 +36,7 @@ impl DatabasePage {
                         let id = tab.id;
                         let key = usize::try_from(id).unwrap_or(0);
                         let (name, glyph) = match &tab.kind {
-                            TabKind::Data(relation) => {
-                                (relation.name.clone(), if relation.kind == database::RelationKind::Table { "file-data" } else { "list" })
-                            }
+                            TabKind::Data(relation) => (relation.name.clone(), if relation.kind == database::RelationKind::Table { "table" } else { "list" }),
                             TabKind::Sql => (tab.state.sql.as_ref().map_or_else(|| "SQL".into(), |sql| format!("SQL {}", sql.number)), "code"),
                         };
                         let selected = current == Some(id);

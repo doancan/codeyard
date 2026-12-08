@@ -65,6 +65,7 @@ impl DatabasePage {
         session.sql.clear_error();
         let (id, token) = self.postgres.start_work(WorkKind::SqlScript(ScriptPhase::Processing));
         let cancellation = token.clone();
+        let started_at = std::time::Instant::now();
         let (on_start, started) = oneshot::channel();
         let task = self.spawn_sql_read(
             move || {
@@ -116,6 +117,9 @@ impl DatabasePage {
                                 })
                                 .collect();
                             session.install_script_results(owner, id, previews);
+                            if let Some(editor) = session.sql_editor_mut(owner) {
+                                editor.elapsed = Some(started_at.elapsed());
+                            }
                         }
                         Ok(driver::ScriptOutcome::Parameters(names)) => {
                             let active = session.sql_active() && session.sql.field.entity_id() == owner;
@@ -188,6 +192,7 @@ impl Session {
         editor.result_revision = editor.result_revision.wrapping_add(1);
         editor.result = Some(EditorResults::Script(Results { generation, active: 0, previews }));
         editor.grid.reset();
+        editor.elapsed = None;
         editor.clear_error();
     }
 }

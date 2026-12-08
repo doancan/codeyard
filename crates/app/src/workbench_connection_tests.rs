@@ -292,3 +292,22 @@ fn connecting_and_disconnecting_a_second_window_leaves_the_first_connected(cx: &
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn a_lost_connection_shows_a_bar_whose_reconnect_stays_in_this_window(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let tx = wb.update_in(cx, |wb, window, cx| pending(wb, "fixture", window, cx));
+    assert!(tx.send(Err(host::HostError::Disconnected("gone".into()))).is_ok());
+    settle(cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("connection-banner").is_some(), "the bar shows while the connection is down");
+    let windows = cx.update(|_, cx| cx.windows().len());
+    let again = wb.update_in(cx, |wb, window, cx| {
+        wb.reconnect_host(&ReconnectHost, window, cx);
+        matches!(&wb.remote.conn, Conn::Connecting { alias, .. } if alias == "fixture")
+    });
+    settle(cx);
+    assert!(again, "Reconnect connects this window again");
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), windows, "no second window for the same server");
+}

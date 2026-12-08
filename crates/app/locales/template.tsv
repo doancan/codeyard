@@ -53,6 +53,7 @@ A request is still being sent; wait for its answer first.
 A required destination column is missing a value.	
 A required index name is already in use on the target.	
 A row changed before the edit was applied. Discard the draft and refresh the table.	
+A saved command is one line.	
 A saved connection already uses this name.	
 A saved connection changed before the transfer. Compare the tables again.	
 A saved connection changed. Select the comparison again.	
@@ -64,7 +65,6 @@ A sync is running: try again when it is done.
 A table reported duplicate primary key values. Comparison was stopped.	
 A transfer is already running. Wait for it to finish or click it in the status bar to cancel.	
 A value is incompatible with its destination column.	
-A window for {} could not be opened.	
 A window supports up to {} editor groups.	
 Abort	
 Abort Merge	
@@ -120,7 +120,6 @@ Add comment
 Add comment…	
 Add dependency	
 Add filter…	
-Add project	
 Add remote	
 Add sort column…	
 Add the staged changes to the last commit (and give it the message above, if there is one)	
@@ -145,19 +144,14 @@ Adding remote…
 Adding worktree…	
 Advanced	
 After	
-Agent Mode: Next Project	
-Agent Mode: Next Project Needing Me	
-Agent Mode: Previous Project	
-Agent Mode: Show Diff	
-Agent Mode: Show Files	
-Agent Mode: Show Git	
-Agent Mode: Show Pull Requests	
-Agent mode	
-Agent mode lists up to {} projects; close one first.	
-Agent profiles are available in local windows.	
+Agent Account: {}…	
 Agents	
+Agents: Choose Session History…	
 Agents: Mark Account as Available	
 Agents: Mark Account as Limited	
+Agents: New Session	
+Agents: Resume Session…	
+Agents: Session Actions…	
 All	
 All Branches	
 All conflicts are resolved	
@@ -197,6 +191,7 @@ Another Git command is still running: try again when it is done.
 Another debug adapter	
 Another git process is using this repository. If none is running, a crash left {} behind: delete it and try again.	
 Another program is using it.	
+Another program is using the SQLite file. Try again when it finishes.	
 Another publisher now: {0}. The version you have came from {1}.	
 Another recovery operation is running. Try again when it finishes.	
 Answer the install sheet first.	
@@ -246,7 +241,6 @@ Attach
 Attach device…	
 Attach to a native process	
 Attach to {}	
-Attention	
 Aug	
 Auto (follow system)	
 Auto Forwarded	
@@ -258,7 +252,6 @@ Automatic forwarding stops at {} forwards: forward other ports by hand.
 Automatic pull failed: {}	
 Automatic pull is waiting: {}	
 Autosquash Fixup Commits	
-Available	
 BLOB {} bytes · 0x{}	
 Back	
 Back to SQL	
@@ -268,7 +261,6 @@ Back to audit filters
 Back to audit history	
 Back to database jobs	
 Back to differences	
-Back to editor	
 Back to grouping	
 Back to job run history	
 Back to recovery job	
@@ -341,6 +333,7 @@ CPU
 CPU history	
 CPU usage	
 CPU: {}. 100% equals one CPU core.	
+CSV	
 CSV file	
 Call Stack	
 Calls	
@@ -459,7 +452,6 @@ Check the connection, then try again.
 Check the path.	
 Check the permissions of the file and its folder, then try again.	
 Check the source and destination column mapping.	
-Check usage	
 Check whether the item is locked or protected, or choose another location.	
 Checked out #{} as pr-{}	
 Checked out {} (detached HEAD)	
@@ -509,7 +501,6 @@ Choose a file instead.
 Choose a filter column	
 Choose a folder on this computer…	
 Choose a previous query	
-Choose a project to start an agent.	
 Choose a regular SQLite file.	
 Choose a regular import file.	
 Choose a related record	
@@ -523,6 +514,7 @@ Choose a saved query to remove
 Choose a saved query to rename	
 Choose a saved query to update	
 Choose a saved target connection	
+Choose a session	
 Choose a sort column	
 Choose a staged change to remove	
 Choose a staged insert to edit	
@@ -543,7 +535,6 @@ Choose columns to show in the grid. Leave at least one selected.
 Choose connection to export	
 Choose destination…	
 Choose environment	
-Choose project…	
 Choose results with the same columns in the same order.	
 Choose schemas	
 Choose the SQLite value type	
@@ -566,6 +557,7 @@ Clear filter
 Clear filters	
 Clear recovery record	
 Clear reviewed changes	
+Clear search	
 Clear the picked lines (Escape)	
 Clear the row search to build a SELECT for this wide relation.	
 Clear the search	
@@ -590,16 +582,15 @@ Close (Esc)
 Close Editor	
 Close Others	
 Close Preview	
+Close Project	
 Close Saved	
 Close a data tab before opening another table or view.	
 Close a data tab before opening another.	
 Close a terminal first: at most {} can be open.	
 Close details	
 Close inspector	
-Close panel	
 Close schema comparison	
 Close tab {}	
-Close terminal	
 Close the other program, then try again.	
 Close the terminal?	
 Close to the Right	
@@ -669,6 +660,7 @@ Command
 Command Palette	
 Command Palette…	
 Command palette	
+Command to keep, e.g. claude	
 Command: {}	
 Comment added to {}.	
 Comment on {} (Markdown)	
@@ -775,6 +767,7 @@ Connection security
 Connection template exported.	
 Connection template imported.	
 Connection test passed.	
+Connection to {0} dropped. Reconnecting… (attempt {1})	
 Connections	
 Constraint	
 Constraint list is incomplete.	
@@ -803,7 +796,6 @@ Continue session
 Continue this session with {}?	
 Continue to export…	
 Continue transfer	
-Continue with {}	
 Continue with {}…	
 Continuing rebase…	
 Continuing…	
@@ -824,6 +816,7 @@ Copied {} item ({}) to {}|Copied {} items ({}) to {}
 Copied {} item.|Copied {} items.	
 Copied {} problem|Copied {} problems	
 Copied {} row as CSV.|Copied {} rows as CSV.	
+Copied {} row as {}.|Copied {} rows as {}.	
 Copied {}.	
 Copied “{}” ({}) to {}	
 Copied: {}	
@@ -876,6 +869,7 @@ Copy to the left
 Copy to the right	
 Copy value	
 Copy visible logs	
+Copy {} row as…|Copy {} rows as…	
 Copy “{0}” to {1}?	
 Copying files here has to wait: the connection dropped and is reconnecting.	
 Copying files here has to wait: the connection is still being set up.	
@@ -949,6 +943,7 @@ Could not reach {}: check the network connection and try again
 Could not read Docker environments: {}	
 Could not read a consistent table snapshot.	
 Could not read containers: {}	
+Could not read saved connections, so jobs that use them may be missing.	
 Could not read saved transfer jobs.	
 Could not read scheduled backup jobs.	
 Could not read the SQLite schema. {}	
@@ -1095,6 +1090,14 @@ Database password
 Database restore	
 Database write audit history	
 Database {} was created. The restore is incomplete. {}	
+Database: Cancel Running Query	
+Database: Clear Filters	
+Database: Copy Selected Rows	
+Database: Copy Selected Rows As…	
+Database: Filter Rows…	
+Database: Refresh Data	
+Database: Refresh Schema	
+Database: Search Rows…	
 Date and time	
 Days	
 Deactivate Breakpoints	
@@ -1220,7 +1223,6 @@ Developer: Restart Language Servers
 Development	
 Diagnostic copied	
 Diagnostics copied. Nothing was sent anywhere: paste them where you want to share them.	
-Diff	
 Diff view side by side (off: inline)	
 Direct connection	
 Direct connection with client certificate	
@@ -1247,6 +1249,7 @@ Disconnect
 Disconnect from {}	
 Disconnect the container before disabling the container module. Your open files are kept.	
 Disconnected USB device	
+Disconnected from {}. Reconnect to go on where you left off: files, terminals and ports come back.	
 Discovering containers…	
 Disk I/O total	
 Disk and network activity	
@@ -1298,7 +1301,6 @@ Downloading the {0} dictionary (about {1} MB)…
 Downloading works with a connected SSH host: connect first (⌃R).	
 Downloads folder unavailable	
 Download…	
-Draft	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
@@ -1684,6 +1686,7 @@ Focus Right Editor Group
 Fold	
 Fold All	
 Fold line {}	
+Fold this group	
 Folded {0} fixup commit|Folded {0} fixup commits	
 Folder for build output (empty: the project's own target folder)	
 Folder to clone into	
@@ -1734,7 +1737,6 @@ Generated migration SQL
 Generation expression	
 Get Pre-releases	
 Get only releases of this extension from now on	
-Git	
 Git could not sign in to {}. Set up credentials (credential helper, SSH key or `gh auth login`) and try again	
 Git does not trust this folder because another user owns it. If you trust it, run: git config --global --add safe.directory {}	
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
@@ -1828,12 +1830,14 @@ Go to File…
 Go to Implementations	
 Go to Line/Column (⌃G)	
 Go to Line…	
+Go to Project…	
 Go to References	
 Go to Symbol in Editor…	
 Go to Symbol in File…	
 Go to Symbol in Workspace…	
 Go to Type Definition	
 Go to a line in this file	
+Go to a project	
 Go to a symbol in the workspace	
 Go to a symbol in this file	
 Go to file	
@@ -2109,7 +2113,6 @@ Last successful backup {}
 Last transfer attempt {}	
 Last trap	
 Last trap: {}	
-Last updated {} UTC	
 Last updated {} s ago	
 Later	
 Latest 300 lines; refreshed with resource snapshots.	
@@ -2136,7 +2139,6 @@ Lifecycle: {}
 Light	
 Lightweight editing, on this machine or over SSH.	
 Limit reached	
-Limit reached · {}	
 Line Numbers	
 Line endings for this file (applied on save)	
 Line height in pixels	
@@ -2222,6 +2224,7 @@ Mark prompts, commands and the folder in zsh, bash, fish and PowerShell
 Mark {} as resolved	
 Markdown	
 Markdown preview	
+Markdown table	
 Markdown: Open Preview	
 Market	
 Match Case	
@@ -2353,13 +2356,14 @@ New database password
 New name	
 New name of the profile	
 New name of the remote	
-New session	
-New terminal	
+New {} Session	
 New {} database name	
 Newer versions of extensions from a registry: install (by themselves; versions that run code 48 hours after they are published; a version that asks for more permissions waits for your OK), notify (shown in the Extensions view; you install them) or off (nothing is downloaded until you ask). A withdrawn version is still replaced and a revoked one still stopped. Your own settings only; a folder cannot change it	
 Next	
 Next Match	
 Next Problem	
+Next Project	
+Next Project Needing Me	
 Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap, {} GiB minimum root disk	
 Next backup {}	
 Next change	
@@ -2396,6 +2400,7 @@ No cherry-pick or revert is in progress.
 No code extension is installed and enabled.	
 No code lens on this line	
 No columns reported.	
+No command is saved yet.	
 No comment syntax for this file type	
 No commit among the latest {} matches.	
 No commit matches.	
@@ -2436,6 +2441,7 @@ No file “{}” in this project
 No files changed	
 No files in this folder	
 No folder is open.	
+No folder yet	
 No foreign keys are visible for this relation.	
 No forwarded port has a page to open.	
 No git changes to revert	
@@ -2458,7 +2464,6 @@ No macro at the cursor
 No matches	
 No matches in this file any more.	
 No matching folders	
-No matching sessions	
 No matching tables or views	
 No matching tables.	
 No merge conflicts in this file	
@@ -2470,7 +2475,9 @@ No named volumes
 No notifications	
 No one else has authored a commit in this repository yet.	
 No open pull requests.	
-No other account is free.	
+No other project is open.	
+No other project needs you.	
+No other project was open when Codeyard last quit.	
 No outgoing calls found	
 No outline for this file type.	
 No output yet. Language server logs appear here.	
@@ -2487,7 +2494,6 @@ No problems.
 No problems. Language servers start when you open a file.	
 No profiles or shells were found on this machine.	
 No project networks	
-No projects are open here.	
 No published ports	
 No published version matches the requirement	
 No quick fixes here	
@@ -2530,7 +2536,6 @@ No task is running.
 No tasks found. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	
 No terminal is in front in the editor area.	
 No terminal profiles yet: add them under terminal.profiles in settings.jsonc.	
-No terminal yet. Press + to open one.	
 No test at the cursor: put it inside a test function.	
 No tests found for this file type.	
 No tests found. Tests are read from Rust, Go, Python and JavaScript test files.	
@@ -2546,6 +2551,7 @@ No view is in the secondary side bar. Use View: Move View to Secondary Side Bar.
 No workspace file is open.	
 No workspace file is open. Use File: Save Workspace As… to create one.	
 No worktrees found.	
+No {} session in this project yet.	
 Node.js program	
 None	
 None in this session.	
@@ -2563,6 +2569,7 @@ Not changed (cancelled): {}
 Not changed: {0} ({1})	
 Not compared	
 Not connected yet	
+Not connected: {}	
 Not deleted: {}	
 Not forwarded	
 Not in a git repository	
@@ -2601,6 +2608,7 @@ Nothing to show for the item at the cursor
 Nothing to stage in these lines	
 Nothing to unstage in these lines	
 Nothing to update: the requirements are current.	
+Nothing was copied: {} value is only partly loaded, and JSON or SQL would change it. Copy as CSV or TSV instead.|Nothing was copied: {} values are only partly loaded, and JSON or SQL would change them. Copy as CSV or TSV instead.	
 Nothing was installed. Run the command again with --accept-permissions to grant these, or install it from the Extensions view.	
 Nothing was installed. This release isn't signed, so Codeyard can't verify it.	
 Nothing was installed. What the update server sent didn't match the signed checksums, so Codeyard discarded it.	
@@ -2649,7 +2657,6 @@ Only this host's entry is removed. The previous file is kept as config.codeyard-
 Only trust folders from people you know: what you trust can run programs on the computer that holds it, with your rights.	
 Opacity	
 Open	
-Open /usage in the agent terminal for current limits.	
 Open Changes	
 Open Crash Reports Folder	
 Open Editors	
@@ -2692,6 +2699,7 @@ Open a folder first: project settings live in it.
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	
 Open a folder first; folders are added to it.	
 Open a folder in a Linux distribution	
+Open a folder of this computer first.	
 Open a folder on {}	
 Open a folder that is a Git repository first.	
 Open a folder to debug it.	
@@ -2737,7 +2745,6 @@ Open transfer job
 Open which worktree?	
 Open workspace Compose project	
 Open worktree in this window	
-Open {} in its own window	
 Open ~/.ssh/config	
 Open “{}”	
 Opening…	
@@ -2813,7 +2820,6 @@ Permissions
 Permissions: none.	
 Permissions: {}	
 Personal	
-Pick a changed file in Git to see its diff here.	
 Pick a file from the tree, or:	
 Pick a stash to apply	
 Pick a stash to drop	
@@ -2830,6 +2836,7 @@ Pinned
 Plain Text	
 Plan operators	
 Platform	
+Play a sound when a project starts waiting for you (macOS and Linux)	
 Play animation (Space)	
 Pop (apply and drop)	
 Pop Latest Stash	
@@ -2871,7 +2878,6 @@ Preferences: Reset Settings to Defaults…
 Preferences: Settings	
 Preparing change review…	
 Preparing row transfer SQL…	
-Preparing the session on the selected account…	
 Preserve case (⌥P)	
 Preserve case when replacing	
 Press Enter to apply	
@@ -2888,6 +2894,7 @@ Preview port (0: choose a free port automatically)
 Preview {}	
 Previous Match	
 Previous Problem	
+Previous Project	
 Previous change	
 Previous match (⇧↵)	
 Previous page	
@@ -2927,9 +2934,15 @@ Progress
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
 Project name	
 Project settings that start programs	
+Projects	
 Projects: Add Folder to Projects…	
 Projects: Edit Projects	
+Projects: Go to Project…	
+Projects: Next Project	
+Projects: Next Project Needing Me	
+Projects: Previous Project	
 Projects: Remove from Recent…	
+Projects: Reopen Last Projects	
 Projects: Switch Project… (Open Recent)	
 Proposed: {0} {1}, {2}.	
 Proposed: {0} {1}.	
@@ -3061,7 +3074,7 @@ Reconnecting to {0} (attempt {1})
 Reconnecting to {}… (attempt {})	
 Recover session	
 Recover this session into shared history?	
-Recoverable sessions	
+Recoverable session	
 Recovery job	
 Recovery jobs	
 Recovery jobs…	
@@ -3134,6 +3147,8 @@ Remove TLS client certificate
 Remove Worktree…	
 Remove a change before staging more than 50.	
 Remove a host	
+Remove a saved command	
+Remove a saved command first: the menu holds 20.	
 Remove a saved connection…	
 Remove blank lines at the end of a file when saving	
 Remove cell	
@@ -3141,6 +3156,7 @@ Remove column
 Remove connection	
 Remove control characters from pasted text	
 Remove dependency “{}”	
+Remove filter {}	
 Remove folder from workspace	
 Remove from Favorites	
 Remove from Recent	
@@ -3160,6 +3176,7 @@ Remove saved query?
 Remove saved query…	
 Remove sort column	
 Remove staged change…	
+Remove the NUL character: search and filter text cannot contain one.	
 Remove the containers and project networks for {}? Named volumes are kept.	
 Remove the saved record after checking the target. Confirmed changes stay in the database.	
 Remove this recovery job?	
@@ -3207,8 +3224,10 @@ Renamed {0} to {1}
 Rename…	
 Renaming {}…	
 Reopen Closed Editor	
+Reopen Last Projects	
 Reopen the active file with encoding…	
 Reopen with Encoding…	
+Reopen {} Project from Last Time|Reopen {} Projects from Last Time	
 Repair background scheduling	
 Replace	
 Replace (↵)	
@@ -3298,6 +3317,8 @@ Result
 Result {} of {}	
 Results	
 Results from previous SQL	
+Resume Agent Session…	
+Resume a {} session	
 Resume job	
 Resume log updates	
 Resume updates	
@@ -3380,6 +3401,7 @@ Run Test
 Run Tests in File	
 Run Without Debugging	
 Run a command	
+Run a saved command	
 Run again and export query results	
 Run and Debug	
 Run and Debug (⌃⇧D)	
@@ -3441,6 +3463,7 @@ Rust: View Syntax Tree
 SBOM saved to {}	
 SQL	
 SQL DEFAULT	
+SQL INSERT statements	
 SQL NULL	
 SQL NULL for {}	
 SQL changed. Run it again to review its parameters.	
@@ -3459,17 +3482,16 @@ SQL write complete
 SQL write status	
 SQLite backup and restore	
 SQLite backup and restore…	
+SQLite cannot open this file. Check that it still exists and that you can read it.	
 SQLite could not copy or verify the database. Check the source file.	
 SQLite recovery operation cancelled.	
 SQLite recovery timed out. Choose a destination and try again.	
 SQLite rejected these edits. Check the values, constraints, and file permissions.	
 SQLite source {}	
-SSH	
 SSH Hosts	
 SSH bastion alias	
 SSH bastion…	
 SSH host	
-SSH host {}	
 SSH via {}	
 SSH {0}: {1}. Docker must be installed and accessible to the SSH user on the remote host.	
 Same apart from whitespace	
@@ -3482,6 +3504,7 @@ Save File
 Save SBOM to Downloads	
 Save SQL draft…	
 Save Workspace As… needs a folder on this computer.	
+Save a Command…	
 Save another connection for this database engine to compare schemas.	
 Save another connection for this database engine to compare table data.	
 Save as	
@@ -3563,7 +3586,6 @@ Search log messages or timestamps…
 Search results	
 Search results are incomplete; rerun before replacing.	
 Search rows…	
-Search sessions…	
 Search settings	
 Search the Market	
 Search {}	
@@ -3598,7 +3620,6 @@ Select a debug configuration
 Select a file icon theme	
 Select a repository first	
 Select a row to open its details.	
-Select a session to continue, or start a new one.	
 Select a table to preview its changes.	
 Select a word and press ⌘D to add the next match as another cursor.	
 Select all matches (⌥↵)	
@@ -3637,11 +3658,8 @@ Server:
 Servers	
 Services	
 Session UTC offset	
-Session actions	
-Session actions for {}	
 Session time zone	
 Session time zone…	
-Sessions	
 Set	
 Set Label…	
 Set URL	
@@ -3668,6 +3686,7 @@ Shared sessions
 Shares the address, suggested environment and SSH alias. Each recipient chooses TLS trust and enters their own password.	
 Shell Command: Install codeyard Command in PATH	
 Shell for new terminals (empty: login shell)	
+Shorten the text to {} bytes or fewer; it is {} bytes now.	
 Show All	
 Show Changed Files…	
 Show Codeyard in Finder	
@@ -3678,6 +3697,7 @@ Show Information
 Show Installed	
 Show Only Failed Tests	
 Show Output	
+Show Projects	
 Show Stash…	
 Show Warnings	
 Show a color swatch next to #rrggbb values	
@@ -3712,6 +3732,7 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
+Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	
 Show the type of each step of a Rust method chain	
@@ -3837,7 +3858,6 @@ Start Debugging
 Start Debugging (F5)	
 Start Web Preview before copying its URL.	
 Start a debug session first (F5): the adapter says which exceptions it can break on.	
-Start a session to sign in or open Antigravity.	
 Start and Connect	
 Start and end of a slice must be numbers	
 Start cluster	
@@ -3891,12 +3911,10 @@ Stop a search after this many matches
 Stop cluster	
 Stop editing	
 Stop selected	
-Stop terminal	
 Stop the local container runtime and its running containers when Codeyard quits	
 Stopped	
 Stopped.	
 Stopping installation and cleaning temporary files…	
-Stopping {}…	
 Storage information is unavailable.	
 Store secrets in your keychain	
 String interpolation is not supported	
@@ -3932,6 +3950,8 @@ TLS · Custom CA
 TLS · System trust	
 TOML dates were turned into text.	
 TOML needs a table at the top level, but this document is a {}	
+TSV	
+TSV with headers	
 Tab Moves Focus	
 Tab actions	
 Tab and Shift+Tab move the focus out of the editor. Click to turn off.	
@@ -4001,10 +4021,13 @@ Terminal: Move Terminal into New Window
 Terminal: Move Terminals Back to Panel	
 Terminal: New	
 Terminal: New Terminal with Profile…	
+Terminal: Remove Saved Command…	
 Terminal: Rename…	
 Terminal: Reset Terminal	
 Terminal: Run Active File	
+Terminal: Run Saved Command…	
 Terminal: Run Selected Text	
+Terminal: Save Command…	
 Terminal: Scroll to Bottom	
 Terminal: Scroll to Top	
 Terminal: Select All	
@@ -4044,6 +4067,8 @@ The SQLite backup source changed or could not be verified. Select the source aga
 The SQLite copy failed integrity or foreign key verification.	
 The SQLite file changed while opening it. Try again.	
 The SQLite file changed. Open it again.	
+The SQLite file is damaged. Recover what it holds into a copy before reading it.	
+The SQLite file is read-only. Check its permissions, or open a copy you can change.	
 The SQLite file or table changed. Choose the import file again.	
 The SQLite recovery source changed. Reopen the database or select the backup again.	
 The SQLite source changed. Reselect the database file.	
@@ -4161,6 +4186,7 @@ The folder could not be read on the server: {}
 The folder is not empty and the server did not ask to delete what is in it.	
 The folder is not empty.	
 The folder it belongs in does not exist.	
+The folder no longer exists on this computer.	
 The folder of “{}” with its settings, keybindings and snippets is deleted. This cannot be undone.	
 The forward was not changed: {}. Back on {}	
 The full report is in the crash reports folder and stays on this computer. Help: Report Issue… opens a new issue with the version filled in.	
@@ -4222,9 +4248,11 @@ The query ends too early
 The query is nested too deeply	
 The query is too long	
 The query needs more work than allowed; narrow it down	
+The query reached its {} second limit.	
 The query returned no rows.	
 The query was edited: press Enter or Rerun to search for it.	
 The quoted value is not closed	
+The rail holds up to {} projects; close one first.	
 The recovery job or selected path changed. Open the jobs list again.	
 The refactoring failed, so everything it had done was taken back. Nothing was changed.	
 The referenced table is unavailable.	
@@ -4402,6 +4430,7 @@ This build produced no image to scan.
 This can't be undone.	
 This cancels future backups for this job.	
 This change removes the file: unstage the whole file instead	
+This command is already saved.	
 This computer	
 This container is paused or restarting. Resume it in Docker before connecting.	
 This copy isn't installed as an app, so download the new version yourself.	
@@ -4418,6 +4447,7 @@ This file has merge conflicts: resolve them first (Source Control marks it resol
 This file has no commits or saved copies yet.	
 This file is already on this computer. Use Save As instead.	
 This file is binary, so there is no line diff to show	
+This file is not a SQLite database, or it is encrypted.	
 This file is not in the repository.	
 This file is outside the open folder.	
 This file is outside the repository root	
@@ -4442,7 +4472,6 @@ This language server does not support outgoing calls
 This language server does not support subtypes	
 This language server does not support supertypes	
 This looks like a binary file, so it was not opened as text.	
-This project has no GitHub remote.	
 This pulls and pushes commits from and to “{}”.	
 This pulls commits from “{}”.	
 This pushes commits to “{}”.	
@@ -4480,7 +4509,6 @@ Toggle Sidebar
 Toggle Terminal	
 Toggle a break-on-exception filter	
 Toggle inline view	
-Tokens a Claude Code account may spend in five hours (0: not known); agent mode shows an account's use as a share of it	
 Too many files to preview ({}). Narrow the search.	
 Too many keys were offered. Give this host an IdentityFile and IdentitiesOnly yes in the SSH config.	
 Track which remote branch?	
@@ -4533,6 +4561,7 @@ Type a name from ~/.ssh/config or user@host
 Type a query and press Enter to search.	
 Type a query. Esc closes the bar.	
 Type into terminals	
+Type the command to keep, e.g. claude	
 Type the host and the client id, separated by a space.	
 Type {} to install it.	
 TypeScript {} · TypeScript Language Server {} · HTML/CSS {}	
@@ -4736,7 +4765,6 @@ View: Split Editor Up
 View: Switch Editor…	
 View: Testing	
 View: Toggle Activity Bar Visibility	
-View: Toggle Agent Mode	
 View: Toggle Breadcrumbs	
 View: Toggle Full Screen	
 View: Toggle Indent Guides	
@@ -4745,6 +4773,7 @@ View: Toggle Line Numbers
 View: Toggle Maximized Panel	
 View: Toggle Minimap	
 View: Toggle Panel	
+View: Toggle Projects	
 View: Toggle Render Whitespace	
 View: Toggle Secondary Side Bar	
 View: Toggle Sidebar	
@@ -4840,6 +4869,7 @@ YAML schema for {}
 You are connected to “{}”. Disconnect first.	
 You can restore it from the Trash.	
 You do not have permission to do that.	
+You do not have permission to read this SQLite file.	
 You have unsaved changes	
 You have {}	
 You have {}, the latest version.	
@@ -5232,7 +5262,6 @@ variable
 variable name, e.g. total (the program stops when it is written)	
 via the GitHub API	
 via the gh CLI	
-via the public GitHub API	
 via the public GitHub API (set GITHUB_TOKEN or use gh for private repositories and check results)	
 waiting for the connection to come back	
 when {}	
@@ -5320,7 +5349,6 @@ your words
 {0} {1}: I/O {2}, overhead {3}	
 {0} {1}: guest {2}	
 {0} · line {1}	
-{0} · resets {1} UTC	
 {0} · version {1}	
 {0} · version {1} · {2} license	
 {0} · {1}	
@@ -5395,6 +5423,7 @@ your words
 {} additional foreign keys are outside this diagram.	
 {} address	
 {} already exists. Choose another name.	
+{} already runs in this project; it is in the terminal list.	
 {} bookmark|{} bookmarks	
 {} bytes of output were lost while no window was attached	
 {} cannot be negated	
@@ -5506,6 +5535,7 @@ your words
 {} match|{} matches	
 {} migration item omitted from this view|{} migration items omitted from this view	
 {} min read	
+{} min {} s	
 {} minute ago|{} minutes ago	
 {} minutes ago	
 {} month ago|{} months ago	
@@ -5513,6 +5543,7 @@ your words
 {} more entry that the comparison hides (ignored by .gitignore or the compare settings) goes too.|{} more entries that the comparison hides (ignored by .gitignore or the compare settings) go too.	
 {} more files. Double-click the commit to see them all.	
 {} more ports are not listed here	
+{} ms	
 {} needs a file operation that is not selected.	
 {} needs you	
 {} nested file|{} nested files	
@@ -5529,8 +5560,7 @@ your words
 {} planned change|{} planned changes	
 {} ports are forwarded	
 {} problems	
-{} reached its limit.	
-{} reached its limit; it resets {}.	
+{} project waits for you|{} projects wait for you	
 {} reference|{} references	
 {} removed	
 {} result in 1 file|{} results in 1 file	
@@ -5547,6 +5577,7 @@ your words
 {} rows with clipped grouping values were skipped.	
 {} rows with clipped values were skipped.	
 {} row|{} rows	
+{} s	
 {} schema change applied.|{} schema changes applied.	
 {} shortcut shares its key with another command|{} shortcuts share their key with another command	
 {} skipped	
@@ -5560,12 +5591,11 @@ your words
 {} terminals have programs running. Close them anyway?	
 {} terminal|{} terminals	
 {} test|{} tests	
-{} tokens	
-{} tokens · {}%	
 {} type definition|{} type definitions	
 {} unchanged line|{} unchanged lines	
 {} unread notification|{} unread notifications	
 {} update|{} updates	
+{} value is only partly loaded and ends with “…”.|{} values are only partly loaded and end with “…”.	
 {} was changed in the settings file since. Nothing was written.	
 {} was not installed from a registry	
 {} week ago|{} weeks ago	

@@ -408,7 +408,12 @@ and checks the published SQLite backup and durable run before removing its own r
 
 ## Windows Authenticode on GitHub Actions
 
-Tag publication requires verified Authenticode signatures. The privileged `windows_sign` job signs
+Until a code-signing certificate is set up, set the repository variable `WINDOWS_AUTHENTICODE` to `false`: a tag then ships
+the Windows Setup and ZIP unsigned, as the prebuild of that commit made them (SmartScreen warns on first launch), while the Mac
+packages are still signed and notarized and `SHA256SUMS.txt` is still signed. The in-app updater trusts only that signed
+checksum file, so updates keep working. Delete the variable (or set `true`) once the steps below are in place.
+
+Tag publication otherwise requires verified Authenticode signatures. The privileged `windows_sign` job signs
 `Codeyard.exe`, `cyx.exe`, `codeyard-exthost.exe` and `codeyard-database-driver.exe` with SHA-256 and
 RFC 3161 timestamps. It packages those same files and then signs Setup. A separate Windows job verifies
 the expected publisher and timestamps, checks that the ZIP and each installer run contain identical

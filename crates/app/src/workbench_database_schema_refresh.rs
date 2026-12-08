@@ -69,7 +69,7 @@ impl DatabasePage {
             if !is_current() {
                 return Err(t("The SQLite file changed. Open it again.").to_string());
             }
-            let result = database::sqlite_relations_and_completion(&task_path).map_err(|error| error.to_string())?;
+            let result = database::sqlite_relations_and_completion(&task_path).map_err(|error| sqlite_errors::message(&error))?;
             if !is_current() {
                 return Err(t("The SQLite file changed. Open it again.").to_string());
             }

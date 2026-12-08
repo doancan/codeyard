@@ -57,7 +57,9 @@ env:
   CODEYARD_BUILD_ID: ${{ github.sha }}
   GO_VERSION: '1.27.4'
   GOTOOLCHAIN: local
-  WINDOWS_AUTHENTICODE: ${{ github.ref_type == 'tag' || inputs.authenticode == true }}
+  # A tag signs the Windows packages with Authenticode unless the repository variable WINDOWS_AUTHENTICODE is 'false' (no
+  # certificate yet): then they ship unsigned, as the prebuild made them, and macOS is still signed and notarized.
+  WINDOWS_AUTHENTICODE: ${{ ((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) }}
 
 jobs:
   # Cheap checks first: a bad tag or a stale doc fails in a minute, not after the macOS build.
@@ -149,6 +151,10 @@ jobs:
           if os.environ["WINDOWS_AUTHENTICODE"] != "true":
               if version or digest:
                   fail("A Windows predecessor override requires Authenticode.")
+              # Unsigned Windows packages have no upgrade to verify; the Mac side still needs to know there is no native
+              # Windows predecessor, so it picks the pinned 0.13.2 DMG.
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+                  outputs.write("native=false\n")
               raise SystemExit(0)
           if candidate is None:
               fail("The Windows candidate requires a valid release version.")
@@ -549,8 +555,10 @@ jobs:
           python3 -I -B scripts/test-install-macos-database-policy.py \
             --driver target/release/Codeyard.app/Contents/MacOS/codeyard-database-driver
 
+      # Signed runs only (a tag, a notarized rehearsal): it builds a release test binary (~50 min), and an unsigned prebuild has
+      # nothing to upgrade that a user would install.
       - name: Verify macOS in-place upgrade and LaunchAgent recovery
-        if: needs.verify.outputs.macos_previous_native == 'false'
+        if: env.NOTARIZE_RELEASE == 'true' && needs.verify.outputs.macos_previous_native == 'false'
         env:
           PREVIOUS_VERSION: ${{ needs.verify.outputs.macos_previous_version }}
           PREVIOUS_SHA256: ${{ needs.verify.outputs.macos_previous_sha256 }}
@@ -748,7 +756,7 @@ jobs:
   windows:
     needs: [verify, prebuilt, agents-linux, agent-macos]
     # Prebuilds can supply agents. The Windows executables sent to the signer come from this run.
-    if: ${{ !cancelled() && needs.verify.result == 'success' && ((needs.prebuilt.outputs.run == '' && needs.agents-linux.result == 'success' && needs.agent-macos.result == 'success') || (needs.prebuilt.outputs.run != '' && (github.ref_type == 'tag' || inputs.authenticode == true))) }}
+    if: ${{ !cancelled() && needs.verify.result == 'success' && ((needs.prebuilt.outputs.run == '' && needs.agents-linux.result == 'success' && needs.agent-macos.result == 'success') || (needs.prebuilt.outputs.run != '' && ((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true))) }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -869,7 +877,7 @@ jobs:
 
   windows_sign:
     needs: windows
-    if: needs.windows.result == 'success' && (github.ref_type == 'tag' || inputs.authenticode == true)
+    if: needs.windows.result == 'success' && ((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true)
     runs-on: windows-2022
     timeout-minutes: 25
     environment: windows-signing
@@ -1202,8 +1210,8 @@ jobs:
           && ((github.ref_type != 'tag' && inputs.notarize != true && inputs.authenticode != true)
               || needs.live_sqlserver.result == 'success')
           && ((github.ref_type != 'tag' && inputs.notarize != true) || needs.macos_machine_audit.result == 'success')
-          && (((github.ref_type == 'tag' || inputs.authenticode == true) && needs.windows_signed.result == 'success')
-              || (github.ref_type != 'tag' && inputs.authenticode != true && (needs.windows.result == 'success' || needs.prebuilt.outputs.run != ''))) }}
+          && ((((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) && needs.windows_signed.result == 'success')
+              || (!((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) && (needs.windows.result == 'success' || needs.prebuilt.outputs.run != ''))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

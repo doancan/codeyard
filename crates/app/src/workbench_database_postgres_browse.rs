@@ -159,23 +159,91 @@ pub(super) fn toolbar(
                 .child(button(Toolbar::Filter, !preview.columns.is_empty() || !request.filters.is_empty())),
         )
         .when(request.search.is_some() || !request.filters.is_empty() || !request.sorts.is_empty(), |bar| {
-            let filters = request.filters.iter().enumerate().map(|(index, filter)| summary("filter", index, filter_label(filter)));
+            let mut remove = |kind: &str, index: usize, label: &str, rule: Option<usize>| {
+                let remove = move |page: &mut DatabasePage, window: &mut Window, cx: &mut Context<DatabasePage>| {
+                    page.remove_server_browse_rule(target, rule, window, cx);
+                };
+                available.then(|| remove_rule_button(format!("postgres-browse-{kind}-remove-{index}"), label, p, cx, remove))
+            };
+            let search = request.search.as_deref().map(|term| {
+                let button = remove("search", 0, t("Clear search"), None);
+                summary("search", 0, search_label(term)).items_center().children(button)
+            });
+            let filters: Vec<_> = request
+                .filters
+                .iter()
+                .enumerate()
+                .map(|(index, filter)| {
+                    let label = filter_label(filter);
+                    let button = remove("filter", index, &tf("Remove filter {}", &[&label]), Some(index));
+                    summary("filter", index, label).items_center().children(button)
+                })
+                .collect();
+            let clear = (available && request.filters.len() > 1).then(|| {
+                remove_rule_button("postgres-browse-clear-filters".into(), t("Clear all filters"), p, cx, move |page, window, cx| {
+                    page.clear_server_browse_filters(target, window, cx);
+                })
+            });
             let sorts = request.sorts.iter().enumerate().map(|(index, sort)| {
                 let label = tf("Sort {} · {}", &[&(index + 1), &sort_label(sort)]);
                 summary("sort", index, label)
             });
-            let search = request.search.as_deref().map(|term| summary("search", 0, search_label(term)));
-            bar.child(div().flex().flex_wrap().gap(px(8.)).text_color(c(p.text_muted)).children(search.into_iter().chain(filters).chain(sorts)))
+            bar.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(c(p.text_muted))
+                    .children(search)
+                    .children(filters)
+                    .children(clear)
+                    .children(sorts),
+            )
         })
 }
 
 fn summary(kind: &'static str, index: usize, text: String) -> gpui::Div {
     div()
         .relative()
+        .flex()
         .flex_none()
         .max_w_full()
         .child(control(Control::text(t("Database Manager"), format!("postgres-browse-{kind}-summary-{index}"), accesskit::Role::Label, &text)))
-        .child(div().truncate().child(text))
+        .child(div().min_w_0().truncate().child(text))
+}
+
+/// The × beside a search or filter chip, or the Clear all filters link. Keyboard users reach the same commands from
+/// the filter picker (a blank value removes a filter) and the Database: Clear Filters command.
+pub(in crate::workbench::database_glue) fn remove_rule_button(
+    id: String,
+    label: &str,
+    p: &Palette,
+    cx: &mut Context<DatabasePage>,
+    remove: impl Fn(&mut DatabasePage, &mut Window, &mut Context<DatabasePage>) + Clone + 'static,
+) -> AnyElement {
+    let whole_link = id.ends_with("clear-filters");
+    let semantic = Control::new(t("Database Manager"), id.clone(), accesskit::Role::Button, label).on_entity(cx.entity().downgrade(), remove.clone());
+    let tooltip = label.to_owned();
+    let debug_id = id.clone();
+    div()
+        .id(gpui::SharedString::from(id))
+        .debug_selector(move || debug_id.clone())
+        .relative()
+        .flex_none()
+        .px(px(4.))
+        .rounded(px(theme::radius::SM))
+        .cursor_pointer()
+        .text_color(c(p.text_muted))
+        .hover(|button| button.bg(c(p.surface_hover)).text_color(c(p.text)))
+        .child(control(semantic))
+        .child(if whole_link { tooltip.clone() } else { "×".to_owned() })
+        .when(!whole_link, |button| button.tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone().into())).into()))
+        .on_click(cx.listener(move |page, _: &gpui::ClickEvent, window, cx| {
+            cx.stop_propagation();
+            remove(page, window, cx);
+        }))
+        .into_any_element()
 }
 
 fn browse_button(target: Target, state: &State, action: Toolbar, enabled: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
@@ -693,7 +761,8 @@ impl DatabasePage {
                     return;
                 }
                 let value = picker.read(cx).query();
-                if value.len() > MAX_FILTER_BYTES || value.contains('\0') {
+                if let Some(problem) = rejected_filter_text(value) {
+                    picker.update(cx, |picker, cx| picker.set_message(problem, cx));
                     return;
                 }
                 let search = (!value.is_empty()).then(|| value.to_owned());
@@ -728,7 +797,8 @@ impl DatabasePage {
                     return;
                 }
                 let value = picker.read(cx).query();
-                if value.len() > MAX_FILTER_BYTES || value.contains('\0') {
+                if let Some(problem) = rejected_filter_text(value) {
+                    picker.update(cx, |picker, cx| picker.set_message(problem, cx));
                     return;
                 }
                 let mut request = intent.applied.clone();
@@ -908,6 +978,113 @@ fn sqlite_request(request: BrowseRequest) -> database::BrowseRequest {
     }
 }
 
+/// A data tab command that a shortcut can run on the active SQLite or server data tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::workbench::database_glue) enum BrowseKey {
+    Refresh,
+    Search,
+    Filter,
+    ClearFilters,
+}
+
+impl DatabasePage {
+    /// Run a data tab command from the keyboard. Returns false when it does not apply here, so the key can reach
+    /// other bindings (Cmd+Shift+F still searches files outside a data tab).
+    pub(in crate::workbench::database_glue) fn browse_from_keyboard(&mut self, key: BrowseKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.postgres.connected() {
+            let Some(session) = self.postgres.session.as_ref().filter(|session| session.data_active()) else { return false };
+            let target = Target { identity: session.connection_id(), tab_id: session.data.id };
+            if self.postgres.picker.is_some() || self.ready_browse(target, cx).is_none() {
+                return false;
+            }
+            let focus = window.focused(cx).unwrap_or_else(|| session.data.browse.buttons[Toolbar::Refresh as usize].clone());
+            let intent = BrowseIntent { target: BrowseTarget::Server(target), applied: session.data.browse.request.clone(), focus };
+            match key {
+                BrowseKey::Refresh => self.activate_browse(intent, Toolbar::Refresh, window, cx),
+                BrowseKey::Search => self.activate_browse(intent, Toolbar::Search, window, cx),
+                BrowseKey::Filter => self.activate_browse(intent, Toolbar::Filter, window, cx),
+                BrowseKey::ClearFilters if intent.applied.filters.is_empty() => return false,
+                BrowseKey::ClearFilters => self.clear_server_browse_filters(target, window, cx),
+            }
+            return true;
+        }
+        let action = match key {
+            BrowseKey::Refresh => ToolbarAction::RefreshData,
+            BrowseKey::Search => ToolbarAction::SearchRows,
+            BrowseKey::Filter => ToolbarAction::Filter,
+            BrowseKey::ClearFilters => ToolbarAction::ClearFilter,
+        };
+        let data_tab = self.tabs.active().filter(|tab| matches!(tab.kind, TabKind::Data(_)) && !tab.state.structure.visible());
+        if data_tab.is_none_or(|tab| key == BrowseKey::ClearFilters && tab.state.browse.filters.is_empty()) || self.toolbar_disabled(action, cx) {
+            return false;
+        }
+        action.activate(self, window, cx);
+        true
+    }
+
+    /// Remove one filter (`Some(index)`) or the search (`None`) from a SQLite data tab and reload its first page.
+    pub(in crate::workbench::database_glue) fn remove_sqlite_browse_rule(
+        &mut self,
+        tab_id: u64,
+        rule: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((applied, _)) = self.ready_sqlite_browse(tab_id, cx) else { return };
+        let mut request = applied.clone();
+        match rule {
+            Some(index) if index < request.filters.len() => {
+                request.filters.remove(index);
+            }
+            None if request.search.is_some() => request.search = None,
+            _ => return,
+        }
+        request.page = 0;
+        self.browse(tab_id, request, window, cx);
+    }
+
+    fn remove_server_browse_rule(&mut self, target: Target, rule: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(request) = self.ready_browse(target, cx).and_then(|(applied, _)| without_rule(applied, rule)) else { return };
+        self.request_postgres_browse(target.identity, target.tab_id, request, window, cx);
+    }
+
+    fn clear_server_browse_filters(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(request) = self.ready_browse(target, cx).and_then(|(applied, _)| without_filters(applied)) else { return };
+        self.request_postgres_browse(target.identity, target.tab_id, request, window, cx);
+    }
+}
+
+/// The request without one filter (`Some(index)`) or without the search (`None`), back on its first page; `None`
+/// when there is nothing to remove, so a stale chip does not reload the page.
+fn without_rule(applied: &BrowseRequest, rule: Option<usize>) -> Option<BrowseRequest> {
+    let mut request = applied.clone();
+    match rule {
+        Some(index) if index < request.filters.len() => {
+            request.filters.remove(index);
+        }
+        None if request.search.is_some() => request.search = None,
+        _ => return None,
+    }
+    request.page = 0;
+    Some(request)
+}
+
+/// The request without filters, keeping its search and sort.
+fn without_filters(applied: &BrowseRequest) -> Option<BrowseRequest> {
+    (!applied.filters.is_empty()).then(|| BrowseRequest { page: 0, filters: Vec::new(), ..applied.clone() })
+}
+
+/// Why typed search or filter text cannot be applied, so the picker can say so instead of ignoring Enter.
+fn rejected_filter_text(value: &str) -> Option<String> {
+    if value.contains('\0') {
+        Some(t("Remove the NUL character: search and filter text cannot contain one.").to_owned())
+    } else if value.len() > MAX_FILTER_BYTES {
+        Some(tf("Shorten the text to {} bytes or fewer; it is {} bytes now.", &[&MAX_FILTER_BYTES, &value.len()]))
+    } else {
+        None
+    }
+}
+
 fn filter_label(filter: &BrowseFilter) -> String {
     tf("{} contains {}", &[&brief(&filter.column), &format!("“{}”", brief(&filter.value))])
 }
@@ -981,6 +1158,35 @@ fn brief(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_filter_text_says_what_to_change() {
+        let _english = crate::i18n::LangGuard::set("en");
+        assert_eq!(rejected_filter_text("ok"), None);
+        assert_eq!(rejected_filter_text(&"x".repeat(MAX_FILTER_BYTES)), None);
+        assert_eq!(rejected_filter_text(&"x".repeat(MAX_FILTER_BYTES + 1)).unwrap(), "Shorten the text to 256 bytes or fewer; it is 257 bytes now.");
+        assert!(rejected_filter_text("a\0b").unwrap().starts_with("Remove the NUL character"));
+    }
+
+    #[test]
+    fn chip_removal_drops_one_rule_and_returns_to_the_first_page() {
+        let filter = |column: &str| BrowseFilter { column: column.into(), value: "v".into() };
+        let applied = BrowseRequest {
+            page: 3,
+            search: Some("s".into()),
+            filters: vec![filter("a"), filter("b")],
+            sorts: vec![BrowseSort { column: "a".into(), descending: true }],
+        };
+        let removed = without_rule(&applied, Some(0)).unwrap();
+        assert_eq!((removed.page, removed.filters, removed.search.as_deref()), (0, vec![filter("b")], Some("s")));
+        let unsearched = without_rule(&applied, None).unwrap();
+        assert_eq!((unsearched.search, unsearched.filters.len(), unsearched.sorts), (None, 2, applied.sorts.clone()));
+        assert_eq!(without_rule(&applied, Some(2)), None, "a stale chip changes nothing");
+        assert_eq!(without_rule(&BrowseRequest::default(), None), None);
+        let cleared = without_filters(&applied).unwrap();
+        assert_eq!((cleared.page, cleared.filters.len(), cleared.search, cleared.sorts), (0, 0, applied.search.clone(), applied.sorts.clone()));
+        assert_eq!(without_filters(&BrowseRequest::default()), None);
+    }
 
     #[test]
     fn clicking_primary_sort_cycles_without_discarding_other_keys() {

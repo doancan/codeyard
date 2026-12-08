@@ -141,8 +141,6 @@ pub(crate) mod outline_glue;
 #[path = "workbench_palette.rs"]
 mod palette_glue;
 use outline_glue::OutlineState;
-#[path = "workbench_agent_mode.rs"]
-mod agent_mode;
 #[path = "workbench_agent_panel.rs"]
 mod agent_panel;
 #[path = "workbench_agent_rpc.rs"]
@@ -159,6 +157,12 @@ mod claude_store;
 mod codex_store;
 #[path = "workbench_panels.rs"]
 pub(crate) mod panels_glue;
+#[path = "workbench_project_rail.rs"]
+mod project_rail;
+#[path = "workbench_saved_commands.rs"]
+mod saved_commands;
+pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};
+pub(crate) use saved_commands::MAX_SAVED_COMMANDS;
 #[path = "workbench_window_title.rs"]
 mod window_title;
 pub(crate) use notifications_glue::Notice;
@@ -180,8 +184,6 @@ mod ports_glue;
 pub mod projects;
 #[path = "workbench_pulls.rs"]
 mod pulls_glue;
-#[path = "workbench_pulls_panel.rs"]
-mod pulls_panel;
 #[path = "workbench_remote.rs"]
 mod remote_glue;
 #[path = "workbench_row_nav.rs"]
@@ -215,8 +217,8 @@ pub(crate) use database_glue::launchagent_upgrade_continuity;
 pub(crate) use database_glue::{
     BACKGROUND_BACKUPS_ARG, CHECK_DATABASE_AUDIT_ENROLLMENT_ARG, CHECK_DATABASE_CLIENT_CONNECTION_ARG, CHECK_DATABASE_DRIVER_ARG,
     CHECK_DATABASE_WRITE_POLICY_ARG, SEND_DATABASE_AUDIT_HEARTBEAT_ARG, check_database_audit_enrollment, check_database_driver_cli,
-    check_database_write_policy_cli, run_database_backups_cli, run_database_client_check, send_database_audit_heartbeat, start_database_audit_heartbeat,
-    start_database_recovery_jobs,
+    check_database_write_policy_cli, keys as database_keys, run_database_backups_cli, run_database_client_check, send_database_audit_heartbeat,
+    start_database_audit_heartbeat, start_database_recovery_jobs,
 };
 #[path = "workbench_schema.rs"]
 mod schema_glue;
@@ -557,14 +559,19 @@ actions!(
         FindTodos,
         SwitchEditor,
         ToggleZenMode,
-        ToggleAgentMode,
-        AgentModeNextProject,
-        AgentModePreviousProject,
-        AgentModeNextAttention,
-        AgentModeShowGit,
-        AgentModeShowDiff,
-        AgentModeShowPulls,
-        AgentModeShowFiles,
+        NextProject,
+        PreviousProject,
+        NextProjectNeedingMe,
+        ToggleProjectRail,
+        RunSavedCommand,
+        SaveTerminalCommand,
+        RemoveSavedCommand,
+        ReopenLastProjects,
+        GoToProject,
+        NewAgentSession,
+        ResumeAgentSession,
+        AgentSessionActions,
+        ChooseAgentHistory,
         MarkAgentAccountLimited,
         MarkAgentAccountAvailable,
         InstallCyx,
@@ -757,7 +764,6 @@ const MAX_TERMINALS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Bottom {
     Terminal,
-    Agents,
     Problems,
     Output,
     Ports,
@@ -1253,6 +1259,7 @@ impl Workbench {
                 // Back in this window: commands act on its tabs again, not on an editor's own window.
                 if window.is_window_active() {
                     this.leave_editor_window();
+                    project_rail::set_shown(window.window_handle().window_id(), cx);
                 }
                 // Reduce motion / Increase contrast may have changed in System Settings meanwhile.
                 if window.is_window_active() && crate::system_prefs::refresh(cx) {
@@ -1407,7 +1414,6 @@ impl Workbench {
                 editor_host: None,
                 view_windows: Vec::new(),
                 view_host: None,
-                hub_host: None,
                 panel_dock,
                 view_drag: None,
                 tab_drag: None,
@@ -1422,8 +1428,7 @@ impl Workbench {
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
                 zen: None,
-                agent_mode: None,
-                agent_last: None,
+                rail_tick: None,
                 window_bounds: None,
             },
             nav: state_glue::NavState {
@@ -1821,7 +1826,6 @@ impl Workbench {
                     Bottom::Output => d.child(self.output_view(p)),
                     Bottom::Debug => d.child(self.debug_view(p, cx)),
                     Bottom::Ports => d.child(self.ports_view(p, cx)),
-                    Bottom::Agents => d.child(self.agent_panel_view(p, cx)),
                     Bottom::ExtView => d.child(self.ext_view_in(ext_manifest::ViewLocation::Bottom, p, cx)),
                     Bottom::Terminal => {
                         // Several terminals: their list on the right.
@@ -2422,8 +2426,9 @@ impl Workbench {
     /// Close the window (others stay open); asks if there are unsaved changes.
     pub fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = crate::questions::close_window_unsaved().ask(window, cx);
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await == Some(0) {
+                this.update_in(cx, |this, window, cx| this.rail_hand_over(window, cx)).ok();
                 cx.update(|window, _| window.remove_window()).ok();
             }
         })
@@ -2439,50 +2444,6 @@ impl Workbench {
         crate::menus::set_dock_menu(cx, &self.persist.recent);
         #[cfg(not(target_os = "macos"))]
         let _ = cx;
-    }
-
-    pub(crate) fn open_recent(&mut self, r: RecentWorkspace, window: &mut Window, cx: &mut Context<Self>) {
-        // If already open in another window, switch to it instead of making a second copy.
-        let me = window.window_handle();
-        let key = Some((r.host.clone(), r.path.clone()));
-        let open_elsewhere = cx
-            .windows()
-            .into_iter()
-            .filter(|w| *w != me)
-            .filter_map(|w| w.downcast::<Workbench>())
-            .find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key));
-        if let Some(w) = open_elsewhere {
-            w.update(cx, |_, window, _| window.activate_window()).ok();
-            return;
-        }
-        match r.host.clone() {
-            None => {
-                let workspace_file = crate::workspace_file::is_workspace_file(&r.path);
-                // If the folder (or workspace file) was deleted or moved, don't open it; ask whether to remove it from the list.
-                if workspace_file && !std::path::Path::new(&r.path).is_file() {
-                    return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
-                }
-                if !workspace_file && !std::path::Path::new(&r.path).is_dir() {
-                    return self.ask_forget_unreachable(r, "The folder no longer exists on this computer.".into(), window, cx);
-                }
-                if self.remote.host.is_remote() {
-                    self.disconnect(cx);
-                    if self.remote.host.is_remote() {
-                        return;
-                    }
-                }
-                if workspace_file {
-                    return self.open_path(&r.path, window, cx);
-                }
-                self.set_root(r.path, cx);
-            }
-            Some(alias) => {
-                self.remote.pending_path = Some(r.path.clone());
-                // If it can't connect or the folder is missing on the server, ask about removing (`connect` / `attach_host`).
-                self.persist.opening_recent = Some(r);
-                self.connect(alias, window, cx);
-            }
-        }
     }
 }
 

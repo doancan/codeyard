@@ -5,6 +5,8 @@
 //! command sends one JSON line and reads the answers: `opened` once the file is open, `closed` when its tab is gone. A socket
 //! that nobody answers on is what a crash left behind: the command starts the app as before, and the app takes the socket over.
 //! Windows keeps starting a window per command.
+// The socket is a Unix one: on Windows nothing forwards yet, and this module is only built.
+#![cfg_attr(not(unix), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 
@@ -79,7 +81,9 @@ mod unix {
     pub fn forward(socket: &Path, request: &OpenRequest) -> Result<bool, ForwardError> {
         let Ok(mut stream) = UnixStream::connect(socket) else { return Err(ForwardError::NotRunning) };
         let line = serde_json::to_string(request).map_err(|e| ForwardError::Lost(e.to_string()))?;
-        stream.write_all(format!("{line}\n").as_bytes()).map_err(|e| ForwardError::Lost(e.to_string()))?;
+        // A connection that breaks before the request is even written was no app listening (a socket a crash left, accepted for
+        // a moment by a process that still held it): this command starts the app.
+        stream.write_all(format!("{line}\n").as_bytes()).map_err(|_| ForwardError::NotRunning)?;
         // The app answers at once; only the wait for the tab is unbounded.
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
         let mut reader = BufReader::new(stream);
@@ -180,9 +184,19 @@ fn open(mut incoming: Incoming, cx: &mut gpui::App) {
     if !Path::new(&request.path).is_absolute() {
         return;
     }
-    // A folder has no tab to wait for: it opens as Finder's "Open With" opens one.
+    // A folder has no tab to wait for: it opens as a project (in the rail, in the place of the window in front).
     if Path::new(&request.path).is_dir() {
-        crate::sysopen::open_urls(vec![request.path.clone()], cx);
+        let target = cx
+            .active_window()
+            .and_then(|w| w.downcast::<crate::workbench::Workbench>())
+            .or_else(|| cx.windows().into_iter().filter_map(|w| w.downcast::<crate::workbench::Workbench>()).next());
+        match target {
+            Some(target) => {
+                target.update(cx, |wb, window, cx| wb.open_from_command_line(&request.path, None, false, window, cx)).ok();
+            }
+            None => crate::sysopen::open_urls(vec![request.path.clone()], cx),
+        }
+        cx.activate(true);
         incoming.answer(OPENED);
         return;
     }

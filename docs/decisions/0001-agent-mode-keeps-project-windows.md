@@ -1,6 +1,7 @@
 # 0001. Keep each project in its own window, hidden while agent mode is on
 
-- **Status:** Accepted (the person chose this option over a windowless project)
+- **Status:** Superseded on 2026-12-08: agent mode was removed for the projects list (docs/user-guide.md, "Projects"), which keeps
+  this decision's core (each project stays in its own window) and shows that window itself instead of drawing it in a hub.
 - **Date:** 2026-11-30
 
 ## Context
@@ -38,4 +39,4 @@ left with the mode, not closed from the list.
 - **Cost:** a window nobody sees is a window that can be lost if the way back is broken. Giving the windows back is therefore part of
   ending the mode and of closing the hub (`reveal_windows`), and has tests. Closing a hidden project asks its question in the hub.
 - **Follow-up:** the on-screen result of a hidden window (nothing flashes, nothing in the Dock) is not verified and needs one manual
-  check on macOS; Windows and Linux were not tried. `docs/agent-mode.md` and `CHANGELOG.md` describe the behaviour.
+  check on macOS; Windows and Linux were not tried. `CHANGELOG.md` describes the behaviour.

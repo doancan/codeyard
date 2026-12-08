@@ -4,9 +4,10 @@ use database::Cell;
 
 use super::*;
 use crate::workbench::database_glue::{
+    copy_rows,
     grid::{
-        ColumnWindow, ResizeHeader, ResultCount, StagedCell, fitted_width, pin_first_column, pin_fits, resizable_header, step_column, step_unpinned_column,
-        visible_columns, visible_unpinned_columns,
+        self, ColumnWindow, ResizeHeader, ResultCount, StagedCell, fitted_width, pin_first_column, pin_fits, resizable_header, step_column,
+        step_unpinned_column, visible_columns, visible_unpinned_columns,
     },
     grid_pin,
     inspector::{self, RowAction, RowMode, RowRecord},
@@ -115,7 +116,8 @@ impl DatabasePage {
         } else {
             strip.into_any_element()
         };
-        let count = ResultCount::new(preview).label();
+        let elapsed = if query_result { session.sql.elapsed } else { None };
+        let count = ResultCount::new(preview).timed_label(elapsed);
         let announced_count = if query_plan { format!("{title} · {count}") } else { count.clone() };
         let row_mode = (data && rows > 0).then_some(session.data.row_inspector).flatten();
         let toolbar = div()
@@ -209,6 +211,14 @@ impl DatabasePage {
                     .border_t_1()
                     .border_color(c(p.border))
                     .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
+                        let keys = &event.keystroke;
+                        let command = if cfg!(target_os = "macos") { keys.modifiers.platform } else { keys.modifiers.control };
+                        if command && !keys.modifiers.shift && !keys.modifiers.alt && keys.key == "c" {
+                            if page.copy_grid_rows(copy_rows::Format::Tsv, cx) {
+                                cx.stop_propagation();
+                            }
+                            return;
+                        }
                         if data && event.keystroke.key == "space" && event.keystroke.modifiers.shift {
                             if let Some(row) =
                                 page.postgres.session.as_ref().filter(|session| key.is_current(session)).map(|session| session.data.data_grid.cursor)
@@ -496,6 +506,27 @@ impl DatabasePage {
         Some(fitted_width(preview, column, heading, padding, window, postgres_cell_text))
     }
 
+    /// The rows a copy command takes from the active server grid: the selected rows, or the row at the cursor.
+    pub(in crate::workbench::database_glue) fn postgres_copy_scope(&self) -> Option<copy_rows::Scope<'_>> {
+        let session = self.postgres.session.as_ref()?;
+        let dialect = match session.endpoint.engine {
+            Engine::Postgres => database::SqlDialect::Postgres,
+            Engine::Mysql => database::SqlDialect::Mysql,
+            Engine::SqlServer => database::SqlDialect::SqlServer,
+        };
+        let (preview, widths, navigation, relation) = if session.sql_active() {
+            let result = session.sql.result.as_ref().filter(|_| session.sql.has_query_result())?.active();
+            (&result.preview, &result.widths, &session.sql.grid, None)
+        } else if session.data_active() {
+            let relation = session.data.selected.as_ref().map(|relation| (Some(relation.schema.clone()), relation.name.clone()));
+            (session.data.preview.as_ref()?, &session.data.data_widths, &session.data.data_grid, relation)
+        } else {
+            return None;
+        };
+        let rows = copy_rows::chosen_rows(navigation.row_selection.rows(), navigation.cursor, preview.rows.len());
+        Some(copy_rows::Scope { preview, exact: None, columns: widths.visible(&preview.columns), rows, dialect, relation })
+    }
+
     fn scroll_postgres_grid(&mut self, grid_key: GridKey, key: &str, extend: bool, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.postgres.session.as_mut().filter(|session| grid_key.is_current(session)) else {
             return false;
@@ -645,7 +676,7 @@ fn postgres_grid_cell(index: usize, column: usize, cell: &Cell, name: &str, widt
     } else {
         text
     };
-    div().debug_selector(|| key.clone()).relative().child(control(semantic)).child(grid_cell_sized(text, matches!(cell, Cell::Null), width, p))
+    div().debug_selector(|| key.clone()).relative().child(control(semantic)).child(grid::value_cell(text, cell, matches!(cell, Cell::Null), width, p))
 }
 
 fn postgres_cell_text(cell: &Cell) -> String {
@@ -658,6 +689,86 @@ mod tests {
 
     fn preview(columns: [&str; 2]) -> Preview {
         Preview { columns: columns.map(str::to_owned).into(), rows: vec![vec![Cell::Integer(1), Cell::Integer(2)]], more_rows: true, hidden_columns: 0 }
+    }
+
+    #[gpui::test]
+    fn server_grid_copies_selected_rows_and_shows_removable_filter_chips(cx: &mut gpui::TestAppContext) {
+        let _english = crate::i18n::LangGuard::set("en");
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.chrome.panel = None;
+            window.dispatch_action(Box::new(OpenDatabaseManager), cx);
+        });
+        let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+            Some(Page::Database(page)) => page.clone(),
+            _ => panic!("Database Manager did not open"),
+        });
+        page.update_in(cx, |page, window, cx| {
+            let endpoint = Endpoint::parse("reader@127.0.0.1 copy_fixture").unwrap();
+            let relation = RemoteRelation { schema: "public".into(), name: "items".into(), kind: "table".into() };
+            let catalog = RemoteCatalog { relations: vec![relation.clone()], more: false };
+            let mut session = Session::new(endpoint, None, String::new(), catalog, None, window, cx);
+            assert!(session.open_data(relation, cx));
+            session.show_data();
+            let text = |value: &str| Cell::Text { value: value.into(), complete: true };
+            let rows = vec![vec![Cell::Integer(1), text("it's")], vec![Cell::Integer(2), Cell::Null], vec![Cell::Integer(3), text("c")]];
+            session.set_preview(Preview { columns: vec!["id".into(), "label".into()], rows, more_rows: false, hidden_columns: 0 });
+            let request = &mut session.data.browse.request;
+            request.search = Some("x".into());
+            request.filters =
+                vec![driver::BrowseFilter { column: "label".into(), value: "a".into() }, driver::BrowseFilter { column: "id".into(), value: "1".into() }];
+            page.postgres.session = Some(session);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        for selector in
+            ["postgres-browse-search-remove-0", "postgres-browse-filter-remove-0", "postgres-browse-filter-remove-1", "postgres-browse-clear-filters"]
+        {
+            assert!(cx.debug_bounds(selector).is_some(), "{selector} is painted");
+        }
+        let key = page.read_with(cx, |page, _| {
+            let session = page.postgres.session.as_ref().unwrap();
+            GridKey { identity: session.filter.entity_id(), document_id: session.data.id, view: WorkspaceView::Data, revision: session.data.data_grid.revision }
+        });
+        page.update_in(cx, |page, window, cx| {
+            page.select_postgres_grid_row(key, 0, grid::RowSelect::Replace, window, cx);
+            page.select_postgres_grid_row(key, 1, grid::RowSelect::Extend, window, cx);
+            window.focus(&page.postgres.session.as_ref().unwrap().data.data_grid.focus);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" });
+        cx.run_until_parked();
+        let clipboard = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default());
+        assert_eq!(clipboard(cx), "1\tit's\n2\t");
+        assert!(page.read_with(cx, |page, _| page.postgres.notice.as_ref().is_some_and(|notice| notice.label() == "Copied 2 rows as TSV.")));
+        page.update_in(cx, |page, _, cx| {
+            assert!(page.copy_grid_rows(copy_rows::Format::SqlInsert, cx));
+        });
+        assert_eq!(
+            clipboard(cx),
+            "INSERT INTO \"public\".\"items\" (\"id\", \"label\") VALUES (1, 'it''s');\nINSERT INTO \"public\".\"items\" (\"id\", \"label\") VALUES (2, NULL);"
+        );
+        // Escape from the grid cancels a running server query; with nothing running it would clear the selection.
+        let (_, token) = page.update(cx, |page, _| page.postgres.start_work(WorkKind::Sql(SqlMode::Run)));
+        page.update_in(cx, |page, window, _| window.focus(&page.postgres.session.as_ref().unwrap().data.data_grid.focus));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(token.is_cancelled(), "Escape cancels the running server query");
+        let id = page.update(cx, |page, _| page.postgres.work.as_ref().map(|work| work.id)).unwrap();
+        page.update(cx, |page, _| assert!(page.postgres.finish_work(id)));
+        // Refreshing would discard staged edits, so Cmd+R does nothing while any are pending.
+        page.update(cx, |page, _| {
+            let edit = &mut page.postgres.session.as_mut().unwrap().data.edit;
+            edit.drafts.push(edit_ui::Draft::Update { row: 0, column: 1, replacement: Some("x".into()) });
+        });
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-r" } else { "ctrl-r" });
+        cx.run_until_parked();
+        assert!(!page.read_with(cx, |page, _| page.postgres.running()), "no reload starts over staged edits");
+        page.update(cx, |page, _| page.postgres.session.as_mut().unwrap().data.edit.clear());
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" });
+        cx.run_until_parked();
+        assert!(page.read_with(cx, |page, _| page.postgres.picker.is_some()), "Cmd+F opens the server row search");
     }
 
     #[gpui::test]

@@ -349,18 +349,19 @@ impl Workbench {
         &self,
         id: &'static str,
         glyph: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         action: impl gpui::Action,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let label: SharedString = label.into();
         let shortcut = self.shortcut_of_boxed(action.boxed_clone(), cx);
         let pressed = action.boxed_clone();
         div()
             .id(id)
             .relative()
             .child(crate::a11y_controls::control(
-                crate::a11y_controls::Control::button(crate::i18n::t("Welcome"), id, label, move |window, cx| {
+                crate::a11y_controls::Control::button(crate::i18n::t("Welcome"), id, label.to_string(), move |window, cx| {
                     window.dispatch_action(pressed.boxed_clone(), cx)
                 })
                 .description(shortcut.clone().unwrap_or_default()),
@@ -564,6 +565,7 @@ impl Workbench {
                     .into_any_element()
             })
             .collect();
+        let last_projects = self.last_projects(cx).len();
         div()
             .id("welcome")
             .size_full()
@@ -598,7 +600,22 @@ impl Workbench {
                                         .gap(px(theme::SPACE[4]))
                                         .child(self.start_tile("w-clone", "git-branch", crate::i18n::t("Clone Repository…"), CloneRepository, p, cx))
                                         .child(self.start_tile("w-ssh", "server", crate::i18n::t("Connect over SSH"), ShowRemote, p, cx)),
-                                ),
+                                )
+                                .when(last_projects > 0, |d| {
+                                    d.child(div().flex().gap(px(theme::SPACE[4])).child(self.start_tile(
+                                        "w-last",
+                                        "history",
+                                        crate::i18n::tn(
+                                            "Reopen {} Project from Last Time",
+                                            "Reopen {} Projects from Last Time",
+                                            last_projects,
+                                            &[&last_projects],
+                                        ),
+                                        super::ReopenLastProjects,
+                                        p,
+                                        cx,
+                                    )))
+                                }),
                         )
                         .child(
                             div()

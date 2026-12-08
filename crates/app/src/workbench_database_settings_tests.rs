@@ -4,7 +4,7 @@ use super::*;
 
 #[gpui::test]
 fn database_module_setting_gates_the_activity_icon_and_preserves_the_open_page(cx: &mut gpui::TestAppContext) {
-    assert!(crate::ui::has_icon("file-data"), "Database Manager needs a built-in activity icon");
+    assert!(crate::ui::has_icon("database"), "Database Manager needs a built-in activity icon");
     let config = crate::qa_workbench_tests::fresh("native-database-settings");
     let settings = config.join("settings.jsonc");
     std::fs::write(&settings, r#"{"modules.database.enabled":false}"#).unwrap();

@@ -84,7 +84,7 @@ impl DatabasePage {
     pub(in super::super) fn database_connection_tree(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.postgres.session.as_ref().and_then(|session| session.profile.as_ref());
         let rows = self.postgres.saved_connections.items.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-        let local = self.catalog.as_ref().filter(|_| !self.postgres.connected()).map(|catalog| ("file-data", file_label(&catalog.path)));
+        let local = self.catalog.as_ref().filter(|_| !self.postgres.connected()).map(|catalog| ("database", file_label(&catalog.path)));
         let fallback = local.or_else(|| {
             self.postgres
                 .connection_label()

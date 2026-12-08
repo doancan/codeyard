@@ -124,6 +124,25 @@ impl DatabasePage {
             .when(state.browse.search.is_some() || !state.browse.filters.is_empty() || !state.browse.sorts.is_empty(), |toolbar| {
                 let state = &state.browse;
                 let surface = t("Database Manager");
+                let tab_id = self.tabs.active().map(|tab| tab.id).filter(|&id| self.ready_sqlite_browse(id, cx).is_some());
+                let mut remove = |id: String, label: &str, rule: Option<usize>| {
+                    tab_id.map(|tab_id| {
+                        postgres::postgres_browse::remove_rule_button(id, label, p, cx, move |page, window, cx| {
+                            page.remove_sqlite_browse_rule(tab_id, rule, window, cx);
+                        })
+                    })
+                };
+                let search_remove = state.search.as_ref().and_then(|_| remove("sqlite-browse-search-remove".into(), t("Clear search"), None));
+                let filter_removes: Vec<_> = state
+                    .filters
+                    .iter()
+                    .enumerate()
+                    .map(|(index, filter)| {
+                        let label = tf("Remove filter {}", &[&tf("{} contains {}", &[&browse_label(&filter.column), &browse_term(&filter.value)])]);
+                        remove(format!("sqlite-browse-filter-remove-{index}"), &label, Some(index))
+                    })
+                    .collect();
+                let mut filter_removes = filter_removes.into_iter();
                 toolbar.child(
                     div()
                         .debug_selector(|| "sqlite-browse-summary".into())
@@ -139,19 +158,25 @@ impl DatabasePage {
                             let label = search_label(term);
                             div()
                                 .relative()
+                                .flex()
+                                .items_center()
                                 .flex_none()
                                 .max_w_full()
                                 .child(control(Control::text(surface, "sqlite-browse-search-summary", accesskit::Role::Label, &label)))
-                                .child(div().truncate().child(label))
+                                .child(div().min_w_0().truncate().child(label))
+                                .children(search_remove)
                         }))
                         .children(state.filters.iter().enumerate().map(|(index, filter)| {
                             let text = tf("{} contains {}", &[&browse_label(&filter.column), &browse_term(&filter.value)]);
                             div()
                                 .relative()
+                                .flex()
+                                .items_center()
                                 .flex_none()
                                 .max_w_full()
                                 .child(control(Control::text(surface, format!("sqlite-browse-filter-summary-{index}"), accesskit::Role::Label, &text)))
-                                .child(div().truncate().child(text))
+                                .child(div().min_w_0().truncate().child(text))
+                                .children(filter_removes.next().flatten())
                         }))
                         .when(!state.filters.is_empty(), |summary| summary.child(self.button(ToolbarAction::ClearFilter, p, cx)))
                         .children(state.sorts.iter().enumerate().map(|(index, sort)| {

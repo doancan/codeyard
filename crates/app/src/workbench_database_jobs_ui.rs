@@ -20,6 +20,32 @@ enum Entry {
     Refresh,
 }
 
+/// Which job stores could be read. A store that failed must not look like one that is empty.
+struct Read {
+    recovery: bool,
+    transfers: bool,
+    profiles: bool,
+}
+
+impl Read {
+    fn messages(&self, no_jobs: bool) -> Vec<&'static str> {
+        let mut messages = Vec::new();
+        if !self.profiles {
+            messages.push(t("Could not read saved connections, so jobs that use them may be missing."));
+        }
+        if !self.recovery {
+            messages.push(t("Could not read scheduled backup jobs."));
+        }
+        if !self.transfers {
+            messages.push(t("Could not read saved transfer jobs."));
+        }
+        if no_jobs && messages.is_empty() {
+            messages.push(t("No scheduled backups or saved transfers."));
+        }
+        messages
+    }
+}
+
 impl DatabasePage {
     pub(super) fn open_database_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.transfer_job_list_available(cx) {
@@ -28,16 +54,18 @@ impl DatabasePage {
         self.dismiss_postgres_picker(window, cx);
         let (work, _) = self.postgres.start_work(WorkKind::ReadingDatabaseJobs);
         let task = cx.background_spawn(async {
-            let profiles = profiles::Store::open_default().and_then(|store| store.load()).unwrap_or_default();
+            let loaded = profiles::Store::open_default().and_then(|store| store.load());
+            let profiles_read = loaded.is_ok();
+            let profiles = loaded.unwrap_or_default();
             let transfers = Row::load(&profiles);
             let recovery = RecoveryCatalog::load(profiles);
-            (recovery, transfers)
+            (recovery, transfers, profiles_read)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (recovery, transfers) = task.await;
+            let (recovery, transfers, profiles_read) = task.await;
             this.update_in(cx, |page, window, cx| {
                 if page.postgres.finish_work(work) && page.transfer_job_list_available(cx) {
-                    page.pick_database_jobs(recovery, transfers, window, cx);
+                    page.pick_database_jobs(recovery, transfers, profiles_read, window, cx);
                 }
             })
             .ok();
@@ -50,22 +78,19 @@ impl DatabasePage {
         &mut self,
         recovery: std::io::Result<RecoveryCatalog>,
         transfers: std::io::Result<Vec<Row>>,
+        profiles_read: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut items = Vec::new();
-        let mut messages = Vec::new();
-        match recovery {
-            Ok(catalog) => items.extend(catalog.overview_rows().into_iter().map(|(item, job)| (item, Entry::Recovery(job)))),
-            Err(_) => messages.push(t("Could not read scheduled backup jobs.")),
+        let read = Read { recovery: recovery.is_ok(), transfers: transfers.is_ok(), profiles: profiles_read };
+        if let Ok(catalog) = recovery {
+            items.extend(catalog.overview_rows().into_iter().map(|(item, job)| (item, Entry::Recovery(job))));
         }
-        match transfers {
-            Ok(rows) => items.extend(rows.into_iter().map(|job| (job.overview_item(), Entry::Transfer(Box::new(job))))),
-            Err(_) => messages.push(t("Could not read saved transfer jobs.")),
+        if let Ok(rows) = transfers {
+            items.extend(rows.into_iter().map(|job| (job.overview_item(), Entry::Transfer(Box::new(job)))));
         }
-        if items.is_empty() && messages.is_empty() {
-            messages.push(t("No scheduled backups or saved transfers."));
-        }
+        let messages = read.messages(items.is_empty());
         items.push((pick_item(t("Recovery jobs…"), None), Entry::Schedule));
         items.push((pick_item(t("Refresh database jobs"), None), Entry::Refresh));
         let (items, entries): (Vec<_>, Vec<_>) = items.into_iter().unzip();
@@ -95,6 +120,18 @@ impl DatabasePage {
 mod tests {
     use super::*;
     use crate::workbench::database_glue::{recovery_jobs_store as backups, transfer_journal as transfers};
+
+    #[test]
+    fn unreadable_saved_connections_are_reported_instead_of_an_empty_list() {
+        let _english = crate::i18n::LangGuard::set("en");
+        let all = Read { recovery: true, transfers: true, profiles: true };
+        assert_eq!(all.messages(true), ["No scheduled backups or saved transfers."]);
+        assert!(all.messages(false).is_empty());
+        let messages = Read { profiles: false, ..all }.messages(true);
+        assert_eq!(messages, ["Could not read saved connections, so jobs that use them may be missing."]);
+        let messages = Read { recovery: false, transfers: false, profiles: true }.messages(true);
+        assert_eq!(messages, ["Could not read scheduled backup jobs.", "Could not read saved transfer jobs."]);
+    }
 
     #[test]
     fn job_overview_reads_both_durable_catalogs() {

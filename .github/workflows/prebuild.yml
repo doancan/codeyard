@@ -1,18 +1,12 @@
 name: prebuild
 # The release files are built once, unsigned (release.yml as a dry run), and kept as artifacts. A release then finds the run that built
 # its exact commit (scripts/find-prebuilt.sh) and signs, notarizes and publishes those files instead of compiling everything again.
-# They are built as early as possible: when a pull request into develop is opened or updated (from this repository, never from a
-# fork), so that most of the build is behind it by the time the change is merged and released, and on every push to develop (the
-# sources of a merge that no pull request built). "The same sources" is the same git tree, whatever the commit or the branch.
+# They are built on every push to develop: a release can only use such a run (find-prebuilt.sh looks for push runs of the exact
+# commit), so a pull request's own prebuild would cost two runner-hours of macOS and Windows that no release could pick up.
 # Without such a run (a commit made straight on main, an expired run) the release builds as before.
 on:
   push:
     branches: [develop]
-  pull_request:
-    branches: [develop]
-    # Nothing a release ships comes from these (the one test that reads the docs is not part of a build), and the push to develop
-    # after the merge builds the result anyway: a pull request that only changes them has nothing to prebuild.
-    paths-ignore: ["docs/**", "CHANGELOG.md"]
 
 # A called workflow cannot request more than its caller allows. The signing and publication jobs in release.yml
 # have their own permissions and event gates. This prebuild does not enter the protected signing environment.

@@ -30,7 +30,7 @@ fn check_launch_dropdown(cx: &mut TestAppContext, pending: bool) {
         });
         if !pending {
             cx.run_until_parked();
-            assert!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx).is_some_and(|labels| labels.first().is_some_and(|label| label == "Fixture"))));
+            assert!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx).is_some_and(|labels| labels.iter().any(|label| label == "Fixture"))));
         }
         wb.update_in(cx, |wb, _, cx| {
             if change_host {

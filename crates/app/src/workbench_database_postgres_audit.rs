@@ -46,8 +46,11 @@ const TEMP_PREFIX: &str = ".audit-stage-";
 const MAX_ENTRIES: usize = 256;
 const MAX_SCANNED: usize = MAX_ENTRIES + 64;
 const MAX_ENTRY_BYTES: u64 = 1024;
-const LOCK_TIMEOUT: Duration = Duration::from_millis(500);
-const LOCK_POLL: Duration = Duration::from_millis(10);
+// Every holder fsyncs several files (F_FULLFSYNC on macOS), so a queue of writers can
+// legitimately wait seconds. Callers run on background threads, never on the UI thread.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+const LOCK_POLL_MIN: Duration = Duration::from_millis(10);
+const LOCK_POLL_MAX: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -210,6 +213,10 @@ impl Journal {
         environment: Environment,
         delivery_binding: Option<(&str, &str)>,
     ) -> Result<Ticket, Unavailable> {
+        // The journal directory's own entry must be durable before a record in it counts. Only a
+        // write needs that, and syncing before the lock keeps the lock held for the records alone.
+        #[cfg(unix)]
+        File::open(self.directory.parent().ok_or(Unavailable)?).and_then(|parent| parent.sync_all()).map_err(|_| Unavailable)?;
         let _lock = self.lock()?;
         let mut snapshot = self.snapshot(true)?;
         match (&snapshot.outbox, delivery_binding) {
@@ -240,8 +247,6 @@ impl Journal {
         snapshot.entries.push(entry.clone());
         sort_entries(&mut snapshot.entries);
         self.publish_snapshot(&snapshot, true)?;
-        #[cfg(unix)]
-        File::open(self.directory.parent().ok_or(Unavailable)?).and_then(|parent| parent.sync_all()).map_err(|_| Unavailable)?;
         Ok(Ticket { journal: self, started: entry, managed: delivery_binding.is_some() })
     }
 
@@ -330,10 +335,14 @@ impl Journal {
     fn lock(&self) -> Result<File, Unavailable> {
         let file = self.lock_file(LOCK_FILE)?;
         let deadline = Instant::now() + LOCK_TIMEOUT;
+        let mut poll = LOCK_POLL_MIN;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(LOCK_POLL),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(poll);
+                    poll = next_lock_poll(poll);
+                }
                 Err(_) => return Err(Unavailable),
             }
         }
@@ -388,6 +397,12 @@ impl Journal {
         File::open(&self.directory).and_then(|directory| directory.sync_all()).map_err(|_| Unavailable)?;
         Ok(())
     }
+}
+
+/// Back off between lock attempts so a long queue of writers does not spin, while a short
+/// wait still retries quickly.
+fn next_lock_poll(poll: Duration) -> Duration {
+    (poll * 2).min(LOCK_POLL_MAX)
 }
 
 fn sort_entries(entries: &mut [Entry]) {
@@ -619,6 +634,20 @@ mod tests {
         assert_eq!(ensure_capacity(&mut snapshot.entries, 2), Err(Unavailable));
         journal.publish_snapshot(&snapshot, true).unwrap();
         assert_eq!(journal.recent().unwrap(), snapshot.entries);
+    }
+
+    #[test]
+    fn audit_journal_lock_poll_backs_off_to_a_bounded_interval() {
+        let mut poll = LOCK_POLL_MIN;
+        let mut seen = vec![poll];
+        for _ in 0..6 {
+            poll = next_lock_poll(poll);
+            seen.push(poll);
+        }
+        assert_eq!(seen[1], Duration::from_millis(20));
+        assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(*seen.last().unwrap(), LOCK_POLL_MAX);
+        assert!(LOCK_TIMEOUT >= Duration::from_secs(10));
     }
 
     #[test]

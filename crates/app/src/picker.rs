@@ -260,6 +260,12 @@ impl Picker {
         self
     }
 
+    /// Replace the message under the input, e.g. to say why the typed value was not accepted.
+    pub fn set_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.message = Some(message.into());
+        cx.notify();
+    }
+
     /// Present related actions as a compact menu with keyboard typeahead.
     pub(crate) fn with_action_menu(mut self, groups: [usize; 4]) -> Self {
         self.action_groups = Some(groups);

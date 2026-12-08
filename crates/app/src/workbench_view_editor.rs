@@ -740,7 +740,7 @@ impl Workbench {
                     Page::Extension => ("blocks", self.extension_page_title()),
                     Page::ExtensionInspector => ("bug-play", crate::i18n::t("Extension Inspector").into()),
                     Page::Settings(_) => ("settings", crate::i18n::t("Settings").into()),
-                    Page::Database(_) => ("file-data", crate::i18n::t("Database Manager").into()),
+                    Page::Database(_) => ("database", crate::i18n::t("Database Manager").into()),
                     Page::Markdown(v) => ("eye", v.read(cx).title(cx)),
                     Page::Shortcuts(_) => ("keyboard", crate::i18n::t("Keyboard Shortcuts").into()),
                     Page::LanguageServices(_) => ("code", crate::i18n::t("Language Services").into()),
@@ -1032,6 +1032,7 @@ impl Workbench {
             .justify_end()
             .gap(px(2.))
             .pr(px(theme::SPACE[3]))
+            .children(self.waiting_chip(p, cx))
             .child(
                 switch("tb-sidebar", "panel-left", side_tip.clone(), self.primary_side_view().is_some(), cx)
                     .child(self.ctl(crate::i18n::t("Title bar"), "tb-sidebar", side_tip, cx, |this, w, cx| this.toggle_sidebar(&ToggleSidebar, w, cx)))
@@ -1049,7 +1050,7 @@ impl Workbench {
                     })),
             )
             .child(
-                switch("tb-secondary", "panel-right", secondary_tip.clone(), self.chrome.secondary.is_some(), cx)
+                switch("tb-secondary", "panel-right", secondary_tip.clone(), self.chrome.secondary.is_some() || Self::projects_open(cx), cx)
                     .child(self.ctl(crate::i18n::t("Title bar"), "tb-secondary", secondary_tip, cx, |this, _, cx| this.toggle_secondary(cx)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();

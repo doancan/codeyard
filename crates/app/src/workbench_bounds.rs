@@ -55,9 +55,8 @@ pub fn initial_bounds(saved: Option<gpui::WindowBounds>, default: gpui::Bounds<g
     match (saved, front) {
         (Some(saved), _) => saved,
         (None, Some(front)) => {
-            let mut bounds = front;
-            bounds.origin = front.origin + gpui::point(px(28.), px(28.));
-            gpui::WindowBounds::Windowed(bounds)
+            // In the same place: the project rail shows one window at a time.
+            gpui::WindowBounds::Windowed(front)
         }
         (None, None) => gpui::WindowBounds::Windowed(default),
     }
@@ -79,10 +78,8 @@ mod initial_bounds_tests {
     }
 
     #[test]
-    fn a_new_window_takes_the_size_of_the_one_in_front_a_little_down_and_right() {
-        let WindowBounds::Windowed(opened) = initial_bounds(None, b(1280.), Some(b(900.))) else { panic!("a windowed new window") };
-        assert_eq!(opened.size, b(900.).size);
-        assert_eq!(opened.origin, point(px(38.), px(38.)));
+    fn a_new_window_takes_the_place_of_the_one_in_front() {
+        assert_eq!(initial_bounds(None, b(1280.), Some(b(900.))), WindowBounds::Windowed(b(900.)));
     }
 
     #[test]

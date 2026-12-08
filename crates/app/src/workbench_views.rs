@@ -163,6 +163,10 @@ impl Workbench {
 
     /// "View: Toggle Secondary Side Bar".
     pub(super) fn toggle_secondary(&mut self, cx: &mut Context<Self>) {
+        // Nothing moved there: the toggle opens and closes the projects list instead.
+        if self.chrome.in_secondary.is_empty() && self.chrome.secondary.is_none() {
+            return self.flip_projects(cx);
+        }
         self.chrome.secondary = match self.chrome.secondary {
             Some(_) => None,
             None => self.chrome.secondary_last.or_else(|| self.chrome.in_secondary.first().copied()),

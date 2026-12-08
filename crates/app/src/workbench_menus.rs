@@ -408,7 +408,12 @@ impl Workbench {
             }
             MenuCmd::OpenTerminal => self.new_terminal_in(Some(dir), window, cx),
             MenuCmd::TerminalLaunch(ix) => self.launch_from_menu(ix, window, cx),
+            MenuCmd::SavedCommand(ix) => self.run_saved_command(ix, window, cx),
+            MenuCmd::SaveCommand => self.save_terminal_command(&SaveTerminalCommand, window, cx),
             MenuCmd::AgentProvider(provider) => self.select_agent_provider(provider, cx),
+            MenuCmd::AgentNew(provider) => self.new_agent_session(provider, window, cx),
+            MenuCmd::AgentResume => self.resume_agent_session(&ResumeAgentSession, window, cx),
+            MenuCmd::AgentAccounts => self.open_agent_accounts(window, cx),
             MenuCmd::AgentProfile(profile) => self.select_agent_profile(profile, window, cx),
             MenuCmd::AgentHistory(mode) => self.select_agent_history(mode, cx),
             MenuCmd::AgentAddAccount => self.add_agent_account_from_menu(window, cx),

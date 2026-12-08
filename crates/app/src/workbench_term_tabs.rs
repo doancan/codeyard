@@ -203,7 +203,6 @@ impl Workbench {
         let panel = if self.chrome.panel_open {
             match self.chrome.bottom {
                 Bottom::Terminal => self.active_terminal().map(|t| (t, self.active_terminal, self.terminals.len())),
-                Bottom::Agents => self.agent_terminal().map(|t| (t, 0, 1)),
                 _ => None,
             }
         } else {

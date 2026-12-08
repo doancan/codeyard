@@ -22,6 +22,56 @@ fn ssh_workspace_host_id(alias: &str, hostname: &str, home: &str) -> Option<Stri
 }
 
 impl Workbench {
+    pub(crate) fn open_recent(&mut self, r: RecentWorkspace, window: &mut Window, cx: &mut Context<Self>) {
+        // If already open in another window, switch to it instead of making a second copy.
+        let me = window.window_handle();
+        let key = Some((r.host.clone(), r.path.clone()));
+        let open_elsewhere = cx
+            .windows()
+            .into_iter()
+            .filter(|w| *w != me)
+            .filter_map(|w| w.downcast::<Workbench>())
+            .find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key));
+        if let Some(w) = open_elsewhere {
+            return self.switch_to_project(w.window_id(), window, cx);
+        }
+        if self.workspace_key(cx) == key {
+            return;
+        }
+        let again = r.clone();
+        if self.open_as_new_project(window, cx, move |wb, window, cx| wb.open_recent(again, window, cx)) {
+            return;
+        }
+        match r.host.clone() {
+            None => {
+                let workspace_file = crate::workspace_file::is_workspace_file(&r.path);
+                // If the folder (or workspace file) was deleted or moved, don't open it; ask whether to remove it from the list.
+                if workspace_file && !std::path::Path::new(&r.path).is_file() {
+                    return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
+                }
+                if !workspace_file && !std::path::Path::new(&r.path).is_dir() {
+                    return self.ask_forget_unreachable(r, crate::i18n::t("The folder no longer exists on this computer.").into(), window, cx);
+                }
+                if self.remote.host.is_remote() {
+                    self.disconnect(cx);
+                    if self.remote.host.is_remote() {
+                        return;
+                    }
+                }
+                if workspace_file {
+                    return self.open_path(&r.path, window, cx);
+                }
+                self.set_root(r.path, cx);
+            }
+            Some(alias) => {
+                self.remote.pending_path = Some(r.path.clone());
+                // If it can't connect or the folder is missing on the server, ask about removing (`connect` / `attach_host`).
+                self.persist.opening_recent = Some(r);
+                self.connect(alias, window, cx);
+            }
+        }
+    }
+
     /// Opaque storage scope for the attached SSH target. A pending target does not own the current workspace.
     pub(super) fn workspace_host_id(&self) -> Option<String> {
         if !self.remote.host.is_remote() {
@@ -81,6 +131,19 @@ impl Workbench {
     }
 
     pub fn connect(&mut self, alias: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Another host while this window holds a project: a project of its own, so this one's terminals keep running.
+        // (The same host, connected or not, is this project coming back: Reconnect, a reload.)
+        if self.conn_alias().as_deref() != Some(alias.as_str()) && alias != LOCAL_AGENT_ALIAS {
+            let pending = self.remote.pending_path.clone();
+            let target = alias.clone();
+            if self.open_as_new_project(window, cx, move |wb, window, cx| {
+                wb.remote.pending_path = pending;
+                wb.connect(target, window, cx);
+            }) {
+                self.remote.pending_path = None;
+                return;
+            }
+        }
         let bundle = self.remote.bundle.clone();
         let target = alias.clone();
         // The folder's saved session, so the terminals kept in it can be taken back (restore on).
@@ -188,10 +251,8 @@ impl Workbench {
                         let why = crate::i18n::tf("Could not connect to {}: {}", &[&alias, &message]);
                         let told = with_hint(&why, &message, &alias);
                         this.notify(NoticeSource::Remote, Notice::Error(told.into()));
-                        // Connection started from a recent: if it can't be reached anymore, ask whether to remove it from the list.
-                        if let Some(r) = opening_recent {
-                            this.ask_forget_unreachable(r, why, window, cx);
-                        }
+                        // A server out of reach is usually back later (VPN off, a reboot): the notice offers Reconnect, and the recent
+                        // stays. Only a folder that is gone from a reachable server asks to be removed (`attach_host`).
                         this.persist.opening_recent = None;
                         this.remote.conn = if this.remote.host.is_remote() { origin } else { Conn::Failed { alias, message } };
                         cx.notify();
@@ -269,7 +330,11 @@ impl Workbench {
             .detach();
         }
         let ask_folder = chosen.is_none() && workspace_file.is_none() && alias != LOCAL_AGENT_ALIAS;
-        self.replace_root(chosen.unwrap_or(info.home), cx);
+        // A new connection opens no folder until one is chosen: the home folder would be read (and listed, and kept as a project)
+        // only to be replaced a moment later.
+        if !ask_folder {
+            self.replace_root(chosen.unwrap_or(info.home), cx);
+        }
         self.sync_extension_workspace(Some(window), cx);
         // If the folder could not be replaced (unsaved files), Search Editors of the old connection must say so.
         self.sync_search_editors(cx);
@@ -283,8 +348,7 @@ impl Workbench {
             self.open_terminal(window, cx);
         }
         window.focus(&self.roots.primary.focus_handle(cx));
-        // No folder chosen (new connection): ask which folder to open, like VS Code;
-        // Esc leaves it at the home directory.
+        // No folder chosen (new connection): ask which folder to open, like VS Code; Esc leaves the window connected without one.
         if ask_folder {
             self.open_remote_folder(window, cx);
         }

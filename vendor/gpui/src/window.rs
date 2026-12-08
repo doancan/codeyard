@@ -4161,6 +4161,24 @@ impl Window {
         self.platform_window.activate();
     }
 
+    /// The window's frame in platform screen coordinates and its window number (`None` where the platform has none to give), for
+    /// `place_window_at`.
+    pub fn platform_frame(&self) -> Option<[f64; 5]> {
+        self.platform_window.platform_frame()
+    }
+
+    /// Put the window at `frame` (another window's `platform_frame`) just behind that window, without animation, so it draws
+    /// unseen; `activate_window` then brings it forward. A no-op where frames are unsupported.
+    pub fn place_window_at(&self, frame: [f64; 5]) {
+        self.platform_window.place_at(frame);
+    }
+
+    /// Hide the window without closing it and without animation (macOS `orderOut:`); `activate_window` shows it again. A no-op
+    /// elsewhere.
+    pub fn hide_window(&self) {
+        self.platform_window.order_out();
+    }
+
     /// Minimize the current window at the platform level.
     pub fn minimize_window(&self) {
         self.platform_window.minimize();

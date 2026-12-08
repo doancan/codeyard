@@ -170,7 +170,8 @@ pub(super) fn option_misuse(args: &Args) -> Option<String> {
 }
 
 /// Only a plain "open this" goes to a running Codeyard: anything that sets up the window (a host, a theme, a panel, safe mode,
-/// extension work) starts one of its own, as before.
+/// extension work) starts one of its own, as before. (Forwarding goes through a Unix socket: not on Windows yet.)
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn opens_in_running_app(args: &Args) -> bool {
     args.path.as_deref().is_some_and(|p| !p.starts_with("codeyard://"))
         && !args.new_window
