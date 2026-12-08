@@ -517,7 +517,14 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 - `"blank"`: an empty window with just the logo.
 
 A folder or file given on the command line always opens, whatever the setting. `codeyard -g src/main.rs:42:7` (or
-`--goto`) opens the file with the cursor at line 42, column 7; the column is optional. An empty editor
+`--goto`) opens the file with the cursor at line 42, column 7; the column is optional. While Codeyard runs (macOS and Linux),
+`codeyard FILE` opens the file as a tab in the window in front instead of starting a second Codeyard, and a folder opens as
+it does from Finder; `-n` (`--new-window`) starts a window of its own anyway, and so does any option that sets up a window
+(`--connect`, `--panel`, `--no-extensions`…). `-w` (`--wait`) returns only when that tab is closed, so Codeyard can be git's
+editor: `git config --global core.editor "codeyard --wait"`, and `git commit` opens the message as a tab and goes on once
+you close it (it fails, as with any editor that is not closed, if Codeyard quits first). With nothing running, `--wait`
+starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
+a file whose name starts with `-` goes after `--`. An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
 `"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
 you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,

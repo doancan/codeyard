@@ -158,8 +158,15 @@ fn only_a_window_run_marks_itself_as_running() {
     let start = main.find("fn main()").expect("main");
     let window = main[start..].find("Application::new()").map(|i| i + start).expect("the window run");
     assert!(begin < window && main[begin..window].lines().count() < 8, "begin sits right before the application is created");
-    for exit in ["forward_callback_from_command_line", "accept_permissions_misuse(&args)", "install_extensions(", "update_extensions()", "askpass::client_main"]
-    {
+    for exit in [
+        "forward_callback_from_command_line",
+        "accept_permissions_misuse(&args)",
+        "option_misuse(&args)",
+        "forward_to_running_app(&args)",
+        "install_extensions(",
+        "update_extensions()",
+        "askpass::client_main",
+    ] {
         let at = main[start..].find(exit).map(|i| i + start).unwrap_or_else(|| panic!("{exit} in main"));
         assert!(at < begin, "{exit} comes before begin");
     }

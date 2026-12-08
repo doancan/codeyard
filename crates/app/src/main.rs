@@ -19,6 +19,7 @@ mod cargo_args;
 mod cargo_project;
 mod cli_args;
 mod cli_extensions;
+mod cli_open;
 mod color;
 mod commands;
 mod compare_folders;
@@ -287,7 +288,9 @@ mod workspace_file;
 
 use gpui::{App, Application, Bounds, Focusable, KeyBinding, TitlebarOptions, WindowOptions, prelude::*, px, size};
 
-use crate::cli_args::{accept_permissions_misuse, parse_args, update_checks_enabled};
+#[cfg(unix)]
+use crate::cli_args::forward_to_running_app;
+use crate::cli_args::{accept_permissions_misuse, option_misuse, parse_args, update_checks_enabled};
 use crate::ui::{ActiveTheme, Assets};
 use crate::workbench::Workbench;
 
@@ -1085,6 +1088,15 @@ fn main() {
         eprintln!("{message}");
         std::process::exit(2);
     }
+    if let Some(message) = option_misuse(&args) {
+        eprintln!("{message}");
+        std::process::exit(2);
+    }
+    // `codeyard FILE` while Codeyard runs: the running one opens it (with --wait, this command returns when its tab closes).
+    #[cfg(unix)]
+    if let Some(code) = forward_to_running_app(&args) {
+        std::process::exit(code);
+    }
     if !args.install.is_empty() || args.update_extensions {
         let mut status = 0;
         if !args.install.is_empty() {
@@ -1129,6 +1141,8 @@ fn main() {
             }
         })
         .detach();
+        #[cfg(unix)]
+        cli_open::serve(cx);
         bind_keys(cx);
         #[cfg(target_os = "macos")]
         set_dock_icon();
