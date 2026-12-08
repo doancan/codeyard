@@ -5,7 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.15.0] - Unreleased
+
+### Fixed
+
+- Database Manager: a saved connection could be refused as busy for a moment after a terminal started, because the new process briefly shared the lock on the saved connections; it now looks again before calling them busy.
 
 ## [0.14.0] - 2026-12-08
 
@@ -2273,7 +2277,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
-[Unreleased]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
+[0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
 [0.14.0]: https://github.com/doancan/codeyard/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/doancan/codeyard/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/doancan/codeyard/compare/v0.13.0...v0.13.1
