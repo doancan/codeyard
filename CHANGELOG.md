@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Source Control: a commit that cannot be signed with an SSH key (`gpg.format ssh`) is explained in plain words: no `user.signingkey`, a key file that cannot be read, a key that ssh-agent does not hold or whose passphrase cannot be asked for, and an OpenSSH older than 8.2. A missing `gpg` is named as such instead of the generic gpg-agent hint.
 - Database Manager: ⌘C (Ctrl+C) on a NULL cell copied nothing and left the older clipboard in place; it now copies an empty value and says the cell is NULL. Copying a shortened value says it copied a preview instead of *Copied to clipboard.*
 - Database Manager: the SQL history list shows each query on one line with its start and end and its line count, so queries that differ further down no longer look the same. At 8 SQL tabs the dimmed **New SQL tab** button says to close one first.
 - Database Manager: PostgreSQL, MySQL and SQL Server floating-point values show as `1234567.5` instead of `1.2345675e+06`, and a long text preview no longer ends in `�` when the 192-byte cut fell inside a Turkish or CJK character.

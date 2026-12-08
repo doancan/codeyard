@@ -770,4 +770,24 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A real `git commit` with SSH signing and a key that is not there: what git prints reaches the plain-words explanation.
+    #[test]
+    fn a_commit_that_ssh_cannot_sign_is_explained() {
+        let Some((dir, run)) = repo("commit-ssh-sign") else { return };
+        let host = host::local();
+        let root = dir.to_string_lossy().into_owned();
+        run(&["config", "gpg.format", "ssh"]).unwrap();
+        run(&["config", "commit.gpgsign", "true"]).unwrap();
+        run(&["config", "user.signingkey", &dir.join("no-such-key.pub").to_string_lossy()]).unwrap();
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        run(&["add", "-A"]).unwrap();
+        let err = commit(&host, &root, "signed", CommitOptions::default()).unwrap_err();
+        let text = crate::git::explain(&err).unwrap_or_default();
+        assert!(text.contains("user.signingkey names cannot be read"), "{err:?} → {text:?}");
+        run(&["config", "--unset", "user.signingkey"]).unwrap();
+        let err = commit(&host, &root, "signed", CommitOptions::default()).unwrap_err();
+        assert!(crate::git::explain(&err).unwrap_or_default().contains("no key is set"), "{err:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
