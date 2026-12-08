@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Source Control: **Sync** and **Pull** follow git's own `pull.rebase`, `branch.<name>.rebase` and `pull.ff` by default, so a pull here does what `git pull` does in a terminal. `"git.rebaseWhenSync"` takes `"git"` (the new default), `"rebase"` or `"merge"`; the older `true` and `false` still mean rebase and merge. With none of git's settings present the pull merges, as before, instead of failing on diverged branches; an interactive `pull.rebase` rebases without opening a todo list.
 - File icons: the seven built-in file icon themes (File Glyphs, Codeyard, Language Badges, Colorful Folders, Minimal, Apple / GitHub and the drawn Material) are replaced by real icon sets, embedded in the app: **Material Icons** (the new default), **Catppuccin Icons** (Mocha on dark color themes, Latte on light ones), **VS Code Icons** and **Seti**, plus *None*. A file is matched by its whole name, then its longest known extension. `"workbench.iconTheme"` values of the old themes still load and mean Material. The sets are MIT-licensed selections of about 300 icons each; their licences ship with the app, and `scripts/icon-sets.py` rebuilds them.
 
 ### Added

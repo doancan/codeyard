@@ -49,10 +49,46 @@ pub fn force_target(host: &dyn Host, root: &str) -> Result<ForceTarget, String> 
     Ok(ForceTarget { remote: remote.to_string(), branch: branch.to_string(), seen, head })
 }
 
+/// How a plain pull joins diverged branches (`git.rebaseWhenSync`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PullMode {
+    /// What `git pull` does in a terminal: `branch.<name>.rebase`, `pull.rebase` and `pull.ff` decide. With none of them set
+    /// git refuses to pull diverged branches at all, so the pull merges then, as it always did here.
+    #[default]
+    Git,
+    Rebase,
+    Merge,
+}
+
+impl PullMode {
+    /// The setting's value: `"git"`, `"rebase"` or `"merge"`, and the older `true` (rebase) and `false` (merge).
+    pub fn from_setting(value: &serde_json::Value) -> Option<PullMode> {
+        match value {
+            serde_json::Value::Bool(true) => Some(PullMode::Rebase),
+            serde_json::Value::Bool(false) => Some(PullMode::Merge),
+            serde_json::Value::String(s) => match s.as_str() {
+                "git" => Some(PullMode::Git),
+                "rebase" => Some(PullMode::Rebase),
+                "merge" => Some(PullMode::Merge),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn setting_value(self) -> &'static str {
+        match self {
+            PullMode::Git => "git",
+            PullMode::Rebase => "rebase",
+            PullMode::Merge => "merge",
+        }
+    }
+}
+
 /// The settings that change what the commands do (`git.rebaseWhenSync`, `git.pruneOnFetch`, `git.pullTags`, `git.fetchOnPull`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyncOptions {
-    pub rebase: bool,
+    pub pull: PullMode,
     pub prune: bool,
     pub tags: bool,
     pub fetch_on_pull: bool,
@@ -60,7 +96,7 @@ pub struct SyncOptions {
 
 impl Default for SyncOptions {
     fn default() -> Self {
-        SyncOptions { rebase: false, prune: true, tags: true, fetch_on_pull: false }
+        SyncOptions { pull: PullMode::Git, prune: true, tags: true, fetch_on_pull: false }
     }
 }
 
@@ -91,11 +127,13 @@ impl PostCommit {
     }
 }
 
-/// How a step ended: `Conflicts` means a merge or a rebase is in progress and the steps after it should not run.
+/// How a step ended: `Conflicts` means a merge, `RebaseConflicts` a rebase, is in progress and the steps after it should not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncStep {
     Done,
     Conflicts,
+    /// The pull rebased (asked for, or by git's own `pull.rebase`) and stopped on conflicts.
+    RebaseConflicts,
     /// The branch went to this remote.
     Published(String),
 }
@@ -151,9 +189,45 @@ fn fetch(host: &dyn Host, root: &str, all: bool, prune: bool) -> Result<(), Stri
     git_ok(host, root, &args).map(|_| ())
 }
 
+/// The options that say how `git pull` joins the branches. `--no-edit` always: nothing here can answer an editor.
+fn pull_flags(host: &dyn Host, root: &str, mode: PullMode) -> Vec<&'static str> {
+    match mode {
+        PullMode::Rebase => vec!["--rebase", "--no-edit"],
+        PullMode::Merge => vec!["--no-rebase", "--no-edit"],
+        PullMode::Git => match configured_pull(host, root) {
+            // An interactive rebase would wait for its todo list in an editor: the same rebase, without the list.
+            Configured::Interactive => vec!["--rebase", "--no-edit"],
+            Configured::Yes => vec!["--no-edit"],
+            Configured::No => vec!["--no-rebase", "--no-edit"],
+        },
+    }
+}
+
+enum Configured {
+    /// `pull.rebase`, `branch.<name>.rebase` or `pull.ff` is set: git knows what to do.
+    Yes,
+    /// One of the rebase settings asks for `interactive`.
+    Interactive,
+    No,
+}
+
+/// What the repository's and the user's git configuration say about pulling the current branch; the branch's own setting
+/// wins over `pull.rebase`, as it does for git.
+fn configured_pull(host: &dyn Host, root: &str) -> Configured {
+    let get = |key: &str| git(host, root, &["config", "--get", key]).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_lowercase());
+    let branch = git(host, root, &["symbolic-ref", "-q", "--short", "HEAD"]).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_string());
+    let rebase = branch.filter(|b| !b.is_empty()).and_then(|b| get(&format!("branch.{b}.rebase"))).or_else(|| get("pull.rebase"));
+    match rebase.as_deref() {
+        Some("interactive" | "i") => Configured::Interactive,
+        Some(_) => Configured::Yes,
+        None if get("pull.ff").is_some() => Configured::Yes,
+        None => Configured::No,
+    }
+}
+
 /// `Ok(true)`: the pull stopped on conflicts (a merge or a rebase is in progress; the caller says which to continue).
 /// `from`: a remote and a branch to pull instead of the upstream.
-fn pull(host: &dyn Host, root: &str, rebase: bool, opts: SyncOptions, from: Option<(&str, &str)>) -> Result<bool, String> {
+fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Option<(&str, &str)>) -> Result<bool, String> {
     if rebase_in_progress(host, root) {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
     }
@@ -161,7 +235,7 @@ fn pull(host: &dyn Host, root: &str, rebase: bool, opts: SyncOptions, from: Opti
         fetch(host, root, true, opts.prune)?;
     }
     let mut args = vec!["pull"];
-    args.extend(if rebase { ["--rebase"].as_slice() } else { ["--no-rebase", "--no-edit"].as_slice() });
+    args.extend(pull_flags(host, root, mode));
     if opts.tags {
         args.push("--tags");
     }
@@ -175,7 +249,7 @@ fn pull(host: &dyn Host, root: &str, rebase: bool, opts: SyncOptions, from: Opti
     // A tag that is on both sides as different objects (the remote's were recreated) fails the whole fetch, however many
     // commits came in. Local tags are left as they are and the pull goes on without `--tags`.
     if opts.tags && failure_text(&out).contains("would clobber existing tag") {
-        return pull(host, root, rebase, SyncOptions { tags: false, ..opts }, from);
+        return pull(host, root, mode, SyncOptions { tags: false, ..opts }, from);
     }
     if (merge_in_progress(host, root) || rebase_in_progress(host, root)) && has_unmerged(host, root) {
         return Ok(true);
@@ -214,14 +288,19 @@ fn push(host: &dyn Host, root: &str, remote: Option<&str>) -> Result<(), String>
 
 /// Run one step.
 pub fn sync(host: &dyn Host, root: &str, op: &SyncOp, opts: SyncOptions) -> Result<SyncStep, String> {
-    let pulled = |conflicts: bool| if conflicts { SyncStep::Conflicts } else { SyncStep::Done };
+    // Which one stopped is read from the repository: with `PullMode::Git` only git knew whether it would rebase.
+    let pulled = |conflicts: bool| match conflicts {
+        false => SyncStep::Done,
+        true if rebase_in_progress(host, root) => SyncStep::RebaseConflicts,
+        true => SyncStep::Conflicts,
+    };
     match op {
-        SyncOp::Pull => pull(host, root, opts.rebase, opts, None).map(pulled),
-        SyncOp::PullRebase => pull(host, root, true, opts, None).map(pulled),
+        SyncOp::Pull => pull(host, root, opts.pull, opts, None).map(pulled),
+        SyncOp::PullRebase => pull(host, root, PullMode::Rebase, opts, None).map(pulled),
         SyncOp::PullFrom { remote, branch } => {
             plain_name(remote)?;
             plain_name(branch)?;
-            pull(host, root, opts.rebase, opts, Some((remote, branch))).map(pulled)
+            pull(host, root, opts.pull, opts, Some((remote, branch))).map(pulled)
         }
         SyncOp::Push => push(host, root, None).map(|_| SyncStep::Done),
         SyncOp::PushTo { remote } => {
@@ -426,8 +505,59 @@ mod tests {
         // The option decides what plain Pull does.
         r.commit("local3.txt", "local\n");
         r.push_from_elsewhere("remote3.txt", "remote\n");
-        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions { rebase: true, ..Default::default() }), Ok(SyncStep::Done));
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions { pull: PullMode::Rebase, ..Default::default() }), Ok(SyncStep::Done));
         assert_eq!((r.run)(&["rev-list", "--parents", "-1", "HEAD"]).unwrap().split_whitespace().count(), 2);
+    }
+
+    /// The default leaves the choice to git: `pull.rebase` (or the branch's own `branch.<name>.rebase`) rebases as `git pull` does
+    /// in a terminal, and with nothing configured the pull merges instead of failing on diverged branches.
+    #[test]
+    fn the_default_pull_follows_the_git_configuration() {
+        let Some(r) = Remote::new("sync-pull-git") else { return };
+        let host = host::local();
+        let root = r.root();
+        let parents = |r: &Remote| (r.run)(&["rev-list", "--parents", "-1", "HEAD"]).unwrap().split_whitespace().count();
+        assert_eq!(SyncOptions::default().pull, PullMode::Git);
+        // Nothing configured: a merge, as before.
+        r.commit("a.txt", "a\n");
+        r.push_from_elsewhere("b.txt", "b\n");
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Done));
+        assert_eq!(parents(&r), 3, "merged");
+        // `pull.rebase true`: rebased, no merge commit.
+        (r.run)(&["config", "pull.rebase", "true"]).unwrap();
+        r.commit("c.txt", "c\n");
+        r.push_from_elsewhere("d.txt", "d\n");
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Done));
+        assert_eq!(parents(&r), 2, "rebased");
+        // The branch's own setting wins over `pull.rebase`.
+        (r.run)(&["config", "branch.main.rebase", "false"]).unwrap();
+        r.commit("e.txt", "e\n");
+        r.push_from_elsewhere("f.txt", "f\n");
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Done));
+        assert_eq!(parents(&r), 3, "merged by branch.main.rebase");
+        // An interactive rebase would wait for an editor: it rebases without one.
+        (r.run)(&["config", "branch.main.rebase", "interactive"]).unwrap();
+        r.commit("g.txt", "g\n");
+        r.push_from_elsewhere("h.txt", "h\n");
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Done));
+        assert_eq!(parents(&r), 2, "rebased without a todo list");
+        // The setting still overrides git when it names a mode.
+        r.commit("i.txt", "i\n");
+        r.push_from_elsewhere("j.txt", "j\n");
+        assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions { pull: PullMode::Merge, ..Default::default() }), Ok(SyncStep::Done));
+        assert_eq!(parents(&r), 3, "merge asked for");
+    }
+
+    #[test]
+    fn the_pull_setting_reads_words_and_the_old_booleans() {
+        use serde_json::json;
+        assert_eq!(PullMode::from_setting(&json!("git")), Some(PullMode::Git));
+        assert_eq!(PullMode::from_setting(&json!("rebase")), Some(PullMode::Rebase));
+        assert_eq!(PullMode::from_setting(&json!("merge")), Some(PullMode::Merge));
+        assert_eq!(PullMode::from_setting(&json!(true)), Some(PullMode::Rebase));
+        assert_eq!(PullMode::from_setting(&json!(false)), Some(PullMode::Merge));
+        assert_eq!(PullMode::from_setting(&json!("sometimes")), None);
+        assert_eq!(PullMode::from_setting(&json!(1)), None);
     }
 
     /// A tag that exists locally and on the remote as different objects fails the whole `git pull --tags` with "would clobber
@@ -461,7 +591,7 @@ mod tests {
         assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts));
         assert!(merge_in_progress(&host, &root));
         crate::git::merge_abort(&host, &root).unwrap();
-        assert_eq!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()), Ok(SyncStep::Conflicts));
+        assert_eq!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()), Ok(SyncStep::RebaseConflicts));
         assert!(rebase_in_progress(&host, &root));
         // While it is stopped, another pull does not start a second rebase.
         assert!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()).unwrap_err().contains("already in progress"));

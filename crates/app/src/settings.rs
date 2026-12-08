@@ -74,8 +74,8 @@ pub struct Settings {
     pub agents_claude_token_budget: u64, // tokens an account may spend in five hours; 0: unknown
     /// Ask before a sync that pulls or pushes.
     pub git_confirm_sync: bool,
-    /// Pull with `--rebase` instead of merging.
-    pub git_rebase_when_sync: bool,
+    /// How a pull joins diverged branches: as git is configured (the default), rebase or merge.
+    pub git_rebase_when_sync: crate::git::PullMode,
     pub git_prune_on_fetch: bool,
     pub git_pull_tags: bool,
     /// Fetch every remote before pulling.
@@ -362,7 +362,7 @@ impl Default for Settings {
             git_auto_pull: "off".into(),
             agents_claude_token_budget: 0,
             git_confirm_sync: false,
-            git_rebase_when_sync: false,
+            git_rebase_when_sync: crate::git::PullMode::Git,
             git_prune_on_fetch: true,
             git_pull_tags: true,
             git_fetch_on_pull: false,
@@ -674,7 +674,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("git.confirmSync") {
         s.git_confirm_sync = v;
     }
-    if let Some(v) = r.bool("git.rebaseWhenSync") {
+    if let Some(v) = r.pull_mode("git.rebaseWhenSync") {
         s.git_rebase_when_sync = v;
     }
     if let Some(v) = r.bool("git.pruneOnFetch") {
@@ -1435,6 +1435,16 @@ impl Reader<'_> {
     }
 
     /// One of the fixed options; any other value produces a warning.
+    /// `git.rebaseWhenSync`: `"git"`, `"rebase"` or `"merge"`, or the older `true` and `false`.
+    fn pull_mode(&mut self, key: &str) -> Option<crate::git::PullMode> {
+        let v = self.get(key)?.clone();
+        let mode = crate::git::PullMode::from_setting(&v);
+        if mode.is_none() {
+            self.warn(crate::i18n::tf("{}: unknown value {} ({})", &[&key, &v.to_string(), &"git, rebase, merge"]));
+        }
+        mode
+    }
+
     fn choice(&mut self, key: &str, options: &[&str]) -> Option<String> {
         let v = self.string(key)?;
         if options.contains(&v.as_str()) {

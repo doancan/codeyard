@@ -204,7 +204,7 @@ fn a_pull_that_conflicts_points_at_the_way_out(cx: &mut TestAppContext) {
 #[gpui::test]
 fn pull_follows_the_rebase_setting(cx: &mut TestAppContext) {
     let f = Fixture::new("sync-rebase-setting");
-    let (wb, cx) = opened(cx, &f, Settings { git_rebase_when_sync: true, ..quiet() });
+    let (wb, cx) = opened(cx, &f, Settings { git_rebase_when_sync: crate::git::PullMode::Rebase, ..quiet() });
     f.commit_here("local.txt", "l\n");
     f.push_elsewhere("remote.txt", "r\n");
     run(&wb, cx, "Git: Pull");

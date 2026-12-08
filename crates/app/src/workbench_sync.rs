@@ -53,7 +53,7 @@ fn background_fetch_on(s: &Settings) -> bool {
 }
 
 fn options(s: &Settings) -> SyncOptions {
-    SyncOptions { rebase: s.git_rebase_when_sync, prune: s.git_prune_on_fetch, tags: s.git_pull_tags, fetch_on_pull: s.git_fetch_on_pull }
+    SyncOptions { pull: s.git_rebase_when_sync, prune: s.git_prune_on_fetch, tags: s.git_pull_tags, fetch_on_pull: s.git_fetch_on_pull }
 }
 
 fn is_pull(op: &SyncOp) -> bool {
@@ -142,7 +142,7 @@ impl Workbench {
             let mut steps = Vec::new();
             for op in &list {
                 let step = git::sync(host.as_ref(), &root, op, opts).map_err(|e| (op.clone(), e))?;
-                let stop = step == SyncStep::Conflicts;
+                let stop = matches!(step, SyncStep::Conflicts | SyncStep::RebaseConflicts);
                 steps.push(step);
                 if stop {
                     break;
@@ -176,12 +176,9 @@ impl Workbench {
                 // A failure keeps the command's whole output as its details.
                 let detail = result.as_ref().err().map(|(_, e)| e.clone());
                 let notice = match result {
-                    Ok(steps) if steps.last() == Some(&SyncStep::Conflicts) => {
+                    Ok(steps) if matches!(steps.last(), Some(SyncStep::Conflicts | SyncStep::RebaseConflicts)) => {
                         // The conflicted pull is the last step that ran.
-                        let rebasing = ops.get(steps.len() - 1).is_some_and(|op| match op {
-                            SyncOp::PullRebase => true,
-                            _ => is_pull(op) && opts.rebase,
-                        });
+                        let rebasing = steps.last() == Some(&SyncStep::RebaseConflicts);
                         this.chrome.panel = Some(super::Panel::Scm);
                         Notice::Info(
                             if rebasing {
