@@ -354,3 +354,98 @@ fn typing_right_after_the_shortcut_goes_into_the_box(cx: &mut gpui::TestAppConte
     assert!(tree.read_with(cx, |t, _| t.filter_open()));
     assert_eq!(tree.read_with(cx, |t, cx| t.filter_text(cx)), Some("rs".to_string()));
 }
+
+#[test]
+fn a_compacted_chain_names_each_of_its_folders() {
+    assert_eq!(
+        chain_folders("/p/a/b/c", "a/b/c"),
+        [("a".into(), "/p/a".into()), ("b".into(), "/p/a/b".into()), ("c".into(), "/p/a/b/c".into())] as [(String, String); 3]
+    );
+    assert_eq!(chain_folders("/p/a", "a"), [("a".to_string(), "/p/a".to_string())]);
+}
+
+/// A folder holding only one folder shares a row with it ("outer/inner"): a file dropped on "outer" goes into outer,
+/// not into inner.
+#[gpui::test]
+fn a_file_dropped_on_the_outer_folder_of_a_compacted_row_goes_into_that_folder(cx: &mut gpui::TestAppContext) {
+    let root = project("chain-drop", &["outer/inner/kept.txt", "loose.txt"]);
+    let (tree, cx) = open_tree(cx, &root);
+    tree.update(cx, |t, cx| t.reveal(&format!("{root}/outer/inner/kept.txt"), cx));
+    wait(cx, "the compacted row", |cx| names(&tree, cx).first().map(String::as_str) == Some("outer/inner"));
+    tree.update(cx, |t, cx| t.reveal(&format!("{root}/loose.txt"), cx));
+    cx.run_until_parked();
+    let moves = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = moves.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&tree, move |_, ev: &TreeEvent, _| {
+            if let TreeEvent::Move { from, to_dir } = ev {
+                log.borrow_mut().push((from.clone(), to_dir.clone()));
+            }
+        })
+    });
+    let loose = tree.read_with(cx, |t, _| t.painted.borrow().get(&format!("{root}/loose.txt")).copied()).expect("loose.txt is on screen");
+    for (folder, expected) in [("outer", format!("{root}/outer")), ("outer/inner", format!("{root}/outer/inner"))] {
+        let target = cx.debug_bounds(Box::leak(format!("tree-chain-folder:{root}/{folder}").into_boxed_str())).expect("each folder of the row is a target");
+        let modifiers = gpui::Modifiers::none();
+        cx.simulate_mouse_down(loose.center(), MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(loose.center() + gpui::point(px(0.), px(20.)), Some(MouseButton::Left), modifiers);
+        cx.simulate_mouse_move(target.center(), Some(MouseButton::Left), modifiers);
+        cx.simulate_mouse_up(target.center(), MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        assert_eq!(moves.borrow_mut().pop(), Some((format!("{root}/loose.txt"), expected)), "dropped on {folder}");
+    }
+}
+
+/// Dragging the outer name of a compacted row moves the outer folder with everything in it, not only the inner one.
+#[gpui::test]
+fn dragging_the_outer_name_of_a_compacted_row_moves_the_outer_folder(cx: &mut gpui::TestAppContext) {
+    let root = project("chain-drag", &["box/outer/inner/kept.txt", "loose.txt"]);
+    let (tree, cx) = open_tree(cx, &root);
+    tree.update(cx, |t, cx| t.reveal(&format!("{root}/box/outer/inner/kept.txt"), cx));
+    wait(cx, "the compacted row", |cx| names(&tree, cx).first().map(String::as_str) == Some("box/outer/inner"));
+    let moves = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = moves.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&tree, move |_, ev: &TreeEvent, _| {
+            if let TreeEvent::Move { from, to_dir } = ev {
+                log.borrow_mut().push((from.clone(), to_dir.clone()));
+            }
+        })
+    });
+    let loose = tree.read_with(cx, |t, _| t.painted.borrow().get(&format!("{root}/loose.txt")).copied()).expect("loose.txt is on screen");
+    for folder in ["box/outer", "box/outer/inner"] {
+        let name = cx.debug_bounds(Box::leak(format!("tree-chain-folder:{root}/{folder}").into_boxed_str())).expect("each folder of the row is a target");
+        let modifiers = gpui::Modifiers::none();
+        cx.simulate_mouse_down(name.center(), MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(name.center() + gpui::point(px(0.), px(20.)), Some(MouseButton::Left), modifiers);
+        cx.simulate_mouse_move(loose.center(), Some(MouseButton::Left), modifiers);
+        cx.simulate_mouse_up(loose.center(), MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        assert_eq!(moves.borrow_mut().pop(), Some((format!("{root}/{folder}"), root.clone())), "dragged {folder} onto the root");
+    }
+}
+
+/// Right-clicking a name of a compacted row opens the menu for that folder, so "New File…" can create in the outer one.
+#[gpui::test]
+fn right_clicking_a_name_of_a_compacted_row_targets_that_folder(cx: &mut gpui::TestAppContext) {
+    let root = project("chain-menu", &["outer/inner/kept.txt"]);
+    let (tree, cx) = open_tree(cx, &root);
+    tree.update(cx, |t, cx| t.reveal(&format!("{root}/outer/inner/kept.txt"), cx));
+    wait(cx, "the compacted row", |cx| names(&tree, cx).first().map(String::as_str) == Some("outer/inner"));
+    let menus = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = menus.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&tree, move |_, ev: &TreeEvent, _| {
+            if let TreeEvent::ContextMenu { path, is_dir, .. } = ev {
+                log.borrow_mut().push((path.clone(), *is_dir));
+            }
+        })
+    });
+    for folder in ["outer", "outer/inner"] {
+        let name = cx.debug_bounds(Box::leak(format!("tree-chain-folder:{root}/{folder}").into_boxed_str())).expect("each folder of the row is a target");
+        cx.simulate_mouse_down(name.center(), MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(name.center(), MouseButton::Right, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(menus.borrow_mut().drain(..).collect::<Vec<_>>(), [(format!("{root}/{folder}"), true)], "right-clicked {folder}");
+    }
+}
