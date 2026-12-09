@@ -83,6 +83,20 @@ impl DraggedEntry {
     }
 }
 
+/// The folders of a compacted chain row ("a/b/c", whose `path` is the last folder), outermost first: each name with the
+/// folder it stands for, so a drop on "a" goes into `a` and not into `a/b/c`.
+fn chain_folders(path: &str, name: &str) -> Vec<(String, String)> {
+    let names: Vec<&str> = name.split('/').collect();
+    let mut dir = path.to_string();
+    let mut folders = Vec::with_capacity(names.len());
+    for name in names.iter().rev() {
+        folders.push((name.to_string(), dir.clone()));
+        dir = dir.rsplit_once('/').map_or(String::new(), |(parent, _)| parent.to_string());
+    }
+    folders.reverse();
+    folders
+}
+
 impl Render for DraggedEntry {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *crate::ui::palette(cx);
@@ -1214,7 +1228,53 @@ impl Render for FileTree {
                                         .whitespace_nowrap()
                                         .when_some(mark, |d, m| d.text_color(c(m.color(&p))))
                                         .when(mark == Some(crate::git::Mark::Deleted), |d| d.line_through())
-                                        .child(if this.filter.is_active() { this.highlighted_name(&row.name, &p) } else { row.name.clone().into_any_element() })
+                                        .child(if this.filter.is_active() {
+                                            this.highlighted_name(&row.name, &p)
+                                        } else if row.chain {
+                                            // A compacted chain is several folders on one row: each name takes its own drops.
+                                            let folders = chain_folders(&row.path, &row.name);
+                                            let last = folders.len().saturating_sub(1);
+                                            // Dragging a name moves that folder (with what is inside it); a selection of
+                                            // several rows still moves as one from the row.
+                                            let own_drag = !(selected && marked_paths.len() > 1);
+                                            div()
+                                                .flex()
+                                                .children(folders.into_iter().enumerate().flat_map(|(i, (name, dir))| {
+                                                    let into = dir.clone();
+                                                    let selector = format!("tree-chain-folder:{dir}");
+                                                    let folder = div()
+                                                        .id(SharedString::from(format!("chain-{ix}-{i}")))
+                                                        .debug_selector(move || selector)
+                                                        // Right-click on a name: the menu (new file, new folder…) acts on that folder.
+                                                        .on_mouse_down(MouseButton::Right, {
+                                                            let dir = dir.clone();
+                                                            cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                                                                cx.stop_propagation();
+                                                                window.focus(&this.focus_handle);
+                                                                this.select(ix, cx);
+                                                                cx.emit(TreeEvent::ContextMenu { path: dir.clone(), is_dir: true, position: ev.position });
+                                                                cx.notify();
+                                                            })
+                                                        })
+                                                        .when(own_drag, |d| {
+                                                            let drag = DraggedEntry { paths: Arc::new(vec![dir.clone()]), name: name.clone().into() };
+                                                            d.on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+                                                        })
+                                                        .rounded(px(theme::radius::SM))
+                                                        .drag_over::<DraggedEntry>(move |s, _, _, _| s.bg(c(p.focus_ring)).text_color(c(p.text)))
+                                                        .on_drop(cx.listener(move |_, d: &DraggedEntry, _, cx| cx.emit(d.move_to(into.clone()))))
+                                                        .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(c(p.focus_ring)).text_color(c(p.text)))
+                                                        .on_drop(cx.listener(move |_, d: &gpui::ExternalPaths, _, cx| {
+                                                            cx.emit(TreeEvent::DropFiles { paths: d.paths().to_vec(), to_dir: dir.clone() });
+                                                        }))
+                                                        .child(name)
+                                                        .into_any_element();
+                                                    std::iter::once(folder).chain((i < last).then(|| div().child("/").into_any_element()))
+                                                }))
+                                                .into_any_element()
+                                        } else {
+                                            row.name.clone().into_any_element()
+                                        })
                                 })
                                 .when(row.nested_files() > 0, |d| {
                                     d.child(
