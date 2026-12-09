@@ -80,7 +80,10 @@ CONF
 "$openssl" x509 -req -days 2 -sha256 -extfile "$work/server.ext" -in "$work/server.csr" \
   -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial -out "$work/server.pem" 2>>"$work/openssl.log"
 "$pg_bin/initdb" -D "$work/data" -U recovery_fixture_admin --locale=C --encoding=UTF8 \
-  --auth-local=trust --auth-host=scram-sha-256 >"$work/init.log" 2>&1
+  --auth-local=trust --auth-host=scram-sha-256 >"$work/init.log" 2>&1 || {
+  cat "$work/init.log" >&2
+  exit 1
+}
 cp "$work/server.key" "$work/server.pem" "$work/data/"
 cat > "$work/data/pg_hba.conf" <<'CONF'
 local all recovery_fixture_admin trust

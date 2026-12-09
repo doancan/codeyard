@@ -1183,6 +1183,16 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
               brew install --skip-link --skip-post-install postgresql@17
           fi
+          # As in the macos job: an unlinked keg leaves the data files and modules PostgreSQL was built to read missing.
+          pg_keg=$(brew --prefix postgresql@17)
+          for pg_link in "sharedir share/postgresql" "pkglibdir lib/postgresql"; do
+            read -r pg_kind pg_part <<< "$pg_link"
+            pg_path=$("$pg_bin/pg_config" "--$pg_kind")
+            if [ ! -e "$pg_path" ]; then
+              mkdir -p "$(dirname "$pg_path")"
+              ln -s "$pg_keg/$pg_part" "$pg_path"
+            fi
+          done
           [[ "$PREVIOUS_NATIVE" = true || "$PREVIOUS_NATIVE" = false ]]
           if [[ "$PREVIOUS_NATIVE" = true ]]; then
             [[ -n "$PREVIOUS_VERSION" && "$PREVIOUS_SHA256" =~ ^[0-9a-f]{64}$ ]]
