@@ -32,9 +32,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn sources(dir: &Path, required: bool) -> Result<String, String> {
-    // Watch the bundle as a directory so optional agents appearing/disappearing are detected.
-    // Watching nonexistent optional files would force Cargo to rebuild the app on every invocation.
-    println!("cargo:rerun-if-changed={}", dir.display());
+    // Watch the bundle as a directory so optional agents appearing/disappearing are detected. Cargo treats a watched path
+    // that does not exist as always changed, so a missing directory is not watched: otherwise every `cargo test` rebuilt
+    // the app, an hour each time in an optimized release build. A directory created later is picked up through AGENTS_DIR
+    // or `cargo clean -p app`.
+    if dir.is_dir() {
+        println!("cargo:rerun-if-changed={}", dir.display());
+    }
     let mut entries = Vec::new();
     for (triple, machine) in LINUX {
         let path = dir.join(format!("codeyard-agent-{triple}"));
