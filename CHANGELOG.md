@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.15.0] - Unreleased
+## [0.14.1] - Unreleased
 
 ### Fixed
 
@@ -2277,7 +2277,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
-[0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
+[0.14.1]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
 [0.14.0]: https://github.com/doancan/codeyard/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/doancan/codeyard/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/doancan/codeyard/compare/v0.13.0...v0.13.1
