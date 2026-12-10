@@ -2892,6 +2892,14 @@ fn a_terminal_says_how_long_its_command_or_its_burst_of_output_has_run(cx: &mut 
     assert!(ran >= Duration::from_secs(30), "{ran:?}");
     term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;D;0\x07\x1b]133;A\x07$ "));
     assert_eq!(term.read_with(cx, |t, _| t.command_running_for()), None, "back at the prompt");
+    // A call for the person: how long it has waited, from the first call until it is looked at.
+    assert_eq!(term.read_with(cx, |t, _| t.waiting_for()), None);
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
+    let first = term.read_with(cx, |t, _| t.waiting_for()).expect("it waits");
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x07", cx));
+    assert!(term.read_with(cx, |t, _| t.waiting_for()).expect("still waits") >= first, "a second call does not restart the time");
+    assert!(term.update(cx, |t, _| t.mark_seen()));
+    assert_eq!(term.read_with(cx, |t, _| t.waiting_for()), None, "looked at");
 }
 
 /// Claude Code and Codex ask for the user with OSC 9 or the bell: a terminal out of sight is flagged in the list and on

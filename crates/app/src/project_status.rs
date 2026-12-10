@@ -52,6 +52,8 @@ pub struct TermSnapshot {
     pub quiet_for: Option<Duration>,
     /// How long it has been at work: the running command of a shell, the current burst of output of the launcher's session.
     pub running_for: Option<Duration>,
+    /// How long it has waited for the person since its program called (while that call is not seen).
+    pub waiting_for: Option<Duration>,
 }
 
 impl TermSnapshot {
@@ -99,18 +101,16 @@ pub fn project_status(terms: &[TermSnapshot], link: Option<&Link>, limit: bool) 
     (status, urgent)
 }
 
-/// How long the project has been at what its status says, while it runs or waits: the longest of its terminals in that state
-/// (a command, or an agent's current burst, not the age of its session). `None` for any other status.
+/// How long the project has been at what its status says: while it runs, the longest running command or agent's current burst
+/// (not the age of its session); while it waits, how long the terminal that waits has waited since its program first called
+/// (an agent waiting for an answer is quiet, so its burst says nothing). `None` for any other status.
 pub fn elapsed(terms: &[TermSnapshot], status: Status) -> Option<Duration> {
-    if !matches!(status, Status::Running | Status::Attention) {
-        return None;
+    let of_status = terms.iter().filter(|term| !term.exited && term.status() == status);
+    match status {
+        Status::Running => of_status.filter_map(|term| term.running_for.filter(|_| !term.launcher || term.working())).max(),
+        Status::Attention => of_status.filter_map(|term| term.waiting_for).max(),
+        _ => None,
     }
-    terms
-        .iter()
-        .filter(|term| !term.exited && term.status() == status)
-        // A quiet agent's last burst is over: it is not the time it has waited.
-        .filter_map(|term| term.running_for.filter(|_| !term.launcher || term.working()))
-        .max()
 }
 
 #[cfg(test)]
@@ -118,7 +118,16 @@ mod tests {
     use super::*;
 
     fn shell() -> TermSnapshot {
-        TermSnapshot { exited: false, exit_code: None, launcher: false, unseen: None, activity: Activity::Idle, quiet_for: None, running_for: None }
+        TermSnapshot {
+            exited: false,
+            exit_code: None,
+            launcher: false,
+            unseen: None,
+            activity: Activity::Idle,
+            quiet_for: None,
+            running_for: None,
+            waiting_for: None,
+        }
     }
 
     fn running() -> TermSnapshot {
@@ -193,11 +202,20 @@ mod tests {
         let secs = Duration::from_secs;
         let ran = |n| TermSnapshot { running_for: Some(secs(n)), ..running() };
         assert_eq!(elapsed(&[ran(10), ran(70)], Status::Running), Some(secs(70)), "the longest running command");
-        let waiting = TermSnapshot { unseen: Some(Finished::Attention), ..ran(40) };
-        assert_eq!(elapsed(&[ran(70), waiting], Status::Attention), Some(secs(40)), "the command that waits, not another one");
+        let waiting = TermSnapshot { unseen: Some(Finished::Attention), waiting_for: Some(secs(40)), ..ran(300) };
+        assert_eq!(elapsed(&[ran(70), waiting], Status::Attention), Some(secs(40)), "how long the terminal that waits has waited");
         let burst = |quiet| TermSnapshot { running_for: Some(secs(30)), ..agent(quiet) };
         assert_eq!(elapsed(&[burst(1)], Status::Running), Some(secs(30)), "an agent at work: its current burst");
         assert_eq!(elapsed(&[burst(9)], Status::Idle), None, "a quiet agent has no time to show");
         assert_eq!(elapsed(&[ran(70)], Status::Done), None);
+    }
+
+    /// Claude or Codex waiting for an answer is quiet by definition: the time is how long it has waited, not its last burst.
+    #[test]
+    fn a_waiting_agent_shows_how_long_it_has_waited() {
+        let secs = Duration::from_secs;
+        let waiting = TermSnapshot { unseen: Some(Finished::Attention), running_for: Some(secs(30)), waiting_for: Some(secs(95)), ..agent(60) };
+        assert_eq!(project_status(std::slice::from_ref(&waiting), None, false).0, Status::Attention);
+        assert_eq!(elapsed(&[waiting], Status::Attention), Some(secs(95)));
     }
 }

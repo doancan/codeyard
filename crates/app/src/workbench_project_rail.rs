@@ -161,6 +161,7 @@ fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
         activity: term.activity(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
         running_for: if launcher { term.burst_running_for() } else { term.command_running_for() },
+        waiting_for: term.waiting_for(),
     }
 }
 
