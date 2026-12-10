@@ -403,7 +403,16 @@ fn the_set_of_open_projects_is_kept_until_this_run_closes_down_to_one() {
 #[test]
 fn a_waiting_terminal_outranks_a_running_one() {
     use crate::terminal::{Activity, Finished};
-    let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None, running_for: None };
+    let term = |unseen, activity| TermSnapshot {
+        exited: false,
+        exit_code: None,
+        launcher: false,
+        unseen,
+        activity,
+        quiet_for: None,
+        running_for: None,
+        waiting_for: None,
+    };
     let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
     assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
     assert!(Status::Attention < Status::Running);
