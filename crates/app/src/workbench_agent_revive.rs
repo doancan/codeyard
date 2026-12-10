@@ -45,6 +45,12 @@ impl Workbench {
     }
 
     /// The agent waiting for its sessions to be listed, and its place, so the panel's terminals are saved with it meanwhile.
+    /// An agent is on its way back (its CLI listing its sessions, or its Antigravity account being made the active one): it
+    /// may still end as a shell.
+    pub(in crate::workbench) fn agent_revival_in_flight(&self) -> bool {
+        self.chrome.agents.pending_revival.is_some() || self.chrome.agents.transferring
+    }
+
     pub(in crate::workbench) fn pending_agent_revival(&self) -> Option<(usize, SavedTerminal)> {
         self.chrome.agents.pending_revival.as_ref().map(|r| (r.slot, SavedTerminal { token: None, ..r.saved.clone() }))
     }

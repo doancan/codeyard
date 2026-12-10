@@ -40,8 +40,15 @@ pub(super) struct Sockets {
 /// Use the terminal daemon on `socket` (called once by `main`), or the old one beside it that holds the terminals.
 #[cfg(any(unix, windows))]
 pub fn enable_terminal_daemon(socket: PathBuf) {
-    let legacy = cfg!(unix).then(|| socket.with_file_name(agent::daemon::LEGACY_SOCKET)).filter(|l| *l != socket);
-    let _ = SOCKET.set(Sockets { ours: socket, legacy });
+    let _ = SOCKET.set(Sockets::beside(socket));
+}
+
+impl Sockets {
+    /// `ours`, and on Unix the unversioned socket in its folder (unless `ours` is that one).
+    fn beside(ours: PathBuf) -> Self {
+        let legacy = cfg!(unix).then(|| ours.with_file_name(agent::daemon::LEGACY_SOCKET)).filter(|l| *l != ours);
+        Sockets { ours, legacy }
+    }
 }
 
 /// The socket the app uses: `terminals/d-<protocol>.sock` in the state folder, so a version that speaks another protocol
@@ -168,7 +175,8 @@ fn adopt_all(host: &dyn Host, tokens: &[(Slot, SavedPty)]) -> Back {
 /// unversioned socket if it speaks our protocol (an update from 0.14.0: its terminals are there, and that daemon is never
 /// replaced); else ours, started if needed. Blocking.
 fn take_session(sockets: &Sockets, session: String, tokens: &[(Slot, SavedPty)], workspace: i64) -> Result<Taken, Refused> {
-    let ours = connect(&sockets.ours, false);
+    // Without an unversioned socket to fall back to (Windows, tests), ours is connected to (or started) at once, as before.
+    let ours = sockets.legacy.as_ref().and_then(|_| connect(&sockets.ours, false));
     let mut mismatched = None;
     if ours.is_none()
         && let Some(legacy) = &sockets.legacy
@@ -495,7 +503,7 @@ impl Workbench {
     /// The panel's terminals are back (an agent still starting again reports this once it has): an update's old daemon may end
     /// once every project has (`update_restart::old_daemon`).
     pub(super) fn report_panel_restored(&self, cx: &mut App) {
-        if self.pending_agent_revival().is_some() {
+        if self.agent_revival_in_flight() {
             return;
         }
         let socket = self.persist.term_daemon.as_ref().map(|d| d.socket.clone());
