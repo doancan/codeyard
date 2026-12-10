@@ -56,14 +56,14 @@ fn graph_layout_invariants_hold_for_random_histories() {
         assert_eq!(rows.len(), commits.len(), "round {round}: one row per commit");
         let mut expected: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for (c, r) in commits.iter().zip(&rows) {
-            let mut cols: Vec<usize> = r.pass.iter().map(|l| l.0).collect();
-            cols.extend(r.merge_in.iter().map(|l| l.0));
-            cols.extend(r.fork_out.iter().map(|l| l.0));
+            let mut cols: Vec<usize> = r.pass.iter().map(|l| l.col).collect();
+            cols.extend(r.merge_in.iter().map(|l| l.col));
+            cols.extend(r.fork_out.iter().map(|l| l.col));
             cols.push(r.col);
             assert!(cols.iter().all(|&x| x < r.width.max(1)), "round {round}: a lane is outside the row width ({} cols, width {})", cols.len(), r.width);
-            assert!(r.pass.iter().all(|l| l.0 != r.col), "round {round}: a passing lane runs through the node");
+            assert!(r.pass.iter().all(|l| l.col != r.col), "round {round}: a passing lane runs through the node");
             let mut seen = std::collections::HashSet::new();
-            assert!(r.pass.iter().all(|l| seen.insert(l.0)), "round {round}: two passing lanes share a column");
+            assert!(r.pass.iter().all(|l| seen.insert(l.col)), "round {round}: two passing lanes share a column");
             assert_eq!(r.above.is_some(), expected.contains(c.hash.as_str()), "round {round}: `above` must mean an earlier commit points here ({})", c.hash);
             assert_eq!(r.below.is_some(), !c.parents.is_empty(), "round {round}: `below` must mean there is a parent ({})", c.hash);
             for p in &c.parents {
@@ -84,7 +84,7 @@ fn capping_lanes_never_leaves_a_column_beyond_the_limit() {
             cap_lanes(&mut rows, max);
             for r in &rows {
                 assert!(r.col < max && r.width <= max, "max {max}: col {} width {}", r.col, r.width);
-                assert!(r.pass.iter().chain(&r.merge_in).chain(&r.fork_out).all(|l| l.0 < max), "max {max}");
+                assert!(r.pass.iter().chain(&r.merge_in).chain(&r.fork_out).all(|l| l.col < max), "max {max}");
             }
         }
     }
