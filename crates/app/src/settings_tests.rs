@@ -250,6 +250,22 @@ fn keybindings_and_unbinding() {
     assert_eq!(w.len(), 1);
 }
 
+/// `args` are read with the binding; an `index` that is there but not a whole number from 0 up is reported and the entry left
+/// out, never quietly read as the first project.
+#[test]
+fn keybinding_args_are_read_and_a_broken_index_is_reported() {
+    let (b, w) = parse_keybindings(
+        r#"[{"key":"ctrl-alt-1","command":"workbench.goToProjectAt","args":{"index":2}},
+            {"key":"ctrl-alt-2","command":"workbench.goToProjectAt","args":{"index":"2"}},
+            {"key":"ctrl-alt-3","command":"workbench.goToProjectAt","args":{"index":-1}},
+            {"key":"ctrl-alt-4","command":"workbench.goToProjectAt"}]"#,
+    );
+    assert_eq!(b.iter().map(|b| b.key.as_str()).collect::<Vec<_>>(), ["ctrl-alt-1", "ctrl-alt-4"]);
+    assert_eq!(b[0].args, Some(serde_json::json!({"index": 2})));
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w.iter().all(|w| w.contains("index")), "{w:?}");
+}
+
 #[test]
 fn excludes() {
     let ex = vec!["node_modules".to_string(), "*.log".to_string(), ".git".to_string()];

@@ -30,6 +30,11 @@ pub fn parse_keybindings(text: &str) -> (Vec<UserBinding>, Vec<String>) {
         let command = item.get("command");
         let when = item.get("when").and_then(Value::as_str).map(str::to_string);
         let args = item.get("args").cloned();
+        // An index that is there but not a whole number (a string, a negative one) would quietly become the first project.
+        if args.as_ref().and_then(|a| a.get("index")).is_some_and(|n| n.as_u64().is_none()) {
+            warnings.push(format!("keybindings.jsonc: {}", crate::i18n::tf("entry {0}: {1} must be a whole number such as 1", &[&(i + 1), &"\"index\""])));
+            continue;
+        }
         match (key, command) {
             (Some(k), Some(Value::String(c))) => out.push(UserBinding { key: k.into(), command: Some(c.clone()), when, args }),
             (Some(k), Some(Value::Null)) => out.push(UserBinding { key: k.into(), command: None, when, args }),

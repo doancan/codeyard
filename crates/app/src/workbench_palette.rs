@@ -95,7 +95,15 @@ impl Workbench {
             Command::action("Projects: Move Project Down", MoveProjectDown),
             Command::action("Projects: Notify When Waiting…", ProjectNotifyWhenWaiting),
             Command::action("Projects: Focus Project List", FocusProjectList),
-            Command::action("Projects: Reveal Project in Finder", RevealProject),
+            // Both labels are keys of the tables on every system (`tr` marks them), whichever one this system shows.
+            Command::action(
+                if cfg!(target_os = "macos") {
+                    crate::i18n::tr("Projects: Reveal Project in Finder")
+                } else {
+                    crate::i18n::tr("Projects: Reveal Project in File Manager")
+                },
+                RevealProject,
+            ),
             Command::action("Projects: Copy Project Path", CopyProjectPath),
             Command::action("Projects: Close Project", CloseProject),
             Command::action("Projects: Fold or Unfold Group…", FoldProjectGroup),

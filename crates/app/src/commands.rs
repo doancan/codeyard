@@ -128,7 +128,8 @@ macro_rules! registry {
 use crate::{editor as ed, input as field, menu, picker, terminal as term, tree, workbench as wb};
 
 /// The action of command `id` with the `args` of its binding in `keybindings.jsonc`: `workbench.goToProjectAt` takes
-/// `{ "index": n }` (1 is the first project); every other command, and missing or broken args, gets `action_by_id`'s.
+/// `{ "index": n }` (1 is the first project; without an index, the first); every other command gets `action_by_id`'s. A
+/// broken index is reported and left out where the file is read (`parse_keybindings`).
 pub fn action_with_args(id: &str, args: Option<&serde_json::Value>) -> Option<Box<dyn Action>> {
     let index = args.and_then(|a| a.get("index")).and_then(serde_json::Value::as_u64).and_then(|n| usize::try_from(n).ok());
     match (id, index) {
