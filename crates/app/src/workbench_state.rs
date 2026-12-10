@@ -274,7 +274,7 @@ pub(super) struct PersistState {
     pub(super) opening_recent: Option<RecentWorkspace>,
     /// This window's session on the terminal daemon, and the daemon socket to use (workbench_term_daemon.rs).
     pub(super) term_daemon: Option<super::term_daemon_glue::TermDaemon>,
-    pub(super) term_socket: Option<std::path::PathBuf>,
+    pub(super) term_socket: Option<super::term_daemon_glue::Sockets>,
     /// The window's session is being taken back; terminals outside the panel wait in `pending_moved` until it is.
     pub(super) term_restoring: bool,
     /// The panel's terminals are being restored (any kind of restore, until it lands), and a new terminal was asked for

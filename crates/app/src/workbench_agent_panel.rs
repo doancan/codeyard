@@ -1047,6 +1047,12 @@ impl Workbench {
         self.launch_agent(AgentLaunch { project, executable, lock, start: Start::New, antigravity: None, revival: None }, window, cx);
     }
 
+    /// Start agents again with `executable` in place of the CLI (tests).
+    #[cfg(test)]
+    pub(super) fn use_test_cli(&mut self, executable: PathBuf) {
+        self.chrome.agents.test_cli = Some(executable);
+    }
+
     /// The running agent conversation's terminal and what is saved of it (tests).
     #[cfg(test)]
     pub(super) fn agent_run_for_test(&self) -> Option<(Entity<TerminalView>, AgentRef)> {
