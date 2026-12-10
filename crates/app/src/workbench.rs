@@ -1477,7 +1477,7 @@ impl Workbench {
                 panel_restoring: false,
                 terminal_wanted: false,
                 pending_moved: None,
-                moved_back: Vec::new(),
+                moved_back: Default::default(),
                 keeping_terminals: false,
                 remote_claim: None,
             },

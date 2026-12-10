@@ -2384,9 +2384,15 @@ sessions, pinned ones first, and continues the one you choose. An agent's termin
   ended, or you came back later than that), Codeyard starts the CLI again on **the same conversation**, account and history, in
   the same place in the panel: Claude Code resumes its saved transcript, Codex and Antigravity a session they still list (if they cannot list their
   sessions, the saved one is resumed anyway; the other terminals do not wait for that).
-  Nothing is typed into it and the panel stays as it was. When the conversation is not known (it never got an id, or its
-  history was deleted), or the CLI is missing, you get a new shell in its folder with the line *the conversation could not be
-  resumed; started a new shell*; Codeyard never guesses a "last" conversation. Sign-in terminals are not kept.
+  Nothing is typed into it and the panel stays as it was. It is started again only when its old process is proven gone: if the
+  terminal daemon that ran it could not be asked (it answered and then failed, or another Codeyard window holds the session),
+  the agent may still be running there, so it is not started a second time on the same conversation. When the conversation is
+  not known (it never got an id, or its history was deleted), in that case, or when the CLI is missing, you get a new shell in
+  its folder with the line *the conversation could not be resumed; started a new shell*; Codeyard never guesses a "last" conversation. Sign-in terminals are not kept.
+  Codeyard 0.14.0 saved an agent's terminal as the CLI and its arguments: after the update from it, such a terminal comes back
+  as the agent its arguments name (Claude Code's account and history from its settings; Codex's and Antigravity's account is
+  the one the panel had chosen for the project), and when they name no conversation (a Codex agent that started a new one, a
+  sign-in) it is a new shell with that line. The CLI is never started again bare, without its account.
 - Local windows only; inherited API keys and tokens are cleared so the chosen account is the one that is used.
 
 ### Saved commands
