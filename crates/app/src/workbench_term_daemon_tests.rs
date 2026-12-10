@@ -571,3 +571,49 @@ fn a_failed_connection_never_ends_the_shells_it_could_not_take_back() {
     assert!(adopt_all(&refused, &tokens).is_empty());
     assert_eq!(*refused.killed.lock().unwrap(), vec![1], "refused: no window can reach it; shell 2 is newer than the saved ones and stays");
 }
+
+/// A window on a new SSH session (nothing to resume) holds it as it holds a resumed one. Another window that finds the same id
+/// under its folder's key (one window opened both folders in turn, so both keys name its session) gets a session of its own
+/// instead of taking over the first window's terminals.
+#[gpui::test]
+fn a_new_ssh_session_is_not_taken_over_by_another_window(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let open = |cx: &mut gpui::TestAppContext| {
+        cx.update(|cx| {
+            cx.open_window(gpui::WindowOptions::default(), |window, cx| cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx)))
+                .unwrap()
+        })
+    };
+    let (first, second) = (open(cx), open(cx));
+    let session = host::random_token();
+    let (one, two) =
+        (ui::local_path(&crate::qa_workbench_tests::fresh("new-session-one")), ui::local_path(&crate::qa_workbench_tests::fresh("new-session-two")));
+    first
+        .update(cx, |wb, window, cx| {
+            wb.remote.pending_path = Some(one);
+            wb.attach_host(crate::container_monitor::tests::FixtureHost::with_session(&session), "mess-d".into(), window, cx);
+        })
+        .unwrap();
+    let taken = second
+        .update(cx, |wb, _, _| {
+            wb.persist.state.as_ref().unwrap().set(&remote_session_key("mess-d", &two), &session).unwrap();
+            wb.claim_remote_session("mess-d", Some(&two))
+        })
+        .unwrap();
+    assert_eq!(taken, None, "the first window's session stays the first window's");
+}
+
+/// Reconnecting resumes the session the window holds, even when its folder's key names another (an older window's).
+#[gpui::test]
+fn reconnecting_resumes_the_session_the_window_holds(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let (held, older) = (host::random_token(), host::random_token());
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("reconnect-held-session"));
+    let resumed = wb.update_in(cx, |wb, window, cx| {
+        wb.remote.pending_path = Some(dir.clone());
+        wb.attach_host(crate::container_monitor::tests::FixtureHost::with_session(&held), "mess-d".into(), window, cx);
+        wb.persist.state.as_ref().unwrap().set(&remote_session_key("mess-d", &dir), &older).unwrap();
+        wb.claim_remote_session("mess-d", Some(&dir))
+    });
+    assert_eq!(resumed, Some(held));
+}
