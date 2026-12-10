@@ -15,7 +15,7 @@ use crate::i18n::{t, tf};
 use crate::terminal::TerminalView;
 
 pub(super) use super::project_status::{Link, Status};
-use super::project_status::{TermSnapshot, project_status};
+use super::project_status::{TermSnapshot, elapsed, project_status};
 
 #[path = "rail_view.rs"]
 mod rail_view;
@@ -93,6 +93,11 @@ pub(super) struct RailState {
     pub(super) tick: Option<gpui::Task<()>>,
     /// What a program out of sight said when it called for the person (OSC 9/777), for the banner: never the terminal's text.
     note: Option<(gpui::WeakEntity<TerminalView>, String)>,
+    /// The row under the pointer: its right slot shows the close button.
+    hovered: Option<gpui::WindowId>,
+    /// The projects as last read, for drawing: a spinning glyph redraws the window every frame, and reading every project
+    /// window that often would be wasted (`rail_view::RAIL_FRESH`).
+    drawn: Option<(std::time::Instant, std::rc::Rc<[Project]>)>,
 }
 
 /// A terminal or a connection changed: look at every project, from the window that speaks for all, once the current update is
@@ -136,7 +141,7 @@ impl Status {
         }
     }
 
-    /// The row's glyph; the list has no status colours, the glyph and the weight of the name say it. Idle has none.
+    /// The row's glyph, in the colour of its stripe, so the status is not told by colour alone. Idle has none.
     fn glyph(self) -> Option<&'static str> {
         match self {
             Self::Attention => Some("bell"),
@@ -158,6 +163,7 @@ fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
         unseen: term.unseen_finish(),
         activity: term.activity(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
+        running_for: if launcher { term.burst_running_for() } else { term.command_running_for() },
     }
 }
 
@@ -170,12 +176,15 @@ pub(super) struct Project {
     pub(super) host: Option<String>,
     branch: Option<String>,
     changes: usize,
-    terminals: usize,
     pub(super) status: Status,
-    /// The terminal's last line, for the tooltip only.
-    last_line: String,
-    /// What the program that calls for the person said, while that call is not seen yet.
-    note: Option<String>,
+    /// How long the command (or the agent's burst of output) that makes it run or wait has gone on.
+    elapsed: Option<Duration>,
+    /// What the program that calls for the person said (OSC 9/777), while that call is not seen yet: never the terminal's text.
+    osc_message: Option<String>,
+    /// The project says nothing out of sight (*Notify When Waiting* ▸ Off); its colour still shows.
+    muted: bool,
+    /// Another project of the group has the same name: what tells this one apart (`mark_twins`).
+    twin: Option<String>,
     /// The folder and host the window holds (`Workbench::workspace_key`), `None` while it holds none.
     pub(super) key: Option<(Option<String>, String)>,
     /// The panel terminal that asks for the person, to show when walking to the project.
@@ -184,11 +193,6 @@ pub(super) struct Project {
     limit: Option<(String, u32, Option<String>)>,
     /// The SSH connection when it is not up: being made, being made again, or failed (with why).
     link: Option<Link>,
-}
-
-/// The last row with text.
-fn last_line(rows: &[String]) -> String {
-    rows.iter().rev().map(|r| r.trim()).find(|r| !r.is_empty()).unwrap_or_default().chars().take(120).collect()
 }
 
 /// The rail's order: this computer first, then each SSH host in the order its first project was opened; within a group, the order
@@ -203,6 +207,21 @@ pub(super) fn ordered(mut projects: Vec<Project>) -> Vec<Project> {
     }
     projects.sort_by_key(|p| (hosts.iter().position(|h| *h == p.host).unwrap_or(usize::MAX), p.id.as_u64()));
     projects
+}
+
+/// Name the twins (projects of one group with the same name): by branch when their branches differ, else by parent folder.
+fn mark_twins(projects: &mut [Project]) {
+    for i in 0..projects.len() {
+        let p = &projects[i];
+        let mut twins = projects.iter().filter(|q| q.id != p.id && q.host == p.host && q.name == p.name).peekable();
+        if twins.peek().is_none() {
+            continue;
+        }
+        let branch_differs = twins.any(|q| q.branch != p.branch);
+        let parent = || p.key.as_ref().and_then(|(_, path)| std::path::Path::new(path).parent()).map(|d| ui::file_name(&d.to_string_lossy()).to_string());
+        let twin = if branch_differs { p.branch.clone().or_else(parent) } else { parent() };
+        projects[i].twin = twin;
+    }
 }
 
 /// The project `step` places from `from` in `list` (wrapping), or the first one that needs the person after it (`urgent`).
@@ -333,8 +352,8 @@ impl Workbench {
         let launcher = self.agent_terminal();
         let summary = launcher.as_ref().and_then(|_| self.agent_summary());
         let main = launcher.clone().or_else(|| self.terminals.first().cloned());
-        let (limited, last, limit) = match &main {
-            None => (false, String::new(), None),
+        let (limited, limit) = match &main {
+            None => (false, None),
             Some(main) => {
                 let main = main.read(cx);
                 let rows = main.a11y_view().0;
@@ -350,7 +369,7 @@ impl Workbench {
                 // A session that ended has no limit to wait for.
                 let limited = !main.has_exited() && (limit.is_some() || marked);
                 let limit = limit.zip(summary.as_ref()).map(|(limit, agent)| (agent.provider.key().to_string(), agent.profile, limit.resets));
-                (limited, last_line(&rows), limit)
+                (limited, limit)
             }
         };
         let link = match &self.remote.conn {
@@ -364,7 +383,7 @@ impl Workbench {
             self.terminals.iter().map(|t| snapshot(t.read(cx), false)).chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true))).collect();
         let (status, urgent) = project_status(&terms, link.as_ref(), limited);
         let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
-        let note = self
+        let osc_message = self
             .chrome
             .rail
             .note
@@ -381,10 +400,12 @@ impl Workbench {
             host: self.conn_alias(),
             branch: self.vcs.branch.as_ref().map(ToString::to_string),
             changes: self.vcs.status.as_ref().map_or(0, |s| s.changes.len()),
-            terminals: self.terminals.len(),
             status,
-            last_line: last,
-            note,
+            elapsed: elapsed(&terms, status),
+            osc_message,
+            // Mute per project comes with its store; until then no project is muted.
+            muted: false,
+            twin: None,
             key: self.workspace_key(cx),
             urgent_tab,
             limit,
@@ -404,7 +425,9 @@ impl Workbench {
                 out.push(project);
             }
         }
-        ordered(out)
+        let mut out = ordered(out);
+        mark_twins(&mut out);
+        out
     }
 
     fn rail_handle(id: gpui::WindowId, cx: &App) -> Option<gpui::WindowHandle<Workbench>> {
@@ -757,6 +780,7 @@ impl Workbench {
         self.announce(&projects, window, cx);
         // Deferred: every project window is read, this one among them.
         cx.defer(remember_open_projects);
+        self.chrome.rail.drawn = Some((std::time::Instant::now(), projects.into()));
         cx.notify();
     }
 
@@ -764,6 +788,7 @@ impl Workbench {
     fn rail_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.rail_projects(window, cx);
         self.announce(&projects, window, cx);
+        self.chrome.rail.drawn = Some((std::time::Instant::now(), projects.into()));
         cx.notify();
     }
 
@@ -791,7 +816,7 @@ impl Workbench {
             bounce |= fx.bounce;
             if fx != Effects::default() {
                 // What the program said belongs to its call for the person, not to a failure or a lost link after it.
-                let note = project.note.clone().filter(|_| project.status == Status::Attention);
+                let note = project.osc_message.clone().filter(|_| project.status == Status::Attention);
                 said.push((project.id, news(project), note, fx));
             }
         }

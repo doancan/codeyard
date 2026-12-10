@@ -3,10 +3,7 @@
 
 use std::time::Duration;
 
-use crate::terminal::{Activity, Finished};
-
-/// An agent that printed nothing for this long is not working: it waits for the person, or for nothing.
-const AGENT_QUIET: Duration = Duration::from_secs(5);
+use crate::terminal::{Activity, Finished, QUIET_GAP};
 
 /// What a project needs from the person, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -53,6 +50,8 @@ pub struct TermSnapshot {
     pub activity: Activity,
     /// How long since the program last printed something; `None` before it ever did.
     pub quiet_for: Option<Duration>,
+    /// How long it has been at work: the running command of a shell, the current burst of output of the launcher's session.
+    pub running_for: Option<Duration>,
 }
 
 impl TermSnapshot {
@@ -73,12 +72,15 @@ impl TermSnapshot {
             Some(Finished::Succeeded) => Status::Done,
             None => Status::Idle,
         };
-        // An agent runs as the terminal's program, so its output says whether it works; a shell says with OSC 133.
-        let working = match self.launcher {
-            true => self.quiet_for.is_some_and(|quiet| quiet < AGENT_QUIET),
+        finished.min(if self.working() { Status::Running } else { Status::Idle })
+    }
+
+    /// An agent runs as the terminal's program, so its output says whether it works; a shell says with OSC 133.
+    fn working(&self) -> bool {
+        match self.launcher {
+            true => self.quiet_for.is_some_and(|quiet| quiet < QUIET_GAP),
             false => matches!(self.activity, Activity::Running(_)),
-        };
-        finished.min(if working { Status::Running } else { Status::Idle })
+        }
     }
 }
 
@@ -97,12 +99,26 @@ pub fn project_status(terms: &[TermSnapshot], link: Option<&Link>, limit: bool) 
     (status, urgent)
 }
 
+/// How long the project has been at what its status says, while it runs or waits: the longest of its terminals in that state
+/// (a command, or an agent's current burst, not the age of its session). `None` for any other status.
+pub fn elapsed(terms: &[TermSnapshot], status: Status) -> Option<Duration> {
+    if !matches!(status, Status::Running | Status::Attention) {
+        return None;
+    }
+    terms
+        .iter()
+        .filter(|term| !term.exited && term.status() == status)
+        // A quiet agent's last burst is over: it is not the time it has waited.
+        .filter_map(|term| term.running_for.filter(|_| !term.launcher || term.working()))
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn shell() -> TermSnapshot {
-        TermSnapshot { exited: false, exit_code: None, launcher: false, unseen: None, activity: Activity::Idle, quiet_for: None }
+        TermSnapshot { exited: false, exit_code: None, launcher: false, unseen: None, activity: Activity::Idle, quiet_for: None, running_for: None }
     }
 
     fn running() -> TermSnapshot {
@@ -170,5 +186,18 @@ mod tests {
         assert_eq!(project_status(&[unseen(Finished::Attention)], None, true), (Status::Attention, Some(0)));
         let order = [Status::Attention, Status::Limit, Status::Failed, Status::Running, Status::Done, Status::Idle];
         assert!(order.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn the_elapsed_time_is_the_running_command_or_the_agents_current_burst() {
+        let secs = Duration::from_secs;
+        let ran = |n| TermSnapshot { running_for: Some(secs(n)), ..running() };
+        assert_eq!(elapsed(&[ran(10), ran(70)], Status::Running), Some(secs(70)), "the longest running command");
+        let waiting = TermSnapshot { unseen: Some(Finished::Attention), ..ran(40) };
+        assert_eq!(elapsed(&[ran(70), waiting], Status::Attention), Some(secs(40)), "the command that waits, not another one");
+        let burst = |quiet| TermSnapshot { running_for: Some(secs(30)), ..agent(quiet) };
+        assert_eq!(elapsed(&[burst(1)], Status::Running), Some(secs(30)), "an agent at work: its current burst");
+        assert_eq!(elapsed(&[burst(9)], Status::Idle), None, "a quiet agent has no time to show");
+        assert_eq!(elapsed(&[ran(70)], Status::Done), None);
     }
 }

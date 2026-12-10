@@ -4440,7 +4440,6 @@ Could not switch the Antigravity account: {}	Antigravity hesabı değiştirileme
 # ---- Agent mode ----
 Limit reached	Limit doldu
 Needs you	Sizi bekliyor
-{} terminal|{} terminals	{} terminal
 Agents: Mark Account as Limited	Ajanlar: Hesabı Limitli Olarak İşaretle
 Agents: Mark Account as Available	Ajanlar: Hesabı Kullanılabilir Olarak İşaretle
 There is no agent session in this project to mark.	İşaretlenecek bir ajan oturumu bu projede yok.
@@ -5915,3 +5914,8 @@ The SQLite file is damaged. Recover what it holds into a copy before reading it.
 {} ms	{} ms
 {} s	{} sn
 {} min {} s	{} dk {} sn
+Notifications muted for this project	Bu proje için bildirimler sessiz
+Notifications: off	Bildirimler: kapalı
+Notifications: whenever the project is out of sight	Bildirimler: proje görünmediği her an
+Notifications: while Codeyard is in the background	Bildirimler: Codeyard arka plandayken
+{}: next project that needs you	{}: sizi bekleyen sonraki proje

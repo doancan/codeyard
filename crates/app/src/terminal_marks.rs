@@ -49,6 +49,8 @@ pub(super) struct Marks {
     pub started: Option<std::time::Instant>,
     /// When the program last printed something.
     pub last_output: Option<std::time::Instant>,
+    /// When the current burst of output began (the first output after `QUIET_GAP` without any).
+    pub burst_from: Option<std::time::Instant>,
     /// A long command finished; cleared once the terminal is looked at.
     pub unseen: Option<Finished>,
     /// A command started or ended since the app was last told.
@@ -83,6 +85,9 @@ pub enum MarkState {
 const NOTABLE_RUN: std::time::Duration = std::time::Duration::from_secs(3);
 /// Commands that ran at least this long also say so in a notice and on the taskbar when nobody watched them end.
 const NOTIFY_RUN: std::time::Duration = std::time::Duration::from_secs(10);
+/// A program that printed nothing for this long has stopped working: the next output starts a new burst, and an agent run as
+/// the terminal's program waits for the person, or for nothing.
+pub const QUIET_GAP: std::time::Duration = std::time::Duration::from_secs(5);
 /// Exit codes of a command the person stopped (Ctrl+C, a kill): neither a failure nor a finish to report.
 const INTERRUPTED: [i32; 2] = [130, 143];
 
@@ -302,7 +307,24 @@ impl TerminalView {
 
     /// The program printed something.
     pub(super) fn note_output(&mut self) {
-        self.marks.last_output = Some(std::time::Instant::now());
+        self.note_output_at(std::time::Instant::now());
+    }
+
+    fn note_output_at(&mut self, now: std::time::Instant) {
+        if self.marks.last_output.is_none_or(|last| now.saturating_duration_since(last) >= QUIET_GAP) {
+            self.marks.burst_from = Some(now);
+        }
+        self.marks.last_output = Some(now);
+    }
+
+    /// How long the running command has run (OSC 133;C), `None` at the prompt.
+    pub fn command_running_for(&self) -> Option<std::time::Duration> {
+        self.marks.started.map(|at| at.elapsed())
+    }
+
+    /// How long the current burst of output has lasted (an agent at work), `None` before any output.
+    pub fn burst_running_for(&self) -> Option<std::time::Duration> {
+        self.marks.burst_from.map(|at| at.elapsed())
     }
 
     /// When the program last printed something.
@@ -376,6 +398,12 @@ impl TerminalView {
     #[cfg(test)]
     pub fn backdate_command_for_test(&mut self, secs: u64) {
         self.marks.started = self.marks.started.map(|t| t - std::time::Duration::from_secs(secs));
+    }
+
+    /// The program printed something at `at`.
+    #[cfg(test)]
+    pub fn output_at_for_test(&mut self, at: std::time::Instant) {
+        self.note_output_at(at);
     }
 
     #[cfg(test)]

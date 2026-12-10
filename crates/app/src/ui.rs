@@ -289,6 +289,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "refresh-cw",
     "search",
     "server",
+    "monitor",
     "sliders",
     "table",
     "terminal",

@@ -2866,6 +2866,34 @@ fn terminal_activity_follows_the_shell_integration_sequences(cx: &mut TestAppCon
     }
 }
 
+/// The rail's elapsed time: the running command of a shell, and the current burst of output of an agent (a quiet spell of
+/// five seconds ends one), not the age of its session.
+#[gpui::test]
+fn a_terminal_says_how_long_its_command_or_its_burst_of_output_has_run(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+    let dir = single_file_dir("elapsed");
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    wb.update(cx, |wb, _| wb.set_shell("/bin/cat"));
+    cx.simulate_keystrokes("ctrl-`");
+    let term = wb.read_with(cx, |wb, _| wb.active_terminal()).expect("terminal");
+    assert_eq!(term.read_with(cx, |t, _| (t.command_running_for(), t.burst_running_for())), (None, None));
+    let start = Instant::now() - Duration::from_secs(60);
+    term.update(cx, |t, _| {
+        for at in [0, 2, 4, 20, 21] {
+            t.output_at_for_test(start + Duration::from_secs(at));
+        }
+    });
+    let burst = term.read_with(cx, |t, _| t.burst_running_for()).expect("a burst");
+    assert!((Duration::from_secs(39)..Duration::from_secs(42)).contains(&burst), "since the output after the quiet spell: {burst:?}");
+    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    term.update(cx, |t, _| t.backdate_command_for_test(30));
+    let ran = term.read_with(cx, |t, _| t.command_running_for()).expect("a command runs");
+    assert!(ran >= Duration::from_secs(30), "{ran:?}");
+    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;D;0\x07\x1b]133;A\x07$ "));
+    assert_eq!(term.read_with(cx, |t, _| t.command_running_for()), None, "back at the prompt");
+}
+
 /// Claude Code and Codex ask for the user with OSC 9 or the bell: a terminal out of sight is flagged in the list and on
 /// the Terminal tab and its message shows, until it is looked at; the terminal on screen is seen at once.
 #[gpui::test]
