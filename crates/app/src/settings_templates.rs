@@ -26,7 +26,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
 {
   // "auto" follows the system (Codeyard Dark / Codeyard Light), or a theme id:
   // codeyard-dark, codeyard-light, midnight, daylight, dracula, one-dark, nord, solarized-dark, solarized-light,
-  // github-dark, github-light, catppuccin-mocha, tokyo-night, gruvbox-dark, high-contrast-dark, high-contrast-light,
+  // github-dark, github-light, catppuccin-mocha, catppuccin-latte, tokyo-night, gruvbox-dark, rose-pine, rose-pine-dawn,
+  // everforest-dark, kanagawa-wave, high-contrast-dark, high-contrast-light,
   // user:<file name>
   "theme": "auto",
   // Native database editor (user settings only).
@@ -92,7 +93,7 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Extra globs skipped by search (on top of files.exclude).
   // "search.exclude": ["**/dist", "*.min.js"],
 
-  // File and folder icons: "material", "catppuccin", "vscode", "seti", "none"
+  // File and folder icons: "material", "catppuccin", "vscode", "seti", "prism", "line", "none"
   "workbench.iconTheme": "material",
   "workbench.statusBar.visible": true,
   "workbench.activityBar.visible": true,

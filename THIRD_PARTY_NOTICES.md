@@ -51,7 +51,8 @@ The previous Lucide licence remains in `crates/app/assets/icons/LICENSE` for pro
 
 ### File icon sets
 
-The file and folder icons of the four icon themes (`crates/app/assets/file-icons/`, about 1,300 SVG files) are a selection from
+The file and folder icons of the four upstream icon themes (`crates/app/assets/file-icons/`, about 1,300 SVG files; not the
+drawn `prism` and `line` folders, which are original) are a selection from
 these open-source projects, all MIT. They are copied unmodified, except that Seti's single-colour icons get their colour
 written into the file. Each project's licence, with its copyright line, is in `crates/app/assets/file-icons/LICENSES/` and
 ships with every release. `scripts/icon-sets.py` makes the selection (docs/file-icons.md).
@@ -74,7 +75,9 @@ confirmed only through the `license` field of its `package.json`.
 Nord needs a caveat. The Nord repository's licence file was not read; only the `license` field of its
 `package.json` says MIT.
 
-The Quarry theme (`quarry.json`) and the Codeyard One theme (`codeyard-one.json`, drawn from the colours of the Codeyard icon: graphite and mint) are original palettes written for this project and are not derived from any other theme.
+The Codeyard Dark, Codeyard Light and the two High Contrast themes are original palettes written for this project and are
+not derived from any other theme. The Codeyard Prism and Codeyard Line file icon sets (`crates/app/assets/file-icons/prism`
+and `line`, drawn by `scripts/drawn_icon_sets.py`) are original artwork for this project as well.
 
 The following additional palettes are mapped onto Codeyard's colour roles, with selection, text and status colours
 adjusted for contrast. They are adaptations, not exact copies of the upstream editor themes:
@@ -87,6 +90,16 @@ adjusted for contrast. They are adaptations, not exact copies of the upstream ed
   the palette comes from `colors/gruvbox.vim`.
 - GitHub Dark: [GitHub's VS Code theme](https://github.com/primer/github-vscode-theme) and Primer,
   MIT, Copyright (c) 2020 Primer; the Primer primitives attribution above also applies.
+- Catppuccin Latte: the same [Catppuccin palette](https://github.com/catppuccin/palette) (`palette.json`, Latte flavor) and licence.
+- Rosé Pine and Rosé Pine Dawn: [rose-pine/neovim](https://github.com/rose-pine/neovim) (`lua/rose-pine/palette.lua`), MIT,
+  Copyright (c) 2023 Rosé Pine.
+- Everforest Dark: [Everforest](https://github.com/sainnhe/everforest) (`palette.md`, dark, medium contrast), MIT,
+  Copyright (c) 2019 sainnhe.
+- Kanagawa Wave: [kanagawa.nvim](https://github.com/rebelot/kanagawa.nvim) (`lua/kanagawa/colors.lua`), MIT,
+  Copyright (c) 2021 Tommaso Laurenzi.
+
+The licence files of catppuccin/palette, rose-pine/neovim, sainnhe/everforest and rebelot/kanagawa.nvim were read from their
+GitHub repositories (all MIT).
 
 MIT permission and warranty notice for these palette adaptations:
 
@@ -94,6 +107,9 @@ MIT permission and warranty notice for these palette adaptations:
 Copyright (c) 2021 Catppuccin
 Copyright (c) 2018-present Enkia
 Copyright (c) 2020 Primer
+Copyright (c) 2023 Rosé Pine
+Copyright (c) 2019 sainnhe
+Copyright (c) 2021 Tommaso Laurenzi
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
