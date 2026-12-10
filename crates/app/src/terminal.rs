@@ -232,6 +232,8 @@ pub struct TerminalView {
     title_waiting: bool,
     /// Program and arguments it was started with (`None`: the user's shell), kept so a restart can start the same.
     launched: (Option<String>, Option<Vec<String>>),
+    /// The agent it was saved with, kept for the next save while no Agents panel runs it (`terminal_revival.rs`).
+    agent: Option<crate::terminal_session::AgentRef>,
     /// Started with a shell (not an output-only terminal): saved for the next start from the moment it opens.
     has_shell: bool,
     /// Runs one command for the app (a `git clone`): never saved, so a restart cannot run it again.
@@ -369,6 +371,7 @@ impl TerminalView {
             title_told: std::time::Instant::now() - TITLE_EVERY,
             title_waiting: false,
             launched: (None, None),
+            agent: None,
             has_shell: false,
             transient: false,
             token: None,

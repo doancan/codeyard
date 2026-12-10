@@ -12,6 +12,7 @@ impl TerminalView {
         (self.has_shell && !self.transient).then(|| SavedTerminal {
             token: self.token.clone(),
             icon: self.icon.clone(),
+            agent: self.agent.clone(),
             ..SavedTerminal::of(self.cwd.clone(), self.launched.clone(), self.color.clone(), title, &history, history_lines)
         })
     }
