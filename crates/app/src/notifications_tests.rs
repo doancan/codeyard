@@ -127,3 +127,38 @@ fn an_entry_can_be_removed_by_its_id() {
     assert!(!log.dismiss_id("one"));
     assert!(log.is_empty());
 }
+
+#[test]
+fn a_notification_carries_its_buttons_in_order_and_a_repeat_replaces_them() {
+    let mut log = Log::default();
+    let reveal = NoticeAction::Reveal("/tmp".into());
+    let retry = NoticeAction::Retry(RetryKind::UpdateCheck);
+    log.post(err("a").action(retry.clone()).action(reveal.clone()), 1);
+    let e = log.newest_first().next().unwrap();
+    assert_eq!(e.actions().cloned().collect::<Vec<_>>(), [retry.clone(), reveal.clone()], "the first one given is the primary");
+    assert_eq!(e.action, Some(retry), "single-action readers keep seeing the primary");
+    log.post(err("a").action(reveal.clone()), 2);
+    assert_eq!(log.newest_first().next().unwrap().actions().cloned().collect::<Vec<_>>(), [reveal]);
+    log.post(err("a"), 3);
+    assert_eq!(log.newest_first().next().unwrap().actions().count(), 0);
+}
+
+#[test]
+fn a_question_stays_until_answered() {
+    let mut log = Log::default();
+    log.post(err("plain"), 1);
+    log.post(err("question").sticky(), 2);
+    log.post(err("later"), 3);
+    assert_eq!(log.newest_sticky().map(|e| e.message.as_str()), Some("question"), "the newest entry still waiting for an answer");
+    let serial = log.newest_sticky().unwrap().serial;
+    log.dismiss(serial);
+    assert!(log.newest_sticky().is_none());
+}
+
+#[test]
+fn which_buttons_keep_their_notice() {
+    assert!(NoticeAction::Reveal("/x".into()).keeps_notice(), "showing a folder does not settle what the notice says");
+    assert!(NoticeAction::Retry(RetryKind::UpdateCheck).keeps_notice(), "a retry that is refused must be possible again");
+    assert!(!NoticeAction::AutoPull(crate::git::AutoPullChoice::NotNow).keeps_notice(), "an answer settles it");
+    assert!(!NoticeAction::AgentProject(1).keeps_notice());
+}

@@ -13,7 +13,6 @@ use crate::settings::Settings;
 /// Turning automatic pull on from Source Control, and saying once why it waits (workbench_auto_pull.rs).
 #[path = "workbench_auto_pull.rs"]
 mod auto_pull;
-pub(super) use auto_pull::auto_pull_never;
 
 /// Which network operation holds the guard. Only a sync the user asked for shows a spinner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +35,8 @@ pub(super) struct SyncState {
     pub(super) local_ops: u32,
     /// Repositories (by root) whose first automatic pull of this session is done: `git.autoPull = "open"` pulls once.
     auto_pulled_on_open: std::collections::HashSet<String>,
+    /// "Pull automatically when others push?" was asked in this session (workbench_auto_pull.rs): never twice.
+    auto_pull_asked: bool,
 }
 
 struct AutofetchError {
