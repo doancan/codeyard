@@ -1111,3 +1111,119 @@ fn the_cursor_scrolls_into_view_and_shows_its_close_button(cx: &mut TestAppConte
     assert_eq!(closes.len(), 1, "one close button, the cursor's: {closes:#?}");
     assert_eq!(closes[0].description.as_deref(), Some("rail-scroll-9"), "on the cursor's row");
 }
+
+/// Press at `from`, move past the drag threshold, then to `to` and let go there.
+fn drag_to(visual: &mut VisualTestContext, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    use gpui::{Modifiers, MouseButton, point};
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+}
+
+/// Projects `names` with the list open in the first one, and that window to drive the pointer in.
+fn rail_open_on(cx: &mut TestAppContext, names: &[&str]) -> (Vec<gpui::WindowHandle<Workbench>>, VisualTestContext) {
+    let w = projects_on(cx, names);
+    w[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.simulate_resize(gpui::size(px(1000.), px(700.)));
+    visual.run_until_parked();
+    (w, visual)
+}
+
+fn row_at(visual: &mut VisualTestContext, w: gpui::WindowHandle<Workbench>) -> gpui::Point<gpui::Pixels> {
+    visual.debug_bounds(format!("rail-row-{}", w.window_id().as_u64()).leak()).expect("the row is drawn").center()
+}
+
+fn key_of(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> ProjectKey {
+    w.read_with(cx, |wb, cx| wb.rail_key_here(cx)).unwrap().expect("a folder is open")
+}
+
+/// A row dragged and let go (on itself, or on another project's row) switches to nothing; a click still does.
+#[gpui::test]
+fn dragging_does_not_switch_projects(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-drag-switch-a", "rail-drag-switch-b"]);
+    let (a, b) = (row_at(&mut visual, w[0]), row_at(&mut visual, w[1]));
+    drag_to(&mut visual, b, b + gpui::point(px(0.), px(8.)));
+    assert_eq!(front(cx), Some(w[0].window_id()), "a drag let go on its own row does not switch");
+    drag_to(&mut visual, b, a);
+    assert_eq!(front(cx), Some(w[0].window_id()), "nor one let go on another row");
+}
+
+/// A project dragged onto a folder's header, or onto the empty folder's hint row, goes into that folder; a folder dragged onto
+/// another takes its place.
+#[gpui::test]
+fn dropping_on_a_folder_header_moves_into_it(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-drop-folder-a", "rail-drop-folder-b"]);
+    let (work, empty) = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| (f.create("Work"), f.create("Empty")))).unwrap();
+    visual.run_until_parked();
+    let header = visual.debug_bounds(format!("rail-folder-{work}").leak()).expect("the folder's header").center();
+    let from = row_at(&mut visual, w[1]);
+    drag_to(&mut visual, from, header);
+    let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    let (key_a, key_b) = (key_of(w[0], cx), key_of(w[1], cx));
+    assert_eq!(folders(cx).folder_of(&key_b), Some(work), "into the folder");
+    assert_eq!(front(cx), Some(w[0].window_id()), "and switched to nothing");
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[1].window_id())), "the cursor follows the project it moved");
+    let hint = visual.debug_bounds(format!("rail-folder-hint-{empty}").leak()).expect("the empty folder's hint").center();
+    let from = row_at(&mut visual, w[0]);
+    drag_to(&mut visual, from, hint);
+    assert_eq!(folders(cx).folder_of(&key_a), Some(empty), "the hint row takes a project too");
+    let (from, to) = (
+        visual.debug_bounds(format!("rail-folder-{empty}").leak()).unwrap().center(),
+        visual.debug_bounds(format!("rail-folder-{work}").leak()).unwrap().center(),
+    );
+    drag_to(&mut visual, from, to);
+    assert_eq!(folders(cx).folders.iter().map(|f| f.id).collect::<Vec<_>>(), [empty, work], "the folder took the other's place");
+    assert!(!folders(cx).folders.iter().any(|f| f.folded), "a drag folds nothing");
+}
+
+/// A project dragged onto another of its group takes that one's place: before it coming from below, after it from above.
+#[gpui::test]
+fn dropping_between_rows_reorders(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-drop-order-a", "rail-drop-order-b", "rail-drop-order-c"]);
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    let order = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).iter().map(|p| p.id).collect::<Vec<_>>()).unwrap();
+    let (from, to) = (row_at(&mut visual, w[2]), row_at(&mut visual, w[0]));
+    drag_to(&mut visual, from, to);
+    assert_eq!(order(cx), [ids[2], ids[0], ids[1]]);
+    let (from, to) = (row_at(&mut visual, w[2]), row_at(&mut visual, w[1]));
+    drag_to(&mut visual, from, to);
+    assert_eq!(order(cx), ids, "from above: after the one it was dropped on");
+    assert_eq!(front(cx), Some(ids[0]));
+}
+
+/// The list's left edge drags its width between 160 and 360 px, the same in every window, and the width is kept for the
+/// next start (a saved value out of range reads back within it).
+#[gpui::test]
+fn width_is_clamped_and_remembered(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-width"]);
+    let total = visual.update(|window, _| window.viewport_size().width);
+    let sash = visual.debug_bounds("project-rail-sash").expect("the list's edge is a sash").center();
+    visual.simulate_mouse_down(sash, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(point(total - px(300.), sash.y), Some(MouseButton::Left), Modifiers::none());
+    let width = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().width());
+    assert_eq!(width(cx), 300.);
+    visual.simulate_mouse_move(point(px(10.), sash.y), Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(width(cx), 360., "never wider");
+    visual.simulate_mouse_move(point(total - px(20.), sash.y), Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(width(cx), 160., "never narrower");
+    visual.simulate_mouse_up(point(total - px(20.), sash.y), MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("project-rail").unwrap().size.width, px(160.));
+    let saved = |cx: &mut TestAppContext| w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get("projects_width"))).unwrap();
+    assert_eq!(saved(cx).as_deref(), Some("160"), "kept on release");
+    let reload = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.remove_global::<ProjectsOpen>());
+        w[0].update(cx, |wb, _, cx| wb.load_projects_state(cx)).unwrap();
+    };
+    reload(cx);
+    assert_eq!(width(cx), 160., "read back at the next start");
+    w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().map(|s| s.set("projects_width", "9000"))).unwrap();
+    reload(cx);
+    assert_eq!(width(cx), 360., "a saved value out of range reads back within it");
+}

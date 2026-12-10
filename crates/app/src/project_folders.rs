@@ -65,6 +65,15 @@ pub enum Row {
     Project(ProjectKey),
 }
 
+/// Where a row dragged onto another lands: in its place, before it (coming from below) or after it (coming from above), or
+/// into it (a folder's header; a host's header, out of the folder).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Before,
+    After,
+    Into,
+}
+
 impl Default for Folders {
     fn default() -> Self {
         Self { version: VERSION, folders: Vec::new(), order: Vec::new(), folded_hosts: Vec::new(), mute: Vec::new(), hosts: Vec::new() }
@@ -209,10 +218,7 @@ impl Folders {
     /// were opened), past closed members it would otherwise seem to stop at.
     pub fn move_shown(&mut self, key: &ProjectKey, step: isize, open: &[ProjectKey]) -> bool {
         let folder = self.folder_of(key);
-        let siblings: Vec<ProjectKey> = match folder.and_then(|id| self.folder(id)) {
-            Some(f) => f.members.iter().filter(|k| open.contains(k)).cloned().collect(),
-            None => self.ungrouped(open).into_iter().filter(|k| k.0 == key.0).collect(),
-        };
+        let siblings = self.siblings(key, open);
         let Some(at) = siblings.iter().position(|k| k == key) else { return false };
         let Some(target) = at.checked_add_signed(step).and_then(|t| siblings.get(t)) else { return false };
         let list = match folder {
@@ -232,6 +238,60 @@ impl Folders {
         let Some(list) = list else { return false };
         let (Some(from), Some(to)) = (list.iter().position(|k| k == key), list.iter().position(|k| k == target)) else { return false };
         self.move_project(key, to as isize - from as isize)
+    }
+
+    /// The open projects shown next to `key`: its folder's, or its host's group's.
+    fn siblings(&self, key: &ProjectKey, open: &[ProjectKey]) -> Vec<ProjectKey> {
+        match self.folder_of(key).and_then(|id| self.folder(id)) {
+            Some(f) => f.members.iter().filter(|k| open.contains(k)).cloned().collect(),
+            None => self.ungrouped(open).into_iter().filter(|k| k.0 == key.0).collect(),
+        }
+    }
+
+    /// Where `row` dropped on `target` lands, `None` where it may not: a project on another (its place, in that one's folder or
+    /// group, never in another host's group), on a folder's header (into it) or on its own host's header (out of its folder); a
+    /// folder on another folder (its place). Before or after by where they are shown (`open`).
+    pub fn drop_spot(&self, row: &Row, target: &Row, open: &[ProjectKey]) -> Option<Spot> {
+        let rows = self.display_order(open);
+        let place = |from: &Row| {
+            let (at, to) = (rows.iter().position(|r| r == from)?, rows.iter().position(|r| r == target)?);
+            (at != to).then_some(if at < to { Spot::After } else { Spot::Before })
+        };
+        match (row, target) {
+            (Row::Project(key), Row::Folder(id)) => (self.folder(*id).is_some() && self.folder_of(key) != Some(*id)).then_some(Spot::Into),
+            (Row::Project(key), Row::Host(host)) => (self.folder_of(key).is_some() && key.0 == *host).then_some(Spot::Into),
+            (Row::Project(key), Row::Project(on)) if self.folder_of(on).is_some() || on.0 == key.0 => place(row),
+            (Row::Folder(_), Row::Folder(_)) => place(row),
+            _ => None,
+        }
+    }
+
+    /// Drop `row` on `target` as `drop_spot` says; whether anything moved.
+    pub fn drop(&mut self, row: &Row, target: &Row, open: &[ProjectKey]) -> bool {
+        let Some(spot) = self.drop_spot(row, target, open) else { return false };
+        match (row, target) {
+            (Row::Project(key), Row::Folder(id)) => self.put(key.clone(), Some(*id), open),
+            (Row::Project(key), Row::Host(_)) => self.put(key.clone(), None, open),
+            (Row::Project(key), Row::Project(on)) => {
+                let to = self.folder_of(on);
+                let moved = to != self.folder_of(key);
+                if moved {
+                    self.put(key.clone(), to, open);
+                }
+                // Its place among the projects shown next to it now: the target's, after it when it comes from above.
+                let siblings = self.siblings(key, open);
+                let (Some(at), Some(on_at)) = (siblings.iter().position(|k| k == key), siblings.iter().position(|k| k == on)) else { return moved };
+                let to = if at < on_at { on_at - 1 } else { on_at } + usize::from(spot == Spot::After);
+                return self.move_shown(key, to as isize - at as isize, open) || moved;
+            }
+            (Row::Folder(id), Row::Folder(on)) => {
+                let at = |id: u64| self.folders.iter().position(|f| f.id == id);
+                let (Some(from), Some(to)) = (at(*id), at(*on)) else { return false };
+                return self.move_folder(*id, to as isize - from as isize);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The open projects in no folder, each once, in the order they were opened.
@@ -628,6 +688,51 @@ mod tests {
         assert_eq!(f.mute_of(&k), Mute::On);
         f.set_mute(k.clone(), Mute::Default, &[]);
         assert!(f.mute.is_empty());
+    }
+
+    /// A project dropped on another takes its place: after it coming from above, before it coming from below, within its group
+    /// or into another folder or back into its host's group; on a folder's header it goes into that folder, on its host's
+    /// header out of its folder. Never into another host's group, and a folder dropped on a folder takes its place.
+    #[test]
+    fn drops_take_the_targets_place_and_never_cross_hosts() {
+        let mut f = Folders::default();
+        let (work, play) = (f.create("Work"), f.create("Play"));
+        let (a, b, c, s) = (key(None, "/a"), key(None, "/b"), key(None, "/c"), key(Some("box"), "/srv"));
+        let open = [a.clone(), b.clone(), c.clone(), s.clone()];
+        let p = |k: &ProjectKey| Row::Project(k.clone());
+        assert_eq!(f.drop_spot(&p(&c), &p(&a), &open), Some(Spot::Before), "from below: before it");
+        assert_eq!(f.drop_spot(&p(&a), &p(&c), &open), Some(Spot::After), "from above: after it");
+        assert_eq!(f.drop_spot(&p(&a), &p(&a), &open), None, "not on itself");
+        assert_eq!(f.drop_spot(&p(&a), &p(&s), &open), None, "not into another host's group");
+        assert_eq!(f.drop_spot(&p(&a), &Row::Host(Some("box".into())), &open), None);
+        assert_eq!(f.drop_spot(&p(&a), &Row::Host(None), &open), None, "already in its host's group");
+        assert!(f.drop(&p(&c), &p(&a), &open));
+        assert_eq!(projects(&f.display_order(&open)), ["F", "F", "H:local", "/c", "/a", "/b", "H:ssh", "/srv"]);
+        assert!(f.drop(&p(&c), &p(&b), &open));
+        assert_eq!(projects(&f.display_order(&open))[3..6], ["/a", "/b", "/c"]);
+        // Into a folder by its header, and from another host too (a folder may hold several).
+        assert_eq!(f.drop_spot(&p(&b), &Row::Folder(work), &open), Some(Spot::Into));
+        assert!(f.drop(&p(&b), &Row::Folder(work), &open) && f.drop(&p(&s), &Row::Folder(work), &open));
+        assert_eq!(f.folder(work).unwrap().members, [b.clone(), s.clone()]);
+        assert_eq!(f.drop_spot(&p(&b), &Row::Folder(work), &open), None, "already in it");
+        // Onto a member of another folder: into that folder, in its place.
+        assert!(f.drop(&p(&a), &p(&s), &open));
+        assert_eq!(f.folder(work).unwrap().members, [b.clone(), a.clone(), s.clone()]);
+        // Out again by its host's header, or onto a project of its own host's group; never another host's.
+        assert_eq!(f.drop_spot(&p(&s), &Row::Host(None), &open), None, "this computer's group is not box's");
+        assert_eq!(f.drop_spot(&p(&a), &Row::Host(None), &open), Some(Spot::Into));
+        assert!(f.drop(&p(&a), &Row::Host(None), &open));
+        assert_eq!(f.folder_of(&a), None);
+        assert!(f.drop(&p(&b), &p(&a), &open), "from a folder above: after it in the host's group");
+        assert_eq!(projects(&f.display_order(&open))[1..], ["/srv", "F", "H:local", "/c", "/a", "/b"], "back at the end of its group");
+        assert_eq!(f.drop_spot(&p(&s), &p(&a), &open), None);
+        // Folders reorder among themselves; a folder never goes into a group or onto a project.
+        assert_eq!(f.drop_spot(&Row::Folder(play), &Row::Folder(work), &open), Some(Spot::Before));
+        assert!(f.drop(&Row::Folder(play), &Row::Folder(work), &open));
+        assert_eq!(f.folders.iter().map(|f| f.id).collect::<Vec<_>>(), [play, work]);
+        assert_eq!(f.drop_spot(&Row::Folder(play), &p(&a), &open), None);
+        assert_eq!(f.drop_spot(&Row::Folder(play), &Row::Host(None), &open), None);
+        assert!(!f.drop(&p(&s), &p(&a), &open), "a refused drop changes nothing");
     }
 
     #[test]

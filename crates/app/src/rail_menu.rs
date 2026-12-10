@@ -290,7 +290,7 @@ impl Workbench {
     }
 
     /// Bring the cursor's item into view: its place among the list's children (one per line drawn, the hints included).
-    fn rail_scroll_to_cursor(&self, window: &Window, cx: &mut App) {
+    pub(super) fn rail_scroll_to_cursor(&self, window: &Window, cx: &mut App) {
         let Some(cursor) = self.chrome.rail.cursor.clone() else { return };
         let projects = self.rail_projects(window, cx);
         let me = window.window_handle().window_id();

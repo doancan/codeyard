@@ -4,7 +4,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::project_folders::{Folder, Folders};
+use super::project_folders::{Folder, Folders, Row};
+use super::rail_drag::{DropCtx, RailDrag, drag_source};
 use super::rail_menu::{RailItem, more_menu, plus_menu, walk_items};
 use super::*;
 use crate::a11y_controls::{Control, button_on, control};
@@ -223,6 +224,7 @@ impl Workbench {
         let mut list = self.rail_keys(list, cx);
         let folders = cx.global::<ProjectsOpen>().folders.clone();
         let lines = shown_lines(&projects, &folders, me);
+        let drops = DropCtx::new(folders.clone(), &projects);
         // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).
         let items = walk_items(&lines, &projects);
         let focused = self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window));
@@ -234,22 +236,35 @@ impl Workbench {
                 Drawn::Folder(id) => {
                     let Some(folder) = folders.folder(id) else { continue };
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder == Some(id)).collect();
-                    (self.rail_folder(folder, &members, at == 0, p, cx), RailItem::Folder(id), folder.name.clone(), Some(!folder.folded))
+                    let mut header = Self::drop_target(self.rail_folder(folder, &members, at == 0, p, cx), Row::Folder(id), false, &drops, p, cx);
+                    // A folder whose name is being edited is not dragged: a drag in the field selects its text.
+                    if self.chrome.rail.renaming.as_ref().is_none_or(|r| r.id != id) {
+                        header = drag_source(header, RailDrag::new(Row::Folder(id), RailItem::Folder(id), folder.name.clone()));
+                    }
+                    (header, RailItem::Folder(id), folder.name.clone(), Some(!folder.folded))
                 }
                 Drawn::Hint(id) => {
-                    rows.push(Self::rail_folder_hint(id, p));
+                    rows.push(Self::drop_target(Self::rail_folder_hint(id, p), Row::Folder(id), true, &drops, p, cx).into_any_element());
                     continue;
                 }
                 Drawn::Host(host, ix) => {
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
                     let folded = folders.host_folded(&host);
                     let label = host.clone().unwrap_or_else(|| t("This computer").to_string());
-                    (Self::rail_group(ix, &host, &members, folded, at == 0, p, cx), RailItem::Host(host), label, Some(!folded))
+                    let header =
+                        Self::drop_target(Self::rail_group(ix, &host, &members, folded, at == 0, p, cx), Row::Host(host.clone()), false, &drops, p, cx);
+                    (header, RailItem::Host(host), label, Some(!folded))
                 }
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
-                    (self.rail_row(&projects, ix, q.id == me, ringed, p, cx), RailItem::Project(q.id), format!("{}, {}", q.name, q.status.label()), None)
+                    let mut row = self.rail_row(&projects, ix, q.id == me, ringed, p, cx);
+                    // A window without a folder has no place of its own to move to.
+                    if let Some(key) = &q.key {
+                        row = Self::drop_target(row, Row::Project(key.clone()), false, &drops, p, cx);
+                        row = drag_source(row, RailDrag::new(Row::Project(key.clone()), RailItem::Project(q.id), q.name.clone()));
+                    }
+                    (row, RailItem::Project(q.id), format!("{}, {}", q.name, q.status.label()), None)
                 }
             };
             let ringed = ring.as_ref() == Some(&item);
@@ -257,12 +272,14 @@ impl Workbench {
         }
         list = list.children(rows);
         let header = self.rail_header(p, cx);
+        let sash = self.rail_sash(p, cx);
         Some(
             div()
                 .id("project-rail")
                 .debug_selector(|| "project-rail".into())
+                .relative()
                 .flex_none()
-                .w(px(RAIL_W))
+                .w(px(cx.global::<ProjectsOpen>().width()))
                 .h_full()
                 .flex()
                 .flex_col()
@@ -271,6 +288,7 @@ impl Workbench {
                 .border_color(c(p.border))
                 .child(header)
                 .child(list)
+                .child(sash)
                 .into_any_element(),
         )
     }
@@ -452,7 +470,7 @@ impl Workbench {
     }
 
     /// Where the projects of a folder would be while none of them is open.
-    fn rail_folder_hint(id: u64, p: &Palette) -> AnyElement {
+    fn rail_folder_hint(id: u64, p: &Palette) -> gpui::Div {
         div()
             .debug_selector(move || format!("rail-folder-hint-{id}"))
             .flex()
@@ -472,7 +490,6 @@ impl Workbench {
             .whitespace_nowrap()
             .text_ellipsis()
             .child(t("Drag projects here"))
-            .into_any_element()
     }
 
     /// One project: the stripe at the rail's edge, its glyph, its name and the right slot.
@@ -584,13 +601,11 @@ impl Workbench {
                     cx.notify();
                 }
             }))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    if id != window.window_handle().window_id() {
-                        this.switch_to_project(id, window, cx);
-                    }
-                }),
-            )
+            // On the click, not the press, so a drag never switches.
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if id != window.window_handle().window_id() {
+                    this.switch_to_project(id, window, cx);
+                }
+            }))
     }
 }

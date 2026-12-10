@@ -2430,6 +2430,13 @@ same place too.
   dashed row. A folded folder or group still shows the project you are in, and a stripe in the colour of the project that needs
   you most. *Next Project* and *Previous Project* follow the list as it is shown, folded folders included. Folders, order and
   folded groups are kept for the next start.
+- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group or folder,
+  or into the folder of the project it lands on. Dropped on a folder's header or its dashed row, it goes into that folder
+  (highlighted while you hover); dropped on its host's header, it leaves its folder. A project never goes into another host's
+  group: no line shows there and nothing moves. Drag a folder's header onto another folder to reorder the folders. A row is chosen
+  when you release the click, so dragging one never switches projects.
+- Drag the list's left edge to make it wider or narrower (160 to 360 pixels); the width is the same in every project window and
+  kept for the next start.
 - *Projects: Notify When Waiting…* sets, for the project in front, whether its calls for you post a banner, the sound and the
   Dock bounce: *Default* (as `terminal.systemNotifications` says), *On* (whenever the project is out of sight) or *Off* (never;
   its colour in the list still shows, and the row shows a crossed-out bell).
