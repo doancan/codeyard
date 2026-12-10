@@ -206,7 +206,9 @@ Notifications
 - Deferred: `threadIdentifier` stacking and the permission-denied settings row.
 
 Keys
-- One indexed action `workbench.goToProject { index }` (like `OpenEditorAt`), shipped unbound (Ctrl+1–9 are taken). Move Up/Down
+- One indexed action `workbench.goToProject { index }` (like `OpenEditorAt`), shipped unbound (Ctrl+1–9 are taken).
+  Built as `workbench.goToProjectAt` (`args: { "index": n }` in `keybindings.jsonc`); the index is 1-based (1 is the first
+  project in display order), unlike `OpenEditorAt`'s 0-based one; 0 or past the last does nothing. Move Up/Down
   in the list uses Alt+↑/↓ while the list is focused (Cmd+Alt+↑/↓ are Next/Previous Project). Toggle already has a default.
 
 Folders

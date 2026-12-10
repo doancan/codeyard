@@ -2988,6 +2988,7 @@ Projects: Previous Project
 Projects: Remove from Recent…	
 Projects: Rename Folder…	
 Projects: Reopen Last Projects	
+Projects: Reveal Project in File Manager	
 Projects: Reveal Project in Finder	
 Projects: Switch Project… (Open Recent)	
 Projects: Unfold All Groups	
@@ -5039,6 +5040,7 @@ ended
 ended before it was ready	
 entry	
 entry {0} needs {1} and {2}	
+entry {0}: {1} must be a whole number such as 1	
 enum	
 enum member	
 env must be an object of texts	

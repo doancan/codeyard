@@ -1066,3 +1066,48 @@ fn a_rows_menu_acts_on_its_project(cx: &mut TestAppContext) {
     choose(cx, t("Off"));
     assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.mute_of(&key)), Mute::Off);
 }
+
+/// While a folder's name is edited in its header, the list's keys stay out of the field: ↑ does not move the cursor, Alt+↑
+/// does not move the folder, a second F2 does not start again (the typed name is kept), and Return gives the keyboard back
+/// to the list.
+#[gpui::test]
+fn the_list_keys_stay_out_of_the_rename_field(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-rename-keys"]);
+    let (a, b) = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| (f.create("A"), f.create("B")))).unwrap();
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    w[0].update(cx, |wb, _, _| wb.chrome.rail.cursor = Some(RailItem::Folder(b))).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("f2");
+    visual.simulate_input("x");
+    visual.simulate_keystrokes("up alt-up f2");
+    visual.run_until_parked();
+    let typed = w[0].update(cx, |wb, _, cx| wb.chrome.rail.renaming.as_ref().map(|r| r.field.read(cx).text().to_string())).unwrap();
+    assert!(typed.as_deref().is_some_and(|t| t.contains('x')), "still the same field, with what was typed: {typed:?}");
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Folder(b)), "↑ went to the field, not the list");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let folders = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    assert_eq!(folders.folders.iter().map(|f| f.id).collect::<Vec<_>>(), [a, b], "the folder did not move");
+    assert_eq!(Some(folders.folder(b).unwrap().name.clone()), typed, "the typed name is kept");
+    assert!(list_state(w[0], cx).1, "the list has the keyboard again");
+}
+
+/// The cursor moved past the bottom of a short window scrolls its row into view; the keyboard row also shows its close button.
+#[gpui::test]
+fn the_cursor_scrolls_into_view_and_shows_its_close_button(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..10).map(|n| format!("rail-scroll-{n}")).collect();
+    let w = projects_on(cx, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.simulate_resize(gpui::size(px(900.), px(260.)));
+    visual.run_until_parked();
+    assert_eq!(w[0].read_with(cx, |wb, _| wb.chrome.rail.scroll.offset().y).unwrap(), px(0.));
+    visual.simulate_keystrokes("end");
+    visual.run_until_parked();
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[9].window_id())));
+    assert!(w[0].read_with(cx, |wb, _| wb.chrome.rail.scroll.offset().y).unwrap() < px(0.), "scrolled to the last row");
+    let closes: Vec<_> = rail_controls(&mut visual).into_iter().filter(|c| c.label == t("Close Project")).collect();
+    assert_eq!(closes.len(), 1, "one close button, the cursor's: {closes:#?}");
+    assert_eq!(closes[0].description.as_deref(), Some("rail-scroll-9"), "on the cursor's row");
+}

@@ -2449,7 +2449,8 @@ same place too.
   ]
   ```
 
-  Without `args` it goes to the first project. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
+  Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
+  that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
 - The list's header has *New Folder* (folder icon), *+* (*Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2461,8 +2462,9 @@ same place too.
   Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
   Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the folder
   commands above), and screen readers find each row's menu under its "More Actions…" button.
-- From the keyboard: *Projects: Focus Project List* (or a click on a header) gives the list the keyboard, with a ring
-  around the row under its cursor. *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
+- From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring around the row under its
+  cursor (a click on a folder or group header also moves the keyboard to the list, onto that header; the row under the cursor
+  shows its `×` as under the pointer). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
   shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),
   *F2* renames a folder in place, *Alt+Up* / *Alt+Down* move the row, folder or group, and *Shift+F10* (or the Menu key) opens
   its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,

@@ -285,7 +285,25 @@ impl Workbench {
             Step::Last => items.len() - 1,
         };
         self.chrome.rail.cursor = items.into_iter().nth(to);
+        self.rail_scroll_to_cursor(window, cx);
         cx.notify();
+    }
+
+    /// Bring the cursor's item into view: its place among the list's children (one per line drawn, the hints included).
+    fn rail_scroll_to_cursor(&self, window: &Window, cx: &mut App) {
+        let Some(cursor) = self.chrome.rail.cursor.clone() else { return };
+        let projects = self.rail_projects(window, cx);
+        let me = window.window_handle().window_id();
+        let lines = shown_lines(&projects, &cx.global::<ProjectsOpen>().folders, me);
+        let at = lines.iter().position(|line| match (line, &cursor) {
+            (Drawn::Folder(id), RailItem::Folder(c)) => id == c,
+            (Drawn::Host(host, _), RailItem::Host(c)) => host == c,
+            (Drawn::Row(ix), RailItem::Project(c)) => projects[*ix].id == *c,
+            _ => false,
+        });
+        if let Some(at) = at {
+            self.chrome.rail.scroll.scroll_to_item(at);
+        }
     }
 
     /// Enter: what a click on the item does (a header folds, a row shows its project).
@@ -350,24 +368,46 @@ impl Workbench {
     fn rail_move_cursor(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((projects, item)) = self.rail_cursor(window, cx) {
             self.rail_move(&item, &projects, step, window, cx);
+            self.rail_scroll_to_cursor(window, cx);
         }
     }
 
-    /// `list` (the list's lines) as a keyboard list: it takes the focus and runs the keys.
+    /// Whether the list itself has the keyboard (not the field of a folder being renamed in it).
+    fn rail_has_keys(&self, window: &Window) -> bool {
+        self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
+    }
+
+    /// A handler of the list's key `A` that runs `f` only while the list itself has the keyboard; otherwise the key goes on
+    /// (to the rename field it came from, then further up).
+    fn on_list_key<A: Action>(
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, window, cx| {
+            if this.rail_has_keys(window) {
+                f(this, window, cx);
+            } else {
+                cx.propagate();
+            }
+        })
+    }
+
+    /// `list` (the list's lines) as a keyboard list: it takes the focus, scrolls with the cursor and runs the keys.
     pub(super) fn rail_keys(&mut self, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         list.track_focus(&self.rail_focus(cx))
+            .track_scroll(&self.chrome.rail.scroll)
             .key_context(format!("{ROW_LIST} {PROJECT_LIST}").as_str())
-            .on_action(cx.listener(|this, _: &RowPrevious, window, cx| this.rail_cursor_step(Step::By(-1), window, cx)))
-            .on_action(cx.listener(|this, _: &RowNext, window, cx| this.rail_cursor_step(Step::By(1), window, cx)))
-            .on_action(cx.listener(|this, _: &RowFirst, window, cx| this.rail_cursor_step(Step::First, window, cx)))
-            .on_action(cx.listener(|this, _: &RowLast, window, cx| this.rail_cursor_step(Step::Last, window, cx)))
-            .on_action(cx.listener(|this, _: &RowActivate, window, cx| this.rail_activate(window, cx)))
-            .on_action(cx.listener(|this, _: &ProjectListFold, window, cx| this.rail_fold(true, window, cx)))
-            .on_action(cx.listener(|this, _: &ProjectListUnfold, window, cx| this.rail_fold(false, window, cx)))
-            .on_action(cx.listener(|this, _: &ProjectListRename, window, cx| this.rail_rename(window, cx)))
-            .on_action(cx.listener(|this, _: &ProjectListMoveUp, window, cx| this.rail_move_cursor(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &ProjectListMoveDown, window, cx| this.rail_move_cursor(1, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::menu::ShowContextMenu, window, cx| {
+            .on_action(Self::on_list_key::<RowPrevious>(cx, |this, window, cx| this.rail_cursor_step(Step::By(-1), window, cx)))
+            .on_action(Self::on_list_key::<RowNext>(cx, |this, window, cx| this.rail_cursor_step(Step::By(1), window, cx)))
+            .on_action(Self::on_list_key::<RowFirst>(cx, |this, window, cx| this.rail_cursor_step(Step::First, window, cx)))
+            .on_action(Self::on_list_key::<RowLast>(cx, |this, window, cx| this.rail_cursor_step(Step::Last, window, cx)))
+            .on_action(Self::on_list_key::<RowActivate>(cx, |this, window, cx| this.rail_activate(window, cx)))
+            .on_action(Self::on_list_key::<ProjectListFold>(cx, |this, window, cx| this.rail_fold(true, window, cx)))
+            .on_action(Self::on_list_key::<ProjectListUnfold>(cx, |this, window, cx| this.rail_fold(false, window, cx)))
+            .on_action(Self::on_list_key::<ProjectListRename>(cx, |this, window, cx| this.rail_rename(window, cx)))
+            .on_action(Self::on_list_key::<ProjectListMoveUp>(cx, |this, window, cx| this.rail_move_cursor(-1, window, cx)))
+            .on_action(Self::on_list_key::<ProjectListMoveDown>(cx, |this, window, cx| this.rail_move_cursor(1, window, cx)))
+            .on_action(Self::on_list_key::<crate::menu::ShowContextMenu>(cx, |this, window, cx| {
                 if let Some((_, item)) = this.rail_cursor(window, cx) {
                     this.open_rail_menu(item, None, window, cx);
                 }

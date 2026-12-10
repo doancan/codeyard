@@ -306,7 +306,16 @@ impl Folders {
         for folder in &mut self.folders {
             folder.folded = fold;
         }
-        self.folded_hosts = if fold { self.shown_hosts(open).into_iter().take(MAX_HOSTS).collect() } else { Vec::new() };
+        if !fold {
+            self.folded_hosts.clear();
+            return;
+        }
+        // The groups not shown now keep their fold.
+        for host in self.shown_hosts(open) {
+            if !self.folded_hosts.contains(&host) && self.folded_hosts.len() < MAX_HOSTS {
+                self.folded_hosts.push(host);
+            }
+        }
     }
 
     /// The project's own say over its banners (*Notify When Waiting*).
@@ -505,10 +514,12 @@ mod tests {
         let back = Folders::parse(&f.to_json().unwrap()).unwrap();
         assert_eq!(hosts(&back, &open), [pi.clone(), local.clone(), bx.clone()], "kept");
         let id = f.create("Work");
+        f.toggle_host(Some("closed".into()));
         f.fold_all(true, &open);
+        assert!(f.host_folded(&Some("closed".into())), "a folded group that is not shown stays folded");
         assert!(f.folder(id).unwrap().folded && [&local, &bx, &pi].iter().all(|h| f.host_folded(h)));
         f.fold_all(false, &open);
-        assert!(!f.folder(id).unwrap().folded && f.folded_hosts.is_empty());
+        assert!(!f.folder(id).unwrap().folded && [&local, &bx, &pi].iter().all(|h| !f.host_folded(h)));
     }
 
     #[test]

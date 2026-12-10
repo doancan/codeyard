@@ -248,7 +248,8 @@ impl Workbench {
                 }
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
-                    (self.rail_row(&projects, ix, q.id == me, p, cx), RailItem::Project(q.id), format!("{}, {}", q.name, q.status.label()), None)
+                    let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
+                    (self.rail_row(&projects, ix, q.id == me, ringed, p, cx), RailItem::Project(q.id), format!("{}, {}", q.name, q.status.label()), None)
                 }
             };
             let ringed = ring.as_ref() == Some(&item);
@@ -475,17 +476,24 @@ impl Workbench {
     }
 
     /// One project: the stripe at the rail's edge, its glyph, its name and the right slot.
-    fn rail_row(&self, projects: &Rc<[Project]>, ix: usize, current: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn rail_row(&self, projects: &Rc<[Project]>, ix: usize, current: bool, ring: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let project = &projects[ix];
         let id = project.id;
         let status = project.status;
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|g| ui::icon(g, 12., color));
         let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
-        let slot = match right_slot(project, self.chrome.rail.hovered == Some(id)) {
+        // Under the pointer, or under the keyboard's cursor.
+        let slot = match right_slot(project, ring || self.chrome.rail.hovered == Some(id)) {
             RightSlot::Close => Some(
                 div()
                     .id(gpui::ElementId::Name(format!("rail-close-{}", id.as_u64()).into()))
+                    .relative()
+                    .child(control(
+                        Control::button(t(SURFACE), format!("row-{}-close", id.as_u64()), t("Close Project"), |_, _| {})
+                            .description(project.name.clone())
+                            .on_entity(cx.entity().downgrade(), move |this, window, cx| this.rail_close(id, window, cx)),
+                    ))
                     .size(px(16.))
                     .flex()
                     .items_center()
