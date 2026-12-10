@@ -240,6 +240,7 @@ impl Workbench {
         let tip: SharedString = if is_folded { t("Show the projects of this group") } else { t("Fold this group") }.into();
         div()
             .id(gpui::ElementId::Name(format!("rail-group-{ix}").into()))
+            .debug_selector(|| format!("rail-group-{ix}"))
             .flex()
             .flex_none()
             .items_center()
@@ -309,9 +310,13 @@ impl Workbench {
             ),
             RightSlot::None => None,
         };
+        // After the name: the host of a name another group has too. Two of one group are told apart by the right slot's twin hint
+        // (branch or parent folder), so the parent folder is not said twice.
+        let detail = if project.twin.is_some() { host_detail(project, projects) } else { row_detail(project, projects) };
         let tip_rows = projects.clone();
         div()
             .id(gpui::ElementId::Name(format!("rail-row-{}", id.as_u64()).into()))
+            .debug_selector(|| format!("rail-row-{}", id.as_u64()))
             .relative()
             .flex()
             .flex_none()
@@ -332,6 +337,21 @@ impl Workbench {
             .child(div().absolute().left(px(-theme::SPACE[2])).top_0().bottom_0().w(px(if current { 5. } else { 3. })).bg(c(color)))
             .child(badge)
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(project.name.clone()))
+            // Shrinks before the name and the right slot do, so the elapsed time and the close button never lose their place.
+            .when_some(detail, |d, detail| {
+                d.child(
+                    div()
+                        .flex_shrink()
+                        .min_w_0()
+                        .max_w(px(72.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(px(text::XS.0))
+                        .text_color(c(p.text_muted))
+                        .child(detail),
+                )
+            })
             .child(div().flex_none().min_w(px(16.)).h(px(16.)).flex().items_center().justify_end().children(slot))
             // Built when it shows, not at every frame.
             .tooltip(move |_, cx| {
