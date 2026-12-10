@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Graph: commits that are not pulled yet were faded twice and row by row, so their lines were fainter than their text and a local branch passing them looked chopped. Their text, nodes and the lines that lead only to them are now drawn at one level, and the lines of your own history stay full where they pass. The yellow "Not pulled yet" line in the hover card and the yellow arrow in the rows are gone (screen readers still hear "not pulled yet").
+- Graph: commits that are not pulled yet were faded twice and row by row, so their lines were fainter than their text and a local branch passing them looked chopped. Their text, nodes and the lines that lead only to them are now drawn at one level, and the lines of your own history stay full where they pass. The yellow "Not pulled yet" line in the hover card and the yellow arrow in the rows are gone (screen readers still hear "not pulled yet"). While the branch is behind, its line is the accent color from the checked-out commit on, instead of taking the upstream's color.
 
 - Explorer: when a folder holds only another folder, the two share one row ("outer/inner") and anything dropped on it went into the inner folder, so nothing could be dragged into the outer one; each folder name on the row now takes its own drops. Dragging a name moves that folder, and right-clicking a name opens the menu for that folder (so New File… can create in the outer one).
 - Database Manager: a saved connection could be refused as busy for a moment after a terminal started, because the new process briefly shared the lock on the saved connections; it now looks again before calling them busy.

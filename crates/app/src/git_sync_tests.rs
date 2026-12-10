@@ -700,16 +700,32 @@ fn source_control_offers_automatic_pull_once_and_the_menu_toggles_it(cx: &mut Te
     f.push_elsewhere("a.txt", "a\n");
     wb.update(cx, |wb, cx| wb.sync_for_test(vec![crate::git::SyncOp::Fetch], cx));
     wait_ticking(cx, "the question", offered);
-
-    // "Don't Ask Again" hides it (the answer is kept in the state).
-    scm.update(cx, |_, cx| cx.emit(crate::scm::ScmEvent::AutoPull(crate::scm::AutoPullChoice::Never)));
+    // It is drawn in Source Control, with its buttons in the accessibility tree.
+    run(&wb, cx, "View: Source Control");
     cx.run_until_parked();
+    let painted = |cx: &mut VisualTestContext, key: &str| {
+        let key = key.to_string();
+        wb.update_in(cx, move |_, window, cx| crate::a11y_controls::bounds_of(cx, window, "Source Control", &key).is_some())
+    };
+    assert!(painted(cx, "scm-auto-pull-enable") && painted(cx, "scm-auto-pull-never"), "the banner is on screen");
+    let answer = |cx: &mut VisualTestContext, which| {
+        scm.update(cx, |s, cx| s.answer_auto_pull(which, cx));
+        cx.run_until_parked();
+    };
+    use crate::scm::AutoPullChoice;
+
+    // "Not Now" hides it for this session; nothing is written or remembered.
+    answer(cx, AutoPullChoice::NotNow);
     assert!(!offered(cx));
-    scm.update(cx, |s, cx| s.set_auto_pull_never(false, cx));
-    assert!(offered(cx), "back for the rest of this test");
+    assert!(!painted(cx, "scm-auto-pull-enable"), "gone from the panel");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.state_value_for_test("git.autoPull.offer")), None);
+
+    // "Don't Ask Again" is kept in the state, for the next start.
+    answer(cx, AutoPullChoice::Never);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.state_value_for_test("git.autoPull.offer")).as_deref(), Some("never"));
 
     // "Pull Automatically": the setting is written to the user's settings, and what was waiting comes in without another period.
-    scm.update(cx, |_, cx| cx.emit(crate::scm::ScmEvent::AutoPull(crate::scm::AutoPullChoice::Enable)));
+    answer(cx, AutoPullChoice::Enable);
     wait_ticking(cx, "pulled at once", |cx| f.dir.join("a.txt").exists() && !wb.read_with(cx, |wb, _| wb.sync_running_for_test()));
     let written = std::fs::read_to_string(config.join("settings.jsonc")).unwrap_or_default();
     assert!(written.contains("\"git.autoPull\": \"always\""), "{written}");

@@ -60,6 +60,16 @@ fn local_history_stays_full_where_it_passes_commits_that_are_not_pulled_yet() {
 }
 
 #[test]
+fn the_checked_out_line_is_the_accent_color_from_head_on_even_when_behind() {
+    let tip = GraphCommit { refs: vec![RefLabel { name: "origin/main".into(), kind: RefKind::Remote }], ..inc("i", &["h"]) };
+    let rows = layout(&[tip, head("h", &["a"]), c("a", &[])]);
+    assert_ne!(rows[0].color, HEAD_COLOR, "the upstream's line has its branch color");
+    assert_eq!(rows[1].above, Some(rows[0].color), "and keeps it down to HEAD");
+    assert_eq!((rows[1].color, rows[1].below), (HEAD_COLOR, Some(HEAD_COLOR)));
+    assert_eq!(rows[2].color, HEAD_COLOR);
+}
+
+#[test]
 fn two_commits_to_pull_meeting_in_a_local_one_curve_in_faint() {
     let rows = layout(&[inc("a", &["base"]), inc("b", &["base"]), head("base", &[])]);
     let base = &rows[2];
@@ -112,6 +122,24 @@ fn text_of_commits_not_pulled_yet_is_faint_but_readable_in_every_theme() {
             let ratio = theme::themes::contrast(faint, bg);
             assert!(ratio >= INCOMING_TEXT_CONTRAST - 0.01, "{}: {ratio:.2} on {bg:06x}", theme.name);
         }
-        assert!(theme::themes::contrast(faint, p.surface) < theme::themes::contrast(p.text, p.surface), "{}: it recedes", theme.name);
+        // It never stands out more than ordinary text. (In a low-contrast theme such as Solarized the text itself sits near AA,
+        // so there is no room to fade it further; the lines and the hollow node still say "not pulled yet".)
+        assert!(theme::themes::contrast(faint, p.surface) <= theme::themes::contrast(p.text, p.surface) + 0.01, "{}: it recedes", theme.name);
+    }
+    let p = theme::DARK;
+    assert!(theme::themes::contrast(incoming_text(&p), p.surface) < theme::themes::contrast(p.text, p.surface), "the default dark theme fades it");
+    let p = theme::LIGHT;
+    assert!(theme::themes::contrast(incoming_text(&p), p.surface) < theme::themes::contrast(p.text, p.surface), "the default light theme fades it");
+}
+
+#[test]
+fn labels_of_commits_not_pulled_yet_recede_and_keep_aa_text_in_every_theme() {
+    for theme in theme::themes::builtin() {
+        let p = theme.palette;
+        for n in 0..=HEAD_COLOR {
+            let (fg, bg) = ref_chip_colors(RefKind::Remote, incoming_lane(lane_color(&p, n), &p), &p);
+            let ratio = theme::themes::contrast(fg, bg);
+            assert!(ratio >= 4.5, "{} lane {n}: {ratio:.2}", theme.name);
+        }
     }
 }
