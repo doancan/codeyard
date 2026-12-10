@@ -31,13 +31,19 @@ const MAX_WINDOWS: usize = 32;
 /// `terminal.persistentSessionTimeout`.
 pub const UPDATE_KEEP: Duration = Duration::from_secs(3600);
 
-/// Set once this process is quitting for an update restart.
-struct Restarting;
+/// When this process began quitting for an update restart. It counts only for `RESTART_WINDOW`: the quit follows within
+/// seconds, so a mark left by a quit that did not happen never makes a later ordinary quit keep the terminals for an hour.
+struct Restarting(std::time::Instant);
 impl gpui::Global for Restarting {}
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
 
 /// The app is about to quit for an update: the terminals are kept for `UPDATE_KEEP` (`keep_terminals_for_restart`).
 pub fn mark_restarting(cx: &mut App) {
-    cx.set_global(Restarting);
+    mark_restarting_at(std::time::Instant::now(), cx);
+}
+
+fn mark_restarting_at(at: std::time::Instant, cx: &mut App) {
+    cx.set_global(Restarting(at));
 }
 
 /// Seconds the terminals stay kept after this quit: `minutes` (the setting), at least `UPDATE_KEEP` for an update. A setting
@@ -49,7 +55,7 @@ pub fn keep_secs(minutes: u64, update: bool) -> u64 {
 
 /// [`keep_secs`] for this quit.
 pub fn terminal_keep_secs(minutes: u64, cx: &App) -> u64 {
-    keep_secs(minutes, cx.has_global::<Restarting>())
+    keep_secs(minutes, cx.try_global::<Restarting>().is_some_and(|r| r.0.elapsed() <= RESTART_WINDOW))
 }
 
 /// One window's folder: on this computer (`host` is `None`) or on an SSH host (its alias).

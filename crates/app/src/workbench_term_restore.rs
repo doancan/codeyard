@@ -228,10 +228,17 @@ impl Workbench {
             // and Antigravity resume only from the panel: their sessions are listed first, and Antigravity starts later.
             let agent = saved.agent.clone().filter(|_| local && cwd == saved_cwd);
             if let Some(agent) = agent.as_ref().filter(|a| a.session_id.is_some() && a.provider == "claude")
-                && self.resume_saved_agent(agent, cwd.as_deref(), &[], window, cx)
+                && self.resume_saved_agent(
+                    &crate::terminal_session::SavedTerminal { cwd: cwd.clone(), agent: Some(agent.clone()), ..Default::default() },
+                    self.terminals.len(),
+                    window,
+                    cx,
+                )
                 && let Some(term) = self.agent_terminal().filter(|a| self.terminals.last() == Some(a))
                 && self.terminals.pop().is_some()
             {
+                // It was saved as the panel's while it passed through: saved again without it.
+                self.persist_terminals(cx);
                 self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
                 continue;
             }
