@@ -381,19 +381,6 @@ impl Render for CommitCard {
                         .child(crate::i18n::t("Not pushed yet. Sync sends it.")),
                 )
             })
-            .when(k.incoming, |d| {
-                let warning = ui::ensure_contrast(p.warning, p.text, &[p.surface_raised], 4.6);
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE[3]))
-                        .text_size(px(text::XS.0))
-                        .text_color(c(warning))
-                        .child(icon("arrow-down", 12., warning))
-                        .child(crate::i18n::t("Not pulled yet. Sync brings it in.")),
-                )
-            })
             .child(div().font_weight(gpui::FontWeight::MEDIUM).child(k.subject.clone()))
             .children((!body.is_empty()).then(|| {
                 div()
@@ -1005,8 +992,8 @@ fn row_shell(
     let here = k.refs.iter().any(|r| r.kind == RefKind::Head);
     div()
         .id(("scm-graph", ix))
-        // Not pulled yet: the whole row recedes; the row of the checked-out commit is the one that is lit.
-        .when(k.incoming, |d| d.opacity(0.6))
+        // (A commit that is not pulled yet recedes in its parts, see `RowInk`: an opacity on the whole row would also fade
+        // the lines of local history that pass it.)
         .when(here && !is_sel, |d| d.bg(ui::ca(p.accent, 0.1)))
         .w_full()
         .h(px(h))
@@ -1059,25 +1046,14 @@ fn graph_row(
     let refs = ordered_refs(commit);
     let more = refs.len().saturating_sub(1);
     let lane = graph::lane_color(p, row.color);
+    let ink = RowInk::of(commit, merge, p);
     row_shell(ix, commit, row.color as u32, graph::ROW_H, is_sel, tooltips, show_tooltips, p, cx)
         .pr(px(theme::SPACE[3]))
         .child(if flat {
             // Rows are skipped, so lines would break: a dot in the commit's lane color stands in for the graph.
-            div()
-                .w(px(graph::width_px(1)))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .size(px(8.))
-                        .rounded_full()
-                        .when(merge || commit.incoming, |d| d.border_2().border_color(c(lane)))
-                        .when(!merge && !commit.incoming, |d| d.bg(c(lane))),
-                )
-                .into_any_element()
+            div().w(px(graph::width_px(1))).flex_none().flex().justify_center().child(dot(commit, merge, false, lane, ink.alpha, p)).into_any_element()
         } else {
-            graph::lane_element(row.clone(), head, merge, commit.incoming, *p).into_any_element()
+            graph::lane_element(row.clone(), head, merge, *p).into_any_element()
         })
         .child(
             div()
@@ -1095,7 +1071,7 @@ fn graph_row(
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_size(px(text::SM.0))
-                        .text_color(c(if merge { p.text_muted } else { p.text }))
+                        .text_color(c(ink.subject))
                         .when(head, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                         .child(commit.subject.clone()),
                 )
@@ -1111,14 +1087,14 @@ fn graph_row(
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_size(px(text::XXS.0))
-                            .text_color(c(p.text_muted))
+                            .text_color(c(ink.muted))
                             .child(commit.author.clone()),
                     )
                 }),
         )
         .children(refs.first().map(|r| {
             // The label gives way before the subject does.
-            let mut shell = div().min_w_0().ml(px(theme::SPACE[2])).child(ref_chip(r, lane, p));
+            let mut shell = div().min_w_0().ml(px(theme::SPACE[2])).child(ref_chip(r, ink.chip(lane, p), p));
             shell.style().flex_shrink = Some(4.);
             shell
         }))
@@ -1131,14 +1107,13 @@ fn graph_row(
                     .flex_none()
                     .ml(px(theme::SPACE[1]))
                     .text_size(px(text::BADGE.0))
-                    .text_color(c(p.text_muted))
+                    .text_color(c(ink.muted))
                     .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(others.clone().into())).into())
                     .child(format!("+{more}")),
             )
         })
-        // Not pulled yet: an arrow says where it is going, whatever the row's other columns show.
-        .when(commit.incoming, |d| d.child(div().flex_none().ml(px(theme::SPACE[2])).child(icon("arrow-down", 12., p.warning))))
-        // Not pushed yet: the mirror image, so the commits only this computer has are as easy to find as the ones it lacks.
+        // Not pushed yet: an arrow, so the commits only this computer has are easy to find. (Those not pulled yet need none:
+        // they are the faint ones.)
         .when(commit.outgoing, |d| d.child(div().flex_none().ml(px(theme::SPACE[2])).child(icon("arrow-up", 12., p.accent))))
         .when(show_hash, |d| {
             d.child(
@@ -1147,11 +1122,50 @@ fn graph_row(
                     .ml(px(theme::SPACE[3]))
                     .font_family(ui::MONO_FONT)
                     .text_size(px(text::XXS.0))
-                    .text_color(c(p.text_muted))
+                    .text_color(c(ink.muted))
                     .child(commit.short.clone()),
             )
         })
         .into_any_element()
+}
+
+/// The colors of a row's text and marks. A commit that is not pulled yet has one faint text color for all of it (subject,
+/// author, hash, time), its dot at `graph::INCOMING_ALPHA` (the level its lines are drawn at) and its label in the faded lane
+/// color: the row recedes evenly, not in patches, and its text stays AA.
+struct RowInk {
+    subject: u32,
+    muted: u32,
+    alpha: f32,
+    incoming: bool,
+}
+
+impl RowInk {
+    fn of(k: &GraphCommit, merge: bool, p: &Palette) -> Self {
+        if k.incoming {
+            let faint = graph::incoming_text(p);
+            RowInk { subject: faint, muted: faint, alpha: graph::INCOMING_ALPHA, incoming: true }
+        } else {
+            RowInk { subject: if merge { p.text_muted } else { p.text }, muted: p.text_muted, alpha: 1., incoming: false }
+        }
+    }
+
+    /// The color a label of this row is built from.
+    fn chip(&self, lane: u32, p: &Palette) -> u32 {
+        if self.incoming { graph::incoming_lane(lane, p) } else { lane }
+    }
+}
+
+/// The commit's dot where no lanes are drawn: the lane's color, HEAD ringed, a merge or a commit not pulled yet hollow (the
+/// language of the graph).
+fn dot(k: &GraphCommit, merge: bool, head: bool, lane: u32, alpha: f32, p: &Palette) -> gpui::Div {
+    let hollow = merge || k.incoming;
+    div()
+        .flex_none()
+        .size(px(8.))
+        .rounded_full()
+        .when(hollow, |d| d.border_2().border_color(ui::ca(lane, alpha)))
+        .when(!hollow, |d| d.bg(ui::ca(lane, alpha)))
+        .when(head, |d| d.border_2().border_color(c(p.text)))
 }
 
 /// Compact and by-day views: single line, dot in the lane's color, subject, one label, time. The author is in the hover card
@@ -1170,35 +1184,25 @@ fn compact_row(
     let merge = commit.parents.len() > 1;
     let refs = ordered_refs(commit);
     let color = graph::lane_color(p, row.color);
+    let ink = RowInk::of(commit, merge, p);
     row_shell(ix, commit, row.color as u32, GraphView::Compact.row_height(), is_sel, tooltips, show_tooltips, p, cx)
         .gap(px(theme::SPACE[3]))
         .pl(px(theme::SPACE[4]))
         .pr(px(theme::SPACE[4]))
-        // Dot: the lane's color; HEAD ringed, merge hollow (same language as the graph).
-        .child(
-            div()
-                .flex_none()
-                .size(px(8.))
-                .rounded_full()
-                .when(merge || commit.incoming, |d| d.border_2().border_color(c(color)))
-                .when(!merge && !commit.incoming, |d| d.bg(c(color)))
-                .when(head, |d| d.border_2().border_color(c(p.text))),
-        )
+        .child(dot(commit, merge, head, color, ink.alpha, p))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .text_size(px(text::SM.0))
-                .text_color(c(if merge { p.text_muted } else { p.text }))
+                .text_color(c(ink.subject))
                 .when(head, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                 .child(commit.subject.clone()),
         )
-        .children(refs.first().map(|r| ref_chip(r, color, p)))
+        .children(refs.first().map(|r| ref_chip(r, ink.chip(color, p), p)))
         .when(commit.outgoing, |d| d.child(icon("arrow-up", 12., p.accent)))
-        .child(
-            div().flex_none().w(px(26.)).flex().justify_end().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(crate::git::short_ago(&commit.when)),
-        )
+        .child(div().flex_none().w(px(26.)).flex().justify_end().text_size(px(text::XXS.0)).text_color(c(ink.muted)).child(crate::git::short_ago(&commit.when)))
         .into_any_element()
 }
 

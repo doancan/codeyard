@@ -4299,7 +4299,6 @@ These files would be overwritten ({}): commit or stash your changes first.	Bu do
 This branch and its upstream both have new commits. Choose once how to combine them: in a terminal, git pull --rebase or git pull --no-rebase (or set pull.rebase).	Bu dalda da upstream'de de yeni commit'ler var. Nasıl birleştireceğini bir kez seç: terminalde git pull --rebase veya git pull --no-rebase (ya da pull.rebase ayarla).
 This branch has no upstream yet: publish it with Git: Publish Branch, or set one in a terminal with git branch --set-upstream-to.	Bu dalın henüz upstream'i yok: Git: Publish Branch ile yayınla ya da terminalde git branch --set-upstream-to ile ayarla.
 {}: finish or abort it first, then try again.	{}: önce bitir veya iptal et, sonra tekrar dene.
-Not pulled yet. Sync brings it in.	Henüz çekilmedi. Sync bunu getirir.
 not pulled yet	henüz çekilmedi
 Message of the squashed commit	Birleştirilen commit'in mesajı
 Squash {} commits into one	{} commit'i tek commit'te birleştir
@@ -5915,3 +5914,7 @@ The SQLite file is damaged. Recover what it holds into a copy before reading it.
 {} ms	{} ms
 {} s	{} sn
 {} min {} s	{} dk {} sn
+Don't Ask Again	Bir Daha Sorma
+Git: Toggle Auto Pull	Git: Otomatik Pull'u Aç/Kapat
+Pull Automatically	Otomatik Pull Yap
+Pull automatically when others push? Only a branch with no commits or changes of its own is moved.	Başkaları push yaptığında otomatik pull yapılsın mı? Yalnızca kendine ait commit'i ya da değişikliği olmayan bir dal ilerletilir.

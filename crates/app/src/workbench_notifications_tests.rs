@@ -135,6 +135,43 @@ fn closing_the_list_returns_the_focus_or_falls_back_to_the_editor(cx: &mut TestA
     assert!(editor_focused(&wb, cx), "the editor takes it when the old element is gone");
 }
 
+/// Every button of a notice is a stop of Tab in the list, and Enter on one runs that one (here the third answer, which takes
+/// the notice away).
+#[gpui::test]
+fn every_button_of_a_notice_is_reached_with_tab_and_pressed_with_enter(cx: &mut TestAppContext) {
+    use crate::git::AutoPullChoice;
+    let (wb, cx) = setup(cx);
+    wb.update(cx, |wb, _| {
+        wb.notify_with(
+            Notification::new(Severity::Info, NoticeSource::Git, "which one?")
+                .action(model::NoticeAction::AutoPull(AutoPullChoice::NotNow))
+                .action(model::NoticeAction::Reveal("/some/where".into()))
+                .action(model::NoticeAction::AutoPull(AutoPullChoice::NotNow)),
+        )
+    });
+    run(&wb, cx, "Notifications: Show");
+    let serial = wb.read_with(cx, |wb, _| wb.notices.selected).unwrap();
+    let key = |cx: &mut VisualTestContext, k: &'static str| wb.update_in(cx, |wb, w, cx| wb.notifications_key(k, false, false, w, cx));
+    let mut seen = Vec::new();
+    for _ in 0..14 {
+        key(cx, "tab");
+        cx.run_until_parked();
+        seen.extend(wb.update_in(cx, |wb, w, _| wb.focused_button(w)));
+    }
+    for want in ["action", "action-1", "action-2"] {
+        assert!(seen.contains(&(serial, want)), "Tab reaches {want}: {seen:?}");
+    }
+    for _ in 0..14 {
+        if wb.update_in(cx, |wb, w, _| wb.focused_button(w)) == Some((serial, "action-2")) {
+            break;
+        }
+        key(cx, "tab");
+        cx.run_until_parked();
+    }
+    assert!(key(cx, "enter"));
+    assert!(wb.read_with(cx, |wb, _| wb.notices.log.get(serial).is_none()), "the answer took the notice away");
+}
+
 #[gpui::test]
 fn tab_walks_the_buttons_and_keys_the_list_does_not_use_are_left_alone(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx);

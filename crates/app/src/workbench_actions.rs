@@ -241,6 +241,7 @@ impl Workbench {
             // --- git-sync ---
             .on_action(cx.listener(|this, _: &GitPullRebase, _, cx| this.git_sync(vec![crate::git::SyncOp::PullRebase], cx)))
             .on_action(cx.listener(|this, _: &GitFetchAll, _, cx| this.git_sync(vec![crate::git::SyncOp::FetchAll], cx)))
+            .on_action(cx.listener(Self::toggle_auto_pull))
             .on_action(cx.listener(|this, _: &GitPullFrom, window, cx| this.show_sync_target_picker(true, window, cx)))
             .on_action(cx.listener(|this, _: &GitPushTo, window, cx| this.show_sync_target_picker(false, window, cx)))
             .on_action(cx.listener(|this, _: &GitCommitSignedOff, _, cx| this.with_scm(cx, |s, cx| s.commit_signed_off(cx))))

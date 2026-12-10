@@ -468,6 +468,7 @@ impl Workbench {
             ("Fetch", Box::new(GitFetch), false),
             (crate::i18n::t("Fetch (All Remotes)"), Box::new(GitFetchAll), false),
             (crate::i18n::t("Publish Branch"), Box::new(GitPublishBranch), false),
+            (crate::i18n::t("Pull Automatically"), Box::new(GitToggleAutoPull), true),
             (crate::i18n::t("Checkout to…"), Box::new(GitCheckout), true),
             (crate::i18n::t("Create Branch…"), Box::new(GitCreateBranch), false),
             (crate::i18n::t("Commit (Amend)"), Box::new(GitCommitAmend), true),
@@ -494,7 +495,10 @@ impl Workbench {
             (crate::i18n::t("Push Tags"), Box::new(GitPushTags), false),
             (crate::i18n::t("Discard All Changes"), Box::new(GitDiscardAll), true),
         ];
-        self.show_action_menu(entries, position, window, cx);
+        // "Pull Automatically" is checked while `git.autoPull` pulls at all (`open` or `always`).
+        let auto_pull = cx.global::<crate::settings::Settings>().git_auto_pull != "off";
+        let toggle = entries.iter().position(|e| e.1.as_any().is::<GitToggleAutoPull>());
+        self.show_action_menu_checked(entries, |i| (Some(i) == toggle).then_some(auto_pull), position, window, cx);
     }
 
     /// The GRAPH section's "…" menu: how history is shown (checked), which commits are listed, then the history actions.

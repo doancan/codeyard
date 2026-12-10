@@ -10,6 +10,10 @@ use crate::git::{self, PostCommit, SyncOp, SyncOptions, SyncStep};
 use crate::picker::{PickItem, Picker, Source as PickSource};
 use crate::settings::Settings;
 
+/// Turning automatic pull on from Source Control, and saying once why it waits (workbench_auto_pull.rs).
+#[path = "workbench_auto_pull.rs"]
+mod auto_pull;
+
 /// Which network operation holds the guard. Only a sync the user asked for shows a spinner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Running {
@@ -31,6 +35,8 @@ pub(super) struct SyncState {
     pub(super) local_ops: u32,
     /// Repositories (by root) whose first automatic pull of this session is done: `git.autoPull = "open"` pulls once.
     auto_pulled_on_open: std::collections::HashSet<String>,
+    /// "Pull automatically when others push?" was asked in this session (workbench_auto_pull.rs): never twice.
+    auto_pull_asked: bool,
 }
 
 struct AutofetchError {
@@ -473,10 +479,13 @@ impl Workbench {
     }
 
     /// What an automatic pull did: a notice when it moved the branch, a line in the sync tooltip when it had to wait for the
-    /// user. `true`: the branch moved, so what the window shows is out of date.
+    /// user (and, the first time a reason the user has to act on comes up, a notice too). `true`: the branch moved, so what the
+    /// window shows is out of date.
     fn note_auto_pull(&mut self, host: &Arc<dyn host::Host>, root: &str, result: Result<git::AutoPull, String>) -> bool {
         use crate::i18n::{t, tn};
         let wait = |why: &str| Some(crate::i18n::tf("Automatic pull is waiting: {}", &[&why]));
+        let lasting = matches!(result, Ok(git::AutoPull::Skipped(git::Skip::Dirty | git::Skip::Diverged)) | Err(_));
+        let failed = result.is_err();
         let (note, moved) = match result {
             Ok(git::AutoPull::Pulled(n)) => {
                 self.notify(NoticeSource::App, Notice::Info(tn("Pulled {} new commit.", "Pulled {} new commits.", n as usize, &[]).into()));
@@ -493,6 +502,11 @@ impl Workbench {
         // "open" pulls once a session: it is done once the branch is up to date, not while something kept it waiting.
         if note.is_none() {
             self.vcs.sync.auto_pulled_on_open.insert(root.to_string());
+        }
+        let before = self.auto_pull_note().map(|n| n.to_string());
+        if let Some(text) = note.as_ref().filter(|now| auto_pull::tell_wait(before.as_deref(), Some(now.as_str()), lasting)) {
+            let shown: SharedString = text.clone().into();
+            self.notify(NoticeSource::App, if failed { Notice::Warning(shown) } else { Notice::Info(shown) });
         }
         self.vcs.sync.auto_pull_note = note.map(|message| AutofetchError { host: Arc::downgrade(host), root: root.to_string(), message: message.into() });
         moved

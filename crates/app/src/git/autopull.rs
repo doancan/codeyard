@@ -21,6 +21,28 @@ pub enum Skip {
     Dirty,
 }
 
+/// An answer to the one-time question "Pull automatically when others push?".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoPullChoice {
+    /// Set `git.autoPull` to `always` and pull now.
+    Enable,
+    /// Ask again after the next start.
+    NotNow,
+    /// Never ask again.
+    Never,
+}
+
+impl AutoPullChoice {
+    /// The button text (English key; translated when drawn).
+    pub fn label(self) -> &'static str {
+        match self {
+            AutoPullChoice::Enable => crate::i18n::tr("Pull Automatically"),
+            AutoPullChoice::NotNow => crate::i18n::tr("Not Now"),
+            AutoPullChoice::Never => crate::i18n::tr("Don't Ask Again"),
+        }
+    }
+}
+
 /// What an automatic pull did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoPull {
