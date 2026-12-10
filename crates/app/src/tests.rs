@@ -2857,6 +2857,13 @@ fn terminal_activity_follows_the_shell_integration_sequences(cx: &mut TestAppCon
     // A quick command says nothing when it ends, and success clears the failure.
     feed(cx, "ls\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
     assert_eq!(state(cx), (Activity::Idle, None));
+    // Ctrl+C (130) or a kill (143) is the person stopping it: no red dot in the list, however long it ran.
+    for code in [130, 143] {
+        feed(cx, "make\r\n\x1b]133;C\x07");
+        term.update(cx, |t, _| t.backdate_command_for_test(10));
+        feed(cx, &format!("\x1b]133;D;{code}\x07\x1b]133;A\x07$ "));
+        assert_eq!(state(cx), (Activity::Idle, None), "exit {code}");
+    }
 }
 
 /// Claude Code and Codex ask for the user with OSC 9 or the bell: a terminal out of sight is flagged in the list and on
