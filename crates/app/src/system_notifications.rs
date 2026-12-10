@@ -149,8 +149,8 @@ mod mac {
         Some((mtm, UNUserNotificationCenter::currentNotificationCenter()))
     }
 
-    pub fn post(title: &str, body: Option<&str>, project: u64, sound: bool) {
-        let Some((mtm, center)) = center() else { return };
+    pub fn post(title: &str, body: Option<&str>, project: u64, sound: bool) -> bool {
+        let Some((mtm, center)) = center() else { return false };
         prepare(mtm, &center);
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
@@ -164,6 +164,7 @@ mod mac {
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         center.addNotificationRequest_withCompletionHandler(&request, None);
         super::remember_posted(project, id);
+        true
     }
 
     pub fn clear_project(project: u64) {
@@ -179,13 +180,16 @@ mod mac {
 
 /// A banner for `project`, when Codeyard runs as a bundled application on macOS and the person allowed banners. `body` is what
 /// the program said (OSC 9/777), never the terminal's text: banners show on the lock screen. `sound`: `terminal.notificationSound`.
+/// Whether the request was handed to Notification Center (the person may still have refused banners).
 #[cfg(all(target_os = "macos", not(test)))]
-pub fn post(title: &str, body: Option<&str>, project: u64, sound: bool) {
-    mac::post(title, body, project, sound);
+pub fn post(title: &str, body: Option<&str>, project: u64, sound: bool) -> bool {
+    mac::post(title, body, project, sound)
 }
 
 #[cfg(not(all(target_os = "macos", not(test))))]
-pub fn post(_: &str, _: Option<&str>, _: u64, _: bool) {}
+pub fn post(_: &str, _: Option<&str>, _: u64, _: bool) -> bool {
+    false
+}
 
 /// Remove the banners of `project` still in Notification Center: the person is looking at it.
 #[cfg(all(target_os = "macos", not(test)))]
