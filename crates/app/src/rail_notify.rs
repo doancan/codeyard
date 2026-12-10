@@ -2,7 +2,7 @@
 //! bounce of the Dock icon. No GPUI here: the rail diffs each project's status against the last look, asks `decide` and
 //! carries out the `Effects`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::project_status::Status;
 
@@ -33,8 +33,7 @@ impl NotifyMode {
 }
 
 /// A project's own say over its banners, chime and bounce (*Notify When Waiting*); the status colour is never muted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "set per project once the rail's store keeps it (Task 8)"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mute {
     /// As `terminal.systemNotifications` says.
     #[default]

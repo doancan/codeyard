@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use super::project_folders::{Folder, Folders};
 use super::*;
 
 /// The list's width: room for a project name next to its status.
@@ -55,7 +56,7 @@ pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
     if hovered {
         return RightSlot::Close;
     }
-    if project.muted {
+    if project.muted() {
         return RightSlot::Muted;
     }
     if let Some(elapsed) = project.elapsed.filter(|_| matches!(project.status, Status::Running | Status::Attention)) {
@@ -106,13 +107,15 @@ pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) 
     lines.join("\n")
 }
 
-/// What the project's calls for the person do out of sight.
-fn notify_state(muted: bool, cx: &App) -> String {
+/// What the project's calls for the person do out of sight: its own *Notify When Waiting*, else the setting.
+fn notify_state(mute: Mute, cx: &App) -> String {
     use super::rail_notify::NotifyMode;
-    if muted {
-        return t("Notifications muted for this project").to_string();
-    }
-    match cx.global::<crate::settings::Settings>().terminal_system_notifications {
+    let mode = match mute {
+        Mute::Off => return t("Notifications muted for this project").to_string(),
+        Mute::On => NotifyMode::Always,
+        Mute::Default => cx.global::<crate::settings::Settings>().terminal_system_notifications,
+    };
+    match mode {
         NotifyMode::Off => t("Notifications: off"),
         NotifyMode::WhenInactive => t("Notifications: while Codeyard is in the background"),
         NotifyMode::Always => t("Notifications: whenever the project is out of sight"),
@@ -124,6 +127,71 @@ fn notify_state(muted: bool, cx: &App) -> String {
 fn shortcut_hint(cx: &App) -> Option<String> {
     let keys = crate::commands::Command::action("", NextProjectNeedingMe).shortcut(cx)?;
     Some(tf("{}: next project that needs you", &[&keys]))
+}
+
+/// A line drawn in the list.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Drawn {
+    Folder(u64),
+    /// Where a folder's projects would be while none of them is open.
+    Hint(u64),
+    /// A host's group, whose first project is `projects[ix]`.
+    Host(Option<String>, usize),
+    Row(usize),
+}
+
+/// What the list draws of `arrange`'s lines: a folded group hides its projects but the current one (`me`), which stays
+/// visible alone; an unfolded folder with no open project shows its hint.
+pub(super) fn shown_lines(projects: &[Project], folders: &Folders, me: gpui::WindowId) -> Vec<Drawn> {
+    let lines = arrange(projects, folders);
+    let mut out = Vec::with_capacity(lines.len() + 1);
+    let mut folded = false;
+    for (at, line) in lines.iter().enumerate() {
+        match line {
+            Line::Folder(id) => {
+                folded = folders.folder(*id).is_some_and(|f| f.folded);
+                out.push(Drawn::Folder(*id));
+                if !folded && !matches!(lines.get(at + 1), Some(Line::Project(_))) {
+                    out.push(Drawn::Hint(*id));
+                }
+            }
+            Line::Host(host) => {
+                folded = folders.host_folded(host);
+                let ix = lines[at..].iter().find_map(|l| if let Line::Project(ix) = l { Some(*ix) } else { None }).unwrap_or(0);
+                out.push(Drawn::Host(host.clone(), ix));
+            }
+            Line::Project(ix) if !folded || projects[*ix].id == me => out.push(Drawn::Row(*ix)),
+            Line::Project(_) => {}
+        }
+    }
+    out
+}
+
+/// What a group's header (a folder of the person's, or a host's) shares: its place and size, the chevron, and folded, a stripe
+/// in the colour of its most urgent project, so a folded group still says one of its projects needs you.
+fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, is_folded: bool, members: &[&Project], p: &Palette) -> gpui::Stateful<gpui::Div> {
+    let urgent = members.iter().filter(|q| q.status != Status::Idle || q.link.is_some()).min_by_key(|q| q.status);
+    d.relative()
+        .mt(px(if first { 0. } else { theme::SPACE[4] }))
+        .h(px(GROUP_H))
+        .rounded(px(theme::radius::SM))
+        .cursor_pointer()
+        .hover(|d| d.bg(c(p.surface_hover)))
+        .text_size(px(text::XXS.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(c(p.text_muted))
+        .when_some(urgent.filter(|_| is_folded), |d, q| {
+            d.child(div().absolute().left(px(-theme::SPACE[2])).top_0().bottom_0().w(px(3.)).bg(c(stripe_color(q.status, q.link.as_ref(), p))))
+        })
+        .child(ui::icon(if is_folded { "chevron-right" } else { "chevron-down" }, 11., p.text_muted))
+}
+
+/// A header's count: how many of its projects wait for you, else how many it shows.
+fn header_count(members: &[&Project], p: &Palette) -> impl IntoElement {
+    let waiting = members.iter().filter(|q| q.status.needs_you()).count();
+    tabular(div().flex_none().flex().items_center().gap(px(3.))).map(|d| {
+        if waiting > 0 { d.text_color(c(p.text)).child(ui::icon("bell", 10., p.text)).child(waiting.to_string()) } else { d.child(members.len().to_string()) }
+    })
 }
 
 /// Digits of one width, so a running time does not shift as it counts.
@@ -146,17 +214,22 @@ impl Workbench {
         let projects: Rc<[Project]> = self.rail_projects(window, cx).into();
         let me = window.window_handle().window_id();
         let mut list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
-        let mut host: Option<&Option<String>> = None;
-        let folded = cx.global::<ProjectsOpen>().folded.clone();
+        let folders = cx.global::<ProjectsOpen>().folders.clone();
         let mut rows = Vec::with_capacity(projects.len() + 4);
-        for (ix, project) in projects.iter().enumerate() {
-            if host != Some(&project.host) {
-                host = Some(&project.host);
-                rows.push(Self::rail_group(ix, &projects, folded.contains(&project.host), p, cx).into_any_element());
-            }
-            if !folded.contains(&project.host) {
-                rows.push(self.rail_row(&projects, ix, project.id == me, p, cx).into_any_element());
-            }
+        for (at, line) in shown_lines(&projects, &folders, me).into_iter().enumerate() {
+            rows.push(match line {
+                Drawn::Folder(id) => {
+                    let Some(folder) = folders.folder(id) else { continue };
+                    let members: Vec<&Project> = projects.iter().filter(|q| q.folder == Some(id)).collect();
+                    self.rail_folder(folder, &members, at == 0, p, cx)
+                }
+                Drawn::Hint(id) => Self::rail_folder_hint(id, p),
+                Drawn::Host(host, ix) => {
+                    let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
+                    Self::rail_group(ix, &host, &members, folders.host_folded(&host), at == 0, p, cx).into_any_element()
+                }
+                Drawn::Row(ix) => self.rail_row(&projects, ix, projects[ix].id == me, p, cx).into_any_element(),
+            });
         }
         list = list.children(rows);
         let plus = div()
@@ -226,12 +299,17 @@ impl Workbench {
         )
     }
 
-    /// The header of the group that starts at `projects[ix]`: this computer or an SSH host, folded or not, with how many of its
-    /// projects wait for you (shown folded too), else how many it has.
-    fn rail_group(ix: usize, projects: &[Project], is_folded: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let host = &projects[ix].host;
-        let in_group = projects.iter().filter(|q| q.host == *host).count();
-        let waiting = projects.iter().filter(|q| q.host == *host && q.status.needs_you()).count();
+    /// The header of the group of `host` (this computer or an SSH host) that starts at `projects[ix]`, folded or not, with
+    /// how many of its projects (`members`) wait for you (shown folded too), else how many it has.
+    fn rail_group(
+        ix: usize,
+        host: &Option<String>,
+        members: &[&Project],
+        is_folded: bool,
+        first: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let label: SharedString = match host {
             None => t("This computer").into(),
             Some(h) => h.clone().into(),
@@ -247,26 +325,75 @@ impl Workbench {
             .gap(px(theme::SPACE[2]))
             .mx(px(theme::SPACE[2]))
             .px(px(theme::SPACE[2]))
-            .mt(px(if ix == 0 { 0. } else { theme::SPACE[4] }))
-            .h(px(GROUP_H))
-            .rounded(px(theme::radius::SM))
-            .cursor_pointer()
-            .hover(|d| d.bg(c(p.surface_hover)))
-            .text_size(px(text::XXS.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(c(p.text_muted))
-            .child(ui::icon(if is_folded { "chevron-right" } else { "chevron-down" }, 11., p.text_muted))
+            .map(|d| header_frame(d, first, is_folded, members, p))
             .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, 11., p.text_muted))
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-            .child(tabular(div().flex_none().flex().items_center().gap(px(3.))).map(|d| {
-                if waiting > 0 {
-                    d.text_color(c(p.text)).child(ui::icon("bell", 10., p.text)).child(waiting.to_string())
-                } else {
-                    d.child(in_group.to_string())
-                }
-            }))
+            .child(header_count(members, p))
             .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(key.clone(), cx)))
+    }
+
+    /// The header of a folder of the person's with its open projects (`members`): a click folds it (and never switches), a double
+    /// click renames it there.
+    fn rail_folder(&self, folder: &Folder, members: &[&Project], first: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let id = folder.id;
+        let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
+        let tip: SharedString =
+            format!("{} · {}", if folder.folded { t("Show the projects of this folder") } else { t("Fold this folder") }, t("double-click to rename")).into();
+        let name = div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap();
+        div()
+            .id(gpui::ElementId::Name(format!("rail-folder-{id}").into()))
+            .debug_selector(|| format!("rail-folder-{id}"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::SPACE[2]))
+            .mx(px(theme::SPACE[2]))
+            .px(px(theme::SPACE[2]))
+            .map(|d| header_frame(d, first, folder.folded, members, p))
+            .child(ui::icon("folder", 11., p.text_muted))
+            .child(match renaming {
+                Some(field) => name.text_size(px(text::XS.0)).font_weight(gpui::FontWeight::NORMAL).text_color(c(p.text)).child(field),
+                None => name.child(folder.name.clone()),
+            })
+            .child(header_count(members, p))
+            .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                // A click in its name being edited is the field's.
+                if this.chrome.rail.renaming.as_ref().is_some_and(|r| r.id == id) {
+                    return;
+                }
+                // The first click of a double click has folded it already: a double click leaves the fold as it was.
+                this.edit_folders(cx, |f| f.toggle_folder(id));
+                if event.click_count() == 2 {
+                    this.start_folder_rename(id, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Where the projects of a folder would be while none of them is open.
+    fn rail_folder_hint(id: u64, p: &Palette) -> AnyElement {
+        div()
+            .debug_selector(move || format!("rail-folder-hint-{id}"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .mx(px(theme::SPACE[2]))
+            .mt(px(theme::SPACE[1]))
+            .px(px(theme::SPACE[3]))
+            .h(px(ROW_H - 4.))
+            .rounded(px(theme::radius::MD))
+            .border_1()
+            .border_dashed()
+            .border_color(c(p.border))
+            .text_size(px(text::XS.0))
+            .text_color(c(p.text_muted))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(t("Drag projects here"))
+            .into_any_element()
     }
 
     /// One project: the stripe at the rail's edge, its glyph, its name and the right slot.
@@ -356,7 +483,7 @@ impl Workbench {
             // Built when it shows, not at every frame.
             .tooltip(move |_, cx| {
                 let project = &tip_rows[ix];
-                let text = tooltip_text(project, &notify_state(project.muted, cx), shortcut_hint(cx).as_deref());
+                let text = tooltip_text(project, &notify_state(project.mute, cx), shortcut_hint(cx).as_deref());
                 cx.new(|_| crate::workbench::Tooltip(text.into())).into()
             })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {

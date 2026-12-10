@@ -2420,6 +2420,19 @@ same place too.
   The Dock icon counts the projects that wait and bounces once when one more starts while Codeyard is in the background.
   `terminal.notificationSound` (off by default) gives banners a sound, or plays one when no banner shows.
 - Going to a project that waits opens its terminal panel on the terminal that asked.
+- Folders of your own come above the host groups: *Projects: New Folder…* makes one, *Projects: Move to Folder…* puts the
+  project in front in a folder (or a new one, or back in its host's group with *Remove from Folder*), *Projects: Rename
+  Folder…*, *Delete Folder…* and *Move Folder Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
+  front among the ones next to it. A click on a folder's header folds it, a double click renames it in place (Return keeps the
+  name, Escape the old one). A folder may hold projects of several hosts; two of the same name there show their host. Deleting a
+  folder loses nothing: its projects go back to their host's group. A folder remembers its projects when they are closed (they
+  show again when they open, also an SSH project whose connection is lost or still being made); one with none open shows a
+  dashed row. A folded folder or group still shows the project you are in, and a stripe in the colour of the project that needs
+  you most. *Next Project* and *Previous Project* follow the list as it is shown, folded folders included. Folders, order and
+  folded groups are kept for the next start.
+- *Projects: Notify When Waiting…* sets, for the project in front, whether its calls for you post a banner, the sound and the
+  Dock bounce: *Default* (as `terminal.systemNotifications` says), *On* (whenever the project is out of sight) or *Off* (never;
+  its colour in the list still shows, and the row shows a crossed-out bell).
 - *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
   *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and
   previous project, *Cmd+Alt+A* to the next one that waits for you; all of them work in the terminal too. In a project,
