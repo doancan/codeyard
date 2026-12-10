@@ -308,7 +308,8 @@ back: when you **quit** Codeyard (⌘Q, Quit in the menu, an update's restart), 
 folder's terminals run in a small background process of Codeyard's (the terminal daemon); an SSH
 folder's already run in Codeyard's agent on the server. Leaving on purpose ends them at once, as always: **closing the
 window** (even the last one), *Close Folder*, opening another folder in the window or connecting elsewhere. Open the
-folder again within `terminal.persistentSessionTimeout` minutes (5 by default, at most 1440; 0 keeps nothing) and you get
+folder again within `terminal.persistentSessionTimeout` minutes (5 by default, at most 1440; 0 keeps nothing; after an
+update's restart at least 60 minutes, unless it is 0) and you get
 **the same shells back**, still running, with what they printed meanwhile and a line *Reconnected to terminal session*
 (also announced in the status bar). If another Codeyard instance already has a local folder's terminals open, they stay
 with it: this window starts new shells and says so in the status bar. If more than the last 256 KB of a terminal's output
@@ -511,7 +512,8 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 
 - `"welcome"` (default): the **Welcome** screen. Start actions (new file, open folder, clone a
   repository, connect over SSH), your recent projects, customize links, the most useful shortcuts
-  and a tip of the day. Nothing reconnects by itself, SSH hosts included.
+  and a tip of the day. Nothing else reconnects by itself, SSH hosts included; only when you quit with several projects
+  open and `window.restoreSession` is on do those projects come back (see *Projects* below).
 - `"continue"`: like a browser, the last folder (or SSH host) and its tabs come back. If the folder is
   gone you land on the Welcome screen with a note.
 - `"blank"`: an empty window with just the logo.
@@ -977,11 +979,13 @@ Improvements, Fixes and Security, once; *Release Page* opens the full notes on G
 version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the app, so they appear offline.
 
 **What comes back after the restart.** Every window that has a folder open is reopened, on the same computer or SSH host, and the one that
-was in front is in front again; it does not matter what `window.startup` says, because a restart is not a launch. Windows that showed the
+was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what
+`window.startup` says, because a restart is not a launch. Windows that showed the
 start page stay away. What a window shows again is the same as after any quit: its tabs, cursors and layout when `window.restoreSession`
 is on, and the edits you had not saved when `files.hotExit` is on as well (with hot exit off you are asked before a restart that would
 lose edits). The dialog lists only what will happen with your settings. A window on an SSH host reconnects like *continue* does, which
-can ask for a password again; terminals and running programs do not survive a restart, and a folder that has been deleted is reported
+can ask for a password again; terminals and agents are taken back, still running (the terminal daemon keeps them for at least an hour
+after an update's restart; see *Terminals after a restart*), and a folder that has been deleted is reported
 instead of reopened. Codeyard leaves the list of windows in a small file in its state folder just before it quits; the new version reads it
 once, only for ten minutes and only when it is the version that was just installed, and deletes it, so nothing is left to repeat the
 reopening later (details: [architecture.md](architecture.md#updates)). On Windows the installer starts the new version with the
@@ -2361,7 +2365,12 @@ sessions, pinned ones first, and continues the one you choose. An agent's termin
   `terminal.persistentSessionTimeout` minutes, and the same agent is back in its terminal, still running, with what it printed
   meanwhile. It is the project's agent again, on the same account and conversation. Codeyard saves only which CLI, account,
   history and conversation the terminal runs, never its arguments or environment. Closing the window ends the agent, as it ends
-  shells. An agent whose process ended in the meantime comes back as a new shell in its folder. Sign-in terminals are not kept.
+  shells. An update's restart keeps agents (and shells) for at least an hour. If the agent's process is gone (the terminal daemon
+  ended, or you came back later than that), Codeyard starts the CLI again on **the same conversation**, account and history, in
+  the same place in the panel: Claude Code resumes its saved transcript, Codex and Antigravity a session they still list.
+  Nothing is typed into it and the panel stays as it was. When the conversation is not known (it never got an id, or its
+  history was deleted), or the CLI is missing, you get a new shell in its folder with the line *the conversation could not be
+  resumed; started a new shell*; Codeyard never guesses a "last" conversation. Sign-in terminals are not kept.
 - Local windows only; inherited API keys and tokens are cleared so the chosen account is the one that is used.
 
 ### Saved commands
@@ -2412,8 +2421,10 @@ same place too.
   *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has the same commands.
 - *Open Folder…* and *Connect to SSH Host…* at the foot of the list add a project; the `×` of a row closes that project where it
   is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
-- When you quit with several projects open, *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last
-  Projects*) brings them all back, each with its terminals; with `window.startup` set to `continue` they come back by themselves.
+- When you quit with several projects open, they come back by themselves at the next start while `window.restoreSession` is on
+  (the default), whatever `window.startup` says, each with its terminals and on its own SSH host (the same folder on two hosts is
+  two projects): the first in front, the others hidden behind it, as projects always are. With `window.restoreSession` off,
+  *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last Projects*) brings them back.
 - *Agents: Mark Account as Limited / Available* correct a wrong limit guess.
 - On macOS a project in native full screen is only brought forward (a full-screen window has a Space of its own). On Windows and
   Linux the chosen project's window is brought to the front where it is.

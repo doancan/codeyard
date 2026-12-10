@@ -26,6 +26,31 @@ const SCHEMA: u64 = 1;
 /// A restart takes seconds; a file this old belongs to a restart that did not happen.
 const MAX_AGE: Duration = Duration::from_secs(10 * 60);
 const MAX_WINDOWS: usize = 32;
+/// How long the terminal daemon keeps the windows' terminals (agents among them) after a quit for an update: long enough for a
+/// slow download of the new version or a restart the person comes back to later. An ordinary quit keeps
+/// `terminal.persistentSessionTimeout`.
+pub const UPDATE_KEEP: Duration = Duration::from_secs(3600);
+
+/// Set once this process is quitting for an update restart.
+struct Restarting;
+impl gpui::Global for Restarting {}
+
+/// The app is about to quit for an update: the terminals are kept for `UPDATE_KEEP` (`keep_terminals_for_restart`).
+pub fn mark_restarting(cx: &mut App) {
+    cx.set_global(Restarting);
+}
+
+/// Seconds the terminals stay kept after this quit: `minutes` (the setting), at least `UPDATE_KEEP` for an update. A setting
+/// of 0 means "never keep them" and stays so.
+pub fn keep_secs(minutes: u64, update: bool) -> u64 {
+    let secs = minutes.saturating_mul(60);
+    if update && secs > 0 { secs.max(UPDATE_KEEP.as_secs()) } else { secs }
+}
+
+/// [`keep_secs`] for this quit.
+pub fn terminal_keep_secs(minutes: u64, cx: &App) -> u64 {
+    keep_secs(minutes, cx.has_global::<Restarting>())
+}
 
 /// One window's folder: on this computer (`host` is `None`) or on an SSH host (its alias).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,11 +167,17 @@ fn parse(bytes: &[u8], running: &str, now: SystemTime) -> Result<Handover, Hando
 }
 
 /// Opens the folders of `h`: the first in `first` (the window the process started with), every other in a window of its own made by
-/// `new_window`; then the one that was in front is brought to the front.
-pub fn reopen_windows(h: &Handover, first: WindowHandle<Workbench>, new_window: &mut dyn FnMut(&mut App) -> Option<WindowHandle<Workbench>>, cx: &mut App) {
+/// `new_window`. Projects are windows shown one at a time, so every other one is made hidden (`new_window(cx, false)`), and the
+/// one that was in front is then shown in the first one's place, which steps back as a project switch does.
+pub fn reopen_windows(
+    h: &Handover,
+    first: WindowHandle<Workbench>,
+    new_window: &mut dyn FnMut(&mut App, bool) -> Option<WindowHandle<Workbench>>,
+    cx: &mut App,
+) {
     let mut opened = Vec::new();
     for (i, folder) in h.windows.iter().enumerate() {
-        let Some(window) = (if i == 0 { Some(first) } else { new_window(cx) }) else { continue };
+        let Some(window) = (if i == 0 { Some(first) } else { new_window(cx, false) }) else { continue };
         let folder = folder.clone();
         let done = window.update(cx, |wb, window, cx| {
             wb.reopen(folder.host, folder.path, window, cx);
@@ -156,10 +187,51 @@ pub fn reopen_windows(h: &Handover, first: WindowHandle<Workbench>, new_window: 
             opened.push((i, window));
         }
     }
-    if let Some((_, window)) = opened.iter().find(|(i, _)| *i == h.focused) {
-        window.update(cx, |_, window, _| window.activate_window()).ok();
+    match opened.iter().find(|(i, _)| *i == h.focused) {
+        Some((_, window)) if *window != first => {
+            let id = window.window_id();
+            first.update(cx, |wb, window, cx| wb.switch_to_project(id, window, cx)).ok();
+        }
+        Some((_, window)) => {
+            window.update(cx, |_, window, _| window.activate_window()).ok();
+        }
+        None => {}
     }
 }
+
+/// A project: its SSH alias (`None` on this computer) and its folder or workspace file.
+pub type ProjectKey = (Option<String>, String);
+
+/// The last run's projects (`window.restoreSession`, *Reopen Last Projects*): the first in the window asking when that one
+/// holds none, every other in a window of its own. Each keeps its host, so the same folder on two hosts is two projects.
+pub fn split_last(mut last: Vec<ProjectKey>, here_empty: bool) -> (Option<ProjectKey>, Vec<ProjectKey>) {
+    let here = (here_empty && !last.is_empty()).then(|| last.remove(0));
+    (here, last)
+}
+
+/// Opens each of `projects` in a project window of its own, made hidden: the person keeps looking at the one on screen. Called
+/// once the asking window's update is over, so no window is read or updated from inside its own update.
+pub fn reopen_hidden(projects: Vec<ProjectKey>, cx: &mut App) {
+    for (host, path) in projects {
+        let Some(window) = project_window(cx, false) else { continue };
+        window.update(cx, |wb, window, cx| wb.reopen(host, path, window, cx)).ok();
+    }
+}
+
+/// A new project window (`crate::open_workbench_window_shown`; in tests, the test's own).
+fn project_window(cx: &mut App, show: bool) -> Option<WindowHandle<Workbench>> {
+    #[cfg(test)]
+    if let Some(make) = cx.try_global::<TestWindows>().map(|t| t.0.clone()) {
+        return make(cx, show);
+    }
+    crate::open_workbench_window_shown(cx, show)
+}
+
+/// How a test makes project windows (with in-memory state, never the user's).
+#[cfg(test)]
+pub struct TestWindows(pub std::rc::Rc<dyn Fn(&mut App, bool) -> Option<WindowHandle<Workbench>>>);
+#[cfg(test)]
+impl gpui::Global for TestWindows {}
 
 #[cfg(test)]
 #[path = "update_restart_tests.rs"]

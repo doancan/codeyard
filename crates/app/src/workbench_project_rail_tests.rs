@@ -465,3 +465,56 @@ fn a_name_on_two_hosts_shows_its_host_and_one_twice_on_a_host_its_parent_folder(
     assert_eq!(detail(4), None, "this computer's own is the one without a host");
     assert_eq!(detail(5), None);
 }
+
+/// With `window.restoreSession` on (the owner's `window.startup` is "welcome"), the projects of the last run come back by
+/// themselves at the start: the first in the window the app started with, the others hidden behind it. It runs from inside
+/// that window's update, as `main` calls it, and never reads that window again (a debug build panics on such a read).
+#[gpui::test]
+fn the_last_projects_reopen_by_themselves_when_restore_session_is_on(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let (a, b, c) = (canon("rail-reopen-a"), canon("rail-reopen-b"), canon("rail-reopen-c"));
+    let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let record = made.clone();
+    cx.update(|app| {
+        app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, show| {
+            let w = open_in_memory(app);
+            record.borrow_mut().push((w, show));
+            Some(w)
+        })));
+    });
+    let settings = |cx: &mut TestAppContext, restore: bool| {
+        cx.update(|app| {
+            let mut s = app.global::<Settings>().clone();
+            (s.startup, s.restore_session) = (crate::settings::Startup::Welcome, restore);
+            app.set_global(s);
+        });
+    };
+    let (first, _other) = (open_window(cx), open_window(cx));
+    let last = serde_json::to_string(&[(None::<String>, &a), (None, &b), (None, &c)]).unwrap();
+    first.update(cx, |wb, _, _| wb.persist.state.as_ref().expect("state").set(LAST_KEY, &last).expect("saved")).unwrap();
+
+    // Without it, the Welcome page only offers them.
+    settings(cx, false);
+    first.update(cx, |wb, window, cx| wb.restore_last(window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(first.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap(), None);
+    assert!(made.borrow().is_empty());
+
+    settings(cx, true);
+    first.update(cx, |wb, window, cx| wb.restore_last(window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(first.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap(), Some(a));
+    let made = made.borrow().clone();
+    assert_eq!(made.iter().map(|(_, show)| *show).collect::<Vec<_>>(), [false, false], "the others open hidden");
+    let roots: Vec<_> = made.iter().map(|(w, _)| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap()).collect();
+    assert_eq!(roots, [Some(b), Some(c)]);
+    assert!(first.update(cx, |wb, _, cx| wb.last_projects(cx)).unwrap().is_empty(), "nothing left to offer");
+}
+
+fn open_in_memory(app: &mut gpui::App) -> gpui::WindowHandle<Workbench> {
+    app.open_window(gpui::WindowOptions { show: false, ..Default::default() }, |window, cx| {
+        cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx))
+    })
+    .expect("a window")
+}

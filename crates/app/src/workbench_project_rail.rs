@@ -341,24 +341,20 @@ impl Workbench {
         serde_json::from_str::<Vec<(Option<String>, String)>>(&saved).unwrap_or_default().into_iter().filter(|k| !open.contains(k)).take(MAX_PROJECTS).collect()
     }
 
-    /// "Projects: Reopen Last Projects": every project of the last run comes back, each in its own window behind this one (with
-    /// its terminals, which the terminal daemon kept); this window takes the first one if it is empty.
+    /// "Projects: Reopen Last Projects" (and a start with `window.restoreSession`): every project of the last run comes back,
+    /// each in its own window behind this one (with its terminals, which the terminal daemon kept); this window takes the first
+    /// one if it is empty. SSH projects come back on their own hosts (`update_restart::split_last`).
     pub(super) fn reopen_last_projects(&mut self, _: &ReopenLastProjects, window: &mut Window, cx: &mut Context<Self>) {
-        let mut last = self.last_projects(cx);
+        let last = self.last_projects(cx);
         if last.is_empty() {
             self.notify(NoticeSource::App, Notice::Info(t("No other project was open when Codeyard last quit.").into()));
             return cx.notify();
         }
-        if self.workspace_key(cx).is_none() {
-            let (host, path) = last.remove(0);
+        let (here, others) = crate::update_restart::split_last(last, self.workspace_key(cx).is_none());
+        if let Some((host, path)) = here {
             self.reopen(host, path, window, cx);
         }
-        cx.defer(move |cx| {
-            for (host, path) in last {
-                let Some(handle) = crate::open_workbench_window_shown(cx, false) else { continue };
-                handle.update(cx, |wb, window, cx| wb.reopen(host, path, window, cx)).ok();
-            }
-        });
+        cx.defer(move |cx| crate::update_restart::reopen_hidden(others, cx));
     }
 
     fn rail_project(&self, id: gpui::WindowId, cx: &App) -> Project {
@@ -460,7 +456,7 @@ impl Workbench {
     /// Show project `id` where this window is: it takes this window's layout, is put just behind it without animation, and once
     /// it has drawn there it comes forward and this one steps back, so nothing on screen but the content changes. Its waiting
     /// terminal, if any, gets the keyboard. In native fullscreen (a Space of its own) the other window is only brought forward.
-    pub(super) fn switch_to_project(&mut self, id: gpui::WindowId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn switch_to_project(&mut self, id: gpui::WindowId, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle();
         if id == me.window_id() {
             return;

@@ -983,6 +983,7 @@ fn quitting_while_the_app_is_being_replaced_asks_first(cx: &mut TestAppContext) 
     cx.simulate_prompt_answer("Quit Anyway");
     cx.run_until_parked();
     assert_eq!(fake.count("quit"), 1);
+    assert_eq!(cx.update(|_, cx| update_restart::terminal_keep_secs(5, cx)), 300, "an ordinary quit keeps the setting");
     fake.hold_install.store(false, Ordering::SeqCst);
 }
 
@@ -1481,6 +1482,7 @@ fn restarting_leaves_the_open_folder_for_the_new_version(cx: &mut TestAppContext
     assert!(!home.join("update-restart.json").exists(), "nothing is left before the restart");
     press(&wb, cx, "Restart Now");
     assert_eq!(fake.count("quit"), 1);
+    assert_eq!(cx.update(|_, cx| update_restart::terminal_keep_secs(5, cx)), 3600, "the terminals are kept for an hour");
     let h = update_restart::take(&home, "0.2.0", fake_now(&fake)).unwrap().expect("the file the new version reads");
     assert_eq!(h, Handover { to: "0.2.0".into(), windows: vec![Folder { host: None, path: ui::local_path(&dir) }], focused: 0 });
 }
@@ -1683,14 +1685,15 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     assert_eq!(folders, [a.clone(), b.clone(), c.clone()], "all three folders in window order; the empty window is not there");
     assert_eq!(h.focused, 1, "the window that was in front");
 
-    // The new process: one window to start with, the others made for it.
+    // The new process: one window to start with, the others made for it, hidden.
     let fresh_first = open_test_window(cx);
-    let mut made = Vec::new();
+    let (mut made, mut shown) = (Vec::new(), Vec::new());
     cx.update(|app| {
         update_restart::reopen_windows(
             &h,
             fresh_first,
-            &mut |app| {
+            &mut |app, show| {
+                shown.push(show);
                 let w = app
                     .open_window(gpui::WindowOptions::default(), |window, cx| {
                         cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx))
@@ -1705,6 +1708,9 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     cx.run_until_parked();
     let roots: Vec<_> = std::iter::once(fresh_first).chain(made.iter().copied()).map(|w| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap()).collect();
     assert_eq!(roots, [Some(a), Some(b), Some(c)]);
+    assert_eq!(shown, [false, false], "the other projects open hidden, as they were");
+    let front = cx.update(|app| crate::workbench::shown_project(app));
+    assert_eq!(front, Some(made[0].window_id()), "the project that was in front is the one shown");
 }
 
 #[gpui::test]
@@ -1722,7 +1728,7 @@ fn a_folder_that_is_gone_is_said_so_and_the_other_windows_still_open(cx: &mut Te
         update_restart::reopen_windows(
             &h,
             first,
-            &mut |app| {
+            &mut |app, _| {
                 let w = app
                     .open_window(gpui::WindowOptions::default(), |window, cx| {
                         cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx))

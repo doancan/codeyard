@@ -8,6 +8,8 @@ use std::path::PathBuf;
 mod launch;
 #[path = "workbench_agent_library.rs"]
 mod library;
+#[path = "workbench_agent_revive.rs"]
+mod revive;
 #[path = "workbench_agent_usage.rs"]
 mod usage;
 pub(super) use launch::AgentPick;
@@ -58,6 +60,8 @@ pub(super) struct AgentPanel {
     /// The terminal of the agent that ended last: an agent started again (an account switch, a handoff) takes its place in
     /// the terminal limit while it is still open (`apply_agent_profile` lets go of `terminal`, not of this).
     ended: Option<gpui::WeakEntity<TerminalView>>,
+    /// Where a restart's resumed agent goes in the panel's list (its saved place), instead of last, opened and focused.
+    revive_slot: Option<usize>,
     /// Started in place of the installed CLI (tests).
     #[cfg(test)]
     test_cli: Option<PathBuf>,
@@ -584,6 +588,7 @@ impl Workbench {
 
     fn agent_problem(&mut self, message: String, cx: &mut Context<Self>) {
         self.chrome.agents.message = Some(message);
+        self.chrome.agents.revive_slot = None;
         cx.notify();
     }
 
@@ -787,6 +792,16 @@ impl Workbench {
         state.terminal = Some(terminal.clone());
         // In the panel's terminal list like any other, named after the agent and its account.
         terminal.update(cx, |t, _| t.set_fixed_title(agent_title(provider, profile)));
+        // A restart's agent takes its saved place, and leaves the panel, its tab and the focus as they were.
+        if let Some(slot) = self.chrome.agents.revive_slot.take() {
+            let at = slot.min(self.terminals.len());
+            if at <= self.active_terminal && !self.terminals.is_empty() {
+                self.active_terminal += 1;
+            }
+            self.terminals.insert(at, terminal);
+            self.persist_terminals(cx);
+            return cx.notify();
+        }
         self.terminals.push(terminal.clone());
         // Saved right away, with the conversation it runs (a Codex or Antigravity id is saved again once it is known).
         self.persist_terminals(cx);
@@ -983,14 +998,9 @@ impl Workbench {
         if state.running.is_some() || state.transferring || self.remote.host.is_remote() {
             return;
         }
-        let (Some(provider), Some(mode), Some(folder), Some(data)) =
-            (Provider::from_key(&agent.provider), HistoryMode::from_key(&agent.mode), cwd.map(PathBuf::from), self.persist.data_dir.clone())
-        else {
-            return;
-        };
-        let Ok(project) = Project::new(&data, &folder, provider) else { return };
+        let Some((folder, project, mode)) = self.saved_agent_project(agent, cwd) else { return };
         let Ok(lock) = project.lock() else { return };
-        let profile = agent.profile;
+        let (provider, profile) = (project.provider, agent.profile);
         // Its account was made the active one when it started; only the refresh at its end is left to do.
         let antigravity =
             (provider == Provider::Antigravity && provider.uses_local_profiles()).then(|| AntigravityRun::Session(project.antigravity_accounts(), profile));
@@ -998,24 +1008,11 @@ impl Workbench {
         let history = Some(Self::watch_agent_history(&project, profile, mode, agent.session_id.as_deref(), cx));
         // Its id not known yet: one that appears after the sessions listed now is its own.
         let known_sessions = if provider != Provider::Claude && agent.session_id.is_none() { NewSession::Seed } else { NewSession::Off };
-        let root = self.active_root(cx);
-        let count = stored_profile_count(self.persist.state.as_ref(), provider).max(profile + 1);
+        self.select_saved_agent(folder, project, profile, mode, cx);
         let state = &mut self.chrome.agents;
-        state.requested_folder = Some(folder.clone());
-        state.chosen_folder = Some(folder);
-        state.chosen_root = root;
-        state.provider = provider;
-        state.project = Some(project);
-        state.profile = profile;
-        state.profile_count = count;
-        state.mode = mode;
         state.selected = agent.session_id.clone();
-        state.sessions.clear();
-        state.recoverable.clear();
-        state.message = None;
         state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation: true, known_sessions, antigravity });
         state.terminal = Some(term.clone());
-        self.load_agent_pins();
         self.refresh_agent_sessions(cx);
     }
 
