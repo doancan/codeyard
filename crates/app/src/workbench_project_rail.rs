@@ -170,6 +170,16 @@ fn last_line(rows: &[String]) -> String {
     rows.iter().rev().map(|r| r.trim()).find(|r| !r.is_empty()).unwrap_or_default().chars().take(120).collect()
 }
 
+/// What a row shows after the project's name so two rows never read the same: the parent folder for two of one group with that
+/// name, the SSH host for a name another group has too (this computer's own goes without).
+pub(super) fn row_detail(project: &Project, all: &[Project]) -> Option<String> {
+    let same_name = |q: &&Project| q.id != project.id && q.name == project.name;
+    if all.iter().filter(same_name).any(|q| q.host == project.host) {
+        return project.key.as_ref().and_then(|(_, path)| std::path::Path::new(path).parent()).map(|d| ui::file_name(&d.to_string_lossy()).to_string());
+    }
+    project.host.clone().filter(|_| all.iter().filter(same_name).any(|q| q.host != project.host))
+}
+
 /// The rail's order: this computer first, then each SSH host in the order its first project was opened; within a group, the order
 /// the projects were opened. Attention never moves a row (the keys and the eye stay on the same place).
 pub(super) fn ordered(mut projects: Vec<Project>) -> Vec<Project> {
@@ -813,6 +823,7 @@ impl Workbench {
                 list = list.child(
                     div()
                         .id(gpui::ElementId::Name(format!("rail-group-{ix}").into()))
+                        .debug_selector(|| format!("rail-group-{ix}"))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE[2]))
@@ -922,11 +933,7 @@ impl Workbench {
 
     fn rail_row(&self, project: &Project, current: bool, all: &[Project], p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let id = project.id;
-        // Two projects of the same group with the same name: the parent folder tells them apart.
-        let twin = all.iter().any(|q| q.id != id && q.host == project.host && q.name == project.name);
-        let parent = twin
-            .then(|| project.key.as_ref().and_then(|(_, path)| std::path::Path::new(path).parent()).map(|d| ui::file_name(&d.to_string_lossy()).to_string()))
-            .flatten();
+        let detail = row_detail(project, all);
         let mut tip = format!("{} — {}", project.name, project.status.label());
         if let Some(host) = &project.host {
             tip.push_str(&format!(" · {host}"));
@@ -961,6 +968,7 @@ impl Workbench {
         let group: SharedString = format!("rail-row-{}", id.as_u64()).into();
         div()
             .id(gpui::ElementId::Name(group.clone()))
+            .debug_selector(|| format!("rail-row-{}", id.as_u64()))
             .group(group.clone())
             .relative()
             .flex()
@@ -980,17 +988,17 @@ impl Workbench {
             .when(current, |d| d.child(div().absolute().left(px(0.)).top(px(4.)).h(px(20.)).w(px(3.)).rounded_full().bg(c(p.text))))
             .child(badge)
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(project.name.clone()))
-            .when_some(parent, |d, parent| {
+            .when_some(detail, |d, detail| {
                 d.child(
                     div()
                         .flex_none()
-                        .max_w(px(56.))
+                        .max_w(px(72.))
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
                         .text_size(px(text::XS.0))
                         .text_color(c(p.text_muted))
-                        .child(parent),
+                        .child(detail),
                 )
             })
             .child(
@@ -1083,6 +1091,28 @@ mod tests {
             .unwrap();
     }
 
+    /// A click on a group's header only folds the group; a click on another project's row shows that project.
+    #[gpui::test]
+    fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let (first, second) = (open_window(cx), open_window(cx));
+        first.update(cx, |_, window, _| window.activate_window()).unwrap();
+        first.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+        let mut visual = VisualTestContext::from_window(first.into(), cx);
+        visual.run_until_parked();
+        let header = visual.debug_bounds("rail-group-0").expect("this computer's header is drawn").center();
+        visual.simulate_click(header, gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
+        assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folded.contains(&None)), "it folds its group");
+        visual.simulate_click(header, gpui::Modifiers::none());
+        visual.run_until_parked();
+        let row = visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).expect("the other project's row is drawn").center();
+        visual.simulate_click(row, gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(second.window_id()), "the row shows its project");
+    }
+
     fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         Project {
             id: gpui::WindowId::from(id),
@@ -1111,6 +1141,32 @@ mod tests {
         ]);
         let ids: Vec<gpui::WindowId> = list.iter().map(|p| p.id).collect();
         assert_eq!(ids, [1, 4, 2, 3, 5].map(gpui::WindowId::from));
+    }
+
+    /// The same folder on two SSH hosts ("mess" on mess-d and on messd-03) read as the same row twice: the row names its host
+    /// then. Two of one group are told apart by their parent folder, a project with a name of its own needs nothing more.
+    #[test]
+    fn a_name_on_two_hosts_shows_its_host_and_one_twice_on_a_host_its_parent_folder() {
+        let named = |id, host: Option<&str>, name: &str, path: &str| Project {
+            name: name.to_string(),
+            key: Some((host.map(str::to_string), path.to_string())),
+            ..project(id, host, Status::Idle)
+        };
+        let all = vec![
+            named(1, Some("mess-d"), "mess", "/home/me/mess"),
+            named(2, Some("messd-03"), "mess", "/home/me/mess"),
+            named(3, Some("messd-03"), "api", "/srv/a/api"),
+            named(4, Some("messd-03"), "api", "/srv/b/api"),
+            named(5, None, "mess", "/Users/me/mess"),
+            named(6, None, "notes", "/Users/me/notes"),
+        ];
+        let detail = |ix: usize| row_detail(&all[ix], &all);
+        assert_eq!(detail(0).as_deref(), Some("mess-d"));
+        assert_eq!(detail(1).as_deref(), Some("messd-03"));
+        assert_eq!(detail(2).as_deref(), Some("a"));
+        assert_eq!(detail(3).as_deref(), Some("b"));
+        assert_eq!(detail(4), None, "this computer's own is the one without a host");
+        assert_eq!(detail(5), None);
     }
 
     #[test]
