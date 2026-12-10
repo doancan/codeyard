@@ -611,8 +611,8 @@ impl Workbench {
             self.notify(NoticeSource::App, Notice::Info(tf("The rail holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
             return;
         }
-        // An empty window takes the folder itself.
-        if self.workspace_key(cx).is_none() {
+        // An empty window takes the folder itself; one connected to an SSH host would open that path on the server.
+        if !self.holds_workspace(cx) {
             self.open_path(&dir, window, cx);
             return;
         }
@@ -1176,6 +1176,29 @@ mod tests {
             .unwrap();
         }
         assert_eq!(saved(cx).as_deref(), Some(both.as_str()), "both stay to be reopened on their hosts");
+    }
+
+    /// An SSH window connected with no folder yet (its folder picker was closed): the rail's *Open Folder…* opens this computer's
+    /// folder as a project of its own, never as a folder of that path on the server.
+    #[gpui::test]
+    fn a_local_folder_from_an_ssh_window_without_a_folder_opens_beside_it(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-local-beside-ssh"));
+        let first = open_window(cx);
+        let path = dir.clone();
+        first
+            .update(cx, |wb, window, cx| {
+                wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), "codeyard-test-nohost".into(), window, cx);
+                wb.close_overlay(window, cx);
+                wb.rail_open_path(&path, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(first.read_with(cx, |wb, cx| wb.root(cx)).unwrap(), None, "the SSH window still has no folder");
+        let windows: Vec<_> = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+        assert_eq!(windows.len(), 2, "a project of its own");
+        let (root, remote) = windows[1].read_with(cx, |wb, cx| (wb.root(cx), wb.remote.host.is_remote())).unwrap();
+        assert_eq!((root.as_deref(), remote), (Some(dir.as_str()), false));
     }
 
     #[gpui::test]
