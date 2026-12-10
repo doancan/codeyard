@@ -2435,10 +2435,38 @@ same place too.
   its colour in the list still shows, and the row shows a crossed-out bell).
 - *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
   *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and
-  previous project, *Cmd+Alt+A* to the next one that waits for you; all of them work in the terminal too. In a project,
-  *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has the same commands.
-- *Open Folder…* and *Connect to SSH Host…* at the foot of the list add a project; the `×` of a row closes that project where it
-  is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+  previous project, *Cmd+Alt+A* to the next one that waits for you (with none waiting it does nothing and says nothing); all of
+  them work in the terminal too. In a project, *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has
+  the same commands.
+- *Go to Project N* (`workbench.goToProjectAt`) shows the Nth project of the list, counted from 1 as the list shows them (folders
+  first, folded ones included); past the last project it does nothing. It has no key by default (the number keys already go to editor
+  tabs); bind the ones you want in `keybindings.jsonc` with the number in `args`:
+
+  ```jsonc
+  [
+    { "key": "ctrl-alt-1", "command": "workbench.goToProjectAt", "args": { "index": 1 } },
+    { "key": "ctrl-alt-2", "command": "workbench.goToProjectAt", "args": { "index": 2 } }
+  ]
+  ```
+
+  Without `args` it goes to the first project. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
+  its `args` go with it.
+- The list's header has *New Folder* (folder icon), *+* (*Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
+  *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
+  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row closes that project where
+  it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+- Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Reveal in Finder*, *Copy
+  Path*, *Move to Folder ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
+  the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Fold*, *Move Up / Down*.
+  Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
+  Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the folder
+  commands above), and screen readers find each row's menu under its "More Actions…" button.
+- From the keyboard: *Projects: Focus Project List* (or a click on a header) gives the list the keyboard, with a ring
+  around the row under its cursor. *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
+  shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),
+  *F2* renames a folder in place, *Alt+Up* / *Alt+Down* move the row, folder or group, and *Shift+F10* (or the Menu key) opens
+  its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,
+  `projectList.moveUp`, `projectList.moveDown`, and the `rows.*` commands of every list).
 - When you quit with several projects open, they come back by themselves at the next start while `window.restoreSession` is on
   (the default), whatever `window.startup` says, each with its terminals and on its own SSH host (the same folder on two hosts is
   two projects): the first in front, the others hidden behind it, as projects always are. With `window.restoreSession` off,

@@ -1,4 +1,5 @@
 use super::project_folders::Folders;
+use super::rail_menu::{RailCmd, RailItem, folder_choices, folder_menu, host_menu, mode_choices, more_menu, mute_choices, plus_menu, project_menu};
 use super::rail_view::{Drawn, RAIL_W, RightSlot, clock, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
 use super::*;
 use crate::picker::{Pick, PickerEvent};
@@ -805,4 +806,263 @@ fn a_projects_mute_rules_its_notifications() {
     let on = call(Mute::On, NotifyMode::Off);
     assert!(on.banner && on.chime && on.bounce, "{on:?}");
     assert!(call(Mute::Default, NotifyMode::WhenInactive).banner, "default follows the setting");
+}
+
+/// Windows on folders of their own (`names`), opened in that order, every one read by the rail.
+fn projects_on(cx: &mut TestAppContext, names: &[&str]) -> Vec<gpui::WindowHandle<Workbench>> {
+    crate::qa_workbench_tests::globals(cx);
+    let dirs: Vec<String> = names.iter().map(|n| ui::local_path(&crate::qa_workbench_tests::project(n))).collect();
+    let windows: Vec<_> = dirs.iter().map(|_| open_window(cx)).collect();
+    for (w, dir) in windows.iter().zip(&dirs) {
+        w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
+    }
+    cx.run_until_parked();
+    windows[0].update(cx, |_, window, _| window.activate_window()).unwrap();
+    cx.run_until_parked();
+    windows
+}
+
+fn front(cx: &mut TestAppContext) -> Option<gpui::WindowId> {
+    cx.update(|cx| cx.active_window().map(|w| w.window_id()))
+}
+
+/// The list's cursor and whether the list has the keyboard.
+fn list_state(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> (Option<RailItem>, bool) {
+    w.update(cx, |wb, window, _| (wb.chrome.rail.cursor.clone(), wb.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window)))).unwrap()
+}
+
+/// The controls the list declared to assistive technology in its last frame, by key.
+fn rail_controls(visual: &mut VisualTestContext) -> Vec<crate::a11y_controls::ControlSnap> {
+    visual.update(|window, cx| crate::a11y_controls::snapshot(window, cx)).into_iter().filter(|c| c.surface == t("Projects")).collect()
+}
+
+fn menu_labels(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> Vec<String> {
+    w.update(cx, |wb, _, cx| wb.menu.as_ref().map(|m| m.menu.read(cx).labels()).unwrap_or_default()).unwrap()
+}
+
+/// *Projects: Focus Project List* gives the list the keyboard on this project; ↑/↓ walk the headers and rows shown, ← and
+/// → fold and unfold a group, Shift+F10 opens the menu of the row under the cursor, the ring follows the cursor, and Enter on
+/// a row shows its project.
+#[gpui::test]
+fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-keys-a", "rail-keys-b"]);
+    let (first, second) = (w[0], w[1]);
+    first.update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    assert!(cx.update(|cx| Workbench::projects_open(cx)), "the list opens to take the keyboard");
+    assert_eq!(list_state(first, cx), (Some(RailItem::Project(first.window_id())), true), "on this project");
+    let ring = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.selected == Some(true)).map(|c| c.label).collect::<Vec<_>>();
+    assert_eq!(ring(&mut visual).len(), 1, "one ring");
+    visual.simulate_keystrokes("down");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Project(second.window_id())));
+    assert!(ring(&mut visual)[0].starts_with("rail-keys-b"), "the ring follows: {:?}", ring(&mut visual));
+    visual.simulate_keystrokes("down up up up");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Host(None)), "this computer's header, and no further");
+    visual.simulate_keystrokes("left");
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "← folds the group");
+    assert_eq!(front(cx), Some(first.window_id()), "and switches to nothing");
+    visual.simulate_keystrokes("down down");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Project(first.window_id())), "folded, only the current project shows");
+    visual.simulate_keystrokes("up right");
+    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "→ unfolds it");
+    visual.simulate_keystrokes("shift-f10");
+    visual.run_until_parked();
+    let expected: Vec<String> = host_menu(&None, &Folders::default()).into_iter().map(|(item, _)| item.label.to_string()).collect();
+    assert_eq!(menu_labels(first, cx), expected, "the header's menu");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(list_state(first, cx).1, "the keyboard is back in the list");
+    visual.simulate_keystrokes("down down enter");
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(second.window_id()), "Enter shows the project under the cursor");
+}
+
+/// Alt+↑/↓ move the row (or the folder) under the cursor among those shown next to it, and the cursor stays on it.
+#[gpui::test]
+fn alt_up_moves_the_focused_project(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-alt-a", "rail-alt-b"]);
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    let order = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).iter().map(|p| p.id).collect::<Vec<_>>()).unwrap();
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("down alt-up");
+    assert_eq!(order(cx), [ids[1], ids[0]], "the other project moved up");
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(ids[1])), "the cursor stays on it");
+    visual.simulate_keystrokes("alt-down");
+    assert_eq!(order(cx), ids);
+    // A folder moves among the folders.
+    let (a, b) = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| (f.create("A"), f.create("B")))).unwrap();
+    visual.run_until_parked();
+    w[0].update(cx, |wb, _, _| wb.chrome.rail.cursor = Some(RailItem::Folder(b))).unwrap();
+    visual.simulate_keystrokes("alt-up");
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folders.iter().map(|f| f.id).collect::<Vec<_>>()), [b, a]);
+    assert_eq!(list_state(w[0], cx), (Some(RailItem::Folder(b)), true));
+}
+
+/// *Go to Project N* counts the projects as the list shows them (the folders first, folded ones too), from 1; past the last it
+/// does nothing; and a key the person binds in `keybindings.jsonc` with `"args": { "index": n }` reaches it.
+#[gpui::test]
+fn go_to_project_at_uses_display_order(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-goto-a", "rail-goto-b", "rail-goto-c"]);
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    w[0].update(cx, |wb, window, cx| {
+        let key = wb.rail_projects(window, cx).into_iter().find(|p| p.id == ids[2]).and_then(|p| p.key).expect("a folder");
+        wb.edit_folders(cx, |f| {
+            let id = f.create("Work");
+            f.put(key, Some(id), &[]);
+            f.toggle_folder(id);
+        });
+    })
+    .unwrap();
+    w[0].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 1 }, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(ids[2]), "1: the folded folder's project, shown first");
+    w[2].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 9 }, window, cx)).unwrap();
+    w[2].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 0 }, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(ids[2]), "past the last, and 0, do nothing");
+    let file = std::env::temp_dir().join(format!("codeyard-goto-{}.jsonc", std::process::id()));
+    std::fs::write(&file, r#"[{ "key": "ctrl-alt-shift-f7", "command": "workbench.goToProjectAt", "args": { "index": 3 } }]"#).unwrap();
+    let warnings = cx.update(|cx| crate::apply_keymap(cx, Some(&file)));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    w[2].update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).unwrap();
+    let mut visual = VisualTestContext::from_window(w[2].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("ctrl-alt-shift-f7");
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(ids[1]), "3: the second project of this computer's group");
+    let _ = std::fs::remove_file(file);
+}
+
+/// *Next Project Needing Me* with nobody waiting: no notice, no switch.
+#[gpui::test]
+fn needing_me_with_nobody_waiting_is_silent(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-silent-a", "rail-silent-b"]);
+    w[0].update(cx, |wb, window, cx| wb.next_project_needing_me(&NextProjectNeedingMe, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(w[0].window_id()));
+    assert_eq!(w[0].read_with(cx, |wb, _| wb.notice_text()).unwrap(), None, "nothing is said");
+}
+
+/// Every entry of every menu of the list (a project's, a folder's, a host group's, the header's, and their submenus) has a
+/// command in the palette that does the same, so the keyboard and the palette reach all of it (ACCESSIBILITY.md).
+#[gpui::test]
+fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let mut folders = Folders::default();
+    let id = folders.create("Work");
+    let p = Project { folder: Some(id), ..keyed(1, None, "/a") };
+    folders.put(p.key.clone().unwrap(), Some(id), &[]);
+    let folder = folders.folder(id).unwrap().clone();
+    let menus: Vec<(RailItem, Vec<(crate::menu::MenuItem, RailCmd)>)> = vec![
+        (RailItem::Project(p.id), project_menu(&p, &folders)),
+        (RailItem::Project(p.id), folder_choices(&p, &folders)),
+        (RailItem::Project(p.id), mute_choices(Mute::Default)),
+        (RailItem::Folder(id), folder_menu(&folder)),
+        (RailItem::Host(None), host_menu(&None, &folders)),
+        (RailItem::Header, plus_menu()),
+        (RailItem::Header, more_menu()),
+        (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
+    ];
+    let commands = w.read_with(cx, |wb, _| wb.commands()).unwrap();
+    let mut checked = 0;
+    for (on, menu) in menus {
+        for (item, cmd) in menu {
+            assert!(!item.label.is_empty());
+            let action = cmd.palette_action(&on);
+            let found = commands.iter().any(|c| matches!(&c.run, crate::commands::Run::Action(a) if a.partial_eq(action.as_ref())));
+            assert!(found, "“{}” ({cmd:?} on {on:?}) has no palette command ({})", item.label, action.name());
+            checked += 1;
+        }
+    }
+    assert!(checked >= 30, "{checked}");
+}
+
+/// The header (40 px) has New Folder, the "+" menu (Open Folder…, Connect to SSH Host…, Clone Git Repository…) and More
+/// Actions; the two buttons at the bottom are gone; every row and header says "More Actions…" to assistive technology, and a
+/// right click on a row opens its menu.
+#[gpui::test]
+fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-header-a", "rail-header-b"]);
+    w[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("project-rail-header").expect("a header").size.height, px(40.));
+    assert!(visual.debug_bounds("project-rail-open").is_none() && visual.debug_bounds("project-rail-ssh").is_none(), "no buttons at the bottom");
+    let controls = rail_controls(&mut visual);
+    for label in [t("New Folder…"), t("Add Project…")] {
+        assert!(controls.iter().any(|c| c.label == label && c.pressable), "{label} in {controls:#?}");
+    }
+    // The header's own, this computer's header and the two rows.
+    assert_eq!(controls.iter().filter(|c| c.label == t("More Actions…") && c.pressable).count(), 4, "{controls:#?}");
+    let plus = visual.debug_bounds("project-rail-add").expect("drawn").center();
+    visual.simulate_click(plus, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(menu_labels(w[0], cx), [t("Open Folder…"), t("Connect to SSH Host…"), t("Clone Git Repository…")]);
+    visual.simulate_keystrokes("escape");
+    let more = visual.debug_bounds("project-rail-more").expect("drawn").center();
+    visual.simulate_click(more, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(menu_labels(w[0], cx), more_menu().into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
+    // Its entries run the palette's commands.
+    let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None));
+    for (label, want) in [(t("Fold All"), true), (t("Unfold All"), false)] {
+        if w[0].read_with(cx, |wb, _| wb.menu.is_none()).unwrap() {
+            visual.simulate_click(more, gpui::Modifiers::none());
+            visual.run_until_parked();
+        }
+        w[0].update(cx, |wb, _, cx| {
+            let menu = wb.menu.as_ref().expect("the … menu").menu.clone();
+            let ix = menu.read(cx).labels().iter().position(|l| l == label).expect("listed");
+            menu.update(cx, |m, cx| m.activate(ix, cx));
+        })
+        .unwrap();
+        visual.run_until_parked();
+        assert_eq!(folded(cx), want, "{label}");
+    }
+    let row = visual.debug_bounds(format!("rail-row-{}", w[1].window_id().as_u64()).leak()).expect("drawn").center();
+    visual.simulate_mouse_down(row, gpui::MouseButton::Right, gpui::Modifiers::none());
+    visual.run_until_parked();
+    let labels = menu_labels(w[0], cx);
+    assert_eq!(labels.first().map(String::as_str), Some(t("Switch to Project")), "{labels:?}");
+    assert!(labels.contains(&t("Close Project").to_string()));
+    assert_eq!(front(cx), Some(w[0].window_id()), "a right click switches to nothing");
+    visual.simulate_keystrokes("escape");
+    let new_folder = visual.debug_bounds("project-rail-new-folder").expect("drawn").center();
+    visual.simulate_click(new_folder, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(w[0].read_with(cx, |wb, _| wb.overlay.is_some()).unwrap(), "New Folder asks for its name");
+}
+
+/// A row's menu acts on its own project, not on the one in front: *Move to Folder ▸* opens the folders there, and the one
+/// chosen takes that project; *Notify When Waiting ▸* mutes it.
+#[gpui::test]
+fn a_rows_menu_acts_on_its_project(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-menu-a", "rail-menu-b"]);
+    let other = w[1].window_id();
+    let id = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Work"))).unwrap();
+    let choose = |cx: &mut TestAppContext, label: &str| {
+        w[0].update(cx, |wb, _, cx| {
+            let menu = wb.menu.as_ref().expect("a menu").menu.clone();
+            let ix = menu.read(cx).labels().iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", menu.read(cx).labels()));
+            menu.update(cx, |m, cx| m.activate(ix, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    w[0].update(cx, |wb, window, cx| wb.open_rail_menu(RailItem::Project(other), Some(gpui::point(px(10.), px(10.))), window, cx)).unwrap();
+    choose(cx, t("Move to Folder"));
+    choose(cx, "Work");
+    let key = w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == other).and_then(|p| p.key)).unwrap().unwrap();
+    let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    assert_eq!(folders(cx).folder_of(&key), Some(id), "the row's project went in");
+    let mine = w[0].update(cx, |wb, _, cx| wb.rail_key_here(cx)).unwrap().unwrap();
+    assert_eq!(folders(cx).folder_of(&mine), None, "not the one in front");
+    w[0].update(cx, |wb, window, cx| wb.open_rail_menu(RailItem::Project(other), None, window, cx)).unwrap();
+    choose(cx, t("Notify When Waiting"));
+    choose(cx, t("Off"));
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.mute_of(&key)), Mute::Off);
 }
