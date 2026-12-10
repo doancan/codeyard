@@ -55,24 +55,22 @@ pub enum Legacy {
 
 /// 0.14.0 saved the Agents panel's terminal as an ordinary one: the CLI as its program and the account's settings and the
 /// conversation among its arguments; run again like that, the CLI would start bare, on the default account. Such a terminal
-/// (its program is a provider's CLI, or its arguments name a conversation) becomes the agent its arguments name, else a
+/// (its program is a provider's CLI, launched with one of the panel's arguments) becomes the agent its arguments name, else a
 /// shell that says the conversation is lost; either way its program and arguments are dropped, so they are never run or
 /// saved again. `None`: not an agent's terminal.
 pub fn migrate_0_14(shell: Option<&str>, args: &[String]) -> Option<(Option<AgentRef>, Legacy)> {
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|at| args.get(at + 1)).map(String::as_str);
     let stem = shell.and_then(|s| std::path::Path::new(s).file_stem()).and_then(|s| s.to_str()).unwrap_or_default();
-    let by_cli = CLIS.iter().find(|(_, name)| *name == stem).map(|(key, _)| *key);
+    let provider = CLIS.iter().find(|(_, name)| *name == stem).map(|(key, _)| *key)?;
+    // Only what 0.14.0's Agents panel launched: a terminal profile of the user's own that runs the CLI (0.15 saves its program
+    // too), or any other program, is left as it is.
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let by_args = if has("--session-id") || has("--resume") {
-        Some("claude")
-    } else if has("resume") {
-        Some("codex")
-    } else if has("--conversation") {
-        Some("antigravity")
-    } else {
-        None
-    };
-    let provider = by_cli.or(by_args)?;
+    let pair = |a: &str, b: &str| args.windows(2).any(|w| w[0] == a && w[1] == b);
+    let launched =
+        ["--settings", "--no-daemon", "--session-id", "--resume", "--conversation"].iter().any(|f| has(f)) || pair("auth", "login") || pair("acp", "--login");
+    if !launched {
+        return None;
+    }
     let session_id = match provider {
         "claude" => value("--session-id").or_else(|| value("--resume").and_then(|p| std::path::Path::new(p).file_stem()?.to_str())),
         "codex" => value("resume"),
@@ -263,9 +261,6 @@ mod tests {
         assert_eq!((t.shell.as_deref(), t.args.as_ref()), (None, None));
         let t = saved_0_14("/Users/me/.local/bin/agy", serde_json::json!(["--settings", "{\"statusLine\":{}}", "--conversation", "c0ffee"]));
         assert_eq!(t.agent.as_ref().map(|a| (a.provider.as_str(), a.session_id.as_deref())), Some(("antigravity", Some("c0ffee"))));
-        // Its CLI not on the list, its arguments name a conversation all the same.
-        let t = saved_0_14("/opt/wrapped/my-claude", serde_json::json!(["--session-id", "0f3c-aa"]));
-        assert_eq!(t.agent.as_ref().map(|a| (a.provider.as_str(), a.session_id.as_deref())), Some(("claude", Some("0f3c-aa"))));
     }
 
     #[test]
@@ -275,7 +270,8 @@ mod tests {
             ("/opt/homebrew/bin/codex", serde_json::json!(["--no-daemon", "login"])),
             ("/opt/homebrew/bin/claude", serde_json::json!(["auth", "login"])),
             ("/opt/homebrew/bin/claude", serde_json::json!(["--session-id", "--dangerously-skip-permissions"])),
-            ("/opt/homebrew/bin/codex", serde_json::json!(["resume"])),
+            ("/opt/homebrew/bin/codex", serde_json::json!(["--no-daemon", "resume"])),
+            ("/opt/homebrew/bin/agy", serde_json::json!(["acp", "--login"])),
         ] {
             let t = saved_0_14(shell, args.clone());
             assert_eq!(t.agent, None, "{args}");
@@ -287,6 +283,28 @@ mod tests {
         let t = saved_0_14("/bin/zsh", serde_json::json!(["-l"]));
         assert_eq!((t.shell.as_deref(), t.legacy), (Some("/bin/zsh"), Legacy::No));
         assert_eq!(t.args, Some(vec!["-l".to_string()]));
+    }
+
+    /// Only the shapes 0.14.0's Agents panel launched are migrated: a terminal profile of the user's own that runs a CLI (0.15
+    /// saves it with its program too), or another program whose arguments happen to read `resume`, is left as it is.
+    #[test]
+    fn a_terminal_of_the_users_own_that_runs_a_cli_is_not_taken_for_an_agent() {
+        for (shell, args) in [
+            ("/opt/homebrew/bin/claude", serde_json::json!([])),
+            ("/opt/homebrew/bin/codex", serde_json::json!([])),
+            ("/opt/homebrew/bin/claude", serde_json::json!(["--model", "opus"])),
+            ("/opt/homebrew/bin/codex", serde_json::json!(["resume", "019a-77aa"])),
+            ("/usr/bin/foo", serde_json::json!(["resume", "x"])),
+            ("/opt/wrapped/my-claude", serde_json::json!(["--session-id", "0f3c-aa"])),
+        ] {
+            let t = saved_0_14(shell, args.clone());
+            assert_eq!((t.agent.as_ref(), t.legacy), (None, Legacy::No), "{shell} {args}");
+            assert_eq!(t.shell.as_deref(), Some(shell), "{args}");
+            let want: Vec<String> = serde_json::from_value(args.clone()).unwrap();
+            assert_eq!(t.args, Some(want), "re-saved unchanged");
+            let json = SavedTerminals { version: 1, active: 0, terminals: vec![t.clone()], session: None }.to_json().unwrap();
+            assert_eq!(SavedTerminals::parse(&json, 0).unwrap().terminals[0].shell, t.shell, "and again");
+        }
     }
 
     #[test]
