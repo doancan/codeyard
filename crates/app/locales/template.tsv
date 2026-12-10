@@ -1678,7 +1678,6 @@ Finished {}
 Finished: {}	
 Fit to window (0)	
 Fixed in {}	
-Flag a terminal and the taskbar when its program rings the bell or asks for you	
 Focus Left Editor Group	
 Focus Next Terminal	
 Focus Previous Terminal	
@@ -3547,6 +3546,7 @@ Saved · {}
 Saving database connection…	
 Saving files before debugging…	
 Saving…	
+Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	
 Scan Again	
 Scan from {} · 1 match	
 Scan from {} · {} matches	
@@ -4822,6 +4822,7 @@ What the log file records: error, warn, info or debug (debug is for bug reports)
 What you can do	
 When	
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
+When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at	
 When the close button of a tab shows	
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	
 Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)	
@@ -5618,6 +5619,7 @@ your words
 {}: TOML has no null; give it a value or remove it	
 {}: a pattern may hold one *	
 {}: connection failed	
+{}: connection lost	
 {}: crates.io could not be reached	
 {}: expected a file pattern or a list of patterns	
 {}: expected a list	

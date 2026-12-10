@@ -4,6 +4,33 @@ use serde_json::{Map, Value};
 
 use super::{Reader, Settings};
 
+/// The `terminal.*` keys a settings file may hold.
+pub(super) const KEYS: &[&str] = &[
+    "terminal.shell",
+    "terminal.fontSize",
+    "terminal.lineHeight",
+    "terminal.scrollback",
+    "terminal.persistentScrollback",
+    "terminal.persistentSessionTimeout",
+    "terminal.scrollSensitivity",
+    "terminal.sanitizePaste",
+    "terminal.warnMultilinePaste",
+    "terminal.confirmOnClose",
+    "terminal.shellIntegration",
+    "terminal.notifications",
+    "terminal.notificationSound",
+    "terminal.systemNotifications",
+    "terminal.commands",
+    "terminal.copyOnSelection",
+    "terminal.defaultProfile",
+    "terminal.profiles.macos",
+    "terminal.profiles.linux",
+    "terminal.profiles.windows",
+    "terminal.allowClipboardWrite",
+    "terminal.rightClick",
+    "terminal.allowClearHistory",
+];
+
 pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Value>) {
     s.terminal_shell = r.string("terminal.shell");
     if let Some(v) = r.number("terminal.fontSize", 6., 48.) {
@@ -53,6 +80,11 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     if let Some(v) = r.bool("terminal.notificationSound") {
         s.terminal_notification_sound = v;
     }
+    if let Some(mode) =
+        r.choice("terminal.systemNotifications", &crate::workbench::rail_notify::NotifyMode::NAMES).and_then(|v| serde_json::from_value(Value::String(v)).ok())
+    {
+        s.terminal_system_notifications = mode;
+    }
     if let Some(v) = r.strings("terminal.commands") {
         // One line each (it is typed into the shell with Enter), no duplicates, in the order written.
         let mut seen = std::collections::HashSet::new();
@@ -99,6 +131,22 @@ mod confirm_close_default_tests {
     #[test]
     fn closing_a_terminal_asks_nothing_by_default() {
         assert_eq!(Settings::default().terminal_confirm_close, "never");
+    }
+}
+
+#[cfg(test)]
+mod system_notifications_tests {
+    use crate::settings::parse;
+    use crate::workbench::rail_notify::NotifyMode;
+
+    #[test]
+    fn banners_post_while_in_the_background_by_default_and_the_mode_is_read() {
+        assert_eq!(parse("{}").0.terminal_system_notifications, NotifyMode::WhenInactive);
+        assert_eq!(parse(r#"{ "terminal.systemNotifications": "always" }"#).0.terminal_system_notifications, NotifyMode::Always);
+        assert_eq!(parse(r#"{ "terminal.systemNotifications": "off" }"#).0.terminal_system_notifications, NotifyMode::Off);
+        let (s, warnings) = parse(r#"{ "terminal.systemNotifications": "loud" }"#);
+        assert_eq!(s.terminal_system_notifications, NotifyMode::WhenInactive);
+        assert!(warnings.iter().any(|w| w.contains("terminal.systemNotifications")), "{warnings:?}");
     }
 }
 
