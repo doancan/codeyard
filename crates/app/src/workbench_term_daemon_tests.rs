@@ -564,10 +564,681 @@ fn a_failed_connection_never_ends_the_shells_it_could_not_take_back() {
     let tokens = [token(1)];
 
     let hiccup = ScriptedDaemon::new(vec![1, 2], || host::HostError::Disconnected("pipe closed".into()));
-    assert!(adopt_all(&hiccup, &tokens).is_empty());
+    let adopted = adopt_all(&hiccup, &tokens);
+    assert!(adopted.back.is_empty() && adopted.gone.is_empty(), "nothing taken back, nothing proven gone");
     assert!(hiccup.killed.lock().unwrap().is_empty(), "nothing was proven about shell 1: it lives");
 
     let refused = ScriptedDaemon::new(vec![1, 2], || host::HostError::Op(proto::Error::PermissionDenied("not this session's".into())));
-    assert!(adopt_all(&refused, &tokens).is_empty());
+    let adopted = adopt_all(&refused, &tokens);
+    assert!(adopted.back.is_empty());
+    assert_eq!(adopted.gone, vec![Slot::Panel(0)], "refused: its process is not one of the daemon's");
+
+    let elsewhere = ScriptedDaemon::new(vec![1], || host::HostError::Op(proto::Error::AlreadyExists("another connection has it".into())));
+    assert!(adopt_all(&elsewhere, &tokens).gone.is_empty(), "another connection has it: it runs");
     assert_eq!(*refused.killed.lock().unwrap(), vec![1], "refused: no window can reach it; shell 2 is newer than the saved ones and stays");
+}
+
+/// A window on a new SSH session (nothing to resume) holds it as it holds a resumed one. Another window that finds the same id
+/// under its folder's key (one window opened both folders in turn, so both keys name its session) gets a session of its own
+/// instead of taking over the first window's terminals.
+#[gpui::test]
+fn a_new_ssh_session_is_not_taken_over_by_another_window(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let open = |cx: &mut gpui::TestAppContext| {
+        cx.update(|cx| {
+            cx.open_window(gpui::WindowOptions::default(), |window, cx| cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx)))
+                .unwrap()
+        })
+    };
+    let (first, second) = (open(cx), open(cx));
+    let session = host::random_token();
+    let (one, two) =
+        (ui::local_path(&crate::qa_workbench_tests::fresh("new-session-one")), ui::local_path(&crate::qa_workbench_tests::fresh("new-session-two")));
+    first
+        .update(cx, |wb, window, cx| {
+            wb.remote.pending_path = Some(one);
+            wb.attach_host(crate::container_monitor::tests::FixtureHost::with_session(&session), "mess-d".into(), window, cx);
+        })
+        .unwrap();
+    let taken = second
+        .update(cx, |wb, _, _| {
+            wb.persist.state.as_ref().unwrap().set(&remote_session_key("mess-d", &two), &session).unwrap();
+            wb.claim_remote_session("mess-d", Some(&two))
+        })
+        .unwrap();
+    assert_eq!(taken, None, "the first window's session stays the first window's");
+}
+
+/// Reconnecting resumes the session the window holds, even when its folder's key names another (an older window's).
+#[gpui::test]
+fn reconnecting_resumes_the_session_the_window_holds(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let (held, older) = (host::random_token(), host::random_token());
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("reconnect-held-session"));
+    let resumed = wb.update_in(cx, |wb, window, cx| {
+        wb.remote.pending_path = Some(dir.clone());
+        wb.attach_host(crate::container_monitor::tests::FixtureHost::with_session(&held), "mess-d".into(), window, cx);
+        wb.persist.state.as_ref().unwrap().set(&remote_session_key("mess-d", &dir), &older).unwrap();
+        wb.claim_remote_session("mess-d", Some(&dir))
+    });
+    assert_eq!(resumed, Some(held));
+}
+
+/// A clone is never kept on the terminal daemon (its token is never saved, so nobody would take it back): it runs on the
+/// project's own host and ends with the app instead of going on unseen at a password prompt.
+#[gpui::test]
+fn a_clone_runs_outside_the_daemon_session(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-clone-home");
+    let dir = crate::qa_workbench_tests::project("termd-clone");
+    let sock = daemon("clone");
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    let source = dir.join("no-such-repo").to_string_lossy().into_owned();
+    let target = dir.join("cloned").to_string_lossy().into_owned();
+    wb.update_in(cx, |wb, window, cx| wb.start_clone(source, target, window, cx));
+    wait_ticking(cx, "git started", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).pty_handle().is_some())));
+    let on_daemon = wb.read_with(cx, |wb, cx| {
+        let (host, _) = wb.terminals[0].read(cx).pty_handle().unwrap();
+        !Arc::ptr_eq(&host, &wb.remote.host)
+    });
+    assert!(!on_daemon, "the clone runs on the project's own host, not on the daemon session");
+}
+
+/// An agent started from the Agents panel runs on the daemon like a shell: the app quits, and the next window of the folder takes
+/// the same process back as its agent (project lock, end observed, history watched), with what is saved of it free of its
+/// arguments and environment. A script stands in for the CLI: it writes its pid and waits.
+#[gpui::test]
+fn an_agent_outlives_its_window_and_comes_back_as_the_windows_agent(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-agent-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent");
+    let (sock, registry) = daemon_with_registry("agent");
+    let cli = home.join("fake-agent");
+    let pids = dir.join("agent-pids");
+    std::fs::write(&cli, format!("#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR\" > '{}.env'\necho $$ >> '{}'\nexec cat\n", pids.display(), pids.display())).unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let started = |pids: &std::path::Path| std::fs::read_to_string(pids).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+
+    let (token, agent) = {
+        let (wb, vcx) = window(cx, &home, &dir, &sock);
+        wb.update_in(vcx, |wb, window, cx| {
+            wb.open_agents(cx);
+            wb.launch_test_agent(cli.clone(), window, cx);
+        });
+        wait_ticking(vcx, "the agent's token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+        wait_for_file(&pids);
+        let (term, agent) = wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).expect("the agent runs");
+        assert_eq!((agent.provider.as_str(), agent.profile, agent.mode.as_str()), ("claude", 0, "private"));
+        assert!(agent.session_id.is_some(), "a new Claude Code session has its id from the start");
+        let token = wb.read_with(vcx, |wb, cx| {
+            assert_eq!(wb.terminals[0], term);
+            wb.terminals[0].read(cx).token().cloned().unwrap()
+        });
+        // The view holds the daemon connection: nothing of the window may outlive it.
+        drop(term);
+        let json = wb.read_with(vcx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap());
+        let saved = SavedTerminals::parse(&json, 0).unwrap();
+        assert_eq!(saved.terminals[0].agent.as_ref(), Some(&agent));
+        assert_eq!((saved.terminals[0].shell.as_deref(), saved.terminals[0].args.as_ref()), (None, None), "{json}");
+        assert!(!json.contains("--settings") && !json.contains("CLAUDE_CONFIG_DIR") && !json.contains("fake-agent"), "{json}");
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+        (token, agent)
+    };
+    // The account's environment reaches the agent on the daemon (the profile folder, never saved).
+    let profile = Project::new(&home, &dir, Provider::Claude).unwrap().profile(0).canonicalize().unwrap();
+    let env = std::fs::read_to_string(dir.join("agent-pids.env")).unwrap();
+    assert_eq!(env.trim(), profile.to_string_lossy(), "CLAUDE_CONFIG_DIR is the chosen account's");
+    let first = started(&pids);
+    assert_eq!(first.len(), 1);
+    assert!(alive(&first[0]), "quitting leaves the agent running");
+
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    wait_ticking(cx, "the agent taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1 && wb.agent_run_for_test().is_some()));
+    let (term, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).unwrap();
+    wb.read_with(cx, |wb, cx| {
+        assert_eq!(wb.terminals[0], term, "the panel's agent is the terminal taken back");
+        assert_eq!(term.read(cx).token(), Some(&token), "the same PTY");
+    });
+    assert_eq!(back, agent, "same CLI, account, history and conversation");
+    assert_eq!(started(&pids), first, "the same process: nothing was started again");
+    let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+    assert!(project.lock().is_err(), "the project is locked while its agent runs");
+
+    // Its history is watched again: the conversation's transcript appearing shows up in the panel.
+    let id = agent.session_id.clone().unwrap();
+    let transcript = project.watch_paths(0, HistoryMode::Private, Some(&id))[1].1.clone();
+    std::fs::write(&transcript, "").unwrap();
+    wait_ticking(cx, "the panel lists the conversation", |cx| wb.read_with(cx, |wb, _| wb.agent_session_ids_for_test().contains(&id)));
+
+    // Its end is observed again: the panel's run is over and the lock is released.
+    wb.update(cx, |wb, cx| wb.terminals[0].read(cx).kill());
+    wait_ticking(cx, "the agent's end is noticed", |cx| wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()));
+    assert!(project.lock().is_ok());
+}
+
+/// The update from 0.14.0 while its Claude Code tab runs: the daemon kept the process, and 0.14.0 saved the tab as an ordinary
+/// terminal (the CLI and its account's arguments). The next window takes the same process back as its agent, on the account its
+/// arguments name, and saves it as the agent from then on, never as the CLI with its arguments.
+#[gpui::test]
+fn a_running_claude_tab_saved_by_0_14_comes_back_as_the_windows_agent(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-agent014-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent014");
+    let (sock, registry) = daemon_with_registry("agent014");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    let cli = home.join("bin").join("claude");
+    let pids = dir.join("agent014-pids");
+    std::fs::write(&cli, format!("#!/bin/sh\necho $$ >> '{}'\nexec cat\n", pids.display())).unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let id = "8c0c2a3e-1111-4222-8333-944455556666";
+    let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+    let args = vec!["--settings".to_string(), project.settings(1, HistoryMode::Private).to_string(), "--session-id".into(), id.into()];
+    {
+        let (wb, vcx) = window(cx, &home, &dir, &sock);
+        let launch = crate::terminal::Launch { shell: Some(ui::local_path(&cli)), args: Some(args), env: Vec::new(), color: None };
+        wb.update_in(vcx, |wb, window, cx| wb.new_terminal_launch(Some(ui::local_path(&dir)), launch, window, cx));
+        wait_ticking(vcx, "its token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals[0].read(cx).token().is_some()));
+        wait_for_file(&pids);
+        let json = saved_json(&wb, vcx);
+        assert!(json.contains("--session-id") && !json.contains("\"agent\""), "saved as 0.14.0 did: {json}");
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+    }
+    let first = std::fs::read_to_string(&pids).unwrap();
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        10,
+        "the agent taken back",
+        |cx| {
+            wb.read_with(cx, |wb, cx| {
+                format!(
+                    "{} terminals, token {:?}, {:?}",
+                    wb.terminals.len(),
+                    wb.terminals.first().map(|t| t.read(cx).token().is_some()),
+                    wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap()))
+                )
+            })
+        },
+        |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(300));
+            wb.read_with(cx, |wb, _| wb.terminals.len() == 1 && wb.agent_run_for_test().is_some())
+        },
+    );
+    let (_, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).unwrap();
+    assert_eq!(back, crate::terminal_session::AgentRef { provider: "claude".into(), profile: 1, mode: "private".into(), session_id: Some(id.into()) });
+    assert_eq!(std::fs::read_to_string(&pids).unwrap(), first, "the same process: nothing was started again");
+    wb.update(cx, |wb, cx| wb.persist_terminals(cx));
+    let json = saved_json(&wb, cx);
+    assert!(!json.contains("--settings") && !json.contains("--session-id") && !json.contains("bin/claude"), "{json}");
+}
+
+/// A script that stands in for an agent CLI: it waits for input.
+fn fake_cli(home: &std::path::Path) -> std::path::PathBuf {
+    let cli = home.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    cli
+}
+
+/// What the window saved of its panel's terminals.
+fn saved_json(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> String {
+    wb.read_with(cx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap())
+}
+
+/// An agent that has ended is a plain terminal: what is saved of it holds neither the agent nor the CLI and its arguments
+/// (the account's settings, the session id), so a restart never starts the CLI again without its account.
+#[gpui::test]
+fn an_ended_agent_is_saved_without_its_program_or_arguments(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-agent-end-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent-end");
+    let sock = daemon("agent-end");
+    let cli = fake_cli(&home);
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_agents(cx);
+        wb.launch_test_agent(cli, window, cx);
+    });
+    wait_ticking(cx, "the agent runs", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+    wb.update(cx, |wb, cx| wb.terminals[0].read(cx).kill());
+    wait_ticking(cx, "the agent ended", |cx| wb.read_with(cx, |wb, cx| wb.agent_run_for_test().is_none() && wb.terminals[0].read(cx).has_exited()));
+    let json = saved_json(&wb, cx);
+    let saved = SavedTerminals::parse(&json, 0).unwrap();
+    assert_eq!(saved.terminals.len(), 1, "{json}");
+    let t = &saved.terminals[0];
+    assert_eq!((t.shell.as_deref(), t.args.as_ref(), t.agent.as_ref()), (None, None, None), "{json}");
+    assert!(!json.contains("--settings") && !json.contains("--session-id") && !json.contains("fake-agent"), "{json}");
+}
+
+/// A kept agent that cannot be this window's agent again (its project is locked elsewhere) comes back as a plain terminal,
+/// but what is saved of it still names the agent, so a later start can still find its conversation.
+#[gpui::test]
+fn an_agent_taken_back_as_a_plain_terminal_keeps_what_is_saved_of_it(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-agent-locked-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent-locked");
+    let (sock, registry) = daemon_with_registry("agent-locked");
+    let cli = fake_cli(&home);
+    let agent = {
+        let (wb, vcx) = window(cx, &home, &dir, &sock);
+        wb.update_in(vcx, |wb, window, cx| {
+            wb.open_agents(cx);
+            wb.launch_test_agent(cli, window, cx);
+        });
+        wait_ticking(vcx, "its token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+        let agent = wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).unwrap().1;
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+        agent
+    };
+    let held = Project::new(&home, &dir, Provider::Claude).unwrap().lock().expect("the lock is free while the app is away");
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    wait_ticking(cx, "the terminal taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+    assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()), "not this window's agent: its project is locked");
+    wb.update(cx, |wb, cx| wb.persist_terminals(cx));
+    let json = saved_json(&wb, cx);
+    assert_eq!(SavedTerminals::parse(&json, 0).unwrap().terminals[0].agent.as_ref(), Some(&agent), "{json}");
+    drop(held);
+}
+
+/// A window of `dir` that looks for its terminal daemon the way the app does: on the socket of this protocol (`ours`), else on
+/// the socket without a version that every release up to 0.14.0 used (`legacy`).
+fn versioned_window<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    home: &std::path::Path,
+    dir: &std::path::Path,
+    ours: &std::path::Path,
+    legacy: &std::path::Path,
+) -> (Entity<Workbench>, &'a mut gpui::VisualTestContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, home);
+    restore_on(cx);
+    let (ours, legacy) = (ours.to_path_buf(), legacy.to_path_buf());
+    wb.update(cx, |wb, _| wb.use_terminal_daemons_for_test(ours, legacy));
+    crate::qa_workbench_tests::open(&wb, dir, cx);
+    wait_ticking(cx, "the window's daemon session", |cx| wb.read_with(cx, |wb, _| wb.persist.term_daemon.is_some()));
+    (wb, cx)
+}
+
+/// The update users will make next: 0.14.0 kept its terminals on the daemon of the socket without a version, and the new
+/// version (the same protocol) takes them back from there; it starts no daemon of its own beside one that holds them.
+#[gpui::test]
+fn an_update_from_the_unversioned_socket_keeps_its_terminals(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-legacy-home");
+    let dir = crate::qa_workbench_tests::project("termd-legacy");
+    let (legacy, registry) = daemon_with_registry("legacy");
+    assert_eq!(legacy.file_name().unwrap(), agent::daemon::LEGACY_SOCKET);
+    let ours = legacy.with_file_name(agent::daemon::socket_name(proto::VERSION));
+    let first = {
+        let (wb, vcx, pid) = window_with_terminal(cx, &home, &dir, &legacy, "pid-1");
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+        pid
+    };
+
+    let (wb, cx) = versioned_window(cx, &home, &dir, &ours, &legacy);
+    wait_ticking(cx, "the terminal taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+    wait_notice(&wb, cx, "Reconnected to terminal session");
+    assert_eq!(shell_pid(&wb, cx, &dir.join("pid-2")), first, "the same shell process");
+    assert!(agent::daemon::connect(&ours).is_err(), "no daemon of its own beside the one that holds the terminals");
+    // New terminals of the window run there too, kept like the others.
+    wb.update_in(cx, |wb, window, cx| wb.new_terminal_launch(None, crate::terminal::Launch::default(), window, cx));
+    wait_ticking(cx, "the new terminal's token", |cx| wb.read_with(cx, |wb, cx| wb.terminals.len() == 2 && wb.terminals[1].read(cx).token().is_some()));
+    assert!(alive(&first));
+}
+
+/// A socket where something listens and hangs up at once: a daemon that answered and then failed.
+fn hanging_up_daemon(sock: &std::path::Path) {
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(sock);
+    let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            drop(stream);
+        }
+    });
+}
+
+/// A saved Claude Code agent with a token restores: started again on its conversation only when the daemons proved its process
+/// gone; when they could not be asked (the old daemon answered and failed, another window holds the session), it may still run
+/// there, and a second copy on the same conversation must not start: a shell that says so takes its place.
+#[gpui::test]
+fn an_agent_whose_process_may_still_run_is_never_started_again(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-unproven-home");
+    let dir = crate::qa_workbench_tests::project("termd-unproven");
+    let id = "9d0c2a3e-1111-4222-8333-944455556666";
+    let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+    let transcript = project.watch_paths(0, HistoryMode::Private, Some(id))[1].1.clone();
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "").unwrap();
+    let agent = crate::terminal_session::AgentRef { provider: "claude".into(), profile: 0, mode: "private".into(), session_id: Some(id.into()) };
+    for case in ["proven gone", "old daemon failed", "session held by another window"] {
+        let tag = case.split(' ').nth(1).unwrap();
+        let out = home.join(format!("args-{tag}"));
+        let cli = home.join(format!("cli-{tag}"));
+        std::fs::write(&cli, format!("#!/bin/sh\necho started > '{}'\nexec cat\n", out.display())).unwrap();
+        std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let sock = daemon(&format!("unp-{tag}"));
+        let legacy = sock.with_file_name("l.sock");
+        if case == "old daemon failed" {
+            hanging_up_daemon(&legacy);
+        }
+        let (wb, cx) = window(cx, &home, &dir, &sock);
+        let session = new_session();
+        if case == "session held by another window" {
+            assert!(claim(&session));
+        }
+        let saved = SavedTerminal {
+            cwd: Some(ui::local_path(&dir)),
+            agent: Some(agent.clone()),
+            token: Some(SavedPty { pty: 7, instance: "ab".into(), secret: "cd".into() }),
+            ..Default::default()
+        };
+        let json = SavedTerminals { version: 1, active: 0, terminals: vec![saved], session: Some(session.clone()) }.to_json().unwrap();
+        wb.update_in(cx, |wb, window, cx| {
+            wb.use_test_cli(cli.clone());
+            if case == "old daemon failed" {
+                wb.use_terminal_daemons_for_test(sock.clone(), legacy.clone());
+            }
+            let ws = wb.persist.workspace_id.unwrap();
+            wb.persist.state.as_ref().unwrap().set(&saved_terminals_key(ws), &json).unwrap();
+            wb.terminals.clear();
+            wb.restore_terminals(ws, window, cx);
+        });
+        wait_ticking(cx, "the terminal restored", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).pty_handle().is_some())));
+        if case == "proven gone" {
+            wait_ticking(cx, "the agent started again", |_| out.exists());
+            assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_some()), "{case}");
+        } else {
+            let said = lost_conversation_notice();
+            wait_ticking(cx, "the notice", |cx| wb.read_with(cx, |wb, cx| wb.terminals[0].read(cx).scrollback_text().contains(&said)));
+            assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()), "{case}");
+            assert!(!out.exists(), "{case}: the CLI was not started");
+            release(&session);
+        }
+        close(wb, cx);
+    }
+}
+
+/// A daemon on `sock` that speaks another protocol: it answers every hello with a version mismatch, after `first_hello` has run
+/// (once).
+fn mismatching_daemon(sock: &std::path::Path, first_hello: impl FnOnce() + Send + 'static) {
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(sock);
+    let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+    std::thread::spawn(move || {
+        let mut first_hello = Some(first_hello);
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut r = std::io::BufReader::new(stream.try_clone().unwrap());
+            let Ok(Some(proto::Frame { id, body: proto::Request::Hello { client_version, .. } })) = proto::read_frame::<proto::Request>(&mut r) else {
+                continue;
+            };
+            if let Some(f) = first_hello.take() {
+                f();
+            }
+            let refused = proto::Response::Error(proto::Error::VersionMismatch { agent: proto::VERSION + 1, client: client_version });
+            let _ = proto::write_frame(&mut stream, &proto::Frame { id, body: &refused });
+        }
+    });
+}
+
+/// The daemon on the socket without a version speaks another protocol: the window starts a daemon of its own on its versioned
+/// socket, so its terminals are kept from the first launch, and the old daemon is noted as the one to end after the revive.
+#[gpui::test]
+fn a_mismatch_starts_a_persistent_daemon_of_our_own(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-mismatch-home");
+    let dir = crate::qa_workbench_tests::project("termd-mismatch");
+    let base = std::env::temp_dir().join(format!("codeyard-app-termd-mismatch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (legacy, ours) = (base.join(agent::daemon::LEGACY_SOCKET), base.join(agent::daemon::socket_name(proto::VERSION)));
+    let registry = std::sync::Arc::new(agent::daemon::Registry::default());
+    // What `connect_or_start` would start (this executable with `--daemon`, which a test binary is not): our daemon, started
+    // once the window has asked the old one, so it is found only by starting.
+    let (ours2, shared) = (ours.clone(), registry.clone());
+    mismatching_daemon(&legacy, move || {
+        let sock = ours2.clone();
+        std::thread::spawn(move || agent::daemon::run_with(&sock, shared));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while agent::daemon::connect(&ours2).is_err() {
+            assert!(std::time::Instant::now() < deadline, "our daemon did not start");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+    // A second project of the handover that has not come back keeps what is known of the old daemon to be looked at.
+    let paths = vec![ui::local_path(&dir), "/not-back-yet".to_string()];
+    cx.update(|cx| crate::update_restart::old_daemon::arm(None, paths, cx));
+
+    let (wb, cx) = versioned_window(cx, &home, &dir, &ours, &legacy);
+    assert!(registry.any_attached(), "the window's session is on our own daemon");
+    wb.update_in(cx, |wb, window, cx| wb.new_terminal_launch(None, crate::terminal::Launch::default(), window, cx));
+    wait_ticking(cx, "its token: a kept terminal", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+    // The old daemon is the process behind the old socket: a test's daemons are threads of this process, which is never ended.
+    let noted = cx.update(|_, cx| crate::update_restart::old_daemon::pid_for_test(cx));
+    assert_eq!(noted, Some(std::process::id()));
+}
+
+/// After an update to another protocol, the daemon of the version before (its pid handed over) ends once every project of the
+/// handover has revived its terminals elsewhere: its agent has started again on its conversation, so it never runs twice;
+/// while a project of the handover has not come back yet, the old daemon is left alone.
+#[gpui::test]
+fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-old-home");
+    let dir = crate::qa_workbench_tests::project("termd-old");
+    let other = crate::qa_workbench_tests::project("termd-old-other");
+    let (ours, _) = daemon_with_registry("old-ours");
+    // The old version's daemon: a process of its own that refuses our protocol on its socket beside ours. The last run's
+    // terminals are kept on a socket of its own elsewhere (this version could not reach them through the refusing one).
+    let refusing = ours.with_file_name(agent::daemon::socket_name(proto::VERSION + 1));
+    let old_sock = old_daemon_dir("old").join(agent::daemon::socket_name(proto::VERSION));
+    let mut old = old_daemon_process(&old_sock, Some(&refusing));
+    let running = |old: &mut Ends| old.0.try_wait().unwrap().is_none();
+    let cli = home.join("fake-agent");
+    let pids = dir.join("agent-pids");
+    std::fs::write(&cli, format!("#!/bin/sh\necho $$ >> '{}'\nexec cat\n", pids.display())).unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let started = || std::fs::read_to_string(&pids).unwrap_or_default().lines().count();
+
+    // The last run: an agent on the daemon of the version before, whose pid that version hands over.
+    let agent = {
+        let (wb, vcx) = window(cx, &home, &dir, &old_sock);
+        wb.update_in(vcx, |wb, window, cx| {
+            wb.open_agents(cx);
+            wb.launch_test_agent(cli.clone(), window, cx);
+        });
+        wait_ticking(vcx, "the agent's token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+        let agent = wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).expect("the agent runs").1;
+        assert_eq!(wb.read_with(vcx, |wb, _| wb.terminal_daemon_pid()), Some(old.0.id()), "the daemon's pid, from its socket");
+        quit(wb, vcx);
+        agent
+    };
+    let id = agent.session_id.clone().expect("a Claude Code session has its id");
+    let transcript = Project::new(&home, &dir, Provider::Claude).unwrap().watch_paths(0, HistoryMode::Private, Some(&id))[1].1.clone();
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "").unwrap();
+    assert_eq!(started(), 1);
+    let first = std::fs::read_to_string(&pids).unwrap().lines().next().unwrap().to_string();
+    assert!(alive(&first), "quitting leaves the agent running on the old daemon");
+    cx.update(|cx| crate::update_restart::old_daemon::arm(Some(old.0.id()), vec![ui::local_path(&dir), ui::local_path(&other)], cx));
+
+    {
+        let (wb, vcx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(vcx);
+        let sock = ours.clone();
+        wb.update(vcx, |wb, _| {
+            wb.use_terminal_daemon_for_test(sock);
+            wb.use_test_cli(cli.clone());
+        });
+        crate::qa_workbench_tests::open(&wb, &dir, vcx);
+        wait_ticking(vcx, "the agent started again on its conversation", |cx| started() == 2 && wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_some()));
+        assert_eq!(wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).unwrap().1, agent);
+        for _ in 0..20 {
+            vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+            vcx.run_until_parked();
+        }
+        // Still waiting for the other project: nothing was sent to the old daemon (asked of the tracker, not of the signal's timing).
+        let waiting = vcx.update(|_, cx| crate::update_restart::old_daemon::pid_for_test(cx));
+        assert_eq!(waiting, Some(old.0.id()), "another project of the handover has not come back yet");
+        assert!(running(&mut old) && alive(&first));
+        close(wb, vcx);
+    }
+    let (_wb, vcx) = window(cx, &home, &other, &ours);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while running(&mut old) {
+        vcx.run_until_parked();
+        if std::time::Instant::now() > deadline {
+            panic!("the old daemon still runs after every project revived its terminals");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The old daemon's agent ended with it: the conversation runs once, in the new agent.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while alive(&first) {
+        assert!(std::time::Instant::now() < deadline, "the old agent {first} outlived its daemon");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(started(), 2, "nothing else started");
+}
+
+/// The app's socket carries the protocol version, and the unversioned one beside it is where 0.14.0's daemon is looked for.
+#[test]
+fn the_unversioned_socket_is_looked_for_beside_ours() {
+    let ours = std::path::PathBuf::from("/state/terminals").join(agent::daemon::socket_name(proto::VERSION));
+    let s = Sockets::beside(ours.clone());
+    assert_eq!((s.ours, s.legacy), (ours, Some(std::path::PathBuf::from("/state/terminals/d.sock"))));
+    assert_eq!(Sockets::beside("/x/d.sock".into()).legacy, None, "never itself");
+}
+
+/// A test's old daemon process, ended with the test whatever happens (a failed assertion never leaves it running).
+struct Ends(std::process::Child);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn old_daemon_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("codeyard-app-termd-olddir-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn wait_listening(sock: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while agent::daemon::connect(sock).is_err() {
+        assert!(std::time::Instant::now() < deadline, "nothing listens on {}", sock.display());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// An old version's daemon in a process of its own (this test binary, running `old_daemon_process_main`): a terminal daemon
+/// on `sock`, and with `refusing` a socket on which it answers every hello with a version mismatch, as a daemon of another
+/// protocol does.
+fn old_daemon_process(sock: &std::path::Path, refusing: Option<&std::path::Path>) -> Ends {
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args(["workbench::term_daemon_glue::tests::old_daemon_process_main", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("CODEYARD_TEST_OLD_DAEMON", sock)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Some(refusing) = refusing {
+        cmd.env("CODEYARD_TEST_OLD_DAEMON_REFUSING", refusing);
+    }
+    let old = Ends(cmd.spawn().unwrap());
+    wait_listening(sock);
+    if let Some(refusing) = refusing {
+        wait_listening(refusing);
+    }
+    old
+}
+
+/// Not a test: the body of [`old_daemon_process`] (does nothing when run without its variables).
+#[test]
+#[ignore]
+fn old_daemon_process_main() {
+    let Some(sock) = std::env::var_os("CODEYARD_TEST_OLD_DAEMON") else { return };
+    if let Some(refusing) = std::env::var_os("CODEYARD_TEST_OLD_DAEMON_REFUSING") {
+        mismatching_daemon(std::path::Path::new(&refusing), || {});
+    }
+    let _ = agent::daemon::run(std::path::Path::new(&sock));
+}
+
+/// A daemon that answers on a socket beside ours with our own protocol is the daemon of a version this one can talk to: its
+/// pid in a handover never makes it end, even when every project came back elsewhere.
+#[gpui::test]
+fn a_daemon_that_speaks_our_protocol_is_never_ended(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-same-home");
+    let dir = crate::qa_workbench_tests::project("termd-same");
+    let (ours, _) = daemon_with_registry("same-ours");
+    let beside = ours.with_file_name(agent::daemon::socket_name(proto::VERSION - 1));
+    let mut old = old_daemon_process(&beside, None);
+    cx.update(|cx| crate::update_restart::old_daemon::arm(Some(old.0.id()), vec![ui::local_path(&dir)], cx));
+    let (_wb, vcx) = window(cx, &home, &dir, &ours);
+    wait_ticking(vcx, "the project restored", |cx| cx.update(|_, cx| crate::update_restart::old_daemon::pid_for_test(cx)).is_none());
+    for _ in 0..20 {
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(old.0.try_wait().unwrap().is_none(), "a daemon of our protocol is left alone");
+}
+
+/// The unversioned socket answers but its daemon fails the handshake (it closes, stalls or says something else): the
+/// window runs its terminals without a daemon this time instead of starting a second one, so sessions are never split
+/// between two daemons.
+#[gpui::test]
+fn a_legacy_daemon_that_fails_its_handshake_starts_no_second_daemon(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-legacy-fail-home");
+    let dir = crate::qa_workbench_tests::project("termd-legacy-fail");
+    let base = old_daemon_dir("legacy-fail");
+    let (legacy, ours) = (base.join(agent::daemon::LEGACY_SOCKET), base.join(agent::daemon::socket_name(proto::VERSION)));
+    std::fs::create_dir_all(&base).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&legacy).unwrap();
+    // What a wrongly started daemon of ours would be, started once the window has reached the legacy one.
+    let registry = std::sync::Arc::new(agent::daemon::Registry::default());
+    let (ours2, shared) = (ours.clone(), registry.clone());
+    std::thread::spawn(move || {
+        let mut started = false;
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            if !std::mem::replace(&mut started, true) {
+                let (sock, shared) = (ours2.clone(), shared.clone());
+                std::thread::spawn(move || agent::daemon::run_with(&sock, shared));
+                wait_listening(&ours2);
+            }
+            drop(stream); // the handshake fails: the connection closes without an answer
+        }
+    });
+    let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+    restore_on(cx);
+    wb.update(cx, |wb, _| wb.use_terminal_daemons_for_test(ours.clone(), legacy.clone()));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wait_ticking(cx, "the restore is over", |cx| wb.read_with(cx, |wb, _| !wb.persist.term_restoring));
+    assert!(wb.read_with(cx, |wb, _| wb.persist.term_daemon.is_none()), "no daemon this time");
+    assert!(!registry.any_attached(), "no session on a second daemon of ours");
+}
+
+/// Our daemon runs, but the window's saved session (its live shell) is on the unversioned daemon: it is found there instead
+/// of a new empty session on ours.
+#[gpui::test]
+fn a_saved_session_on_the_unversioned_daemon_is_found_while_ours_runs(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-both-home");
+    let dir = crate::qa_workbench_tests::project("termd-both");
+    let (legacy, legacy_registry) = daemon_with_registry("both");
+    let ours = legacy.with_file_name(agent::daemon::socket_name(proto::VERSION));
+    let registry = std::sync::Arc::new(agent::daemon::Registry::default());
+    let (sock, shared) = (ours.clone(), registry.clone());
+    std::thread::spawn(move || agent::daemon::run_with(&sock, shared));
+    wait_listening(&ours);
+    let first = {
+        let (wb, vcx, pid) = window_with_terminal(cx, &home, &dir, &legacy, "pid-1");
+        quit(wb, vcx);
+        wait_for_detach(&legacy_registry);
+        pid
+    };
+    let (wb, cx) = versioned_window(cx, &home, &dir, &ours, &legacy);
+    wait_ticking(cx, "the terminal taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+    assert_eq!(shell_pid(&wb, cx, &dir.join("pid-2")), first, "the same shell, from the unversioned daemon");
+    assert!(!registry.any_attached(), "the empty session opened on ours is let go");
 }

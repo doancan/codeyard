@@ -71,9 +71,17 @@ impl Workbench {
         )
     }
 
-    /// Error card: bottom right, above the status bar; closed with ×.
+    /// The card at bottom right, above the status bar: an error, or any notice with buttons (under its text); closed with ×.
     fn error_toast(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let Some(Notice::Error(message)) = &self.notice() else { return None };
+        if !self.toast_is_card() {
+            return None;
+        }
+        let (glyph, tone, message) = match self.notice()? {
+            Notice::Error(m) => ("circle-x", p.danger, m),
+            Notice::Warning(m) => ("alert", p.warning, m),
+            Notice::Info(m) => ("info", p.info, m),
+        };
+        let buttons = self.toast_action_buttons(p, cx);
         Some(
             div()
                 .id("error-toast")
@@ -93,9 +101,17 @@ impl Workbench {
                 .text_size(px(text::SM.0))
                 .text_color(c(p.text))
                 .occlude()
-                .child(div().flex_none().pt(px(1.)).child(icon("circle-x", 16., p.danger)))
-                .child(div().flex_1().min_w_0().child(message.clone()))
-                .children(self.toast_action_button(p, cx))
+                .child(div().flex_none().pt(px(1.)).child(icon(glyph, 16., tone)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE[3]))
+                        .child(message)
+                        .when(!buttons.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(theme::SPACE[2])).children(buttons))),
+                )
                 // (An SSH project has its Reconnect in the bar at the top.)
                 .when(matches!(self.remote.conn, Conn::Failed { .. }) && self.conn_alias().is_none(), |d| {
                     d.child(
@@ -126,10 +142,10 @@ impl Workbench {
                         .id("error-toast-close")
                         .relative()
                         .child(crate::a11y_controls::control(
-                            crate::a11y_controls::Control::button(crate::i18n::t("Error"), "close", crate::i18n::t("Close"), |_, _| {}).on_entity(
+                            crate::a11y_controls::Control::button(self.toast_surface(), "close", crate::i18n::t("Close"), |_, _| {}).on_entity(
                                 cx.entity().downgrade(),
                                 |this, _, cx| {
-                                    this.dismiss_notice();
+                                    this.close_notice_card();
                                     cx.notify();
                                 },
                             ),
@@ -145,7 +161,7 @@ impl Workbench {
                         .child(icon("x", 14., p.text_muted))
                         .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Close").into())).into())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.dismiss_notice();
+                            this.close_notice_card();
                             cx.notify();
                         })),
                 ),
@@ -177,6 +193,7 @@ impl Workbench {
         if self.sections.end_drag() {
             self.persist_sections(cx);
         }
+        self.finish_rail_resize(cx);
         if std::mem::take(&mut self.chrome.resizing_sidebar) {
             if let Some(s) = &self.persist.state {
                 let _ = s.set("sidebar_w", &format!("{:.0}", self.chrome.sidebar_w));
@@ -407,6 +424,7 @@ impl Render for Workbench {
                     this.chrome.sidebar_w = x.clamp(layout::SIDEBAR_MIN, layout::SIDEBAR_MAX);
                     cx.notify();
                 }
+                this.rail_resize_to(ev.position.x / px(1.), window.viewport_size().width / px(1.), cx);
                 if let Some(resize) = this.tabs.resizing.clone() {
                     if this.tabs.contains_key(resize.anchor) && this.tabs.revision == resize.revision {
                         let bounds = resize.bounds.get();

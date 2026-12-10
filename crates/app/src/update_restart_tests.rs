@@ -20,6 +20,7 @@ fn handover() -> Handover {
             Folder { host: None, path: "/tmp/ü ı".into() },
         ],
         focused: 1,
+        old_daemon_pid: Some(4242),
     }
 }
 
@@ -34,6 +35,26 @@ fn update_restart_hands_the_windows_over_exactly_and_only_once() {
     assert_eq!(take(&dir, "0.2.0", at(1005)).unwrap(), Some(handover()));
     assert!(!file(&dir).exists(), "consumed");
     assert_eq!(take(&dir, "0.2.0", at(1006)).unwrap(), None, "a second start finds nothing");
+}
+
+/// The version before an update hands over its terminal daemon's pid; 0.14.0 wrote no such field, and its windows still come
+/// back (with no daemon to end).
+#[test]
+fn the_old_daemons_pid_is_handed_over_and_optional() {
+    let dir = scratch("pid");
+    let written = |pid: &str| format!(r#"{{"schema":1,"to":"0.2.0","written_ms":1000000,"focused":0,"windows":[{{"host":null,"path":"/p"}}]{pid}}}"#);
+    for (field, want) in [
+        ("", None),
+        (r#","old_daemon_pid":null"#, None),
+        (r#","old_daemon_pid":77"#, Some(77)),
+        (r#","old_daemon_pid":-3"#, None),
+        (r#","old_daemon_pid":1"#, None),
+        (r#","old_daemon_pid":99999999999"#, None),
+    ] {
+        raw(&dir, &written(field));
+        let h = take(&dir, "0.2.0", at(1001)).unwrap().unwrap_or_else(|| panic!("{field}"));
+        assert_eq!((h.windows.len(), h.old_daemon_pid), (1, want), "{field}");
+    }
 }
 
 #[test]
@@ -129,4 +150,36 @@ fn update_restart_unreadable_file_is_an_io_error_not_a_panic() {
     let dir = scratch("io");
     std::fs::create_dir(file(&dir)).unwrap(); // a directory where the file should be
     assert!(matches!(take(&dir, "0.2.0", at(1)), Err(HandoverError::Io(_))));
+}
+
+/// An update restart keeps the terminals (agents among them) for an hour, so a slow restart still finds them running; an
+/// ordinary quit keeps `terminal.persistentSessionTimeout`, and 0 ("do not keep") holds for both.
+#[gpui::test]
+fn only_the_update_restart_keeps_terminals_for_an_hour(cx: &mut gpui::TestAppContext) {
+    assert_eq!(UPDATE_KEEP, Duration::from_secs(3600));
+    assert_eq!((keep_secs(5, false), keep_secs(5, true)), (300, 3600));
+    assert_eq!(keep_secs(90, true), 90 * 60, "a longer setting is kept as it is");
+    assert_eq!((keep_secs(0, false), keep_secs(0, true)), (0, 0));
+    cx.update(|cx| {
+        assert_eq!(terminal_keep_secs(5, cx), 300, "an ordinary quit");
+        mark_restarting(cx);
+        assert_eq!(terminal_keep_secs(5, cx), 3600, "a quit for an update");
+        // A restart that did not quit after all: a later ordinary quit keeps the setting again.
+        let long_ago = std::time::Instant::now().checked_sub(Duration::from_secs(120)).expect("a time two minutes ago");
+        mark_restarting_at(long_ago, cx);
+        assert_eq!(terminal_keep_secs(5, cx), 300, "an old mark does not count");
+    });
+}
+
+/// The same folder on two SSH hosts is two projects: each comes back on its own host, the first in the window asking when it
+/// is empty, the others in windows of their own.
+#[test]
+fn the_same_folder_on_two_hosts_reopens_as_two_projects() {
+    let key = |host: Option<&str>, path: &str| (host.map(str::to_owned), path.to_owned());
+    let last = vec![key(Some("mess-d"), "/home/k/mess"), key(Some("messd-03"), "/home/k/mess"), key(None, "/Users/a/app")];
+    let (here, others) = split_last(last.clone(), true);
+    assert_eq!(here, Some(key(Some("mess-d"), "/home/k/mess")));
+    assert_eq!(others, [key(Some("messd-03"), "/home/k/mess"), key(None, "/Users/a/app")]);
+    assert_eq!(split_last(last.clone(), false), (None, last), "a window that holds a project keeps it");
+    assert_eq!(split_last(Vec::new(), true), (None, Vec::new()));
 }

@@ -81,6 +81,8 @@ pub(super) enum OverlayKind {
     AgentSession(Vec<super::agent_panel::AgentPick>),
     /// "Projects: Go to Project…": the project of each row.
     GoToProject(Vec<gpui::WindowId>),
+    /// A folder command of the projects list: what each row does.
+    ProjectFolders(Vec<super::project_rail::FolderPick>),
     /// "Terminal: New Terminal with Profile…": what each row opens.
     TerminalLaunch {
         context: InputContext,
@@ -141,6 +143,8 @@ pub(super) enum OverlayKind {
     RemoteFolder {
         dir: String,
         names: Vec<String>,
+        /// The folder opens as a project of its own when this window holds one (the host was chosen again to connect to).
+        new_project: bool,
     },
     // --- compare ---
     /// "Compare: Folders…": the folders to choose from, and the left one once it is chosen.
@@ -277,6 +281,11 @@ pub(super) enum InputPurpose {
     RuntimeCommand,
     /// *Terminal: Save Command…*: a command for `terminal.commands`.
     SaveCommand,
+    /// The name of a folder of the projects list: a new one (with `put`, a project, in it) or folder `rename`.
+    ProjectFolder {
+        rename: Option<u64>,
+        put: Option<(Option<String>, String)>,
+    },
     /// A profile name: create, duplicate or rename.
     Profile(super::settings_ui::profiles_glue::ProfileInput),
     /// `window.input-box` of a code extension: its ticket completes with the text.
@@ -543,4 +552,6 @@ pub(super) enum MenuCmd {
     Debug(debug::DebugMenuCmd),
     /// An option of an extension view's select (`ViewsState::choosing`).
     ExtViewChoice(usize),
+    /// An entry of a menu of the projects list (`RailState::menu_on` says on what).
+    Rail(super::project_rail::rail_menu::RailCmd),
 }

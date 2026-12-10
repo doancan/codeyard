@@ -5,6 +5,10 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// How often, and how far apart, a held project lock is tried before it counts as taken (about 50 ms in all).
+const LOCK_ATTEMPTS: u32 = 10;
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(5);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Provider {
     #[default]
@@ -22,6 +26,11 @@ impl Provider {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
         }
+    }
+
+    /// The provider whose `key` this is.
+    pub(super) fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|provider| provider.key() == key)
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -58,7 +67,7 @@ impl Provider {
     }
 
     pub(super) fn executable(self) -> Option<PathBuf> {
-        let name = if self == Self::Antigravity { "agy" } else { self.key() };
+        let name = crate::terminal_session::agent_ref::cli_name(self.key()).unwrap_or(self.key());
         let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut extra: Vec<_> = dirs::home_dir().map(|home| home.join(".local").join("bin")).into_iter().collect();
@@ -99,6 +108,11 @@ impl HistoryMode {
             Self::Private => "private",
             Self::Shared => "shared",
         }
+    }
+
+    /// The mode whose `key` this is.
+    pub(super) fn from_key(key: &str) -> Option<Self> {
+        [Self::Private, Self::Shared].into_iter().find(|mode| mode.key() == key)
     }
 }
 
@@ -182,7 +196,16 @@ impl Project {
         secure_dir(&locks)?;
         let name = if self.provider == Provider::Antigravity { "account" } else { &self.key };
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(locks.join(name))?;
-        file.try_lock()?;
+        // A process the app forks (a terminal starting) shares the open lock until it execs, so a lock just let go of (an agent
+        // ended for an account switch or a handoff) can read as held for a few milliseconds: look again briefly before refusing.
+        // A real owner holds it far longer.
+        for attempt in 1.. {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if attempt < LOCK_ATTEMPTS => std::thread::sleep(LOCK_RETRY),
+                Err(error) => return Err(error.into()),
+            }
+        }
         Ok(file)
     }
 
@@ -495,5 +518,27 @@ mod tests {
         assert!(project.lock().is_err());
         drop(lock);
         assert!(project.lock().is_ok());
+    }
+
+    /// A process the app forks (a terminal starting) shares the open lock file until it execs, so a lock just let go of (an agent
+    /// ended for an account switch) can still read as held for a moment: taking it again waits that moment out. A real owner
+    /// holds it far longer and still refuses.
+    #[test]
+    fn a_project_lock_still_shared_by_a_starting_child_is_taken_once_it_lets_go() {
+        let data = crate::qa_workbench_tests::fresh("claude-lock-fork");
+        let project = Project::new(&data, &data, Provider::Claude).expect("project");
+        let lock = project.lock().expect("lock the project");
+        // What a forked child holds until it execs: the same open file.
+        let child = lock.try_clone().expect("shared open file");
+        drop(lock);
+        let execs = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            drop(child);
+        });
+        assert!(project.lock().is_ok(), "taken once the child has let go");
+        execs.join().unwrap();
+        let held = project.lock().expect("lock the project");
+        assert_eq!(project.lock().unwrap_err().kind(), io::ErrorKind::WouldBlock, "a real owner still refuses");
+        drop(held);
     }
 }

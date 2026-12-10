@@ -58,14 +58,21 @@ pub fn cap_lanes(rows: &mut [GraphRow], max: usize) {
     for r in rows {
         fix(&mut r.col);
         for l in r.pass.iter_mut().chain(r.merge_in.iter_mut()).chain(r.fork_out.iter_mut()) {
-            fix(&mut l.0);
+            fix(&mut l.col);
         }
         r.width = r.width.min(max);
     }
 }
 
-/// A lane to draw: (column, color index).
-pub type Lane = (usize, usize);
+/// A lane to draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lane {
+    pub col: usize,
+    /// Color index (`lane_color`).
+    pub color: usize,
+    /// Only commits that are not pulled yet lead into it: drawn faint, like them.
+    pub incoming: bool,
+}
 
 /// Drawing info for one row. Upper half: `above` and `merge_in`; lower half: `below` and `fork_out`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -76,6 +83,8 @@ pub struct GraphRow {
     pub pass: Vec<Lane>,
     /// Line coming into the node from above (its color).
     pub above: Option<usize>,
+    /// The line from above comes only from commits that are not pulled yet.
+    pub above_incoming: bool,
     /// Other lanes waiting for the same commit: a curve from above into the node.
     pub merge_in: Vec<Lane>,
     /// Line continuing down from the node (first parent).
@@ -84,6 +93,8 @@ pub struct GraphRow {
     pub fork_out: Vec<Lane>,
     /// Widest lane count in this row.
     pub width: usize,
+    /// The commit is not pulled yet: its node and the lines it starts (`below`, `fork_out`) are faint.
+    pub incoming: bool,
 }
 
 /// Colors in the rotating palette: one per branch, `lane_color` maps them onto the theme.
@@ -91,6 +102,20 @@ const COLORS: usize = 7;
 
 /// The color of the checked-out branch's line: always the accent color, so the line you are on stands out.
 pub const HEAD_COLOR: usize = COLORS;
+
+/// A running lane: the commit it waits for, its color, and whether only commits that are not pulled yet wait on it.
+struct Waiting {
+    hash: String,
+    color: usize,
+    incoming: bool,
+}
+
+type Lanes = Vec<Option<Waiting>>;
+
+fn lane(lanes: &Lanes, col: usize) -> Lane {
+    let w = lanes[col].as_ref();
+    Lane { col, color: w.map_or(0, |w| w.color), incoming: w.is_some_and(|w| w.incoming) }
+}
 
 /// The name a lane is known by: the first local or remote branch that points at the commit, without its remote (`origin/x` is `x`).
 fn branch_name(c: &GraphCommit) -> Option<&str> {
@@ -114,26 +139,32 @@ fn preferred_color(name: &str) -> usize {
 }
 
 /// `preferred` if no running lane has it, else the next free color after it; all in use: `preferred` (lanes then share).
-fn free_color(preferred: usize, lanes: &[Option<(String, usize)>]) -> usize {
-    (0..COLORS).map(|i| (preferred + i) % COLORS).find(|c| !lanes.iter().flatten().any(|(_, used)| used == c)).unwrap_or(preferred % COLORS)
+fn free_color(preferred: usize, lanes: &Lanes) -> usize {
+    (0..COLORS).map(|i| (preferred + i) % COLORS).find(|c| !lanes.iter().flatten().any(|w| w.color == *c)).unwrap_or(preferred % COLORS)
 }
 
 /// Drawing row for each commit. Commits must be ordered children-first (`git log --date-order`).
 ///
 /// A lane's color belongs to its branch: the checked-out branch is `HEAD_COLOR`, a branch with a name gets the color its name
 /// prefers (and the next free one if a lane on screen has it), a line without a name (a merged, deleted branch) the next free one.
+///
+/// A lane is faint (`Lane::incoming`) while only commits that are not pulled yet wait on it: the line from the last of them
+/// into HEAD is faint, a local branch passing their rows is not, and a local commit that joins a faint lane makes the rest of
+/// it full.
 pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
-    // Lane: summary and color of the commit it's waiting for.
-    let mut lanes: Vec<Option<(String, usize)>> = Vec::new();
+    let mut lanes: Lanes = Vec::new();
     let mut spare = 0usize;
     let mut rows = Vec::with_capacity(commits.len());
     for c in commits {
-        let matching: Vec<usize> = lanes.iter().enumerate().filter(|(_, l)| l.as_ref().is_some_and(|(h, _)| *h == c.hash)).map(|(i, _)| i).collect();
+        let matching: Vec<usize> = lanes.iter().enumerate().filter(|(_, l)| l.as_ref().is_some_and(|w| w.hash == c.hash)).map(|(i, _)| i).collect();
         let width_before = lanes.len();
-        let (col, color, above) = match matching.first() {
+        let (col, color, above, above_incoming) = match matching.first() {
             Some(&i) => {
-                let color = lanes[i].as_ref().map_or(0, |l| l.1);
-                (i, color, Some(color))
+                let l = lane(&lanes, i);
+                // HEAD below commits that are not pulled yet: the line coming in keeps the upstream's color, the checked-out line
+                // is the accent color from HEAD on, behind or not.
+                let color = if c.refs.iter().any(|r| r.kind == RefKind::Head) { HEAD_COLOR } else { l.color };
+                (i, color, Some(l.color), l.incoming)
             }
             None => {
                 let i = lanes.iter().position(Option::is_none).unwrap_or(lanes.len());
@@ -147,16 +178,11 @@ pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
                     spare += 1;
                     free_color(branch_name(c).map_or(unnamed, preferred_color), &lanes)
                 };
-                (i, color, None)
+                (i, color, None, false)
             }
         };
-        let merge_in: Vec<Lane> = matching.iter().skip(1).map(|&i| (i, lanes[i].as_ref().map_or(0, |l| l.1))).collect();
-        let pass: Vec<Lane> = lanes
-            .iter()
-            .enumerate()
-            .filter(|(i, l)| l.is_some() && *i != col && !matching.contains(i))
-            .map(|(i, l)| (i, l.as_ref().map_or(0, |l| l.1)))
-            .collect();
+        let merge_in: Vec<Lane> = matching.iter().skip(1).map(|&i| lane(&lanes, i)).collect();
+        let passing: Vec<usize> = lanes.iter().enumerate().filter(|(i, l)| l.is_some() && *i != col && !matching.contains(i)).map(|(i, _)| i).collect();
         for &i in matching.iter().skip(1) {
             lanes[i] = None;
         }
@@ -165,11 +191,15 @@ pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
         match c.parents.split_first() {
             None => lanes[col] = None,
             Some((first, rest)) => {
-                lanes[col] = Some((first.clone(), color));
+                lanes[col] = Some(Waiting { hash: first.clone(), color, incoming: c.incoming });
                 below = Some(color);
                 for p in rest {
-                    if let Some(j) = lanes.iter().position(|l| l.as_ref().is_some_and(|(h, _)| h == p)) {
-                        fork_out.push((j, lanes[j].as_ref().map_or(0, |l| l.1)));
+                    if let Some(j) = lanes.iter().position(|l| l.as_ref().is_some_and(|w| w.hash == *p)) {
+                        // A commit that is here needs this line too: from here on it is not only the incoming ones'.
+                        if let Some(w) = lanes[j].as_mut() {
+                            w.incoming &= c.incoming;
+                        }
+                        fork_out.push(Lane { col: j, color: lane(&lanes, j).color, incoming: c.incoming });
                     } else {
                         let j = lanes.iter().position(Option::is_none).unwrap_or(lanes.len());
                         if j == lanes.len() {
@@ -177,17 +207,19 @@ pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
                         }
                         let k = free_color(spare, &lanes);
                         spare += 1;
-                        lanes[j] = Some((p.clone(), k));
-                        fork_out.push((j, k));
+                        lanes[j] = Some(Waiting { hash: p.clone(), color: k, incoming: c.incoming });
+                        fork_out.push(Lane { col: j, color: k, incoming: c.incoming });
                     }
                 }
             }
         }
+        // Read once the parents are placed: a lane this commit joins is drawn full through its row, where the curve meets it.
+        let pass: Vec<Lane> = passing.into_iter().map(|i| lane(&lanes, i)).collect();
         let width = width_before.max(lanes.len()).max(col + 1);
         while lanes.last().is_some_and(Option::is_none) {
             lanes.pop();
         }
-        rows.push(GraphRow { col, color, pass, above, merge_in, below, fork_out, width });
+        rows.push(GraphRow { col, color, pass, above, above_incoming, merge_in, below, fork_out, width, incoming: c.incoming });
     }
     rows
 }
@@ -609,7 +641,7 @@ mod tests {
     fn lanes_that_run_side_by_side_get_different_colors() {
         // Two unnamed tips and a merge's second parent, all alive at once.
         let rows = layout(&[c("x", &["r"]), c("y", &["r"]), c("m", &["r", "z"]), c("z", &["r"]), c("r", &[])]);
-        let alive: Vec<usize> = rows[2].pass.iter().map(|l| l.1).chain([rows[2].color]).chain(rows[2].fork_out.iter().map(|l| l.1)).collect();
+        let alive: Vec<usize> = rows[2].pass.iter().map(|l| l.color).chain([rows[2].color]).chain(rows[2].fork_out.iter().map(|l| l.color)).collect();
         let mut sorted = alive.clone();
         sorted.sort_unstable();
         sorted.dedup();
@@ -635,14 +667,14 @@ mod tests {
         //   a
         let rows = layout(&[c("m", &["b", "f"]), c("b", &["a"]), c("f", &["a"]), c("a", &[])]);
         assert_eq!(rows[0].fork_out.len(), 1, "merge forks to a second lane");
-        assert_eq!(rows[0].fork_out[0].0, 1);
+        assert_eq!(rows[0].fork_out[0].col, 1);
         assert_eq!(rows[1].col, 0);
-        assert_eq!(rows[1].pass.iter().map(|l| l.0).collect::<Vec<_>>(), [1], "feature lane passes behind b");
+        assert_eq!(rows[1].pass.iter().map(|l| l.col).collect::<Vec<_>>(), [1], "feature lane passes behind b");
         assert_eq!(rows[2].col, 1);
-        assert_eq!(rows[2].pass.iter().map(|l| l.0).collect::<Vec<_>>(), [0]);
+        assert_eq!(rows[2].pass.iter().map(|l| l.col).collect::<Vec<_>>(), [0]);
         // a is awaited by both lanes: it sits in lane 0 and lane 1 curves into it.
         assert_eq!((rows[3].col, rows[3].above.is_some()), (0, true));
-        assert_eq!(rows[3].merge_in.iter().map(|l| l.0).collect::<Vec<_>>(), [1]);
+        assert_eq!(rows[3].merge_in.iter().map(|l| l.col).collect::<Vec<_>>(), [1]);
         assert_eq!(rows[3].below, None);
     }
 
@@ -670,7 +702,7 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.width).max(), Some(9));
         cap_lanes(&mut rows, 4);
         assert!(rows.iter().all(|r| r.col < 4 && r.width <= 4));
-        assert!(rows.iter().flat_map(|r| r.pass.iter().chain(&r.merge_in).chain(&r.fork_out)).all(|l| l.0 < 4));
+        assert!(rows.iter().flat_map(|r| r.pass.iter().chain(&r.merge_in).chain(&r.fork_out)).all(|l| l.col < 4));
     }
 
     #[test]
@@ -885,12 +917,33 @@ fn x_of(left: Pixels, col: usize) -> Pixels {
     left + px(PAD + col as f32 * LANE_W)
 }
 
-/// How strongly the lanes and nodes of commits that are not pulled yet are drawn.
-pub const INCOMING_ALPHA: f32 = 0.45;
+/// How strongly what belongs only to commits that are not pulled yet is drawn: their nodes and lines, and (through
+/// `incoming_text`) their text. One level for all of it, so such a row recedes evenly instead of in patches.
+pub const INCOMING_ALPHA: f32 = 0.5;
 
-/// Lane drawing for a row, as wide as the row's own lanes; `head`: the checked-out commit (ringed node), `merge`: merge,
-/// `incoming`: not pulled yet (drawn faded, with a hollow node, so the commits that are really here stand out).
-pub fn lane_element(row: GraphRow, head: bool, merge: bool, incoming: bool, p: Palette) -> impl IntoElement {
+/// The least contrast the faint text of a commit that is not pulled yet keeps against the row: WCAG AA for text, which every
+/// built-in theme promises (ACCESSIBILITY.md). It recedes to about the muted text's level, never below what is readable.
+pub const INCOMING_TEXT_CONTRAST: f64 = 4.5;
+
+/// The one text color of a row that is not pulled yet (subject, author, hash): the text color at `INCOMING_ALPHA` over the
+/// panel; where a theme would make that too faint on the row's backgrounds (plain, hovered, selected), the muted text color,
+/// which every theme keeps AA on all three.
+pub fn incoming_text(p: &Palette) -> u32 {
+    let faint = ui::mix(p.surface, p.text, INCOMING_ALPHA);
+    let readable = [p.surface, p.surface_hover, p.surface_active].iter().all(|&bg| theme::themes::contrast(faint, bg) >= INCOMING_TEXT_CONTRAST);
+    if readable { faint } else { p.text_muted }
+}
+
+/// The base color of a label (`ref_chip_colors`) on a row that is not pulled yet: the lane's color at `INCOMING_ALPHA` over the
+/// panel. The chip keeps its own AA floor for its text, so it recedes with the row and stays readable (an opacity would not).
+pub fn incoming_lane(lane: u32, p: &Palette) -> u32 {
+    ui::mix(p.surface, lane, INCOMING_ALPHA)
+}
+
+/// Lane drawing for a row, as wide as the row's own lanes; `head`: the checked-out commit (ringed node), `merge`: merge.
+/// What belongs only to commits that are not pulled yet (`GraphRow::incoming` and the lanes marked so) is drawn at
+/// `INCOMING_ALPHA`, with a hollow node; the lines of local history stay full where they pass such a row.
+pub fn lane_element(row: GraphRow, head: bool, merge: bool, p: Palette) -> impl IntoElement {
     let w = width_px(row.width.max(row.col + 1));
     canvas(
         |_, _, _| {},
@@ -898,44 +951,43 @@ pub fn lane_element(row: GraphRow, head: bool, merge: bool, incoming: bool, p: P
             let (top, bottom) = (bounds.top(), bounds.bottom());
             let mid = top + (bottom - top) / 2.;
             let left = bounds.left();
-            let fade = if incoming { INCOMING_ALPHA } else { 1. };
-            let stroke = |window: &mut gpui::Window, color: u32, build: &dyn Fn(&mut PathBuilder)| {
+            let stroke = |window: &mut gpui::Window, color: usize, faint: bool, build: &dyn Fn(&mut PathBuilder)| {
                 let mut b = PathBuilder::stroke(px(LINE_W));
                 build(&mut b);
                 if let Ok(path) = b.build() {
-                    window.paint_path(path, ui::ca(color, fade));
+                    window.paint_path(path, ui::ca(lane_color(&p, color), if faint { INCOMING_ALPHA } else { 1. }));
                 }
             };
-            for &(col, color) in &row.pass {
-                let x = x_of(left, col);
-                stroke(window, lane_color(&p, color), &|b| {
+            for l in &row.pass {
+                let x = x_of(left, l.col);
+                stroke(window, l.color, l.incoming, &|b| {
                     b.move_to(point(x, top));
                     b.line_to(point(x, bottom));
                 });
             }
             let nx = x_of(left, row.col);
             if let Some(color) = row.above {
-                stroke(window, lane_color(&p, color), &|b| {
+                stroke(window, color, row.above_incoming, &|b| {
                     b.move_to(point(nx, top));
                     b.line_to(point(nx, mid));
                 });
             }
             if let Some(color) = row.below {
-                stroke(window, lane_color(&p, color), &|b| {
+                stroke(window, color, row.incoming, &|b| {
                     b.move_to(point(nx, mid));
                     b.line_to(point(nx, bottom));
                 });
             }
-            for &(col, color) in &row.merge_in {
-                let x = x_of(left, col);
-                stroke(window, lane_color(&p, color), &|b| {
+            for l in &row.merge_in {
+                let x = x_of(left, l.col);
+                stroke(window, l.color, l.incoming, &|b| {
                     b.move_to(point(x, top));
                     b.curve_to(point(nx, mid), point(x, mid));
                 });
             }
-            for &(col, color) in &row.fork_out {
-                let x = x_of(left, col);
-                stroke(window, lane_color(&p, color), &|b| {
+            for l in &row.fork_out {
+                let x = x_of(left, l.col);
+                stroke(window, l.color, l.incoming, &|b| {
                     b.move_to(point(nx, mid));
                     b.curve_to(point(x, bottom), point(x, mid));
                 });
@@ -945,7 +997,7 @@ pub fn lane_element(row: GraphRow, head: bool, merge: bool, incoming: bool, p: P
                 let b = Bounds::new(point(nx - px(r), mid - px(r)), size(px(r * 2.), px(r * 2.)));
                 window.paint_quad(fill(b, ui::c(color)).corner_radii(px(r)));
             };
-            if incoming {
+            if row.incoming {
                 // A hollow ring: on its way here, not part of this checkout yet.
                 let ring = |window: &mut gpui::Window, r: f32, color: u32, alpha: f32| {
                     let b = Bounds::new(point(nx - px(r), mid - px(r)), size(px(r * 2.), px(r * 2.)));
@@ -1065,39 +1117,46 @@ mod preview {
             c("old1", &["root"]),
             c("root", &[]),
         ];
+        // The upstream's merge m3 and m2 are not pulled yet: faint, while g and f pass their rows at full strength.
+        let mut commits = commits;
+        for k in commits.iter_mut().filter(|k| k.hash == "m3" || k.hash == "m2") {
+            k.incoming = true;
+        }
         let rows = layout(&commits);
         let cols = rows.iter().map(|r| r.width).max().unwrap_or(1);
         let p = theme::DARK;
         let (lane_w, row_h, pad) = (LANE_W, 22.0, 8.0);
         let x = |col: usize| pad + col as f32 * lane_w;
         let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='520' height='{}' style='background:#1b1f23'>", rows.len() as f32 * row_h);
-        let color = |n: usize| format!("#{:06x}", lane_color(&p, n));
+        // Color and opacity attributes of a stroke or a fill.
+        let color = |n: usize, faint: bool| format!("#{:06x}' opacity='{}", lane_color(&p, n), if faint { INCOMING_ALPHA } else { 1. });
         for (i, r) in rows.iter().enumerate() {
             let (top, mid, bot) = (i as f32 * row_h, i as f32 * row_h + row_h / 2., (i + 1) as f32 * row_h);
             let line = |a: (f32, f32), b: (f32, f32), ctrl: Option<(f32, f32)>, col: &str| match ctrl {
                 Some(k) => format!("<path d='M{} {} Q{} {} {} {}' stroke='{col}' stroke-width='1.6' fill='none'/>", a.0, a.1, k.0, k.1, b.0, b.1),
                 None => format!("<line x1='{}' y1='{}' x2='{}' y2='{}' stroke='{col}' stroke-width='1.6'/>", a.0, a.1, b.0, b.1),
             };
-            for &(c, k) in &r.pass {
-                svg += &line((x(c), top), (x(c), bot), None, &color(k));
+            for l in &r.pass {
+                svg += &line((x(l.col), top), (x(l.col), bot), None, &color(l.color, l.incoming));
             }
             if let Some(k) = r.above {
-                svg += &line((x(r.col), top), (x(r.col), mid), None, &color(k));
+                svg += &line((x(r.col), top), (x(r.col), mid), None, &color(k, r.above_incoming));
             }
             if let Some(k) = r.below {
-                svg += &line((x(r.col), mid), (x(r.col), bot), None, &color(k));
+                svg += &line((x(r.col), mid), (x(r.col), bot), None, &color(k, r.incoming));
             }
-            for &(c, k) in &r.merge_in {
-                svg += &line((x(c), top), (x(r.col), mid), Some((x(c), mid)), &color(k));
+            for l in &r.merge_in {
+                svg += &line((x(l.col), top), (x(r.col), mid), Some((x(l.col), mid)), &color(l.color, l.incoming));
             }
-            for &(c, k) in &r.fork_out {
-                svg += &line((x(r.col), mid), (x(c), bot), Some((x(c), mid)), &color(k));
+            for l in &r.fork_out {
+                svg += &line((x(r.col), mid), (x(l.col), bot), Some((x(l.col), mid)), &color(l.color, l.incoming));
             }
-            svg += &format!("<circle cx='{}' cy='{}' r='4' fill='{}'/>", x(r.col), mid, color(r.color));
+            svg += &format!("<circle cx='{}' cy='{}' r='4' fill='{}'/>", x(r.col), mid, color(r.color, r.incoming));
             svg += &format!(
-                "<text x='{}' y='{}' fill='#ddd' font-size='12' font-family='Helvetica'>{} ({} cols)</text>",
+                "<text x='{}' y='{}' fill='#ddd' opacity='{}' font-size='12' font-family='Helvetica'>{} ({} cols)</text>",
                 pad * 2. + cols as f32 * lane_w,
                 mid + 4.,
+                if r.incoming { INCOMING_ALPHA } else { 1. },
                 commits[i].subject,
                 r.width
             );
@@ -1144,7 +1203,7 @@ mod hardening {
             cap_lanes(&mut rows, MAX_COLS);
             for (i, r) in rows.iter().enumerate() {
                 assert!(r.col < MAX_COLS && r.width <= MAX_COLS && r.width > r.col.min(r.width.saturating_sub(1)), "round {round} row {i}: {r:?}");
-                assert!(r.pass.iter().chain(&r.merge_in).chain(&r.fork_out).all(|l| l.0 < MAX_COLS), "round {round} row {i}");
+                assert!(r.pass.iter().chain(&r.merge_in).chain(&r.fork_out).all(|l| l.col < MAX_COLS), "round {round} row {i}");
                 assert_eq!(r.below.is_some(), !commits[i].parents.is_empty(), "round {round} row {i}");
             }
         }
@@ -1297,3 +1356,7 @@ mod signature_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "graph_incoming_tests.rs"]
+mod incoming_tests;

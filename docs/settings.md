@@ -233,7 +233,7 @@ status bar reports it.
 | `terminal.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the terminal |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |
 | `terminal.notificationSound` | `true` / `false` | `false` | Play a sound when a project starts waiting for you (macOS and Linux) |
-| `terminal.notifications` | `true` / `false` | `true` | Flag a terminal and the taskbar when its program rings the bell or asks for you |
+| `terminal.notifications` | `true` / `false` | `true` | Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way |
 | `terminal.persistentScrollback` | number 0–10000 | `0` | Lines of each terminal's history kept for the next start, as plain text on this computer (0: none) |
 | `terminal.persistentSessionTimeout` | number 0–1440 | `5` | Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept) |
 | `terminal.rightClick` | `menu`, `program` | `menu` | Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu) |
@@ -242,6 +242,7 @@ status bar reports it.
 | `terminal.scrollback` | number 0–200000 | `50000` | Lines kept in terminal history. More than 50,000 can use a lot of memory and slow down scrolling and search |
 | `terminal.shell` | text | empty | Shell for new terminals (empty: login shell) |
 | `terminal.shellIntegration` | `true` / `false` | `true` | Mark prompts, commands and the folder in zsh, bash, fish and PowerShell |
+| `terminal.systemNotifications` | `off`, `whenInactive`, `always` | `whenInactive` | When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at |
 | `terminal.warnMultilinePaste` | `unbracketed`, `always`, `never` | `unbracketed` | Ask before pasting several lines into the terminal |
 
 ## `ui`
@@ -283,7 +284,7 @@ status bar reports it.
 | `workbench.breadcrumbs.enabled` | `true` / `false` | `true` | Show the file path above the editor |
 | `workbench.editor.showTabs` | `true` / `false` | `true` | Show the editor tab bar |
 | `workbench.fontFamily` | text | empty | UI font of the whole window (empty: system font) |
-| `workbench.iconTheme` | `material`, `catppuccin`, `vscode`, `seti`, `none` | `material` | File and folder icons |
+| `workbench.iconTheme` | `material`, `catppuccin`, `vscode`, `seti`, `prism`, `line`, `none` | `material` | File and folder icons |
 | `workbench.panel.firstTerminalMaximized` | `true` / `false` | `true` | The first terminal opened in a window fills the whole editor area; restore it with the panel's maximize button |
 | `workbench.panel.openFromMaximized` | `half`, `restore`, `tab` | `half` | When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab |
 | `workbench.reduceMotion` | `auto`, `on`, `off` | `auto` | Leave out animations: the blinking cursor, spinners and sliding panels (auto: follow the system setting) |

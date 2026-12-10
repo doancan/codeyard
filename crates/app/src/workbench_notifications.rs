@@ -94,6 +94,9 @@ pub(crate) struct NoticeCenter {
 
 const HEADER_BUTTONS: [&str; 3] = ["notifications-dnd", "notifications-clear", "notifications-close"];
 
+/// The focus keys of a row's buttons, the primary one first. A notification shows at most this many.
+pub(super) const ACTION_KINDS: [&str; 4] = ["action", "action-1", "action-2", "action-3"];
+
 impl NoticeCenter {
     /// A message from before the window existed (a theme that was skipped at startup).
     pub(crate) fn with_startup(notice: Option<Notice>) -> Self {
@@ -115,8 +118,11 @@ impl NoticeCenter {
         crate::diagnostics::log::notice(level, &format!("{:?}", n.source), &n.message);
         let text: SharedString = n.message.clone().into();
         let quiet = n.quiet;
+        // A question waits its turn: it does not push away a message on screen (an error that came first, a progress
+        // message); `restore_question` shows it once that one goes.
+        let waits = n.sticky && self.toast.is_some();
         let posted = self.log.post(n, now_secs());
-        if !quiet && (!self.dnd || severity == Severity::Error) {
+        if !quiet && !waits && (!self.dnd || severity == Severity::Error) {
             self.show(severity, text, Some(posted.serial));
         }
     }
@@ -126,9 +132,7 @@ impl NoticeCenter {
         let mut wanted: Vec<(u64, &'static str)> = HEADER_BUTTONS.iter().map(|k| (0, *k)).collect();
         for e in self.log.newest_first() {
             wanted.extend([(e.serial, "copy"), (e.serial, "dismiss")]);
-            if e.action.is_some() {
-                wanted.push((e.serial, "action"));
-            }
+            wanted.extend(ACTION_KINDS.iter().take(e.actions().count()).map(|k| (e.serial, *k)));
         }
         self.buttons.retain(|k, _| wanted.contains(k));
         for key in wanted {
@@ -145,6 +149,20 @@ impl NoticeCenter {
         if self.toast.as_ref().and_then(|t| t.serial).is_some_and(|s| self.log.get(s).is_none()) {
             self.toast = None;
         }
+    }
+
+    /// A question waits for its answer: when no toast is on screen (the one that took its place timed out or was closed), its
+    /// card comes back. Do Not Disturb holds information and warnings back, questions too.
+    fn restore_question(&mut self) {
+        if self.toast.is_some() {
+            return;
+        }
+        let Some(e) = self.log.newest_sticky() else { return };
+        if self.dnd && e.severity != Severity::Error {
+            return;
+        }
+        let (severity, text, serial) = (e.severity, e.message.clone().into(), e.serial);
+        self.show(severity, text, Some(serial));
     }
 
     fn show(&mut self, severity: Severity, text: SharedString, serial: Option<u64>) {
@@ -226,6 +244,7 @@ impl Workbench {
     /// Info and warnings leave the status bar after a few seconds; errors stay until closed.
     pub(crate) fn track_notice(&mut self, cx: &mut Context<Self>) {
         self.post_deferred_notices();
+        self.notices.restore_question();
         let Some(toast) = &self.notices.toast else {
             self.notices.timer = None;
             return;
@@ -234,7 +253,13 @@ impl Workbench {
             return;
         }
         let tick = toast.tick;
+        let question = toast.serial.and_then(|s| self.notices.log.get(s)).is_some_and(|e| e.sticky);
         let after = match toast.severity {
+            Severity::Info | Severity::Warning if question => {
+                self.notices.timed_tick = tick;
+                self.notices.timer = None;
+                return;
+            }
             Severity::Info => INFO_FOR,
             Severity::Warning => WARNING_FOR,
             Severity::Error => {
@@ -261,6 +286,12 @@ impl Workbench {
     #[cfg(test)]
     pub(crate) fn run_notification_action_for_test(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.run_notification_action(serial, window, cx);
+    }
+
+    /// Press button `index` of the notification `serial`, as a click on it would.
+    #[cfg(test)]
+    pub(crate) fn press_notification_button_for_test(&mut self, serial: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_notification_button(serial, index, window, cx);
     }
 
     /// What the history holds, newest first.
@@ -355,10 +386,28 @@ impl Workbench {
         self.flash(crate::i18n::t("Copied the notification").to_string());
     }
 
-    /// The button of the notification on the card, if it has one.
-    pub(crate) fn toast_action(&self) -> Option<(u64, NoticeAction)> {
+    /// The buttons of the notification on screen (primary first), with its serial; none when it has no buttons.
+    pub(crate) fn toast_actions(&self) -> Option<(u64, Vec<NoticeAction>)> {
         let serial = self.notices.toast.as_ref()?.serial?;
-        Some((serial, self.notices.log.get(serial)?.action.clone()?))
+        let actions: Vec<NoticeAction> = self.notices.log.get(serial)?.actions().take(ACTION_KINDS.len()).cloned().collect();
+        (!actions.is_empty()).then_some((serial, actions))
+    }
+
+    /// Whether the toast is drawn as the card at bottom right: an error, or any notice with buttons (they do not fit the
+    /// status bar). Information and warnings without buttons stay text in the status bar.
+    pub(crate) fn toast_is_card(&self) -> bool {
+        self.notices.toast.as_ref().is_some_and(|t| t.severity == Severity::Error) || self.toast_actions().is_some()
+    }
+
+    /// The card's ×. A question (`Notification::sticky`) closed this way is answered "not now": it leaves the history too, so it
+    /// does not come back.
+    pub(crate) fn close_notice_card(&mut self) {
+        if let Some(serial) = self.notices.toast.as_ref().and_then(|t| t.serial)
+            && self.notices.log.get(serial).is_some_and(|e| e.sticky)
+        {
+            self.notices.log.dismiss(serial);
+        }
+        self.dismiss_notice();
     }
 
     /// The button of the list that has the keyboard, if any.
@@ -371,7 +420,10 @@ impl Workbench {
             (_, "notifications-dnd") => self.toggle_do_not_disturb(&ToggleDoNotDisturb, window, cx),
             (_, "notifications-clear") => self.clear_notifications(&ClearNotifications, window, cx),
             (_, "notifications-close") => self.close_notifications(window, cx),
-            (s, "action") => self.run_notification_action(s, window, cx),
+            (s, kind) if ACTION_KINDS.contains(&kind) => {
+                let index = ACTION_KINDS.iter().position(|k| *k == kind).unwrap_or(0);
+                self.run_notification_button(s, index, window, cx);
+            }
             (s, "copy") => self.copy_notification(s, cx),
             (s, "dismiss") => {
                 self.dismiss_notification(s);

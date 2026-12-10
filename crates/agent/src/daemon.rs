@@ -21,6 +21,15 @@ pub const GRACE: Duration = Duration::from_secs(300);
 /// The daemon exits this long after the last session is gone.
 pub const IDLE_EXIT: Duration = Duration::from_secs(600);
 
+/// The terminal daemon's socket for protocol `proto_version` (in the app's `terminals` folder): an app that speaks another
+/// protocol starts a daemon of its own beside the old one instead of finding one it cannot talk to.
+pub fn socket_name(proto_version: u32) -> String {
+    format!("d-{proto_version}.sock")
+}
+
+/// The socket every version up to 0.14.0 used, whatever its protocol: an update from one of them finds its terminals there.
+pub const LEGACY_SOCKET: &str = "d.sock";
+
 struct Entry {
     session: Arc<Session>,
     detached_since: Option<Instant>,
@@ -160,8 +169,35 @@ mod unix {
         result
     }
 
-    fn connect(socket: &Path) -> io::Result<UnixStream> {
+    /// A connection to the daemon on `socket`, if one answers; never starts one.
+    pub fn connect(socket: &Path) -> io::Result<UnixStream> {
         short(socket, |p| UnixStream::connect(p))
+    }
+
+    /// The pid of the process at the other end of `stream` (the daemon), as the kernel reports it.
+    pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
+        use std::os::fd::AsRawFd;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let mut pid: libc::pid_t = 0;
+            let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+            // SAFETY: `pid` and `len` are live locals of the sizes passed; the fd is owned by `stream` for the call.
+            let ok = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&raw mut pid).cast(), &mut len) } == 0;
+            (ok && pid > 0).then_some(pid as u32)
+        }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            // SAFETY: as above, with a `ucred` of the size passed.
+            let ok = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len) } == 0;
+            (ok && cred.pid > 0).then_some(cred.pid as u32)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "android")))]
+        {
+            let _ = stream.as_raw_fd();
+            None
+        }
     }
 
     /// Daemon: listen on the socket. Returns immediately if a daemon is already running.
@@ -306,7 +342,7 @@ mod unix {
 }
 
 #[cfg(unix)]
-pub use unix::{attach, connect_or_start, run, run_with};
+pub use unix::{attach, connect, connect_or_start, peer_pid, run, run_with};
 
 #[cfg(windows)]
 #[path = "daemon_windows.rs"]
@@ -428,6 +464,35 @@ mod tests {
         assert!(!reg.reap(Duration::ZERO), "must be reaped once the grace expires");
         let (_c, info) = connect(&reg, Some("gecici"));
         assert!(!info.resumed);
+    }
+
+    #[test]
+    fn socket_names_carry_the_protocol_version() {
+        assert_eq!(socket_name(19), "d-19.sock");
+        assert_eq!(socket_name(proto::VERSION), format!("d-{}.sock", proto::VERSION));
+        assert_ne!(socket_name(19), socket_name(20), "two protocols never share a socket");
+        assert_ne!(socket_name(proto::VERSION), LEGACY_SOCKET);
+    }
+
+    /// The pid of the process listening on a socket: the daemon of a test is this process.
+    #[cfg(unix)]
+    #[test]
+    fn the_peer_of_a_socket_is_the_daemons_process() {
+        let dir = std::env::temp_dir().join(format!("codeyard-peer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sock = dir.join(socket_name(proto::VERSION));
+        assert!(unix::connect(&sock).is_err(), "connecting alone never starts a daemon");
+        let s2 = sock.clone();
+        std::thread::spawn(move || run(&s2));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            if let Ok(s) = unix::connect(&sock) {
+                break s;
+            }
+            assert!(Instant::now() < deadline, "daemon must listen");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(peer_pid(&stream), Some(std::process::id()));
     }
 
     #[cfg(unix)]

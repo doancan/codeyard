@@ -62,7 +62,7 @@ mod modes;
 pub use keys::key_to_bytes;
 #[cfg(test)]
 use keys::macos_line_editing;
-pub use marks::{Activity, Finished};
+pub use marks::{Activity, Finished, QUIET_GAP};
 
 #[path = "terminal_mouse.rs"]
 mod mouse;
@@ -232,8 +232,12 @@ pub struct TerminalView {
     title_waiting: bool,
     /// Program and arguments it was started with (`None`: the user's shell), kept so a restart can start the same.
     launched: (Option<String>, Option<Vec<String>>),
+    /// The agent it was saved with, kept for the next save while no Agents panel runs it (`terminal_revival.rs`).
+    agent: Option<crate::terminal_session::AgentRef>,
     /// Started with a shell (not an output-only terminal): saved for the next start from the moment it opens.
     has_shell: bool,
+    /// Runs one command for the app (a `git clone`): never saved, so a restart cannot run it again.
+    transient: bool,
     /// The token to take this terminal back after a restart (a terminal kept by the terminal daemon).
     token: Option<crate::terminal_session::SavedPty>,
     term: Term<Listener>,
@@ -367,7 +371,9 @@ impl TerminalView {
             title_told: std::time::Instant::now() - TITLE_EVERY,
             title_waiting: false,
             launched: (None, None),
+            agent: None,
             has_shell: false,
+            transient: false,
             token: None,
             term,
             parser: Processor::new(),
@@ -492,16 +498,13 @@ impl TerminalView {
                         cx.write_to_clipboard(ClipboardItem::new_string(s))
                     }
                 }
-                TermEvent::Bell => self.ask_attention(None),
+                TermEvent::Bell => self.on_bell(),
                 _ => {}
             }
         }
+        // Always said: the flag on the terminal and the project shows whatever `terminal.notifications` says about notices.
         if let Some(message) = self.marks.attention.take() {
-            if cx.global::<crate::settings::Settings>().terminal_notifications {
-                cx.emit(TerminalEvent::Attention(message));
-            } else if self.unseen_finish() == Some(Finished::Attention) {
-                self.mark_seen();
-            }
+            cx.emit(TerminalEvent::Attention(message));
         }
         if let Some((command, code)) = self.marks.long_finish.take()
             && cx.global::<crate::settings::Settings>().terminal_notifications
@@ -525,20 +528,6 @@ impl TerminalView {
     /// Host and terminal id, to ask what runs in it (`None` until the shell has started).
     pub fn pty_handle(&self) -> Option<(Arc<dyn Host>, u32)> {
         self.pty.map(|id| (self.host.clone(), id))
-    }
-
-    pub fn has_exited(&self) -> bool {
-        self.exit.is_some()
-    }
-
-    /// Exit status reported by the process host, if available.
-    pub(crate) fn exit_code(&self) -> Option<i32> {
-        self.exit.flatten()
-    }
-
-    /// A terminal whose program could not be started.
-    pub(crate) fn launch_failed(&self) -> bool {
-        self.error.is_some()
     }
 
     fn write(&mut self, data: Vec<u8>) {

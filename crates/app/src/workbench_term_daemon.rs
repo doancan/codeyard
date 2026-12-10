@@ -20,24 +20,43 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+use super::term_tabs_glue::restore::MovedBack;
 use super::*;
+use crate::terminal_session::agent_ref::{Revive, revive_plan};
 use crate::terminal_session::{SavedPty, SavedTerminal, SavedTerminals};
 
 /// The terminal daemon's socket, set at startup (never in tests, which opt in per window).
-static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+static SOCKET: OnceLock<Sockets> = OnceLock::new();
 /// Sessions of the windows of this process: two windows never share one.
 static IN_USE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// Use the terminal daemon on `socket` (called once by `main`).
-#[cfg(any(unix, windows))]
-pub fn enable_terminal_daemon(socket: PathBuf) {
-    let _ = SOCKET.set(socket);
+/// Where the terminal daemon is looked for: the socket of this protocol, and (on Unix) the one without a version that every
+/// release up to 0.14.0 used. An update from one of those finds its terminals there, on a daemon of the same protocol.
+#[derive(Clone, Debug)]
+pub(super) struct Sockets {
+    ours: PathBuf,
+    legacy: Option<PathBuf>,
 }
 
-/// The socket the app uses: `terminals/d.sock` in the state folder.
+/// Use the terminal daemon on `socket` (called once by `main`), or the old one beside it that holds the terminals.
+#[cfg(any(unix, windows))]
+pub fn enable_terminal_daemon(socket: PathBuf) {
+    let _ = SOCKET.set(Sockets::beside(socket));
+}
+
+impl Sockets {
+    /// `ours`, and on Unix the unversioned socket in its folder (unless `ours` is that one).
+    fn beside(ours: PathBuf) -> Self {
+        let legacy = cfg!(unix).then(|| ours.with_file_name(agent::daemon::LEGACY_SOCKET)).filter(|l| *l != ours);
+        Sockets { ours, legacy }
+    }
+}
+
+/// The socket the app uses: `terminals/d-<protocol>.sock` in the state folder, so a version that speaks another protocol
+/// starts a daemon of its own instead of finding one it cannot talk to.
 #[cfg(unix)]
 pub fn terminal_daemon_socket() -> Option<PathBuf> {
-    state_path()?.parent().map(|d| d.join("terminals").join("d.sock"))
+    state_path()?.parent().map(|d| d.join("terminals").join(agent::daemon::socket_name(proto::VERSION)))
 }
 
 /// The named pipe the app uses on Windows: this user's, for this state folder.
@@ -52,6 +71,10 @@ pub(super) struct TermDaemon {
     pub(super) host: Arc<host::RemoteHost>,
     pub(super) session: String,
     workspace: i64,
+    /// The daemon's process (as the socket reports it), handed to the next version of an update.
+    pid: Option<u32>,
+    /// The socket it was reached on.
+    socket: PathBuf,
     /// The app is quitting: leave the session to the daemon for the next start. Otherwise (the window closes, another
     /// connection, another folder opens with no terminal left in the panel) the session ends with this value and its
     /// shells with it.
@@ -103,38 +126,57 @@ pub(super) enum Slot {
 /// Terminals taken back: where each was, its events, and the bytes of output it lost meanwhile.
 pub(super) type Back = Vec<(Slot, host::Pty, u64)>;
 
+/// What taking a window's terminals back gave: those taken back, and where the others were whose processes are proven gone
+/// (the daemon said the token is not one of its terminals, or no daemon that could hold the session has it). Any other saved
+/// terminal may still run where it could not be reached: an agent there is never started a second time on its conversation.
+#[derive(Default)]
+pub(super) struct Adopted {
+    pub(super) back: Back,
+    pub(super) gone: Vec<Slot>,
+}
+
 /// What taking a session back gave.
 struct Taken {
     /// The local daemon connection (`None` for an SSH folder, whose connection the window already has).
     daemon: Option<TermDaemon>,
     back: Back,
+    /// Saved terminals whose processes are proven gone (`Adopted`).
+    gone: Vec<Slot>,
     /// The saved session was in use by another app instance: new shells instead.
     in_use: bool,
+    /// The pid of the daemon on the unversioned socket that refused this protocol: the old one, ended after the revive.
+    mismatched: Option<u32>,
+    /// The daemon still had the session.
+    resumed: bool,
 }
 
 /// Why a session could not be opened.
 enum Refused {
     /// Another live connection (another Codeyard instance) holds it.
     InUse,
+    /// The daemon speaks another protocol (its pid, if the socket said).
+    Mismatch(Option<u32>),
     Failed,
 }
 
 /// Take back, on `host`, the terminals whose tokens it accepts; then end the session's terminals no window can reach
 /// any more (listed, not taken back, and not newer than the saved ones: a terminal opened since belongs to this window).
-fn adopt_all(host: &dyn Host, tokens: &[(Slot, SavedPty)]) -> Back {
-    let mut back = Vec::new();
+fn adopt_all(host: &dyn Host, tokens: &[(Slot, SavedPty)]) -> Adopted {
+    let (mut back, mut gone) = (Vec::new(), Vec::new());
     // A terminal is given up only when the daemon says it is not ours (unknown, or another token). A failed connection
     // proves nothing: the shell may still be ours, and killing it would end the user's running programs.
     let mut sure = true;
     for (slot, token) in tokens {
         match host.pty_adopt(token.pty, token.instance.clone(), token.secret.clone()) {
             Ok((pty, dropped)) => back.push((*slot, pty, dropped)),
-            Err(host::HostError::Op(proto::Error::NotFound(_) | proto::Error::PermissionDenied(_) | proto::Error::AlreadyExists(_))) => {}
+            Err(host::HostError::Op(proto::Error::NotFound(_) | proto::Error::PermissionDenied(_))) => gone.push(*slot),
+            // Another connection has it: it runs.
+            Err(host::HostError::Op(proto::Error::AlreadyExists(_))) => {}
             Err(_) => sure = false,
         }
     }
     if !sure {
-        return back;
+        return Adopted { back, gone };
     }
     let newest = tokens.iter().map(|(_, t)| t.pty).max().unwrap_or(0);
     for id in host.pty_list().unwrap_or_default() {
@@ -142,49 +184,102 @@ fn adopt_all(host: &dyn Host, tokens: &[(Slot, SavedPty)]) -> Back {
             host.pty_kill(id);
         }
     }
-    back
+    Adopted { back, gone }
 }
 
-/// Connect to (starting if needed) the local daemon and open or take back `session`. Blocking.
-fn take_session(socket: &std::path::Path, session: String, tokens: &[(Slot, SavedPty)], workspace: i64) -> Result<Taken, Refused> {
-    let (transport, close) = connect(socket).ok_or(Refused::Failed)?;
-    let (host, resumed) = match host::RemoteHost::attach_session(transport, close, &session, "Local") {
+/// Open or take back `session` on the local daemon: the one on our versioned socket if it answers; else the one on the
+/// unversioned socket if it speaks our protocol (an update from 0.14.0: its terminals are there, and that daemon is never
+/// replaced); else ours, started if needed. Blocking.
+fn take_session(sockets: &Sockets, session: String, tokens: &[(Slot, SavedPty)], workspace: i64) -> Result<Taken, Refused> {
+    // Without an unversioned socket to fall back to (Windows, tests), ours is connected to (or started) at once, as before.
+    let ours = sockets.legacy.as_ref().and_then(|_| connect(&sockets.ours, false));
+    let mut mismatched = None;
+    // Ours is started only when nothing listens on the unversioned socket or its daemon speaks another protocol. One that
+    // answered and then failed (slow, closed, something else) may hold the terminals: this window does without a daemon
+    // this time rather than split its sessions between two daemons.
+    if ours.is_none()
+        && let Some(legacy) = &sockets.legacy
+        && let Some(conn) = connect(legacy, false)
+    {
+        match attach(Some(conn), legacy, &session, tokens, workspace) {
+            Ok(taken) => return Ok(taken),
+            Err(Refused::Mismatch(pid)) => mismatched = pid,
+            Err(e) => return Err(e),
+        }
+    }
+    let mut taken = match attach(ours.or_else(|| connect(&sockets.ours, true)), &sockets.ours, &session, tokens, workspace) {
+        Ok(taken) => taken,
+        Err(Refused::Mismatch(_)) => return Err(Refused::Failed),
+        Err(e) => return Err(e),
+    };
+    // Ours runs but does not have the saved session: it may be on the unversioned daemon (one of our protocol that ours was
+    // started beside). Taken back there, the empty session just opened on ours ends (it is dropped); else the one opened there.
+    if !taken.resumed
+        && !tokens.is_empty()
+        && mismatched.is_none()
+        && let Some(legacy) = &sockets.legacy
+    {
+        // Nothing listens there: no daemon holds the session, so its terminals are gone. One that answered and failed may hold them.
+        if let Some(conn) = connect(legacy, false) {
+            match attach(Some(conn), legacy, &session, tokens, workspace) {
+                Ok(there) if there.resumed => return Ok(there),
+                Ok(_) => {}
+                Err(Refused::InUse) => return Err(Refused::InUse),
+                Err(_) => taken.gone.clear(),
+            }
+        }
+    }
+    Ok(Taken { mismatched, ..taken })
+}
+
+/// Open or take back `session` over `conn` (to the daemon on `socket`).
+fn attach(conn: Option<Conn>, socket: &std::path::Path, session: &str, tokens: &[(Slot, SavedPty)], workspace: i64) -> Result<Taken, Refused> {
+    let (transport, close, pid) = conn.ok_or(Refused::Failed)?;
+    let (host, resumed) = match host::RemoteHost::attach_session(transport, close, session, "Local") {
         Ok(v) => v,
         Err(host::HostError::Op(proto::Error::PermissionDenied(_))) => return Err(Refused::InUse),
+        Err(host::HostError::Op(proto::Error::VersionMismatch { .. })) => return Err(Refused::Mismatch(pid)),
         Err(_) => return Err(Refused::Failed),
     };
     let host = Arc::new(host);
-    let back = if resumed { adopt_all(host.as_ref(), tokens) } else { Vec::new() };
-    Ok(Taken { daemon: Some(TermDaemon { host, session, workspace, keep: false }), back, in_use: false })
+    // A daemon without the session has none of its terminals.
+    let Adopted { back, gone } =
+        if resumed { adopt_all(host.as_ref(), tokens) } else { Adopted { gone: tokens.iter().map(|(s, _)| *s).collect(), ..Default::default() } };
+    let daemon = TermDaemon { host, session: session.to_string(), workspace, pid, socket: socket.to_path_buf(), keep: false };
+    Ok(Taken { daemon: Some(daemon), back, gone, in_use: false, mismatched: None, resumed })
 }
 
-/// A connection to the daemon on `socket` (started if none answers), and what ends it at once.
+/// A connection to a daemon: its transport, what ends it at once, and the daemon's pid.
+type Conn = (host::Transport, Box<dyn FnOnce() + Send>, Option<u32>);
+
+/// A connection to the daemon on `socket` (with `start`, started if none answers).
 #[cfg(unix)]
-fn connect(socket: &std::path::Path) -> Option<(host::Transport, Box<dyn FnOnce() + Send>)> {
-    let stream = agent::daemon::connect_or_start(socket).ok()?;
+fn connect(socket: &std::path::Path, start: bool) -> Option<Conn> {
+    let stream = if start { agent::daemon::connect_or_start(socket) } else { agent::daemon::connect(socket) }.ok()?;
+    let pid = agent::daemon::peer_pid(&stream);
     let closer = stream.try_clone().ok()?;
     let transport = host::Transport::pipes(Box::new(stream.try_clone().ok()?), Box::new(stream));
-    Some((transport, Box::new(move || drop(closer.shutdown(std::net::Shutdown::Both)))))
+    Some((transport, Box::new(move || drop(closer.shutdown(std::net::Shutdown::Both))), pid))
 }
 
-/// A connection to the daemon's named pipe (started if none answers), and what ends it at once.
+/// A connection to the daemon's named pipe (with `start`, started if none answers).
 #[cfg(windows)]
-fn connect(pipe: &std::path::Path) -> Option<(host::Transport, Box<dyn FnOnce() + Send>)> {
-    let pipe = agent::daemon::connect_or_start(pipe).ok()?;
+fn connect(pipe: &std::path::Path, start: bool) -> Option<Conn> {
+    let pipe = if start { agent::daemon::connect_or_start(pipe) } else { agent::daemon::connect(pipe) }.ok()?;
     let closer = pipe.clone();
     let transport = host::Transport::pipes(Box::new(pipe.clone()), Box::new(pipe));
-    Some((transport, Box::new(move || closer.shutdown())))
+    Some((transport, Box::new(move || closer.shutdown()), None))
 }
 
 /// No terminal daemon on other systems (`terminal_daemon_for` never asks for one there).
 #[cfg(not(any(unix, windows)))]
-fn connect(_: &std::path::Path) -> Option<(host::Transport, Box<dyn FnOnce() + Send>)> {
+fn connect(_: &std::path::Path, _: bool) -> Option<Conn> {
     None
 }
 
 /// The saved session (retried briefly while its previous owner's connection is still closing: a killed app's socket
 /// can take a moment to be noticed), else a new one. Blocking.
-fn open_session(socket: &std::path::Path, saved: Option<String>, tokens: &[(Slot, SavedPty)], ws: i64) -> Option<Taken> {
+fn open_session(socket: &Sockets, saved: Option<String>, tokens: &[(Slot, SavedPty)], ws: i64) -> Option<Taken> {
     let mut in_use = false;
     if let Some(session) = saved {
         for attempt in 0..10 {
@@ -192,7 +287,7 @@ fn open_session(socket: &std::path::Path, saved: Option<String>, tokens: &[(Slot
                 Ok(taken) => return Some(taken),
                 Err(Refused::InUse) if attempt < 9 => std::thread::sleep(std::time::Duration::from_millis(100)),
                 Err(Refused::InUse) => in_use = true,
-                Err(Refused::Failed) => break,
+                Err(Refused::Failed | Refused::Mismatch(_)) => break,
             }
         }
         release(&session);
@@ -205,6 +300,11 @@ fn open_session(socket: &std::path::Path, saved: Option<String>, tokens: &[(Slot
             None
         }
     }
+}
+
+/// The line a shell shows in place of an agent whose conversation could not be resumed.
+pub(super) fn lost_conversation_notice() -> String {
+    crate::i18n::tf("Terminal session could not be restored: {}", &[&crate::i18n::t("the conversation could not be resumed; started a new shell")])
 }
 
 pub(super) fn saved_terminals_key(ws: i64) -> String {
@@ -227,8 +327,13 @@ impl Workbench {
         }
     }
 
+    /// The daemon process this window's terminals run on, if it has one.
+    pub(super) fn terminal_daemon_pid(&self) -> Option<u32> {
+        self.persist.term_daemon.as_ref().and_then(|d| d.pid)
+    }
+
     /// The socket of the terminal daemon this window may use: restore on, a local folder, Unix.
-    fn terminal_daemon_for(&self, cx: &App) -> Option<PathBuf> {
+    fn terminal_daemon_for(&self, cx: &App) -> Option<Sockets> {
         if !cfg!(any(unix, windows)) || !cx.global::<Settings>().restore_session || self.remote.host.is_remote() {
             return None;
         }
@@ -247,11 +352,28 @@ impl Workbench {
     /// The session to resume when connecting to `alias` for `path` (the one this window's terminals were kept in), if
     /// no other window of this app has it.
     pub(super) fn claim_remote_session(&mut self, alias: &str, path: Option<&str>) -> Option<String> {
+        // The same host again (Reconnect, a reload): the session this window holds, whatever a folder's key says.
+        if let Some(held) = self.persist.remote_claim.as_ref().map(|c| c.0.clone())
+            && self.folder_alias().as_deref() == Some(alias)
+            && self.remote.host.session().as_deref() == Some(held.as_str())
+        {
+            return Some(held);
+        }
         self.persist.remote_claim = None;
         let saved = self.persist.state.as_ref()?.get(&remote_session_key(alias, path?)).filter(|s| !s.is_empty())?;
         let session = Some(saved).filter(|s| claim(s))?;
         self.persist.remote_claim = Some(Claim(session.clone()));
         Some(session)
+    }
+
+    /// The window is attached to its host: the session is this window's from now on, a new one too (`claim_remote_session` claims
+    /// only a saved one), so another window that finds its id under a folder's key starts its own instead of taking this one over.
+    pub(super) fn claim_attached_session(&mut self) {
+        let Some(session) = self.remote.host.session().filter(|_| self.remote.host.is_remote()) else { return };
+        if self.persist.remote_claim.as_ref().is_some_and(|c| c.0 == session) {
+            return;
+        }
+        self.persist.remote_claim = claim(&session).then(|| Claim(session));
     }
 
     /// Save the panel's terminals for the next start (with `window.restoreSession`; history only with
@@ -267,26 +389,42 @@ impl Workbench {
         let mut active = 0;
         let mut terminals = Vec::new();
         for (ix, t) in self.terminals.iter().enumerate() {
-            if let Some(saved) = t.read(cx).saved(lines) {
+            if let Some(saved) = t.read(cx).saved(lines).map(|saved| self.with_agent(t, saved)) {
                 if ix == self.active_terminal {
                     active = terminals.len();
                 }
                 terminals.push(saved);
             }
         }
+        // An agent still on its way back (its CLI listing its sessions) is saved in its place, so it is never lost meanwhile.
+        if let Some((slot, saved)) = self.pending_agent_revival() {
+            let at = slot.min(terminals.len());
+            if at <= active && !terminals.is_empty() {
+                active += 1;
+            }
+            terminals.insert(at, saved);
+        }
         let session = self.terminal_session();
         // Kept under what the next start reopens: the workspace file when one is open (Recents and a restart reopen
         // that), else the folder.
         let opened = self.roots.workspace.as_ref().map(|w| w.path.clone()).or_else(|| self.root(cx));
-        if let (Conn::Connected { alias }, Some(opened), Some(session)) = (&self.remote.conn, opened, &session)
-            && self.remote.host.is_remote()
-        {
-            let _ = s.set(&remote_session_key(alias, &opened), session);
+        // Also while the link is down: the window still holds that session, and an older value would be resumed at the next start.
+        if let (Some(alias), Some(opened), Some(session)) = (self.folder_alias(), opened, &session) {
+            let _ = s.set(&remote_session_key(&alias, &opened), session);
         }
         let saved = SavedTerminals { version: 1, active, terminals, session };
         if let Some(json) = saved.to_json() {
             let _ = s.set(&saved_terminals_key(ws), &json);
         }
+    }
+
+    /// The window's saved terminals, with what an agent saved by 0.14.0 left out filled in (`settle_legacy_agent`).
+    fn parse_saved_terminals(&self, text: &str, lines: usize) -> Option<SavedTerminals> {
+        let mut saved = SavedTerminals::parse(text, lines)?;
+        for t in &mut saved.terminals {
+            self.settle_legacy_agent(t);
+        }
+        Some(saved)
     }
 
     /// Bring the saved terminals back: the ones still running in the window's session are taken back as they are (in
@@ -298,7 +436,7 @@ impl Workbench {
         }
         let text = self.persist.state.as_ref().and_then(|s| s.get(&saved_terminals_key(ws))).filter(|t| !t.is_empty());
         let lines = cx.global::<Settings>().terminal_persistent_scrollback;
-        let saved = match text.map(|t| SavedTerminals::parse(&t, lines)) {
+        let saved = match text.map(|t| self.parse_saved_terminals(&t, lines)) {
             None => SavedTerminals::default(),
             Some(Some(saved)) => saved,
             Some(None) => {
@@ -338,7 +476,10 @@ impl Workbench {
             host.keep_for(keep_secs);
             let ours = saved.session.is_some() && saved.session == host.session();
             let tokens = if ours { tokens } else { Vec::new() };
-            Some(cx.background_executor().spawn(async move { Some(Taken { daemon: None, back: adopt_all(host.as_ref(), &tokens), in_use: false }) }))
+            Some(cx.background_executor().spawn(async move {
+                let Adopted { back, gone } = adopt_all(host.as_ref(), &tokens);
+                Some(Taken { daemon: None, back, gone, in_use: false, mismatched: None, resumed: false })
+            }))
         } else {
             None
         };
@@ -366,12 +507,15 @@ impl Workbench {
                     this.open_wanted_terminal(window, cx);
                     return;
                 }
-                let (mut back, mut in_use) = (Vec::new(), false);
+                let (mut back, mut gone, mut in_use) = (Vec::new(), Vec::new(), false);
                 if let Some(taken) = taken {
                     if let Some(daemon) = taken.daemon {
                         this.persist.term_daemon = Some(daemon);
                     }
-                    (back, in_use) = (taken.back, taken.in_use);
+                    if let Some(pid) = taken.mismatched {
+                        crate::update_restart::old_daemon::found(pid, cx);
+                    }
+                    (back, gone, in_use) = (taken.back, taken.gone, taken.in_use);
                 }
                 let moved_back: Vec<(usize, host::Pty, u64)> = back
                     .extract_if(.., |(slot, _, _)| matches!(slot, Slot::Moved(_)))
@@ -379,8 +523,10 @@ impl Workbench {
                     .collect();
                 let reconnected = back.len() + moved_back.len();
                 if !saved.terminals.is_empty() {
-                    this.revive_terminals(&saved, back, present, window, cx);
+                    this.revive_terminals(&saved, Adopted { back, gone: gone.clone() }, present, window, cx);
                 }
+                let moved_back =
+                    MovedBack { back: moved_back, gone: gone.iter().filter_map(|s| if let Slot::Moved(ix) = s { Some(*ix) } else { None }).collect() };
                 // Terminals outside the panel waited for the session: place them now, or keep what was taken back for
                 // when their places are restored.
                 match this.persist.pending_moved.take() {
@@ -394,12 +540,30 @@ impl Workbench {
                     let why = crate::i18n::t("another Codeyard window has them; started new shells");
                     this.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::tf("Terminal session could not be restored: {}", &[&why]).into()));
                 }
+                this.report_panel_restored(cx);
                 this.open_wanted_terminal(window, cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The panel's terminals are back (an agent still starting again reports this once it has): an update's old daemon may end
+    /// once every project has (`update_restart::old_daemon`).
+    pub(super) fn report_panel_restored(&self, cx: &mut App) {
+        if self.agent_revival_in_flight() {
+            return;
+        }
+        let socket = self.persist.term_daemon.as_ref().map(|d| d.socket.clone());
+        let path = self.workspace_key(cx).filter(|(host, _)| host.is_none()).map(|(_, path)| path);
+        crate::update_restart::old_daemon::restored(path, crate::update_restart::old_daemon::Part::Panel { daemon: self.terminal_daemon_pid(), socket }, cx);
+    }
+
+    /// The terminals outside the panel are back (`report_panel_restored`).
+    pub(super) fn report_moved_restored(&self, cx: &mut App) {
+        let path = self.workspace_key(cx).filter(|(host, _)| host.is_none()).map(|(_, path)| path);
+        crate::update_restart::old_daemon::restored(path, crate::update_restart::old_daemon::Part::Moved, cx);
     }
 
     /// The terminal asked for while the restore ran: a new one if none came back, else the panel's active one in front.
@@ -417,7 +581,8 @@ impl Workbench {
     }
 
     /// Put the saved terminals in the panel: the ones taken back, the others as new shells.
-    fn revive_terminals(&mut self, saved: &SavedTerminals, mut back: Back, present: Vec<bool>, window: &mut Window, cx: &mut Context<Self>) {
+    fn revive_terminals(&mut self, saved: &SavedTerminals, adopted: Adopted, present: Vec<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        let Adopted { mut back, gone } = adopted;
         let panel_open = self.chrome.panel_open;
         let fallback = self.root(cx);
         for (ix, (t, here)) in saved.terminals.iter().zip(present).enumerate() {
@@ -427,7 +592,9 @@ impl Workbench {
                 self.terminals.push(term);
                 continue;
             }
-            self.revive_as_new_shell(t, here, fallback.clone(), window, cx);
+            // A process not proven gone may still run where it could not be reached.
+            let resumable = t.token.is_none() || gone.contains(&Slot::Panel(ix));
+            self.revive_as_new_shell(t, here && resumable, here, fallback.clone(), window, cx);
         }
         self.active_terminal = saved.active.min(self.terminals.len().saturating_sub(1));
         // Restoring does not open the panel on its own.
@@ -448,17 +615,54 @@ impl Workbench {
         let (host, _) = self.terminal_host();
         let term = cx.new(|cx| crate::terminal::TerminalView::reattached(host, pty, saved, dropped, cx));
         self.adopt_terminal(&term, window, cx);
+        // An agent's terminal is the window's agent again, before anything saves the window's terminals without it.
+        if let Some(agent) = &saved.agent {
+            self.reattach_agent(&term, agent, saved.cwd.as_deref(), window, cx);
+        }
         term
     }
 
-    /// A saved terminal that cannot be taken back: a new shell in its folder (or the workspace folder), its saved
-    /// history shown as output and a line saying what happened.
-    fn revive_as_new_shell(&mut self, t: &SavedTerminal, here: bool, fallback: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// `saved` of `term`, with the agent it runs (if it runs this window's agent) in place of its program and arguments:
+    /// those hold the account's settings and are never saved.
+    pub(super) fn with_agent(&self, term: &Entity<crate::terminal::TerminalView>, saved: SavedTerminal) -> SavedTerminal {
+        match self.agent_ref_for(term).and_then(crate::terminal_session::AgentRef::sanitized) {
+            Some(agent) => SavedTerminal { shell: None, args: None, agent: Some(agent), ..saved },
+            None => saved,
+        }
+    }
+
+    /// A saved terminal that cannot be taken back: an agent with a known conversation resumes it (`resume_saved_agent`) when
+    /// `resumable` (its process is proven gone, and its folder is there); anything else is a new shell in its folder (or the
+    /// workspace folder), its saved history shown as output and a line saying what happened. The shell is a plain terminal: it
+    /// is never saved as the agent it replaces.
+    fn revive_as_new_shell(&mut self, t: &SavedTerminal, resumable: bool, here: bool, fallback: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if resumable && matches!(revive_plan(t), Revive::Resume(_)) && self.resume_saved_agent(t, self.terminals.len(), window, cx) {
+            return;
+        }
+        self.start_shell_for(t, here, fallback, window, cx);
+    }
+
+    /// The new shell of [`revive_as_new_shell`](Self::revive_as_new_shell), last in the panel.
+    pub(in crate::workbench) fn start_shell_for(
+        &mut self,
+        t: &SavedTerminal,
+        here: bool,
+        fallback: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::terminal::TerminalView>> {
         let cwd = if here { t.cwd.clone() } else { fallback };
         let before = self.terminals.len();
         let launch = crate::terminal::Launch { shell: t.shell.clone(), args: t.args.clone(), env: Vec::new(), color: t.color.clone() };
         self.new_terminal_launch(cwd, launch, window, cx);
-        let Some(term) = self.terminals.get(before).cloned() else { return };
+        // An agent that comes back as a shell (or anything that cannot start at the terminal limit) is not revived: an update's
+        // old daemon keeps the only copy (`update_restart::old_daemon`).
+        let term = self.terminals.get(before).cloned();
+        let lost = t.agent.is_some() || t.legacy == crate::terminal_session::Legacy::Lost;
+        if term.is_none() || lost {
+            crate::update_restart::old_daemon::not_revived(cx);
+        }
+        let term = term?;
         let mut shown = String::new();
         if let Some(history) = &t.history {
             shown.push_str(history);
@@ -471,6 +675,9 @@ impl Workbench {
                 &[&crate::i18n::tf("the folder {} no longer exists; started a new shell in the workspace folder", &[&t.cwd.clone().unwrap_or_default()])],
             );
             shown.push_str(&format!("\x1b[2m{status}\x1b[0m\n"));
+        } else if lost {
+            let status = lost_conversation_notice();
+            shown.push_str(&format!("\x1b[2m{status}\x1b[0m\n"));
         }
         term.update(cx, |term, cx| {
             term.icon = t.icon.clone().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
@@ -480,13 +687,14 @@ impl Workbench {
             // Output only: shown in the terminal, never sent to the shell.
             term.append(shown.as_bytes(), cx);
         });
+        Some(term)
     }
 
     /// "Terminal: Clear Saved Terminal History": the saved histories of this folder are removed now (terminals are still
     /// restored; history is saved again at the next save only while `terminal.persistentScrollback` is above 0).
     pub(super) fn clear_saved_terminal_history(&mut self, cx: &mut Context<Self>) {
         let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) else { return };
-        if let Some(mut saved) = s.get(&saved_terminals_key(ws)).and_then(|t| SavedTerminals::parse(&t, 0)) {
+        if let Some(mut saved) = s.get(&saved_terminals_key(ws)).and_then(|t| self.parse_saved_terminals(&t, 0)) {
             for t in &mut saved.terminals {
                 t.history = None;
             }
@@ -499,9 +707,10 @@ impl Workbench {
     }
 
     /// The app is quitting: this window's terminals stay in their session for `terminal.persistentSessionTimeout`
-    /// minutes, for the next start (with 0, they end with the app as when the window is closed).
+    /// minutes, for the next start (with 0, they end with the app as when the window is closed); at least an hour when it
+    /// quits for an update (`update_restart::UPDATE_KEEP`).
     pub fn keep_terminals_for_restart(&mut self, cx: &App) {
-        let secs = cx.global::<Settings>().terminal_persistent_session_timeout * 60;
+        let secs = crate::update_restart::terminal_keep_secs(cx.global::<Settings>().terminal_persistent_session_timeout, cx);
         if secs == 0 || !cx.global::<Settings>().restore_session {
             return;
         }
@@ -520,7 +729,13 @@ impl Workbench {
     /// Use a terminal daemon on `socket` in this window (tests; the app sets it once for every window).
     #[cfg(all(test, unix))]
     pub(crate) fn use_terminal_daemon_for_test(&mut self, socket: PathBuf) {
-        self.persist.term_socket = Some(socket);
+        self.persist.term_socket = Some(Sockets { ours: socket, legacy: None });
+    }
+
+    /// Look for the terminal daemon on `ours`, else on `legacy`, as the app does (tests).
+    #[cfg(all(test, unix))]
+    pub(crate) fn use_terminal_daemons_for_test(&mut self, ours: PathBuf, legacy: PathBuf) {
+        self.persist.term_socket = Some(Sockets { ours, legacy: Some(legacy) });
     }
 }
 

@@ -5,7 +5,33 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.15.0] - Unreleased
+
+### Added
+
+- Projects: the list at the right of the window is now something to work from. Each row has a full-height stripe in the color of what its terminals are doing (white idle, blue running, yellow waiting for you, red failed) and, while running or waiting, how long. Make folders of your own above the host groups, rename, reorder and fold them, and drag projects and folders into place; menus on the header, rows, folders and hosts carry every action, each also in the palette. The list works from the keyboard (arrows, Enter, F2, Alt+Up/Down, Shift+F10), its width can be dragged between 160 and 360 px, and *Projects: Go to Project N* (`workbench.goToProjectAt` with `{"index": n}`, counted from 1) can be bound to any key.
+- Projects: a macOS notification when a terminal of a project out of sight waits for you (an agent's question, a bell, a long command ending), opt-in under *Projects ▸ … ▸ Notifications*, with a per-project *Notify When Waiting* switch.
+- Themes: five more built-in color themes, adapted from MIT-licensed palettes: **Catppuccin Latte**, **Rosé Pine**, **Rosé Pine Dawn** (a warm light theme), **Everforest Dark** (soft green-gray, little blue light) and **Kanagawa Wave**. Like the others they pass every contrast pair as written.
+- File icons: two icon sets drawn for Codeyard, **Codeyard Prism** (`"workbench.iconTheme": "prism"`, filled pages with one color and glyph per kind of file) and **Codeyard Line** (`"line"`, gray outlines with the glyph in color). Both read on light and dark themes and have open and closed folders by purpose; `scripts/drawn_icon_sets.py` draws them.
+- Notifications: a message can carry several buttons, on its card and in the list, whatever its severity; each is a Tab stop with its own name for screen readers. Information and warnings with buttons show as a card instead of status bar text. Pressing a button runs it and removes the message, except Show in Folder, Open File and Retry.
+- Source Control: automatic pull can be turned on where it matters. While `git.autoPull` is off and the branch has commits to pull, a one-time notice (once per session, staying until answered; × means Not Now) offers **Pull Automatically** (sets `git.autoPull` to `always` and pulls right away), **Not Now** and **Don't Ask Again**; the Source Control "…" menu has a checked **Pull Automatically** toggle and the palette *Git: Toggle Auto Pull*. An automatic pull that waits for your changes or commits now says so once in a notice, not only in the sync tooltip.
+
+### Changed
+
+- Restore after an update: Claude, Codex and Antigravity sessions now run on the terminal daemon like other terminals, so an update or a restart takes them back live; one whose process has ended resumes its conversation by id with its own account. After an update terminals are kept for an hour, and every project that was open comes back by itself, those out of sight hidden. Agent arguments and environment are never saved.
+- Git: *Clone Git Repository…* runs `git clone` in a terminal of its own, so it shows progress and asks for passwords and passphrases where you can answer, and opens the clone as a new project instead of replacing the current one.
+- Themes: One Dark, Solarized Dark and Solarized Light showed body text, muted text, line numbers and comments in one color; body text now stands above the rest, and their accents are back closer to the published palettes. Nord uses its own background again, its red reads as red, and keywords no longer blur into comments. Every other theme is unchanged; a test now keeps text above muted text and comments, and diff backgrounds green for added and red for removed lines.
+
+### Fixed
+
+- Codeyard no longer stops at start when the Welcome page lists the last projects of an SSH window: the page read its own window while drawing it.
+- SSH: another folder on the host a project is already on opens as a project of its own over the same connection; a project whose connection dropped or never came up keeps its host and folder and tries again from *Open Recent*; a new terminal session belongs to its own window, so another project never takes it over.
+- Projects: two projects with the same folder name on different hosts show their host in the list.
+- Updating from 0.14.0 takes back the terminals of the running terminal daemon; agent tabs saved by 0.14.0 come back as their agent, with their account, instead of as a bare command.
+- Terminal: ANSI blue, magenta and cyan came straight from three syntax colors, so some themes had two identical ANSI colors (Dracula's blue was green, GitHub's magenta was red, Solarized's magenta was green, Catppuccin's cyan was yellow). Each now takes the theme color with the right hue, or that hue made from the theme's own color; themes that already matched are unchanged.
+- Graph: commits that are not pulled yet were faded twice and row by row, so their lines were fainter than their text and a local branch passing them looked chopped. Their text, nodes and the lines that lead only to them are now drawn at one level, and the lines of your own history stay full where they pass. The yellow "Not pulled yet" line in the hover card and the yellow arrow in the rows are gone (screen readers still hear "not pulled yet"). While the branch is behind, its line is the accent color from the checked-out commit on, instead of taking the upstream's color.
+- Explorer: when a folder holds only another folder, the two share one row ("outer/inner") and anything dropped on it went into the inner folder, so nothing could be dragged into the outer one; each folder name on the row now takes its own drops. Dragging a name moves that folder, and right-clicking a name opens the menu for that folder (so New File… can create in the outer one).
+- Database Manager: a saved connection could be refused as busy for a moment after a terminal started, because the new process briefly shared the lock on the saved connections; it now looks again before calling them busy.
 
 ## [0.14.0] - 2026-12-08
 
@@ -2273,7 +2299,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
-[Unreleased]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
+[0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
 [0.14.0]: https://github.com/doancan/codeyard/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/doancan/codeyard/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/doancan/codeyard/compare/v0.13.0...v0.13.1

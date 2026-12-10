@@ -1,5 +1,5 @@
 //! File and folder icon themes. A theme is a set of real icon files from an open-source icon project (Material Icon Theme,
-//! Catppuccin Icons, vscode-icons, Seti UI), embedded in the app: `scripts/icon-sets.py` picks the icons the common file names,
+//! Catppuccin Icons, vscode-icons, Seti UI) or one of Codeyard's own drawn sets (Prism, Line), embedded in the app: `scripts/icon-sets.py` picks the icons the common file names,
 //! extensions and folder names need and writes `assets/file-icons/<set>/` with the set's mapping `<set>.tsv`
 //! (docs/file-icons.md). This module looks a name up in the mapping and draws the icon.
 
@@ -21,15 +21,21 @@ pub enum IconTheme {
     VsCode,
     /// Seti UI: small single-color file icons, no folder icons.
     Seti,
+    /// Codeyard Prism (drawn for Codeyard): filled pages in one colour per kind of file, a white glyph for the kind.
+    Prism,
+    /// Codeyard Line (drawn for Codeyard): grey outlined pages and folders with the kind's glyph in colour.
+    Line,
     /// No icons, name only.
     None,
 }
 
 /// The order is the picker's order; the first is the default.
-pub const ALL: &[IconTheme] = &[IconTheme::Material, IconTheme::Catppuccin, IconTheme::VsCode, IconTheme::Seti, IconTheme::None];
+pub const ALL: &[IconTheme] =
+    &[IconTheme::Material, IconTheme::Catppuccin, IconTheme::VsCode, IconTheme::Seti, IconTheme::Prism, IconTheme::Line, IconTheme::None];
 
 /// The values the setting accepts: the themes, and the values of the icon sets that were replaced, which read as the default theme.
-pub const ACCEPTED: &[&str] = &["material", "catppuccin", "vscode", "seti", "none", "codeyard", "glyphs", "badges", "colorful", "minimal", "apple"];
+pub const ACCEPTED: &[&str] =
+    &["material", "catppuccin", "vscode", "seti", "prism", "line", "none", "codeyard", "glyphs", "badges", "colorful", "minimal", "apple"];
 
 impl IconTheme {
     pub fn id(self) -> &'static str {
@@ -38,6 +44,8 @@ impl IconTheme {
             IconTheme::Catppuccin => "catppuccin",
             IconTheme::VsCode => "vscode",
             IconTheme::Seti => "seti",
+            IconTheme::Prism => "prism",
+            IconTheme::Line => "line",
             IconTheme::None => "none",
         }
     }
@@ -48,6 +56,8 @@ impl IconTheme {
             IconTheme::Catppuccin => "Catppuccin Icons",
             IconTheme::VsCode => "VS Code Icons",
             IconTheme::Seti => "Seti",
+            IconTheme::Prism => "Codeyard Prism",
+            IconTheme::Line => "Codeyard Line",
             IconTheme::None => crate::i18n::t("None"),
         }
     }
@@ -58,6 +68,8 @@ impl IconTheme {
             IconTheme::Catppuccin => crate::i18n::t("Soft pastel icons that follow the light or dark theme"),
             IconTheme::VsCode => crate::i18n::t("The classic set with the widest coverage of file names"),
             IconTheme::Seti => crate::i18n::t("Small single-color file icons; folders show only their arrow"),
+            IconTheme::Prism => crate::i18n::t("Bold filled pages, one color and glyph for each kind of file"),
+            IconTheme::Line => crate::i18n::t("Quiet gray outlines with a colored glyph for each kind of file"),
             IconTheme::None => crate::i18n::t("Names only"),
         }
     }
@@ -102,15 +114,22 @@ pub(crate) struct SetMap {
 }
 
 /// The sets of the icon files, by directory under `assets/file-icons/`.
-pub(crate) const SETS: [&str; 5] = ["material", "catppuccin-mocha", "catppuccin-latte", "vscode", "seti"];
+pub(crate) const SETS: [&str; 7] = ["material", "catppuccin-mocha", "catppuccin-latte", "vscode", "seti", "prism", "line"];
 
-const TABLES: [&str; 5] = [
+const TABLES: [&str; 7] = [
     include_str!("../assets/file-icons/material.tsv"),
     include_str!("../assets/file-icons/catppuccin-mocha.tsv"),
     include_str!("../assets/file-icons/catppuccin-latte.tsv"),
     include_str!("../assets/file-icons/vscode.tsv"),
     include_str!("../assets/file-icons/seti.tsv"),
+    include_str!("../assets/file-icons/prism.tsv"),
+    include_str!("../assets/file-icons/line.tsv"),
 ];
+
+/// Every embedded file icon: the upstream sets (`file_icons_assets.rs`) and the drawn ones (`file_icons_drawn.rs`).
+pub(crate) fn embedded() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
+    crate::file_icons_assets::FILE_ICONS.iter().chain(crate::file_icons_drawn::DRAWN_ICONS)
+}
 
 /// The asset path of an icon, made once: a few hundred small strings that live as long as the app.
 fn path(set: &str, icon: &str) -> &'static str {
@@ -139,8 +158,8 @@ fn parse(set: &'static str, table: &'static str) -> SetMap {
     map
 }
 
-pub(crate) fn maps() -> &'static [SetMap; 5] {
-    static MAPS: OnceLock<[SetMap; 5]> = OnceLock::new();
+pub(crate) fn maps() -> &'static [SetMap; 7] {
+    static MAPS: OnceLock<[SetMap; 7]> = OnceLock::new();
     MAPS.get_or_init(|| std::array::from_fn(|i| parse(SETS[i], TABLES[i])))
 }
 
@@ -151,6 +170,8 @@ fn active_map(theme: IconTheme, p: &Palette) -> Option<&'static SetMap> {
         IconTheme::Catppuccin => 1 + usize::from(ui::luminance_is_light(p.bg)),
         IconTheme::VsCode => 3,
         IconTheme::Seti => 4,
+        IconTheme::Prism => 5,
+        IconTheme::Line => 6,
         IconTheme::None => return None,
     };
     Some(&maps()[at])
@@ -254,19 +275,19 @@ mod tests {
     /// Every icon a mapping names is embedded, and every embedded icon is named: the generator and the app agree.
     #[test]
     fn the_mappings_and_the_embedded_icons_agree() {
-        let embedded: std::collections::HashSet<&str> = crate::file_icons_assets::FILE_ICONS.iter().map(|(p, _)| *p).collect();
+        let on_board: std::collections::HashSet<&str> = embedded().map(|(p, _)| *p).collect();
         let mut named = std::collections::HashSet::new();
         for map in maps() {
             let pairs = map.folders.values().flat_map(|(a, b)| [*a, *b]).chain(map.folder.iter().flat_map(|(a, b)| [*a, *b]));
             for icon in map.names.values().copied().chain(map.exts.values().copied()).chain(pairs).chain([map.file]) {
-                assert!(embedded.contains(icon), "{icon} is mapped but not embedded");
+                assert!(on_board.contains(icon), "{icon} is mapped but not embedded");
                 named.insert(icon);
             }
         }
-        for icon in &embedded {
+        for icon in &on_board {
             assert!(named.contains(icon), "{icon} is embedded but nothing maps to it");
         }
-        for (path, bytes) in crate::file_icons_assets::FILE_ICONS {
+        for (path, bytes) in embedded() {
             assert!(bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml"), "{path} is not an SVG");
         }
     }
@@ -276,7 +297,7 @@ mod tests {
     fn every_embedded_icon_renders_to_visible_pixels(cx: &mut gpui::TestAppContext) {
         let renderer = cx.update(|cx| cx.svg_renderer());
         let mut failures = Vec::new();
-        for (path, bytes) in crate::file_icons_assets::FILE_ICONS {
+        for (path, bytes) in embedded() {
             match renderer.render_pixmap(bytes, gpui::SvgSize::ScaleFactor(1.)) {
                 Ok(pixmap) if pixmap.data().chunks(4).any(|px| px[3] > 0) => {}
                 Ok(_) => failures.push(format!("{path}: blank")),
@@ -342,6 +363,32 @@ mod tests {
             }
         }
         set(ALL[0]);
+    }
+
+    /// Prism and Line are drawn by `scripts/drawn_icon_sets.py`: 16 px squares of plain shapes (no text, styles or filters, which
+    /// the image loader might not render), covering the common names, with a glyph of their own for each kind of file.
+    #[test]
+    fn the_drawn_sets_are_small_plain_svgs_that_cover_the_common_names() {
+        for (at, set) in [(5, "prism"), (6, "line")] {
+            let m = &maps()[at];
+            assert!(m.file.contains(&format!("file-icons/{set}/")), "{}", m.file);
+            assert!(m.names.len() > 100 && m.exts.len() > 200 && m.folders.len() > 100, "{set}: too few names mapped");
+            for (name, kind) in [("main.rs", "code"), ("Cargo.toml", "package"), ("photo.PNG", "image"), ("notes.md", "markdown"), ("x.lock", "lock")] {
+                assert!(m.file_asset(name).contains(&format!("/{kind}-")), "{set}: {name} -> {}", m.file_asset(name));
+            }
+            assert_ne!(m.file_asset("main.rs"), m.file_asset("main.py"), "{set}: languages differ by colour");
+            assert_ne!(m.folder_asset("src", false), m.folder_asset("whatever", false), "{set}: known folders have a glyph");
+            assert_ne!(m.folder_asset("src", false), m.folder_asset("src", true), "{set}: open and closed folders differ");
+        }
+        let prefix = ["file-icons/prism/", "file-icons/line/"];
+        for (path, bytes) in embedded().filter(|(p, _)| prefix.iter().any(|x| p.starts_with(x))) {
+            let svg = std::str::from_utf8(bytes).unwrap();
+            assert!(svg.contains(r#"viewBox="0 0 16 16""#), "{path}: drawn on a 16 px grid");
+            for banned in ["<text", "<style", "<filter", "<image", "href="] {
+                assert!(!svg.contains(banned), "{path}: {banned} is not allowed");
+            }
+            assert!(bytes.len() < 1500, "{path}: {} bytes; keep drawn icons small", bytes.len());
+        }
     }
 
     #[test]

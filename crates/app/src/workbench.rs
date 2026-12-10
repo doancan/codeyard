@@ -159,8 +159,13 @@ mod codex_store;
 pub(crate) mod panels_glue;
 #[path = "workbench_project_rail.rs"]
 mod project_rail;
+#[path = "project_status.rs"]
+mod project_status;
+#[path = "rail_notify.rs"]
+pub(crate) mod rail_notify;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
+pub use project_rail::rail_menu::*;
 pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};
 pub(crate) use saved_commands::MAX_SAVED_COMMANDS;
 #[path = "workbench_window_title.rs"]
@@ -287,6 +292,8 @@ mod tests_glue;
 mod views_glue;
 #[cfg(test)]
 pub(crate) use testing_glue::DialogView;
+#[path = "workbench_clone.rs"]
+mod clone_glue;
 #[path = "workbench_theme.rs"]
 mod theme_glue;
 #[path = "workbench_transfer.rs"]
@@ -506,6 +513,7 @@ actions!(
         GitPullFrom,
         GitPushTo,
         GitFetchAll,
+        GitToggleAutoPull,
         GitCommitSignedOff,
         GitAddCoAuthor,
         GitAutosquash,
@@ -568,6 +576,15 @@ actions!(
         RemoveSavedCommand,
         ReopenLastProjects,
         GoToProject,
+        NewProjectFolder,
+        RenameProjectFolder,
+        DeleteProjectFolder,
+        MoveProjectFolderUp,
+        MoveProjectFolderDown,
+        MoveProjectToFolder,
+        MoveProjectUp,
+        MoveProjectDown,
+        ProjectNotifyWhenWaiting,
         NewAgentSession,
         ResumeAgentSession,
         AgentSessionActions,
@@ -1227,8 +1244,9 @@ impl Workbench {
             // Terminals in windows of their own or in the editor area belong to this window: they end with it, unless the
             // app is quitting with them kept for the next start (`keep_terminals_for_restart`).
             cx.on_release(|this, cx| {
-                this.close_agent_terminal(cx);
+                // A kept agent runs on like the shells, for the next start to take back.
                 if !this.persist.keeping_terminals {
+                    this.close_agent_terminal(cx);
                     this.close_detached_terminals(cx);
                 }
                 this.close_editor_windows(cx);
@@ -1428,7 +1446,7 @@ impl Workbench {
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
                 zen: None,
-                rail_tick: None,
+                rail: Default::default(),
                 window_bounds: None,
             },
             nav: state_glue::NavState {
@@ -1459,7 +1477,7 @@ impl Workbench {
                 panel_restoring: false,
                 terminal_wanted: false,
                 pending_moved: None,
-                moved_back: Vec::new(),
+                moved_back: Default::default(),
                 keeping_terminals: false,
                 remote_claim: None,
             },
@@ -1469,6 +1487,7 @@ impl Workbench {
                 host,
                 conn: Conn::Local,
                 pending_path: None,
+                wanted_path: None,
                 connection_origin: None,
                 ssh_hosts: host::ssh::list_hosts(),
                 bundle: Arc::new(crate::bundled_agents::discover()),

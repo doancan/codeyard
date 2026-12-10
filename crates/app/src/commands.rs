@@ -127,6 +127,17 @@ macro_rules! registry {
 
 use crate::{editor as ed, input as field, menu, picker, terminal as term, tree, workbench as wb};
 
+/// The action of command `id` with the `args` of its binding in `keybindings.jsonc`: `workbench.goToProjectAt` takes
+/// `{ "index": n }` (1 is the first project; without an index, the first); every other command gets `action_by_id`'s. A
+/// broken index is reported and left out where the file is read (`parse_keybindings`).
+pub fn action_with_args(id: &str, args: Option<&serde_json::Value>) -> Option<Box<dyn Action>> {
+    let index = args.and_then(|a| a.get("index")).and_then(serde_json::Value::as_u64).and_then(|n| usize::try_from(n).ok());
+    match (id, index) {
+        ("workbench.goToProjectAt", Some(index)) => Some(Box::new(wb::GoToProjectAt { index })),
+        _ => action_by_id(id),
+    }
+}
+
 registry! {
     "workbench.openFolder" => wb::OpenFolder,
     "workbench.switchEditor" => wb::SwitchEditor,
@@ -136,6 +147,31 @@ registry! {
     "workbench.nextProjectNeedingMe" => wb::NextProjectNeedingMe,
     "workbench.reopenLastProjects" => wb::ReopenLastProjects,
     "workbench.goToProject" => wb::GoToProject,
+    "workbench.newProjectFolder" => wb::NewProjectFolder,
+    "workbench.goToProjectAt" => wb::GoToProjectAt { index: 1 },
+    "workbench.focusProjectList" => wb::FocusProjectList,
+    "workbench.revealProject" => wb::RevealProject,
+    "workbench.copyProjectPath" => wb::CopyProjectPath,
+    "workbench.closeProject" => wb::CloseProject,
+    "workbench.foldProjectGroup" => wb::FoldProjectGroup,
+    "workbench.foldAllProjectGroups" => wb::FoldAllProjectGroups,
+    "workbench.unfoldAllProjectGroups" => wb::UnfoldAllProjectGroups,
+    "workbench.moveProjectGroupUp" => wb::MoveProjectGroupUp,
+    "workbench.moveProjectGroupDown" => wb::MoveProjectGroupDown,
+    "workbench.projectNotifications" => wb::ProjectNotifications,
+    "projectList.fold" => wb::ProjectListFold,
+    "projectList.unfold" => wb::ProjectListUnfold,
+    "projectList.rename" => wb::ProjectListRename,
+    "projectList.moveUp" => wb::ProjectListMoveUp,
+    "projectList.moveDown" => wb::ProjectListMoveDown,
+    "workbench.renameProjectFolder" => wb::RenameProjectFolder,
+    "workbench.deleteProjectFolder" => wb::DeleteProjectFolder,
+    "workbench.moveProjectFolderUp" => wb::MoveProjectFolderUp,
+    "workbench.moveProjectFolderDown" => wb::MoveProjectFolderDown,
+    "workbench.moveProjectToFolder" => wb::MoveProjectToFolder,
+    "workbench.moveProjectUp" => wb::MoveProjectUp,
+    "workbench.moveProjectDown" => wb::MoveProjectDown,
+    "workbench.projectNotifyWhenWaiting" => wb::ProjectNotifyWhenWaiting,
     "agents.newSession" => wb::NewAgentSession,
     "agents.resumeSession" => wb::ResumeAgentSession,
     "agents.sessionActions" => wb::AgentSessionActions,
@@ -386,6 +422,7 @@ registry! {
     "git.pullFrom" => wb::GitPullFrom,
     "git.pushTo" => wb::GitPushTo,
     "git.fetchAll" => wb::GitFetchAll,
+    "git.toggleAutoPull" => wb::GitToggleAutoPull,
     "git.commitSignedOff" => wb::GitCommitSignedOff,
     "git.addCoAuthor" => wb::GitAddCoAuthor,
     "git.autosquash" => wb::GitAutosquash,

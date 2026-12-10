@@ -8,6 +8,8 @@ use std::path::PathBuf;
 mod launch;
 #[path = "workbench_agent_library.rs"]
 mod library;
+#[path = "workbench_agent_revive.rs"]
+mod revive;
 #[path = "workbench_agent_usage.rs"]
 mod usage;
 pub(super) use launch::AgentPick;
@@ -19,6 +21,7 @@ use crate::{
     i18n::{t, tf},
     menu::MenuItem,
     terminal::Launch,
+    terminal_session::AgentRef,
 };
 
 const PROFILE_BUTTON: &str = "agent-account-picker";
@@ -54,6 +57,17 @@ pub(super) struct AgentPanel {
     usage: usage::UsageCache,
     transferring: bool,
     handoff: Option<library::Handoff>,
+    /// The terminal of the agent that ended last: an agent started again (an account switch, a handoff) takes its place in
+    /// the terminal limit while it is still open (`apply_agent_profile` lets go of `terminal`, not of this).
+    ended: Option<gpui::WeakEntity<TerminalView>>,
+    /// A restart's Codex or Antigravity agent waiting for its CLI's list of sessions before it is resumed (saved meanwhile).
+    pending_revival: Option<revive::Revival>,
+    /// The sessions listed in place of the CLI's answer (tests).
+    #[cfg(test)]
+    test_listing: Option<Result<Vec<Session>, String>>,
+    /// Started in place of the installed CLI (tests).
+    #[cfg(test)]
+    test_cli: Option<PathBuf>,
 }
 
 /// The account a project's agent session runs on (the project rail reads its limits).
@@ -67,8 +81,18 @@ struct Running {
     _observer: Subscription,
     _history: Option<gpui::Task<()>>,
     conversation: bool,
-    known_sessions: Option<HashSet<String>>,
+    known_sessions: NewSession,
     antigravity: Option<AntigravityRun>,
+}
+
+/// How a Codex or Antigravity agent's conversation is found (Claude's id is known when it starts).
+enum NewSession {
+    /// Not looked for: known, or no longer to be told apart.
+    Off,
+    /// The next list of sessions holds only ones the agent did not start (an agent taken back after a restart).
+    Seed,
+    /// The sessions there were when the agent started.
+    Known(HashSet<String>),
 }
 
 enum AntigravityRun {
@@ -82,6 +106,8 @@ struct AgentLaunch {
     lock: File,
     start: Start,
     antigravity: Option<AntigravityRun>,
+    /// A restart's agent: its saved place in the panel, and the shell to open there if it cannot start.
+    revival: Option<revive::Revival>,
 }
 
 enum Start {
@@ -100,6 +126,11 @@ pub(super) fn profile_label(profile: u32) -> String {
     }
 }
 
+/// An agent terminal's name: the CLI and its account.
+fn agent_title(provider: Provider, profile: u32) -> String {
+    if provider.uses_local_profiles() { format!("{} · {}", provider.label(), profile_label(profile)) } else { provider.label().to_owned() }
+}
+
 fn mode_label(mode: HistoryMode) -> &'static str {
     match mode {
         HistoryMode::Private => t("Private sessions"),
@@ -113,6 +144,46 @@ fn profile_key(project: &Project) -> String {
 
 fn profile_count_key(provider: Provider) -> String {
     format!("agents.{}.accounts", provider.key())
+}
+
+/// The conversation a Codex or Antigravity agent started, once the CLI lists it: the one session that appeared since the
+/// agent started (`watch`, the sessions then) becomes `selected` and `true` is returned. With more than one new session
+/// (another of this account and folder started too) which is the agent's cannot be told: none is taken and the search ends,
+/// so a restart never resumes another agent's conversation.
+fn started_session(watch: &mut NewSession, selected: &mut Option<String>, sessions: &[Session]) -> bool {
+    let after: Vec<String> = sessions.iter().map(|session| session.id.clone()).collect();
+    let before = match watch {
+        NewSession::Off => return false,
+        NewSession::Seed => {
+            *watch = NewSession::Known(after.into_iter().collect());
+            return false;
+        }
+        NewSession::Known(before) => before,
+    };
+    let new = after.iter().filter(|id| !before.contains(*id)).count();
+    let before: Vec<String> = before.iter().cloned().collect();
+    match crate::terminal_session::agent_ref::new_session_id(&before, &after) {
+        Some(id) => {
+            *selected = Some(id);
+            *watch = NewSession::Off;
+            true
+        }
+        None => {
+            if new > 1 {
+                *watch = NewSession::Off;
+            }
+            false
+        }
+    }
+}
+
+/// How many accounts `provider` has (saved when one is added).
+fn stored_profile_count(db: Option<&State>, provider: Provider) -> u32 {
+    if !provider.uses_local_profiles() {
+        return 1;
+    }
+    let default = if provider == Provider::Antigravity { 1 } else { 2 };
+    db.and_then(|db| db.get(&profile_count_key(provider))).and_then(|n| n.parse().ok()).unwrap_or(default).clamp(default, MAX_PROFILES)
 }
 
 impl Workbench {
@@ -236,12 +307,7 @@ impl Workbench {
         state.project = project;
         state.message = None;
         let persistence = self.persist.state.as_ref();
-        state.profile_count = if provider.uses_local_profiles() {
-            let default = if provider == Provider::Antigravity { 1 } else { 2 };
-            persistence.and_then(|db| db.get(&profile_count_key(provider))).and_then(|n| n.parse().ok()).unwrap_or(default).clamp(default, MAX_PROFILES)
-        } else {
-            1
-        };
+        state.profile_count = stored_profile_count(persistence, provider);
         if let Some(project) = &state.project {
             let key = project.state_key();
             state.mode = if state.provider == Provider::Claude && persistence.and_then(|db| db.get(&format!("{key}.history"))).as_deref() == Some("shared") {
@@ -282,20 +348,19 @@ impl Workbench {
                 state.loading = false;
                 match result {
                     Ok((sessions, recoverable)) => {
-                        if let Some(known) = state.running.as_mut().and_then(|run| run.known_sessions.as_mut())
-                            && let Some(newest) = sessions.iter().find(|session| !known.contains(&session.id))
-                        {
-                            state.selected = Some(newest.id.clone());
-                            if let Some(run) = &mut state.running {
-                                run.known_sessions = None;
-                            }
-                        }
+                        let run = state.running.as_mut();
+                        let found = run.is_some_and(|run| started_session(&mut run.known_sessions, &mut state.selected, &sessions));
                         state.sessions = sessions;
                         state.recoverable = recoverable;
+                        // Saved with its terminal at once: a restart needs it to find the conversation again.
+                        if found {
+                            this.persist_terminals(cx);
+                            this.persist_moved_terminals(cx);
+                        }
                     }
                     Err(error) => state.message = Some(tf("Could not read {0} sessions: {1}", &[&state.provider.label(), &error])),
                 }
-                if state.rescan_pending {
+                if this.chrome.agents.rescan_pending {
                     this.refresh_agent_sessions(cx);
                 } else {
                     cx.notify();
@@ -536,6 +601,11 @@ impl Workbench {
     }
 
     fn start_agent(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_agent_as(start, None, window, cx);
+    }
+
+    /// [`start_agent`](Self::start_agent), for a restart's agent when `revival` is given.
+    fn start_agent_as(&mut self, start: Start, revival: Option<revive::Revival>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.chrome.agents;
         if state.running.is_some()
             || state.transferring
@@ -545,8 +615,17 @@ impl Workbench {
             return;
         }
         let Some(project) = state.project.clone() else { return };
+        // Before an account is switched or a login begun for a terminal that cannot open.
+        if !self.replaces_agent_terminal(cx) && self.terminal_cap_reached(cx) {
+            return;
+        }
+        let state = &self.chrome.agents;
         let provider = project.provider;
-        let Some(executable) = provider.executable() else {
+        #[cfg(test)]
+        let found = state.test_cli.clone().or_else(|| provider.executable());
+        #[cfg(not(test))]
+        let found = provider.executable();
+        let Some(executable) = found else {
             self.agent_problem(tf("{} is not installed or could not be found on this computer.", &[&provider.label()]), cx);
             return;
         };
@@ -559,13 +638,14 @@ impl Workbench {
                 return;
             }
         };
-        let mut launch = AgentLaunch { project, executable, lock, start, antigravity: None };
+        let mut launch = AgentLaunch { project, executable, lock, start, antigravity: None, revival };
         if provider != Provider::Antigravity || !provider.uses_local_profiles() {
             self.launch_agent(launch, window, cx);
             return;
         }
 
         self.chrome.agents.transferring = true;
+        let revival = launch.revival.clone();
         let operation = cx.background_executor().spawn(async move {
             let accounts = launch.project.antigravity_accounts();
             let run = match launch.start {
@@ -578,26 +658,50 @@ impl Workbench {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = operation.await;
-            this.update_in(cx, |this, window, cx| {
-                let state = &mut this.chrome.agents;
-                if !state.transferring || state.provider != Provider::Antigravity {
-                    return;
-                }
-                state.transferring = false;
-                match result {
-                    Ok(launch) if state.project.as_ref() == Some(&launch.project) => this.launch_agent(launch, window, cx),
-                    Ok(_) => cx.notify(),
-                    Err(error) => this.agent_problem(tf("Could not open the Antigravity account: {}", &[&error]), cx),
-                }
-            })
-            .ok();
+            this.update_in(cx, |this, window, cx| this.antigravity_ready(result, revival, window, cx)).ok();
         })
         .detach();
         cx.notify();
     }
 
+    /// The Antigravity account is the active one (or could not be made so): the agent starts. A restart's agent that does not
+    /// start leaves a shell in its place that says so.
+    fn antigravity_ready(&mut self, result: std::io::Result<AgentLaunch>, revival: Option<revive::Revival>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &mut self.chrome.agents;
+        let ours = state.transferring && state.provider == Provider::Antigravity;
+        if ours {
+            state.transferring = false;
+        }
+        // A restart's agent found in another folder or connection than the window has now leaves nothing here: not the agent,
+        // nor a shell in its place.
+        if revival.as_ref().is_some_and(|r| !self.revival_here(r)) {
+            crate::update_restart::old_daemon::not_revived(cx);
+            return cx.notify();
+        }
+        let state = &mut self.chrome.agents;
+        let landed = match result {
+            Ok(launch) if ours && state.project.as_ref() == Some(&launch.project) => {
+                self.launch_agent(launch, window, cx);
+                self.chrome.agents.running.is_some()
+            }
+            Err(error) if ours => {
+                self.agent_problem(tf("Could not open the Antigravity account: {}", &[&error]), cx);
+                false
+            }
+            _ => false,
+        };
+        let reviving = revival.is_some();
+        if !landed && let Some(revival) = revival {
+            self.revive_lost_agent(&revival, window, cx);
+        }
+        if reviving {
+            self.report_panel_restored(cx);
+        }
+        cx.notify();
+    }
+
     fn launch_agent(&mut self, launch: AgentLaunch, window: &mut Window, cx: &mut Context<Self>) {
-        let AgentLaunch { project, executable, lock, start, antigravity } = launch;
+        let AgentLaunch { project, executable, lock, start, antigravity, revival } = launch;
         let state = &self.chrome.agents;
         let provider = project.provider;
         let (profile, mode) = (state.profile, state.mode);
@@ -621,8 +725,11 @@ impl Workbench {
         };
         let conversation = !matches!(start, Start::SignIn | Start::AddAccount);
         let status_line = conversation.then(|| usage::status_line(&project, profile)).flatten();
-        let known_sessions = (provider != Provider::Claude && conversation && !matches!(start, Start::Resume(_)))
-            .then(|| state.sessions.iter().map(|session| session.id.clone()).collect());
+        let known_sessions = if provider != Provider::Claude && conversation && !matches!(start, Start::Resume(_)) {
+            NewSession::Known(state.sessions.iter().map(|session| session.id.clone()).collect())
+        } else {
+            NewSession::Off
+        };
         let (args, selected) = if provider != Provider::Claude {
             let mut args = Vec::new();
             if provider == Provider::Codex {
@@ -694,27 +801,44 @@ impl Workbench {
         };
         let launch = Launch { shell: Some(executable.to_string_lossy().into_owned()), args: Some(args), env, color: None };
         let cwd = ui::local_path(&project.folder);
-        let host = self.remote.host.clone();
-        let terminal = cx.new(|cx| TerminalView::new_with(host, Some(cwd), launch, cx));
-        let observer = cx.observe_in(&terminal, window, |this, terminal, window, cx| {
-            let view = terminal.read(cx);
-            if view.has_exited() || view.launch_failed() {
-                this.agent_terminal_finished(view.exit_code() == Some(0), window, cx);
-            } else if this.chrome.agents.stopping && view.pty_handle().is_some() {
-                view.kill();
+        // A conversation runs on the terminal daemon when the window has a session there, like a shell, so quitting the app
+        // leaves it running for the next start. A sign-in does not: what it finishes with (an Antigravity login) lives here.
+        let (host, keep) = if conversation { self.terminal_host() } else { (self.remote.host.clone(), false) };
+        // An account switch or a handoff starts the agent again while its ended terminal is still listed: that one does not count.
+        if !self.replaces_agent_terminal(cx) && self.terminal_cap_reached(cx) {
+            return;
+        }
+        let terminal = self.start_terminal_on(host, keep, Some(cwd), launch, window, cx);
+        terminal.update(cx, |t, _| {
+            // What it runs is saved as the agent (`agent_ref_for`), never as the CLI with its account's arguments.
+            t.forget_program();
+            if !conversation {
+                t.mark_transient();
             }
         });
+        let observer = Self::observe_agent_terminal(&terminal, window, cx);
         let history = conversation.then(|| Self::watch_agent_history(&project, profile, mode, selected.as_deref(), cx));
         let state = &mut self.chrome.agents;
+        state.ended = None;
         state.selected = selected;
         state.message = None;
         state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation, known_sessions, antigravity });
         state.terminal = Some(terminal.clone());
         // In the panel's terminal list like any other, named after the agent and its account.
-        let name = if provider.uses_local_profiles() { format!("{} · {}", provider.label(), profile_label(profile)) } else { provider.label().to_owned() };
-        terminal.update(cx, |t, _| t.set_fixed_title(name));
-        self.adopt_terminal(&terminal, window, cx);
+        terminal.update(cx, |t, _| t.set_fixed_title(agent_title(provider, profile)));
+        // A restart's agent takes its saved place, and leaves the panel, its tab and the focus as they were.
+        if let Some(slot) = revival.map(|r| r.slot) {
+            let at = slot.min(self.terminals.len());
+            if at <= self.active_terminal && !self.terminals.is_empty() {
+                self.active_terminal += 1;
+            }
+            self.terminals.insert(at, terminal);
+            self.persist_terminals(cx);
+            return cx.notify();
+        }
         self.terminals.push(terminal.clone());
+        // Saved right away, with the conversation it runs (a Codex or Antigravity id is saved again once it is known).
+        self.persist_terminals(cx);
         self.active_terminal = self.terminals.len() - 1;
         self.chrome.panel_open = true;
         self.chrome.bottom = Bottom::Terminal;
@@ -722,9 +846,43 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Whether the last agent's ended terminal is still open (in the panel, an editor group or a window of its own): a new
+    /// agent takes its place in the limit.
+    fn replaces_agent_terminal(&self, cx: &App) -> bool {
+        let open = |t: &Entity<TerminalView>| self.terminals.contains(t) || self.in_editor_area(t) || self.chrome.detached.iter().any(|d| d.term == *t);
+        self.chrome.agents.ended.as_ref().and_then(gpui::WeakEntity::upgrade).is_some_and(|t| t.read(cx).has_exited() && open(&t))
+    }
+
+    /// `term` was closed: an agent started again no longer takes its place in the terminal limit.
+    pub(super) fn agent_terminal_closed(&mut self, term: &Entity<TerminalView>) {
+        if self.chrome.agents.ended.as_ref().is_some_and(|e| e == &term.downgrade()) {
+            self.chrome.agents.ended = None;
+        }
+    }
+
+    /// Watch an agent's terminal: its end finishes the agent's run (account switches, handoffs), and a stop ends it.
+    fn observe_agent_terminal(terminal: &Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        cx.observe_in(terminal, window, |this, terminal, window, cx| {
+            let view = terminal.read(cx);
+            if view.has_exited() || view.launch_failed() {
+                this.agent_terminal_finished(view.exit_code() == Some(0), window, cx);
+            } else if this.chrome.agents.stopping && view.pty_handle().is_some() {
+                view.kill();
+            }
+        })
+    }
+
     fn agent_terminal_finished(&mut self, success: bool, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.chrome.agents;
         let Some(running) = state.running.take() else { return };
+        // It is a plain terminal from now on: saved without the agent.
+        if let Some(terminal) = state.terminal.clone() {
+            state.ended = Some(terminal.downgrade());
+            terminal.update(cx, |t, _| t.set_saved_agent(None));
+        }
+        self.persist_terminals(cx);
+        self.persist_moved_terminals(cx);
+        let state = &mut self.chrome.agents;
         let conversation = running.conversation;
         state.stopping = false;
         if running.antigravity.is_some() {
@@ -848,16 +1006,89 @@ impl Workbench {
         }
     }
 
-    pub(super) fn close_agent_terminal(&mut self, cx: &App) {
+    pub(super) fn close_agent_terminal(&mut self, cx: &mut App) {
         let state = &mut self.chrome.agents;
         if let Some(terminal) = state.terminal.take() {
             terminal.read(cx).kill();
         }
+        // A restart's agent still on its way back belonged to this folder: it does not start in the next one.
+        if state.pending_revival.take().is_some() {
+            crate::update_restart::old_daemon::not_revived(cx);
+        }
+        state.ended = None;
         state.running = None;
         state.stopping = false;
         state.switch_to = None;
         state.handoff = None;
         state.transferring = false;
+    }
+
+    /// What to save of `term` when it runs this window's agent conversation: the CLI, account, history and conversation id.
+    pub(super) fn agent_ref_for(&self, term: &Entity<TerminalView>) -> Option<AgentRef> {
+        let state = &self.chrome.agents;
+        state.running.as_ref().filter(|run| run.conversation)?;
+        let project = state.project.as_ref().filter(|_| state.terminal.as_ref() == Some(term))?;
+        Some(AgentRef {
+            provider: project.provider.key().to_owned(),
+            profile: state.profile,
+            mode: state.mode.key().to_owned(),
+            session_id: state.selected.clone(),
+        })
+    }
+
+    /// `term`, taken back from the terminal daemon after a restart, runs the agent `agent` started in `cwd`: it is this
+    /// window's agent again, as when it was started (its project, account and conversation, the project lock, its end
+    /// observed, its history watched). Nothing is started or typed. Left a plain terminal when another agent already runs
+    /// here or the project cannot be opened or locked.
+    pub(super) fn reattach_agent(&mut self, term: &Entity<TerminalView>, agent: &AgentRef, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.chrome.agents;
+        if state.running.is_some() || state.transferring || self.remote.host.is_remote() {
+            return;
+        }
+        let Some((folder, project, mode)) = self.saved_agent_project(agent, cwd) else { return };
+        let Ok(lock) = project.lock() else { return };
+        let (provider, profile) = (project.provider, agent.profile);
+        // Its account was made the active one when it started; only the refresh at its end is left to do.
+        let antigravity =
+            (provider == Provider::Antigravity && provider.uses_local_profiles()).then(|| AntigravityRun::Session(project.antigravity_accounts(), profile));
+        let observer = Self::observe_agent_terminal(term, window, cx);
+        let history = Some(Self::watch_agent_history(&project, profile, mode, agent.session_id.as_deref(), cx));
+        // Its id not known yet: one that appears after the sessions listed now is its own.
+        let known_sessions = if provider != Provider::Claude && agent.session_id.is_none() { NewSession::Seed } else { NewSession::Off };
+        self.select_saved_agent(folder, project, profile, mode, cx);
+        let state = &mut self.chrome.agents;
+        state.selected = agent.session_id.clone();
+        state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation: true, known_sessions, antigravity });
+        state.terminal = Some(term.clone());
+        self.refresh_agent_sessions(cx);
+    }
+
+    /// Start a conversation the way the New Terminal menu does, with `executable` in place of the CLI (tests).
+    #[cfg(test)]
+    pub(super) fn launch_test_agent(&mut self, executable: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.chrome.agents.project.clone() else { return };
+        let lock = project.lock().expect("the project is not locked");
+        self.launch_agent(AgentLaunch { project, executable, lock, start: Start::New, antigravity: None, revival: None }, window, cx);
+    }
+
+    /// Start agents again with `executable` in place of the CLI (tests).
+    #[cfg(test)]
+    pub(super) fn use_test_cli(&mut self, executable: PathBuf) {
+        self.chrome.agents.test_cli = Some(executable);
+    }
+
+    /// The running agent conversation's terminal and what is saved of it (tests).
+    #[cfg(test)]
+    pub(super) fn agent_run_for_test(&self) -> Option<(Entity<TerminalView>, AgentRef)> {
+        let term = self.chrome.agents.terminal.clone()?;
+        let agent = self.agent_ref_for(&term)?;
+        Some((term, agent))
+    }
+
+    /// The ids of the sessions the Agents panel lists (tests).
+    #[cfg(test)]
+    pub(super) fn agent_session_ids_for_test(&self) -> Vec<String> {
+        self.chrome.agents.sessions.iter().map(|session| session.id.clone()).collect()
     }
 
     fn open_agent_menu(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -917,6 +1148,159 @@ impl Workbench {
             menu.menu.update(cx, |menu, _| menu.set_anchor(gpui::Corner::TopRight));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn two_codex_sessions_started_at_once_take_neither_id() {
+    let rows = |ids: &[&str]| ids.iter().map(|id| Session { id: (*id).into(), title: String::new(), path: None }).collect::<Vec<_>>();
+    let start = || NewSession::Known(HashSet::from(["old".to_owned()]));
+    // Each of two agents (two windows, the same account and folder) sees both new sessions: neither takes one.
+    let (mut watch, mut selected) = (start(), None);
+    assert!(!started_session(&mut watch, &mut selected, &rows(&["old"])), "nothing new yet");
+    assert!(matches!(watch, NewSession::Known(_)), "still looking");
+    assert!(!started_session(&mut watch, &mut selected, &rows(&["mine", "theirs", "old"])));
+    assert!(matches!(watch, NewSession::Off) && selected.is_none(), "the search ends without an id");
+    // Alone, the new session is the agent's.
+    let (mut watch, mut selected) = (start(), None);
+    assert!(started_session(&mut watch, &mut selected, &rows(&["mine", "old"])));
+    assert!(matches!(watch, NewSession::Off) && selected.as_deref() == Some("mine"));
+}
+
+/// An agent taken back after a restart before its id was known: the sessions listed first are the ones it did not start
+/// (those made while the app was away stay unknown), and the one that appears after them is its own.
+#[cfg(test)]
+#[test]
+fn a_taken_back_agent_finds_a_session_it_starts_later() {
+    let rows = |ids: &[&str]| ids.iter().map(|id| Session { id: (*id).into(), title: String::new(), path: None }).collect::<Vec<_>>();
+    let (mut watch, mut selected) = (NewSession::Seed, None);
+    assert!(!started_session(&mut watch, &mut selected, &rows(&["old", "while-away"])), "the first list only sets what is known");
+    assert!(started_session(&mut watch, &mut selected, &rows(&["mine", "old", "while-away"])));
+    assert_eq!(selected.as_deref(), Some("mine"));
+}
+
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn a_codex_agent_taken_back_without_an_id_looks_for_it(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("agent-seed-data");
+    let dir = crate::qa_workbench_tests::project("agent-seed");
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.new_terminal_launch(None, Launch::default(), window, cx);
+        let term = wb.terminals[0].clone();
+        let agent = AgentRef { provider: "codex".into(), profile: 0, mode: "private".into(), session_id: None };
+        wb.reattach_agent(&term, &agent, Some(&ui::local_path(&dir)), window, cx);
+        let run = wb.chrome.agents.running.as_ref().expect("the window's agent again");
+        assert!(matches!(run.known_sessions, NewSession::Seed));
+    });
+}
+
+/// At the terminal limit, switching the running agent's account (shared history) starts it again on the other account, in
+/// place of its ended terminal, as before there was a limit.
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn an_account_switch_at_the_terminal_limit_starts_the_agent_again(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("agent-switch-limit-data");
+    let dir = crate::qa_workbench_tests::project("agent-switch-limit");
+    let cli = data.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        // Output-only terminals fill the limit without starting processes.
+        for _ in 1..crate::terminal_session::MAX_TERMINALS {
+            let host = wb.remote.host.clone();
+            let term = cx.new(|cx| TerminalView::output_only(host, "output".into(), cx));
+            wb.terminals.push(term);
+        }
+        wb.open_agents(cx);
+        wb.select_agent_history(HistoryMode::Shared, cx);
+        wb.chrome.agents.test_cli = Some(cli.clone());
+        wb.launch_test_agent(cli.clone(), window, cx);
+        assert_eq!(wb.terminals.len(), crate::terminal_session::MAX_TERMINALS);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs", |cx| {
+        wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some()))
+    });
+    // The conversation is in the shared history, so the other account can continue it.
+    wb.update(cx, |wb, _| {
+        let state = &wb.chrome.agents;
+        let id = state.selected.clone().unwrap();
+        let transcript = state.project.as_ref().unwrap().watch_paths(0, HistoryMode::Shared, Some(&id))[1].1.clone();
+        std::fs::write(transcript, "").unwrap();
+    });
+    // What the confirmed "Switch account" question does.
+    wb.update(cx, |wb, cx| {
+        wb.chrome.agents.switch_to = Some(1);
+        wb.stop_agent_terminal(cx);
+    });
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        10,
+        "the agent runs again on the other account",
+        |cx| {
+            wb.read_with(cx, |wb, cx| {
+                let s = &wb.chrome.agents;
+                format!(
+                    "running {} profile {} mode {:?} selected {:?} switch {:?} stopping {} message {:?} terminals {} exited {:?} ended {}",
+                    s.running.is_some(),
+                    s.profile,
+                    s.mode,
+                    s.selected,
+                    s.switch_to,
+                    s.stopping,
+                    s.message,
+                    wb.terminals.len(),
+                    s.terminal.as_ref().map(|t| t.read(cx).has_exited()),
+                    s.ended.is_some()
+                )
+            })
+        },
+        |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(300));
+            wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_some() && wb.chrome.agents.profile == 1)
+        },
+    );
+}
+
+/// At the terminal limit, an agent started again (an account switch, a handoff) takes the place of its own ended terminal.
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn an_agent_started_again_at_the_limit_takes_its_ended_terminals_place(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("agent-limit-data");
+    let dir = crate::qa_workbench_tests::project("agent-limit");
+    let cli = data.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        // Output-only terminals fill the limit without starting processes.
+        for _ in 1..crate::terminal_session::MAX_TERMINALS {
+            let host = wb.remote.host.clone();
+            let term = cx.new(|cx| TerminalView::output_only(host, "output".into(), cx));
+            wb.terminals.push(term);
+        }
+        wb.open_agents(cx);
+        wb.launch_test_agent(cli.clone(), window, cx);
+        assert_eq!(wb.terminals.len(), crate::terminal_session::MAX_TERMINALS);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs", |cx| {
+        wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some()))
+    });
+    wb.update(cx, |wb, cx| wb.agent_terminal().unwrap().read(cx).kill());
+    crate::qa_integration_tests::wait_ticking(cx, "the agent ended", |cx| wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_none()));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.launch_test_agent(cli.clone(), window, cx);
+        assert!(wb.chrome.agents.running.is_some(), "the agent starts again");
+        // A plain terminal still cannot open.
+        assert!(wb.spawn_terminal(None, Launch::default(), window, cx).is_none());
+    });
 }
 
 #[cfg(test)]

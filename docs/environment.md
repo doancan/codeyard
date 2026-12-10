@@ -77,6 +77,8 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_TEST_BACKEND` | Selects the source container backend in the bind-import tests. Defaults to `shared` and also accepts `dedicated`. |
 | `CODEYARD_TEST_LARGE_VOLUME` | Set to `1` for the volume import test to transfer a volume containing a file larger than 2 GiB. |
 | `CODEYARD_TEST_MMAP_PROBE` | Path to the optional guest executable built from `runtime/testdata/bind-mmap`. The file-bind import test runs it to check memory-mapped writes. |
+| `CODEYARD_TEST_OLD_DAEMON` | Test hook: set by `crates/app/src/workbench_term_daemon_tests.rs` when it reruns its own binary as a stand-in for the terminal daemon of an earlier version; the socket path that stand-in listens on. Ordinary runs do not read it. |
+| `CODEYARD_TEST_OLD_DAEMON_REFUSING` | Test hook: with `CODEYARD_TEST_OLD_DAEMON`, a second socket path on which the stand-in answers every hello with a protocol version mismatch. Ordinary runs do not read it. |
 | `CODEYARD_TEST_LEADER_EXITS` | Test hook (Windows): set by `crates/agent/src/proc_windows_tests.rs` for its task-leader fixture, which then exits right after starting the grandchild. Ordinary runs do not read it. |
 | `CODEYARD_TERMINAL_FIXTURE` | Test hook (Windows): set by the terminal tests in `crates/app/src/qa_integration_tests.rs` when they start the test binary in a terminal as `terminal_fixture_cat_v`, what `stty size` or `printf` and `cat -v` do in a POSIX shell: `size:<tag>` or a private mode such as `1000`. Ordinary runs do not read it. |
 | `CODEYARD_FUZZ_SEED` | Change the seed of those tests to explore other inputs; a failure prints the seed and round to rerun. |

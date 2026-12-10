@@ -2216,12 +2216,11 @@ impl AppContext for App {
     where
         T: 'static,
     {
-        let window = self
-            .windows
-            .get(window.id)
-            .context("window not found")?
-            .as_deref()
-            .expect("attempted to read a window that is already on the stack");
+        // Codeyard patch: a read from inside the window's own update is a bug, caught loudly in debug builds; a release build
+        // returns an error (callers skip that window) instead of aborting the whole app.
+        let window = self.windows.get(window.id).context("window not found")?.as_deref();
+        debug_assert!(window.is_some(), "attempted to read a window that is already on the stack");
+        let window = window.context("attempted to read a window that is already on the stack")?;
 
         let root_view = window.root.clone().unwrap();
         let view = root_view

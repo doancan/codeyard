@@ -18,6 +18,100 @@ fn is_dark(p: &Palette) -> bool {
     0.2126 * l(16) + 0.7152 * l(8) + 0.0722 * l(0) < 128.
 }
 
+/// Hue (degrees), saturation and lightness of a colour (HSL).
+fn hsl(c: u32) -> (f32, f32, f32) {
+    let [r, g, b] = [16, 8, 0].map(|s| ((c >> s) & 0xff) as f32 / 255.);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.;
+    let d = max - min;
+    if d == 0. {
+        return (0., 0., l);
+    }
+    let s = d / (1. - (2. * l - 1.).abs());
+    let h = if max == r {
+        60. * ((g - b) / d).rem_euclid(6.)
+    } else if max == g {
+        60. * ((b - r) / d + 2.)
+    } else {
+        60. * ((r - g) / d + 4.)
+    };
+    (h, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
+    let c = (1. - (2. * l - 1.).abs()) * s;
+    let x = c * (1. - ((h / 60.).rem_euclid(2.) - 1.).abs());
+    let (r, g, b) = match (h / 60.) as u32 % 6 {
+        0 => (c, x, 0.),
+        1 => (x, c, 0.),
+        2 => (0., c, x),
+        3 => (0., x, c),
+        4 => (x, 0., c),
+        _ => (c, 0., x),
+    };
+    let m = l - c / 2.;
+    let ch = |v: f32| ((v + m) * 255.).round().clamp(0., 255.) as u32;
+    ch(r) << 16 | ch(g) << 8 | ch(b)
+}
+
+fn hue_distance(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs() % 360.;
+    d.min(360. - d)
+}
+
+/// Two colours a reader would not tell apart in a terminal: no channel differs by 24 or more.
+pub(super) fn alike(a: u32, b: u32) -> bool {
+    [16, 8, 0].iter().all(|s| (((a >> s) & 0xff) as i32 - ((b >> s) & 0xff) as i32).abs() < 24)
+}
+
+/// ANSI blue, magenta and cyan. Red, green and yellow are the status roles, whose hues are fixed by meaning; these three come
+/// from syntax roles whose hues a palette chooses freely (Dracula's functions are green, GitHub's keywords red, Solarized's
+/// keywords green), so taking them as they are gave two identical ANSI colours in several themes. Each slot takes its usual
+/// role when that has the slot's hue and is unlike the colours already taken, else the closest-hued free role, else its usual
+/// role turned to the slot's hue.
+fn chromatic(p: &Palette) -> [u32; 3] {
+    thread_local! {
+        static CACHE: std::cell::Cell<Option<(Palette, [u32; 3])>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some((cached, out)) = CACHE.get()
+        && cached == *p
+    {
+        return out;
+    }
+    // (usual role, target hue, tolerance) in the order they are picked; the result is in ANSI order (blue, magenta, cyan).
+    let slots = [(p.syntax_type, 185., 35.), (p.syntax_function, 220., 46.), (p.syntax_keyword, 295., 50.)];
+    let candidates = [p.syntax_function, p.syntax_keyword, p.syntax_type, p.syntax_number, p.syntax_tag, p.syntax_string, p.info, p.accent, p.focus_ring];
+    let suits = |c: u32, hue: f32, tol: f32| {
+        let (h, s, _) = hsl(c);
+        s >= 0.15 && hue_distance(h, hue) <= tol
+    };
+    let unlike = |c: u32, others: &[u32]| others.iter().all(|o| !alike(c, *o));
+    let mut taken = vec![p.danger, p.success, p.warning];
+    let mut picked = [0u32; 3];
+    for (k, &(usual, hue, tol)) in slots.iter().enumerate() {
+        let choice = if suits(usual, hue, tol) && unlike(usual, &taken) {
+            usual
+        } else {
+            // A colour that is another slot's own fitting role stays reserved for that slot.
+            let reserved: Vec<u32> = slots.iter().filter(|(u, h, t)| *u != usual && suits(*u, *h, *t)).map(|s| s.0).collect();
+            candidates
+                .iter()
+                .copied()
+                .filter(|c| suits(*c, hue, tol) && unlike(*c, &taken) && unlike(*c, &reserved))
+                .min_by(|a, b| hue_distance(hsl(*a).0, hue).total_cmp(&hue_distance(hsl(*b).0, hue)))
+                .unwrap_or_else(|| {
+                    let (_, s, l) = hsl(usual);
+                    from_hsl(hue, s.clamp(0.4, 0.6), l)
+                })
+        };
+        taken.push(choice);
+        picked[k] = choice;
+    }
+    let out = [picked[1], picked[2], picked[0]];
+    CACHE.set(Some((*p, out)));
+    out
+}
+
 fn named(p: &Palette, n: NamedColor) -> u32 {
     let dark = is_dark(p);
     let bright = |c: u32| if dark { mix(c, 0xffffff, 0.25) } else { mix(c, 0x000000, 0.15) };
@@ -32,9 +126,7 @@ fn named(p: &Palette, n: NamedColor) -> u32 {
         1 => p.danger,
         2 => p.success,
         3 => p.warning,
-        4 => p.syntax_function,
-        5 => p.syntax_keyword,
-        6 => p.syntax_type,
+        4..=6 => chromatic(p)[i - 4],
         _ => {
             if dark {
                 mix(p.text, p.bg, 0.15)

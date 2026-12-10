@@ -29,10 +29,21 @@ fn value_in_file(path: &Path, key: &str) -> Option<String> {
 }
 
 impl Workbench {
-    /// Run the button of the notification `serial`; the list closes first when it is open.
+    /// Run the primary button of the notification `serial` (Enter on its row).
     pub(super) fn run_notification_action(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(action) = self.notices.log.get(serial).and_then(|e| e.action.clone()) else { return };
+        self.run_notification_button(serial, 0, window, cx);
+    }
+
+    /// Run button `index` (0: the primary one) of the notification `serial`. The list closes first when it is open; the
+    /// notification goes, unless its button only helps look at it (`NoticeAction::keeps_notice`). It goes before the work
+    /// runs, so a message the work posts is not taken away with it.
+    pub(super) fn run_notification_button(&mut self, serial: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self.notices.log.get(serial).and_then(|e| e.actions().nth(index).cloned()) else { return };
         self.close_notifications(window, cx);
+        if !action.keeps_notice() {
+            self.dismiss_notification(serial);
+            self.notices.drop_toast_of_missing_entry();
+        }
         self.run_notice_action(action, window, cx);
     }
 
@@ -57,6 +68,7 @@ impl Workbench {
             }
             NoticeAction::Retry(kind) => self.retry_operation(kind, window, cx),
             NoticeAction::AgentProject(id) => self.switch_to_project(gpui::WindowId::from(id), window, cx),
+            NoticeAction::AutoPull(choice) => self.auto_pull_chosen(choice, window, cx),
         }
     }
 

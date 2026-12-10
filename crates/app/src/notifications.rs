@@ -93,6 +93,8 @@ pub enum NoticeAction {
     Retry(RetryKind),
     /// Show the project of a window (its id) in agent mode.
     AgentProject(u64),
+    /// An answer to "Pull automatically when others push?".
+    AutoPull(crate::git::AutoPullChoice),
 }
 
 impl From<Action> for NoticeAction {
@@ -110,7 +112,15 @@ impl NoticeAction {
             NoticeAction::OpenFile(..) => crate::i18n::tr("Open File"),
             NoticeAction::Retry(_) => crate::i18n::tr("Retry"),
             NoticeAction::AgentProject(_) => crate::i18n::tr("Open Project"),
+            NoticeAction::AutoPull(choice) => choice.label(),
         }
+    }
+
+    /// Whether the notice stays after its button is pressed. An answer or a command settles what the notice says, so it goes;
+    /// showing a folder or a file only helps look at it, and a retry clears its failure itself once it succeeds (refused, the
+    /// failure must stay to be tried again).
+    pub fn keeps_notice(&self) -> bool {
+        matches!(self, NoticeAction::Reveal(_) | NoticeAction::OpenFile(..) | NoticeAction::Retry(_))
     }
 }
 
@@ -121,23 +131,39 @@ pub struct Notification {
     pub source: NoticeSource,
     pub message: String,
     pub detail: Option<String>,
+    /// The primary button (drawn first, run by Enter in the list).
     pub action: Option<NoticeAction>,
+    /// The other buttons, in order after the primary one.
+    pub more: Vec<NoticeAction>,
     /// Stable identity for collapsing repeats; by default derived from source, severity and message.
     pub id: Option<String>,
     /// Recorded in the history only: no toast.
     pub quiet: bool,
+    /// A question: its card stays until a button or its × answers it, and comes back when another toast took its place.
+    pub sticky: bool,
 }
 
 impl Notification {
     pub fn new(severity: Severity, source: NoticeSource, message: impl Into<String>) -> Self {
-        Self { severity, source, message: message.into(), detail: None, action: None, id: None, quiet: false }
+        Self { severity, source, message: message.into(), detail: None, action: None, more: Vec::new(), id: None, quiet: false, sticky: false }
     }
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
     }
+    /// Adds a button: the first one is the primary, the others follow in order.
     pub fn action(mut self, action: impl Into<NoticeAction>) -> Self {
-        self.action = Some(action.into());
+        let action = action.into();
+        if self.action.is_none() {
+            self.action = Some(action);
+        } else {
+            self.more.push(action);
+        }
+        self
+    }
+    /// Keep the card until it is answered (see `sticky`).
+    pub fn sticky(mut self) -> Self {
+        self.sticky = true;
         self
     }
     pub fn id(mut self, id: impl Into<String>) -> Self {
@@ -161,10 +187,19 @@ pub struct Entry {
     pub message: String,
     pub detail: Option<String>,
     pub action: Option<NoticeAction>,
+    pub more: Vec<NoticeAction>,
     /// Seconds since the Unix epoch of the last time it was posted.
     pub at: u64,
     pub count: u32,
     pub read: bool,
+    pub sticky: bool,
+}
+
+impl Entry {
+    /// Every button, the primary one first.
+    pub fn actions(&self) -> impl Iterator<Item = &NoticeAction> {
+        self.action.iter().chain(&self.more)
+    }
 }
 
 /// What `Log::post` did.
@@ -211,6 +246,8 @@ impl Log {
             e.message = cut(&n.message, MAX_MESSAGE_CHARS);
             e.detail = n.detail.map(|d| cut(&d, MAX_DETAIL_CHARS));
             e.action = n.action;
+            e.more = n.more;
+            e.sticky = n.sticky;
             self.entries.push_back(e);
             return Posted { serial, repeated: true };
         }
@@ -225,9 +262,11 @@ impl Log {
             message: cut(&n.message, MAX_MESSAGE_CHARS),
             detail: n.detail.map(|d| cut(&d, MAX_DETAIL_CHARS)),
             action: n.action,
+            more: n.more,
             at: now,
             count: 1,
             read,
+            sticky: n.sticky,
         });
         Posted { serial, repeated: false }
     }
@@ -286,6 +325,11 @@ impl Log {
 
     pub fn get(&self, serial: u64) -> Option<&Entry> {
         self.entries.iter().find(|e| e.serial == serial)
+    }
+
+    /// The newest question still waiting for an answer.
+    pub fn newest_sticky(&self) -> Option<&Entry> {
+        self.newest_first().find(|e| e.sticky)
     }
 }
 

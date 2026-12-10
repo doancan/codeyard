@@ -133,6 +133,9 @@ impl TerminalView {
             let alive = this
                 .update(cx, |t, cx| {
                     // The output of the turn is parsed as one piece: the work around parsing (selection, marks, find) runs once.
+                    if bytes > 0 {
+                        t.note_output();
+                    }
                     let mut output = Vec::with_capacity(bytes);
                     for ev in batch {
                         match ev {
@@ -204,6 +207,7 @@ impl TerminalView {
         view.has_shell = true;
         view.pty = Some(pty.id);
         view.token = saved.token.clone();
+        view.agent = saved.agent.clone();
         view.icon = saved.icon.clone().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
         if let Some(title) = &saved.title {
             view.set_fixed_title(title.clone());

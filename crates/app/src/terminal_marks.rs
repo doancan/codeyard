@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 
+use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint};
 use alacritty_terminal::term::cell::Flags;
@@ -42,16 +43,36 @@ pub(super) struct Marks {
     pub shift_missed: Option<i64>,
     /// Folder from OSC 7.
     pub cwd: Option<String>,
+    /// Where the shell is, as OSC 133 last said. Kept apart from `list`, which a clear empties.
+    pub prompt: PromptState,
     /// When the running command started (OSC 133;C).
     pub started: Option<std::time::Instant>,
+    /// When the program last printed something.
+    pub last_output: Option<std::time::Instant>,
+    /// When the current burst of output began (the first output after `QUIET_GAP` without any).
+    pub burst_from: Option<std::time::Instant>,
     /// A long command finished; cleared once the terminal is looked at.
     pub unseen: Option<Finished>,
+    /// When the program first called for the person (`unseen` became `Attention`); cleared with it.
+    pub attention_since: Option<std::time::Instant>,
     /// A command started or ended since the app was last told.
     pub activity_changed: bool,
     /// A program asked for the user (bell, OSC 9/777) since the app was last told: the message, if it sent one.
     pub attention: Option<Option<String>>,
     /// A command that ran for `NOTIFY_RUN` or longer ended since the app was last told: the line it was typed on, its code.
     pub long_finish: Option<(String, Option<i32>)>,
+}
+
+/// Where the shell is, as shell integration (OSC 133) says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PromptState {
+    /// No prompt seen yet: a shell without integration, an agent run as the terminal's program, a terminal taken back.
+    #[default]
+    Unknown,
+    /// At the prompt (OSC 133;A): the person types.
+    AtPrompt,
+    /// A command runs (OSC 133;C).
+    Running,
 }
 
 /// How a command ended, for its gutter dot.
@@ -66,6 +87,11 @@ pub enum MarkState {
 const NOTABLE_RUN: std::time::Duration = std::time::Duration::from_secs(3);
 /// Commands that ran at least this long also say so in a notice and on the taskbar when nobody watched them end.
 const NOTIFY_RUN: std::time::Duration = std::time::Duration::from_secs(10);
+/// A program that printed nothing for this long has stopped working: the next output starts a new burst, and an agent run as
+/// the terminal's program waits for the person, or for nothing.
+pub const QUIET_GAP: std::time::Duration = std::time::Duration::from_secs(5);
+/// Exit codes of a command the person stopped (Ctrl+C, a kill): neither a failure nor a finish to report.
+const INTERRUPTED: [i32; 2] = [130, 143];
 
 /// What a terminal is doing, for its row in the terminal list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,8 +104,9 @@ pub enum Activity {
     Failed(i32),
 }
 
-/// A long command that finished while nobody looked at its terminal, or a program that asked for the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A long command that finished while nobody looked at its terminal, or a program that asked for the user. Least urgent
+/// first: the terminal keeps the most urgent until it is looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Finished {
     Succeeded,
     Failed,
@@ -121,12 +148,18 @@ impl TerminalView {
                 self.ask_attention(Some(text));
             }
             OscEvent::PromptStart => {
+                self.judge_bells();
+                self.marks.prompt = PromptState::AtPrompt;
                 self.marks.list.push_back(CmdMark { prompt: at, ..CmdMark::default() });
                 if self.marks.list.len() > MAX_MARKS {
                     self.marks.list.pop_front();
                 }
             }
             OscEvent::CommandStart => {
+                self.judge_bells();
+                if self.marks.prompt != PromptState::Unknown {
+                    self.marks.prompt = PromptState::Running;
+                }
                 let typed = self.line_text(self.cursor_abs() - 1).unwrap_or_default();
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_none()) {
                     m.output = Some((at, typed));
@@ -141,10 +174,12 @@ impl TerminalView {
                     self.marks.activity_changed = true;
                     let typed = m.output.as_ref().map(|(_, typed)| typed.trim().to_string()).unwrap_or_default();
                     let ran = self.marks.started.take().map(|t| t.elapsed()).unwrap_or_default();
-                    if ran >= NOTABLE_RUN && self.marks.unseen != Some(Finished::Attention) {
-                        self.marks.unseen = Some(if matches!(code, Some(c) if c != 0) { Finished::Failed } else { Finished::Succeeded });
+                    let stopped = code.is_some_and(|c| INTERRUPTED.contains(&c));
+                    if ran >= NOTABLE_RUN && !stopped {
+                        let finished = if matches!(code, Some(c) if c != 0) { Finished::Failed } else { Finished::Succeeded };
+                        self.marks.unseen = self.marks.unseen.max(Some(finished));
                     }
-                    if ran >= NOTIFY_RUN {
+                    if ran >= NOTIFY_RUN && !stopped {
                         self.marks.long_finish = Some((typed, code));
                     }
                 }
@@ -245,19 +280,81 @@ impl TerminalView {
         let Some(m) = self.marks.list.iter().rev().find(|m| m.output.is_some()) else { return Activity::Idle };
         match (&m.output, m.end) {
             (Some((_, typed)), None) => Activity::Running(typed.trim().to_string()),
-            (_, Some((_, Some(code)))) if code != 0 => Activity::Failed(code),
+            // A command the person stopped did not fail.
+            (_, Some((_, Some(code)))) if code != 0 && !INTERRUPTED.contains(&code) => Activity::Failed(code),
             _ => Activity::Idle,
         }
     }
 
+    /// The bell. At the prompt it is the shell's own beep (a completion with no match), not a program asking for the user.
+    pub(super) fn on_bell(&mut self) {
+        if self.prompt_state() != PromptState::AtPrompt {
+            self.ask_attention(None);
+        }
+    }
+
+    /// Bells wait in the event queue until the output is reported, but the prompt state changes as the output is read: the
+    /// ones read before a prompt or a command starts are judged now, against the state they rang in.
+    fn judge_bells(&mut self) {
+        let rang = {
+            let mut queue = self.events.0.borrow_mut();
+            let before = queue.len();
+            queue.retain(|ev| !matches!(ev, TermEvent::Bell));
+            queue.len() < before
+        };
+        if rang {
+            self.on_bell();
+        }
+    }
+
+    /// The program printed something.
+    pub(super) fn note_output(&mut self) {
+        self.note_output_at(std::time::Instant::now());
+    }
+
+    fn note_output_at(&mut self, now: std::time::Instant) {
+        if self.marks.last_output.is_none_or(|last| now.saturating_duration_since(last) >= QUIET_GAP) {
+            self.marks.burst_from = Some(now);
+        }
+        self.marks.last_output = Some(now);
+    }
+
+    /// How long the running command has run (OSC 133;C), `None` at the prompt.
+    pub fn command_running_for(&self) -> Option<std::time::Duration> {
+        self.marks.started.map(|at| at.elapsed())
+    }
+
+    /// How long the program has waited for the person since it first called, until the terminal is looked at.
+    pub fn waiting_for(&self) -> Option<std::time::Duration> {
+        self.marks.attention_since.map(|at| at.elapsed())
+    }
+
+    /// How long the current burst of output has lasted (an agent at work), `None` before any output.
+    pub fn burst_running_for(&self) -> Option<std::time::Duration> {
+        self.marks.burst_from.map(|at| at.elapsed())
+    }
+
+    /// When the program last printed something.
+    pub fn last_output_at(&self) -> Option<std::time::Instant> {
+        self.marks.last_output
+    }
+
     /// A program asked for the user: the terminal list flags it until it is looked at. A later finish does not hide it.
     pub(super) fn ask_attention(&mut self, message: Option<String>) {
+        if self.marks.unseen != Some(Finished::Attention) {
+            self.marks.attention_since = Some(std::time::Instant::now());
+        }
         self.marks.unseen = Some(Finished::Attention);
         // A bell after a notification keeps the notification's message.
         match &mut self.marks.attention {
             Some(Some(_)) if message.is_none() => {}
             pending => *pending = Some(message),
         }
+    }
+
+    /// Where the shell is (`Unknown` until the first prompt says).
+    pub fn prompt_state(&self) -> PromptState {
+        self.marks.prompt
     }
 
     /// A long command finished while the terminal was out of sight.
@@ -267,6 +364,7 @@ impl TerminalView {
 
     /// The terminal was looked at: forget the unseen finish.
     pub fn mark_seen(&mut self) -> bool {
+        self.marks.attention_since = None;
         self.marks.unseen.take().is_some()
     }
 
@@ -311,6 +409,12 @@ impl TerminalView {
     #[cfg(test)]
     pub fn backdate_command_for_test(&mut self, secs: u64) {
         self.marks.started = self.marks.started.map(|t| t - std::time::Duration::from_secs(secs));
+    }
+
+    /// The program printed something at `at`.
+    #[cfg(test)]
+    pub fn output_at_for_test(&mut self, at: std::time::Instant) {
+        self.note_output_at(at);
     }
 
     #[cfg(test)]

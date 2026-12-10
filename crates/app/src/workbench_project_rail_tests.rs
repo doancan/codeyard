@@ -1,0 +1,1261 @@
+use super::project_folders::Folders;
+use super::rail_menu::{RailCmd, RailItem, folder_choices, folder_menu, host_menu, mode_choices, more_menu, mute_choices, plus_menu, project_menu};
+use super::rail_view::{Drawn, RAIL_W, RightSlot, clock, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
+use super::*;
+use crate::picker::{Pick, PickerEvent};
+use crate::workbench::rail_notify::Mute;
+use gpui::{TestAppContext, VisualTestContext};
+
+fn open_window(cx: &mut TestAppContext) -> gpui::WindowHandle<Workbench> {
+    cx.update(|app| {
+        app.open_window(gpui::WindowOptions::default(), |window, cx| cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx)))
+            .expect("a window")
+    })
+}
+
+/// Two projects: the rail lists both in every window, a terminal that asks for the person marks its project and is the one
+/// shown on the way there, and hiding the rail hides it everywhere.
+#[gpui::test]
+fn the_rail_lists_every_project_and_walks_to_the_one_that_needs_you(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (first, second) = (open_window(cx), open_window(cx));
+    second.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    cx.run_until_parked();
+    let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
+    cx.run_until_parked();
+    let second_id = second.window_id();
+    first
+        .update(cx, |wb, window, cx| {
+            let projects = wb.rail_projects(window, cx);
+            assert_eq!(projects.len(), 2, "both windows are listed");
+            let other = projects.iter().find(|p| p.id == second_id).expect("the other window is read");
+            assert_eq!(other.status, Status::Attention);
+            assert_eq!(other.urgent_tab, Some(0));
+            assert_eq!(projects[0].id, window.window_handle().window_id(), "in the order they were opened");
+        })
+        .unwrap();
+    // Closed until the title bar's right toggle (or Cmd+Alt+B) opens it, then drawn at the right.
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("project-rail").is_none());
+    first.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    let rail = visual.debug_bounds("project-rail").expect("the list is drawn once opened");
+    assert_eq!(rail.size.width, px(RAIL_W));
+    first
+        .update(cx, |wb, window, cx| {
+            wb.chrome.sidebar_w = 333.;
+            wb.next_project_needing_me(&NextProjectNeedingMe, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(second_id), "the project that waits is in front");
+    assert!(second.read_with(cx, |wb, _| wb.chrome.panel_open).unwrap(), "with its terminals on screen");
+    let (w1, w2) = (first.read_with(cx, |wb, _| wb.chrome.sidebar_w).unwrap(), second.read_with(cx, |wb, _| wb.chrome.sidebar_w).unwrap());
+    assert_eq!((w1, w2), (333., 333.), "the project shown takes the layout of the one left");
+    first
+        .update(cx, |wb, window, cx| {
+            let p = *palette(cx);
+            wb.toggle_project_rail(&ToggleProjectRail, window, cx);
+            assert!(wb.project_rail(window, &p, cx).is_none(), "closed again");
+        })
+        .unwrap();
+}
+
+/// Two projects, the first one shown and looked at once; then the second one's agent asks for the person, out of sight,
+/// after printing `screen`. Returns the windows and the second project as the rail reads it.
+fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, screen: &str) -> (gpui::WindowHandle<Workbench>, Project) {
+    crate::qa_workbench_tests::globals(cx);
+    cx.update(|cx| cx.global_mut::<crate::settings::Settings>().terminal_notifications = notifications);
+    let (first, second) = (open_window(cx), open_window(cx));
+    second.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| set_shown(first.window_id(), cx));
+    first.update(cx, |wb, window, cx| wb.rail_review(window, cx)).unwrap();
+    let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    let bytes = format!("{screen}\r\n\x1b]9;Claude needs your permission\x07");
+    term.update(cx, |t, cx| t.feed_and_report_for_test(bytes.as_bytes(), cx));
+    // The call is said at once, not at the next tick.
+    cx.run_until_parked();
+    let id = second.window_id();
+    let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
+    (first, other)
+}
+
+#[gpui::test]
+fn a_call_out_of_sight_keeps_the_programs_words_for_the_banner_and_says_so_at_once(cx: &mut TestAppContext) {
+    let (first, other) = a_call_out_of_sight(cx, true, "export TOKEN=hunter2");
+    assert_eq!(other.status, Status::Attention);
+    assert_eq!(other.osc_message.as_deref(), Some("Claude needs your permission"), "the banner's body: what the program said");
+    assert!(!other.osc_message.as_deref().unwrap_or_default().contains("hunter2"), "never the terminal's text");
+    let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+    assert!(notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
+}
+
+#[gpui::test]
+fn with_terminal_notifications_off_a_call_still_flags_the_project_but_says_nothing(cx: &mut TestAppContext) {
+    let (first, other) = a_call_out_of_sight(cx, false, "");
+    assert_eq!(other.status, Status::Attention, "the flag shows whatever the setting says");
+    let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+    assert!(!notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
+}
+
+/// A terminal moved into the editor area still speaks for its project: its call turns the project to Attention (and the rail does
+/// not point at a panel tab for it).
+#[gpui::test]
+fn a_terminal_moved_into_the_editor_area_that_rings_flags_its_project(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (first, second) = (open_window(cx), open_window(cx));
+    second
+        .update(cx, |wb, window, cx| {
+            wb.new_terminal(&NewTerminal, window, cx);
+            wb.move_terminal_into_editor(window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| set_shown(first.window_id(), cx));
+    first.update(cx, |wb, window, cx| wb.rail_review(window, cx)).unwrap();
+    let term = second.read_with(cx, |wb, _| wb.editor_terminals_for_test()).unwrap().remove(0);
+    assert!(second.read_with(cx, |wb, _| wb.terminals_for_test().is_empty()).unwrap(), "out of the panel");
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
+    cx.run_until_parked();
+    let id = second.window_id();
+    let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
+    assert_eq!(other.status, Status::Attention);
+    assert_eq!(other.urgent_tab, None, "not a tab of the panel");
+    let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+    assert!(notice.contains(&tf("{} needs you", &[&other.name])), "and it is said: {notice:?}");
+    // Brought to the front of its group, it has been looked at: the project no longer waits.
+    second.update(cx, |wb, window, cx| wb.show_editor_terminal(term.clone(), window, cx)).unwrap();
+    cx.run_until_parked();
+    let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
+    assert_ne!(other.status, Status::Attention);
+}
+
+fn project(id: u64, host: Option<&str>, status: Status) -> Project {
+    Project {
+        id: gpui::WindowId::from(id),
+        name: format!("p{id}"),
+        host: host.map(str::to_string),
+        branch: None,
+        changes: 0,
+        status,
+        elapsed: None,
+        osc_message: None,
+        mute: Mute::Default,
+        twin: None,
+        folder: None,
+        key: None,
+        urgent_tab: None,
+        limit: None,
+        link: None,
+    }
+}
+
+#[test]
+fn every_status_has_its_palette_role() {
+    let p = theme::DARK;
+    let cases = [
+        (Status::Idle, None, p.text_muted),
+        (Status::Running, None, p.info),
+        (Status::Attention, None, p.warning),
+        (Status::Limit, None, p.warning),
+        (Status::Failed, None, p.danger),
+        (Status::Done, None, p.success),
+        (Status::Idle, Some(Link::Connecting), p.text_muted),
+        (Status::Failed, Some(Link::Lost("gone".into())), p.danger),
+    ];
+    for (status, link, color) in cases {
+        assert_eq!(stripe_color(status, link.as_ref(), &p), color, "{status:?} {link:?}");
+    }
+    // The link, while it is not up, says more than the terminals of a project that cannot be reached.
+    assert_eq!(stripe_color(Status::Running, Some(&Link::Connecting), &p), p.text_muted);
+}
+
+/// A running project shows the still `loader` icon, never a spinner: an animation would redraw the window at every frame for
+/// as long as an agent works, and the blue stripe already says it runs. `row_glyph` names an icon, so nothing can animate.
+#[test]
+fn a_running_project_has_a_still_glyph() {
+    assert_eq!(row_glyph(Status::Running, None), Some("loader"));
+    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some("loader"));
+    assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some("plug"));
+    assert_eq!(row_glyph(Status::Attention, None), Some("bell"));
+    assert_eq!(row_glyph(Status::Idle, None), None);
+}
+
+/// The same folder name twice in a group: the branch tells them apart when the branches differ, else the parent folder.
+#[test]
+fn twins_show_the_branch_when_branches_differ() {
+    let twin = |id, path: &str, branch: Option<&str>| Project {
+        name: "api".into(),
+        key: Some((None, path.into())),
+        branch: branch.map(str::to_string),
+        ..project(id, None, Status::Idle)
+    };
+    let mut list = vec![twin(1, "/w/shop/api", Some("main")), twin(2, "/w/blog/api", Some("fix-login")), project(3, None, Status::Idle)];
+    mark_twins(&mut list);
+    assert_eq!(list[0].twin.as_deref(), Some("main"));
+    assert_eq!(list[1].twin.as_deref(), Some("fix-login"));
+    assert_eq!(list[2].twin, None, "a name of its own needs nothing beside it");
+    assert_eq!(right_slot(&list[1], false), RightSlot::Twin("fix-login".into()));
+    let mut list = vec![twin(1, "/w/shop/api", Some("main")), twin(2, "/w/blog/api", Some("main"))];
+    mark_twins(&mut list);
+    assert_eq!((list[0].twin.as_deref(), list[1].twin.as_deref()), (Some("shop"), Some("blog")), "the same branch: the parent folder");
+    // The same name on another host is in another group: no twin.
+    let mut list = vec![twin(1, "/w/shop/api", None), Project { host: Some("box".into()), ..twin(2, "/w/blog/api", None) }];
+    mark_twins(&mut list);
+    assert_eq!((list[0].twin.as_deref(), list[1].twin.as_deref()), (None, None));
+}
+
+#[test]
+fn the_close_button_wins_the_right_slot_on_hover() {
+    let busy = Project { elapsed: Some(Duration::from_secs(75)), mute: Mute::Off, twin: Some("main".into()), ..project(1, None, Status::Running) };
+    assert_eq!(right_slot(&busy, true), RightSlot::Close);
+    assert_eq!(right_slot(&busy, false), RightSlot::Muted, "then the muted bell");
+    let unmuted = Project { mute: Mute::Default, ..busy };
+    assert_eq!(right_slot(&unmuted, false), RightSlot::Elapsed(Duration::from_secs(75)), "then the elapsed time");
+    assert_eq!(right_slot(&project(2, None, Status::Idle), false), RightSlot::None);
+}
+
+#[test]
+fn elapsed_shows_for_running_and_waiting_only() {
+    let with = |status| Project { elapsed: Some(Duration::from_secs(192)), twin: Some("main".into()), ..project(1, None, status) };
+    for status in [Status::Running, Status::Attention] {
+        assert_eq!(right_slot(&with(status), false), RightSlot::Elapsed(Duration::from_secs(192)), "{status:?}");
+    }
+    for status in [Status::Idle, Status::Done, Status::Failed, Status::Limit] {
+        assert_eq!(right_slot(&with(status), false), RightSlot::Twin("main".into()), "{status:?}");
+    }
+    assert_eq!(clock(Duration::from_secs(192)), "3:12");
+    assert_eq!(clock(Duration::from_secs(5)), "0:05");
+    assert_eq!(clock(Duration::from_secs(3 * 3600 + 62)), "3:01:02");
+}
+
+/// The tooltip, in its order: name, status and time, branch and changes, path and host, what the program said (never the
+/// terminal's text), the notification state, a shortcut.
+#[test]
+fn the_tooltip_says_the_rest_in_order() {
+    let p = Project {
+        branch: Some("main".into()),
+        changes: 3,
+        elapsed: Some(Duration::from_secs(192)),
+        osc_message: Some("Claude needs your permission".into()),
+        key: Some((Some("box".into()), "/srv/api".into())),
+        ..project(1, Some("box"), Status::Attention)
+    };
+    let tip = tooltip_text(&p, "Notifications: always", Some("⌥⌘A: next project that needs you"));
+    let lines: Vec<&str> = tip.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "p1",
+            &*format!("{} · 3:12", Status::Attention.label()),
+            &*format!("main · {}", tf("{} changes", &[&3])),
+            "/srv/api · box",
+            "Claude needs your permission",
+            "Notifications: always",
+            "⌥⌘A: next project that needs you",
+        ]
+    );
+    let lost = Project { link: Some(Link::Lost("timeout".into())), ..project(2, Some("box"), Status::Failed) };
+    assert_eq!(tooltip_text(&lost, "n", None).lines().nth(1), Some(&*tf("Not connected: {}", &[&"timeout"])));
+}
+
+#[test]
+fn the_rail_lists_this_computer_first_then_hosts_in_opening_order_and_never_moves_a_waiting_project() {
+    let list = ordered(
+        vec![
+            project(5, Some("prod"), Status::Idle),
+            project(2, Some("dev"), Status::Attention),
+            project(4, None, Status::Idle),
+            project(1, None, Status::Running),
+            project(3, Some("prod"), Status::Idle),
+        ],
+        &Folders::default(),
+    );
+    let ids: Vec<gpui::WindowId> = list.iter().map(|p| p.id).collect();
+    assert_eq!(ids, [1, 4, 2, 3, 5].map(gpui::WindowId::from));
+}
+
+#[test]
+fn stepping_wraps_and_the_urgent_step_skips_to_a_project_that_needs_you() {
+    let list = ordered(vec![project(1, None, Status::Idle), project(2, None, Status::Limit), project(3, None, Status::Idle)], &Folders::default());
+    let id = |n| gpui::WindowId::from(n);
+    assert_eq!(step_from(&list, id(3), 1, false), Some(id(1)));
+    assert_eq!(step_from(&list, id(1), -1, false), Some(id(3)));
+    assert_eq!(step_from(&list, id(3), 1, true), Some(id(2)));
+    assert_eq!(step_from(&list, id(2), 1, true), None, "only itself needs you");
+}
+
+#[test]
+fn go_to_project_offers_the_most_recent_first_then_the_list() {
+    let list = ordered(vec![project(1, None, Status::Idle), project(2, None, Status::Idle), project(3, Some("box"), Status::Idle)], &Folders::default());
+    let id = |n| gpui::WindowId::from(n);
+    assert_eq!(by_recency(&list, &[id(3), id(1)]), vec![2, 0, 1]);
+    assert_eq!(by_recency(&list, &[id(9)]), vec![0, 1, 2], "a closed project is skipped");
+    assert_eq!(by_recency(&list, &[]), vec![0, 1, 2]);
+}
+
+/// The Welcome page asks for the last projects while its own window draws: reading that window again panicked at every
+/// start once two projects had been open (an SSH folder and another one), and Codeyard no longer opened.
+#[gpui::test]
+fn the_last_projects_are_read_from_inside_their_own_window(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    // A second window, so the walk over the windows reads another one as well as skipping its own.
+    let (first, _second) = (open_window(cx), open_window(cx));
+    let last = r#"[["mess-d","/home/kmadmin/mess"],["messd-03","/home/kmadmin/mess"]]"#;
+    first.update(cx, |wb, _, _| wb.persist.state.as_ref().expect("state").set(LAST_KEY, last).expect("saved")).unwrap();
+    let keys = first.update(cx, |wb, _, cx| wb.last_projects(cx)).unwrap();
+    assert_eq!(keys.len(), 2, "nothing of the saved set is open yet");
+}
+
+/// The same folder on two SSH hosts (`mess-d` and `messd-03`): while their links are down they are still those projects,
+/// so the set kept for the next start keeps both with their hosts, not one folder of this computer.
+#[gpui::test]
+fn ssh_projects_whose_link_dropped_are_kept_with_their_hosts(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-lost-link"));
+    let (first, second) = (open_window(cx), open_window(cx));
+    let projects = [(first, "mess-d"), (second, "messd-03")];
+    for (w, alias) in projects {
+        let dir = dir.clone();
+        w.update(cx, |wb, window, cx| {
+            wb.remote.pending_path = Some(dir);
+            wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias.into(), window, cx);
+        })
+        .unwrap();
+    }
+    cx.run_until_parked();
+    let saved = |cx: &mut TestAppContext| {
+        cx.update(remember_open_projects);
+        first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).unwrap()
+    };
+    let both = serde_json::to_string(&[(Some("mess-d"), &dir), (Some("messd-03"), &dir)]).unwrap();
+    assert_eq!(saved(cx).as_deref(), Some(both.as_str()));
+    for (w, alias) in projects {
+        w.update(cx, |wb, _, cx| {
+            wb.remote.conn = Conn::Failed { alias: alias.into(), message: "Connection lost".into() };
+            assert_eq!(wb.workspace_key(cx), Some((Some(alias.to_string()), dir.clone())), "still the project on {alias}");
+        })
+        .unwrap();
+    }
+    assert_eq!(saved(cx).as_deref(), Some(both.as_str()), "both stay to be reopened on their hosts");
+}
+
+/// Connected to an SSH host with a folder open, the person connects to that host again (the rail's *Connect to SSH Host…*)
+/// and picks another folder there: it opens as a project of its own next to the first, which keeps its folder.
+#[gpui::test]
+fn another_folder_on_the_same_host_opens_as_a_project_of_its_own(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let alias = "codeyard-test-nohost";
+    let (one, two) =
+        (ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-one")), ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-two")));
+    let first = open_window(cx);
+    let path = one.clone();
+    first
+        .update(cx, |wb, window, cx| {
+            wb.remote.pending_path = Some(path);
+            wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias.into(), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let path = two.clone();
+    first
+        .update(cx, |wb, window, cx| {
+            wb.pick_switch(super::projects::SwitchChoice::Connect(alias.into()), window, cx);
+            let picker = wb.overlay.as_ref().expect("the folder picker").picker.clone();
+            picker.update(cx, |p, cx| p.set_query(path, cx));
+            wb.on_folder_event(&crate::picker::PickerEvent::Confirm(crate::picker::Pick::Input), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(first.read_with(cx, |wb, cx| wb.root(cx)).unwrap().as_deref(), Some(one.as_str()), "the first project keeps its folder");
+    let windows: Vec<_> = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    assert_eq!(windows.len(), 2, "a project of its own");
+    let key = windows[1].read_with(cx, |wb, cx| wb.workspace_key(cx)).unwrap();
+    assert_eq!(key, Some((Some(alias.to_string()), two)), "that folder on the same host");
+}
+
+/// An SSH window connected with no folder yet (its folder picker was closed): the rail's *Open Folder…* opens this computer's
+/// folder as a project of its own, never as a folder of that path on the server.
+#[gpui::test]
+fn a_local_folder_from_an_ssh_window_without_a_folder_opens_beside_it(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-local-beside-ssh"));
+    let first = open_window(cx);
+    let path = dir.clone();
+    first
+        .update(cx, |wb, window, cx| {
+            wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), "codeyard-test-nohost".into(), window, cx);
+            wb.close_overlay(window, cx);
+            wb.rail_open_path(&path, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(first.read_with(cx, |wb, cx| wb.root(cx)).unwrap(), None, "the SSH window still has no folder");
+    let windows: Vec<_> = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    assert_eq!(windows.len(), 2, "a project of its own");
+    let (root, remote) = windows[1].read_with(cx, |wb, cx| (wb.root(cx), wb.remote.host.is_remote())).unwrap();
+    assert_eq!((root.as_deref(), remote), (Some(dir.as_str()), false));
+}
+
+/// A project opened through a workspace file is named after its folder in the rail, not after the file.
+#[gpui::test]
+fn a_workspace_file_project_is_named_after_its_folder(cx: &mut TestAppContext) {
+    let base = crate::qa_workbench_tests::fresh("rail-workspace-name");
+    std::fs::create_dir_all(base.join("api")).unwrap();
+    let file = base.join("shop.code-workspace");
+    std::fs::write(&file, r#"{ "folders": [ { "path": "api" } ] }"#).unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let path = ui::local_path(&file);
+    wb.update_in(cx, |wb, window, cx| wb.open_path(&path, window, cx));
+    crate::qa_integration_tests::wait_secs(cx, 15, "the workspace file is open", |cx| {
+        wb.read_with(cx, |wb, cx| wb.workspace_key(cx).is_some_and(|(_, p)| p.ends_with(".code-workspace")))
+    });
+    let name = wb.update_in(cx, |wb, window, cx| wb.rail_project(window.window_handle().window_id(), cx).name);
+    assert_eq!(name, "api");
+}
+
+#[gpui::test]
+fn the_shown_project_is_remembered_most_recent_first(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let id = |n| gpui::WindowId::from(n);
+        for n in [1, 2, 1, 3] {
+            set_shown(id(n), cx);
+        }
+        assert_eq!(shown_project(cx), Some(id(3)));
+        assert_eq!(cx.global::<Shown>().0, vec![id(3), id(1), id(2)]);
+    });
+}
+
+#[test]
+fn the_set_of_open_projects_is_kept_until_this_run_closes_down_to_one() {
+    let one = vec![(None, "/a".to_string())];
+    let two = vec![(None, "/a".to_string()), (Some("mess-d".to_string()), "/srv/b".to_string())];
+    assert_eq!(set_to_keep(&[], true), None, "back to the welcome screen: the set stays to be reopened");
+    assert_eq!(set_to_keep(&one, false), None, "a start with one folder keeps the last run's set");
+    assert_eq!(set_to_keep(&one, true), Some(String::new()), "closed down to one: the others are not offered again");
+    assert_eq!(set_to_keep(&two, false).as_deref(), Some(r#"[[null,"/a"],["mess-d","/srv/b"]]"#));
+}
+
+#[test]
+fn a_waiting_terminal_outranks_a_running_one() {
+    use crate::terminal::{Activity, Finished};
+    let term = |unseen, activity| TermSnapshot {
+        exited: false,
+        exit_code: None,
+        launcher: false,
+        unseen,
+        activity,
+        quiet_for: None,
+        running_for: None,
+        waiting_for: None,
+    };
+    let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
+    assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
+    assert!(Status::Attention < Status::Running);
+}
+
+/// A click on a group's header only folds the group; a click on another project's row shows that project.
+#[gpui::test]
+fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (first, second) = (open_window(cx), open_window(cx));
+    first.update(cx, |_, window, _| window.activate_window()).unwrap();
+    first.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-0").expect("this computer's header is drawn").center();
+    visual.simulate_click(header, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "it folds its group");
+    visual.simulate_click(header, gpui::Modifiers::none());
+    visual.run_until_parked();
+    let row = visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).expect("the other project's row is drawn").center();
+    visual.simulate_click(row, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(second.window_id()), "the row shows its project");
+}
+
+/// The same folder on two SSH hosts ("mess" on mess-d and on messd-03) read as the same row twice: the row names its host
+/// then. Two of one group are told apart by their parent folder, a project with a name of its own needs nothing more.
+#[test]
+fn a_name_on_two_hosts_shows_its_host_and_one_twice_on_a_host_its_parent_folder() {
+    let named = |id, host: Option<&str>, name: &str, path: &str| Project {
+        name: name.to_string(),
+        key: Some((host.map(str::to_string), path.to_string())),
+        ..project(id, host, Status::Idle)
+    };
+    let all = vec![
+        named(1, Some("mess-d"), "mess", "/home/me/mess"),
+        named(2, Some("messd-03"), "mess", "/home/me/mess"),
+        named(3, Some("messd-03"), "api", "/srv/a/api"),
+        named(4, Some("messd-03"), "api", "/srv/b/api"),
+        named(5, None, "mess", "/Users/me/mess"),
+        named(6, None, "notes", "/Users/me/notes"),
+    ];
+    let detail = |ix: usize| row_detail(&all[ix], &all);
+    assert_eq!(detail(0).as_deref(), Some("mess-d"));
+    assert_eq!(detail(1).as_deref(), Some("messd-03"));
+    assert_eq!(detail(2).as_deref(), Some("a"));
+    assert_eq!(detail(3).as_deref(), Some("b"));
+    assert_eq!(detail(4), None, "this computer's own is the one without a host");
+    assert_eq!(detail(5), None);
+}
+
+/// With `window.restoreSession` on (the owner's `window.startup` is "welcome"), the projects of the last run come back by
+/// themselves at the start: the first in the window the app started with, the others hidden behind it. It runs from inside
+/// that window's update, as `main` calls it, and never reads that window again (a debug build panics on such a read).
+#[gpui::test]
+fn the_last_projects_reopen_by_themselves_when_restore_session_is_on(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let (a, b, c) = (canon("rail-reopen-a"), canon("rail-reopen-b"), canon("rail-reopen-c"));
+    let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let record = made.clone();
+    cx.update(|app| {
+        app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, show| {
+            let w = open_in_memory(app);
+            record.borrow_mut().push((w, show));
+            Some(w)
+        })));
+    });
+    let settings = |cx: &mut TestAppContext, restore: bool| {
+        cx.update(|app| {
+            let mut s = app.global::<Settings>().clone();
+            (s.startup, s.restore_session) = (crate::settings::Startup::Welcome, restore);
+            app.set_global(s);
+        });
+    };
+    let (first, _other) = (open_window(cx), open_window(cx));
+    let last = serde_json::to_string(&[(None::<String>, &a), (None, &b), (None, &c)]).unwrap();
+    first.update(cx, |wb, _, _| wb.persist.state.as_ref().expect("state").set(LAST_KEY, &last).expect("saved")).unwrap();
+
+    // Without it, the Welcome page only offers them.
+    settings(cx, false);
+    first.update(cx, |wb, window, cx| wb.restore_last(window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(first.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap(), None);
+    assert!(made.borrow().is_empty());
+
+    settings(cx, true);
+    first.update(cx, |wb, window, cx| wb.restore_last(window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(first.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap(), Some(a));
+    let made = made.borrow().clone();
+    assert_eq!(made.iter().map(|(_, show)| *show).collect::<Vec<_>>(), [false, false], "the others open hidden");
+    let roots: Vec<_> = made.iter().map(|(w, _)| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap()).collect();
+    assert_eq!(roots, [Some(b), Some(c)]);
+    assert!(first.update(cx, |wb, _, cx| wb.last_projects(cx)).unwrap().is_empty(), "nothing left to offer");
+}
+
+fn open_in_memory(app: &mut gpui::App) -> gpui::WindowHandle<Workbench> {
+    app.open_window(gpui::WindowOptions { show: false, ..Default::default() }, |window, cx| {
+        cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx))
+    })
+    .expect("a window")
+}
+
+fn keyed(id: u64, host: Option<&str>, path: &str) -> Project {
+    Project { key: Some((host.map(str::to_string), path.to_string())), name: ui::file_name(path).to_string(), ..project(id, host, Status::Idle) }
+}
+
+/// Next and Previous Project walk the list as it is shown: the folders first, folded ones too, then the host groups; a
+/// window without a folder keeps its place in its host group.
+#[test]
+fn next_project_follows_display_order() {
+    let mut folders = Folders::default();
+    let work = folders.create("Work");
+    folders.put((Some("box".into()), "/srv/api".into()), Some(work), &[]);
+    let list = |folders: &Folders| {
+        ordered(vec![keyed(1, None, "/a"), keyed(2, Some("box"), "/srv/api"), keyed(3, None, "/b"), project(4, None, Status::Idle)], folders)
+    };
+    let id = |n| gpui::WindowId::from(n);
+    let ids: Vec<_> = list(&folders).iter().map(|p| p.id).collect();
+    assert_eq!(ids, [2, 1, 3, 4].map(id));
+    assert_eq!(step_from(&list(&folders), id(4), 1, false), Some(id(2)), "past the last, the folder's first");
+    assert_eq!(step_from(&list(&folders), id(2), 1, false), Some(id(1)));
+    folders.toggle_folder(work);
+    assert_eq!(step_from(&list(&folders), id(1), -1, false), Some(id(2)), "a folded folder's members count");
+    assert_eq!(list(&folders)[0].folder, Some(work));
+    let lines = arrange(&list(&folders), &folders);
+    assert_eq!(lines, [Line::Folder(work), Line::Project(0), Line::Host(None), Line::Project(1), Line::Project(2), Line::Project(3)]);
+}
+
+/// Two projects of one name in a folder, from two hosts: each shows its host (one rule for the rail, in `row_detail`). The
+/// same name in a folder and in a host group is two groups, and needs nothing more.
+#[test]
+fn a_name_twice_in_a_folder_from_two_hosts_shows_each_host() {
+    let in_folder = |p: Project| Project { folder: Some(1), ..p };
+    let mut all =
+        vec![in_folder(keyed(1, Some("mess-d"), "/home/me/mess")), in_folder(keyed(2, Some("messd-03"), "/home/me/mess")), keyed(3, None, "/srv/api")];
+    all.push(in_folder(keyed(4, None, "/x/api")));
+    mark_twins(&mut all);
+    assert_eq!(row_detail(&all[0], &all).as_deref(), Some("mess-d"));
+    assert_eq!(row_detail(&all[1], &all).as_deref(), Some("messd-03"));
+    assert_eq!((all[2].twin.as_deref(), row_detail(&all[2], &all)), (None, None), "one in a folder, one in its host group");
+    assert_eq!(all[3].twin, None);
+}
+
+fn window_on(cx: &mut TestAppContext, alias: &str, dir: &str) -> gpui::WindowHandle<Workbench> {
+    let w = open_window(cx);
+    let (alias, dir) = (alias.to_string(), dir.to_string());
+    w.update(cx, |wb, window, cx| {
+        wb.remote.pending_path = Some(dir);
+        wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    w
+}
+
+/// An SSH project put in a folder stays there while its link is lost, made again, or made anew after a restart: its key is
+/// the connection's alias and its folder, whatever the state of the link.
+#[gpui::test]
+fn folder_membership_survives_a_lost_link(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-folder-lost-link"));
+    let w = window_on(cx, "mess-d", &dir);
+    let key = (Some("mess-d".to_string()), dir.clone());
+    w.update(cx, |wb, window, cx| {
+        assert_eq!(wb.rail_project(window.window_handle().window_id(), cx).key.as_ref(), Some(&key));
+        wb.edit_folders(cx, |f| {
+            let id = f.create("Servers");
+            f.put(key.clone(), Some(id), &[]);
+        });
+    })
+    .unwrap();
+    let states = [
+        Conn::Failed { alias: "mess-d".into(), message: "Connection lost".into() },
+        Conn::Reconnecting { alias: "mess-d".into(), attempt: 2 },
+        Conn::Connecting { alias: "mess-d".into(), step: Default::default() },
+    ];
+    for conn in states {
+        w.update(cx, |wb, window, cx| {
+            wb.remote.connection_origin = None;
+            wb.remote.conn = conn;
+            let projects = wb.rail_projects(window, cx);
+            assert_eq!(projects[0].key.as_ref(), Some(&key), "{:?}", projects[0].link);
+            assert!(projects[0].folder.is_some(), "still in its folder: {:?}", projects[0].link);
+        })
+        .unwrap();
+    }
+}
+
+/// Folded, a folder hides its hint and its projects, but the current one, which stays visible alone.
+#[test]
+fn a_folded_group_hides_its_projects_but_the_current_one() {
+    let mut folders = Folders::default();
+    let (empty, work) = (folders.create("Empty"), folders.create("Work"));
+    folders.put((None, "/a".into()), Some(work), &[]);
+    folders.put((None, "/b".into()), Some(work), &[]);
+    let list = ordered(vec![keyed(1, None, "/a"), keyed(2, None, "/b"), keyed(3, None, "/c")], &folders);
+    let me = gpui::WindowId::from(2);
+    assert_eq!(
+        shown_lines(&list, &folders, me),
+        [Drawn::Folder(empty), Drawn::Hint(empty), Drawn::Folder(work), Drawn::Row(0), Drawn::Row(1), Drawn::Host(None, 2), Drawn::Row(2)]
+    );
+    folders.toggle_folder(empty);
+    folders.toggle_folder(work);
+    folders.toggle_host(None);
+    assert_eq!(shown_lines(&list, &folders, me), [Drawn::Folder(empty), Drawn::Folder(work), Drawn::Row(1), Drawn::Host(None, 2)]);
+}
+
+/// A folder whose members are all closed shows a hint row where they would be; a closed member is never drawn, an open one
+/// is drawn in its folder; a click on the folder's header only folds it.
+#[gpui::test]
+fn closed_members_are_hidden_and_an_empty_folder_shows_a_hint_row(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-folder-hint"));
+    let (first, second) = (open_window(cx), open_window(cx));
+    first.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    first.update(cx, |_, window, _| window.activate_window()).unwrap();
+    let (empty, full) = first
+        .update(cx, |wb, window, cx| {
+            let key = wb.rail_project(window.window_handle().window_id(), cx).key.expect("a folder is open");
+            let ids = wb.edit_folders(cx, |f| {
+                let (empty, full) = (f.create("Empty"), f.create("Full"));
+                f.put((None, "/closed/project".into()), Some(empty), &[]);
+                f.put(key, Some(full), &[]);
+                (empty, full)
+            });
+            wb.toggle_project_rail(&ToggleProjectRail, window, cx);
+            ids
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(format!("rail-folder-hint-{empty}").leak()).is_some(), "the empty folder's hint row");
+    assert!(visual.debug_bounds(format!("rail-folder-hint-{full}").leak()).is_none(), "a folder with an open member has none");
+    let row = visual.debug_bounds(format!("rail-row-{}", first.window_id().as_u64()).leak()).expect("the member is drawn");
+    let header = visual.debug_bounds(format!("rail-folder-{full}").leak()).expect("its folder's header").center();
+    assert!(row.origin.y > header.y, "under its folder");
+    assert!(visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).is_some(), "the other project in its host group");
+    // A click folds the folder and switches to nothing.
+    let other = visual.debug_bounds(format!("rail-folder-{empty}").leak()).expect("drawn").center();
+    visual.simulate_click(other, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(empty).unwrap().folded), "it folds");
+    // A double click renames it in place and leaves the fold as it was.
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    for click_count in [1, 2] {
+        let (position, button, modifiers) = (other, gpui::MouseButton::Left, gpui::Modifiers::none());
+        visual.simulate_event(gpui::MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+        visual.simulate_event(gpui::MouseUpEvent { position, button, modifiers, click_count });
+    }
+    visual.run_until_parked();
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(empty).unwrap().folded), "still folded");
+    first
+        .update(cx, |wb, _, cx| {
+            let renaming = wb.chrome.rail.renaming.as_ref().expect("its name is a field");
+            assert_eq!(renaming.id, empty);
+            let field = renaming.field.clone();
+            assert_eq!(field.read(cx).text(), "Empty");
+            field.update(cx, |f, cx| {
+                f.set_text(" Later ", cx);
+                cx.emit(crate::input::FieldEvent::Submit);
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(empty).unwrap().name.clone()), "Later");
+    assert!(first.read_with(cx, |wb, _| wb.chrome.rail.renaming.is_none()).unwrap(), "the field is gone");
+    assert!(first.update(cx, |_, window, cx| window.focused(cx).is_some()).unwrap(), "the keyboard is back where it was");
+}
+
+/// The palette's folder commands: a new folder takes this project, the project moves up and out of it, the folder is renamed
+/// and deleted; every change is kept and read back, and a project's mute reaches its notifications.
+#[gpui::test]
+fn folders_are_made_from_the_palette_and_kept(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-folder-palette"));
+    let w = open_window(cx);
+    w.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        w.update(cx, |wb, window, cx| {
+            let picker = wb.overlay.as_ref().expect("a picker").picker.clone();
+            let ix = picker.read(cx).labels().iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", picker.read(cx).labels()));
+            wb.on_overlay_event(&PickerEvent::Confirm(Pick::Item { source: 0, index: ix }), window, cx);
+        })
+        .unwrap();
+    };
+    let type_in = |cx: &mut TestAppContext, text: &str| {
+        w.update(cx, |wb, window, cx| {
+            let picker = wb.overlay.as_ref().expect("an input").picker.clone();
+            picker.update(cx, |p, cx| p.set_query(text.to_string(), cx));
+            wb.on_overlay_event(&PickerEvent::Confirm(Pick::Input), window, cx);
+        })
+        .unwrap();
+    };
+    let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    let key = (None, dir.clone());
+    w.update(cx, |wb, window, cx| wb.move_project_to_folder(&MoveProjectToFolder, window, cx)).unwrap();
+    pick(cx, t("New Folder…"));
+    type_in(cx, "  Clients ");
+    let f = folders(cx);
+    assert_eq!((f.folders.len(), f.folders[0].name.as_str()), (1, "Clients"));
+    assert_eq!(f.folder_of(&key), Some(f.folders[0].id), "this project went in");
+    w.update(cx, |wb, window, cx| wb.new_project_folder(&NewProjectFolder, window, cx)).unwrap();
+    type_in(cx, "Later");
+    w.update(cx, |wb, window, cx| wb.rename_project_folder(&RenameProjectFolder, window, cx)).unwrap();
+    pick(cx, "Later");
+    type_in(cx, "Archive");
+    w.update(cx, |wb, window, cx| wb.move_project_folder_up(&MoveProjectFolderUp, window, cx)).unwrap();
+    pick(cx, "Archive");
+    assert_eq!(folders(cx).folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Archive", "Clients"]);
+    w.update(cx, |wb, window, cx| wb.move_project_to_folder(&MoveProjectToFolder, window, cx)).unwrap();
+    pick(cx, t("Remove from Folder"));
+    assert_eq!(folders(cx).folder_of(&key), None);
+    w.update(cx, |wb, window, cx| wb.delete_project_folder(&DeleteProjectFolder, window, cx)).unwrap();
+    pick(cx, "Clients");
+    w.update(cx, |wb, window, cx| wb.project_notify_when_waiting(&ProjectNotifyWhenWaiting, window, cx)).unwrap();
+    pick(cx, t("Off"));
+    let id = w.window_id();
+    let project = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().unwrap();
+    assert_eq!(project.mute, Mute::Off);
+    // Kept: read back from the store at the next start.
+    let saved = folders(cx);
+    assert_eq!(saved.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Archive"]);
+    cx.update(|cx| cx.remove_global::<ProjectsOpen>());
+    w.update(cx, |wb, _, cx| wb.load_projects_state(cx)).unwrap();
+    assert_eq!(folders(cx), saved);
+}
+
+/// The value of an earlier version (the folded host groups) becomes the folded groups of `Folders` at the first start.
+#[gpui::test]
+fn the_folded_groups_of_an_earlier_version_are_kept(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    w.update(cx, |wb, _, cx| {
+        wb.persist.state.as_ref().expect("state").set(FOLDED_KEY, r#"[null,"mess-d"]"#).expect("saved");
+        // As at a start: nothing read yet.
+        cx.remove_global::<ProjectsOpen>();
+        wb.load_projects_state(cx);
+    })
+    .unwrap();
+    let f = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    assert_eq!(f.folded_hosts, [None, Some("mess-d".to_string())]);
+}
+
+/// Move Project Up and Down reorder this project among those shown next to it.
+#[gpui::test]
+fn a_project_moves_up_and_down_in_its_group(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dirs: Vec<String> = ["rail-move-a", "rail-move-b"].iter().map(|n| ui::local_path(&crate::qa_workbench_tests::project(n))).collect();
+    let windows: Vec<_> = dirs.iter().map(|_| open_window(cx)).collect();
+    for (w, dir) in windows.iter().zip(&dirs) {
+        w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
+    }
+    cx.run_until_parked();
+    let order =
+        |cx: &mut TestAppContext| windows[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).iter().map(|p| p.id).collect::<Vec<_>>()).unwrap();
+    let ids: Vec<_> = windows.iter().map(|w| w.window_id()).collect();
+    assert_eq!(order(cx), ids);
+    windows[1].update(cx, |wb, window, cx| wb.move_project_up(&MoveProjectUp, window, cx)).unwrap();
+    assert_eq!(order(cx), [ids[1], ids[0]]);
+    windows[1].update(cx, |wb, window, cx| wb.move_project_down(&MoveProjectDown, window, cx)).unwrap();
+    assert_eq!(order(cx), ids);
+}
+
+/// A project muted with *Notify When Waiting* ▸ Off posts no banner, chime or bounce when it calls out of sight, whatever the
+/// setting says; On posts a banner even with the setting off.
+#[test]
+fn a_projects_mute_rules_its_notifications() {
+    use super::rail_notify::NotifyMode;
+    let me = gpui::WindowId::from(9);
+    let call = |mute, mode| {
+        let project = Project { mute, ..project(1, None, Status::Attention) };
+        decide(Some(Status::Idle), Status::Attention, &project.notify_ctx(mode, true, me, false))
+    };
+    let off = call(Mute::Off, NotifyMode::Always);
+    assert!(!off.banner && !off.chime && !off.bounce, "{off:?}");
+    let on = call(Mute::On, NotifyMode::Off);
+    assert!(on.banner && on.chime && on.bounce, "{on:?}");
+    assert!(call(Mute::Default, NotifyMode::WhenInactive).banner, "default follows the setting");
+}
+
+/// Windows on folders of their own (`names`), opened in that order, every one read by the rail.
+fn projects_on(cx: &mut TestAppContext, names: &[&str]) -> Vec<gpui::WindowHandle<Workbench>> {
+    crate::qa_workbench_tests::globals(cx);
+    let dirs: Vec<String> = names.iter().map(|n| ui::local_path(&crate::qa_workbench_tests::project(n))).collect();
+    let windows: Vec<_> = dirs.iter().map(|_| open_window(cx)).collect();
+    for (w, dir) in windows.iter().zip(&dirs) {
+        w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
+    }
+    cx.run_until_parked();
+    windows[0].update(cx, |_, window, _| window.activate_window()).unwrap();
+    cx.run_until_parked();
+    windows
+}
+
+fn front(cx: &mut TestAppContext) -> Option<gpui::WindowId> {
+    cx.update(|cx| cx.active_window().map(|w| w.window_id()))
+}
+
+/// The list's cursor and whether the list has the keyboard.
+fn list_state(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> (Option<RailItem>, bool) {
+    w.update(cx, |wb, window, _| (wb.chrome.rail.cursor.clone(), wb.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window)))).unwrap()
+}
+
+/// The controls the list declared to assistive technology in its last frame, by key.
+fn rail_controls(visual: &mut VisualTestContext) -> Vec<crate::a11y_controls::ControlSnap> {
+    visual.update(|window, cx| crate::a11y_controls::snapshot(window, cx)).into_iter().filter(|c| c.surface == t("Projects")).collect()
+}
+
+fn menu_labels(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> Vec<String> {
+    w.update(cx, |wb, _, cx| wb.menu.as_ref().map(|m| m.menu.read(cx).labels()).unwrap_or_default()).unwrap()
+}
+
+/// *Projects: Focus Project List* gives the list the keyboard on this project; ↑/↓ walk the headers and rows shown, ← and
+/// → fold and unfold a group, Shift+F10 opens the menu of the row under the cursor, the ring follows the cursor, and Enter on
+/// a row shows its project.
+#[gpui::test]
+fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-keys-a", "rail-keys-b"]);
+    let (first, second) = (w[0], w[1]);
+    first.update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    assert!(cx.update(|cx| Workbench::projects_open(cx)), "the list opens to take the keyboard");
+    assert_eq!(list_state(first, cx), (Some(RailItem::Project(first.window_id())), true), "on this project");
+    let ring = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.selected == Some(true)).map(|c| c.label).collect::<Vec<_>>();
+    assert_eq!(ring(&mut visual).len(), 1, "one ring");
+    visual.simulate_keystrokes("down");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Project(second.window_id())));
+    assert!(ring(&mut visual)[0].starts_with("rail-keys-b"), "the ring follows: {:?}", ring(&mut visual));
+    visual.simulate_keystrokes("down up up up");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Host(None)), "this computer's header, and no further");
+    visual.simulate_keystrokes("left");
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "← folds the group");
+    assert_eq!(front(cx), Some(first.window_id()), "and switches to nothing");
+    visual.simulate_keystrokes("down down");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Project(first.window_id())), "folded, only the current project shows");
+    visual.simulate_keystrokes("up right");
+    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "→ unfolds it");
+    visual.simulate_keystrokes("shift-f10");
+    visual.run_until_parked();
+    let expected: Vec<String> = host_menu(&None, &Folders::default()).into_iter().map(|(item, _)| item.label.to_string()).collect();
+    assert_eq!(menu_labels(first, cx), expected, "the header's menu");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(list_state(first, cx).1, "the keyboard is back in the list");
+    visual.simulate_keystrokes("down down enter");
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(second.window_id()), "Enter shows the project under the cursor");
+}
+
+/// Alt+↑/↓ move the row (or the folder) under the cursor among those shown next to it, and the cursor stays on it.
+#[gpui::test]
+fn alt_up_moves_the_focused_project(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-alt-a", "rail-alt-b"]);
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    let order = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).iter().map(|p| p.id).collect::<Vec<_>>()).unwrap();
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("down alt-up");
+    assert_eq!(order(cx), [ids[1], ids[0]], "the other project moved up");
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(ids[1])), "the cursor stays on it");
+    visual.simulate_keystrokes("alt-down");
+    assert_eq!(order(cx), ids);
+    // A folder moves among the folders.
+    let (a, b) = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| (f.create("A"), f.create("B")))).unwrap();
+    visual.run_until_parked();
+    w[0].update(cx, |wb, _, _| wb.chrome.rail.cursor = Some(RailItem::Folder(b))).unwrap();
+    visual.simulate_keystrokes("alt-up");
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folders.iter().map(|f| f.id).collect::<Vec<_>>()), [b, a]);
+    assert_eq!(list_state(w[0], cx), (Some(RailItem::Folder(b)), true));
+}
+
+/// *Go to Project N* counts the projects as the list shows them (the folders first, folded ones too), from 1; past the last it
+/// does nothing; and a key the person binds in `keybindings.jsonc` with `"args": { "index": n }` reaches it.
+#[gpui::test]
+fn go_to_project_at_uses_display_order(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-goto-a", "rail-goto-b", "rail-goto-c"]);
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    w[0].update(cx, |wb, window, cx| {
+        let key = wb.rail_projects(window, cx).into_iter().find(|p| p.id == ids[2]).and_then(|p| p.key).expect("a folder");
+        wb.edit_folders(cx, |f| {
+            let id = f.create("Work");
+            f.put(key, Some(id), &[]);
+            f.toggle_folder(id);
+        });
+    })
+    .unwrap();
+    w[0].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 1 }, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(ids[2]), "1: the folded folder's project, shown first");
+    w[2].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 9 }, window, cx)).unwrap();
+    w[2].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 0 }, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(ids[2]), "past the last, and 0, do nothing");
+    let file = std::env::temp_dir().join(format!("codeyard-goto-{}.jsonc", std::process::id()));
+    std::fs::write(&file, r#"[{ "key": "ctrl-alt-shift-f7", "command": "workbench.goToProjectAt", "args": { "index": 3 } }]"#).unwrap();
+    let warnings = cx.update(|cx| crate::apply_keymap(cx, Some(&file)));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    w[2].update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).unwrap();
+    let mut visual = VisualTestContext::from_window(w[2].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("ctrl-alt-shift-f7");
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(ids[1]), "3: the second project of this computer's group");
+    let _ = std::fs::remove_file(file);
+}
+
+/// *Next Project Needing Me* with nobody waiting: no notice, no switch.
+#[gpui::test]
+fn needing_me_with_nobody_waiting_is_silent(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-silent-a", "rail-silent-b"]);
+    w[0].update(cx, |wb, window, cx| wb.next_project_needing_me(&NextProjectNeedingMe, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(w[0].window_id()));
+    assert_eq!(w[0].read_with(cx, |wb, _| wb.notice_text()).unwrap(), None, "nothing is said");
+}
+
+/// Every entry of every menu of the list (a project's, a folder's, a host group's, the header's, and their submenus) has a
+/// command in the palette that does the same, so the keyboard and the palette reach all of it (ACCESSIBILITY.md).
+#[gpui::test]
+fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let mut folders = Folders::default();
+    let id = folders.create("Work");
+    let p = Project { folder: Some(id), ..keyed(1, None, "/a") };
+    folders.put(p.key.clone().unwrap(), Some(id), &[]);
+    let folder = folders.folder(id).unwrap().clone();
+    let menus: Vec<(RailItem, Vec<(crate::menu::MenuItem, RailCmd)>)> = vec![
+        (RailItem::Project(p.id), project_menu(&p, &folders)),
+        (RailItem::Project(p.id), folder_choices(&p, &folders)),
+        (RailItem::Project(p.id), mute_choices(Mute::Default)),
+        (RailItem::Folder(id), folder_menu(&folder)),
+        (RailItem::Host(None), host_menu(&None, &folders)),
+        (RailItem::Header, plus_menu()),
+        (RailItem::Header, more_menu()),
+        (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
+    ];
+    let commands = w.read_with(cx, |wb, _| wb.commands()).unwrap();
+    let mut checked = 0;
+    for (on, menu) in menus {
+        for (item, cmd) in menu {
+            assert!(!item.label.is_empty());
+            let action = cmd.palette_action(&on);
+            let found = commands.iter().any(|c| matches!(&c.run, crate::commands::Run::Action(a) if a.partial_eq(action.as_ref())));
+            assert!(found, "“{}” ({cmd:?} on {on:?}) has no palette command ({})", item.label, action.name());
+            checked += 1;
+        }
+    }
+    assert!(checked >= 30, "{checked}");
+}
+
+/// The header (40 px) has New Folder, the "+" menu (Open Folder…, Connect to SSH Host…, Clone Git Repository…) and More
+/// Actions; the two buttons at the bottom are gone; every row and header says "More Actions…" to assistive technology, and a
+/// right click on a row opens its menu.
+#[gpui::test]
+fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-header-a", "rail-header-b"]);
+    w[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("project-rail-header").expect("a header").size.height, px(40.));
+    assert!(visual.debug_bounds("project-rail-open").is_none() && visual.debug_bounds("project-rail-ssh").is_none(), "no buttons at the bottom");
+    let controls = rail_controls(&mut visual);
+    for label in [t("New Folder…"), t("Add Project…")] {
+        assert!(controls.iter().any(|c| c.label == label && c.pressable), "{label} in {controls:#?}");
+    }
+    // The header's own, this computer's header and the two rows.
+    assert_eq!(controls.iter().filter(|c| c.label == t("More Actions…") && c.pressable).count(), 4, "{controls:#?}");
+    let plus = visual.debug_bounds("project-rail-add").expect("drawn").center();
+    visual.simulate_click(plus, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(menu_labels(w[0], cx), [t("Open Folder…"), t("Connect to SSH Host…"), t("Clone Git Repository…")]);
+    visual.simulate_keystrokes("escape");
+    let more = visual.debug_bounds("project-rail-more").expect("drawn").center();
+    visual.simulate_click(more, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(menu_labels(w[0], cx), more_menu().into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
+    // Its entries run the palette's commands.
+    let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None));
+    for (label, want) in [(t("Fold All"), true), (t("Unfold All"), false)] {
+        if w[0].read_with(cx, |wb, _| wb.menu.is_none()).unwrap() {
+            visual.simulate_click(more, gpui::Modifiers::none());
+            visual.run_until_parked();
+        }
+        w[0].update(cx, |wb, _, cx| {
+            let menu = wb.menu.as_ref().expect("the … menu").menu.clone();
+            let ix = menu.read(cx).labels().iter().position(|l| l == label).expect("listed");
+            menu.update(cx, |m, cx| m.activate(ix, cx));
+        })
+        .unwrap();
+        visual.run_until_parked();
+        assert_eq!(folded(cx), want, "{label}");
+    }
+    let row = visual.debug_bounds(format!("rail-row-{}", w[1].window_id().as_u64()).leak()).expect("drawn").center();
+    visual.simulate_mouse_down(row, gpui::MouseButton::Right, gpui::Modifiers::none());
+    visual.run_until_parked();
+    let labels = menu_labels(w[0], cx);
+    assert_eq!(labels.first().map(String::as_str), Some(t("Switch to Project")), "{labels:?}");
+    assert!(labels.contains(&t("Close Project").to_string()));
+    assert_eq!(front(cx), Some(w[0].window_id()), "a right click switches to nothing");
+    visual.simulate_keystrokes("escape");
+    let new_folder = visual.debug_bounds("project-rail-new-folder").expect("drawn").center();
+    visual.simulate_click(new_folder, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(w[0].read_with(cx, |wb, _| wb.overlay.is_some()).unwrap(), "New Folder asks for its name");
+}
+
+/// A row's menu acts on its own project, not on the one in front: *Move to Folder ▸* opens the folders there, and the one
+/// chosen takes that project; *Notify When Waiting ▸* mutes it.
+#[gpui::test]
+fn a_rows_menu_acts_on_its_project(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-menu-a", "rail-menu-b"]);
+    let other = w[1].window_id();
+    let id = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Work"))).unwrap();
+    let choose = |cx: &mut TestAppContext, label: &str| {
+        w[0].update(cx, |wb, _, cx| {
+            let menu = wb.menu.as_ref().expect("a menu").menu.clone();
+            let ix = menu.read(cx).labels().iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", menu.read(cx).labels()));
+            menu.update(cx, |m, cx| m.activate(ix, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    w[0].update(cx, |wb, window, cx| wb.open_rail_menu(RailItem::Project(other), Some(gpui::point(px(10.), px(10.))), window, cx)).unwrap();
+    choose(cx, t("Move to Folder"));
+    choose(cx, "Work");
+    let key = w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == other).and_then(|p| p.key)).unwrap().unwrap();
+    let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    assert_eq!(folders(cx).folder_of(&key), Some(id), "the row's project went in");
+    let mine = w[0].update(cx, |wb, _, cx| wb.rail_key_here(cx)).unwrap().unwrap();
+    assert_eq!(folders(cx).folder_of(&mine), None, "not the one in front");
+    w[0].update(cx, |wb, window, cx| wb.open_rail_menu(RailItem::Project(other), None, window, cx)).unwrap();
+    choose(cx, t("Notify When Waiting"));
+    choose(cx, t("Off"));
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.mute_of(&key)), Mute::Off);
+}
+
+/// While a folder's name is edited in its header, the list's keys stay out of the field: ↑ does not move the cursor, Alt+↑
+/// does not move the folder, a second F2 does not start again (the typed name is kept), and Return gives the keyboard back
+/// to the list.
+#[gpui::test]
+fn the_list_keys_stay_out_of_the_rename_field(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-rename-keys"]);
+    let (a, b) = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| (f.create("A"), f.create("B")))).unwrap();
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    w[0].update(cx, |wb, _, _| wb.chrome.rail.cursor = Some(RailItem::Folder(b))).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("f2");
+    visual.simulate_input("x");
+    visual.simulate_keystrokes("up alt-up f2");
+    visual.run_until_parked();
+    let typed = w[0].update(cx, |wb, _, cx| wb.chrome.rail.renaming.as_ref().map(|r| r.field.read(cx).text().to_string())).unwrap();
+    assert!(typed.as_deref().is_some_and(|t| t.contains('x')), "still the same field, with what was typed: {typed:?}");
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Folder(b)), "↑ went to the field, not the list");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let folders = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    assert_eq!(folders.folders.iter().map(|f| f.id).collect::<Vec<_>>(), [a, b], "the folder did not move");
+    assert_eq!(Some(folders.folder(b).unwrap().name.clone()), typed, "the typed name is kept");
+    assert!(list_state(w[0], cx).1, "the list has the keyboard again");
+}
+
+/// The cursor moved past the bottom of a short window scrolls its row into view; the keyboard row also shows its close button.
+#[gpui::test]
+fn the_cursor_scrolls_into_view_and_shows_its_close_button(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..10).map(|n| format!("rail-scroll-{n}")).collect();
+    let w = projects_on(cx, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.simulate_resize(gpui::size(px(900.), px(260.)));
+    visual.run_until_parked();
+    assert_eq!(w[0].read_with(cx, |wb, _| wb.chrome.rail.scroll.offset().y).unwrap(), px(0.));
+    visual.simulate_keystrokes("end");
+    visual.run_until_parked();
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[9].window_id())));
+    assert!(w[0].read_with(cx, |wb, _| wb.chrome.rail.scroll.offset().y).unwrap() < px(0.), "scrolled to the last row");
+    let closes: Vec<_> = rail_controls(&mut visual).into_iter().filter(|c| c.label == t("Close Project")).collect();
+    assert_eq!(closes.len(), 1, "one close button, the cursor's: {closes:#?}");
+    assert_eq!(closes[0].description.as_deref(), Some("rail-scroll-9"), "on the cursor's row");
+}
+
+/// Press at `from`, move past the drag threshold, then to `to` and let go there.
+fn drag_to(visual: &mut VisualTestContext, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    use gpui::{Modifiers, MouseButton, point};
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+}
+
+/// Projects `names` with the list open in the first one, and that window to drive the pointer in.
+fn rail_open_on(cx: &mut TestAppContext, names: &[&str]) -> (Vec<gpui::WindowHandle<Workbench>>, VisualTestContext) {
+    let w = projects_on(cx, names);
+    w[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.simulate_resize(gpui::size(px(1000.), px(700.)));
+    visual.run_until_parked();
+    (w, visual)
+}
+
+fn row_at(visual: &mut VisualTestContext, w: gpui::WindowHandle<Workbench>) -> gpui::Point<gpui::Pixels> {
+    visual.debug_bounds(format!("rail-row-{}", w.window_id().as_u64()).leak()).expect("the row is drawn").center()
+}
+
+fn key_of(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> ProjectKey {
+    w.read_with(cx, |wb, cx| wb.rail_key_here(cx)).unwrap().expect("a folder is open")
+}
+
+/// A row dragged and let go (on itself, or on another project's row) switches to nothing; a click still does.
+#[gpui::test]
+fn dragging_does_not_switch_projects(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-drag-switch-a", "rail-drag-switch-b"]);
+    let (a, b) = (row_at(&mut visual, w[0]), row_at(&mut visual, w[1]));
+    drag_to(&mut visual, b, b + gpui::point(px(0.), px(8.)));
+    assert_eq!(front(cx), Some(w[0].window_id()), "a drag let go on its own row does not switch");
+    drag_to(&mut visual, b, a);
+    assert_eq!(front(cx), Some(w[0].window_id()), "nor one let go on another row");
+}
+
+/// A project dragged onto a folder's header, or onto the empty folder's hint row, goes into that folder; a folder dragged onto
+/// another takes its place.
+#[gpui::test]
+fn dropping_on_a_folder_header_moves_into_it(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-drop-folder-a", "rail-drop-folder-b"]);
+    let (work, empty) = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| (f.create("Work"), f.create("Empty")))).unwrap();
+    visual.run_until_parked();
+    let header = visual.debug_bounds(format!("rail-folder-{work}").leak()).expect("the folder's header").center();
+    let from = row_at(&mut visual, w[1]);
+    drag_to(&mut visual, from, header);
+    let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    let (key_a, key_b) = (key_of(w[0], cx), key_of(w[1], cx));
+    assert_eq!(folders(cx).folder_of(&key_b), Some(work), "into the folder");
+    assert_eq!(front(cx), Some(w[0].window_id()), "and switched to nothing");
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[1].window_id())), "the cursor follows the project it moved");
+    let hint = visual.debug_bounds(format!("rail-folder-hint-{empty}").leak()).expect("the empty folder's hint").center();
+    let from = row_at(&mut visual, w[0]);
+    drag_to(&mut visual, from, hint);
+    assert_eq!(folders(cx).folder_of(&key_a), Some(empty), "the hint row takes a project too");
+    let (from, to) = (
+        visual.debug_bounds(format!("rail-folder-{empty}").leak()).unwrap().center(),
+        visual.debug_bounds(format!("rail-folder-{work}").leak()).unwrap().center(),
+    );
+    drag_to(&mut visual, from, to);
+    assert_eq!(folders(cx).folders.iter().map(|f| f.id).collect::<Vec<_>>(), [empty, work], "the folder took the other's place");
+    assert!(!folders(cx).folders.iter().any(|f| f.folded), "a drag folds nothing");
+}
+
+/// A project dragged onto another of its group takes that one's place: before it coming from below, after it from above.
+#[gpui::test]
+fn dropping_between_rows_reorders(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-drop-order-a", "rail-drop-order-b", "rail-drop-order-c"]);
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    let order = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).iter().map(|p| p.id).collect::<Vec<_>>()).unwrap();
+    let (from, to) = (row_at(&mut visual, w[2]), row_at(&mut visual, w[0]));
+    drag_to(&mut visual, from, to);
+    assert_eq!(order(cx), [ids[2], ids[0], ids[1]]);
+    let (from, to) = (row_at(&mut visual, w[2]), row_at(&mut visual, w[1]));
+    drag_to(&mut visual, from, to);
+    assert_eq!(order(cx), ids, "from above: after the one it was dropped on");
+    assert_eq!(front(cx), Some(ids[0]));
+}
+
+/// The list's left edge drags its width between 160 and 360 px, the same in every window, and the width is kept for the
+/// next start (a saved value out of range reads back within it).
+#[gpui::test]
+fn width_is_clamped_and_remembered(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-width"]);
+    let total = visual.update(|window, _| window.viewport_size().width);
+    let sash = visual.debug_bounds("project-rail-sash").expect("the list's edge is a sash").center();
+    visual.simulate_mouse_down(sash, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(point(total - px(300.), sash.y), Some(MouseButton::Left), Modifiers::none());
+    let width = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().width());
+    assert_eq!(width(cx), 300.);
+    visual.simulate_mouse_move(point(px(10.), sash.y), Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(width(cx), 360., "never wider");
+    visual.simulate_mouse_move(point(total - px(20.), sash.y), Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(width(cx), 160., "never narrower");
+    visual.simulate_mouse_up(point(total - px(20.), sash.y), MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("project-rail").unwrap().size.width, px(160.));
+    let saved = |cx: &mut TestAppContext| w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get("projects_width"))).unwrap();
+    assert_eq!(saved(cx).as_deref(), Some("160"), "kept on release");
+    let reload = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.remove_global::<ProjectsOpen>());
+        w[0].update(cx, |wb, _, cx| wb.load_projects_state(cx)).unwrap();
+    };
+    reload(cx);
+    assert_eq!(width(cx), 160., "read back at the next start");
+    w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().map(|s| s.set("projects_width", "9000"))).unwrap();
+    reload(cx);
+    assert_eq!(width(cx), 360., "a saved value out of range reads back within it");
+}

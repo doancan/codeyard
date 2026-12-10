@@ -38,7 +38,11 @@ impl DetachedTerminal {
 }
 
 impl Render for DetachedTerminal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Its window in front (drawn again when it becomes the active one): what its terminal asked for has been seen.
+        if window.is_window_active() {
+            self.term.update(cx, |t, _| t.mark_seen());
+        }
         let p = *palette(cx);
         div().size_full().bg(c(p.bg)).p(px(theme::SPACE[3])).child(self.term.clone())
     }
