@@ -273,7 +273,8 @@ impl TerminalView {
         let Some(m) = self.marks.list.iter().rev().find(|m| m.output.is_some()) else { return Activity::Idle };
         match (&m.output, m.end) {
             (Some((_, typed)), None) => Activity::Running(typed.trim().to_string()),
-            (_, Some((_, Some(code)))) if code != 0 => Activity::Failed(code),
+            // A command the person stopped did not fail.
+            (_, Some((_, Some(code)))) if code != 0 && !INTERRUPTED.contains(&code) => Activity::Failed(code),
             _ => Activity::Idle,
         }
     }
