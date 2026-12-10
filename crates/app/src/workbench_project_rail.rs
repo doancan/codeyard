@@ -348,7 +348,7 @@ impl Workbench {
         }
         Project {
             id,
-            name: self.workspace_key(cx).map(|(_, path)| ui::file_name(&path).to_string()).unwrap_or_else(|| match self.conn_alias() {
+            name: self.root(cx).or_else(|| self.remote.wanted_path.clone()).map(|p| ui::file_name(&p).to_string()).unwrap_or_else(|| match self.conn_alias() {
                 Some(alias) => t("No folder yet").to_string() + " · " + &alias,
                 None => "Codeyard".to_string(),
             }),
@@ -1233,6 +1233,23 @@ mod tests {
         assert_eq!(windows.len(), 2, "a project of its own");
         let (root, remote) = windows[1].read_with(cx, |wb, cx| (wb.root(cx), wb.remote.host.is_remote())).unwrap();
         assert_eq!((root.as_deref(), remote), (Some(dir.as_str()), false));
+    }
+
+    /// A project opened through a workspace file is named after its folder in the rail, not after the file.
+    #[gpui::test]
+    fn a_workspace_file_project_is_named_after_its_folder(cx: &mut TestAppContext) {
+        let base = crate::qa_workbench_tests::fresh("rail-workspace-name");
+        std::fs::create_dir_all(base.join("api")).unwrap();
+        let file = base.join("shop.code-workspace");
+        std::fs::write(&file, r#"{ "folders": [ { "path": "api" } ] }"#).unwrap();
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        let path = ui::local_path(&file);
+        wb.update_in(cx, |wb, window, cx| wb.open_path(&path, window, cx));
+        crate::qa_integration_tests::wait_secs(cx, 15, "the workspace file is open", |cx| {
+            wb.read_with(cx, |wb, cx| wb.workspace_key(cx).is_some_and(|(_, p)| p.ends_with(".code-workspace")))
+        });
+        let name = wb.update_in(cx, |wb, window, cx| wb.rail_project(window.window_handle().window_id(), cx).name);
+        assert_eq!(name, "api");
     }
 
     #[gpui::test]
