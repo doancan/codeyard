@@ -550,8 +550,9 @@ Use `@modified`, optionally followed by search words, to find changed settings a
 
 Make it yours:
 
-- **Colors:** pick one of 16 themes (the defaults Codeyard Dark and Codeyard Light, Midnight, Daylight, Dracula, One Dark, Nord,
-  Solarized Dark/Light, GitHub Dark/Light, Catppuccin Mocha, Tokyo Night, Gruvbox Dark, high contrast…),
+- **Colors:** pick one of 21 themes (the defaults Codeyard Dark and Codeyard Light, Midnight, Daylight, Dracula, One Dark, Nord,
+  Solarized Dark/Light, GitHub Dark/Light, Catppuccin Mocha/Latte, Tokyo Night, Gruvbox Dark, Rosé Pine, Rosé Pine Dawn,
+  Everforest Dark, Kanagawa Wave, high contrast…),
   change single colors with `"workbench.colorCustomizations": { "accent": "#ff8800",
   "[Dracula]": { "syntax-string": "#a6e22e" } }` (roles are the names in the theme files; an
   entry in `[brackets]` applies to that theme only), or "Theme: Save Current Colors as User
@@ -559,7 +560,8 @@ Make it yours:
   `~/.config/codeyard/themes` are imported.
 - **Icons:** "Theme: Pick File Icon Theme…" previews Material Icons (default: colored icons by language and tool, folders
   marked by purpose), Catppuccin Icons (pastel; Mocha on dark color themes, Latte on light ones), VS Code Icons, Seti (small
-  single-color file icons, no folder icons) and None (`"workbench.iconTheme"`). A file is matched by its whole name
+  single-color file icons, no folder icons), Codeyard Prism and Codeyard Line (Codeyard's own drawn sets: filled pages, or gray
+  outlines, with one color and glyph per kind of file; they read on light and dark themes alike) and None (`"workbench.iconTheme"`). A file is matched by its whole name
   (`Cargo.toml`), then by its longest known extension (`a.test.ts` tries `test.ts`, then `ts`), and gets the set's plain
   file icon otherwise. The old values `glyphs`, `minimal`, `codeyard`, `badges`, `colorful` and `apple` still load and mean Material.
   The icon files and how they are chosen: [file-icons.md](file-icons.md).
@@ -1014,8 +1016,10 @@ Enter keeps the theme, Esc goes back. "Auto" follows the system light/dark setti
 
 Built in: Codeyard Dark and Codeyard Light (the defaults, following the system appearance; Midnight and Daylight are the same palettes under
 their older names), Dracula, One Dark, Nord, Solarized Dark, Solarized Light, GitHub Dark, GitHub Light,
-Catppuccin Mocha (pastel mauve), Tokyo Night (indigo and blue), Gruvbox Dark (warm charcoal and amber),
-High Contrast Dark and High Contrast Light. Every built-in theme passes WCAG AA for all text and UI pairs
+Catppuccin Mocha (pastel mauve), Catppuccin Latte (its light flavor), Tokyo Night (indigo and blue), Gruvbox Dark (warm
+charcoal and amber), Rosé Pine (muted violet and rose), Rosé Pine Dawn (a warm, paper-like light theme), Everforest Dark (soft
+green-gray with little blue light, for long evenings), Kanagawa Wave (ink blue with autumn colors), High Contrast Dark and
+High Contrast Light. Every built-in theme passes WCAG AA for all text and UI pairs
 (`cargo test -p theme`).
 
 Your own themes go in `~/.config/codeyard/themes/*.json`:
