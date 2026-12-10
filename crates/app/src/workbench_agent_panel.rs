@@ -672,6 +672,13 @@ impl Workbench {
         if ours {
             state.transferring = false;
         }
+        // A restart's agent found in another folder or connection than the window has now leaves nothing here: not the agent,
+        // nor a shell in its place.
+        if revival.as_ref().is_some_and(|r| !self.revival_here(r)) {
+            crate::update_restart::old_daemon::not_revived(cx);
+            return cx.notify();
+        }
+        let state = &mut self.chrome.agents;
         let landed = match result {
             Ok(launch) if ours && state.project.as_ref() == Some(&launch.project) => {
                 self.launch_agent(launch, window, cx);
@@ -842,7 +849,15 @@ impl Workbench {
     /// Whether the last agent's ended terminal is still open (in the panel, an editor group or a window of its own): a new
     /// agent takes its place in the limit.
     fn replaces_agent_terminal(&self, cx: &App) -> bool {
-        self.chrome.agents.ended.as_ref().and_then(gpui::WeakEntity::upgrade).is_some_and(|t| t.read(cx).has_exited())
+        let open = |t: &Entity<TerminalView>| self.terminals.contains(t) || self.in_editor_area(t) || self.chrome.detached.iter().any(|d| d.term == *t);
+        self.chrome.agents.ended.as_ref().and_then(gpui::WeakEntity::upgrade).is_some_and(|t| t.read(cx).has_exited() && open(&t))
+    }
+
+    /// `term` was closed: an agent started again no longer takes its place in the terminal limit.
+    pub(super) fn agent_terminal_closed(&mut self, term: &Entity<TerminalView>) {
+        if self.chrome.agents.ended.as_ref().is_some_and(|e| e == &term.downgrade()) {
+            self.chrome.agents.ended = None;
+        }
     }
 
     /// Watch an agent's terminal: its end finishes the agent's run (account switches, handoffs), and a stop ends it.
@@ -991,11 +1006,16 @@ impl Workbench {
         }
     }
 
-    pub(super) fn close_agent_terminal(&mut self, cx: &App) {
+    pub(super) fn close_agent_terminal(&mut self, cx: &mut App) {
         let state = &mut self.chrome.agents;
         if let Some(terminal) = state.terminal.take() {
             terminal.read(cx).kill();
         }
+        // A restart's agent still on its way back belonged to this folder: it does not start in the next one.
+        if state.pending_revival.take().is_some() {
+            crate::update_restart::old_daemon::not_revived(cx);
+        }
+        state.ended = None;
         state.running = None;
         state.stopping = false;
         state.switch_to = None;
@@ -1218,9 +1238,33 @@ fn an_account_switch_at_the_terminal_limit_starts_the_agent_again(cx: &mut gpui:
         wb.chrome.agents.switch_to = Some(1);
         wb.stop_agent_terminal(cx);
     });
-    crate::qa_integration_tests::wait_ticking(cx, "the agent runs again on the other account", |cx| {
-        wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_some() && wb.chrome.agents.profile == 1)
-    });
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        10,
+        "the agent runs again on the other account",
+        |cx| {
+            wb.read_with(cx, |wb, cx| {
+                let s = &wb.chrome.agents;
+                format!(
+                    "running {} profile {} mode {:?} selected {:?} switch {:?} stopping {} message {:?} terminals {} exited {:?} ended {}",
+                    s.running.is_some(),
+                    s.profile,
+                    s.mode,
+                    s.selected,
+                    s.switch_to,
+                    s.stopping,
+                    s.message,
+                    wb.terminals.len(),
+                    s.terminal.as_ref().map(|t| t.read(cx).has_exited()),
+                    s.ended.is_some()
+                )
+            })
+        },
+        |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(300));
+            wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_some() && wb.chrome.agents.profile == 1)
+        },
+    );
 }
 
 /// At the terminal limit, an agent started again (an account switch, a handoff) takes the place of its own ended terminal.

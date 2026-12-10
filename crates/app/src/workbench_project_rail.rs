@@ -475,10 +475,17 @@ impl Workbench {
             Conn::Failed { message, .. } => Some(Link::Lost(message.to_string())),
             Conn::Local | Conn::Connected { .. } => None,
         };
-        // Every terminal counts, a dev server or a watcher in another tab as much as the agent. The launcher's session comes
-        // after the panel's tabs, so an urgent index past them is not a tab to show.
-        let terms: Vec<TermSnapshot> =
-            self.terminals.iter().map(|t| snapshot(t.read(cx), false)).chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true))).collect();
+        // Every terminal counts, a dev server or a watcher in another tab as much as the agent, and those in the editor area or
+        // a window of their own as much as the panel's. Those and the launcher's session come after the panel's tabs, so an
+        // urgent index past them is not a tab to show.
+        let moved = self.editor_terminals().chain(self.chrome.detached.iter().map(|d| &d.term)).filter(|t| launcher.as_ref() != Some(*t));
+        let terms: Vec<TermSnapshot> = self
+            .terminals
+            .iter()
+            .map(|t| snapshot(t.read(cx), false))
+            .chain(moved.map(|t| snapshot(t.read(cx), false)))
+            .chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true)))
+            .collect();
         let (status, urgent) = project_status(&terms, link.as_ref(), limited);
         let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
         let osc_message = self

@@ -48,6 +48,14 @@ pub(crate) struct SavedTerminal {
     agent: Option<crate::terminal_session::AgentRef>,
 }
 
+/// Terminals outside the panel the window's session gave back (by position, with their events and the output they lost), and
+/// the positions of those whose processes are proven gone (`term_daemon_glue::Adopted`).
+#[derive(Default)]
+pub(crate) struct MovedBack {
+    pub(crate) back: Vec<(usize, host::Pty, u64)>,
+    pub(crate) gone: Vec<usize>,
+}
+
 /// Where a terminal was: an editor group (by id), or a window of its own (x, y, width, height, when known).
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
@@ -183,17 +191,12 @@ impl Workbench {
     }
 
     /// Put each saved terminal in its place: the ones in `back` (by position) as they are, the others as new shells.
-    pub(in crate::workbench) fn place_moved_terminals(
-        &mut self,
-        saved: SavedTerminals,
-        mut back: Vec<(usize, host::Pty, u64)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::workbench) fn place_moved_terminals(&mut self, saved: SavedTerminals, moved_back: MovedBack, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chrome.detached.is_empty() || self.editor_terminal_count() > 0 {
             self.report_moved_restored(cx);
             return;
         }
+        let MovedBack { mut back, gone } = moved_back;
         let root = self.active_root(cx);
         let local = !self.remote.host.is_remote();
         let displays: Vec<Bounds<Pixels>> = cx.primary_display().into_iter().chain(cx.displays()).map(|d| d.bounds()).collect();
@@ -228,7 +231,9 @@ impl Workbench {
             // A Claude Code agent with a known conversation resumes it (in the panel for a moment, then in its place). Codex
             // and Antigravity resume only from the panel: their sessions are listed first, and Antigravity starts later.
             let agent = saved.agent.clone().filter(|_| local && cwd == saved_cwd);
-            if let Some(agent) = agent.as_ref().filter(|a| a.session_id.is_some() && a.provider == "claude")
+            // Its process not proven gone, it may still run where it could not be reached: never a second copy.
+            let resumable = saved.token.is_none() || gone.contains(&ix);
+            if let Some(agent) = agent.as_ref().filter(|a| resumable && a.session_id.is_some() && a.provider == "claude")
                 && self.resume_saved_agent(
                     &crate::terminal_session::SavedTerminal { cwd: cwd.clone(), agent: Some(agent.clone()), ..Default::default() },
                     self.terminals.len(),

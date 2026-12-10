@@ -72,6 +72,11 @@ impl Workbench {
         self.tabs.terminals.contains(term) || self.tabs.groups.values().any(|g| g.terminals.contains(term))
     }
 
+    /// The terminals the editor groups hold.
+    pub(super) fn editor_terminals(&self) -> impl Iterator<Item = &Entity<TerminalView>> {
+        self.tabs.terminals.iter().chain(self.tabs.groups.values().flat_map(|g| g.terminals.iter()))
+    }
+
     /// How many terminals the editor groups hold.
     pub(super) fn editor_terminal_count(&self) -> usize {
         self.tabs.terminals.len() + self.tabs.groups.values().map(|g| g.terminals.len()).sum::<usize>()
@@ -96,6 +101,8 @@ impl Workbench {
     pub(super) fn show_editor_terminal(&mut self, term: Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
         self.chrome.panel_max = false;
         window.focus(&term.focus_handle(cx));
+        // In front, it has been looked at (its project no longer waits for it).
+        term.update(cx, |t, _| t.mark_seen());
         self.tabs.page = Some(Page::Terminal(term));
         self.tabs.page_active = true;
         self.tabs.diff_active = false;
@@ -309,10 +316,6 @@ impl Workbench {
 
     #[cfg(test)]
     pub(super) fn editor_terminals_for_test(&self) -> Vec<Entity<TerminalView>> {
-        let mut out = self.tabs.terminals.clone();
-        for g in self.tabs.groups.values() {
-            out.extend(g.terminals.iter().cloned());
-        }
-        out
+        self.editor_terminals().cloned().collect()
     }
 }
