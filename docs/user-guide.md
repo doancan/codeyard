@@ -2356,6 +2356,12 @@ sessions, pinned ones first, and continues the one you choose. An agent's termin
 - **Session actions.** *Agents: Session Actions…* picks a session, then: pin or unpin it, *Copy recent messages*, *Continue with
   <account>…* (copies the saved conversation to that account and resumes it there; private history only) and *Copy context and
   open <CLI>…* (another installed CLI; start a new session there and paste).
+- **After a restart.** With `window.restoreSession` on, an agent's terminal runs in the terminal daemon like a shell (see
+  *Terminals after a restart*): quit Codeyard, or let an update restart it, open the folder again within
+  `terminal.persistentSessionTimeout` minutes, and the same agent is back in its terminal, still running, with what it printed
+  meanwhile. It is the project's agent again, on the same account and conversation. Codeyard saves only which CLI, account,
+  history and conversation the terminal runs, never its arguments or environment. Closing the window ends the agent, as it ends
+  shells. An agent whose process ended in the meantime comes back as a new shell in its folder. Sign-in terminals are not kept.
 - Local windows only; inherited API keys and tokens are cleared so the chosen account is the one that is used.
 
 ### Saved commands

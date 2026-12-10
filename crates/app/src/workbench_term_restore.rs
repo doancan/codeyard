@@ -43,6 +43,9 @@ pub(crate) struct SavedTerminal {
     /// The token to take it back from the window's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token: Option<crate::terminal_session::SavedPty>,
+    /// The agent it runs (never its environment or arguments).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<crate::terminal_session::AgentRef>,
 }
 
 /// Where a terminal was: an editor group (by id), or a window of its own (x, y, width, height, when known).
@@ -69,6 +72,7 @@ impl SavedTerminals {
                 && fits(&t.cwd, MAX_CWD)
                 && t.color.as_deref().is_none_or(|c| crate::terminal_profiles::COLORS.contains(&c))
                 && t.icon.as_deref().is_none_or(|i| crate::terminal_profiles::ICONS.contains(&i))
+                && t.agent.as_ref().is_none_or(|a| a.clone().sanitized().as_ref() == Some(a))
         });
         let hex = |s: &str| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = valid && saved.terminals.iter().filter_map(|t| t.token.as_ref()).all(|k| hex(&k.instance) && hex(&k.secret));
@@ -128,7 +132,8 @@ impl Workbench {
             let color = t.color.clone().filter(|c| crate::terminal_profiles::COLORS.contains(&c.as_str()));
             let icon = t.icon.clone().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
             let cwd = fits(t.live_cwd().or_else(|| t.start_dir()), MAX_CWD);
-            terminals.push(SavedTerminal { place, title: fits(t.fixed_title(), MAX_TITLE), color, icon, cwd, token: t.token().cloned() });
+            let (token, agent) = (t.token().cloned(), self.agent_ref_for(term));
+            terminals.push(SavedTerminal { place, title: fits(t.fixed_title(), MAX_TITLE), color, icon, cwd, token, agent });
         };
         for id in self.tabs.layout.groups() {
             for term in self.tabs.group(id).map(|g| g.terminals.as_slice()).unwrap_or_default() {
@@ -204,6 +209,7 @@ impl Workbench {
                     icon: saved.icon.clone(),
                     title: saved.title.clone(),
                     token: saved.token.clone(),
+                    agent: saved.agent.clone(),
                     ..Default::default()
                 };
                 let term = self.reattached_terminal(pty, &shown, dropped, window, cx);

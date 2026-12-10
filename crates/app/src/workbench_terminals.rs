@@ -294,16 +294,24 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
-        // The number of processes is limited: after eight terminals (wherever they are shown) no new one is opened.
-        if self.terminals.len() + self.chrome.detached.len() + self.editor_terminal_count() >= MAX_TERMINALS {
-            self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::tf("Close a terminal first: at most {} can be open.", &[&MAX_TERMINALS]).into()));
-            cx.notify();
+        if self.terminal_cap_reached(cx) {
             return None;
         }
         // On the terminal daemon when the window has a session there (it outlives the app), else on the folder's host.
         let term = if keep { cx.new(|cx| TerminalView::kept(host, cwd, launch, cx)) } else { cx.new(|cx| TerminalView::new_with(host, cwd, launch, cx)) };
         self.adopt_terminal(&term, window, cx);
         Some(term)
+    }
+
+    /// The number of processes is limited: after eight terminals (wherever they are shown) no new one is opened (`true`,
+    /// with a notice).
+    pub(super) fn terminal_cap_reached(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.terminals.len() + self.chrome.detached.len() + self.editor_terminal_count() < MAX_TERMINALS {
+            return false;
+        }
+        self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::tf("Close a terminal first: at most {} can be open.", &[&MAX_TERMINALS]).into()));
+        cx.notify();
+        true
     }
 
     /// Listen to a terminal of this window (closing, titles, links, paste questions, its menu, its saved token).
