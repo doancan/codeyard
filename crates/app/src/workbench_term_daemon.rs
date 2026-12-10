@@ -474,7 +474,7 @@ impl Workbench {
     /// `saved` of `term`, with the agent it runs (if it runs this window's agent) in place of its program and arguments:
     /// those hold the account's settings and are never saved.
     pub(super) fn with_agent(&self, term: &Entity<crate::terminal::TerminalView>, saved: SavedTerminal) -> SavedTerminal {
-        match self.agent_ref_for(term) {
+        match self.agent_ref_for(term).and_then(crate::terminal_session::AgentRef::sanitized) {
             Some(agent) => SavedTerminal { shell: None, args: None, agent: Some(agent), ..saved },
             None => saved,
         }

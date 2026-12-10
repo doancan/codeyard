@@ -648,7 +648,7 @@ fn an_agent_outlives_its_window_and_comes_back_as_the_windows_agent(cx: &mut gpu
     let (sock, registry) = daemon_with_registry("agent");
     let cli = home.join("fake-agent");
     let pids = dir.join("agent-pids");
-    std::fs::write(&cli, format!("#!/bin/sh\necho $$ >> '{}'\nexec cat\n", pids.display())).unwrap();
+    std::fs::write(&cli, format!("#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR\" > '{}.env'\necho $$ >> '{}'\nexec cat\n", pids.display(), pids.display())).unwrap();
     std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let started = |pids: &std::path::Path| std::fs::read_to_string(pids).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
 
@@ -678,6 +678,10 @@ fn an_agent_outlives_its_window_and_comes_back_as_the_windows_agent(cx: &mut gpu
         wait_for_detach(&registry);
         (token, agent)
     };
+    // The account's environment reaches the agent on the daemon (the profile folder, never saved).
+    let profile = Project::new(&home, &dir, Provider::Claude).unwrap().profile(0).canonicalize().unwrap();
+    let env = std::fs::read_to_string(dir.join("agent-pids.env")).unwrap();
+    assert_eq!(env.trim(), profile.to_string_lossy(), "CLAUDE_CONFIG_DIR is the chosen account's");
     let first = started(&pids);
     assert_eq!(first.len(), 1);
     assert!(alive(&first[0]), "quitting leaves the agent running");

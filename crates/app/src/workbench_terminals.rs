@@ -297,10 +297,23 @@ impl Workbench {
         if self.terminal_cap_reached(cx) {
             return None;
         }
+        Some(self.start_terminal_on(host, keep, cwd, launch, window, cx))
+    }
+
+    /// `spawn_terminal_on` without the limit (an agent that takes the place of its own ended terminal).
+    pub(super) fn start_terminal_on(
+        &mut self,
+        host: Arc<dyn Host>,
+        keep: bool,
+        cwd: Option<String>,
+        launch: Launch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TerminalView> {
         // On the terminal daemon when the window has a session there (it outlives the app), else on the folder's host.
         let term = if keep { cx.new(|cx| TerminalView::kept(host, cwd, launch, cx)) } else { cx.new(|cx| TerminalView::new_with(host, cwd, launch, cx)) };
         self.adopt_terminal(&term, window, cx);
-        Some(term)
+        term
     }
 
     /// The number of processes is limited: after eight terminals (wherever they are shown) no new one is opened (`true`,

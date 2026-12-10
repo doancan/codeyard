@@ -579,7 +579,7 @@ impl Workbench {
         }
         let Some(project) = state.project.clone() else { return };
         // Before an account is switched or a login begun for a terminal that cannot open.
-        if self.terminal_cap_reached(cx) {
+        if !self.replaces_agent_terminal(cx) && self.terminal_cap_reached(cx) {
             return;
         }
         let state = &self.chrome.agents;
@@ -735,7 +735,11 @@ impl Workbench {
         // A conversation runs on the terminal daemon when the window has a session there, like a shell, so quitting the app
         // leaves it running for the next start. A sign-in does not: what it finishes with (an Antigravity login) lives here.
         let (host, keep) = if conversation { self.terminal_host() } else { (self.remote.host.clone(), false) };
-        let Some(terminal) = self.spawn_terminal_on(host, keep, Some(cwd), launch, window, cx) else { return };
+        // An account switch or a handoff starts the agent again while its ended terminal is still listed: that one does not count.
+        if !self.replaces_agent_terminal(cx) && self.terminal_cap_reached(cx) {
+            return;
+        }
+        let terminal = self.start_terminal_on(host, keep, Some(cwd), launch, window, cx);
         if !conversation {
             terminal.update(cx, |t, _| t.mark_transient());
         }
@@ -756,6 +760,11 @@ impl Workbench {
         self.chrome.bottom = Bottom::Terminal;
         window.focus(&terminal.focus_handle(cx));
         cx.notify();
+    }
+
+    /// Whether the panel's last agent terminal has ended and is still listed: a new agent takes its place in the limit.
+    fn replaces_agent_terminal(&self, cx: &App) -> bool {
+        self.chrome.agents.terminal.as_ref().is_some_and(|t| t.read(cx).has_exited() && self.terminals.contains(t))
     }
 
     /// Watch an agent's terminal: its end finishes the agent's run (account switches, handoffs), and a stop ends it.
@@ -1063,6 +1072,39 @@ fn two_codex_sessions_started_at_once_take_neither_id() {
     let (mut known, mut selected) = (start(), None);
     assert!(started_session(&mut known, &mut selected, &rows(&["mine", "old"])));
     assert_eq!((known, selected.as_deref()), (None, Some("mine")));
+}
+
+/// At the terminal limit, an agent started again (an account switch, a handoff) takes the place of its own ended terminal.
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn an_agent_started_again_at_the_limit_takes_its_ended_terminals_place(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("agent-limit-data");
+    let dir = crate::qa_workbench_tests::project("agent-limit");
+    let cli = data.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        for _ in 1..crate::terminal_session::MAX_TERMINALS {
+            wb.new_terminal_launch(None, Launch::default(), window, cx);
+        }
+        wb.open_agents(cx);
+        wb.launch_test_agent(cli.clone(), window, cx);
+        assert_eq!(wb.terminals.len(), crate::terminal_session::MAX_TERMINALS);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs", |cx| {
+        wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some()))
+    });
+    wb.update(cx, |wb, cx| wb.agent_terminal().unwrap().read(cx).kill());
+    crate::qa_integration_tests::wait_ticking(cx, "the agent ended", |cx| wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_none()));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.launch_test_agent(cli.clone(), window, cx);
+        assert!(wb.chrome.agents.running.is_some(), "the agent starts again");
+        // A plain terminal still cannot open.
+        assert!(wb.spawn_terminal(None, Launch::default(), window, cx).is_none());
+    });
 }
 
 #[cfg(test)]
