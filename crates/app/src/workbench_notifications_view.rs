@@ -38,33 +38,48 @@ fn focusable(d: gpui::Stateful<gpui::Div>, handle: &FocusHandle, p: &Palette, ke
 }
 
 impl Workbench {
-    /// The button of the error card (Retry, Show in Folder), when the notification on the card has an action.
-    pub(in crate::workbench) fn toast_action_button(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (serial, action) = self.toast_action()?;
-        let label = crate::i18n::t(action.label()).to_string();
-        Some(
-            div()
-                .id("error-toast-action")
-                .relative()
-                .child(control(
-                    Control::button(crate::i18n::t("Error"), "toast-action", label.clone(), |_, _| {})
-                        .on_entity(cx.entity().downgrade(), move |this, w, cx| this.run_notification_action(serial, w, cx)),
-                ))
-                .flex_none()
-                .h(px(22.))
-                .px(px(theme::SPACE[4]))
-                .flex()
-                .items_center()
-                .rounded(px(theme::radius::SM))
-                .bg(c(p.accent))
-                .text_color(c(p.on_accent))
-                .text_size(px(text::XS.0))
-                .cursor_pointer()
-                .hover(|d| d.opacity(0.9))
-                .child(label)
-                .on_click(cx.listener(move |this, _, window, cx| this.run_notification_action(serial, window, cx)))
-                .into_any_element(),
-        )
+    /// The buttons of the card (Retry, Show in Folder; a question's answers), the primary one filled. Each is a control of the
+    /// card's surface (its severity word), named by its label.
+    pub(in crate::workbench) fn toast_action_buttons(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some((serial, actions)) = self.toast_actions() else { return Vec::new() };
+        let surface = self.toast_surface();
+        actions
+            .iter()
+            .enumerate()
+            .map(|(index, action)| {
+                let label = crate::i18n::t(action.label()).to_string();
+                // The first keeps the key it always had, so what already finds it does not change.
+                let key = if index == 0 { "toast-action".to_string() } else { format!("toast-action-{index}") };
+                let (bg, fg) = if index == 0 { (p.accent, p.on_accent) } else { (p.surface_hover, p.text) };
+                div()
+                    .id(SharedString::from(format!("error-{key}")))
+                    .relative()
+                    .child(control(
+                        Control::button(surface.clone(), key, label.clone(), |_, _| {})
+                            .on_entity(cx.entity().downgrade(), move |this, w, cx| this.run_notification_button(serial, index, w, cx)),
+                    ))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .h(px(22.))
+                    .px(px(theme::SPACE[4]))
+                    .flex()
+                    .items_center()
+                    .rounded(px(theme::radius::SM))
+                    .bg(c(bg))
+                    .text_color(c(fg))
+                    .text_size(px(text::XS.0))
+                    .cursor_pointer()
+                    .hover(|d| d.opacity(0.9))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| this.run_notification_button(serial, index, window, cx)))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The accessibility surface the card's controls belong to: its severity word ("Error", "Information", "Warning").
+    pub(in crate::workbench) fn toast_surface(&self) -> String {
+        self.notices.toast.as_ref().map_or_else(|| crate::i18n::t("Error").to_string(), |t| severity_word(t.severity))
     }
 
     /// The status bar's bell: how many warnings and errors were not looked at yet, and Do Not Disturb.
@@ -263,30 +278,40 @@ impl Workbench {
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone().into())).into())
                 .on_click(cx.listener(move |this, _, w, cx| f(this, serial, w, cx)))
         };
-        let action = e.action.as_ref().map(|a| {
-            let label = crate::i18n::t(a.label()).to_string();
-            let handle = self.notices.handle(serial, "action");
-            focusable(div().id(SharedString::from(format!("notification-action-{serial}"))), &handle, p, keyboard)
-                .relative()
-                .mt(px(theme::SPACE[2]))
-                .px(px(theme::SPACE[4]))
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .rounded(px(theme::radius::SM))
-                .bg(c(p.accent))
-                .text_color(c(p.on_accent))
-                .text_size(px(text::XS.0))
-                .cursor_pointer()
-                .hover(|d| d.opacity(0.9))
-                .child(control(
-                    Control::button(SURFACE, format!("action-{serial}"), label.clone(), |_, _| {})
-                        .focus(handle.clone())
-                        .on_entity(weak.clone(), move |this, w, cx| this.run_notification_action(serial, w, cx)),
-                ))
-                .child(label)
-                .on_click(cx.listener(move |this, _, w, cx| this.run_notification_action(serial, w, cx)))
-        });
+        // The buttons, the primary one filled; each one a stop of Tab with a control named by its label.
+        let buttons: Vec<_> = e
+            .actions()
+            .zip(super::ACTION_KINDS)
+            .enumerate()
+            .map(|(index, (a, kind))| {
+                let label = crate::i18n::t(a.label()).to_string();
+                let handle = self.notices.handle(serial, kind);
+                // The primary one keeps the ids it always had.
+                let suffix = if index == 0 { format!("{serial}") } else { format!("{serial}-{index}") };
+                let (bg, fg) = if index == 0 { (p.accent, p.on_accent) } else { (p.surface_hover, p.text) };
+                focusable(div().id(SharedString::from(format!("notification-action-{suffix}"))), &handle, p, keyboard)
+                    .relative()
+                    .px(px(theme::SPACE[4]))
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .rounded(px(theme::radius::SM))
+                    .bg(c(bg))
+                    .text_color(c(fg))
+                    .text_size(px(text::XS.0))
+                    .cursor_pointer()
+                    .hover(|d| d.opacity(0.9))
+                    .child(control(
+                        Control::button(SURFACE, format!("action-{suffix}"), label.clone(), |_, _| {})
+                            .focus(handle.clone())
+                            .on_entity(weak.clone(), move |this, w, cx| this.run_notification_button(serial, index, w, cx)),
+                    ))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, w, cx| this.run_notification_button(serial, index, w, cx)))
+            })
+            .collect();
+        let action = (!buttons.is_empty()).then(|| div().mt(px(theme::SPACE[2])).flex().flex_wrap().gap(px(theme::SPACE[2])).children(buttons));
         let meta = {
             let mut m = format!("{} · {}", e.source.label(), age_label(now, e.at));
             if e.count > 1 {

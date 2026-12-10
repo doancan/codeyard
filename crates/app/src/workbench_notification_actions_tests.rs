@@ -40,11 +40,61 @@ fn the_card_carries_the_action_of_its_entry_and_a_flash_carries_none(cx: &mut Te
     wb.update(cx, |wb, _| {
         wb.notify_with(Notification::new(Severity::Error, NoticeSource::Files, "could not write").action(NoticeAction::Reveal(target.clone())))
     });
-    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_action().map(|(_, a)| a)), Some(NoticeAction::Reveal(target)));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_actions().map(|(_, a)| a)), Some(vec![NoticeAction::Reveal(target)]));
     wb.update(cx, |wb, _| wb.notify(NoticeSource::Files, Notice::Error("plain".into())));
-    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_action()), None, "an entry without an action shows no button");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_actions()), None, "an entry without an action shows no button");
     wb.update(cx, |wb, _| wb.flash("Copied".into()));
-    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_action()), None);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_actions()), None);
+}
+
+/// Information and warnings with buttons are cards too, with every button in order; a button runs its action and the notice
+/// goes, unless the action only helps look at it.
+#[gpui::test]
+fn a_notice_of_any_severity_shows_all_its_buttons_and_a_press_answers_it(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    let reveal = NoticeAction::Reveal(PathBuf::from("/some/where"));
+    let answer = NoticeAction::AutoPull(crate::git::AutoPullChoice::NotNow);
+    wb.update(cx, |wb, _| wb.notify_with(Notification::new(Severity::Info, NoticeSource::Files, "two ways").action(reveal.clone()).action(answer.clone())));
+    assert!(wb.read_with(cx, |wb, _| wb.toast_is_card()), "buttons do not fit the status bar: a card");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.toast_actions().map(|(_, a)| a)), Some(vec![reveal, answer]));
+    let serial = newest_serial(&wb, cx);
+    // Show in Folder keeps the notice.
+    wb.update_in(cx, |wb, window, cx| wb.run_notification_button(serial, 0, window, cx));
+    assert!(wb.read_with(cx, |wb, _| wb.notices.log.get(serial).is_some()));
+    // The other button answers it: it leaves the history and the card.
+    wb.update_in(cx, |wb, window, cx| wb.run_notification_button(serial, 1, window, cx));
+    assert!(wb.read_with(cx, |wb, _| wb.notices.log.get(serial).is_none()));
+    // Plain information stays text in the status bar.
+    wb.update(cx, |wb, _| wb.notify(NoticeSource::Files, Notice::Info("plain".into())));
+    assert!(!wb.read_with(cx, |wb, _| wb.toast_is_card()));
+}
+
+/// A question stays until it is answered: another toast that takes its place and goes brings it back, and its × answers it.
+#[gpui::test]
+fn a_question_comes_back_until_answered_and_its_close_button_answers_it(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    wb.update(cx, |wb, _| {
+        wb.notify_with(Notification::new(Severity::Info, NoticeSource::Git, "question?").sticky().action(NoticeAction::Retry(RetryKind::UpdateCheck)))
+    });
+    cx.executor().advance_clock(std::time::Duration::from_secs(60));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()).as_deref(), Some("question?"), "no timer takes it away");
+    wb.update(cx, |wb, _| wb.notify(NoticeSource::Files, Notice::Info("something else".into())));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()).as_deref(), Some("something else"));
+    wb.update(cx, |wb, _| wb.dismiss_notice());
+    wb.update(cx, |wb, cx| wb.track_notice(cx));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()).as_deref(), Some("question?"), "it comes back");
+    wb.update(cx, |wb, _| wb.close_notice_card());
+    wb.update(cx, |wb, cx| wb.track_notice(cx));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()), None, "closed is answered");
+    assert!(wb.read_with(cx, |wb, _| wb.history_for_test().iter().all(|e| !e.sticky)));
+    // A question posted while an error is on screen does not push it away; it shows once the error is closed.
+    wb.update(cx, |wb, _| wb.notify(NoticeSource::Files, Notice::Error("first".into())));
+    wb.update(cx, |wb, _| wb.notify_with(Notification::new(Severity::Info, NoticeSource::Git, "later?").sticky()));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()).as_deref(), Some("first"), "the question waits");
+    wb.update(cx, |wb, _| wb.close_notice_card());
+    wb.update(cx, |wb, cx| wb.track_notice(cx));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()).as_deref(), Some("later?"));
 }
 
 #[gpui::test]
