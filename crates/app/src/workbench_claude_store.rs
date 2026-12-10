@@ -63,7 +63,7 @@ impl Provider {
     }
 
     pub(super) fn executable(self) -> Option<PathBuf> {
-        let name = if self == Self::Antigravity { "agy" } else { self.key() };
+        let name = crate::terminal_session::agent_ref::cli_name(self.key()).unwrap_or(self.key());
         let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut extra: Vec<_> = dirs::home_dir().map(|home| home.join(".local").join("bin")).into_iter().collect();

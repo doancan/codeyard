@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 #[path = "agent_ref.rs"]
 pub mod agent_ref;
-pub use agent_ref::AgentRef;
+pub use agent_ref::{AgentRef, Legacy};
 
 const VERSION: u32 = 1;
 /// Terminals saved per window (the panel opens at most this many anyway).
@@ -43,6 +43,9 @@ pub struct SavedTerminal {
     /// The agent it runs (Agents panel), so a restart finds the agent again; never its environment or arguments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentRef>,
+    /// What could not be read from an agent's terminal saved by 0.14.0 (`agent_ref::migrate_0_14`); never saved.
+    #[serde(skip)]
+    pub legacy: Legacy,
 }
 
 /// A terminal's token on the terminal daemon: its id in the window's session, the daemon's instance id and the
@@ -65,7 +68,7 @@ impl SavedTerminal {
         history_lines: usize,
     ) -> Self {
         let history = (history_lines > 0).then(|| sanitize_history(history, history_lines)).flatten();
-        Self { cwd, shell: launched.0, args: launched.1, color, icon: None, title, history, token: None, agent: None }
+        Self { cwd, shell: launched.0, args: launched.1, color, icon: None, title, history, token: None, agent: None, legacy: Legacy::No }
     }
 }
 
@@ -155,6 +158,12 @@ impl SavedTerminals {
             // A glyph name that is not a bundled one (a hand-edited file) is dropped.
             t.icon = t.icon.take().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
             t.agent = t.agent.take().and_then(AgentRef::sanitized);
+            // An agent's terminal of 0.14.0 (its CLI and arguments saved) is the agent from now on, or a shell that says it is not.
+            if t.agent.is_none()
+                && let Some((agent, legacy)) = agent_ref::migrate_0_14(t.shell.as_deref(), t.args.as_deref().unwrap_or_default())
+            {
+                (t.agent, t.legacy, t.shell, t.args) = (agent, legacy, None, None);
+            }
         }
         saved.active = saved.active.min(saved.terminals.len().saturating_sub(1));
         // A token is only ever compared by the daemon, but a hand-edited file must not make it hold anything large.
