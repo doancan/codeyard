@@ -33,6 +33,23 @@ impl AgentRef {
     }
 }
 
+/// What a restart does with a saved terminal whose process is gone.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Revive {
+    /// A new shell: a plain terminal, or an agent whose conversation is not known (it says so).
+    Shell,
+    /// The agent started again on its conversation, with its account and history.
+    Resume(AgentRef),
+}
+
+/// An agent is resumed only when its conversation id is known; nothing else is guessed (no "continue the last one").
+pub fn revive_plan(saved: &crate::terminal_session::SavedTerminal) -> Revive {
+    match &saved.agent {
+        Some(agent) if agent.session_id.is_some() => Revive::Resume(agent.clone()),
+        _ => Revive::Shell,
+    }
+}
+
 /// The conversation an agent started: the one id in `after` that was not in `before`. Two or more new ids (another
 /// session of the same account and folder started meanwhile) give `None`, so an agent never takes another's conversation.
 pub fn new_session_id(before: &[String], after: &[String]) -> Option<String> {
@@ -61,6 +78,16 @@ mod tests {
         let saved = &value["terminals"][0];
         assert_eq!(saved["agent"].as_object().map(|o| o.len()), Some(4), "provider, profile, mode and session id only: {saved}");
         assert!(saved.get("env").is_none() && saved["args"].is_null() && saved["shell"].is_null(), "{saved}");
+    }
+
+    #[test]
+    fn a_saved_agent_is_resumed_only_with_its_id() {
+        let agent = AgentRef { provider: "codex".into(), profile: 2, mode: "shared".into(), session_id: Some("019a-77".into()) };
+        let saved = SavedTerminal { agent: Some(agent.clone()), ..Default::default() };
+        assert_eq!(revive_plan(&saved), Revive::Resume(agent.clone()));
+        let unknown = SavedTerminal { agent: Some(AgentRef { session_id: None, ..agent }), ..Default::default() };
+        assert_eq!(revive_plan(&unknown), Revive::Shell);
+        assert_eq!(revive_plan(&SavedTerminal::default()), Revive::Shell);
     }
 
     #[test]

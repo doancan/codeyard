@@ -1234,7 +1234,7 @@ fn main() {
         workbench::start_database_audit_heartbeat(cx);
         perf::first_window(window, cx);
         if let Some(h) = &reopen {
-            update_restart::reopen_windows(h, window, &mut open_workbench_window, cx);
+            update_restart::reopen_windows(h, window, &mut open_workbench_window_shown, cx);
         }
         #[cfg(target_os = "macos")]
         if std::env::var_os("CODEYARD_DUMP_DOCK").is_some() {

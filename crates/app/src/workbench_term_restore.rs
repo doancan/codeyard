@@ -219,19 +219,35 @@ impl Workbench {
                 continue;
             }
             // The folder it was in, if it is still there (on a remote host: if it is inside the open folder).
+            let saved_cwd = saved.cwd.clone();
             let cwd = saved
                 .cwd
                 .filter(|cwd| if local { std::path::Path::new(cwd).is_dir() } else { root.as_deref().is_some_and(|r| cwd.starts_with(r)) })
                 .or_else(|| root.clone());
+            // A Claude Code agent with a known conversation resumes it (in the panel for a moment, then in its place). Codex
+            // and Antigravity resume only from the panel: their sessions are listed first, and Antigravity starts later.
+            let agent = saved.agent.clone().filter(|_| local && cwd == saved_cwd);
+            if let Some(agent) = agent.as_ref().filter(|a| a.session_id.is_some() && a.provider == "claude")
+                && self.resume_saved_agent(agent, cwd.as_deref(), &[], window, cx)
+                && let Some(term) = self.agent_terminal().filter(|a| self.terminals.last() == Some(a))
+                && self.terminals.pop().is_some()
+            {
+                self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
+                continue;
+            }
             let mut launch = self.default_launch(cx);
             if saved.color.is_some() {
                 launch.color = saved.color.clone();
             }
             let Some(term) = self.spawn_terminal(cwd, launch, window, cx) else { break };
-            term.update(cx, |t, _| {
+            term.update(cx, |t, cx| {
                 t.icon = saved.icon;
                 if let Some(title) = saved.title {
                     t.set_fixed_title(title);
+                }
+                if agent.is_some() {
+                    let status = super::term_daemon_glue::lost_conversation_notice();
+                    t.append(format!("\x1b[2m{status}\x1b[0m\n").as_bytes(), cx);
                 }
             });
             self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);

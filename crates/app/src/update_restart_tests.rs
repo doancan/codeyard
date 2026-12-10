@@ -130,3 +130,31 @@ fn update_restart_unreadable_file_is_an_io_error_not_a_panic() {
     std::fs::create_dir(file(&dir)).unwrap(); // a directory where the file should be
     assert!(matches!(take(&dir, "0.2.0", at(1)), Err(HandoverError::Io(_))));
 }
+
+/// An update restart keeps the terminals (agents among them) for an hour, so a slow restart still finds them running; an
+/// ordinary quit keeps `terminal.persistentSessionTimeout`, and 0 ("do not keep") holds for both.
+#[gpui::test]
+fn only_the_update_restart_keeps_terminals_for_an_hour(cx: &mut gpui::TestAppContext) {
+    assert_eq!(UPDATE_KEEP, Duration::from_secs(3600));
+    assert_eq!((keep_secs(5, false), keep_secs(5, true)), (300, 3600));
+    assert_eq!(keep_secs(90, true), 90 * 60, "a longer setting is kept as it is");
+    assert_eq!((keep_secs(0, false), keep_secs(0, true)), (0, 0));
+    cx.update(|cx| {
+        assert_eq!(terminal_keep_secs(5, cx), 300, "an ordinary quit");
+        mark_restarting(cx);
+        assert_eq!(terminal_keep_secs(5, cx), 3600, "a quit for an update");
+    });
+}
+
+/// The same folder on two SSH hosts is two projects: each comes back on its own host, the first in the window asking when it
+/// is empty, the others in windows of their own.
+#[test]
+fn the_same_folder_on_two_hosts_reopens_as_two_projects() {
+    let key = |host: Option<&str>, path: &str| (host.map(str::to_owned), path.to_owned());
+    let last = vec![key(Some("mess-d"), "/home/k/mess"), key(Some("messd-03"), "/home/k/mess"), key(None, "/Users/a/app")];
+    let (here, others) = split_last(last.clone(), true);
+    assert_eq!(here, Some(key(Some("mess-d"), "/home/k/mess")));
+    assert_eq!(others, [key(Some("messd-03"), "/home/k/mess"), key(None, "/Users/a/app")]);
+    assert_eq!(split_last(last.clone(), false), (None, last), "a window that holds a project keeps it");
+    assert_eq!(split_last(Vec::new(), true), (None, Vec::new()));
+}

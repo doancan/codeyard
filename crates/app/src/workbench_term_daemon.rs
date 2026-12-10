@@ -20,7 +20,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+use super::claude_store::Session;
 use super::*;
+use crate::terminal_session::agent_ref::{Revive, revive_plan};
 use crate::terminal_session::{SavedPty, SavedTerminal, SavedTerminals};
 
 /// The terminal daemon's socket, set at startup (never in tests, which opt in per window).
@@ -207,6 +209,11 @@ fn open_session(socket: &std::path::Path, saved: Option<String>, tokens: &[(Slot
     }
 }
 
+/// The line a shell shows in place of an agent whose conversation could not be resumed.
+pub(super) fn lost_conversation_notice() -> String {
+    crate::i18n::tf("Terminal session could not be restored: {}", &[&crate::i18n::t("the conversation could not be resumed; started a new shell")])
+}
+
 pub(super) fn saved_terminals_key(ws: i64) -> String {
     format!("terminals:{ws}")
 }
@@ -367,12 +374,20 @@ impl Workbench {
             .background_executor()
             .spawn(async move { cwds.iter().map(|c| c.as_ref().is_none_or(|c| host.stat(c).is_ok_and(|m| m.kind == proto::Kind::Dir))).collect::<Vec<_>>() });
         let asked = (self.remote.host.clone(), self.persist.workspace_id);
+        let listing = self.saved_agent_listing(&saved);
         cx.spawn_in(window, async move |this, cx| {
             let taken = match taking {
                 Some(task) => task.await,
                 None => None,
             };
             let present = present.await;
+            // A Codex or Antigravity agent that did not come back is resumed only by an id its CLI lists.
+            let listed = match listing {
+                Some((ix, list)) if !taken.as_ref().is_some_and(|t| t.back.iter().any(|(slot, _, _)| *slot == Slot::Panel(ix))) => {
+                    cx.background_executor().spawn(async move { list() }).await
+                }
+                _ => Vec::new(),
+            };
             this.update_in(cx, |this, window, cx| {
                 this.persist.term_restoring = false;
                 this.persist.panel_restoring = false;
@@ -395,7 +410,7 @@ impl Workbench {
                     .collect();
                 let reconnected = back.len() + moved_back.len();
                 if !saved.terminals.is_empty() {
-                    this.revive_terminals(&saved, back, present, window, cx);
+                    this.revive_terminals(&saved, back, present, &listed, window, cx);
                 }
                 // Terminals outside the panel waited for the session: place them now, or keep what was taken back for
                 // when their places are restored.
@@ -433,7 +448,15 @@ impl Workbench {
     }
 
     /// Put the saved terminals in the panel: the ones taken back, the others as new shells.
-    fn revive_terminals(&mut self, saved: &SavedTerminals, mut back: Back, present: Vec<bool>, window: &mut Window, cx: &mut Context<Self>) {
+    fn revive_terminals(
+        &mut self,
+        saved: &SavedTerminals,
+        mut back: Back,
+        present: Vec<bool>,
+        listed: &[Session],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let panel_open = self.chrome.panel_open;
         let fallback = self.root(cx);
         for (ix, (t, here)) in saved.terminals.iter().zip(present).enumerate() {
@@ -443,7 +466,7 @@ impl Workbench {
                 self.terminals.push(term);
                 continue;
             }
-            self.revive_as_new_shell(t, here, fallback.clone(), window, cx);
+            self.revive_as_new_shell(t, here, fallback.clone(), listed, window, cx);
         }
         self.active_terminal = saved.active.min(self.terminals.len().saturating_sub(1));
         // Restoring does not open the panel on its own.
@@ -480,9 +503,24 @@ impl Workbench {
         }
     }
 
-    /// A saved terminal that cannot be taken back: a new shell in its folder (or the workspace folder), its saved
-    /// history shown as output and a line saying what happened.
-    fn revive_as_new_shell(&mut self, t: &SavedTerminal, here: bool, fallback: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A saved terminal that cannot be taken back: an agent with a known conversation resumes it (`resume_saved_agent`);
+    /// anything else is a new shell in its folder (or the workspace folder), its saved history shown as output and a line
+    /// saying what happened. The shell is a plain terminal: it is never saved as the agent it replaces.
+    fn revive_as_new_shell(
+        &mut self,
+        t: &SavedTerminal,
+        here: bool,
+        fallback: Option<String>,
+        listed: &[Session],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if here
+            && let Revive::Resume(agent) = revive_plan(t)
+            && self.resume_saved_agent(&agent, t.cwd.as_deref(), listed, window, cx)
+        {
+            return;
+        }
         let cwd = if here { t.cwd.clone() } else { fallback };
         let before = self.terminals.len();
         let launch = crate::terminal::Launch { shell: t.shell.clone(), args: t.args.clone(), env: Vec::new(), color: t.color.clone() };
@@ -499,6 +537,9 @@ impl Workbench {
                 "Terminal session could not be restored: {}",
                 &[&crate::i18n::tf("the folder {} no longer exists; started a new shell in the workspace folder", &[&t.cwd.clone().unwrap_or_default()])],
             );
+            shown.push_str(&format!("\x1b[2m{status}\x1b[0m\n"));
+        } else if t.agent.is_some() {
+            let status = lost_conversation_notice();
             shown.push_str(&format!("\x1b[2m{status}\x1b[0m\n"));
         }
         term.update(cx, |term, cx| {
@@ -528,9 +569,10 @@ impl Workbench {
     }
 
     /// The app is quitting: this window's terminals stay in their session for `terminal.persistentSessionTimeout`
-    /// minutes, for the next start (with 0, they end with the app as when the window is closed).
+    /// minutes, for the next start (with 0, they end with the app as when the window is closed); at least an hour when it
+    /// quits for an update (`update_restart::UPDATE_KEEP`).
     pub fn keep_terminals_for_restart(&mut self, cx: &App) {
-        let secs = cx.global::<Settings>().terminal_persistent_session_timeout * 60;
+        let secs = crate::update_restart::terminal_keep_secs(cx.global::<Settings>().terminal_persistent_session_timeout, cx);
         if secs == 0 || !cx.global::<Settings>().restore_session {
             return;
         }

@@ -1235,6 +1235,9 @@ impl Workbench {
             cx.notify();
             return;
         }
+        if matches!(mode, QuitMode::Restart(_)) {
+            update_restart::mark_restarting(cx);
+        }
         let backend = self.update.backend.clone();
         backend.quit(cx);
     }
@@ -1242,7 +1245,12 @@ impl Workbench {
     /// The folders of all windows, in window order, and the index of the one in front (this window when none is): what the new
     /// version reopens. Windows without a folder have nothing to come back to.
     pub(super) fn reopenable_windows(&self, cx: &App) -> (Vec<update_restart::Folder>, usize) {
-        let (me, active) = (self.window_handle, cx.active_window());
+        // The project on screen: the window in front, or (Codeyard in the background, the dialog in front) the one shown last.
+        let active = cx.active_window().filter(|w| w.downcast::<Workbench>().is_some()).or_else(|| {
+            let shown = crate::workbench::shown_project(cx)?;
+            cx.windows().into_iter().find(|w| w.window_id() == shown)
+        });
+        let me = self.window_handle;
         let (mut folders, mut focused, mut mine) = (Vec::new(), None, None);
         for w in cx.windows() {
             let key = if w == me { self.workspace_key(cx) } else { w.downcast::<Workbench>().and_then(|h| h.read(cx).ok()?.workspace_key(cx)) };

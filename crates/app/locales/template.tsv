@@ -5185,6 +5185,7 @@ the archive does not contain js-debug/src/dapDebugServer.js
 the checksum does not match: the download is incomplete or was altered	
 the connection to the host is down; following resumes when it is back	
 the connection was lost	
+the conversation could not be resumed; started a new shell	
 the debug adapter did not report that it is ready	
 the debug adapter is not running	
 the debug adapter stopped	
