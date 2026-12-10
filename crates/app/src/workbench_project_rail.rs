@@ -1145,6 +1145,39 @@ mod tests {
         assert_eq!(keys.len(), 2, "nothing of the saved set is open yet");
     }
 
+    /// The same folder on two SSH hosts (`mess-d` and `messd-03`): while their links are down they are still those projects,
+    /// so the set kept for the next start keeps both with their hosts, not one folder of this computer.
+    #[gpui::test]
+    fn ssh_projects_whose_link_dropped_are_kept_with_their_hosts(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-lost-link"));
+        let (first, second) = (open_window(cx), open_window(cx));
+        let projects = [(first, "mess-d"), (second, "messd-03")];
+        for (w, alias) in projects {
+            let dir = dir.clone();
+            w.update(cx, |wb, window, cx| {
+                wb.remote.pending_path = Some(dir);
+                wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias.into(), window, cx);
+            })
+            .unwrap();
+        }
+        cx.run_until_parked();
+        let saved = |cx: &mut TestAppContext| {
+            cx.update(remember_open_projects);
+            first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).unwrap()
+        };
+        let both = serde_json::to_string(&[(Some("mess-d"), &dir), (Some("messd-03"), &dir)]).unwrap();
+        assert_eq!(saved(cx).as_deref(), Some(both.as_str()));
+        for (w, alias) in projects {
+            w.update(cx, |wb, _, cx| {
+                wb.remote.conn = Conn::Failed { alias: alias.into(), message: "Connection lost".into() };
+                assert_eq!(wb.workspace_key(cx), Some((Some(alias.to_string()), dir.clone())), "still the project on {alias}");
+            })
+            .unwrap();
+        }
+        assert_eq!(saved(cx).as_deref(), Some(both.as_str()), "both stay to be reopened on their hosts");
+    }
+
     #[gpui::test]
     fn the_shown_project_is_remembered_most_recent_first(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {

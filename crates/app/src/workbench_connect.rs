@@ -539,7 +539,23 @@ impl Workbench {
     pub(crate) fn workspace_key(&self, cx: &App) -> Option<(Option<String>, String)> {
         let root = self.root(cx)?;
         let path = self.roots.workspace.as_ref().filter(|w| Arc::ptr_eq(&w.host, &self.remote.host)).map_or(root, |w| w.path.clone());
-        Some((self.host_alias(), path))
+        Some((self.folder_alias(), path))
+    }
+
+    /// The SSH alias of the host the open folder is on, also while its connection is down or being made again (`None` on this
+    /// computer): a project whose link dropped is still that project, never a folder of this computer.
+    pub(super) fn folder_alias(&self) -> Option<String> {
+        if !self.remote.host.is_remote() {
+            return None;
+        }
+        let conn = match &self.remote.conn {
+            Conn::Connecting { .. } => self.remote.connection_origin.as_ref()?,
+            conn => conn,
+        };
+        match conn {
+            Conn::Connected { alias } | Conn::Reconnecting { alias, .. } | Conn::Failed { alias, .. } => Some(alias.clone()),
+            Conn::Local | Conn::Connecting { .. } => None,
+        }
     }
 
     /// Whether the window already holds a folder, or is connected (or connecting) to an SSH host.
