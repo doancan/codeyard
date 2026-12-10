@@ -278,10 +278,9 @@ impl Workbench {
         // Kept under what the next start reopens: the workspace file when one is open (Recents and a restart reopen
         // that), else the folder.
         let opened = self.roots.workspace.as_ref().map(|w| w.path.clone()).or_else(|| self.root(cx));
-        if let (Conn::Connected { alias }, Some(opened), Some(session)) = (&self.remote.conn, opened, &session)
-            && self.remote.host.is_remote()
-        {
-            let _ = s.set(&remote_session_key(alias, &opened), session);
+        // Also while the link is down: the window still holds that session, and an older value would be resumed at the next start.
+        if let (Some(alias), Some(opened), Some(session)) = (self.folder_alias(), opened, &session) {
+            let _ = s.set(&remote_session_key(&alias, &opened), session);
         }
         let saved = SavedTerminals { version: 1, active, terminals, session };
         if let Some(json) = saved.to_json() {
