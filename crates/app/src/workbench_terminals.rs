@@ -943,11 +943,13 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Whether terminal `t` is on screen now: the panel shows the terminals and it is the active one or beside it.
+    /// Whether terminal `t` is on screen now: the panel shows the terminals and it is the active one or beside it, or it is in
+    /// front of the focused editor group.
     fn terminal_on_screen(&self, t: &Entity<TerminalView>) -> bool {
-        self.chrome.panel_open
+        let panel = self.chrome.panel_open
             && self.chrome.bottom == Bottom::Terminal
-            && (self.terminals.get(self.active_terminal) == Some(t) || self.shown_split().is_some_and(|(l, r)| &l == t || &r == t))
+            && (self.terminals.get(self.active_terminal) == Some(t) || self.shown_split().is_some_and(|(l, r)| &l == t || &r == t));
+        panel || self.front_editor_terminal().as_ref() == Some(t)
     }
 
     /// The Terminal tab's badge: terminals out of sight whose program asked for the user.
@@ -993,7 +995,9 @@ impl Workbench {
     /// off, a message shows as a notice and an inactive window asks for the user from the taskbar.
     fn terminal_wants_attention(&mut self, t: &Entity<TerminalView>, message: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
-        if active && self.terminal_on_screen(t) {
+        // A terminal in a window of its own is looked at while that window is the active one.
+        let detached_seen = self.chrome.detached.iter().any(|d| d.term == *t && d.window.is_active(cx) == Some(true));
+        if (active && self.terminal_on_screen(t)) || detached_seen {
             t.update(cx, |t, _| t.mark_seen());
             return cx.notify();
         }

@@ -102,6 +102,38 @@ fn with_terminal_notifications_off_a_call_still_flags_the_project_but_says_nothi
     assert!(!notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
 }
 
+/// A terminal moved into the editor area still speaks for its project: its call turns the project to Attention (and the rail does
+/// not point at a panel tab for it).
+#[gpui::test]
+fn a_terminal_moved_into_the_editor_area_that_rings_flags_its_project(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (first, second) = (open_window(cx), open_window(cx));
+    second
+        .update(cx, |wb, window, cx| {
+            wb.new_terminal(&NewTerminal, window, cx);
+            wb.move_terminal_into_editor(window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| set_shown(first.window_id(), cx));
+    first.update(cx, |wb, window, cx| wb.rail_review(window, cx)).unwrap();
+    let term = second.read_with(cx, |wb, _| wb.editor_terminals_for_test()).unwrap().remove(0);
+    assert!(second.read_with(cx, |wb, _| wb.terminals_for_test().is_empty()).unwrap(), "out of the panel");
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
+    cx.run_until_parked();
+    let id = second.window_id();
+    let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
+    assert_eq!(other.status, Status::Attention);
+    assert_eq!(other.urgent_tab, None, "not a tab of the panel");
+    let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+    assert!(notice.contains(&tf("{} needs you", &[&other.name])), "and it is said: {notice:?}");
+    // Brought to the front of its group, it has been looked at: the project no longer waits.
+    second.update(cx, |wb, window, cx| wb.show_editor_terminal(term.clone(), window, cx)).unwrap();
+    cx.run_until_parked();
+    let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
+    assert_ne!(other.status, Status::Attention);
+}
+
 fn project(id: u64, host: Option<&str>, status: Status) -> Project {
     Project {
         id: gpui::WindowId::from(id),
