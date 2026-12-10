@@ -360,7 +360,7 @@ impl Workbench {
             }
             InputPurpose::Setting { key } => self.finish_setting_input(key, name, window, cx),
             InputPurpose::SaveCommand => self.finish_save_command(name, window, cx),
-            InputPurpose::ProjectFolder { rename, put } => self.finish_folder_input(rename, put, name, cx),
+            InputPurpose::ProjectFolder { rename, put } => self.finish_folder_input(rename, put, name, window, cx),
             InputPurpose::Profile(purpose) => self.finish_profile_input(purpose, name, window, cx),
             InputPurpose::Rename { path } => {
                 if let Some(problem) = rename_problem(&name) {
