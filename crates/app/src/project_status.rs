@@ -59,10 +59,11 @@ impl TermSnapshot {
     /// What this terminal alone needs from the person.
     fn status(&self) -> Status {
         if self.exited {
-            // A shell that ended is not a failure; the launcher's session ending is the agent's verdict.
+            // A shell that ended is not a failure; the launcher's session ending is the agent's verdict. Ctrl+C (130) or a kill
+            // (143) is the person quitting it, as for a command (terminal_marks.rs).
             return match (self.launcher, self.exit_code) {
                 (false, _) => Status::Idle,
-                (true, Some(0)) => Status::Done,
+                (true, Some(0 | 130 | 143)) => Status::Done,
                 (true, _) => Status::Failed,
             };
         }
@@ -139,6 +140,14 @@ mod tests {
         assert_eq!(project_status(&[again], None, false).0, Status::Running, "a new command in the same terminal outranks it");
         let ended = TermSnapshot { exited: true, exit_code: Some(0), ..agent(0) };
         assert_eq!(project_status(&[ended], None, false).0, Status::Done);
+    }
+
+    #[test]
+    fn an_agent_quit_with_ctrl_c_is_done() {
+        let quit = |code| TermSnapshot { exited: true, exit_code: Some(code), ..agent(0) };
+        assert_eq!(project_status(&[quit(130)], None, false), (Status::Done, None));
+        assert_eq!(project_status(&[quit(143)], None, false), (Status::Done, None));
+        assert_eq!(project_status(&[quit(1)], None, false).0, Status::Failed, "other codes are still a failure");
     }
 
     #[test]
