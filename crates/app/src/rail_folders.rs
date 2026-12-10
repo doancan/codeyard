@@ -207,13 +207,17 @@ impl Workbench {
             field.set_text(&name, cx);
             field
         });
-        let submit = cx.subscribe_in(&field, window, move |this, field, event: &FieldEvent, _, cx| match event {
-            FieldEvent::Submit | FieldEvent::SubmitAtCursor { .. } => {
-                let name = field.read(cx).text().to_string();
-                this.end_folder_rename(Some(name), cx);
-            }
-            FieldEvent::Escape => this.end_folder_rename(None, cx),
-            FieldEvent::Changed => {}
+        // Return and Escape give the keyboard back to where it was (leaving the field already took it elsewhere).
+        let before = window.focused(cx);
+        let submit = cx.subscribe_in(&field, window, move |this, field, event: &FieldEvent, window, cx| {
+            let name = match event {
+                FieldEvent::Submit | FieldEvent::SubmitAtCursor { .. } => Some(field.read(cx).text().to_string()),
+                FieldEvent::Escape => None,
+                FieldEvent::Changed => return,
+            };
+            this.end_folder_rename(name, cx);
+            let back = before.clone().unwrap_or_else(|| this.focus_handle(cx));
+            window.focus(&back);
         });
         let focus = field.read(cx).focus_handle(cx);
         let blur = cx.on_focus_out(&focus, window, |this, _, _, cx| {
