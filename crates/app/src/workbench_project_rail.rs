@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use super::notifications_glue::model::{NoticeAction, Notification, Severity};
-use super::rail_notify::{Ctx, Effects, Mute, decide};
+use super::rail_notify::{Ctx, Effects, Mute, NotifyMode, decide};
 use super::*;
 use crate::agent_accounts::Limits;
 use crate::agent_limits;
@@ -210,6 +210,11 @@ impl Project {
     /// Whether the project out of sight says nothing (*Notify When Waiting* ▸ Off).
     pub(super) fn muted(&self) -> bool {
         self.mute == Mute::Off
+    }
+
+    /// What `decide` reads for this project's change: its own *Notify When Waiting* over the setting's `mode`.
+    fn notify_ctx(&self, mode: NotifyMode, sound: bool, me: gpui::WindowId, app_active: bool) -> Ctx {
+        Ctx { mode, mute: self.mute, watching: app_active && self.id == me, app_active, sound }
     }
 
     /// Another project shown next to this one, of the same host: in the same folder of the person, or both in their host's group.
@@ -889,7 +894,7 @@ impl Workbench {
         let mut bounce = false;
         for project in projects {
             let prev = seen.0.insert(project.id, project.status);
-            let ctx = Ctx { mode, mute: project.mute, watching: active && project.id == me, app_active: active, sound };
+            let ctx = project.notify_ctx(mode, sound, me, active);
             // With `terminal.notifications` off a call for the person flags the project and says nothing.
             let fx = if project.status == Status::Attention && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
             bounce |= fx.bounce;

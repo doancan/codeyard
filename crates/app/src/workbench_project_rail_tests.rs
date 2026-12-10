@@ -692,6 +692,7 @@ fn closed_members_are_hidden_and_an_empty_folder_shows_a_hint_row(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(empty).unwrap().name.clone()), "Later");
     assert!(first.read_with(cx, |wb, _| wb.chrome.rail.renaming.is_none()).unwrap(), "the field is gone");
+    assert!(first.update(cx, |_, window, cx| window.focused(cx).is_some()).unwrap(), "the keyboard is back where it was");
 }
 
 /// The palette's folder commands: a new folder takes this project, the project moves up and out of it, the folder is renamed
@@ -787,4 +788,21 @@ fn a_project_moves_up_and_down_in_its_group(cx: &mut TestAppContext) {
     assert_eq!(order(cx), [ids[1], ids[0]]);
     windows[1].update(cx, |wb, window, cx| wb.move_project_down(&MoveProjectDown, window, cx)).unwrap();
     assert_eq!(order(cx), ids);
+}
+
+/// A project muted with *Notify When Waiting* ▸ Off posts no banner, chime or bounce when it calls out of sight, whatever the
+/// setting says; On posts a banner even with the setting off.
+#[test]
+fn a_projects_mute_rules_its_notifications() {
+    use super::rail_notify::NotifyMode;
+    let me = gpui::WindowId::from(9);
+    let call = |mute, mode| {
+        let project = Project { mute, ..project(1, None, Status::Attention) };
+        decide(Some(Status::Idle), Status::Attention, &project.notify_ctx(mode, true, me, false))
+    };
+    let off = call(Mute::Off, NotifyMode::Always);
+    assert!(!off.banner && !off.chime && !off.bounce, "{off:?}");
+    let on = call(Mute::On, NotifyMode::Off);
+    assert!(on.banner && on.chime && on.bounce, "{on:?}");
+    assert!(call(Mute::Default, NotifyMode::WhenInactive).banner, "default follows the setting");
 }
