@@ -95,9 +95,6 @@ pub(super) struct RailState {
     note: Option<(gpui::WeakEntity<TerminalView>, String)>,
     /// The row under the pointer: its right slot shows the close button.
     hovered: Option<gpui::WindowId>,
-    /// The projects as last read, for drawing: a spinning glyph redraws the window every frame, and reading every project
-    /// window that often would be wasted (`rail_view::RAIL_FRESH`).
-    drawn: Option<(std::time::Instant, std::rc::Rc<[Project]>)>,
 }
 
 /// A terminal or a connection changed: look at every project, from the window that speaks for all, once the current update is
@@ -780,7 +777,6 @@ impl Workbench {
         self.announce(&projects, window, cx);
         // Deferred: every project window is read, this one among them.
         cx.defer(remember_open_projects);
-        self.chrome.rail.drawn = Some((std::time::Instant::now(), projects.into()));
         cx.notify();
     }
 
@@ -788,7 +784,6 @@ impl Workbench {
     fn rail_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.rail_projects(window, cx);
         self.announce(&projects, window, cx);
-        self.chrome.rail.drawn = Some((std::time::Instant::now(), projects.into()));
         cx.notify();
     }
 
