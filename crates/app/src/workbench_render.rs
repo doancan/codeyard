@@ -193,6 +193,7 @@ impl Workbench {
         if self.sections.end_drag() {
             self.persist_sections(cx);
         }
+        self.finish_rail_resize(cx);
         if std::mem::take(&mut self.chrome.resizing_sidebar) {
             if let Some(s) = &self.persist.state {
                 let _ = s.set("sidebar_w", &format!("{:.0}", self.chrome.sidebar_w));
@@ -423,6 +424,7 @@ impl Render for Workbench {
                     this.chrome.sidebar_w = x.clamp(layout::SIDEBAR_MIN, layout::SIDEBAR_MAX);
                     cx.notify();
                 }
+                this.rail_resize_to(ev.position.x / px(1.), window.viewport_size().width / px(1.), cx);
                 if let Some(resize) = this.tabs.resizing.clone() {
                     if this.tabs.contains_key(resize.anchor) && this.tabs.revision == resize.revision {
                         let bounds = resize.bounds.get();

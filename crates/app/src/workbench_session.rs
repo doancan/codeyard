@@ -415,13 +415,17 @@ impl Workbench {
 
     /// At app startup (if there are no arguments): the last folder and its tabs.
     pub fn restore_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Default: the welcome screen. Only `window.startup = "continue"` opens the last folder (including SSH).
-        if cx.global::<Settings>().startup != crate::settings::Startup::Continue {
-            return;
-        }
-        // Every project of the last run when there were several, else the last folder.
-        if !self.last_projects(cx).is_empty() {
+        let settings = cx.global::<Settings>();
+        let (continues, restores) = (settings.startup == crate::settings::Startup::Continue, settings.restore_session);
+        // Every project of the last run when there were several: by themselves with `window.restoreSession` (the Welcome page
+        // offers them only without it), or with `window.startup = "continue"`.
+        let last = self.last_projects(cx).len();
+        if (continues && last > 0) || (restores && last >= 2) {
             return self.reopen_last_projects(&ReopenLastProjects, window, cx);
+        }
+        // Else the welcome screen; only `window.startup = "continue"` opens the last folder (including SSH).
+        if !continues {
+            return;
         }
         let Some(last) = self.persist.recent.first().cloned() else { return };
         self.reopen(last.host, last.path, window, cx);

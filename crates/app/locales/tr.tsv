@@ -1388,9 +1388,13 @@ Clone	Klonla
 Folder to clone into	Klonlanacak klasör
 Cloning {}…	{} klonlanıyor…
 Could not find the home folder; type an absolute path.	Ev klasörü bulunamadı; mutlak bir yol yazın.
-git clone failed	git clone başarısız
-Cloned. Opening the folder…	Klonlandı. Klasör açılıyor…
-Clone failed: {}	Klonlama başarısız: {}
+Type the folder to clone into.	Klonlanacak klasörü yazın.
+Only your own home folder can be written as ~; type the full path.	Yalnızca kendi ev klasörünüz ~ olarak yazılabilir; tam yolu yazın.
+{} already exists and is not a folder.	{} zaten var ve bir klasör değil.
+{} is not empty: choose a new or an empty folder.	{} boş değil: yeni ya da boş bir klasör seçin.
+Can't clone into that folder: {}	Bu klasöre klonlanamıyor: {}
+Clone failed — see the terminal	Klonlama başarısız — terminale bakın
+Cloned into {}.	{} klasörüne klonlandı.
 Could not save the theme: {}	Tema kaydedilemedi: {}
 Unknown theme '{0}'. Available: {1}	Bilinmeyen tema: '{0}'. Kullanılabilir olanlar: {1}
 dark	koyu
@@ -2514,7 +2518,7 @@ Terminal: Change Color…	Terminal: Rengi Değiştir…
 Terminal: Kill All Terminals	Terminal: Tüm Terminalleri Sonlandır
 Copy Last Command Output	Son Komutun Çıktısını Kopyala
 Mark prompts, commands and the folder in zsh, bash, fish and PowerShell	zsh, bash, fish ve PowerShell'de istemleri, komutları ve klasörü işaretle
-Flag a terminal and the taskbar when its program rings the bell or asks for you	Terminaldeki program zil çaldığında veya sizi beklediğinde terminali ve görev çubuğunu işaretle
+Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	Terminaldeki program zil çaldığında veya sizi beklediğinde bunu bir bildirimle ve görev çubuğunda söyle; terminal ve projesi her durumda işaretlenir
 A command failed with code {}	Bir komut {} koduyla başarısız oldu
 A command finished	Bir komut bitti
 Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
@@ -3342,6 +3346,7 @@ Saved terminal history cleared	Kaydedilen terminal geçmişi temizlendi
 Terminal session could not be restored: {}	Terminal oturumu geri yüklenemedi: {}
 Terminal: Clear Saved Terminal History	Terminal: Kaydedilen Terminal Geçmişini Temizle
 the folder {} no longer exists; started a new shell in the workspace folder	{} klasörü artık yok; çalışma alanı klasöründe yeni bir kabuk başlatıldı
+the conversation could not be resumed; started a new shell	konuşma sürdürülemedi; yeni bir kabuk başlatıldı
 the saved state is damaged	kaydedilen durum bozuk
 
 # ---- Code extensions: first-use prompts and the memory cap ----
@@ -4441,7 +4446,6 @@ Could not switch the Antigravity account: {}	Antigravity hesabı değiştirileme
 # ---- Agent mode ----
 Limit reached	Limit doldu
 Needs you	Sizi bekliyor
-{} terminal|{} terminals	{} terminal
 Agents: Mark Account as Limited	Ajanlar: Hesabı Limitli Olarak İşaretle
 Agents: Mark Account as Available	Ajanlar: Hesabı Kullanılabilir Olarak İşaretle
 There is no agent session in this project to mark.	İşaretlenecek bir ajan oturumu bu projede yok.
@@ -4451,6 +4455,7 @@ There is no agent session in this project to mark.	İşaretlenecek bir ajan otur
 {}: limit reached	{}: limit doldu
 {} finished	{} bitti
 {} stopped with an error	{} hatayla durdu
+{}: connection lost	{}: bağlantı koptu
 Open Project	Projeyi Aç
 Close {}	{} sekmesini kapat
 {}% left	%{} kaldı
@@ -5828,7 +5833,6 @@ Bad signature	Geçersiz imza
 The signature{} does not match the commit	İmza{} commit ile eşleşmiyor
 Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	İmzalı, ancak burada doğrulanamıyor: anahtar yok (SSH için gpg.ssh.allowedSignersFile ayarlayın)
 Close Project	Projeyi Kapat
-No other project needs you.	Sizi bekleyen başka proje yok.
 The rail holds up to {} projects; close one first.	Proje listesi en fazla {} proje tutar; önce birini kapatın.
 Projects: Next Project	Projeler: Sonraki Proje
 Projects: Previous Project	Projeler: Önceki Proje
@@ -5851,6 +5855,7 @@ No other project was open when Codeyard last quit.	Codeyard son kapandığında 
 No {} session in this project yet.	Bu projede henüz {} oturumu yok.
 Open a folder of this computer first.	Önce bu bilgisayardan bir klasör açın.
 Play a sound when a project starts waiting for you (macOS and Linux)	Bir proje sizi beklemeye başladığında ses çal (macOS ve Linux)
+When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at	Sizi bekleyen veya biten bir projenin sistem bildirimi gösterdiği durum: hiçbir zaman, yalnızca Codeyard arka plandayken ya da bakmadığınız her proje için her zaman
 Previous Project	Önceki Proje
 Recoverable session	Kurtarılabilir oturum
 Remove a saved command	Kayıtlı bir komutu kaldırın
@@ -5918,3 +5923,67 @@ Don't Ask Again	Bir Daha Sorma
 Git: Toggle Auto Pull	Git: Otomatik Pull'u Aç/Kapat
 Pull Automatically	Otomatik Pull Yap
 Pull automatically when others push? Only a branch with no commits or changes of its own is moved.	Başkaları push yaptığında otomatik pull yapılsın mı? Yalnızca kendine ait commit'i ya da değişikliği olmayan bir dal ilerletilir.
+Notifications muted for this project	Bu proje için bildirimler sessiz
+Notifications: off	Bildirimler: kapalı
+Notifications: whenever the project is out of sight	Bildirimler: proje görünmediği her an
+Notifications: while Codeyard is in the background	Bildirimler: Codeyard arka plandayken
+{}: next project that needs you	{}: sizi bekleyen sonraki proje
+A folder needs a name.	Klasörün bir adı olmalı.
+As Terminal: System Notifications says	Terminal: Sistem Bildirimleri ayarına göre
+Back to its host's group	Kendi sunucusunun grubuna döner
+Delete which folder? Its projects go back to their hosts.	Hangi klasör silinsin? Projeleri kendi sunucularına döner.
+Drag projects here	Projeleri buraya sürükleyin
+Fold this folder	Bu klasörü daralt
+Move this project to…	Bu projeyi taşı…
+Move which folder down?	Hangi klasör aşağı taşınsın?
+Move which folder up?	Hangi klasör yukarı taşınsın?
+Name of the folder	Klasörün adı
+Never; its colour in the list still shows	Hiçbir zaman; listedeki rengi yine görünür
+Notify when this project waits	Bu proje beklediğinde bildir
+Open a folder first: a window without one cannot be moved in the list.	Önce bir klasör açın: klasörü olmayan bir pencere listede taşınamaz.
+Projects: Delete Folder…	Projeler: Klasörü Sil…
+Projects: Move Folder Down…	Projeler: Klasörü Aşağı Taşı…
+Projects: Move Folder Up…	Projeler: Klasörü Yukarı Taşı…
+Projects: Move Project Down	Projeler: Projeyi Aşağı Taşı
+Projects: Move Project Up	Projeler: Projeyi Yukarı Taşı
+Projects: Move to Folder…	Projeler: Klasöre Taşı…
+Projects: New Folder…	Projeler: Yeni Klasör…
+Projects: Notify When Waiting…	Projeler: Beklediğinde Bildir…
+Projects: Rename Folder…	Projeler: Klasörü Yeniden Adlandır…
+Remove from Folder	Klasörden Çıkar
+Rename which folder?	Hangi klasör yeniden adlandırılsın?
+Show the projects of this folder	Bu klasörün projelerini göster
+The list holds up to {} folders.	Liste en fazla {} klasör tutar.
+There is no folder yet; Projects: New Folder… makes one.	Henüz klasör yok; Projeler: Yeni Klasör… bir tane oluşturur.
+This project is here	Bu proje burada
+Whenever the project is out of sight	Proje görünmediği her an
+double-click to rename	yeniden adlandırmak için çift tıklayın
+Add Project…	Proje Ekle…
+An SSH project has no folder on this computer to reveal.	SSH projesinin bu bilgisayarda gösterilecek bir klasörü yok.
+Banners of the system for the projects	Projeler için sistem bildirimleri
+Delete Folder	Klasörü Sil
+Fold or unfold which group?	Hangi grup katlansın ya da açılsın?
+Move Down	Aşağı Taşı
+Move Up	Yukarı Taşı
+Move to Folder	Klasöre Taşı
+Move which host group down?	Hangi sunucu grubu aşağı taşınsın?
+Move which host group up?	Hangi sunucu grubu yukarı taşınsın?
+Notify When Waiting	Beklerken Bildir
+Projects: Close Project	Projeler: Projeyi Kapat
+Projects: Copy Project Path	Projeler: Proje Yolunu Kopyala
+Projects: Focus Project List	Projeler: Proje Listesine Odaklan
+Projects: Fold All Groups	Projeler: Tüm Grupları Katla
+Projects: Fold or Unfold Group…	Projeler: Grubu Katla ya da Aç…
+Projects: Move Host Group Down…	Projeler: Sunucu Grubunu Aşağı Taşı…
+Projects: Move Host Group Up…	Projeler: Sunucu Grubunu Yukarı Taşı…
+Projects: Notifications…	Projeler: Bildirimler…
+Projects: Reveal Project in Finder	Projeler: Projeyi Finder'da Göster
+Projects: Unfold All Groups	Projeler: Tüm Grupları Aç
+Reveal in File Manager	Dosya Yöneticisinde Göster
+Switch to Project	Projeye Geç
+Whenever a Project Is out of Sight	Bir Proje Görünmediği Her An
+While Codeyard Is in the Background	Codeyard Arka Plandayken
+folded	katlı
+unfolded	açık
+Projects: Reveal Project in File Manager	Projeler: Projeyi Dosya Yöneticisinde Göster
+entry {0}: {1} must be a whole number such as 1	girdi {0}: {1} 1 gibi bir tam sayı olmalı

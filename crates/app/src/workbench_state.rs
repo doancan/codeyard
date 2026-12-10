@@ -197,8 +197,8 @@ pub(super) struct ChromeLayout {
     pub(super) activity_hints: std::cell::Cell<(bool, bool)>,
     /// Zen mode: the previous layout is kept here while it is on.
     pub(super) zen: Option<ZenSaved>,
-    /// The project rail's once-a-second refresh (workbench_project_rail.rs).
-    pub(super) rail_tick: Option<gpui::Task<()>>,
+    /// The project rail's refresh and what it says of this window (workbench_project_rail.rs).
+    pub(super) rail: super::project_rail::RailState,
     /// Window bounds at the last draw (saved on exit, used at the next launch).
     pub(super) window_bounds: Option<gpui::WindowBounds>,
 }
@@ -274,7 +274,7 @@ pub(super) struct PersistState {
     pub(super) opening_recent: Option<RecentWorkspace>,
     /// This window's session on the terminal daemon, and the daemon socket to use (workbench_term_daemon.rs).
     pub(super) term_daemon: Option<super::term_daemon_glue::TermDaemon>,
-    pub(super) term_socket: Option<std::path::PathBuf>,
+    pub(super) term_socket: Option<super::term_daemon_glue::Sockets>,
     /// The window's session is being taken back; terminals outside the panel wait in `pending_moved` until it is.
     pub(super) term_restoring: bool,
     /// The panel's terminals are being restored (any kind of restore, until it lands), and a new terminal was asked for
@@ -302,6 +302,9 @@ pub(super) struct RemoteState {
     pub(super) connection_origin: Option<Conn>,
     /// Folder to open once connected (if picked from recents).
     pub(super) pending_path: Option<String>,
+    /// The folder of an SSH project whose first connection is being made or failed (nothing is open yet): the project is
+    /// still that folder on that host, for the rail, the projects kept for the next start and Reconnect.
+    pub(super) wanted_path: Option<String>,
     pub(super) ssh_hosts: Vec<SshHost>,
     pub(super) bundle: Arc<AgentBundle>,
     /// ssh questions waiting in the queue (several connections can be active at once).

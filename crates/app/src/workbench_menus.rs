@@ -411,6 +411,7 @@ impl Workbench {
             MenuCmd::Graph(option) => self.scm.update(cx, |scm, cx| scm.apply_graph_option(option, window, cx)),
             MenuCmd::Port(c) => self.run_port_menu(c, target.path.parse().unwrap_or(0), window, cx),
             MenuCmd::Remote(c) => self.run_remote_menu(c, target.path, window, cx),
+            MenuCmd::Rail(c) => self.run_rail_menu(c, window, cx),
             MenuCmd::Debug(c) => self.run_debug_menu(c, target, window, cx),
             MenuCmd::Container(action) => self.run_container_action(action, &target.path, window, cx),
             MenuCmd::ContainerTool(command) => self.run_container_tool(command, window, cx),

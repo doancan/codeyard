@@ -36,6 +36,10 @@ impl Workbench {
             return self.switch_to_project(w.window_id(), window, cx);
         }
         if self.workspace_key(cx) == key {
+            // A project whose connection failed: picking it again tries again.
+            if matches!(self.remote.conn, Conn::Failed { .. }) {
+                self.reconnect_lost(window, cx);
+            }
             return;
         }
         let again = r.clone();
@@ -187,6 +191,7 @@ impl Workbench {
         };
         // Own request metadata: another UI action must not change this attempt's folder.
         let pending_path = self.remote.pending_path.take();
+        self.remote.wanted_path = pending_path.clone().filter(|_| self.root(cx).is_none());
         let opening_recent = self.persist.opening_recent.take();
         let terminal_target = self.remote.docker.monitor.browser.terminal_target.take();
         let step = Arc::new(AtomicU8::new(Step::Probing as u8));
@@ -255,6 +260,7 @@ impl Workbench {
                         // stays. Only a folder that is gone from a reachable server asks to be removed (`attach_host`).
                         this.persist.opening_recent = None;
                         this.remote.conn = if this.remote.host.is_remote() { origin } else { Conn::Failed { alias, message } };
+                        super::project_rail::review_soon(cx);
                         cx.notify();
                     }
                 }
@@ -270,6 +276,7 @@ impl Workbench {
         if matches!(self.remote.conn, Conn::Connecting { .. }) {
             self.remote.conn = self.remote.connection_origin.take().unwrap_or(Conn::Local);
             self.remote.pending_path = None;
+            self.remote.wanted_path = None;
             self.persist.opening_recent = None;
             self.remote.docker.monitor.browser.terminal_target = None;
         }
@@ -299,9 +306,11 @@ impl Workbench {
         self.persist_session(cx);
         self.persist.workspace_id = None;
         self.remote.host = host;
+        self.claim_attached_session();
         self.listen_fs(cx);
         self.listen_status(alias.clone(), cx);
         self.remote.conn = Conn::Connected { alias: alias.clone() };
+        self.remote.wanted_path = None;
         if let Some(s) = self.persist.state.as_ref().filter(|_| alias != LOCAL_AGENT_ALIAS) {
             let _ = s.record_host_ok(&alias, info.version, &format!("{}-{}", info.arch, info.os));
         }
@@ -421,6 +430,7 @@ impl Workbench {
                         if let Some(pending) = pending {
                             this.remote.connection_origin = Some(std::mem::replace(&mut this.remote.conn, pending));
                         }
+                        super::project_rail::review_soon(cx);
                         cx.notify();
                     })
                     .is_ok();
@@ -435,7 +445,7 @@ impl Workbench {
     pub(super) fn reconnect_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Conn::Failed { alias, .. } = &self.remote.conn else { return };
         let alias = alias.clone();
-        self.remote.pending_path = self.root(cx);
+        self.remote.pending_path = self.root(cx).or_else(|| self.remote.wanted_path.clone());
         self.connect(alias, window, cx);
     }
 
@@ -456,7 +466,7 @@ impl Workbench {
                 return;
             }
         };
-        self.remote.pending_path = self.root(cx);
+        self.remote.pending_path = self.root(cx).or_else(|| self.remote.wanted_path.clone());
         self.connect(alias, window, cx);
     }
 
@@ -473,6 +483,7 @@ impl Workbench {
         }
         self.cancel_pending_connection();
         self.remote.pending_path = None;
+        self.remote.wanted_path = None;
         self.persist.opening_recent = None;
         self.invalidate_file_operation();
         self.flush_backups(cx);
@@ -483,6 +494,7 @@ impl Workbench {
         self.stop_ports();
         self.close_all_terminals(cx);
         self.remote.host = Arc::new(host::local());
+        self.persist.remote_claim = None;
         self.listen_fs(cx);
         self.status_task = None;
         self.remote.conn = Conn::Local;
@@ -537,14 +549,32 @@ impl Workbench {
 
     /// What the window holds, as Recents names it: (ssh alias, folder path), or the workspace file it was opened through.
     pub(crate) fn workspace_key(&self, cx: &App) -> Option<(Option<String>, String)> {
-        let root = self.root(cx)?;
+        let Some(root) = self.root(cx) else {
+            return self.remote.wanted_path.clone().map(|path| (self.conn_alias(), path));
+        };
         let path = self.roots.workspace.as_ref().filter(|w| Arc::ptr_eq(&w.host, &self.remote.host)).map_or(root, |w| w.path.clone());
-        Some((self.host_alias(), path))
+        Some((self.folder_alias(), path))
+    }
+
+    /// The SSH alias of the host the open folder is on, also while its connection is down or being made again (`None` on this
+    /// computer): a project whose link dropped is still that project, never a folder of this computer.
+    pub(super) fn folder_alias(&self) -> Option<String> {
+        if !self.remote.host.is_remote() {
+            return None;
+        }
+        let conn = match &self.remote.conn {
+            Conn::Connecting { .. } => self.remote.connection_origin.as_ref()?,
+            conn => conn,
+        };
+        match conn {
+            Conn::Connected { alias } | Conn::Reconnecting { alias, .. } | Conn::Failed { alias, .. } => Some(alias.clone()),
+            Conn::Local | Conn::Connecting { .. } => None,
+        }
     }
 
     /// Whether the window already holds a folder, or is connected (or connecting) to an SSH host.
     pub(crate) fn holds_workspace(&self, cx: &App) -> bool {
-        self.root(cx).is_some() || self.host_alias().is_some()
+        self.root(cx).is_some() || self.host_alias().is_some() || self.remote.wanted_path.is_some()
     }
 
     /// The SSH alias of the window's host (`None` on this computer).

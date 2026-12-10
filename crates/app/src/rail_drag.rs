@@ -1,0 +1,146 @@
+//! The projects list by the pointer: a project or a folder dragged to a new place (`project_folders::Folders::drop_spot` says
+//! where it may land: a 2px `accent` line where it goes between rows, a `selection` fill with an `accent` border on a folder or
+//! group it goes into, nothing where it may not go), and the list's left edge dragged to its width.
+
+use std::rc::Rc;
+
+use super::project_folders::{Folders, ProjectKey, Row, Spot};
+use super::rail_menu::RailItem;
+use super::*;
+
+/// The narrowest and widest the list is dragged to.
+pub(super) const MIN_W: f32 = 160.;
+pub(super) const MAX_W: f32 = 360.;
+
+pub(super) fn clamp_width(w: f32) -> f32 {
+    w.clamp(MIN_W, MAX_W)
+}
+
+/// A header or row of the list being dragged: what it is to the folders, what the cursor is on once it lands, and its name for
+/// the ghost under the pointer.
+#[derive(Clone)]
+pub(super) struct RailDrag {
+    pub(super) row: Row,
+    item: RailItem,
+    name: SharedString,
+}
+
+impl RailDrag {
+    pub(super) fn new(row: Row, item: RailItem, name: impl Into<SharedString>) -> Self {
+        Self { row, item, name: name.into() }
+    }
+}
+
+impl Render for RailDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *palette(cx);
+        div()
+            .px(px(theme::SPACE[4]))
+            .py(px(theme::SPACE[1]))
+            .rounded(px(theme::radius::MD))
+            .bg(c(p.surface_raised))
+            .opacity(0.85)
+            .border_1()
+            .border_color(c(p.border))
+            .text_size(px(text::SM.0))
+            .text_color(c(p.text))
+            .whitespace_nowrap()
+            .child(self.name.clone())
+    }
+}
+
+/// What every drop target of one frame of the list reads: the folders and the open projects' keys as drawn.
+#[derive(Clone)]
+pub(super) struct DropCtx {
+    folders: Rc<Folders>,
+    open: Rc<[ProjectKey]>,
+}
+
+impl DropCtx {
+    pub(super) fn new(folders: Folders, projects: &[Project]) -> Self {
+        let mut by_opening: Vec<&Project> = projects.iter().collect();
+        by_opening.sort_by_key(|p| p.id.as_u64());
+        Self { folders: Rc::new(folders), open: by_opening.into_iter().filter_map(|p| p.key.clone()).collect() }
+    }
+
+    /// Where a drag lands on `target`; on a folder's hint row only into the folder.
+    fn spot(&self, drag: &RailDrag, target: &Row, hint: bool) -> Option<Spot> {
+        self.folders.drop_spot(&drag.row, target, &self.open).filter(|s| !hint || *s == Spot::Into)
+    }
+}
+
+/// `e` dragged as `drag`.
+pub(super) fn drag_source(e: gpui::Stateful<gpui::Div>, drag: RailDrag) -> gpui::Stateful<gpui::Div> {
+    e.on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+}
+
+impl Workbench {
+    /// `e` as the place a header or row dropped on `target` lands (`hint`: a folder's hint row, which only takes projects).
+    pub(super) fn drop_target<E: InteractiveElement>(e: E, target: Row, hint: bool, ctx: &DropCtx, p: &Palette, cx: &mut Context<Self>) -> E {
+        let (accent, selection) = (c(p.accent), c(p.selection));
+        let (style_ctx, style_target) = (ctx.clone(), target.clone());
+        let (test_ctx, test_target) = (ctx.clone(), target.clone());
+        e.drag_over::<RailDrag>(move |s, d, _, _| match style_ctx.spot(d, &style_target, hint) {
+            Some(Spot::Before) => s.border_t_2().border_color(accent),
+            Some(Spot::After) => s.border_b_2().border_color(accent),
+            Some(Spot::Into) => s.bg(selection).border_1().border_color(accent),
+            None => s,
+        })
+        .can_drop(move |d, _, _| d.downcast_ref::<RailDrag>().is_some_and(|d| test_ctx.spot(d, &test_target, hint).is_some()))
+        .on_drop(cx.listener(move |this, d: &RailDrag, window, cx| this.rail_drop(d, &target, window, cx)))
+    }
+
+    /// `drag` let go on `target`: it moves there, and the list's cursor goes with it.
+    fn rail_drop(&mut self, drag: &RailDrag, target: &Row, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.open_keys(window, cx);
+        if self.edit_folders(cx, |f| f.drop(&drag.row, target, &open)) {
+            self.chrome.rail.cursor = Some(drag.item.clone());
+            self.rail_scroll_to_cursor(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The list's left edge: it drags the list's width.
+    pub(super) fn rail_sash(&self, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("project-rail-sash")
+            .debug_selector(|| "project-rail-sash".into())
+            .absolute()
+            .occlude()
+            .left(px(-layout::SASH / 2.))
+            .top_0()
+            .bottom_0()
+            .w(px(layout::SASH))
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .child(crate::ui_sash::highlight(p.accent, self.chrome.rail.resizing))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.chrome.rail.resizing = true;
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// The pointer at `x` while the list's edge is dragged: the list reaches from there to the window's right edge (`total`).
+    pub(in crate::workbench) fn rail_resize_to(&mut self, x: f32, total: f32, cx: &mut Context<Self>) {
+        if !self.chrome.rail.resizing {
+            return;
+        }
+        self.load_projects_state(cx);
+        cx.global_mut::<ProjectsOpen>().width = clamp_width(total - x);
+        cx.notify();
+    }
+
+    /// The list's edge let go: its width is kept for every window and the next start.
+    pub(in crate::workbench) fn finish_rail_resize(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.chrome.rail.resizing) {
+            return;
+        }
+        let width = cx.try_global::<ProjectsOpen>().map_or(rail_view::RAIL_W, ProjectsOpen::width);
+        if let Some(s) = &self.persist.state {
+            let _ = s.set(WIDTH_KEY, &format!("{width:.0}"));
+        }
+        cx.notify();
+    }
+}

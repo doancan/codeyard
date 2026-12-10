@@ -234,7 +234,7 @@ impl Drop for FakeDocker {
 
 /// The folder holding `codeyard-agent`: target/<profile>/, a few levels above the test binary (deps/, or
 /// build/<package>/<hash>/out/ with newer cargo).
-fn agents_dir() -> Option<PathBuf> {
+pub(crate) fn agents_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut above = exe.ancestors().skip(1).take(6);
     above.clone().find(|d| d.join("codeyard-agent").is_file()).or_else(|| above.nth(1)).map(Path::to_path_buf)
