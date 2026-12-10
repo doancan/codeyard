@@ -348,7 +348,7 @@ impl Workbench {
         }
         Project {
             id,
-            name: self.roots.primary.read(cx).root().map(|r| ui::file_name(r).to_string()).unwrap_or_else(|| match self.conn_alias() {
+            name: self.workspace_key(cx).map(|(_, path)| ui::file_name(&path).to_string()).unwrap_or_else(|| match self.conn_alias() {
                 Some(alias) => t("No folder yet").to_string() + " · " + &alias,
                 None => "Codeyard".to_string(),
             }),
