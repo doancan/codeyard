@@ -167,7 +167,7 @@ fn an_icon_card_chooses_its_icon_set(cx: &mut gpui::TestAppContext) {
     });
     page.update(cx, |page, cx| page.set_query("workbench.iconTheme", cx));
     cx.run_until_parked();
-    let selectors = ["icon-card-material", "icon-card-catppuccin", "icon-card-vscode", "icon-card-seti", "icon-card-none"];
+    let selectors = ["icon-card-material", "icon-card-catppuccin", "icon-card-vscode", "icon-card-seti", "icon-card-prism", "icon-card-line", "icon-card-none"];
     let cards: Vec<_> = selectors.iter().map(|s| cx.debug_bounds(s).unwrap_or_else(|| panic!("a card for {s}"))).collect();
     assert!(cards.iter().all(|b| b.size == cards[0].size), "one size for every card: {cards:?}");
     assert!(cards[0].top() == cards[1].top() && cards[1].top() == cards[2].top(), "the first cards share a row");
@@ -181,8 +181,8 @@ fn an_icon_card_chooses_its_icon_set(cx: &mut gpui::TestAppContext) {
 #[test]
 fn the_icon_sets_have_different_pictures_for_the_same_file() {
     let maps = crate::icon_theme::maps();
-    let assets: std::collections::HashSet<_> = [0, 3, 4].iter().map(|i| maps[*i].file_asset("main.rs")).collect();
-    assert_eq!(assets.len(), 3, "Material, VS Code and Seti draw main.rs differently: {assets:?}");
+    let assets: std::collections::HashSet<_> = [0, 3, 4, 5, 6].iter().map(|i| maps[*i].file_asset("main.rs")).collect();
+    assert_eq!(assets.len(), 5, "Material, VS Code, Seti, Prism and Line draw main.rs differently: {assets:?}");
 }
 
 /// A theme dot reports the theme it names; "Auto" reports "auto"; the page draws both previews.

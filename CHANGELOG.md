@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.14.1] - Unreleased
 
+### Added
+
+- Themes: five more built-in color themes, adapted from MIT-licensed palettes: **Catppuccin Latte**, **Rosé Pine**, **Rosé Pine Dawn** (a warm light theme), **Everforest Dark** (soft green-gray, little blue light) and **Kanagawa Wave**. Like the others they pass every contrast pair as written.
+- File icons: two icon sets drawn for Codeyard, **Codeyard Prism** (`"workbench.iconTheme": "prism"`, filled pages with one color and glyph per kind of file) and **Codeyard Line** (`"line"`, gray outlines with the glyph in color). Both read on light and dark themes and have open and closed folders by purpose; `scripts/drawn_icon_sets.py` draws them.
+
+### Changed
+
+- Themes: One Dark, Solarized Dark and Solarized Light showed body text, muted text, line numbers and comments in one color; body text now stands above the rest, and their accents are back closer to the published palettes. Nord uses its own background again, its red reads as red, and keywords no longer blur into comments. Every other theme is unchanged; a test now keeps text above muted text and comments, and diff backgrounds green for added and red for removed lines.
+
 ### Fixed
+
+- Terminal: ANSI blue, magenta and cyan came straight from three syntax colors, so some themes had two identical ANSI colors (Dracula's blue was green, GitHub's magenta was red, Solarized's magenta was green, Catppuccin's cyan was yellow). Each now takes the theme color with the right hue, or that hue made from the theme's own color; themes that already matched are unchanged.
 
 - Explorer: when a folder holds only another folder, the two share one row ("outer/inner") and anything dropped on it went into the inner folder, so nothing could be dragged into the outer one; each folder name on the row now takes its own drops. Dragging a name moves that folder, and right-clicking a name opens the menu for that folder (so New File… can create in the outer one).
 - Database Manager: a saved connection could be refused as busy for a moment after a terminal started, because the new process briefly shared the lock on the saved connections; it now looks again before calling them busy.

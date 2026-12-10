@@ -517,7 +517,7 @@ mod tests {
         on_disk.sort();
         let mut embedded: Vec<String> = BUILTIN_JSON.iter().map(|(id, _)| id.to_string()).collect();
         embedded.sort();
-        assert!(on_disk.len() >= 14, "only {} theme files found", on_disk.len());
+        assert!(on_disk.len() >= 19, "only {} theme files found", on_disk.len());
         assert_eq!(embedded, on_disk, "themes/*.json and the embedded list differ (stale build? build.rs failed to read the folder?)");
         assert_eq!(builtin().len(), on_disk.len() + 2, "every file plus Midnight and Daylight");
     }
@@ -530,6 +530,36 @@ mod tests {
             let colors = value.get("color").and_then(Value::as_object).unwrap_or_else(|| panic!("{id}: built-in themes use the native format (\"color\")"));
             let missing: Vec<&&str> = crate::ROLES.iter().filter(|r| !colors.contains_key(**r)).collect();
             assert!(missing.is_empty(), "{id}: roles missing from the file (they would silently take the default theme's colour): {missing:?}");
+        }
+    }
+
+    /// Passing AA is not enough: One Dark and both Solarized themes once shipped muted text, line numbers and comments in the same
+    /// colour as body text, so nothing read as secondary. Body text must stand clearly above muted text and comments.
+    #[test]
+    fn body_text_stands_above_muted_text_and_comments_in_every_theme() {
+        for t in builtin() {
+            let p = &t.palette;
+            let text = contrast(p.text, p.bg);
+            let muted = text / contrast(p.text_muted, p.bg);
+            let comment = text / contrast(p.syntax_comment, p.bg);
+            assert!(muted >= 1.25, "{}: text and text-muted are too alike ({muted:.2}× apart)", t.id);
+            assert!(comment >= 1.15, "{}: text and comments are too alike ({comment:.2}× apart)", t.id);
+        }
+    }
+
+    /// Added lines lean green and removed lines lean red, relative to the editor background, in every theme.
+    #[test]
+    fn diff_backgrounds_read_as_added_and_removed() {
+        let lean = |c: u32, bg: u32| {
+            let ch = |v: u32, s: u32| ((v >> s) & 0xff) as i32;
+            (ch(c, 8) - ch(bg, 8)) - (ch(c, 16) - ch(bg, 16))
+        };
+        for t in builtin() {
+            let p = &t.palette;
+            let (added, removed) = (lean(p.diff_added, p.bg), lean(p.diff_removed, p.bg));
+            assert!(added >= removed + 8, "{}: diff-added ({added}) is not clearly greener than diff-removed ({removed})", t.id);
+            assert_ne!(p.diff_added, p.bg, "{}", t.id);
+            assert_ne!(p.diff_removed, p.bg, "{}", t.id);
         }
     }
 

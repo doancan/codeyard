@@ -55,6 +55,27 @@ fn terminal_text_has_aa_contrast_in_every_theme() {
     assert_eq!(colors::readable(0x202630, 0xfdfdfe, false), 0x202630, "readable true colours are unchanged");
 }
 
+/// The six ANSI colours stay apart in every theme. Blue, magenta and cyan once came straight from syntax roles, so Dracula's
+/// blue was its green, GitHub's magenta its red and Solarized's magenta its green.
+#[test]
+fn the_six_ansi_colours_are_distinct_in_every_theme() {
+    let overrides = alacritty_terminal::term::color::Colors::default();
+    let six = [NamedColor::Red, NamedColor::Green, NamedColor::Yellow, NamedColor::Blue, NamedColor::Magenta, NamedColor::Cyan];
+    for theme in theme::themes::builtin() {
+        let c: Vec<u32> = six.iter().map(|n| resolve(&theme.palette, Color::Named(*n), &overrides)).collect();
+        for i in 0..c.len() {
+            for j in i + 1..c.len() {
+                assert!(!colors::alike(c[i], c[j]), "{}: {:?} {:06x} and {:?} {:06x} look the same", theme.id, six[i], c[i], six[j], c[j]);
+            }
+        }
+        assert_eq!(c[0], theme.palette.danger, "{}: red stays the danger colour", theme.id);
+    }
+    // A theme whose syntax roles already have the right hues keeps them.
+    let p = theme::DARK;
+    let named = |n| resolve(&p, Color::Named(n), &overrides);
+    assert_eq!((named(NamedColor::Blue), named(NamedColor::Magenta), named(NamedColor::Cyan)), (p.syntax_function, p.syntax_keyword, p.syntax_type));
+}
+
 #[test]
 fn the_terminal_font_size_setting_sets_the_cell_size() {
     let (_, base) = metrics(text::CODE.0, LINE_HEIGHT);
