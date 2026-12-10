@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::project_folders::{Folder, Folders};
+use super::rail_menu::{RailItem, more_menu, plus_menu, walk_items};
 use super::*;
+use crate::a11y_controls::{Control, button_on, control};
 
 /// The list's width: room for a project name next to its status.
 pub(super) const RAIL_W: f32 = 200.;
@@ -13,6 +15,10 @@ pub(super) const RAIL_W: f32 = 200.;
 const ROW_H: f32 = 28.;
 /// A group header's height.
 const GROUP_H: f32 = 24.;
+/// The list's header: as high as the tab bar beside it.
+const HEADER_H: f32 = 40.;
+/// The surface of the list's controls for assistive technology.
+const SURFACE: &str = "Projects";
 
 /// The stripe's (and the glyph's) colour: the connection while it is not up, else the status. Palette roles only, so it
 /// reads on every theme.
@@ -213,61 +219,43 @@ impl Workbench {
         // Shared with the rows' tooltips, which build their text only when they show.
         let projects: Rc<[Project]> = self.rail_projects(window, cx).into();
         let me = window.window_handle().window_id();
-        let mut list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
+        let list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
+        let mut list = self.rail_keys(list, cx);
         let folders = cx.global::<ProjectsOpen>().folders.clone();
+        let lines = shown_lines(&projects, &folders, me);
+        // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).
+        let items = walk_items(&lines, &projects);
+        let focused = self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window));
+        let cursor = self.chrome.rail.cursor.clone().filter(|c| items.contains(c)).unwrap_or(RailItem::Project(me));
+        let ring = focused.then_some(cursor);
         let mut rows = Vec::with_capacity(projects.len() + 4);
-        for (at, line) in shown_lines(&projects, &folders, me).into_iter().enumerate() {
-            rows.push(match line {
+        for (at, line) in lines.into_iter().enumerate() {
+            let (element, item, label, expanded) = match line {
                 Drawn::Folder(id) => {
                     let Some(folder) = folders.folder(id) else { continue };
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder == Some(id)).collect();
-                    self.rail_folder(folder, &members, at == 0, p, cx)
+                    (self.rail_folder(folder, &members, at == 0, p, cx), RailItem::Folder(id), folder.name.clone(), Some(!folder.folded))
                 }
-                Drawn::Hint(id) => Self::rail_folder_hint(id, p),
+                Drawn::Hint(id) => {
+                    rows.push(Self::rail_folder_hint(id, p));
+                    continue;
+                }
                 Drawn::Host(host, ix) => {
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
-                    Self::rail_group(ix, &host, &members, folders.host_folded(&host), at == 0, p, cx).into_any_element()
+                    let folded = folders.host_folded(&host);
+                    let label = host.clone().unwrap_or_else(|| t("This computer").to_string());
+                    (Self::rail_group(ix, &host, &members, folded, at == 0, p, cx), RailItem::Host(host), label, Some(!folded))
                 }
-                Drawn::Row(ix) => self.rail_row(&projects, ix, projects[ix].id == me, p, cx).into_any_element(),
-            });
+                Drawn::Row(ix) => {
+                    let q = &projects[ix];
+                    (self.rail_row(&projects, ix, q.id == me, p, cx), RailItem::Project(q.id), format!("{}, {}", q.name, q.status.label()), None)
+                }
+            };
+            let ringed = ring.as_ref() == Some(&item);
+            rows.push(self.rail_line(element, item, label, ringed, expanded, cx));
         }
         list = list.children(rows);
-        let plus = div()
-            .id("project-rail-open")
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE[3]))
-            .mx(px(theme::SPACE[2]))
-            .mb(px(theme::SPACE[2]))
-            .px(px(theme::SPACE[3]))
-            .h(px(28.))
-            .rounded(px(theme::radius::MD))
-            .cursor_pointer()
-            .text_size(px(text::XS.0))
-            .text_color(c(p.text_muted))
-            .hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text)))
-            .child(ui::icon("plus", 14., p.text_muted))
-            .child(t("Open Folder…"))
-            .on_click(cx.listener(|this, _, window, cx| this.rail_open_folder(window, cx)));
-        let ssh = div()
-            .id("project-rail-ssh")
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE[3]))
-            .mx(px(theme::SPACE[2]))
-            .mb(px(theme::SPACE[3]))
-            .px(px(theme::SPACE[3]))
-            .h(px(28.))
-            .rounded(px(theme::radius::MD))
-            .cursor_pointer()
-            .text_size(px(text::XS.0))
-            .text_color(c(p.text_muted))
-            .hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text)))
-            .child(ui::icon("server", 14., p.text_muted))
-            .child(t("Connect to SSH Host…"))
-            .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(SwitchProject), cx)));
+        let header = self.rail_header(p, cx);
         Some(
             div()
                 .id("project-rail")
@@ -280,23 +268,108 @@ impl Workbench {
                 .bg(c(p.surface))
                 .border_l_1()
                 .border_color(c(p.border))
-                .child(
-                    div()
-                        .flex_none()
-                        .mx(px(theme::SPACE[2]))
-                        .px(px(theme::SPACE[2]))
-                        .pt(px(theme::SPACE[4]))
-                        .pb(px(theme::SPACE[2]))
-                        .text_size(px(text::XS.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c(p.text_muted))
-                        .child(t("Projects")),
-                )
+                .child(header)
                 .child(list)
-                .child(plus)
-                .child(ssh)
                 .into_any_element(),
         )
+    }
+
+    /// The list's header: its name, New Folder, "+" (open a folder, connect to a host, clone a repository) and "…" (the
+    /// notifications, reopen the last projects, fold or unfold every group).
+    fn rail_header(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let button =
+            |id: &'static str, glyph: &'static str, label: &'static str| ui::icon_button(id, glyph, label, p).debug_selector(move || id.into()).relative();
+        div()
+            .debug_selector(|| "project-rail-header".into())
+            .flex_none()
+            .h(px(HEADER_H))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE[1]))
+            .pl(px(theme::SPACE[4]))
+            .pr(px(theme::SPACE[2]))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(px(text::XS.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(c(p.text_muted))
+                    .child(t("Projects")),
+            )
+            .child(
+                button("project-rail-new-folder", "folder-plus", t("New Folder…"))
+                    .child(button_on(cx, t(SURFACE), "new-folder".into(), t("New Folder…"), |this, window, cx| {
+                        this.new_project_folder(&NewProjectFolder, window, cx)
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| this.new_project_folder(&NewProjectFolder, window, cx))),
+            )
+            .child(
+                button("project-rail-add", "plus", t("Add Project…"))
+                    .child(button_on(cx, t(SURFACE), "add".into(), t("Add Project…"), |this, window, cx| this.open_header_menu(true, window, cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_header_menu(true, window, cx))),
+            )
+            .child(
+                button("project-rail-more", "ellipsis", t("More Actions…"))
+                    .child(button_on(cx, t(SURFACE), "more".into(), t("More Actions…"), |this, window, cx| this.open_header_menu(false, window, cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_header_menu(false, window, cx))),
+            )
+    }
+
+    /// The header's "+" menu (`plus`) or its "…" menu, under its button.
+    fn open_header_menu(&mut self, plus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let key = if plus { "add" } else { "more" };
+        let at = crate::a11y_controls::bounds_of(cx, window, SURFACE, key).map_or_else(|| gpui::point(px(0.), px(0.)), |b| b.bottom_left());
+        self.show_rail_menu(if plus { plus_menu() } else { more_menu() }, RailItem::Header, at, window, cx);
+    }
+
+    /// What every header and row of the list shares: the focus ring while the cursor is on it, a right click that opens its
+    /// menu, and what assistive technology reads (`label`; a group `expanded` or not) with its "More Actions…".
+    fn rail_line(
+        &mut self,
+        element: gpui::Stateful<gpui::Div>,
+        item: RailItem,
+        label: String,
+        ring: bool,
+        expanded: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *palette(cx);
+        let key = item.control_key();
+        let weak = cx.entity().downgrade();
+        let (press, menu, right) = (item.clone(), item.clone(), item);
+        let mut row =
+            Control::new(t(SURFACE), key.clone(), if expanded.is_some() { accesskit::Role::Button } else { accesskit::Role::ListItem }, label.clone())
+                .selected(ring)
+                .on_entity(weak.clone(), move |this, window, cx| match &press {
+                    RailItem::Project(id) => this.switch_to_project(*id, window, cx),
+                    RailItem::Folder(id) => this.edit_folders(cx, |f| f.toggle_folder(*id)),
+                    RailItem::Host(host) => this.edit_folders(cx, |f| f.toggle_host(host.clone())),
+                    RailItem::Header => {}
+                });
+        if let Some(open) = expanded {
+            row = row.expanded(open);
+        }
+        let more = Control::button(t(SURFACE), format!("{key}-more"), t("More Actions…"), |_, _| {})
+            .description(label)
+            .child_of(&key)
+            .on_entity(weak, move |this, window, cx| this.open_rail_menu(menu.clone(), None, window, cx));
+        element
+            .when(ring, |d| d.child(div().absolute().top_0().left_0().size_full().rounded(px(theme::radius::MD)).border_2().border_color(c(p.focus_ring))))
+            .child(control(row))
+            .child(control(more))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.chrome.rail.cursor = Some(right.clone());
+                    this.open_rail_menu(right.clone(), Some(event.position), window, cx);
+                }),
+            )
+            .into_any_element()
     }
 
     /// The header of the group of `host` (this computer or an SSH host) that starts at `projects[ix]`, folded or not, with
@@ -309,7 +382,7 @@ impl Workbench {
         first: bool,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let label: SharedString = match host {
             None => t("This computer").into(),
             Some(h) => h.clone().into(),
@@ -330,12 +403,16 @@ impl Workbench {
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(header_count(members, p))
             .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(key.clone(), cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.chrome.rail.cursor = Some(RailItem::Host(key.clone()));
+                window.focus(&this.rail_focus(cx));
+                this.toggle_group(key.clone(), cx);
+            }))
     }
 
     /// The header of a folder of the person's with its open projects (`members`): a click folds it (and never switches), a double
     /// click renames it there.
-    fn rail_folder(&self, folder: &Folder, members: &[&Project], first: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn rail_folder(&self, folder: &Folder, members: &[&Project], first: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let id = folder.id;
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
         let tip: SharedString =
@@ -363,13 +440,14 @@ impl Workbench {
                 if this.chrome.rail.renaming.as_ref().is_some_and(|r| r.id == id) {
                     return;
                 }
+                this.chrome.rail.cursor = Some(RailItem::Folder(id));
+                window.focus(&this.rail_focus(cx));
                 // The first click of a double click has folded it already: a double click leaves the fold as it was.
                 this.edit_folders(cx, |f| f.toggle_folder(id));
                 if event.click_count() == 2 {
                     this.start_folder_rename(id, window, cx);
                 }
             }))
-            .into_any_element()
     }
 
     /// Where the projects of a folder would be while none of them is open.
@@ -397,7 +475,7 @@ impl Workbench {
     }
 
     /// One project: the stripe at the rail's edge, its glyph, its name and the right slot.
-    fn rail_row(&self, projects: &Rc<[Project]>, ix: usize, current: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn rail_row(&self, projects: &Rc<[Project]>, ix: usize, current: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let project = &projects[ix];
         let id = project.id;
         let status = project.status;

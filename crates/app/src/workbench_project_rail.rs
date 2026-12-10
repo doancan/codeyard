@@ -23,6 +23,8 @@ pub(super) mod project_folders;
 #[path = "rail_folders.rs"]
 pub(super) mod rail_folders;
 pub(super) use rail_folders::FolderPick;
+#[path = "rail_menu.rs"]
+pub(super) mod rail_menu;
 #[path = "rail_view.rs"]
 mod rail_view;
 #[cfg(test)]
@@ -105,6 +107,11 @@ pub(super) struct RailState {
     hovered: Option<gpui::WindowId>,
     /// The folder whose name is edited in its header.
     renaming: Option<rail_folders::Renaming>,
+    /// The list's keyboard: its focus and the header or row under its cursor.
+    focus: Option<gpui::FocusHandle>,
+    cursor: Option<rail_menu::RailItem>,
+    /// What the open menu of the list acts on, and where it opened (its submenus open there too).
+    menu_on: Option<(rail_menu::RailItem, gpui::Point<gpui::Pixels>)>,
 }
 
 /// A terminal or a connection changed: look at every project, from the window that speaks for all, once the current update is
@@ -560,10 +567,9 @@ impl Workbench {
 
     fn rail_step(&mut self, step: isize, urgent: bool, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.rail_projects(window, cx);
-        match step_from(&projects, window.window_handle().window_id(), step, urgent) {
-            Some(id) => self.switch_to_project(id, window, cx),
-            None if urgent => self.notify(NoticeSource::App, Notice::Info(t("No other project needs you.").into())),
-            None => {}
+        // Nobody waits: nothing to say while the person moves around.
+        if let Some(id) = step_from(&projects, window.window_handle().window_id(), step, urgent) {
+            self.switch_to_project(id, window, cx);
         }
     }
 

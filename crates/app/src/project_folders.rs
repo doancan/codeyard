@@ -42,6 +42,9 @@ pub struct Folders {
     pub folded_hosts: Vec<Option<String>>,
     /// The projects whose *Notify When Waiting* is not Default.
     pub mute: Vec<(ProjectKey, Mute)>,
+    /// The order of the host groups once one was moved (`None`: this computer); a group not in it comes after, in the order
+    /// its first project was opened. Empty: this computer first, then the hosts as they were opened.
+    pub hosts: Vec<Option<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -64,7 +67,7 @@ pub enum Row {
 
 impl Default for Folders {
     fn default() -> Self {
-        Self { version: VERSION, folders: Vec::new(), order: Vec::new(), folded_hosts: Vec::new(), mute: Vec::new() }
+        Self { version: VERSION, folders: Vec::new(), order: Vec::new(), folded_hosts: Vec::new(), mute: Vec::new(), hosts: Vec::new() }
     }
 }
 
@@ -87,6 +90,20 @@ fn room(kept: &[ProjectKey], open: &[ProjectKey]) -> Option<ProjectKey> {
         return None;
     }
     kept.iter().find(|k| !open.contains(k)).or(kept.first()).cloned()
+}
+
+/// Host groups worth keeping: each once, a sane alias, at most `MAX_HOSTS`.
+fn sane_hosts(list: Vec<Option<String>>) -> Vec<Option<String>> {
+    let mut hosts: Vec<Option<String>> = Vec::new();
+    for h in list {
+        if h.as_deref().is_none_or(|a| !a.is_empty() && a.len() <= MAX_ALIAS && !a.chars().any(char::is_control))
+            && !hosts.contains(&h)
+            && hosts.len() < MAX_HOSTS
+        {
+            hosts.push(h);
+        }
+    }
+    hosts
 }
 
 /// Move the item at `from` by `delta` places within `list`, stopping at either end.
@@ -256,11 +273,40 @@ impl Folders {
                 hosts.push(key.0.clone());
             }
         }
+        let rank = |h: &Option<String>| self.hosts.iter().position(|o| o == h).unwrap_or(usize::MAX);
+        hosts.sort_by_key(|h| rank(h));
         for host in hosts {
             rows.push(Row::Host(host.clone()));
             rows.extend(ungrouped.iter().filter(|k| k.0 == host).map(|k| Row::Project(k.clone())));
         }
         rows
+    }
+
+    /// The host groups shown for `open`, in their order.
+    fn shown_hosts(&self, open: &[ProjectKey]) -> Vec<Option<String>> {
+        self.display_order(open).into_iter().filter_map(|r| if let Row::Host(h) = r { Some(h) } else { None }).collect()
+    }
+
+    /// Move host group `host` by `delta` places among the groups shown for `open`. From the first move on the order of the
+    /// groups shown is kept (a group opened later comes after them).
+    pub fn move_host(&mut self, host: &Option<String>, delta: isize, open: &[ProjectKey]) -> bool {
+        let mut shown = self.shown_hosts(open);
+        let Some(at) = shown.iter().position(|h| h == host) else { return false };
+        if !shift(&mut shown, at, delta) {
+            return false;
+        }
+        // The groups not shown now keep their place after the ones shown.
+        let rest: Vec<Option<String>> = self.hosts.iter().filter(|h| !shown.contains(h)).cloned().collect();
+        self.hosts = shown.into_iter().chain(rest).take(MAX_HOSTS).collect();
+        true
+    }
+
+    /// Fold (or unfold) every folder and every host group shown for `open`.
+    pub fn fold_all(&mut self, fold: bool, open: &[ProjectKey]) {
+        for folder in &mut self.folders {
+            folder.folded = fold;
+        }
+        self.folded_hosts = if fold { self.shown_hosts(open).into_iter().take(MAX_HOSTS).collect() } else { Vec::new() };
     }
 
     /// The project's own say over its banners (*Notify When Waiting*).
@@ -343,13 +389,8 @@ impl Folders {
             }
         }
         self.mute = mute;
-        let mut hosts: Vec<Option<String>> = Vec::new();
-        for h in self.folded_hosts.drain(..) {
-            if h.as_deref().is_none_or(|a| !a.is_empty() && a.len() <= MAX_ALIAS) && !hosts.contains(&h) && hosts.len() < MAX_HOSTS {
-                hosts.push(h);
-            }
-        }
-        self.folded_hosts = hosts;
+        self.folded_hosts = sane_hosts(std::mem::take(&mut self.folded_hosts));
+        self.hosts = sane_hosts(std::mem::take(&mut self.hosts));
     }
 }
 
@@ -443,6 +484,33 @@ mod tests {
         assert!(!f.move_shown(&key(None, "/x"), 1, &open), "already last");
     }
 
+    /// Host groups move up and down among the groups shown; nothing saved keeps today's order (this computer first, then the
+    /// hosts as they were opened), a host opened later comes last, and Fold All folds every folder and every group shown.
+    #[test]
+    fn host_groups_move_and_fold_all_folds_every_group() {
+        let mut f = Folders::default();
+        let open = [key(Some("box"), "/srv/api"), key(None, "/a"), key(Some("pi"), "/home")];
+        let hosts = |f: &Folders, open: &[ProjectKey]| {
+            f.display_order(open).into_iter().filter_map(|r| if let Row::Host(h) = r { Some(h) } else { None }).collect::<Vec<_>>()
+        };
+        let (local, bx, pi) = (None, Some("box".to_string()), Some("pi".to_string()));
+        assert_eq!(hosts(&f, &open), [local.clone(), bx.clone(), pi.clone()], "as today");
+        assert!(f.move_host(&pi, -1, &open));
+        assert_eq!(hosts(&f, &open), [local.clone(), pi.clone(), bx.clone()]);
+        assert!(f.move_host(&local, 1, &open));
+        assert!(!f.move_host(&bx, 1, &open), "already last");
+        assert_eq!(hosts(&f, &open), [pi.clone(), local.clone(), bx.clone()]);
+        let later = [&open[..], &[key(Some("new"), "/x")]].concat();
+        assert_eq!(hosts(&f, &later).last(), Some(&Some("new".to_string())), "a host opened later comes last");
+        let back = Folders::parse(&f.to_json().unwrap()).unwrap();
+        assert_eq!(hosts(&back, &open), [pi.clone(), local.clone(), bx.clone()], "kept");
+        let id = f.create("Work");
+        f.fold_all(true, &open);
+        assert!(f.folder(id).unwrap().folded && [&local, &bx, &pi].iter().all(|h| f.host_folded(h)));
+        f.fold_all(false, &open);
+        assert!(!f.folder(id).unwrap().folded && f.folded_hosts.is_empty());
+    }
+
     #[test]
     fn the_old_folded_value_migrates() {
         let f = Folders::migrate_folded(r#"[null,"mess-d","mess-d"]"#);
@@ -490,11 +558,17 @@ mod tests {
             f.order.push(k.clone());
             f.set_mute(k, Mute::On, &[]);
         }
+        for n in 0..MAX_HOSTS + 3 {
+            let host = Some(format!("{n:03}{}", "\"".repeat(MAX_ALIAS - 3)));
+            f.hosts.push(host.clone());
+            f.folded_hosts.push(host);
+        }
         let text = f.to_json().unwrap();
         assert!(text.len() <= MAX_BYTES, "{} bytes", text.len());
         let back = Folders::parse(&text).expect("read back");
         assert_eq!(back.folders.len(), MAX_FOLDERS);
         assert_eq!((back.order.len(), back.mute.len()), (MAX_KEYS, MAX_KEYS));
+        assert_eq!((back.hosts.len(), back.folded_hosts.len()), (MAX_HOSTS, MAX_HOSTS));
         assert_eq!(Folders::parse(&back.to_json().unwrap()), Some(back));
     }
 

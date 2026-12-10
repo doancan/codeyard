@@ -106,6 +106,7 @@ Add Instance
 Add Instance…	
 Add Markdown cell	
 Add Next Occurrence	
+Add Project…	
 Add SQL cell	
 Add SSH Host…	
 Add SSH host…	
@@ -181,6 +182,7 @@ Amend
 Amend a commit that is already pushed?	
 Amended {}	
 Amending replaces the commit with a new one. The branch then differs from the remote, and updating it takes a force push.	
+An SSH project has no folder on this computer to reveal.	
 An edit ends before it starts.	
 An entry of keybindings.jsonc has no key	
 An existing file with the same name is never overwritten.	
@@ -289,6 +291,7 @@ Backup frequency
 Backup source	
 Backup · {}	
 Bad signature	
+Banners of the system for the projects	
 Bare repository	
 Before	
 Before switching to {}	
@@ -1164,6 +1167,7 @@ Definition available
 Delay for afterDelay (ms)	
 Delete	
 Delete All Local History	
+Delete Folder	
 Delete History of “{}”	
 Delete Local History?	
 Delete Permanently	
@@ -1691,6 +1695,7 @@ Focus Right Editor Group
 Fold	
 Fold All	
 Fold line {}	
+Fold or unfold which group?	
 Fold this folder	
 Fold this group	
 Folded {0} fixup commit|Folded {0} fixup commits	
@@ -2296,6 +2301,7 @@ Mouse wheel and trackpad scroll speed multiplier
 Move	
 Move Commit Down	
 Move Commit Up	
+Move Down	
 Move Line Down	
 Move Line Up	
 Move Panel Right	
@@ -2303,15 +2309,19 @@ Move Panel to Bottom
 Move Terminal Down	
 Move Terminal Up	
 Move Terminal into Editor Area	
+Move Up	
 Move deleted local files to the Trash	
 Move down	
 Move earlier	
 Move later	
 Move this project to…	
+Move to Folder	
 Move to Trash	
 Move up	
 Move which folder down?	
 Move which folder up?	
+Move which host group down?	
+Move which host group up?	
 Move “{0}” into “{1}”?	
 Move “{}” to the Trash?	
 Moved {}	
@@ -2487,7 +2497,6 @@ No notifications
 No one else has authored a commit in this repository yet.	
 No open pull requests.	
 No other project is open.	
-No other project needs you.	
 No other project was open when Codeyard last quit.	
 No outgoing calls found	
 No outline for this file type.	
@@ -2634,6 +2643,7 @@ Notifications: Toggle Do Not Disturb
 Notifications: off	
 Notifications: whenever the project is out of sight	
 Notifications: while Codeyard is in the background	
+Notify When Waiting	
 Notify when this project waits	
 Nov	
 Now	
@@ -2954,23 +2964,33 @@ Project name
 Project settings that start programs	
 Projects	
 Projects: Add Folder to Projects…	
+Projects: Close Project	
+Projects: Copy Project Path	
 Projects: Delete Folder…	
 Projects: Edit Projects	
+Projects: Focus Project List	
+Projects: Fold All Groups	
+Projects: Fold or Unfold Group…	
 Projects: Go to Project…	
 Projects: Move Folder Down…	
 Projects: Move Folder Up…	
+Projects: Move Host Group Down…	
+Projects: Move Host Group Up…	
 Projects: Move Project Down	
 Projects: Move Project Up	
 Projects: Move to Folder…	
 Projects: New Folder…	
 Projects: Next Project	
 Projects: Next Project Needing Me	
+Projects: Notifications…	
 Projects: Notify When Waiting…	
 Projects: Previous Project	
 Projects: Remove from Recent…	
 Projects: Rename Folder…	
 Projects: Reopen Last Projects	
+Projects: Reveal Project in Finder	
 Projects: Switch Project… (Open Recent)	
+Projects: Unfold All Groups	
 Proposed: {0} {1}, {2}.	
 Proposed: {0} {1}.	
 Proposed: {}.	
@@ -3354,6 +3374,7 @@ Resume updates
 Retry	
 Retry Failed Forwards	
 Return to table	
+Reveal in File Manager	
 Reveal in Finder	
 Revert	
 Revert Change	
@@ -3964,6 +3985,7 @@ Swap (MiB, 0 disables)
 Switch Workspace or Connect to Host…	
 Switch account	
 Switch between 100% and fit	
+Switch to Project	
 Switch to a profile	
 Switch {} account?	
 Switched to {}	
@@ -4859,10 +4881,12 @@ When
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
 When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at	
 When the close button of a tab shows	
+Whenever a Project Is out of Sight	
 Whenever the project is out of sight	
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	
 Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)	
 Where forwarded ports listen: this computer only, or every network interface	
+While Codeyard Is in the Background	
 Whitespace	
 Whitespace differences are shown. Click to ignore trailing whitespace	
 Whole word	
@@ -5040,6 +5064,7 @@ files not found in the toolchain
 files.associations.{}: expected a language name or extension	
 files.autoSave: unknown value {} (off, afterDelay, onFocusChange)	
 flatten depth must not be negative	
+folded	
 folder	
 forwarding…	
 from ~/.ssh/config (a backup is kept)	
@@ -5281,6 +5306,7 @@ unexpected GitHub response: {}
 unexpected gh output	
 unexpected gh output: {}	
 unexpected output: {}	
+unfolded	
 unknown command “{}”	
 unknown error	
 unknown role: {}	

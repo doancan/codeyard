@@ -165,6 +165,7 @@ mod project_status;
 pub(crate) mod rail_notify;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
+pub use project_rail::rail_menu::*;
 pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};
 pub(crate) use saved_commands::MAX_SAVED_COMMANDS;
 #[path = "workbench_window_title.rs"]

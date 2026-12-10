@@ -19,6 +19,14 @@ pub(in crate::workbench) enum FolderPick {
     /// A new folder, with this window's project in it.
     NewWith,
     Mute(Mute),
+    /// Fold or unfold a folder, or a host's group.
+    FoldFolder(u64),
+    FoldHost(Option<String>),
+    /// A host's group one place up or down.
+    HostUp(Option<String>),
+    HostDown(Option<String>),
+    /// `terminal.systemNotifications`.
+    Mode(super::rail_notify::NotifyMode),
 }
 
 /// A folder's name being edited in its header.
@@ -35,7 +43,7 @@ impl Workbench {
     }
 
     /// This window's project's key, or a notice that a window without a folder has none to move.
-    fn key_or_notice(&mut self, cx: &mut Context<Self>) -> Option<ProjectKey> {
+    pub(in crate::workbench) fn key_or_notice(&mut self, cx: &mut Context<Self>) -> Option<ProjectKey> {
         let key = self.rail_key_here(cx);
         if key.is_none() {
             self.notify(NoticeSource::App, Notice::Info(t("Open a folder first: a window without one cannot be moved in the list.").into()));
@@ -44,12 +52,19 @@ impl Workbench {
         key
     }
 
-    fn rail_folders(&self, cx: &mut App) -> Vec<(u64, String)> {
+    pub(in crate::workbench) fn rail_folders(&self, cx: &mut App) -> Vec<(u64, String)> {
         self.load_projects_state(cx);
         cx.global::<ProjectsOpen>().folders.folders.iter().map(|f| (f.id, f.name.clone())).collect()
     }
 
-    fn show_folder_picker(&mut self, items: Vec<PickItem>, picks: Vec<FolderPick>, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn show_folder_picker(
+        &mut self,
+        items: Vec<PickItem>,
+        picks: Vec<FolderPick>,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);
         }
@@ -74,7 +89,7 @@ impl Workbench {
         self.ask_folder_name(None, None, window, cx);
     }
 
-    fn ask_folder_name(&mut self, rename: Option<u64>, put: Option<ProjectKey>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn ask_folder_name(&mut self, rename: Option<u64>, put: Option<ProjectKey>, window: &mut Window, cx: &mut Context<Self>) {
         if rename.is_none() && self.rail_folders(cx).len() >= MAX_FOLDERS {
             self.notify(NoticeSource::App, Notice::Info(tf("The list holds up to {} folders.", &[&MAX_FOLDERS]).into()));
             return cx.notify();
@@ -157,12 +172,29 @@ impl Workbench {
     /// This project one place up or down among the ones shown next to it (in its folder, or its host's group).
     fn move_project_by(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.key_or_notice(cx) else { return };
+        self.move_key_by(&key, step, window, cx);
+    }
+
+    /// Project `key` (this one or another, from the list's menu or keys) `step` places among the ones shown next to it.
+    pub(in crate::workbench) fn move_key_by(&mut self, key: &ProjectKey, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_keys(window, cx);
-        self.edit_folders(cx, |f| f.move_shown(&key, step, &open));
+        self.edit_folders(cx, |f| f.move_shown(key, step, &open));
+    }
+
+    /// Project `key` into folder `to`, or back in its host's group (`None`).
+    pub(in crate::workbench) fn put_key(&mut self, key: ProjectKey, to: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.open_keys(window, cx);
+        self.edit_folders(cx, |f| f.put(key, to, &open));
+    }
+
+    /// Project `key`'s *Notify When Waiting*.
+    pub(in crate::workbench) fn mute_key(&mut self, key: ProjectKey, mute: Mute, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.open_keys(window, cx);
+        self.edit_folders(cx, |f| f.set_mute(key, mute, &open));
     }
 
     /// The keys of the open projects, in the order they were opened.
-    fn open_keys(&self, window: &Window, cx: &mut App) -> Vec<ProjectKey> {
+    pub(in crate::workbench) fn open_keys(&self, window: &Window, cx: &mut App) -> Vec<ProjectKey> {
         let mut projects = self.rail_projects(window, cx);
         projects.sort_by_key(|p| p.id.as_u64());
         projects.into_iter().filter_map(|p| p.key).collect()
@@ -200,16 +232,19 @@ impl Workbench {
             FolderPick::NewWith => self.ask_folder_name(None, key, window, cx),
             FolderPick::PutIn(to) => {
                 if let Some(key) = key {
-                    let open = self.open_keys(window, cx);
-                    self.edit_folders(cx, |f| f.put(key, to, &open));
+                    self.put_key(key, to, window, cx);
                 }
             }
             FolderPick::Mute(mute) => {
                 if let Some(key) = key {
-                    let open = self.open_keys(window, cx);
-                    self.edit_folders(cx, |f| f.set_mute(key, mute, &open));
+                    self.mute_key(key, mute, window, cx);
                 }
             }
+            FolderPick::FoldFolder(id) => self.edit_folders(cx, |f| f.toggle_folder(id)),
+            FolderPick::FoldHost(host) => self.edit_folders(cx, |f| f.toggle_host(host)),
+            FolderPick::HostUp(host) => self.move_host_by(&host, -1, window, cx),
+            FolderPick::HostDown(host) => self.move_host_by(&host, 1, window, cx),
+            FolderPick::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
         }
     }
 

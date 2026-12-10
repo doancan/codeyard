@@ -5832,7 +5832,6 @@ Bad signature	Geçersiz imza
 The signature{} does not match the commit	İmza{} commit ile eşleşmiyor
 Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	İmzalı, ancak burada doğrulanamıyor: anahtar yok (SSH için gpg.ssh.allowedSignersFile ayarlayın)
 Close Project	Projeyi Kapat
-No other project needs you.	Sizi bekleyen başka proje yok.
 The rail holds up to {} projects; close one first.	Proje listesi en fazla {} proje tutar; önce birini kapatın.
 Projects: Next Project	Projeler: Sonraki Proje
 Projects: Previous Project	Projeler: Önceki Proje
@@ -5954,3 +5953,30 @@ There is no folder yet; Projects: New Folder… makes one.	Henüz klasör yok; P
 This project is here	Bu proje burada
 Whenever the project is out of sight	Proje görünmediği her an
 double-click to rename	yeniden adlandırmak için çift tıklayın
+Add Project…	Proje Ekle…
+An SSH project has no folder on this computer to reveal.	SSH projesinin bu bilgisayarda gösterilecek bir klasörü yok.
+Banners of the system for the projects	Projeler için sistem bildirimleri
+Delete Folder	Klasörü Sil
+Fold or unfold which group?	Hangi grup katlansın ya da açılsın?
+Move Down	Aşağı Taşı
+Move Up	Yukarı Taşı
+Move to Folder	Klasöre Taşı
+Move which host group down?	Hangi sunucu grubu aşağı taşınsın?
+Move which host group up?	Hangi sunucu grubu yukarı taşınsın?
+Notify When Waiting	Beklerken Bildir
+Projects: Close Project	Projeler: Projeyi Kapat
+Projects: Copy Project Path	Projeler: Proje Yolunu Kopyala
+Projects: Focus Project List	Projeler: Proje Listesine Odaklan
+Projects: Fold All Groups	Projeler: Tüm Grupları Katla
+Projects: Fold or Unfold Group…	Projeler: Grubu Katla ya da Aç…
+Projects: Move Host Group Down…	Projeler: Sunucu Grubunu Aşağı Taşı…
+Projects: Move Host Group Up…	Projeler: Sunucu Grubunu Yukarı Taşı…
+Projects: Notifications…	Projeler: Bildirimler…
+Projects: Reveal Project in Finder	Projeler: Projeyi Finder'da Göster
+Projects: Unfold All Groups	Projeler: Tüm Grupları Aç
+Reveal in File Manager	Dosya Yöneticisinde Göster
+Switch to Project	Projeye Geç
+Whenever a Project Is out of Sight	Bir Proje Görünmediği Her An
+While Codeyard Is in the Background	Codeyard Arka Plandayken
+folded	katlı
+unfolded	açık
