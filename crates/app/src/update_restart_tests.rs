@@ -20,6 +20,7 @@ fn handover() -> Handover {
             Folder { host: None, path: "/tmp/ü ı".into() },
         ],
         focused: 1,
+        old_daemon_pid: Some(4242),
     }
 }
 
@@ -34,6 +35,26 @@ fn update_restart_hands_the_windows_over_exactly_and_only_once() {
     assert_eq!(take(&dir, "0.2.0", at(1005)).unwrap(), Some(handover()));
     assert!(!file(&dir).exists(), "consumed");
     assert_eq!(take(&dir, "0.2.0", at(1006)).unwrap(), None, "a second start finds nothing");
+}
+
+/// The version before an update hands over its terminal daemon's pid; 0.14.0 wrote no such field, and its windows still come
+/// back (with no daemon to end).
+#[test]
+fn the_old_daemons_pid_is_handed_over_and_optional() {
+    let dir = scratch("pid");
+    let written = |pid: &str| format!(r#"{{"schema":1,"to":"0.2.0","written_ms":1000000,"focused":0,"windows":[{{"host":null,"path":"/p"}}]{pid}}}"#);
+    for (field, want) in [
+        ("", None),
+        (r#","old_daemon_pid":null"#, None),
+        (r#","old_daemon_pid":77"#, Some(77)),
+        (r#","old_daemon_pid":-3"#, None),
+        (r#","old_daemon_pid":1"#, None),
+        (r#","old_daemon_pid":99999999999"#, None),
+    ] {
+        raw(&dir, &written(field));
+        let h = take(&dir, "0.2.0", at(1001)).unwrap().unwrap_or_else(|| panic!("{field}"));
+        assert_eq!((h.windows.len(), h.old_daemon_pid), (1, want), "{field}");
+    }
 }
 
 #[test]

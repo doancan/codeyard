@@ -82,6 +82,7 @@ impl Workbench {
                 if !this.resume_revival(&agent, revival.clone(), &listed, window, cx) {
                     this.revive_lost_agent(&revival, window, cx);
                 }
+                this.report_panel_restored(cx);
                 cx.notify();
             })
             .ok();

@@ -169,10 +169,10 @@ impl Workbench {
     /// a group that no longer exists gives its terminals to the focused group, and a window that cannot open gives its
     /// terminal to the panel.
     pub(in crate::workbench) fn restore_moved_terminals(&mut self, saved: Option<SavedTerminals>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(saved) = saved else { return };
-        if !self.chrome.detached.is_empty() || self.editor_terminal_count() > 0 {
+        let Some(saved) = saved.filter(|_| self.chrome.detached.is_empty() && self.editor_terminal_count() == 0) else {
+            self.report_moved_restored(cx);
             return;
-        }
+        };
         // The window's session is still being taken back: these are placed once it is (some may be taken back too).
         if self.persist.term_restoring {
             self.persist.pending_moved = Some(saved);
@@ -191,6 +191,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if !self.chrome.detached.is_empty() || self.editor_terminal_count() > 0 {
+            self.report_moved_restored(cx);
             return;
         }
         let root = self.active_root(cx);
@@ -246,7 +247,11 @@ impl Workbench {
             if saved.color.is_some() {
                 launch.color = saved.color.clone();
             }
-            let Some(term) = self.spawn_terminal(cwd, launch, window, cx) else { break };
+            let term = self.spawn_terminal(cwd, launch, window, cx);
+            if term.is_none() || saved.agent.is_some() {
+                crate::update_restart::old_daemon::not_revived(cx);
+            }
+            let Some(term) = term else { break };
             term.update(cx, |t, cx| {
                 t.icon = saved.icon;
                 if let Some(title) = saved.title {
@@ -262,6 +267,7 @@ impl Workbench {
         self.refresh_active_flags(cx);
         // Restoring the groups saved an arrangement without these; save it again with them.
         self.persist_moved_terminals(cx);
+        self.report_moved_restored(cx);
         cx.notify();
     }
 

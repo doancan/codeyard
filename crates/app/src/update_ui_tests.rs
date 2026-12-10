@@ -1484,7 +1484,7 @@ fn restarting_leaves_the_open_folder_for_the_new_version(cx: &mut TestAppContext
     assert_eq!(fake.count("quit"), 1);
     assert_eq!(cx.update(|_, cx| update_restart::terminal_keep_secs(5, cx)), 3600, "the terminals are kept for an hour");
     let h = update_restart::take(&home, "0.2.0", fake_now(&fake)).unwrap().expect("the file the new version reads");
-    assert_eq!(h, Handover { to: "0.2.0".into(), windows: vec![Folder { host: None, path: ui::local_path(&dir) }], focused: 0 });
+    assert_eq!(h, Handover { to: "0.2.0".into(), windows: vec![Folder { host: None, path: ui::local_path(&dir) }], focused: 0, old_daemon_pid: None });
 }
 
 #[gpui::test]
@@ -1721,6 +1721,7 @@ fn a_folder_that_is_gone_is_said_so_and_the_other_windows_still_open(cx: &mut Te
         to: "0.2.0".into(),
         windows: vec![Folder { host: None, path: "/no/such/folder-codeyard".into() }, Folder { host: None, path: ok.clone() }],
         focused: 1,
+        old_daemon_pid: None,
     };
     let first = open_test_window(cx);
     let mut made = Vec::new();

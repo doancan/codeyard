@@ -1273,7 +1273,14 @@ impl Workbench {
         if windows.is_empty() {
             return false;
         }
-        match update_restart::write(dir, &update_restart::Handover { to: version.clone(), windows, focused }, self.update.backend.now()) {
+        // The daemon the windows' terminals run on: the new version ends it once it has revived them on its own (another protocol).
+        let me = self.window_handle;
+        let old_daemon_pid = self.terminal_daemon_pid().or_else(|| {
+            let others = cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>());
+            others.filter_map(|w| w.read(cx).ok()?.terminal_daemon_pid()).next()
+        });
+        let handover = update_restart::Handover { to: version.clone(), windows, focused, old_daemon_pid };
+        match update_restart::write(dir, &handover, self.update.backend.now()) {
             Ok(()) => true,
             Err(e) => {
                 crate::diagnostics::log::warn("update", format_args!("could not leave the open windows for the new version: {e}"));

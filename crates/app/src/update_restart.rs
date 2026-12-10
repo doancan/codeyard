@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 
 use crate::workbench::Workbench;
 
+#[path = "update_old_daemon.rs"]
+pub mod old_daemon;
+
 /// Command line flag that tells the new version it was started by an update restart.
 pub const FLAG: &str = "--after-update";
 const FILE: &str = "update-restart.json";
@@ -72,6 +75,9 @@ pub struct Handover {
     pub windows: Vec<Folder>,
     /// Index into `windows` of the window that was in front.
     pub focused: usize,
+    /// The pid of the terminal daemon the windows' terminals ran on, ended once the new version has revived them on a daemon
+    /// of its own (another protocol; `old_daemon`). Versions up to 0.14.0 wrote none.
+    pub old_daemon_pid: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -114,7 +120,7 @@ fn file(dir: &Path) -> PathBuf {
 pub fn write(dir: &Path, h: &Handover, now: SystemTime) -> Result<(), HandoverError> {
     let ms = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let windows: Vec<Value> = h.windows.iter().map(|w| json!({ "host": w.host, "path": w.path })).collect();
-    let doc = json!({ "schema": SCHEMA, "to": h.to, "written_ms": ms, "focused": h.focused, "windows": windows });
+    let doc = json!({ "schema": SCHEMA, "to": h.to, "written_ms": ms, "focused": h.focused, "windows": windows, "old_daemon_pid": h.old_daemon_pid });
     crate::fsutil::write_private(&file(dir), doc.to_string())?;
     Ok(())
 }
@@ -169,7 +175,8 @@ fn parse(bytes: &[u8], running: &str, now: SystemTime) -> Result<Handover, Hando
         return Err(Corrupt("no windows"));
     }
     let focused = v["focused"].as_u64().and_then(|i| usize::try_from(i).ok()).filter(|i| *i < windows.len()).unwrap_or(0);
-    Ok(Handover { to: to.into(), windows, focused })
+    let old_daemon_pid = v["old_daemon_pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 1);
+    Ok(Handover { to: to.into(), windows, focused, old_daemon_pid })
 }
 
 /// Opens the folders of `h`: the first in `first` (the window the process started with), every other in a window of its own made by
@@ -181,6 +188,8 @@ pub fn reopen_windows(
     new_window: &mut dyn FnMut(&mut App, bool) -> Option<WindowHandle<Workbench>>,
     cx: &mut App,
 ) {
+    // Before any window restores its terminals: the old daemon is ended once all of this computer's have.
+    old_daemon::arm(h.old_daemon_pid, h.windows.iter().filter(|w| w.host.is_none()).map(|w| w.path.clone()).collect(), cx);
     let mut opened = Vec::new();
     for (i, folder) in h.windows.iter().enumerate() {
         let Some(window) = (if i == 0 { Some(first) } else { new_window(cx, false) }) else { continue };
