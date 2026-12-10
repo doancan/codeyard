@@ -213,12 +213,27 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_action_menu_checked(entries, |_| None, position, window, cx);
+    }
+
+    /// `show_action_menu` with toggles: `checked(i)` is the check mark of entry `i` (`None`: not a toggle).
+    pub(super) fn show_action_menu_checked(
+        &mut self,
+        entries: Vec<(&str, Box<dyn gpui::Action>, bool)>,
+        checked: impl Fn(usize) -> Option<bool>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = |a: &dyn gpui::Action| Command { label: String::new(), run: Run::Action(a.boxed_clone()) }.shortcut(cx);
         let mut items = Vec::new();
         let mut commands = Vec::new();
         let mut actions = Vec::new();
         for (i, (label, action, sep)) in entries.into_iter().enumerate() {
-            let item = MenuItem::new(label).shortcut(key(action.as_ref()));
+            let mut item = MenuItem::new(label).shortcut(key(action.as_ref()));
+            if let Some(on) = checked(i) {
+                item = item.checked(on);
+            }
             items.push(if sep { item.separator() } else { item });
             commands.push(MenuCmd::Dispatch(i));
             actions.push(action);

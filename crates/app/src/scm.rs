@@ -34,6 +34,8 @@ pub enum ScmEvent {
     /// The buttons of an empty Source Control view, for a folder that is not a repository.
     InitRepository,
     CloneRepository,
+    /// An answer to "Pull automatically when others push?".
+    AutoPull(AutoPullChoice),
     /// The "…" in the header: more git operations (window coordinates).
     MoreActions(gpui::Point<gpui::Pixels>),
     /// The "…" in the GRAPH header: view, filters and history actions (window coordinates).
@@ -214,6 +216,8 @@ pub struct ScmPanel {
     range: Option<(String, String)>,
     /// Folders that code extensions' providers claim (scm_ext.rs).
     ext: ext_ui::ExtSources,
+    /// The answers to "Pull automatically?" (scm_auto_pull.rs).
+    auto_pull_offer: auto_pull_ui::AutoPullOffer,
     _subs: Vec<Subscription>,
 }
 
@@ -247,6 +251,9 @@ mod repos_ui;
 #[path = "scm_worktrees.rs"]
 mod worktree_ui;
 
+#[path = "scm_auto_pull.rs"]
+mod auto_pull_ui;
+pub use auto_pull_ui::AutoPullChoice;
 #[path = "scm_ext.rs"]
 mod ext_ui;
 pub use ext_ui::{ExtEvent, ExtSource};
@@ -321,6 +328,7 @@ impl ScmPanel {
             range: None,
             opened: None,
             ext: Default::default(),
+            auto_pull_offer: Default::default(),
             _subs: subs,
         }
     }
@@ -976,6 +984,7 @@ impl Render for ScmPanel {
                             }),
                     )
                     .children(self.operation_banner(&st, &p))
+                    .children(self.auto_pull_banner(&st, &p, cx))
                     .when_some(last.clone(), |d, lc| {
                         d.child(
                             div()

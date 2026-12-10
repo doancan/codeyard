@@ -506,6 +506,7 @@ actions!(
         GitPullFrom,
         GitPushTo,
         GitFetchAll,
+        GitToggleAutoPull,
         GitCommitSignedOff,
         GitAddCoAuthor,
         GitAutosquash,
@@ -1150,6 +1151,7 @@ impl Workbench {
         if let Some(text) = state.as_ref().and_then(|s| s.get("scm_sections")) {
             scm.update(cx, |s, cx| s.restore_sections(&text, cx));
         }
+        scm.update(cx, |s, cx| s.set_auto_pull_never(sync_glue::auto_pull_never(state.as_ref()), cx));
         let port_field = cx.new(|cx| crate::input::TextField::new(crate::i18n::tr("e.g. 3000 or 3000:8080"), cx));
         let subs = vec![
             cx.subscribe_in(&tree, window, |this, _, event: &TreeEvent, window, cx| this.on_tree_event(event, window, cx)),
@@ -1190,6 +1192,7 @@ impl Workbench {
                 crate::scm::ScmEvent::AddWorktree => this.git_add_worktree(window, cx),
                 crate::scm::ScmEvent::InitRepository => this.git_init(cx),
                 crate::scm::ScmEvent::CloneRepository => this.clone_repository(&crate::workbench::CloneRepository, window, cx),
+                crate::scm::ScmEvent::AutoPull(choice) => this.auto_pull_chosen(*choice, window, cx),
                 crate::scm::ScmEvent::MoreActions(position) => this.open_scm_menu(*position, window, cx),
                 crate::scm::ScmEvent::GraphMenu(position) => this.open_graph_menu(*position, window, cx),
                 // --- git-sync ---
