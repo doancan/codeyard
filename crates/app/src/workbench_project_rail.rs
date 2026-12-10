@@ -193,6 +193,21 @@ pub(super) struct Project {
     link: Option<Link>,
 }
 
+/// What a row shows after the project's name so two rows never read the same: the parent folder for two of one group with that
+/// name, the SSH host for a name another group has too (this computer's own goes without).
+pub(super) fn row_detail(project: &Project, all: &[Project]) -> Option<String> {
+    let same_name = |q: &&Project| q.id != project.id && q.name == project.name;
+    if all.iter().filter(same_name).any(|q| q.host == project.host) {
+        return project.key.as_ref().and_then(|(_, path)| std::path::Path::new(path).parent()).map(|d| ui::file_name(&d.to_string_lossy()).to_string());
+    }
+    host_detail(project, all)
+}
+
+/// The SSH host of a project whose name another group has too (this computer's own goes without).
+pub(super) fn host_detail(project: &Project, all: &[Project]) -> Option<String> {
+    project.host.clone().filter(|_| all.iter().any(|q| q.id != project.id && q.name == project.name && q.host != project.host))
+}
+
 /// The rail's order: this computer first, then each SSH host in the order its first project was opened; within a group, the order
 /// the projects were opened. Attention never moves a row (the keys and the eye stay on the same place).
 pub(super) fn ordered(mut projects: Vec<Project>) -> Vec<Project> {

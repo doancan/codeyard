@@ -417,3 +417,51 @@ fn a_waiting_terminal_outranks_a_running_one() {
     assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
     assert!(Status::Attention < Status::Running);
 }
+
+/// A click on a group's header only folds the group; a click on another project's row shows that project.
+#[gpui::test]
+fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (first, second) = (open_window(cx), open_window(cx));
+    first.update(cx, |_, window, _| window.activate_window()).unwrap();
+    first.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-0").expect("this computer's header is drawn").center();
+    visual.simulate_click(header, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folded.contains(&None)), "it folds its group");
+    visual.simulate_click(header, gpui::Modifiers::none());
+    visual.run_until_parked();
+    let row = visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).expect("the other project's row is drawn").center();
+    visual.simulate_click(row, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(second.window_id()), "the row shows its project");
+}
+
+/// The same folder on two SSH hosts ("mess" on mess-d and on messd-03) read as the same row twice: the row names its host
+/// then. Two of one group are told apart by their parent folder, a project with a name of its own needs nothing more.
+#[test]
+fn a_name_on_two_hosts_shows_its_host_and_one_twice_on_a_host_its_parent_folder() {
+    let named = |id, host: Option<&str>, name: &str, path: &str| Project {
+        name: name.to_string(),
+        key: Some((host.map(str::to_string), path.to_string())),
+        ..project(id, host, Status::Idle)
+    };
+    let all = vec![
+        named(1, Some("mess-d"), "mess", "/home/me/mess"),
+        named(2, Some("messd-03"), "mess", "/home/me/mess"),
+        named(3, Some("messd-03"), "api", "/srv/a/api"),
+        named(4, Some("messd-03"), "api", "/srv/b/api"),
+        named(5, None, "mess", "/Users/me/mess"),
+        named(6, None, "notes", "/Users/me/notes"),
+    ];
+    let detail = |ix: usize| row_detail(&all[ix], &all);
+    assert_eq!(detail(0).as_deref(), Some("mess-d"));
+    assert_eq!(detail(1).as_deref(), Some("messd-03"));
+    assert_eq!(detail(2).as_deref(), Some("a"));
+    assert_eq!(detail(3).as_deref(), Some("b"));
+    assert_eq!(detail(4), None, "this computer's own is the one without a host");
+    assert_eq!(detail(5), None);
+}
