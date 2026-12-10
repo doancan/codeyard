@@ -280,19 +280,51 @@ impl Workbench {
     /// Start a shell running `launch` in `cwd`, listened to by this workbench; the caller gives it a place. `None` (and a
     /// notice) when as many terminals as allowed are open.
     pub(super) fn spawn_terminal(&mut self, cwd: Option<String>, launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
-        // The number of processes is limited: after eight terminals (wherever they are shown) no new one is opened.
-        if self.terminals.len() + self.chrome.detached.len() + self.editor_terminal_count() >= MAX_TERMINALS {
-            self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::tf("Close a terminal first: at most {} can be open.", &[&MAX_TERMINALS]).into()));
-            cx.notify();
+        let (host, keep) = self.terminal_host();
+        self.spawn_terminal_on(host, keep, cwd, launch, window, cx)
+    }
+
+    /// `spawn_terminal` on `host`; `keep`: it runs on a daemon session and asks for the token to take it back after a restart.
+    pub(super) fn spawn_terminal_on(
+        &mut self,
+        host: Arc<dyn Host>,
+        keep: bool,
+        cwd: Option<String>,
+        launch: Launch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
+        if self.terminal_cap_reached(cx) {
             return None;
         }
+        Some(self.start_terminal_on(host, keep, cwd, launch, window, cx))
+    }
+
+    /// `spawn_terminal_on` without the limit (an agent that takes the place of its own ended terminal).
+    pub(super) fn start_terminal_on(
+        &mut self,
+        host: Arc<dyn Host>,
+        keep: bool,
+        cwd: Option<String>,
+        launch: Launch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TerminalView> {
         // On the terminal daemon when the window has a session there (it outlives the app), else on the folder's host.
-        let term = match self.terminal_host() {
-            (host, true) => cx.new(|cx| TerminalView::kept(host, cwd, launch, cx)),
-            (host, false) => cx.new(|cx| TerminalView::new_with(host, cwd, launch, cx)),
-        };
+        let term = if keep { cx.new(|cx| TerminalView::kept(host, cwd, launch, cx)) } else { cx.new(|cx| TerminalView::new_with(host, cwd, launch, cx)) };
         self.adopt_terminal(&term, window, cx);
-        Some(term)
+        term
+    }
+
+    /// The number of processes is limited: after eight terminals (wherever they are shown) no new one is opened (`true`,
+    /// with a notice).
+    pub(super) fn terminal_cap_reached(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.terminals.len() + self.chrome.detached.len() + self.editor_terminal_count() < MAX_TERMINALS {
+            return false;
+        }
+        self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::tf("Close a terminal first: at most {} can be open.", &[&MAX_TERMINALS]).into()));
+        cx.notify();
+        true
     }
 
     /// Listen to a terminal of this window (closing, titles, links, paste questions, its menu, its saved token).
@@ -310,7 +342,12 @@ impl Workbench {
                         None => this.close_editor_terminal(source, cx),
                     }
                 }
-                TerminalEvent::TitleChanged | TerminalEvent::Exited | TerminalEvent::ActivityChanged => cx.notify(),
+                TerminalEvent::TitleChanged => cx.notify(),
+                TerminalEvent::Exited => {
+                    super::project_rail::review_soon(cx);
+                    cx.notify();
+                }
+                TerminalEvent::ActivityChanged => this.terminal_activity_changed(source, window, cx),
                 TerminalEvent::Attention(message) => this.terminal_wants_attention(source, message.clone(), window, cx),
                 TerminalEvent::LongCommandFinished { command, code } => this.long_command_finished(source, command, *code, window, cx),
                 TerminalEvent::Kept => {
@@ -917,6 +954,15 @@ impl Workbench {
         self.terminals.iter().filter(|t| !self.terminal_on_screen(t) && t.read(cx).unseen_finish() == Some(crate::terminal::Finished::Attention)).count()
     }
 
+    /// A command started or ended. One that ended on screen in the active window was watched: its finish is seen.
+    fn terminal_activity_changed(&mut self, t: &Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() && self.terminal_on_screen(t) {
+            t.update(cx, |t, _| t.mark_seen());
+        }
+        super::project_rail::review_soon(cx);
+        cx.notify();
+    }
+
     /// A long command ended. Nothing to say when its terminal is on screen in the active window; otherwise a notice (when
     /// it is out of sight) and the taskbar (when the window is in the background). The list's dot comes from the terminal.
     fn long_command_finished(&mut self, t: &Entity<TerminalView>, command: &str, code: Option<i32>, window: &mut Window, cx: &mut Context<Self>) {
@@ -942,12 +988,16 @@ impl Workbench {
     }
 
     /// The bell or a notification (Claude Code, Codex waiting for an answer). Seen at once when its terminal is on screen
-    /// in the active window; otherwise the list and the tab are flagged, a message shows as a notice, and an inactive
-    /// window asks for the user from the taskbar.
+    /// in the active window; otherwise the list, the tab and the project are flagged and, unless `terminal.notifications` is
+    /// off, a message shows as a notice and an inactive window asks for the user from the taskbar.
     fn terminal_wants_attention(&mut self, t: &Entity<TerminalView>, message: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
         if active && self.terminal_on_screen(t) {
             t.update(cx, |t, _| t.mark_seen());
+            return cx.notify();
+        }
+        self.rail_attention(t, message.clone(), cx);
+        if !cx.global::<Settings>().terminal_notifications {
             return cx.notify();
         }
         if let Some(message) = message.filter(|_| !self.terminal_on_screen(t)) {

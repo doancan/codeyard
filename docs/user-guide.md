@@ -308,7 +308,8 @@ back: when you **quit** Codeyard (⌘Q, Quit in the menu, an update's restart), 
 folder's terminals run in a small background process of Codeyard's (the terminal daemon); an SSH
 folder's already run in Codeyard's agent on the server. Leaving on purpose ends them at once, as always: **closing the
 window** (even the last one), *Close Folder*, opening another folder in the window or connecting elsewhere. Open the
-folder again within `terminal.persistentSessionTimeout` minutes (5 by default, at most 1440; 0 keeps nothing) and you get
+folder again within `terminal.persistentSessionTimeout` minutes (5 by default, at most 1440; 0 keeps nothing; after an
+update's restart at least 60 minutes, unless it is 0) and you get
 **the same shells back**, still running, with what they printed meanwhile and a line *Reconnected to terminal session*
 (also announced in the status bar). If another Codeyard instance already has a local folder's terminals open, they stay
 with it: this window starts new shells and says so in the status bar. If more than the last 256 KB of a terminal's output
@@ -319,6 +320,10 @@ ran before is started or typed again, and the shell simply starts again without 
 it starts in the workspace folder and says so. `"terminal.persistentScrollback": 1000` also keeps the last lines of each
 terminal's history (plain text, with colors and control sequences removed) and shows them above that line; it is 0 (off) by
 default, because history can contain secrets. "Terminal: Clear Saved Terminal History" removes the saved history now.
+After an update that changes the terminal protocol (the new version cannot talk to the old terminal daemon), the
+terminals come back on a daemon of the new version: agents resume their conversation, and once every project has come back
+the old daemon is ended, so programs that were running in plain terminals are ended (the terminals start as new shells).
+An update that keeps the protocol takes the same shells and agents back, still running.
 Environment variables from terminal profiles are not saved. Task and test output terminals are not restored. Over SSH, a
 dropped connection reconnects to the shells that are still running on the server (they are not restarted).
 
@@ -511,7 +516,8 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 
 - `"welcome"` (default): the **Welcome** screen. Start actions (new file, open folder, clone a
   repository, connect over SSH), your recent projects, customize links, the most useful shortcuts
-  and a tip of the day. Nothing reconnects by itself, SSH hosts included.
+  and a tip of the day. Nothing else reconnects by itself, SSH hosts included; only when you quit with several projects
+  open and `window.restoreSession` is on do those projects come back (see *Projects* below).
 - `"continue"`: like a browser, the last folder (or SSH host) and its tabs come back. If the folder is
   gone you land on the Welcome screen with a note.
 - `"blank"`: an empty window with just the logo.
@@ -981,11 +987,13 @@ Improvements, Fixes and Security, once; *Release Page* opens the full notes on G
 version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the app, so they appear offline.
 
 **What comes back after the restart.** Every window that has a folder open is reopened, on the same computer or SSH host, and the one that
-was in front is in front again; it does not matter what `window.startup` says, because a restart is not a launch. Windows that showed the
+was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what
+`window.startup` says, because a restart is not a launch. Windows that showed the
 start page stay away. What a window shows again is the same as after any quit: its tabs, cursors and layout when `window.restoreSession`
 is on, and the edits you had not saved when `files.hotExit` is on as well (with hot exit off you are asked before a restart that would
 lose edits). The dialog lists only what will happen with your settings. A window on an SSH host reconnects like *continue* does, which
-can ask for a password again; terminals and running programs do not survive a restart, and a folder that has been deleted is reported
+can ask for a password again; terminals and agents are taken back, still running (the terminal daemon keeps them for at least an hour
+after an update's restart; see *Terminals after a restart*), and a folder that has been deleted is reported
 instead of reopened. Codeyard leaves the list of windows in a small file in its state folder just before it quits; the new version reads it
 once, only for ten minutes and only when it is the version that was just installed, and deletes it, so nothing is left to repeat the
 reopening later (details: [architecture.md](architecture.md#updates)). On Windows the installer starts the new version with the
@@ -1351,6 +1359,15 @@ rebase, cherry-pick or revert is half done, a line under the branch says so with
 Continue for a rebase); the commit button reads *Resolve Conflicts* until none is left, and a merge or cherry-pick can then be
 committed with the message box empty, which keeps the message git prepared. A stash that conflicts when applied leaves the files
 conflicted and keeps the stash. The Graph does not draw stashes, which have their own list.
+
+**Clone Repository…** (also in the workspace switcher and on the Welcome screen) asks for the
+address, then the folder (`~/<name>` by default; `~` and relative paths are taken from your home folder, on the SSH server
+for an SSH project). The folder must not exist yet or be empty. `git clone` then runs in a new terminal of the current
+project, as its own program rather than a typed command, so password, passphrase and host-key questions are asked right
+there, progress shows as git prints it, ⌃C cancels, and there is no time limit; this works the same over SSH. When git
+finishes successfully the folder opens as a new project in the rail (in the window itself when it holds no project yet);
+when it fails, the terminal stays with git's message and a notice says *Clone failed — see the terminal*. The clone's
+terminal is never saved with the session, so a restart does not run the clone again.
 
 **Sync Changes:** when the branch has an upstream and differs from it, a full-width button under
 Commit reads "Sync Changes ↓2 ↑1" (↓ commits to pull, ↑ commits to push); a branch with no upstream
@@ -2312,14 +2329,14 @@ the bottom or the right restores its size.
 **Terminal list.** With two or more terminals a list appears beside them:
 
 - Drag its left edge to resize it; the width is remembered.
-- Bars beside a terminal's glyph move while a command runs in it. A red dot means its last command failed.
+- Bars beside a terminal's glyph move while a command runs in it. A red dot means its last command failed (one you stopped with Ctrl+C is not a failure).
 - A command that ran for three seconds or more and finished while its terminal was out of sight leaves a green (success)
   or red (failure) dot until you open that terminal. One that ran for ten seconds or more also shows a notice with the
   command and its result, and flashes the taskbar button when the window is in the background.
 - A program that rings the bell or asks for you (OSC 9 or OSC 777, as Claude Code and Codex do when they wait for an
   answer) leaves a yellow dot, and the Terminal tab counts such terminals while they are out of sight. A message it sent
-  shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn this off
-  with `terminal.notifications`.
+  shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn the notice
+  and the flashing off with `terminal.notifications`; the yellow dot and the project's bell still show.
 - Hover a row for its folder and what it runs. Double-click renames it, middle-click closes it.
 - Split terminals stay together: picking either one shows both, and picking another terminal and coming back brings the
   pair back. ⇧⌘] / ⇧⌘[ (Ctrl+Shift+] / [) go to the next / previous terminal.
@@ -2358,6 +2375,18 @@ sessions, pinned ones first, and continues the one you choose. An agent's termin
 - **Session actions.** *Agents: Session Actions…* picks a session, then: pin or unpin it, *Copy recent messages*, *Continue with
   <account>…* (copies the saved conversation to that account and resumes it there; private history only) and *Copy context and
   open <CLI>…* (another installed CLI; start a new session there and paste).
+- **After a restart.** With `window.restoreSession` on, an agent's terminal runs in the terminal daemon like a shell (see
+  *Terminals after a restart*): quit Codeyard, or let an update restart it, open the folder again within
+  `terminal.persistentSessionTimeout` minutes, and the same agent is back in its terminal, still running, with what it printed
+  meanwhile. It is the project's agent again, on the same account and conversation. Codeyard saves only which CLI, account,
+  history and conversation the terminal runs, never its arguments or environment. Closing the window ends the agent, as it ends
+  shells. An update's restart keeps agents (and shells) for at least an hour. If the agent's process is gone (the terminal daemon
+  ended, or you came back later than that), Codeyard starts the CLI again on **the same conversation**, account and history, in
+  the same place in the panel: Claude Code resumes its saved transcript, Codex and Antigravity a session they still list (if they cannot list their
+  sessions, the saved one is resumed anyway; the other terminals do not wait for that).
+  Nothing is typed into it and the panel stays as it was. When the conversation is not known (it never got an id, or its
+  history was deleted), or the CLI is missing, you get a new shell in its folder with the line *the conversation could not be
+  resumed; started a new shell*; Codeyard never guesses a "last" conversation. Sign-in terminals are not kept.
 - Local windows only; inherited API keys and tokens are cleared so the chosen account is the one that is used.
 
 ### Saved commands
@@ -2380,23 +2409,88 @@ running. (Each project keeps a window of its own behind the scenes; the one you 
 comes forward.) A project opened any other way (*Open Folder…*, *Shift+Cmd+N*, the `codeyard` command, a recent project) takes the
 same place too.
 
-- Each row says what the project needs from you with an icon, without colours: a bell when a program waits for an answer (Claude
-  Code and Codex ring when they wait), a gauge when the agent's account hit its limit, a cross when the agent session failed, a
-  tick when it finished and a spinner while something runs. A waiting project is in bold. The tooltip has the branch, the number of
-  changes and terminals and the last line of the main terminal. Rows keep their place.
+- Each row has a status stripe at the list's left edge, the full height of the row (rows touch, so the stripes make one
+  gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
+  sign: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
+  agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
+  a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
+  keep their place.
+- At the right of a row: the `×` that closes the project under the pointer; otherwise, while it runs, how long the command has
+  gone on (`3:12`; for an agent, its current stretch of work, not the age of the session), and while it waits for you, how long
+  it has waited; for two projects of a group with
+  the same name, their branch when the branches differ, else their parent folder.
+- The tooltip has the name, the status and its time, the branch and the number of changes, the path and host, what the program
+  said when it called for you (never the terminal's text), whether its calls notify you out of sight, and the shortcut to the
+  next project that waits.
 - When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
-  sight, a change gets a notice with *Open Project*; with Codeyard in the background on macOS it is a banner in Notification Center
-  (a click opens the project), and the Dock icon counts the projects that wait and bounces once when one more starts.
-  `terminal.notificationSound` (off by default) also plays a sound.
+  sight, a change (it waits, hit a limit, failed or finished) gets a notice with *Open Project*, and on macOS a banner in
+  Notification Center (a click opens the project). `terminal.systemNotifications` says when banners show: `whenInactive` (the
+  default) only while Codeyard is in the background, `always` also while it is in front, for any project but the one you look at,
+  `off` never. A banner says which project and what the program said when it sent a message (OSC 9 or OSC 777), never the
+  terminal's text, since banners can show on the lock screen. Going to a project removes its banners from Notification Center.
+  The Dock icon counts the projects that wait and bounces once when one more starts while Codeyard is in the background.
+  `terminal.notificationSound` (off by default) gives banners a sound, or plays one when no banner shows.
 - Going to a project that waits opens its terminal panel on the terminal that asked.
+- Folders of your own come above the host groups: *Projects: New Folder…* makes one, *Projects: Move to Folder…* puts the
+  project in front in a folder (or a new one, or back in its host's group with *Remove from Folder*), *Projects: Rename
+  Folder…*, *Delete Folder…* and *Move Folder Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
+  front among the ones next to it. A click on a folder's header folds it, a double click renames it in place (Return keeps the
+  name, Escape the old one). A folder may hold projects of several hosts; two of the same name there show their host. Deleting a
+  folder loses nothing: its projects go back to their host's group. A folder remembers its projects when they are closed (they
+  show again when they open, also an SSH project whose connection is lost or still being made); one with none open shows a
+  dashed row. A folded folder or group still shows the project you are in, and a stripe in the colour of the project that needs
+  you most. *Next Project* and *Previous Project* follow the list as it is shown, folded folders included. Folders, order and
+  folded groups are kept for the next start.
+- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group or folder,
+  or into the folder of the project it lands on. Dropped on a folder's header or its dashed row, it goes into that folder
+  (highlighted while you hover); dropped on its host's header, it leaves its folder. A project never goes into another host's
+  group: no line shows there and nothing moves. Drag a folder's header onto another folder to reorder the folders. A row is chosen
+  when you release the click, so dragging one never switches projects.
+- Drag the list's left edge to make it wider or narrower (160 to 360 pixels); the width is the same in every project window and
+  kept for the next start.
+- *Projects: Notify When Waiting…* sets, for the project in front, whether its calls for you post a banner, the sound and the
+  Dock bounce: *Default* (as `terminal.systemNotifications` says), *On* (whenever the project is out of sight) or *Off* (never;
+  its colour in the list still shows, and the row shows a crossed-out bell).
 - *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
   *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and
-  previous project, *Cmd+Alt+A* to the next one that waits for you; all of them work in the terminal too. In a project,
-  *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has the same commands.
-- *Open Folder…* and *Connect to SSH Host…* at the foot of the list add a project; the `×` of a row closes that project where it
-  is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
-- When you quit with several projects open, *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last
-  Projects*) brings them all back, each with its terminals; with `window.startup` set to `continue` they come back by themselves.
+  previous project, *Cmd+Alt+A* to the next one that waits for you (with none waiting it does nothing and says nothing); all of
+  them work in the terminal too. In a project, *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has
+  the same commands.
+- *Go to Project N* (`workbench.goToProjectAt`) shows the Nth project of the list, counted from 1 as the list shows them (folders
+  first, folded ones included); past the last project it does nothing. It has no key by default (the number keys already go to editor
+  tabs); bind the ones you want in `keybindings.jsonc` with the number in `args`:
+
+  ```jsonc
+  [
+    { "key": "ctrl-alt-1", "command": "workbench.goToProjectAt", "args": { "index": 1 } },
+    { "key": "ctrl-alt-2", "command": "workbench.goToProjectAt", "args": { "index": 2 } }
+  ]
+  ```
+
+  Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
+  that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
+  its `args` go with it.
+- The list's header has *New Folder* (folder icon), *+* (*Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
+  *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
+  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row closes that project where
+  it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+- Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Reveal in Finder*, *Copy
+  Path*, *Move to Folder ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
+  the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Fold*, *Move Up / Down*.
+  Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
+  Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the folder
+  commands above), and screen readers find each row's menu under its "More Actions…" button.
+- From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring around the row under its
+  cursor (a click on a folder or group header also moves the keyboard to the list, onto that header; the row under the cursor
+  shows its `×` as under the pointer). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
+  shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),
+  *F2* renames a folder in place, *Alt+Up* / *Alt+Down* move the row, folder or group, and *Shift+F10* (or the Menu key) opens
+  its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,
+  `projectList.moveUp`, `projectList.moveDown`, and the `rows.*` commands of every list).
+- When you quit with several projects open, they come back by themselves at the next start while `window.restoreSession` is on
+  (the default), whatever `window.startup` says, each with its terminals and on its own SSH host (the same folder on two hosts is
+  two projects): the first in front, the others hidden behind it, as projects always are. With `window.restoreSession` off,
+  *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last Projects*) brings them back.
 - *Agents: Mark Account as Limited / Available* correct a wrong limit guess.
 - On macOS a project in native full screen is only brought forward (a full-screen window has a Space of its own). On Windows and
   Linux the chosen project's window is brought to the front where it is.

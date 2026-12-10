@@ -241,9 +241,9 @@ impl Workbench {
     pub(super) fn pick_switch(&mut self, choice: SwitchChoice, window: &mut Window, cx: &mut Context<Self>) {
         match choice {
             SwitchChoice::Open(r) => self.open_recent(r, window, cx),
-            // Already connected to this server: pick a folder on it instead of reconnecting.
+            // Already connected to this server: pick a folder on it instead of reconnecting, opened as a project of its own.
             SwitchChoice::Connect(alias) if matches!(&self.remote.conn, super::Conn::Connected { alias: a } if *a == alias) && self.remote.host.is_remote() => {
-                self.open_remote_folder(window, cx)
+                self.open_remote_folder_as_project(window, cx)
             }
             SwitchChoice::Connect(alias) => self.connect(alias, window, cx),
             SwitchChoice::Disconnect => self.disconnect(cx),

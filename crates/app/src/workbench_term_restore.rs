@@ -43,6 +43,9 @@ pub(crate) struct SavedTerminal {
     /// The token to take it back from the window's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token: Option<crate::terminal_session::SavedPty>,
+    /// The agent it runs (never its environment or arguments).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<crate::terminal_session::AgentRef>,
 }
 
 /// Where a terminal was: an editor group (by id), or a window of its own (x, y, width, height, when known).
@@ -69,6 +72,7 @@ impl SavedTerminals {
                 && fits(&t.cwd, MAX_CWD)
                 && t.color.as_deref().is_none_or(|c| crate::terminal_profiles::COLORS.contains(&c))
                 && t.icon.as_deref().is_none_or(|i| crate::terminal_profiles::ICONS.contains(&i))
+                && t.agent.as_ref().is_none_or(|a| a.clone().sanitized().as_ref() == Some(a))
         });
         let hex = |s: &str| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = valid && saved.terminals.iter().filter_map(|t| t.token.as_ref()).all(|k| hex(&k.instance) && hex(&k.secret));
@@ -121,14 +125,17 @@ impl Workbench {
         let fits = |s: Option<String>, max: usize| s.filter(|s| s.len() <= max && !s.contains('\0'));
         let mut entry = |term: &Entity<TerminalView>, place: Place, cx: &App| {
             let t = term.read(cx);
-            // A task's output has no shell to start again.
-            if !t.has_shell() {
+            // A task's output has no shell to start again, and a transient command (a clone) must not run again.
+            if !t.has_shell() || t.is_transient() {
                 return;
             }
             let color = t.color.clone().filter(|c| crate::terminal_profiles::COLORS.contains(&c.as_str()));
             let icon = t.icon.clone().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
-            let cwd = fits(t.live_cwd().or_else(|| t.start_dir()), MAX_CWD);
-            terminals.push(SavedTerminal { place, title: fits(t.fixed_title(), MAX_TITLE), color, icon, cwd, token: t.token().cloned() });
+            // An agent's folder is its project (its lock and history): where it started, not where it is now.
+            let agent = self.agent_ref_for(term).or_else(|| t.saved_agent().cloned()).and_then(crate::terminal_session::AgentRef::sanitized);
+            let cwd = fits(if agent.is_some() { t.start_dir() } else { t.live_cwd().or_else(|| t.start_dir()) }, MAX_CWD);
+            let token = t.token().cloned();
+            terminals.push(SavedTerminal { place, title: fits(t.fixed_title(), MAX_TITLE), color, icon, cwd, token, agent });
         };
         for id in self.tabs.layout.groups() {
             for term in self.tabs.group(id).map(|g| g.terminals.as_slice()).unwrap_or_default() {
@@ -162,10 +169,10 @@ impl Workbench {
     /// a group that no longer exists gives its terminals to the focused group, and a window that cannot open gives its
     /// terminal to the panel.
     pub(in crate::workbench) fn restore_moved_terminals(&mut self, saved: Option<SavedTerminals>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(saved) = saved else { return };
-        if !self.chrome.detached.is_empty() || self.editor_terminal_count() > 0 {
+        let Some(saved) = saved.filter(|_| self.chrome.detached.is_empty() && self.editor_terminal_count() == 0) else {
+            self.report_moved_restored(cx);
             return;
-        }
+        };
         // The window's session is still being taken back: these are placed once it is (some may be taken back too).
         if self.persist.term_restoring {
             self.persist.pending_moved = Some(saved);
@@ -184,6 +191,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if !self.chrome.detached.is_empty() || self.editor_terminal_count() > 0 {
+            self.report_moved_restored(cx);
             return;
         }
         let root = self.active_root(cx);
@@ -204,6 +212,7 @@ impl Workbench {
                     icon: saved.icon.clone(),
                     title: saved.title.clone(),
                     token: saved.token.clone(),
+                    agent: saved.agent.clone(),
                     ..Default::default()
                 };
                 let term = self.reattached_terminal(pty, &shown, dropped, window, cx);
@@ -211,19 +220,46 @@ impl Workbench {
                 continue;
             }
             // The folder it was in, if it is still there (on a remote host: if it is inside the open folder).
+            let saved_cwd = saved.cwd.clone();
             let cwd = saved
                 .cwd
                 .filter(|cwd| if local { std::path::Path::new(cwd).is_dir() } else { root.as_deref().is_some_and(|r| cwd.starts_with(r)) })
                 .or_else(|| root.clone());
+            // A Claude Code agent with a known conversation resumes it (in the panel for a moment, then in its place). Codex
+            // and Antigravity resume only from the panel: their sessions are listed first, and Antigravity starts later.
+            let agent = saved.agent.clone().filter(|_| local && cwd == saved_cwd);
+            if let Some(agent) = agent.as_ref().filter(|a| a.session_id.is_some() && a.provider == "claude")
+                && self.resume_saved_agent(
+                    &crate::terminal_session::SavedTerminal { cwd: cwd.clone(), agent: Some(agent.clone()), ..Default::default() },
+                    self.terminals.len(),
+                    window,
+                    cx,
+                )
+                && let Some(term) = self.agent_terminal().filter(|a| self.terminals.last() == Some(a))
+                && self.terminals.pop().is_some()
+            {
+                // It was saved as the panel's while it passed through: saved again without it.
+                self.persist_terminals(cx);
+                self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
+                continue;
+            }
             let mut launch = self.default_launch(cx);
             if saved.color.is_some() {
                 launch.color = saved.color.clone();
             }
-            let Some(term) = self.spawn_terminal(cwd, launch, window, cx) else { break };
-            term.update(cx, |t, _| {
+            let term = self.spawn_terminal(cwd, launch, window, cx);
+            if term.is_none() || saved.agent.is_some() {
+                crate::update_restart::old_daemon::not_revived(cx);
+            }
+            let Some(term) = term else { break };
+            term.update(cx, |t, cx| {
                 t.icon = saved.icon;
                 if let Some(title) = saved.title {
                     t.set_fixed_title(title);
+                }
+                if agent.is_some() {
+                    let status = super::term_daemon_glue::lost_conversation_notice();
+                    t.append(format!("\x1b[2m{status}\x1b[0m\n").as_bytes(), cx);
                 }
             });
             self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
@@ -231,6 +267,7 @@ impl Workbench {
         self.refresh_active_flags(cx);
         // Restoring the groups saved an arrangement without these; save it again with them.
         self.persist_moved_terminals(cx);
+        self.report_moved_restored(cx);
         cx.notify();
     }
 

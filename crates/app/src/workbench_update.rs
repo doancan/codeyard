@@ -1235,6 +1235,9 @@ impl Workbench {
             cx.notify();
             return;
         }
+        if matches!(mode, QuitMode::Restart(_)) {
+            update_restart::mark_restarting(cx);
+        }
         let backend = self.update.backend.clone();
         backend.quit(cx);
     }
@@ -1242,7 +1245,12 @@ impl Workbench {
     /// The folders of all windows, in window order, and the index of the one in front (this window when none is): what the new
     /// version reopens. Windows without a folder have nothing to come back to.
     pub(super) fn reopenable_windows(&self, cx: &App) -> (Vec<update_restart::Folder>, usize) {
-        let (me, active) = (self.window_handle, cx.active_window());
+        // The project on screen: the window in front, or (Codeyard in the background, the dialog in front) the one shown last.
+        let active = cx.active_window().filter(|w| w.downcast::<Workbench>().is_some()).or_else(|| {
+            let shown = crate::workbench::shown_project(cx)?;
+            cx.windows().into_iter().find(|w| w.window_id() == shown)
+        });
+        let me = self.window_handle;
         let (mut folders, mut focused, mut mine) = (Vec::new(), None, None);
         for w in cx.windows() {
             let key = if w == me { self.workspace_key(cx) } else { w.downcast::<Workbench>().and_then(|h| h.read(cx).ok()?.workspace_key(cx)) };
@@ -1265,7 +1273,16 @@ impl Workbench {
         if windows.is_empty() {
             return false;
         }
-        match update_restart::write(dir, &update_restart::Handover { to: version.clone(), windows, focused }, self.update.backend.now()) {
+        // The daemon the windows' terminals run on: the new version ends it once it has revived them on its own (another protocol).
+        // One pid: every window of a run picks its daemon the same way, so they share one; a window that somehow ran on a second
+        // daemon is not named, and that daemon simply ends when its sessions expire.
+        let me = self.window_handle;
+        let old_daemon_pid = self.terminal_daemon_pid().or_else(|| {
+            let others = cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>());
+            others.filter_map(|w| w.read(cx).ok()?.terminal_daemon_pid()).next()
+        });
+        let handover = update_restart::Handover { to: version.clone(), windows, focused, old_daemon_pid };
+        match update_restart::write(dir, &handover, self.update.backend.now()) {
             Ok(()) => true,
             Err(e) => {
                 crate::diagnostics::log::warn("update", format_args!("could not leave the open windows for the new version: {e}"));

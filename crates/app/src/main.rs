@@ -289,8 +289,7 @@ mod workspace_file;
 use gpui::{App, Application, Bounds, Focusable, KeyBinding, TitlebarOptions, WindowOptions, prelude::*, px, size};
 
 #[cfg(unix)]
-use crate::cli_args::forward_to_running_app;
-use crate::cli_args::{accept_permissions_misuse, option_misuse, parse_args, update_checks_enabled};
+use crate::cli_args::{accept_permissions_misuse, forward_to_running_app, option_misuse, parse_args, update_checks_enabled};
 use crate::ui::{ActiveTheme, Assets};
 use crate::workbench::Workbench;
 
@@ -311,7 +310,8 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None), KeyBinding::new("ctrl-f11", DebugStepInto, None)]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("f11", DebugStepInto, None)]);
-    cx.bind_keys(diff::key_bindings().into_iter().chain(t::filter_key_bindings()).chain(large::image_key_bindings()).chain(lsp::refactor::key_bindings()));
+    cx.bind_keys(diff::key_bindings().into_iter().chain(t::filter_key_bindings()).chain(large::image_key_bindings()));
+    cx.bind_keys(lsp::refactor::key_bindings().into_iter().chain(project_list_keys()));
     cx.bind_keys([
         KeyBinding::new("secondary-o", OpenFolder, None),
         KeyBinding::new("secondary-b", ToggleSidebar, None),
@@ -836,7 +836,7 @@ fn bind_file(cx: &mut App, text: &str, label: &str) -> Vec<String> {
     for b in entries {
         let action: Box<dyn gpui::Action> = match &b.command {
             None => Box::new(gpui::NoAction),
-            Some(id) => match commands::action_by_id(id) {
+            Some(id) => match commands::action_with_args(id, b.args.as_ref()) {
                 Some(a) => a,
                 None => {
                     // Suggest the closest command (usually a typo).
@@ -1235,7 +1235,7 @@ fn main() {
         workbench::start_database_audit_heartbeat(cx);
         perf::first_window(window, cx);
         if let Some(h) = &reopen {
-            update_restart::reopen_windows(h, window, &mut open_workbench_window, cx);
+            update_restart::reopen_windows(h, window, &mut open_workbench_window_shown, cx);
         }
         #[cfg(target_os = "macos")]
         if std::env::var_os("CODEYARD_DUMP_DOCK").is_some() {

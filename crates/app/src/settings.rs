@@ -111,10 +111,12 @@ pub struct Settings {
     pub terminal_right_click: String,
     /// zsh, bash, fish and PowerShell mark prompts, commands and their folder (`terminal.shellIntegration`).
     pub terminal_shell_integration: bool,
-    /// The bell and program notifications (OSC 9/777) flag the terminal and the taskbar (`terminal.notifications`).
+    /// The bell and program notifications (OSC 9/777) show a notice and flag the taskbar (`terminal.notifications`).
     pub terminal_notifications: bool,
     /// A sound when a project starts waiting for the person (`terminal.notificationSound`); off by default.
     pub terminal_notification_sound: bool,
+    /// When a change in a project posts a banner of the system (`terminal.systemNotifications`).
+    pub terminal_system_notifications: crate::workbench::rail_notify::NotifyMode,
     /// Commands kept for a quick start in a new terminal, e.g. `claude`, `codex` (`terminal.commands`).
     pub terminal_commands: Vec<String>,
     /// When a finished mouse selection goes to the clipboard: "agents" (Claude Code or Codex runs), "always", "off".
@@ -388,6 +390,7 @@ impl Default for Settings {
             terminal_shell_integration: true,
             terminal_notifications: true,
             terminal_notification_sound: false,
+            terminal_system_notifications: Default::default(),
             terminal_commands: Vec::new(),
             terminal_copy_on_selection: "agents".into(),
             panel_open_from_maximized: "half".into(),
@@ -1210,30 +1213,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "search.structural.maxFiles",
         "compare.folders.ignore",
         "compare.folders.maxFiles",
-        "terminal.shell",
-        "terminal.fontSize",
-        "terminal.lineHeight",
-        "terminal.scrollback",
-        "terminal.persistentScrollback",
-        "terminal.persistentSessionTimeout",
-        "terminal.scrollSensitivity",
-        "terminal.sanitizePaste",
-        "terminal.warnMultilinePaste",
-        "terminal.confirmOnClose",
-        "terminal.shellIntegration",
-        "terminal.notifications",
-        "terminal.notificationSound",
-        "terminal.commands",
-        "terminal.copyOnSelection",
         "workbench.panel.openFromMaximized",
         "workbench.panel.firstTerminalMaximized",
-        "terminal.defaultProfile",
-        "terminal.profiles.macos",
-        "terminal.profiles.linux",
-        "terminal.profiles.windows",
-        "terminal.allowClipboardWrite",
-        "terminal.rightClick",
-        "terminal.allowClearHistory",
         "window.stopRuntimeOnQuit",
         "window.restoreSession",
         "window.startup",
@@ -1324,9 +1305,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "editor.matchBrackets",
         "editor.folding",
     ];
-    for k in
-        obj.keys().filter(|k| !KNOWN.iter().chain(&rust::KEYS).chain(workbench::KEYS).chain(&lsp_servers::KEYS).any(|n| *n == k.as_str()) && !quiet.contains(k))
-    {
+    for k in obj.keys().filter(|k| {
+        !KNOWN.iter().chain(&rust::KEYS).chain(workbench::KEYS).chain(terminal::KEYS).chain(&lsp_servers::KEYS).any(|n| *n == k.as_str()) && !quiet.contains(k)
+    }) {
         // A setting an installed extension declares: kept when its value has the declared type.
         if k.starts_with("ext.") {
             match crate::ext::check_setting(k, &obj[k]) {

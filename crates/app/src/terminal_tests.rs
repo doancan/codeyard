@@ -359,3 +359,26 @@ fn clipboard_writes_follow_the_setting_and_the_copy_gesture() {
     assert!(!clipboard_write_allowed("off", just, now));
     assert_eq!(crate::settings::Settings::default().terminal_allow_clipboard_write, "copy");
 }
+
+/// The prompt state is `Unknown` until a prompt is seen (an end or a start without one says nothing), then follows A and C,
+/// and a clear that empties the marks keeps it.
+#[gpui::test]
+fn the_prompt_state_follows_shell_integration(cx: &mut gpui::TestAppContext) {
+    use marks::PromptState;
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "prompt".into(), cx));
+    view.update(cx, |t, cx| {
+        assert_eq!(t.prompt_state(), PromptState::Unknown);
+        t.feed(b"\x1b]133;C\x07\x1b]133;D;0\x07");
+        assert_eq!(t.prompt_state(), PromptState::Unknown, "no prompt seen yet");
+        t.feed(b"\x1b]133;A\x07$ ");
+        assert_eq!(t.prompt_state(), PromptState::AtPrompt);
+        t.feed(b"ls\r\n\x1b]133;C\x07");
+        assert_eq!(t.prompt_state(), PromptState::Running);
+        t.feed(b"\x1b]133;D;0\x07");
+        assert_eq!(t.prompt_state(), PromptState::Running, "until the next prompt");
+        t.feed(b"\x1b]133;A\x07$ ");
+        t.clear_all(cx);
+        assert_eq!(t.prompt_state(), PromptState::AtPrompt, "a clear keeps it");
+    });
+}

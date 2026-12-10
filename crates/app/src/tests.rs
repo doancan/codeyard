@@ -2857,6 +2857,49 @@ fn terminal_activity_follows_the_shell_integration_sequences(cx: &mut TestAppCon
     // A quick command says nothing when it ends, and success clears the failure.
     feed(cx, "ls\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
     assert_eq!(state(cx), (Activity::Idle, None));
+    // Ctrl+C (130) or a kill (143) is the person stopping it: no red dot in the list, however long it ran.
+    for code in [130, 143] {
+        feed(cx, "make\r\n\x1b]133;C\x07");
+        term.update(cx, |t, _| t.backdate_command_for_test(10));
+        feed(cx, &format!("\x1b]133;D;{code}\x07\x1b]133;A\x07$ "));
+        assert_eq!(state(cx), (Activity::Idle, None), "exit {code}");
+    }
+}
+
+/// The rail's elapsed time: the running command of a shell, and the current burst of output of an agent (a quiet spell of
+/// five seconds ends one), not the age of its session.
+#[gpui::test]
+fn a_terminal_says_how_long_its_command_or_its_burst_of_output_has_run(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+    let dir = single_file_dir("elapsed");
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    wb.update(cx, |wb, _| wb.set_shell("/bin/cat"));
+    cx.simulate_keystrokes("ctrl-`");
+    let term = wb.read_with(cx, |wb, _| wb.active_terminal()).expect("terminal");
+    assert_eq!(term.read_with(cx, |t, _| (t.command_running_for(), t.burst_running_for())), (None, None));
+    let start = Instant::now() - Duration::from_secs(60);
+    term.update(cx, |t, _| {
+        for at in [0, 2, 4, 20, 21] {
+            t.output_at_for_test(start + Duration::from_secs(at));
+        }
+    });
+    let burst = term.read_with(cx, |t, _| t.burst_running_for()).expect("a burst");
+    assert!((Duration::from_secs(39)..Duration::from_secs(42)).contains(&burst), "since the output after the quiet spell: {burst:?}");
+    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    term.update(cx, |t, _| t.backdate_command_for_test(30));
+    let ran = term.read_with(cx, |t, _| t.command_running_for()).expect("a command runs");
+    assert!(ran >= Duration::from_secs(30), "{ran:?}");
+    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;D;0\x07\x1b]133;A\x07$ "));
+    assert_eq!(term.read_with(cx, |t, _| t.command_running_for()), None, "back at the prompt");
+    // A call for the person: how long it has waited, from the first call until it is looked at.
+    assert_eq!(term.read_with(cx, |t, _| t.waiting_for()), None);
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
+    let first = term.read_with(cx, |t, _| t.waiting_for()).expect("it waits");
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x07", cx));
+    assert!(term.read_with(cx, |t, _| t.waiting_for()).expect("still waits") >= first, "a second call does not restart the time");
+    assert!(term.update(cx, |t, _| t.mark_seen()));
+    assert_eq!(term.read_with(cx, |t, _| t.waiting_for()), None, "looked at");
 }
 
 /// Claude Code and Codex ask for the user with OSC 9 or the bell: a terminal out of sight is flagged in the list and on
@@ -2911,6 +2954,102 @@ fn a_long_command_ending_out_of_sight_shows_a_notice(cx: &mut TestAppContext) {
     assert!(!crate::qa_integration_tests::notice(&wb, cx).contains("cargo test"), "watched on screen");
     run(cx, 0, "$ cargo build", 101);
     assert!(crate::qa_integration_tests::notice(&wb, cx).contains("Failed with code 101: $ cargo build"));
+}
+
+/// Two terminals in the active window with the second on screen: what the first does happens out of sight.
+fn two_terminals<'a>(cx: &'a mut TestAppContext, name: &str) -> (Entity<Workbench>, &'a mut VisualTestContext, Vec<Entity<crate::terminal::TerminalView>>) {
+    let dir = single_file_dir(name);
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    wb.update(cx, |wb, _| wb.set_shell("/bin/cat"));
+    cx.simulate_keystrokes("ctrl-`");
+    wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Terminal: New", window, cx));
+    wait_for(cx, "two terminals", |cx| wb.read_with(cx, |wb, _| wb.terminal_count()) == 2);
+    wb.update_in(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    let all = wb.read_with(cx, |wb, _| wb.terminals_for_test());
+    (wb, cx, all)
+}
+
+/// Bytes from the program of `term`, then what they asked for, as the output pump does.
+fn feed_term(term: &Entity<crate::terminal::TerminalView>, cx: &mut VisualTestContext, s: &str) {
+    term.update(cx, |t, cx| t.feed_and_report_for_test(s.as_bytes(), cx));
+}
+
+/// A command typed at a prompt that ran for `secs` seconds and ended with `code`.
+fn run_command(term: &Entity<crate::terminal::TerminalView>, cx: &mut VisualTestContext, secs: u64, code: i32) {
+    feed_term(term, cx, "\x1b]133;A\x07$ make\r\n\x1b]133;C\x07");
+    term.update(cx, |t, _| t.backdate_command_for_test(secs));
+    feed_term(term, cx, &format!("\x1b]133;D;{code}\x07"));
+}
+
+/// zsh beeps at the prompt (a completion with no match): that is not a program asking for the person.
+#[gpui::test]
+fn bel_at_the_prompt_is_ignored(cx: &mut TestAppContext) {
+    let (_wb, cx, all) = two_terminals(cx, "bel-prompt");
+    feed_term(&all[0], cx, "\x1b]133;A\x07$ ");
+    feed_term(&all[0], cx, "\x07");
+    assert_eq!(all[0].read_with(cx, |t, _| t.unseen_finish()), None);
+}
+
+/// Claude Code and Codex run as a command at the prompt: their bell asks for the person.
+#[gpui::test]
+fn bel_while_a_command_runs_counts(cx: &mut TestAppContext) {
+    let (_wb, cx, all) = two_terminals(cx, "bel-running");
+    feed_term(&all[0], cx, "\x1b]133;A\x07$ claude\r\n\x1b]133;C\x07");
+    feed_term(&all[0], cx, "\x07");
+    assert_eq!(all[0].read_with(cx, |t, _| t.unseen_finish()), Some(crate::terminal::Finished::Attention));
+}
+
+/// `sleep 60; printf '\a'`: the bell, the end and the next prompt can come in one read. The bell rang while the command ran.
+#[gpui::test]
+fn bel_in_the_same_read_as_the_next_prompt_counts(cx: &mut TestAppContext) {
+    let (_wb, cx, all) = two_terminals(cx, "bel-batch");
+    feed_term(&all[0], cx, "\x1b]133;A\x07$ sleep 60; printf '\\a'\r\n\x1b]133;C\x07\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+    assert_eq!(all[0].read_with(cx, |t, _| t.unseen_finish()), Some(crate::terminal::Finished::Attention));
+}
+
+/// Without shell integration (an agent run as the terminal's program, a plain shell) nothing says where the prompt is.
+#[gpui::test]
+fn bel_without_shell_integration_counts(cx: &mut TestAppContext) {
+    let (_wb, cx, all) = two_terminals(cx, "bel-plain");
+    feed_term(&all[0], cx, "\x07");
+    assert_eq!(all[0].read_with(cx, |t, _| t.unseen_finish()), Some(crate::terminal::Finished::Attention));
+}
+
+/// Ctrl+C (130) and a kill (143) were the person's own doing: no failure, no finish, no notice.
+#[gpui::test]
+fn interrupted_commands_are_neither_failed_nor_done(cx: &mut TestAppContext) {
+    let (wb, cx, all) = two_terminals(cx, "interrupted");
+    for code in [130, 143] {
+        run_command(&all[0], cx, 12, code);
+        assert_eq!(all[0].read_with(cx, |t, _| t.unseen_finish()), None, "exit {code}");
+        assert!(!crate::qa_integration_tests::notice(&wb, cx).contains(&code.to_string()), "exit {code}");
+    }
+}
+
+/// One slot holds what the person has not seen: a failure stays until looked at, a later success does not hide it.
+#[gpui::test]
+fn an_unseen_failure_is_not_overwritten_by_a_later_success(cx: &mut TestAppContext) {
+    use crate::terminal::Finished;
+    let (_wb, cx, all) = two_terminals(cx, "unseen-failure");
+    let unseen = |cx: &mut VisualTestContext| all[0].read_with(cx, |t, _| t.unseen_finish());
+    run_command(&all[0], cx, 4, 0);
+    assert_eq!(unseen(cx), Some(Finished::Succeeded));
+    run_command(&all[0], cx, 4, 1);
+    assert_eq!(unseen(cx), Some(Finished::Failed), "a failure outranks a success");
+    run_command(&all[0], cx, 4, 0);
+    assert_eq!(unseen(cx), Some(Finished::Failed), "and stays");
+    feed_term(&all[0], cx, "\x1b]133;A\x07$ claude\r\n\x1b]133;C\x07\x07");
+    assert_eq!(unseen(cx), Some(Finished::Attention), "a call for the person outranks both");
+}
+
+/// A command that ends on screen in the active window was watched: nothing is left to flag.
+#[gpui::test]
+fn a_finish_watched_on_screen_is_not_flagged(cx: &mut TestAppContext) {
+    let (_wb, cx, all) = two_terminals(cx, "watched-finish");
+    run_command(&all[1], cx, 4, 1);
+    assert_eq!(all[1].read_with(cx, |t, _| t.unseen_finish()), None);
 }
 
 /// Several terminals: the split pair stays together whichever of the two is active and comes back after visiting another

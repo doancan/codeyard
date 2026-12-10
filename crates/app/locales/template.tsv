@@ -28,6 +28,7 @@ A file or folder name cannot contain a slash.
 A file you opened names a schema that is hosted on {}. Downloading it sends a request to that server (your IP address and the schema's address). Only allow it if you trust the file and the host.	
 A folder cannot be moved into itself.	
 A folder named “{}” is already there; a file cannot replace it. Rename or remove it first.	
+A folder needs a name.	
 A foreign key can change other rows when a selected target row is deleted.	
 A git dependency: not looked up on crates.io.	
 A key that types text cannot be a shortcut on its own. Add Ctrl, Alt or Cmd, or press a function key.	
@@ -105,6 +106,7 @@ Add Instance
 Add Instance…	
 Add Markdown cell	
 Add Next Occurrence	
+Add Project…	
 Add SQL cell	
 Add SSH Host…	
 Add SSH host…	
@@ -180,6 +182,7 @@ Amend
 Amend a commit that is already pushed?	
 Amended {}	
 Amending replaces the commit with a new one. The branch then differs from the remote, and updating it takes a force push.	
+An SSH project has no folder on this computer to reveal.	
 An edit ends before it starts.	
 An entry of keybindings.jsonc has no key	
 An existing file with the same name is never overwritten.	
@@ -225,6 +228,7 @@ Applying schema changes…
 Apr	
 Archive entries {}	
 Archive {}	
+As Terminal: System Notifications says	
 Ascending	
 Ask before .http requests and schema downloads leave this computer: never, remote (the first request to each new host per session) or always. Your own settings only; a folder cannot change it	
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	
@@ -262,6 +266,7 @@ Back to audit history
 Back to database jobs	
 Back to differences	
 Back to grouping	
+Back to its host's group	
 Back to job run history	
 Back to recovery job	
 Back to recovery jobs	
@@ -286,6 +291,7 @@ Backup frequency
 Backup source	
 Backup · {}	
 Bad signature	
+Banners of the system for the projects	
 Bare repository	
 Before	
 Before switching to {}	
@@ -338,6 +344,7 @@ CSV
 CSV file	
 Call Stack	
 Calls	
+Can't clone into that folder: {}	
 Can't copy a folder into itself.	
 Can't move a folder into itself.	
 Can't open {0}: {1}	
@@ -575,8 +582,8 @@ Clipboard image is empty or exceeds the 32 MiB limit
 Clone	
 Clone Git Repository…	
 Clone Repository…	
-Clone failed: {}	
-Cloned. Opening the folder…	
+Clone failed — see the terminal	
+Cloned into {}.	
 Cloning {}…	
 Close	
 Close (Esc)	
@@ -1161,6 +1168,7 @@ Definition available
 Delay for afterDelay (ms)	
 Delete	
 Delete All Local History	
+Delete Folder	
 Delete History of “{}”	
 Delete Local History?	
 Delete Permanently	
@@ -1182,6 +1190,7 @@ Delete tag {}?
 Delete the profile “{}”?	
 Delete which branch on the remote?	
 Delete which branch?	
+Delete which folder? Its projects go back to their hosts.	
 Delete which tag on the remote?	
 Delete which tag?	
 Delete {}	
@@ -1303,6 +1312,7 @@ Downloading the {0} dictionary (about {1} MB)…
 Downloading works with a connected SSH host: connect first (⌃R).	
 Downloads folder unavailable	
 Download…	
+Drag projects here	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
@@ -1680,7 +1690,6 @@ Finished {}
 Finished: {}	
 Fit to window (0)	
 Fixed in {}	
-Flag a terminal and the taskbar when its program rings the bell or asks for you	
 Focus Left Editor Group	
 Focus Next Terminal	
 Focus Previous Terminal	
@@ -1688,6 +1697,8 @@ Focus Right Editor Group
 Fold	
 Fold All	
 Fold line {}	
+Fold or unfold which group?	
+Fold this folder	
 Fold this group	
 Folded {0} fixup commit|Folded {0} fixup commits	
 Folder for build output (empty: the project's own target folder)	
@@ -2293,6 +2304,7 @@ Mouse wheel and trackpad scroll speed multiplier
 Move	
 Move Commit Down	
 Move Commit Up	
+Move Down	
 Move Line Down	
 Move Line Up	
 Move Panel Right	
@@ -2300,12 +2312,19 @@ Move Panel to Bottom
 Move Terminal Down	
 Move Terminal Up	
 Move Terminal into Editor Area	
+Move Up	
 Move deleted local files to the Trash	
 Move down	
 Move earlier	
 Move later	
+Move this project to…	
+Move to Folder	
 Move to Trash	
 Move up	
+Move which folder down?	
+Move which folder up?	
+Move which host group down?	
+Move which host group up?	
 Move “{0}” into “{1}”?	
 Move “{}” to the Trash?	
 Moved {}	
@@ -2314,6 +2333,7 @@ NOT NULL
 Name	
 Name imported connection	
 Name of the copy (it starts with the settings, keybindings and snippets in use)	
+Name of the folder	
 Name of the new branch (from the current one)	
 Name of the new branch (starts at this commit)	
 Name of the new branch (starts at {})	
@@ -2337,6 +2357,7 @@ Network RX / TX rate
 Network received	
 Network sent	
 Networks	
+Never; its colour in the list still shows	
 New (untracked)	
 New Connection…	
 New File	
@@ -2479,7 +2500,6 @@ No notifications
 No one else has authored a commit in this repository yet.	
 No open pull requests.	
 No other project is open.	
-No other project needs you.	
 No other project was open when Codeyard last quit.	
 No outgoing calls found	
 No outline for this file type.	
@@ -2617,10 +2637,16 @@ Nothing was installed. What the update server sent didn't match the signed check
 Nothing yet.	
 Nothing yet: open a folder to see it here.	
 Notifications	
+Notifications muted for this project	
 Notifications, Do Not Disturb is on	
 Notifications: Clear	
 Notifications: Show	
 Notifications: Toggle Do Not Disturb	
+Notifications: off	
+Notifications: whenever the project is out of sight	
+Notifications: while Codeyard is in the background	
+Notify When Waiting	
+Notify when this project waits	
 Nov	
 Now	
 Nullable	
@@ -2657,6 +2683,7 @@ Only the {} changed file.|Only the {} changed files.
 Only the {} open file.|Only the {} open files.	
 Only this host's entry is removed. The previous file is kept as config.codeyard-bak.	
 Only trust folders from people you know: what you trust can run programs on the computer that holds it, with your rights.	
+Only your own home folder can be written as ~; type the full path.	
 Opacity	
 Open	
 Open Changes	
@@ -2697,6 +2724,7 @@ Open a folder first
 Open a folder first (⌘O), then create files in it.	
 Open a folder first, then save it as a project.	
 Open a folder first.	
+Open a folder first: a window without one cannot be moved in the list.	
 Open a folder first: project settings live in it.	
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	
 Open a folder first; folders are added to it.	
@@ -2938,14 +2966,34 @@ Project name
 Project settings that start programs	
 Projects	
 Projects: Add Folder to Projects…	
+Projects: Close Project	
+Projects: Copy Project Path	
+Projects: Delete Folder…	
 Projects: Edit Projects	
+Projects: Focus Project List	
+Projects: Fold All Groups	
+Projects: Fold or Unfold Group…	
 Projects: Go to Project…	
+Projects: Move Folder Down…	
+Projects: Move Folder Up…	
+Projects: Move Host Group Down…	
+Projects: Move Host Group Up…	
+Projects: Move Project Down	
+Projects: Move Project Up	
+Projects: Move to Folder…	
+Projects: New Folder…	
 Projects: Next Project	
 Projects: Next Project Needing Me	
+Projects: Notifications…	
+Projects: Notify When Waiting…	
 Projects: Previous Project	
 Projects: Remove from Recent…	
+Projects: Rename Folder…	
 Projects: Reopen Last Projects	
+Projects: Reveal Project in File Manager	
+Projects: Reveal Project in Finder	
 Projects: Switch Project… (Open Recent)	
+Projects: Unfold All Groups	
 Proposed: {0} {1}, {2}.	
 Proposed: {0} {1}.	
 Proposed: {}.	
@@ -3164,6 +3212,7 @@ Remove dependency “{}”
 Remove filter {}	
 Remove folder from workspace	
 Remove from Favorites	
+Remove from Folder	
 Remove from Recent	
 Remove from recent	
 Remove from the workspace file	
@@ -3220,6 +3269,7 @@ Rename the matching HTML/XML tag while you edit one
 Rename to	
 Rename to “{}”	
 Rename which branch?	
+Rename which folder?	
 Rename which remote?	
 Rename {0} to {1}	
 Renamed	
@@ -3330,6 +3380,7 @@ Resume updates
 Retry	
 Retry Failed Forwards	
 Return to table	
+Reveal in File Manager	
 Reveal in Finder	
 Revert	
 Revert Change	
@@ -3552,6 +3603,7 @@ Saved · {}
 Saving database connection…	
 Saving files before debugging…	
 Saving…	
+Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	
 Scan Again	
 Scan from {} · 1 match	
 Scan from {} · {} matches	
@@ -3737,6 +3789,7 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
+Show the projects of this folder	
 Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	
@@ -3938,6 +3991,7 @@ Swap (MiB, 0 disables)
 Switch Workspace or Connect to Host…	
 Switch account	
 Switch between 100% and fit	
+Switch to Project	
 Switch to a profile	
 Switch {} account?	
 Switched to {}	
@@ -4216,6 +4270,7 @@ The language server's refactoring is too large to review ({0} files, {1} changes
 The last background fetch failed: {}	
 The last command exited with code {}	
 The last session ended without closing normally, and no crash report explains why.	
+The list holds up to {} folders.	
 The local port is busy	
 The managed installation is incomplete or belongs to another catalogue. Reinstall the services to repair it.	
 The message of the commit cannot be empty.	
@@ -4407,6 +4462,7 @@ There is no commit above to swap with
 There is no commit below to swap with	
 There is no commit to undo	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
+There is no folder yet; Projects: New Folder… makes one.	
 There is no log file yet.	
 There is no open file to run.	
 There is no profile named “{}”.	
@@ -4477,6 +4533,7 @@ This language server does not support outgoing calls
 This language server does not support subtypes	
 This language server does not support supertypes	
 This looks like a binary file, so it was not opened as text.	
+This project is here	
 This pulls and pushes commits from and to “{}”.	
 This pulls commits from “{}”.	
 This pushes commits to “{}”.	
@@ -4567,6 +4624,7 @@ Type a query and press Enter to search.
 Type a query. Esc closes the bar.	
 Type into terminals	
 Type the command to keep, e.g. claude	
+Type the folder to clone into.	
 Type the host and the client id, separated by a space.	
 Type {} to install it.	
 TypeScript {} · TypeScript Language Server {} · HTML/CSS {}	
@@ -4827,10 +4885,14 @@ What the log file records: error, warn, info or debug (debug is for bug reports)
 What you can do	
 When	
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
+When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at	
 When the close button of a tab shows	
+Whenever a Project Is out of Sight	
+Whenever the project is out of sight	
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	
 Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)	
 Where forwarded ports listen: this computer only, or every network interface	
+While Codeyard Is in the Background	
 Whitespace	
 Whitespace differences are shown. Click to ignore trailing whitespace	
 Whole word	
@@ -4969,6 +5031,7 @@ diff
 different kinds	
 differs only in letter case	
 disabled	
+double-click to rename	
 download failed	
 draft	
 e.g. 3000 or 3000:8080	
@@ -4982,6 +5045,7 @@ ended
 ended before it was ready	
 entry	
 entry {0} needs {1} and {2}	
+entry {0}: {1} must be a whole number such as 1	
 enum	
 enum member	
 env must be an object of texts	
@@ -5007,6 +5071,7 @@ files not found in the toolchain
 files.associations.{}: expected a language name or extension	
 files.autoSave: unknown value {} (off, afterDelay, onFocusChange)	
 flatten depth must not be negative	
+folded	
 folder	
 forwarding…	
 from ~/.ssh/config (a backup is kept)	
@@ -5014,7 +5079,6 @@ function
 function breakpoint	
 function name, e.g. main or app::run	
 git blame gave no answer	
-git clone failed	
 git commit failed	
 git failed	
 git is not installed on this host	
@@ -5183,6 +5247,7 @@ the archive does not contain js-debug/src/dapDebugServer.js
 the checksum does not match: the download is incomplete or was altered	
 the connection to the host is down; following resumes when it is back	
 the connection was lost	
+the conversation could not be resumed; started a new shell	
 the debug adapter did not report that it is ready	
 the debug adapter is not running	
 the debug adapter stopped	
@@ -5248,6 +5313,7 @@ unexpected GitHub response: {}
 unexpected gh output	
 unexpected gh output: {}	
 unexpected output: {}	
+unfolded	
 unknown command “{}”	
 unknown error	
 unknown role: {}	
@@ -5427,6 +5493,7 @@ your words
 {} added	
 {} additional foreign keys are outside this diagram.	
 {} address	
+{} already exists and is not a folder.	
 {} already exists. Choose another name.	
 {} already runs in this project; it is in the terminal list.	
 {} bookmark|{} bookmarks	
@@ -5517,6 +5584,7 @@ your words
 {} is not a trusted folder, so nothing is deleted from it. Open it as a folder and trust it first.	
 {} is not a trusted folder, so nothing is written to it. Open it as a folder and trust it first.	
 {} is not an array	
+{} is not empty: choose a new or an empty folder.	
 {} is not in HEAD yet.	
 {} is not in any of your registries	
 {} is not in the package	
@@ -5594,7 +5662,6 @@ your words
 {} supertype|{} supertypes	
 {} tab with unsaved changes stayed open.|{} tabs with unsaved changes stayed open.	
 {} terminals have programs running. Close them anyway?	
-{} terminal|{} terminals	
 {} test|{} tests	
 {} type definition|{} type definitions	
 {} unchanged line|{} unchanged lines	
@@ -5623,6 +5690,7 @@ your words
 {}: TOML has no null; give it a value or remove it	
 {}: a pattern may hold one *	
 {}: connection failed	
+{}: connection lost	
 {}: crates.io could not be reached	
 {}: expected a file pattern or a list of patterns	
 {}: expected a list	
@@ -5638,6 +5706,7 @@ your words
 {}: finish or abort it first, then try again.	
 {}: invalid color {}	
 {}: limit reached	
+{}: next project that needs you	
 {}: no answer from the debug adapter	
 {}: no changed files.	
 {}: no crate with this name on crates.io	

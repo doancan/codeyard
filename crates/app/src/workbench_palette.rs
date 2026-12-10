@@ -85,6 +85,33 @@ impl Workbench {
             Command::action("Projects: Next Project Needing Me", NextProjectNeedingMe),
             Command::action("Projects: Reopen Last Projects", ReopenLastProjects),
             Command::action("Projects: Go to Project…", GoToProject),
+            Command::action("Projects: New Folder…", NewProjectFolder),
+            Command::action("Projects: Rename Folder…", RenameProjectFolder),
+            Command::action("Projects: Delete Folder…", DeleteProjectFolder),
+            Command::action("Projects: Move Folder Up…", MoveProjectFolderUp),
+            Command::action("Projects: Move Folder Down…", MoveProjectFolderDown),
+            Command::action("Projects: Move to Folder…", MoveProjectToFolder),
+            Command::action("Projects: Move Project Up", MoveProjectUp),
+            Command::action("Projects: Move Project Down", MoveProjectDown),
+            Command::action("Projects: Notify When Waiting…", ProjectNotifyWhenWaiting),
+            Command::action("Projects: Focus Project List", FocusProjectList),
+            // Both labels are keys of the tables on every system (`tr` marks them), whichever one this system shows.
+            Command::action(
+                if cfg!(target_os = "macos") {
+                    crate::i18n::tr("Projects: Reveal Project in Finder")
+                } else {
+                    crate::i18n::tr("Projects: Reveal Project in File Manager")
+                },
+                RevealProject,
+            ),
+            Command::action("Projects: Copy Project Path", CopyProjectPath),
+            Command::action("Projects: Close Project", CloseProject),
+            Command::action("Projects: Fold or Unfold Group…", FoldProjectGroup),
+            Command::action("Projects: Fold All Groups", FoldAllProjectGroups),
+            Command::action("Projects: Unfold All Groups", UnfoldAllProjectGroups),
+            Command::action("Projects: Move Host Group Up…", MoveProjectGroupUp),
+            Command::action("Projects: Move Host Group Down…", MoveProjectGroupDown),
+            Command::action("Projects: Notifications…", ProjectNotifications),
             Command::action("Agents: New Session", NewAgentSession),
             Command::action("Agents: Resume Session…", ResumeAgentSession),
             Command::action("Agents: Session Actions…", AgentSessionActions),
@@ -958,6 +985,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.start_picked_agent_session(pick, window, cx);
             }
+            (OverlayKind::ProjectFolders(picks), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let pick = picks[*index].clone();
+                self.close_overlay(window, cx);
+                self.rail_folder_pick(pick, window, cx);
+            }
             (OverlayKind::GoToProject(ids), PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let id = ids[*index];
                 self.close_overlay(window, cx);
@@ -1213,6 +1245,7 @@ impl Workbench {
                 | OverlayKind::SavedCommand
                 | OverlayKind::ForgetCommand
                 | OverlayKind::GoToProject(_)
+                | OverlayKind::ProjectFolders(_)
                 | OverlayKind::AgentSession(_)
                 | OverlayKind::AgentSessionMenu(_)
                 | OverlayKind::TerminalDefaultProfile { .. }

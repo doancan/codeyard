@@ -57,6 +57,16 @@ pub fn subdirs(host: &dyn Host, dir: &str, partial: &str) -> Result<Vec<String>,
 impl Workbench {
     /// Open the folder picker (remote host). Start path: the open folder, else home.
     pub(super) fn open_remote_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_remote_folder(false, window, cx);
+    }
+
+    /// The host this window is on was chosen again to connect to: the folder picked opens as a project of its own next to this
+    /// one, as a folder of another host does.
+    pub(super) fn open_remote_folder_as_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_remote_folder(true, window, cx);
+    }
+
+    fn pick_remote_folder(&mut self, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.asking() {
             return;
         }
@@ -76,7 +86,7 @@ impl Workbench {
             )
             .with_message(message)
         });
-        self.show_overlay(picker, OverlayKind::RemoteFolder { dir: String::new(), names: Vec::new() }, window, cx);
+        self.show_overlay(picker, OverlayKind::RemoteFolder { dir: String::new(), names: Vec::new(), new_project }, window, cx);
         self.list_remote_dirs(start, cx);
     }
 
@@ -92,7 +102,7 @@ impl Workbench {
             let d = dir.clone();
             let found = cx.background_executor().spawn(async move { subdirs(host.as_ref(), &d, &partial) }).await;
             this.update(cx, |this, cx| {
-                let Some(Overlay { kind: OverlayKind::RemoteFolder { dir: shown, names }, .. }) = &mut this.overlay else { return };
+                let Some(Overlay { kind: OverlayKind::RemoteFolder { dir: shown, names, .. }, .. }) = &mut this.overlay else { return };
                 let (list, status) = match found {
                     Ok(list) if list.is_empty() => (list, crate::i18n::t("No matching folders").to_string()),
                     Ok(list) => (list, String::new()),
@@ -110,7 +120,7 @@ impl Workbench {
     /// Picker events. `true`: handled.
     pub(super) fn on_folder_event(&mut self, event: &crate::picker::PickerEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         use crate::picker::PickerEvent;
-        let Some(Overlay { kind: OverlayKind::RemoteFolder { dir, names }, picker, .. }) = &self.overlay else { return false };
+        let Some(Overlay { kind: OverlayKind::RemoteFolder { dir, names, new_project }, picker, .. }) = &self.overlay else { return false };
         match event {
             PickerEvent::Query(q) => {
                 let q = q.clone();
@@ -124,9 +134,9 @@ impl Workbench {
                 }
             }
             PickerEvent::Confirm(Pick::Input) => {
-                let typed = picker.read(cx).query().to_string();
+                let (typed, new_project) = (picker.read(cx).query().to_string(), *new_project);
                 self.close_overlay(window, cx);
-                self.open_remote_path(typed, cx);
+                self.open_remote_path(typed, new_project, window, cx);
             }
             PickerEvent::Dismiss => {
                 self.close_overlay(window, cx);
@@ -137,13 +147,14 @@ impl Workbench {
     }
 
     /// Validate the typed path (is it a folder, is it readable) and make it the root.
-    fn open_remote_path(&mut self, typed: String, cx: &mut Context<Self>) {
+    fn open_remote_path(&mut self, typed: String, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
         let host: Arc<dyn Host> = self.remote.host.clone();
         let path = normalize(&typed, &host.info().home);
         let p = path.clone();
-        self.folder_task = Some(cx.spawn(async move |this, cx| {
+        self.folder_task = Some(cx.spawn_in(window, async move |this, cx| {
             let check = cx.background_executor().spawn(async move { host.read_dir(&p).map(|_| ()).map_err(|e| e.to_string()) }).await;
-            this.update(cx, |this, cx| match check {
+            this.update_in(cx, |this, window, cx| match check {
+                Ok(()) if new_project && this.root(cx).is_some() => this.open_remote_project(path, window, cx),
                 Ok(()) => this.set_root(path, cx),
                 Err(e) => {
                     this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Can't open {0}: {1}", &[&path, &e]).into()));
@@ -152,6 +163,20 @@ impl Workbench {
             })
             .ok();
         }));
+    }
+
+    /// `path` on this window's host as a project of its own: the project that holds it comes forward, else a new one connects to
+    /// the host for it (with its own terminal session), and this project stays as it is.
+    fn open_remote_project(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(alias) = self.folder_alias() else { return self.set_root(path, cx) };
+        let key = Some((Some(alias.clone()), path.clone()));
+        if let Some(project) = self.rail_projects(window, cx).into_iter().find(|p| p.key == key) {
+            return self.switch_to_project(project.id, window, cx);
+        }
+        self.open_as_new_project(window, cx, move |wb, window, cx| {
+            wb.remote.pending_path = Some(path);
+            wb.connect(alias, window, cx);
+        });
     }
 }
 
