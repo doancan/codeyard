@@ -302,6 +302,9 @@ pub(super) struct RemoteState {
     pub(super) connection_origin: Option<Conn>,
     /// Folder to open once connected (if picked from recents).
     pub(super) pending_path: Option<String>,
+    /// The folder of an SSH project whose first connection is being made or failed (nothing is open yet): the project is
+    /// still that folder on that host, for the rail, the projects kept for the next start and Reconnect.
+    pub(super) wanted_path: Option<String>,
     pub(super) ssh_hosts: Vec<SshHost>,
     pub(super) bundle: Arc<AgentBundle>,
     /// ssh questions waiting in the queue (several connections can be active at once).

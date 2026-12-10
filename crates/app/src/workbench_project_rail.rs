@@ -293,11 +293,14 @@ impl Workbench {
     /// The projects of the last run that are not open now.
     pub(super) fn last_projects(&self, cx: &App) -> Vec<(Option<String>, String)> {
         let Some(saved) = self.persist.state.as_ref().and_then(|s| s.get(LAST_KEY)) else { return Vec::new() };
+        // This window is asked itself: it may be drawing (the Welcome page), and reading a window from inside its own update panics.
         let open: Vec<_> = cx
             .windows()
             .into_iter()
+            .filter(|w| *w != self.window_handle)
             .filter_map(|w| w.downcast::<Workbench>())
             .filter_map(|w| w.read_with(cx, |wb, cx| wb.workspace_key(cx)).ok().flatten())
+            .chain(self.workspace_key(cx))
             .collect();
         serde_json::from_str::<Vec<(Option<String>, String)>>(&saved).unwrap_or_default().into_iter().filter(|k| !open.contains(k)).take(MAX_PROJECTS).collect()
     }
@@ -366,7 +369,7 @@ impl Workbench {
             .map(|(_, note)| note.clone());
         Project {
             id,
-            name: self.roots.primary.read(cx).root().map(|r| ui::file_name(r).to_string()).unwrap_or_else(|| match self.conn_alias() {
+            name: self.root(cx).or_else(|| self.remote.wanted_path.clone()).map(|p| ui::file_name(&p).to_string()).unwrap_or_else(|| match self.conn_alias() {
                 Some(alias) => t("No folder yet").to_string() + " · " + &alias,
                 None => "Codeyard".to_string(),
             }),
@@ -626,8 +629,8 @@ impl Workbench {
             self.notify(NoticeSource::App, Notice::Info(tf("The rail holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
             return;
         }
-        // An empty window takes the folder itself.
-        if self.workspace_key(cx).is_none() {
+        // An empty window takes the folder itself; one connected to an SSH host would open that path on the server.
+        if !self.holds_workspace(cx) {
             self.open_path(&dir, window, cx);
             return;
         }
@@ -1210,6 +1213,126 @@ mod tests {
         assert_eq!(by_recency(&list, &[id(3), id(1)]), vec![2, 0, 1]);
         assert_eq!(by_recency(&list, &[id(9)]), vec![0, 1, 2], "a closed project is skipped");
         assert_eq!(by_recency(&list, &[]), vec![0, 1, 2]);
+    }
+
+    /// The Welcome page asks for the last projects while its own window draws: reading that window again panicked at every
+    /// start once two projects had been open (an SSH folder and another one), and Codeyard no longer opened.
+    #[gpui::test]
+    fn the_last_projects_are_read_from_inside_their_own_window(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        // A second window, so the walk over the windows reads another one as well as skipping its own.
+        let (first, _second) = (open_window(cx), open_window(cx));
+        let last = r#"[["mess-d","/home/kmadmin/mess"],["messd-03","/home/kmadmin/mess"]]"#;
+        first.update(cx, |wb, _, _| wb.persist.state.as_ref().expect("state").set(LAST_KEY, last).expect("saved")).unwrap();
+        let keys = first.update(cx, |wb, _, cx| wb.last_projects(cx)).unwrap();
+        assert_eq!(keys.len(), 2, "nothing of the saved set is open yet");
+    }
+
+    /// The same folder on two SSH hosts (`mess-d` and `messd-03`): while their links are down they are still those projects,
+    /// so the set kept for the next start keeps both with their hosts, not one folder of this computer.
+    #[gpui::test]
+    fn ssh_projects_whose_link_dropped_are_kept_with_their_hosts(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-lost-link"));
+        let (first, second) = (open_window(cx), open_window(cx));
+        let projects = [(first, "mess-d"), (second, "messd-03")];
+        for (w, alias) in projects {
+            let dir = dir.clone();
+            w.update(cx, |wb, window, cx| {
+                wb.remote.pending_path = Some(dir);
+                wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias.into(), window, cx);
+            })
+            .unwrap();
+        }
+        cx.run_until_parked();
+        let saved = |cx: &mut TestAppContext| {
+            cx.update(remember_open_projects);
+            first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).unwrap()
+        };
+        let both = serde_json::to_string(&[(Some("mess-d"), &dir), (Some("messd-03"), &dir)]).unwrap();
+        assert_eq!(saved(cx).as_deref(), Some(both.as_str()));
+        for (w, alias) in projects {
+            w.update(cx, |wb, _, cx| {
+                wb.remote.conn = Conn::Failed { alias: alias.into(), message: "Connection lost".into() };
+                assert_eq!(wb.workspace_key(cx), Some((Some(alias.to_string()), dir.clone())), "still the project on {alias}");
+            })
+            .unwrap();
+        }
+        assert_eq!(saved(cx).as_deref(), Some(both.as_str()), "both stay to be reopened on their hosts");
+    }
+
+    /// Connected to an SSH host with a folder open, the person connects to that host again (the rail's *Connect to SSH Host…*)
+    /// and picks another folder there: it opens as a project of its own next to the first, which keeps its folder.
+    #[gpui::test]
+    fn another_folder_on_the_same_host_opens_as_a_project_of_its_own(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let alias = "codeyard-test-nohost";
+        let (one, two) =
+            (ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-one")), ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-two")));
+        let first = open_window(cx);
+        let path = one.clone();
+        first
+            .update(cx, |wb, window, cx| {
+                wb.remote.pending_path = Some(path);
+                wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias.into(), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let path = two.clone();
+        first
+            .update(cx, |wb, window, cx| {
+                wb.pick_switch(super::projects::SwitchChoice::Connect(alias.into()), window, cx);
+                let picker = wb.overlay.as_ref().expect("the folder picker").picker.clone();
+                picker.update(cx, |p, cx| p.set_query(path, cx));
+                wb.on_folder_event(&crate::picker::PickerEvent::Confirm(crate::picker::Pick::Input), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(first.read_with(cx, |wb, cx| wb.root(cx)).unwrap().as_deref(), Some(one.as_str()), "the first project keeps its folder");
+        let windows: Vec<_> = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+        assert_eq!(windows.len(), 2, "a project of its own");
+        let key = windows[1].read_with(cx, |wb, cx| wb.workspace_key(cx)).unwrap();
+        assert_eq!(key, Some((Some(alias.to_string()), two)), "that folder on the same host");
+    }
+
+    /// An SSH window connected with no folder yet (its folder picker was closed): the rail's *Open Folder…* opens this computer's
+    /// folder as a project of its own, never as a folder of that path on the server.
+    #[gpui::test]
+    fn a_local_folder_from_an_ssh_window_without_a_folder_opens_beside_it(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-local-beside-ssh"));
+        let first = open_window(cx);
+        let path = dir.clone();
+        first
+            .update(cx, |wb, window, cx| {
+                wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), "codeyard-test-nohost".into(), window, cx);
+                wb.close_overlay(window, cx);
+                wb.rail_open_path(&path, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(first.read_with(cx, |wb, cx| wb.root(cx)).unwrap(), None, "the SSH window still has no folder");
+        let windows: Vec<_> = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+        assert_eq!(windows.len(), 2, "a project of its own");
+        let (root, remote) = windows[1].read_with(cx, |wb, cx| (wb.root(cx), wb.remote.host.is_remote())).unwrap();
+        assert_eq!((root.as_deref(), remote), (Some(dir.as_str()), false));
+    }
+
+    /// A project opened through a workspace file is named after its folder in the rail, not after the file.
+    #[gpui::test]
+    fn a_workspace_file_project_is_named_after_its_folder(cx: &mut TestAppContext) {
+        let base = crate::qa_workbench_tests::fresh("rail-workspace-name");
+        std::fs::create_dir_all(base.join("api")).unwrap();
+        let file = base.join("shop.code-workspace");
+        std::fs::write(&file, r#"{ "folders": [ { "path": "api" } ] }"#).unwrap();
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        let path = ui::local_path(&file);
+        wb.update_in(cx, |wb, window, cx| wb.open_path(&path, window, cx));
+        crate::qa_integration_tests::wait_secs(cx, 15, "the workspace file is open", |cx| {
+            wb.read_with(cx, |wb, cx| wb.workspace_key(cx).is_some_and(|(_, p)| p.ends_with(".code-workspace")))
+        });
+        let name = wb.update_in(cx, |wb, window, cx| wb.rail_project(window.window_handle().window_id(), cx).name);
+        assert_eq!(name, "api");
     }
 
     #[gpui::test]
