@@ -44,6 +44,15 @@ impl ScmPanel {
         }
     }
 
+    /// A button of the question: "Not Now" and "Don't Ask Again" hide it here at once; the workbench does the rest.
+    pub fn answer_auto_pull(&mut self, which: AutoPullChoice, cx: &mut Context<Self>) {
+        if which != AutoPullChoice::Enable {
+            self.auto_pull_offer.declined = true;
+        }
+        cx.emit(ScmEvent::AutoPull(which));
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub fn auto_pull_offered(&self, cx: &gpui::App) -> bool {
         self.status.as_deref().is_some_and(|st| offer_auto_pull(&cx.global::<crate::settings::Settings>().git_auto_pull, st, self.auto_pull_offer))
@@ -71,13 +80,7 @@ impl ScmPanel {
                 .cursor_pointer()
                 .hover(|d| d.opacity(0.9))
                 .child(label);
-            click_on(el, Control::button(surface, id, label, |_, _| {}), cx, move |this: &mut Self, _, _, cx| {
-                if which != AutoPullChoice::Enable {
-                    this.auto_pull_offer.declined = true;
-                }
-                cx.emit(ScmEvent::AutoPull(which));
-                cx.notify();
-            })
+            click_on(el, Control::button(surface, id, label, |_, _| {}), cx, move |this: &mut Self, _, _, cx| this.answer_auto_pull(which, cx))
         };
         let message = t("Pull automatically when others push? Only a branch with no commits or changes of its own is moved.");
         Some(

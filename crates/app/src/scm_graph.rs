@@ -1094,7 +1094,7 @@ fn graph_row(
         )
         .children(refs.first().map(|r| {
             // The label gives way before the subject does.
-            let mut shell = div().min_w_0().ml(px(theme::SPACE[2])).opacity(ink.alpha).child(ref_chip(r, lane, p));
+            let mut shell = div().min_w_0().ml(px(theme::SPACE[2])).child(ref_chip(r, ink.chip(lane, p), p));
             shell.style().flex_shrink = Some(4.);
             shell
         }))
@@ -1130,22 +1130,28 @@ fn graph_row(
 }
 
 /// The colors of a row's text and marks. A commit that is not pulled yet has one faint text color for all of it (subject,
-/// author, hash, time) and its dot and label at `graph::INCOMING_ALPHA`, the level its lines are drawn at: the row recedes
-/// evenly, not in patches.
+/// author, hash, time), its dot at `graph::INCOMING_ALPHA` (the level its lines are drawn at) and its label in the faded lane
+/// color: the row recedes evenly, not in patches, and its text stays AA.
 struct RowInk {
     subject: u32,
     muted: u32,
     alpha: f32,
+    incoming: bool,
 }
 
 impl RowInk {
     fn of(k: &GraphCommit, merge: bool, p: &Palette) -> Self {
         if k.incoming {
             let faint = graph::incoming_text(p);
-            RowInk { subject: faint, muted: faint, alpha: graph::INCOMING_ALPHA }
+            RowInk { subject: faint, muted: faint, alpha: graph::INCOMING_ALPHA, incoming: true }
         } else {
-            RowInk { subject: if merge { p.text_muted } else { p.text }, muted: p.text_muted, alpha: 1. }
+            RowInk { subject: if merge { p.text_muted } else { p.text }, muted: p.text_muted, alpha: 1., incoming: false }
         }
+    }
+
+    /// The color a label of this row is built from.
+    fn chip(&self, lane: u32, p: &Palette) -> u32 {
+        if self.incoming { graph::incoming_lane(lane, p) } else { lane }
     }
 }
 
@@ -1194,7 +1200,7 @@ fn compact_row(
                 .when(head, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                 .child(commit.subject.clone()),
         )
-        .children(refs.first().map(|r| ref_chip(r, color, p).opacity(ink.alpha)))
+        .children(refs.first().map(|r| ref_chip(r, ink.chip(color, p), p)))
         .when(commit.outgoing, |d| d.child(icon("arrow-up", 12., p.accent)))
         .child(div().flex_none().w(px(26.)).flex().justify_end().text_size(px(text::XXS.0)).text_color(c(ink.muted)).child(crate::git::short_ago(&commit.when)))
         .into_any_element()

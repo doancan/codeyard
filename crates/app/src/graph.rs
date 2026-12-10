@@ -161,7 +161,10 @@ pub fn layout(commits: &[GraphCommit]) -> Vec<GraphRow> {
         let (col, color, above, above_incoming) = match matching.first() {
             Some(&i) => {
                 let l = lane(&lanes, i);
-                (i, l.color, Some(l.color), l.incoming)
+                // HEAD below commits that are not pulled yet: the line coming in keeps the upstream's color, the checked-out line
+                // is the accent color from HEAD on, behind or not.
+                let color = if c.refs.iter().any(|r| r.kind == RefKind::Head) { HEAD_COLOR } else { l.color };
+                (i, color, Some(l.color), l.incoming)
             }
             None => {
                 let i = lanes.iter().position(Option::is_none).unwrap_or(lanes.len());
@@ -918,15 +921,23 @@ fn x_of(left: Pixels, col: usize) -> Pixels {
 /// `incoming_text`) their text. One level for all of it, so such a row recedes evenly instead of in patches.
 pub const INCOMING_ALPHA: f32 = 0.5;
 
-/// The least contrast the faint text of a commit that is not pulled yet keeps against the row (WCAG's minimum for large text and
-/// controls): it recedes, but stays readable in every theme.
-pub const INCOMING_TEXT_CONTRAST: f64 = 3.0;
+/// The least contrast the faint text of a commit that is not pulled yet keeps against the row: WCAG AA for text, which every
+/// built-in theme promises (ACCESSIBILITY.md). It recedes to about the muted text's level, never below what is readable.
+pub const INCOMING_TEXT_CONTRAST: f64 = 4.5;
 
 /// The one text color of a row that is not pulled yet (subject, author, hash): the text color at `INCOMING_ALPHA` over the
-/// panel, brought back toward it where a theme would make it too faint on the row's backgrounds.
+/// panel; where a theme would make that too faint on the row's backgrounds (plain, hovered, selected), the muted text color,
+/// which every theme keeps AA on all three.
 pub fn incoming_text(p: &Palette) -> u32 {
     let faint = ui::mix(p.surface, p.text, INCOMING_ALPHA);
-    ui::ensure_contrast(faint, p.text, &[p.surface, p.surface_hover, p.surface_active], INCOMING_TEXT_CONTRAST)
+    let readable = [p.surface, p.surface_hover, p.surface_active].iter().all(|&bg| theme::themes::contrast(faint, bg) >= INCOMING_TEXT_CONTRAST);
+    if readable { faint } else { p.text_muted }
+}
+
+/// The base color of a label (`ref_chip_colors`) on a row that is not pulled yet: the lane's color at `INCOMING_ALPHA` over the
+/// panel. The chip keeps its own AA floor for its text, so it recedes with the row and stays readable (an opacity would not).
+pub fn incoming_lane(lane: u32, p: &Palette) -> u32 {
+    ui::mix(p.surface, lane, INCOMING_ALPHA)
 }
 
 /// Lane drawing for a row, as wide as the row's own lanes; `head`: the checked-out commit (ringed node), `merge`: merge.
