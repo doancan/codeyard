@@ -33,6 +33,21 @@ impl TerminalView {
         self.transient = true;
     }
 
+    /// Forget the program it runs and its arguments: an agent's hold its account's settings, so it is saved without them
+    /// (a restart starts a shell in its place, or finds the agent by what `saved_agent` names).
+    pub(crate) fn forget_program(&mut self) {
+        self.launched = (None, None);
+    }
+
+    /// The agent it was saved with (taken back after a restart), saved again while nothing else claims it.
+    pub(crate) fn saved_agent(&self) -> Option<&crate::terminal_session::AgentRef> {
+        self.agent.as_ref()
+    }
+
+    pub(crate) fn set_saved_agent(&mut self, agent: Option<crate::terminal_session::AgentRef>) {
+        self.agent = agent;
+    }
+
     /// The title, when it was set on purpose (a rename or a task) rather than by the shell.
     pub fn fixed_title(&self) -> Option<String> {
         self.title_locked.then(|| self.title.to_string())

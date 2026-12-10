@@ -709,3 +709,71 @@ fn an_agent_outlives_its_window_and_comes_back_as_the_windows_agent(cx: &mut gpu
     wait_ticking(cx, "the agent's end is noticed", |cx| wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()));
     assert!(project.lock().is_ok());
 }
+
+/// A script that stands in for an agent CLI: it waits for input.
+fn fake_cli(home: &std::path::Path) -> std::path::PathBuf {
+    let cli = home.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    cli
+}
+
+/// What the window saved of its panel's terminals.
+fn saved_json(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> String {
+    wb.read_with(cx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap())
+}
+
+/// An agent that has ended is a plain terminal: what is saved of it holds neither the agent nor the CLI and its arguments
+/// (the account's settings, the session id), so a restart never starts the CLI again without its account.
+#[gpui::test]
+fn an_ended_agent_is_saved_without_its_program_or_arguments(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-agent-end-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent-end");
+    let sock = daemon("agent-end");
+    let cli = fake_cli(&home);
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_agents(cx);
+        wb.launch_test_agent(cli, window, cx);
+    });
+    wait_ticking(cx, "the agent runs", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+    wb.update(cx, |wb, cx| wb.terminals[0].read(cx).kill());
+    wait_ticking(cx, "the agent ended", |cx| wb.read_with(cx, |wb, cx| wb.agent_run_for_test().is_none() && wb.terminals[0].read(cx).has_exited()));
+    let json = saved_json(&wb, cx);
+    let saved = SavedTerminals::parse(&json, 0).unwrap();
+    assert_eq!(saved.terminals.len(), 1, "{json}");
+    let t = &saved.terminals[0];
+    assert_eq!((t.shell.as_deref(), t.args.as_ref(), t.agent.as_ref()), (None, None, None), "{json}");
+    assert!(!json.contains("--settings") && !json.contains("--session-id") && !json.contains("fake-agent"), "{json}");
+}
+
+/// A kept agent that cannot be this window's agent again (its project is locked elsewhere) comes back as a plain terminal,
+/// but what is saved of it still names the agent, so a later start can still find its conversation.
+#[gpui::test]
+fn an_agent_taken_back_as_a_plain_terminal_keeps_what_is_saved_of_it(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-agent-locked-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent-locked");
+    let (sock, registry) = daemon_with_registry("agent-locked");
+    let cli = fake_cli(&home);
+    let agent = {
+        let (wb, vcx) = window(cx, &home, &dir, &sock);
+        wb.update_in(vcx, |wb, window, cx| {
+            wb.open_agents(cx);
+            wb.launch_test_agent(cli, window, cx);
+        });
+        wait_ticking(vcx, "its token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+        let agent = wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).unwrap().1;
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+        agent
+    };
+    let held = Project::new(&home, &dir, Provider::Claude).unwrap().lock().expect("the lock is free while the app is away");
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    wait_ticking(cx, "the terminal taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+    assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()), "not this window's agent: its project is locked");
+    wb.update(cx, |wb, cx| wb.persist_terminals(cx));
+    let json = saved_json(&wb, cx);
+    assert_eq!(SavedTerminals::parse(&json, 0).unwrap().terminals[0].agent.as_ref(), Some(&agent), "{json}");
+    drop(held);
+}

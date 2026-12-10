@@ -55,6 +55,12 @@ pub(super) struct AgentPanel {
     usage: usage::UsageCache,
     transferring: bool,
     handoff: Option<library::Handoff>,
+    /// The terminal of the agent that ended last: an agent started again (an account switch, a handoff) takes its place in
+    /// the terminal limit while it is still open (`apply_agent_profile` lets go of `terminal`, not of this).
+    ended: Option<gpui::WeakEntity<TerminalView>>,
+    /// Started in place of the installed CLI (tests).
+    #[cfg(test)]
+    test_cli: Option<PathBuf>,
 }
 
 /// The account a project's agent session runs on (the project rail reads its limits).
@@ -68,8 +74,18 @@ struct Running {
     _observer: Subscription,
     _history: Option<gpui::Task<()>>,
     conversation: bool,
-    known_sessions: Option<HashSet<String>>,
+    known_sessions: NewSession,
     antigravity: Option<AntigravityRun>,
+}
+
+/// How a Codex or Antigravity agent's conversation is found (Claude's id is known when it starts).
+enum NewSession {
+    /// Not looked for: known, or no longer to be told apart.
+    Off,
+    /// The next list of sessions holds only ones the agent did not start (an agent taken back after a restart).
+    Seed,
+    /// The sessions there were when the agent started.
+    Known(HashSet<String>),
 }
 
 enum AntigravityRun {
@@ -122,23 +138,30 @@ fn profile_count_key(provider: Provider) -> String {
 }
 
 /// The conversation a Codex or Antigravity agent started, once the CLI lists it: the one session that appeared since the
-/// agent started (`known`, the sessions then) becomes `selected` and `true` is returned. With more than one new session
+/// agent started (`watch`, the sessions then) becomes `selected` and `true` is returned. With more than one new session
 /// (another of this account and folder started too) which is the agent's cannot be told: none is taken and the search ends,
 /// so a restart never resumes another agent's conversation.
-fn started_session(known: &mut Option<HashSet<String>>, selected: &mut Option<String>, sessions: &[Session]) -> bool {
-    let Some(before) = known.as_ref() else { return false };
+fn started_session(watch: &mut NewSession, selected: &mut Option<String>, sessions: &[Session]) -> bool {
     let after: Vec<String> = sessions.iter().map(|session| session.id.clone()).collect();
+    let before = match watch {
+        NewSession::Off => return false,
+        NewSession::Seed => {
+            *watch = NewSession::Known(after.into_iter().collect());
+            return false;
+        }
+        NewSession::Known(before) => before,
+    };
     let new = after.iter().filter(|id| !before.contains(*id)).count();
     let before: Vec<String> = before.iter().cloned().collect();
     match crate::terminal_session::agent_ref::new_session_id(&before, &after) {
         Some(id) => {
             *selected = Some(id);
-            *known = None;
+            *watch = NewSession::Off;
             true
         }
         None => {
             if new > 1 {
-                *known = None;
+                *watch = NewSession::Off;
             }
             false
         }
@@ -584,7 +607,11 @@ impl Workbench {
         }
         let state = &self.chrome.agents;
         let provider = project.provider;
-        let Some(executable) = provider.executable() else {
+        #[cfg(test)]
+        let found = state.test_cli.clone().or_else(|| provider.executable());
+        #[cfg(not(test))]
+        let found = provider.executable();
+        let Some(executable) = found else {
             self.agent_problem(tf("{} is not installed or could not be found on this computer.", &[&provider.label()]), cx);
             return;
         };
@@ -659,8 +686,11 @@ impl Workbench {
         };
         let conversation = !matches!(start, Start::SignIn | Start::AddAccount);
         let status_line = conversation.then(|| usage::status_line(&project, profile)).flatten();
-        let known_sessions = (provider != Provider::Claude && conversation && !matches!(start, Start::Resume(_)))
-            .then(|| state.sessions.iter().map(|session| session.id.clone()).collect());
+        let known_sessions = if provider != Provider::Claude && conversation && !matches!(start, Start::Resume(_)) {
+            NewSession::Known(state.sessions.iter().map(|session| session.id.clone()).collect())
+        } else {
+            NewSession::Off
+        };
         let (args, selected) = if provider != Provider::Claude {
             let mut args = Vec::new();
             if provider == Provider::Codex {
@@ -740,12 +770,17 @@ impl Workbench {
             return;
         }
         let terminal = self.start_terminal_on(host, keep, Some(cwd), launch, window, cx);
-        if !conversation {
-            terminal.update(cx, |t, _| t.mark_transient());
-        }
+        terminal.update(cx, |t, _| {
+            // What it runs is saved as the agent (`agent_ref_for`), never as the CLI with its account's arguments.
+            t.forget_program();
+            if !conversation {
+                t.mark_transient();
+            }
+        });
         let observer = Self::observe_agent_terminal(&terminal, window, cx);
         let history = conversation.then(|| Self::watch_agent_history(&project, profile, mode, selected.as_deref(), cx));
         let state = &mut self.chrome.agents;
+        state.ended = None;
         state.selected = selected;
         state.message = None;
         state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation, known_sessions, antigravity });
@@ -762,9 +797,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Whether the panel's last agent terminal has ended and is still listed: a new agent takes its place in the limit.
+    /// Whether the last agent's ended terminal is still open (in the panel, an editor group or a window of its own): a new
+    /// agent takes its place in the limit.
     fn replaces_agent_terminal(&self, cx: &App) -> bool {
-        self.chrome.agents.terminal.as_ref().is_some_and(|t| t.read(cx).has_exited() && self.terminals.contains(t))
+        self.chrome.agents.ended.as_ref().and_then(gpui::WeakEntity::upgrade).is_some_and(|t| t.read(cx).has_exited())
     }
 
     /// Watch an agent's terminal: its end finishes the agent's run (account switches, handoffs), and a stop ends it.
@@ -783,7 +819,12 @@ impl Workbench {
         let state = &mut self.chrome.agents;
         let Some(running) = state.running.take() else { return };
         // It is a plain terminal from now on: saved without the agent.
+        if let Some(terminal) = state.terminal.clone() {
+            state.ended = Some(terminal.downgrade());
+            terminal.update(cx, |t, _| t.set_saved_agent(None));
+        }
         self.persist_terminals(cx);
+        self.persist_moved_terminals(cx);
         let state = &mut self.chrome.agents;
         let conversation = running.conversation;
         state.stopping = false;
@@ -955,6 +996,8 @@ impl Workbench {
             (provider == Provider::Antigravity && provider.uses_local_profiles()).then(|| AntigravityRun::Session(project.antigravity_accounts(), profile));
         let observer = Self::observe_agent_terminal(term, window, cx);
         let history = Some(Self::watch_agent_history(&project, profile, mode, agent.session_id.as_deref(), cx));
+        // Its id not known yet: one that appears after the sessions listed now is its own.
+        let known_sessions = if provider != Provider::Claude && agent.session_id.is_none() { NewSession::Seed } else { NewSession::Off };
         let root = self.active_root(cx);
         let count = stored_profile_count(self.persist.state.as_ref(), provider).max(profile + 1);
         let state = &mut self.chrome.agents;
@@ -970,7 +1013,7 @@ impl Workbench {
         state.sessions.clear();
         state.recoverable.clear();
         state.message = None;
-        state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation: true, known_sessions: None, antigravity });
+        state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation: true, known_sessions, antigravity });
         state.terminal = Some(term.clone());
         self.load_agent_pins();
         self.refresh_agent_sessions(cx);
@@ -1061,17 +1104,93 @@ impl Workbench {
 #[test]
 fn two_codex_sessions_started_at_once_take_neither_id() {
     let rows = |ids: &[&str]| ids.iter().map(|id| Session { id: (*id).into(), title: String::new(), path: None }).collect::<Vec<_>>();
-    let start = || Some(HashSet::from(["old".to_owned()]));
+    let start = || NewSession::Known(HashSet::from(["old".to_owned()]));
     // Each of two agents (two windows, the same account and folder) sees both new sessions: neither takes one.
-    let (mut known, mut selected) = (start(), None);
-    assert!(!started_session(&mut known, &mut selected, &rows(&["old"])), "nothing new yet");
-    assert!(known.is_some(), "still looking");
-    assert!(!started_session(&mut known, &mut selected, &rows(&["mine", "theirs", "old"])));
-    assert_eq!((known, selected), (None, None), "the search ends without an id");
+    let (mut watch, mut selected) = (start(), None);
+    assert!(!started_session(&mut watch, &mut selected, &rows(&["old"])), "nothing new yet");
+    assert!(matches!(watch, NewSession::Known(_)), "still looking");
+    assert!(!started_session(&mut watch, &mut selected, &rows(&["mine", "theirs", "old"])));
+    assert!(matches!(watch, NewSession::Off) && selected.is_none(), "the search ends without an id");
     // Alone, the new session is the agent's.
-    let (mut known, mut selected) = (start(), None);
-    assert!(started_session(&mut known, &mut selected, &rows(&["mine", "old"])));
-    assert_eq!((known, selected.as_deref()), (None, Some("mine")));
+    let (mut watch, mut selected) = (start(), None);
+    assert!(started_session(&mut watch, &mut selected, &rows(&["mine", "old"])));
+    assert!(matches!(watch, NewSession::Off) && selected.as_deref() == Some("mine"));
+}
+
+/// An agent taken back after a restart before its id was known: the sessions listed first are the ones it did not start
+/// (those made while the app was away stay unknown), and the one that appears after them is its own.
+#[cfg(test)]
+#[test]
+fn a_taken_back_agent_finds_a_session_it_starts_later() {
+    let rows = |ids: &[&str]| ids.iter().map(|id| Session { id: (*id).into(), title: String::new(), path: None }).collect::<Vec<_>>();
+    let (mut watch, mut selected) = (NewSession::Seed, None);
+    assert!(!started_session(&mut watch, &mut selected, &rows(&["old", "while-away"])), "the first list only sets what is known");
+    assert!(started_session(&mut watch, &mut selected, &rows(&["mine", "old", "while-away"])));
+    assert_eq!(selected.as_deref(), Some("mine"));
+}
+
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn a_codex_agent_taken_back_without_an_id_looks_for_it(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("agent-seed-data");
+    let dir = crate::qa_workbench_tests::project("agent-seed");
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.new_terminal_launch(None, Launch::default(), window, cx);
+        let term = wb.terminals[0].clone();
+        let agent = AgentRef { provider: "codex".into(), profile: 0, mode: "private".into(), session_id: None };
+        wb.reattach_agent(&term, &agent, Some(&ui::local_path(&dir)), window, cx);
+        let run = wb.chrome.agents.running.as_ref().expect("the window's agent again");
+        assert!(matches!(run.known_sessions, NewSession::Seed));
+    });
+}
+
+/// At the terminal limit, switching the running agent's account (shared history) starts it again on the other account, in
+/// place of its ended terminal, as before there was a limit.
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn an_account_switch_at_the_terminal_limit_starts_the_agent_again(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("agent-switch-limit-data");
+    let dir = crate::qa_workbench_tests::project("agent-switch-limit");
+    let cli = data.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        // Output-only terminals fill the limit without starting processes.
+        for _ in 1..crate::terminal_session::MAX_TERMINALS {
+            let host = wb.remote.host.clone();
+            let term = cx.new(|cx| TerminalView::output_only(host, "output".into(), cx));
+            wb.terminals.push(term);
+        }
+        wb.open_agents(cx);
+        wb.select_agent_history(HistoryMode::Shared, cx);
+        wb.chrome.agents.test_cli = Some(cli.clone());
+        wb.launch_test_agent(cli.clone(), window, cx);
+        assert_eq!(wb.terminals.len(), crate::terminal_session::MAX_TERMINALS);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs", |cx| {
+        wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some()))
+    });
+    // The conversation is in the shared history, so the other account can continue it.
+    wb.update(cx, |wb, _| {
+        let state = &wb.chrome.agents;
+        let id = state.selected.clone().unwrap();
+        let transcript = state.project.as_ref().unwrap().watch_paths(0, HistoryMode::Shared, Some(&id))[1].1.clone();
+        std::fs::write(transcript, "").unwrap();
+    });
+    // What the confirmed "Switch account" question does.
+    wb.update(cx, |wb, cx| {
+        wb.chrome.agents.switch_to = Some(1);
+        wb.stop_agent_terminal(cx);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs again on the other account", |cx| {
+        wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_some() && wb.chrome.agents.profile == 1)
+    });
 }
 
 /// At the terminal limit, an agent started again (an account switch, a handoff) takes the place of its own ended terminal.
@@ -1087,8 +1206,11 @@ fn an_agent_started_again_at_the_limit_takes_its_ended_terminals_place(cx: &mut 
     wb.update(cx, |wb, _| wb.set_data_dir(data));
     crate::qa_workbench_tests::open(&wb, &dir, cx);
     wb.update_in(cx, |wb, window, cx| {
+        // Output-only terminals fill the limit without starting processes.
         for _ in 1..crate::terminal_session::MAX_TERMINALS {
-            wb.new_terminal_launch(None, Launch::default(), window, cx);
+            let host = wb.remote.host.clone();
+            let term = cx.new(|cx| TerminalView::output_only(host, "output".into(), cx));
+            wb.terminals.push(term);
         }
         wb.open_agents(cx);
         wb.launch_test_agent(cli.clone(), window, cx);

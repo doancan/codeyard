@@ -132,7 +132,7 @@ impl Workbench {
             let color = t.color.clone().filter(|c| crate::terminal_profiles::COLORS.contains(&c.as_str()));
             let icon = t.icon.clone().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
             // An agent's folder is its project (its lock and history): where it started, not where it is now.
-            let agent = self.agent_ref_for(term).and_then(crate::terminal_session::AgentRef::sanitized);
+            let agent = self.agent_ref_for(term).or_else(|| t.saved_agent().cloned()).and_then(crate::terminal_session::AgentRef::sanitized);
             let cwd = fits(if agent.is_some() { t.start_dir() } else { t.live_cwd().or_else(|| t.start_dir()) }, MAX_CWD);
             let token = t.token().cloned();
             terminals.push(SavedTerminal { place, title: fits(t.fixed_title(), MAX_TITLE), color, icon, cwd, token, agent });
