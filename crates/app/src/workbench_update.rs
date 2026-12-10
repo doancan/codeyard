@@ -1274,6 +1274,8 @@ impl Workbench {
             return false;
         }
         // The daemon the windows' terminals run on: the new version ends it once it has revived them on its own (another protocol).
+        // One pid: every window of a run picks its daemon the same way, so they share one; a window that somehow ran on a second
+        // daemon is not named, and that daemon simply ends when its sessions expire.
         let me = self.window_handle;
         let old_daemon_pid = self.terminal_daemon_pid().or_else(|| {
             let others = cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>());

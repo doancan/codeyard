@@ -320,6 +320,10 @@ ran before is started or typed again, and the shell simply starts again without 
 it starts in the workspace folder and says so. `"terminal.persistentScrollback": 1000` also keeps the last lines of each
 terminal's history (plain text, with colors and control sequences removed) and shows them above that line; it is 0 (off) by
 default, because history can contain secrets. "Terminal: Clear Saved Terminal History" removes the saved history now.
+After an update that changes the terminal protocol (the new version cannot talk to the old terminal daemon), the
+terminals come back on a daemon of the new version: agents resume their conversation, and once every project has come back
+the old daemon is ended, so programs that were running in plain terminals are ended (the terminals start as new shells).
+An update that keeps the protocol takes the same shells and agents back, still running.
 Environment variables from terminal profiles are not saved. Task and test output terminals are not restored. Over SSH, a
 dropped connection reconnects to the shells that are still running on the server (they are not restarted).
 

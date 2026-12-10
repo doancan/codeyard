@@ -891,27 +891,11 @@ fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
     let dir = crate::qa_workbench_tests::project("termd-old");
     let other = crate::qa_workbench_tests::project("termd-old-other");
     let (ours, _) = daemon_with_registry("old-ours");
-    // The old version's daemon: a process of its own (the real one), beside ours.
-    let old_sock = ours.with_file_name(agent::daemon::socket_name(proto::VERSION - 1));
-    let old = std::process::Command::new(crate::test_sshd::agents_dir().expect("codeyard-agent is built").join("codeyard-agent"))
-        .arg("--daemon")
-        .arg(&old_sock)
-        .spawn()
-        .unwrap();
-    // Ended with the test whatever happens (a failed assertion never leaves it running).
-    struct Ends(std::process::Child);
-    impl Drop for Ends {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let mut old = Ends(old);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while agent::daemon::connect(&old_sock).is_err() {
-        assert!(std::time::Instant::now() < deadline, "the old daemon did not start");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    // The old version's daemon: a process of its own that refuses our protocol on its socket beside ours. The last run's
+    // terminals are kept on a socket of its own elsewhere (this version could not reach them through the refusing one).
+    let refusing = ours.with_file_name(agent::daemon::socket_name(proto::VERSION + 1));
+    let old_sock = old_daemon_dir("old").join(agent::daemon::socket_name(proto::VERSION));
+    let mut old = old_daemon_process(&old_sock, Some(&refusing));
     let running = |old: &mut Ends| old.0.try_wait().unwrap().is_none();
     let cli = home.join("fake-agent");
     let pids = dir.join("agent-pids");
@@ -987,4 +971,137 @@ fn the_unversioned_socket_is_looked_for_beside_ours() {
     let s = Sockets::beside(ours.clone());
     assert_eq!((s.ours, s.legacy), (ours, Some(std::path::PathBuf::from("/state/terminals/d.sock"))));
     assert_eq!(Sockets::beside("/x/d.sock".into()).legacy, None, "never itself");
+}
+
+/// A test's old daemon process, ended with the test whatever happens (a failed assertion never leaves it running).
+struct Ends(std::process::Child);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn old_daemon_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("codeyard-app-termd-olddir-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn wait_listening(sock: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while agent::daemon::connect(sock).is_err() {
+        assert!(std::time::Instant::now() < deadline, "nothing listens on {}", sock.display());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// An old version's daemon in a process of its own (this test binary, running `old_daemon_process_main`): a terminal daemon
+/// on `sock`, and with `refusing` a socket on which it answers every hello with a version mismatch, as a daemon of another
+/// protocol does.
+fn old_daemon_process(sock: &std::path::Path, refusing: Option<&std::path::Path>) -> Ends {
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args(["workbench::term_daemon_glue::tests::old_daemon_process_main", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("CODEYARD_TEST_OLD_DAEMON", sock)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Some(refusing) = refusing {
+        cmd.env("CODEYARD_TEST_OLD_DAEMON_REFUSING", refusing);
+    }
+    let old = Ends(cmd.spawn().unwrap());
+    wait_listening(sock);
+    if let Some(refusing) = refusing {
+        wait_listening(refusing);
+    }
+    old
+}
+
+/// Not a test: the body of [`old_daemon_process`] (does nothing when run without its variables).
+#[test]
+#[ignore]
+fn old_daemon_process_main() {
+    let Some(sock) = std::env::var_os("CODEYARD_TEST_OLD_DAEMON") else { return };
+    if let Some(refusing) = std::env::var_os("CODEYARD_TEST_OLD_DAEMON_REFUSING") {
+        mismatching_daemon(std::path::Path::new(&refusing), || {});
+    }
+    let _ = agent::daemon::run(std::path::Path::new(&sock));
+}
+
+/// A daemon that answers on a socket beside ours with our own protocol is the daemon of a version this one can talk to: its
+/// pid in a handover never makes it end, even when every project came back elsewhere.
+#[gpui::test]
+fn a_daemon_that_speaks_our_protocol_is_never_ended(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-same-home");
+    let dir = crate::qa_workbench_tests::project("termd-same");
+    let (ours, _) = daemon_with_registry("same-ours");
+    let beside = ours.with_file_name(agent::daemon::socket_name(proto::VERSION - 1));
+    let mut old = old_daemon_process(&beside, None);
+    cx.update(|cx| crate::update_restart::old_daemon::arm(Some(old.0.id()), vec![ui::local_path(&dir)], cx));
+    let (_wb, vcx) = window(cx, &home, &dir, &ours);
+    wait_ticking(vcx, "the project restored", |cx| cx.update(|_, cx| crate::update_restart::old_daemon::pid_for_test(cx)).is_none());
+    for _ in 0..20 {
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(old.0.try_wait().unwrap().is_none(), "a daemon of our protocol is left alone");
+}
+
+/// The unversioned socket answers but its daemon fails the handshake (it closes, stalls or says something else): the
+/// window runs its terminals without a daemon this time instead of starting a second one, so sessions are never split
+/// between two daemons.
+#[gpui::test]
+fn a_legacy_daemon_that_fails_its_handshake_starts_no_second_daemon(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-legacy-fail-home");
+    let dir = crate::qa_workbench_tests::project("termd-legacy-fail");
+    let base = old_daemon_dir("legacy-fail");
+    let (legacy, ours) = (base.join(agent::daemon::LEGACY_SOCKET), base.join(agent::daemon::socket_name(proto::VERSION)));
+    std::fs::create_dir_all(&base).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&legacy).unwrap();
+    // What a wrongly started daemon of ours would be, started once the window has reached the legacy one.
+    let registry = std::sync::Arc::new(agent::daemon::Registry::default());
+    let (ours2, shared) = (ours.clone(), registry.clone());
+    std::thread::spawn(move || {
+        let mut started = false;
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            if !std::mem::replace(&mut started, true) {
+                let (sock, shared) = (ours2.clone(), shared.clone());
+                std::thread::spawn(move || agent::daemon::run_with(&sock, shared));
+                wait_listening(&ours2);
+            }
+            drop(stream); // the handshake fails: the connection closes without an answer
+        }
+    });
+    let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+    restore_on(cx);
+    wb.update(cx, |wb, _| wb.use_terminal_daemons_for_test(ours.clone(), legacy.clone()));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wait_ticking(cx, "the restore is over", |cx| wb.read_with(cx, |wb, _| !wb.persist.term_restoring));
+    assert!(wb.read_with(cx, |wb, _| wb.persist.term_daemon.is_none()), "no daemon this time");
+    assert!(!registry.any_attached(), "no session on a second daemon of ours");
+}
+
+/// Our daemon runs, but the window's saved session (its live shell) is on the unversioned daemon: it is found there instead
+/// of a new empty session on ours.
+#[gpui::test]
+fn a_saved_session_on_the_unversioned_daemon_is_found_while_ours_runs(cx: &mut gpui::TestAppContext) {
+    let home = crate::qa_workbench_tests::fresh("termd-both-home");
+    let dir = crate::qa_workbench_tests::project("termd-both");
+    let (legacy, legacy_registry) = daemon_with_registry("both");
+    let ours = legacy.with_file_name(agent::daemon::socket_name(proto::VERSION));
+    let registry = std::sync::Arc::new(agent::daemon::Registry::default());
+    let (sock, shared) = (ours.clone(), registry.clone());
+    std::thread::spawn(move || agent::daemon::run_with(&sock, shared));
+    wait_listening(&ours);
+    let first = {
+        let (wb, vcx, pid) = window_with_terminal(cx, &home, &dir, &legacy, "pid-1");
+        quit(wb, vcx);
+        wait_for_detach(&legacy_registry);
+        pid
+    };
+    let (wb, cx) = versioned_window(cx, &home, &dir, &ours, &legacy);
+    wait_ticking(cx, "the terminal taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+    assert_eq!(shell_pid(&wb, cx, &dir.join("pid-2")), first, "the same shell, from the unversioned daemon");
+    assert!(!registry.any_attached(), "the empty session opened on ours is let go");
 }

@@ -11,7 +11,8 @@
 //! - an agent could not be started again on its conversation (it became a plain shell): the old one is the only copy;
 //! - a window runs its terminals without a daemon, or on the old daemon itself (the same protocol: it took them back);
 //! - the pid is this process, or no socket of the terminal daemons answers from it (it has ended and the pid may be
-//!   another program's now).
+//!   another program's now);
+//! - it answers there with our own protocol: then it is a daemon this version could have used, not the old one.
 //!
 //! Plain shells revived as new shells end with it, with whatever ran in their foreground: that daemon could not be
 //! reached by this version anyway.
@@ -108,7 +109,8 @@ fn verdict(pid: Option<u32>, lost: bool, ours: &[Option<u32>], me: u32) -> Optio
     (!lost && reached).then_some(pid)
 }
 
-/// SIGTERM to `pid` if a terminal daemon's socket in `dirs` is answered by it (so it is still that daemon).
+/// SIGTERM to `pid` if it answers on a terminal daemon's socket in `dirs` (so it is still that daemon) and refuses our
+/// protocol there. A daemon this version can talk to is never ended: its terminals were not revived elsewhere.
 #[cfg(unix)]
 fn end(pid: u32, dirs: &[PathBuf]) {
     let sockets = dirs
@@ -118,20 +120,34 @@ fn end(pid: u32, dirs: &[PathBuf]) {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('d') && n.ends_with(".sock")));
-    let mut daemon = false;
     for socket in sockets {
-        if agent::daemon::connect(&socket).ok().and_then(|s| agent::daemon::peer_pid(&s)) == Some(pid) {
-            daemon = true;
-            break;
+        let Some(stream) = agent::daemon::connect(&socket).ok().filter(|s| agent::daemon::peer_pid(s) == Some(pid)) else { continue };
+        if !refuses_our_protocol(&stream) {
+            crate::diagnostics::log::warn("terminal", format_args!("the old terminal daemon ({pid}) speaks this protocol; left alone"));
+            return;
         }
-    }
-    if !daemon {
-        crate::diagnostics::log::warn("terminal", format_args!("the old terminal daemon ({pid}) has no socket any more; left alone"));
+        let Ok(raw) = libc::pid_t::try_from(pid) else { return };
+        // SAFETY: kill takes plain integers; `raw` answers on a terminal daemon socket (the connection is still held, so it
+        // has not been replaced meanwhile) and refused our protocol there.
+        unsafe { libc::kill(raw, libc::SIGTERM) };
+        drop(stream);
         return;
     }
-    let Ok(raw) = libc::pid_t::try_from(pid) else { return };
-    // SAFETY: kill takes plain integers; `raw` was checked above to be the process answering on a terminal daemon socket.
-    unsafe { libc::kill(raw, libc::SIGTERM) };
+    crate::diagnostics::log::warn("terminal", format_args!("the old terminal daemon ({pid}) has no socket any more; left alone"));
+}
+
+/// Whether the daemon on `stream` answers our hello with a version mismatch (anything else, or no answer within two
+/// seconds: it does not).
+#[cfg(unix)]
+fn refuses_our_protocol(stream: &std::os::unix::net::UnixStream) -> bool {
+    let Ok(mut w) = stream.try_clone() else { return false };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let hello = proto::Request::Hello { client_version: proto::VERSION, session: None };
+    if proto::write_frame(&mut w, &proto::Frame { id: 1, body: hello }).is_err() {
+        return false;
+    }
+    let mut r = std::io::BufReader::new(stream);
+    matches!(proto::read_frame::<proto::Response>(&mut r), Ok(Some(proto::Frame { body: proto::Response::Error(proto::Error::VersionMismatch { .. }), .. })))
 }
 
 /// No old daemon is ended on other systems: their daemon's pipe name is not versioned.

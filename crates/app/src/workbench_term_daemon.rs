@@ -134,6 +134,8 @@ struct Taken {
     in_use: bool,
     /// The pid of the daemon on the unversioned socket that refused this protocol: the old one, ended after the revive.
     mismatched: Option<u32>,
+    /// The daemon still had the session.
+    resumed: bool,
 }
 
 /// Why a session could not be opened.
@@ -178,22 +180,38 @@ fn take_session(sockets: &Sockets, session: String, tokens: &[(Slot, SavedPty)],
     // Without an unversioned socket to fall back to (Windows, tests), ours is connected to (or started) at once, as before.
     let ours = sockets.legacy.as_ref().and_then(|_| connect(&sockets.ours, false));
     let mut mismatched = None;
+    // Ours is started only when nothing listens on the unversioned socket or its daemon speaks another protocol. One that
+    // answered and then failed (slow, closed, something else) may hold the terminals: this window does without a daemon
+    // this time rather than split its sessions between two daemons.
     if ours.is_none()
+        && let Some(legacy) = &sockets.legacy
+        && let Some(conn) = connect(legacy, false)
+    {
+        match attach(Some(conn), legacy, &session, tokens, workspace) {
+            Ok(taken) => return Ok(taken),
+            Err(Refused::Mismatch(pid)) => mismatched = pid,
+            Err(e) => return Err(e),
+        }
+    }
+    let taken = match attach(ours.or_else(|| connect(&sockets.ours, true)), &sockets.ours, &session, tokens, workspace) {
+        Ok(taken) => taken,
+        Err(Refused::Mismatch(_)) => return Err(Refused::Failed),
+        Err(e) => return Err(e),
+    };
+    // Ours runs but does not have the saved session: it may be on the unversioned daemon (one of our protocol that ours was
+    // started beside). Taken back there, the empty session just opened on ours ends (it is dropped); else the one opened there.
+    if !taken.resumed
+        && !tokens.is_empty()
+        && mismatched.is_none()
         && let Some(legacy) = &sockets.legacy
     {
         match attach(connect(legacy, false), legacy, &session, tokens, workspace) {
-            Ok(taken) => return Ok(taken),
+            Ok(there) if there.resumed => return Ok(there),
             Err(Refused::InUse) => return Err(Refused::InUse),
-            Err(Refused::Mismatch(pid)) => mismatched = pid,
-            Err(Refused::Failed) => {}
+            _ => {}
         }
     }
-    let ours = ours.or_else(|| connect(&sockets.ours, true));
-    match attach(ours, &sockets.ours, &session, tokens, workspace) {
-        Ok(taken) => Ok(Taken { mismatched, ..taken }),
-        Err(Refused::Mismatch(_)) => Err(Refused::Failed),
-        Err(e) => Err(e),
-    }
+    Ok(Taken { mismatched, ..taken })
 }
 
 /// Open or take back `session` over `conn` (to the daemon on `socket`).
@@ -208,7 +226,7 @@ fn attach(conn: Option<Conn>, socket: &std::path::Path, session: &str, tokens: &
     let host = Arc::new(host);
     let back = if resumed { adopt_all(host.as_ref(), tokens) } else { Vec::new() };
     let daemon = TermDaemon { host, session: session.to_string(), workspace, pid, socket: socket.to_path_buf(), keep: false };
-    Ok(Taken { daemon: Some(daemon), back, in_use: false, mismatched: None })
+    Ok(Taken { daemon: Some(daemon), back, in_use: false, mismatched: None, resumed })
 }
 
 /// A connection to a daemon: its transport, what ends it at once, and the daemon's pid.
@@ -411,31 +429,31 @@ impl Workbench {
             .filter_map(|(ix, t)| Some((Slot::Panel(ix), t.token.clone()?)))
             .chain(moved.into_iter().map(|(ix, t)| (Slot::Moved(ix), t)))
             .collect();
-        let taking = if let Some(socket) = self.terminal_daemon_for(cx) {
-            // The local daemon: the saved session unless another window of this app already has it.
-            self.persist.term_daemon = None;
-            let session = saved.session.clone().filter(|s| claim(s));
-            let tokens = if session.is_some() { tokens } else { Vec::new() };
-            Some(cx.background_executor().spawn(async move {
-                let taken = open_session(&socket, session, &tokens, ws);
-                if let Some(d) = taken.as_ref().and_then(|t| t.daemon.as_ref()) {
-                    d.host.keep_for(keep_secs);
-                }
-                taken
-            }))
-        } else if self.remote.host.is_remote() && self.remote.host.session().is_some() {
-            // An SSH folder: its connection resumed the saved session if it could; take its terminals back on it.
-            let host = self.remote.host.clone();
-            host.keep_for(keep_secs);
-            let ours = saved.session.is_some() && saved.session == host.session();
-            let tokens = if ours { tokens } else { Vec::new() };
-            Some(
-                cx.background_executor()
-                    .spawn(async move { Some(Taken { daemon: None, back: adopt_all(host.as_ref(), &tokens), in_use: false, mismatched: None }) }),
-            )
-        } else {
-            None
-        };
+        let taking =
+            if let Some(socket) = self.terminal_daemon_for(cx) {
+                // The local daemon: the saved session unless another window of this app already has it.
+                self.persist.term_daemon = None;
+                let session = saved.session.clone().filter(|s| claim(s));
+                let tokens = if session.is_some() { tokens } else { Vec::new() };
+                Some(cx.background_executor().spawn(async move {
+                    let taken = open_session(&socket, session, &tokens, ws);
+                    if let Some(d) = taken.as_ref().and_then(|t| t.daemon.as_ref()) {
+                        d.host.keep_for(keep_secs);
+                    }
+                    taken
+                }))
+            } else if self.remote.host.is_remote() && self.remote.host.session().is_some() {
+                // An SSH folder: its connection resumed the saved session if it could; take its terminals back on it.
+                let host = self.remote.host.clone();
+                host.keep_for(keep_secs);
+                let ours = saved.session.is_some() && saved.session == host.session();
+                let tokens = if ours { tokens } else { Vec::new() };
+                Some(cx.background_executor().spawn(async move {
+                    Some(Taken { daemon: None, back: adopt_all(host.as_ref(), &tokens), in_use: false, mismatched: None, resumed: false })
+                }))
+            } else {
+                None
+            };
         self.persist.term_restoring = taking.is_some();
         self.persist.panel_restoring = true;
         let host = self.remote.host.clone();
