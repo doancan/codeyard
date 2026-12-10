@@ -492,7 +492,7 @@ impl TerminalView {
                         cx.write_to_clipboard(ClipboardItem::new_string(s))
                     }
                 }
-                TermEvent::Bell => self.ask_attention(None),
+                TermEvent::Bell => self.on_bell(),
                 _ => {}
             }
         }

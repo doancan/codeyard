@@ -11,7 +11,10 @@ use super::*;
 use crate::agent_accounts::Limits;
 use crate::agent_limits;
 use crate::i18n::{t, tf};
-use crate::terminal::{Activity, Finished};
+use crate::terminal::TerminalView;
+
+pub(super) use super::project_status::{Link, Status};
+use super::project_status::{TermSnapshot, project_status};
 
 /// The most projects the rail lists (the limit an update restart already reopens).
 pub(super) const MAX_PROJECTS: usize = 32;
@@ -71,28 +74,7 @@ struct Layout {
 struct Seen(std::collections::HashMap<gpui::WindowId, Status>, usize);
 impl gpui::Global for Seen {}
 
-/// What a project needs from the person, most urgent first.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum Status {
-    /// A program waits for an answer (the bell or a notification).
-    Attention,
-    /// The tool printed a usage-limit message.
-    Limit,
-    /// The launcher's session ended with an error (it crashed, ran out of memory, the connection dropped).
-    Failed,
-    /// A command or the agent launcher's session runs.
-    Running,
-    /// The launcher's session ended.
-    Done,
-    /// At the prompt, or no terminal.
-    Idle,
-}
-
 impl Status {
-    pub(super) fn needs_you(self) -> bool {
-        matches!(self, Self::Attention | Self::Limit | Self::Failed)
-    }
-
     pub(super) fn label(self) -> SharedString {
         match self {
             Self::Attention => t("Needs you").into(),
@@ -117,23 +99,15 @@ impl Status {
     }
 }
 
-/// The status of a project from its main terminal. `launcher` is whether that terminal is the agent launcher's session.
-pub(super) fn status_of(exited: bool, failed: bool, limit: bool, unseen: Option<Finished>, activity: &Activity, launcher: bool) -> Status {
-    if exited {
-        return match (launcher, failed) {
-            (false, _) => Status::Idle,
-            (true, true) => Status::Failed,
-            (true, false) => Status::Done,
-        };
-    }
-    if limit {
-        Status::Limit
-    } else if unseen == Some(Finished::Attention) {
-        Status::Attention
-    } else if launcher || matches!(activity, Activity::Running(_)) {
-        Status::Running
-    } else {
-        Status::Idle
+/// What the status reads from `term`. `launcher`: it is the agent launcher's session.
+fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
+    TermSnapshot {
+        exited: term.has_exited(),
+        exit_code: term.exit_code(),
+        launcher,
+        unseen: term.unseen_finish(),
+        activity: term.activity(),
+        quiet_for: term.last_output_at().map(|at| at.elapsed()),
     }
 }
 
@@ -157,12 +131,6 @@ pub(super) struct Project {
     limit: Option<(String, u32, Option<String>)>,
     /// The SSH connection when it is not up: being made, being made again, or failed (with why).
     link: Option<Link>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Link {
-    Connecting,
-    Lost(String),
 }
 
 /// The last row with text.
@@ -309,8 +277,8 @@ impl Workbench {
         let launcher = self.agent_terminal();
         let summary = launcher.as_ref().and_then(|_| self.agent_summary());
         let main = launcher.clone().or_else(|| self.terminals.first().cloned());
-        let (mut status, last, limit) = match &main {
-            None => (Status::Idle, String::new(), None),
+        let (limited, last, limit) = match &main {
+            None => (false, String::new(), None),
             Some(main) => {
                 let main = main.read(cx);
                 let rows = main.a11y_view().0;
@@ -323,26 +291,23 @@ impl Workbench {
                 let marked = summary.as_ref().is_some_and(|agent| {
                     cx.try_global::<Limits>().is_some_and(|limits| limits.limited(agent.provider.key(), agent.profile, now_secs()).is_some())
                 });
-                let failed = main.exit_code() != Some(0);
-                let status = status_of(main.has_exited(), failed, limit.is_some() || marked, main.unseen_finish(), &main.activity(), launcher.is_some());
+                // A session that ended has no limit to wait for.
+                let limited = !main.has_exited() && (limit.is_some() || marked);
                 let limit = limit.zip(summary.as_ref()).map(|(limit, agent)| (agent.provider.key().to_string(), agent.profile, limit.resets));
-                (status, last_line(&rows), limit)
+                (limited, last_line(&rows), limit)
             }
         };
-        // A dev server or a watcher in another tab counts too: the project shows the most urgent of its terminals.
-        let mut urgent_tab = None;
-        for (ix, term) in self.terminals.iter().enumerate() {
-            let term = term.read(cx);
-            if term.has_exited() {
-                continue;
-            }
-            if term.unseen_finish() == Some(Finished::Attention) {
-                urgent_tab.get_or_insert(ix);
-                status = status.min(Status::Attention);
-            } else if matches!(term.activity(), Activity::Running(_)) {
-                status = status.min(Status::Running);
-            }
-        }
+        let link = match &self.remote.conn {
+            Conn::Connecting { .. } | Conn::Reconnecting { .. } => Some(Link::Connecting),
+            Conn::Failed { message, .. } => Some(Link::Lost(message.to_string())),
+            Conn::Local | Conn::Connected { .. } => None,
+        };
+        // Every terminal counts, a dev server or a watcher in another tab as much as the agent. The launcher's session comes
+        // after the panel's tabs, so an urgent index past them is not a tab to show.
+        let terms: Vec<TermSnapshot> =
+            self.terminals.iter().map(|t| snapshot(t.read(cx), false)).chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true))).collect();
+        let (status, urgent) = project_status(&terms, link.as_ref(), limited);
+        let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
         Project {
             id,
             name: self.roots.primary.read(cx).root().map(|r| ui::file_name(r).to_string()).unwrap_or_else(|| match self.conn_alias() {
@@ -359,11 +324,7 @@ impl Workbench {
             key: self.workspace_key(cx),
             urgent_tab,
             limit,
-            link: match &self.remote.conn {
-                Conn::Connecting { .. } | Conn::Reconnecting { .. } => Some(Link::Connecting),
-                Conn::Failed { message, .. } => Some(Link::Lost(message.to_string())),
-                Conn::Local | Conn::Connected { .. } => None,
-            },
+            link,
         }
     }
 
@@ -1153,10 +1114,10 @@ mod tests {
 
     #[test]
     fn a_waiting_terminal_outranks_a_running_one() {
-        assert_eq!(status_of(false, false, false, Some(Finished::Attention), &Activity::Idle, true), Status::Attention);
-        assert_eq!(status_of(false, false, true, None, &Activity::Idle, true), Status::Limit);
-        assert_eq!(status_of(true, true, false, None, &Activity::Idle, true), Status::Failed);
-        assert_eq!(status_of(true, true, false, None, &Activity::Idle, false), Status::Idle, "a plain shell that ended is not a failure");
+        use crate::terminal::{Activity, Finished};
+        let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None };
+        let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
+        assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
         assert!(Status::Attention < Status::Running);
     }
 }
