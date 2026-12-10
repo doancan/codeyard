@@ -506,6 +506,7 @@ actions!(
         GitPullFrom,
         GitPushTo,
         GitFetchAll,
+        GitToggleAutoPull,
         GitCommitSignedOff,
         GitAddCoAuthor,
         GitAutosquash,

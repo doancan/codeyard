@@ -386,6 +386,7 @@ registry! {
     "git.pullFrom" => wb::GitPullFrom,
     "git.pushTo" => wb::GitPushTo,
     "git.fetchAll" => wb::GitFetchAll,
+    "git.toggleAutoPull" => wb::GitToggleAutoPull,
     "git.commitSignedOff" => wb::GitCommitSignedOff,
     "git.addCoAuthor" => wb::GitAddCoAuthor,
     "git.autosquash" => wb::GitAutosquash,

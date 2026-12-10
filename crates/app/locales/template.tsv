@@ -1275,6 +1275,7 @@ Docker: {}
 Docker: {}. Check Output and verify that the selected engine is running.	
 Docker: {}. Check Output. Dev Container creation requires the separately installed Dev Container CLI.	
 Documentation: {}	
+Don't Ask Again	
 Don't Keep	
 Don't Save	
 Don't Trust	
@@ -1814,6 +1815,7 @@ Git: Stash (Include Untracked)
 Git: Stash Staged Changes	
 Git: Stash with Name…	
 Git: Sync	
+Git: Toggle Auto Pull	
 Git: Undo Last Commit	
 Git: View File History	
 GitHub did not accept Codeyard's sign-in: run `gh auth login` in a terminal, then try again.	
@@ -2578,7 +2580,6 @@ Not installed; open setup instructions
 Not now	
 Not paused	
 Not present	
-Not pulled yet. Sync brings it in.	
 Not pushed yet. Sync sends it.	
 Not saved: {0} (U+{1}) cannot be written in {2}. Remove it, or save a copy as UTF-8.	
 Not saved: {0} cannot be written in {1}.	
@@ -2960,9 +2961,11 @@ Published to {}
 Publishing branch…	
 Pull	
 Pull (Rebase)	
+Pull Automatically	
 Pull Requests: Show…	
 Pull again	
 Pull also fetches all tags	
+Pull automatically when others push? Only a branch with no commits or changes of its own is moved.	
 Pull failed: {}	
 Pull from…	
 Pull has conflicts: resolve them in Source Control (or Git: Abort Merge)	

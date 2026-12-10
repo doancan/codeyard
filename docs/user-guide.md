@@ -586,8 +586,8 @@ columns), one line per commit: message, author and the most important branch/tag
 A line has the color of its branch, and the branch's label wears the same color, so a label and the line it names read as one: the
 checked-out branch is always the accent color, `main` (or `master`) and `develop` have a color of their own, any other name keeps the color
 it hashes to (and moves to the next free one if a line beside it has it), and a line without a name (a merged, deleted branch) takes the next free
-color. A commit that is only on this computer (not pushed yet) has an up arrow, the mirror image of the down arrow of one that is not pulled yet. Every row is only as wide as the branches running
-next to it, so history reads from the left edge and side branches step to the right. Commits the upstream has and your branch does not (fetched but not pulled yet) are faded, with a hollow node and a small arrow, while the commit you are on is highlighted; Sync pulls them and they become solid. The hover card and a screen reader's description of the row say "not pulled yet" too. Hover a commit
+color. A commit that is only on this computer (not pushed yet) has an up arrow and says so in its hover card. Every row is only as wide as the branches running
+next to it, so history reads from the left edge and side branches step to the right. Commits the upstream has and your branch does not (fetched but not pulled yet) are drawn faint, all at one level: their text, their hollow node and the lines that lead only to them, down to the line into the commit you are on. The lines of your own history stay full where they pass them, so a local branch is never broken up by them. Sync pulls them and they become solid. A screen reader's description of the row says "not pulled yet". Hover a commit
 (the card is read while the pointer rests, so it opens complete and fades in) for a short card with its author, date, the start of its message, labels, hash (and a merge's parents) and how much it
 changed: the number of files and the added and removed lines (a merge shows what it brought in against its first parent).
 The card does not list files, so it stays the same size however big the commit is. When the repository's `origin` is on
@@ -883,8 +883,8 @@ dependency). The format, plurals, quality bar, the template file and the command
 Messages from the app (a language server that did not start, a failed update, a Git error, a file that could not be
 saved) used to replace each other and vanish. Now every one is kept.
 
-- **Toasts.** An information message or a warning shows in the status bar for a few seconds; an error shows as a card at
-  the bottom right until you close it.
+- **Toasts.** An information message or a warning shows in the status bar for a few seconds; an error, or any message
+  with buttons, shows as a card at the bottom right (an error until you close it; a question until you answer it).
 - **The bell** at the right end of the status bar counts the warnings and errors you have not looked at yet, in red when
   one of them is an error. Information messages ("Copied", "Pushed") are kept in the list but never counted. Click the
   bell, or run *Notifications: Show*, to open the list.
@@ -893,8 +893,10 @@ saved) used to replace each other and vanish. Now every one is kept.
   a counter (`×3`) that moves to the top. Each row has **Copy** (the message and its details, such as a command's error
   output) and **Dismiss**; the header has **Do Not Disturb**, **Clear all** and **Close**. The list keeps the last 200
   messages and is empty again when you restart: nothing is saved to disk.
-- **Buttons on a message.** When there is something you can do about a message, its row has one button, and an error
-  card shows the same button: **Show in Folder** opens the file or folder in Finder or Explorer (the nearest folder that
+- **Buttons on a message.** When there is something you can do about a message, its row has a button (a question has
+  one per answer, each reached with Tab and pressed with Enter), and its card shows the same buttons. Pressing one runs it
+  and removes the message, except **Show in Folder**, **Open File** and **Retry**, which keep it until the problem is gone.
+  **Show in Folder** opens the file or folder in Finder or Explorer (the nearest folder that
   still exists when the path is gone), **Open File** opens a file in a tab (a `settings.jsonc` that does not parse opens at the line of the mistake), **Retry** runs the failed step again (save the
   file, write the setting, check for updates), and a few messages offer a command, such as *Check for Updates…*. A retry
   that works removes the old failure from the list; saving the file by hand does the same. Retry is careful: it never
@@ -1390,7 +1392,12 @@ folder opening or a repository coming on screen, whenever the window comes back 
 shows in the sync item's tooltip) and `"git.autoPull"` (`off` by default; `open` pulls once per repository and session, `always` after every fetch).
 An automatic pull is only ever a fast-forward and needs no `git.autofetch`: it waits (and the sync item's tooltip says why) while tracked files have
 changes, while the branch has commits the upstream does not, during a merge, rebase, cherry-pick or revert, and does nothing on a detached HEAD or a branch without an
-upstream. It never merges and never rebases; a notice says how many commits came in. `git.confirmSync`, `git.postCommitCommand` and `git.autoPull` are read from your
+upstream. The first time it waits for changes or commits of yours, a notice says so too (once, not after every fetch). It never merges and never rebases; a notice says how many commits came in.
+While `git.autoPull` is `off` and the branch has commits to pull and none of its own, a notice asks once per session, as a card with three buttons, whether to pull
+automatically when others push: **Pull Automatically** sets `git.autoPull` to `always` in your settings and pulls right away, **Not Now** asks again
+after the next start (closing the card with × is the same), **Don't Ask Again** never asks. The card stays until you answer, and later fetches do not
+ask again. **Pull Automatically** in the Source Control "…" menu (checked while it is on) and *Git: Toggle Auto Pull* turn it
+on and off; otherwise you keep pulling yourself. `git.confirmSync`, `git.postCommitCommand` and `git.autoPull` are read from your
 own settings only: a repository cannot turn the question on or off, make your commits push by themselves or move your branch.
 
 Four palette commands work with the hosting service and with patches. **Git: Copy Permalink** copies a link to the open

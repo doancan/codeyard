@@ -358,7 +358,8 @@ fn background_fetch_waits_for_its_period_and_for_a_front_trusted_idle_window(cx:
     tick(cx, 40);
     wait_ticking(cx, "the fetch", |cx| autofetched(&f) && !wb.read_with(cx, |wb, _| wb.sync_running_for_test()));
     wait_ticking(cx, "status shows it", |cx| status(&wb, cx).is_some_and(|s| s.behind == 1));
-    assert_eq!(notice(&wb, cx), "", "a background fetch is silent");
+    let said = notice(&wb, cx);
+    assert!(said.is_empty() || said.starts_with("Pull automatically when others push?"), "a background fetch is silent, but for the one-time question: {said}");
 
     // The gates, one at a time.
     let attempt = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, active: bool| wb.update(cx, |wb, cx| wb.autofetch_for_test(active, cx));
@@ -661,6 +662,13 @@ fn auto_pull_brings_in_what_others_pushed_and_nothing_else(cx: &mut TestAppConte
     wait_ticking(cx, "the note", |cx| wb.read_with(cx, |wb, _| wb.sync_tooltip_for_test()).contains("Automatic pull is waiting"));
     assert!(!f.dir.join("s.txt").exists());
     assert_eq!(std::fs::read_to_string(f.dir.join("r.txt")).unwrap(), "mine\n");
+    // Said once as a notice too, not after every fetch while the reason stays.
+    assert_eq!(notice(&wb, cx), "Automatic pull is waiting: tracked files have changes");
+    wb.update(cx, |wb, _| wb.dismiss_notice());
+    wait_ticking(cx, "idle", idle);
+    assert!(wb.update(cx, |wb, cx| wb.autofetch_for_test(true, cx)));
+    wait_ticking(cx, "fetched again", idle);
+    assert_eq!(notice(&wb, cx), "", "the same reason is not told twice");
     // Once the tree is clean it goes on, and the note goes.
     git_in(&f.dir, &["checkout", "--", "r.txt"]);
     wait_ticking(cx, "idle", idle);
@@ -675,6 +683,86 @@ fn auto_pull_brings_in_what_others_pushed_and_nothing_else(cx: &mut TestAppConte
     assert!(wb.update(cx, |wb, cx| wb.autofetch_for_test(true, cx)));
     wait_ticking(cx, "the note again", |cx| wb.read_with(cx, |wb, _| wb.sync_tooltip_for_test()).contains("has commits the upstream does not"));
     assert_eq!(git_in(&f.dir, &["rev-parse", "HEAD"]), before);
+}
+
+/// With automatic pull off, a notice asks once a session when commits to pull show up, with three buttons on its card. "Not Now"
+/// changes nothing and it is not asked again on the next fetch; "Pull Automatically" writes the setting and pulls at once; the
+/// "…" menu's toggle turns it off again; "Don't Ask Again" is kept for the next start.
+#[gpui::test]
+fn a_notice_offers_automatic_pull_once_and_the_menu_toggles_it(cx: &mut TestAppContext) {
+    const QUESTION: &str = "Pull automatically when others push? Only a branch with no commits or changes of its own is moved.";
+    let f = Fixture::new("sync-autopull-offer");
+    let (wb, cx) = opened(cx, &f, auto_pull("off"));
+    let scm = wb.read_with(cx, |wb, _| wb.scm_panel());
+    let config = f.dir.with_extension("config");
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::create_dir_all(&config).unwrap();
+    wb.update(cx, |wb, _| wb.set_config_dir_for_test(config.clone()));
+    let question = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.history_for_test().into_iter().find(|e| e.message == QUESTION).map(|e| e.serial));
+    let fetch = |cx: &mut VisualTestContext| {
+        wb.update(cx, |wb, cx| wb.sync_for_test(vec![crate::git::SyncOp::Fetch], cx));
+        wait_ticking(cx, "fetched", |cx| !wb.read_with(cx, |wb, _| wb.sync_running_for_test()) && status(&wb, cx).is_some_and(|s| s.behind > 0));
+    };
+    let press = |cx: &mut VisualTestContext, serial: u64, index: usize| {
+        wb.update_in(cx, |wb, window, cx| wb.press_notification_button_for_test(serial, index, window, cx));
+        cx.run_until_parked();
+    };
+    assert_eq!(question(cx), None, "nothing to pull: nothing to ask");
+    f.push_elsewhere("a.txt", "a\n");
+    fetch(cx);
+    let serial = question(cx).expect("asked");
+    // It waits for whatever was on screen (the fetch's own message), then its card shows.
+    wb.update(cx, |wb, cx| {
+        if wb.notice_text().as_deref() != Some(QUESTION) {
+            wb.dismiss_notice();
+        }
+        wb.track_notice(cx);
+        cx.notify();
+    });
+    assert_eq!(notice(&wb, cx), QUESTION);
+    // Its card carries the three answers, each a control named by its label.
+    cx.run_until_parked();
+    let painted = |cx: &mut VisualTestContext, key: &str| {
+        let key = key.to_string();
+        wb.update_in(cx, move |_, window, cx| crate::a11y_controls::bounds_of(cx, window, "Information", &key).is_some())
+    };
+    assert!(painted(cx, "toast-action") && painted(cx, "toast-action-1") && painted(cx, "toast-action-2"), "three buttons on the card");
+
+    // "Not Now": gone, nothing written or remembered, and the next fetch does not ask again.
+    press(cx, serial, 1);
+    assert_eq!(question(cx), None);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.state_value_for_test("git.autoPull.offer")), None);
+    refresh(&wb, cx);
+    cx.run_until_parked();
+    assert_eq!(question(cx), None, "not on every fetch");
+
+    // Asked again (as on the next start): "Pull Automatically" writes the setting and pulls without another fetch period.
+    wb.update(cx, |wb, cx| wb.ask_auto_pull_again_for_test(cx));
+    let serial = question(cx).expect("asked again");
+    press(cx, serial, 0);
+    wait_ticking(cx, "pulled at once", |cx| f.dir.join("a.txt").exists() && !wb.read_with(cx, |wb, _| wb.sync_running_for_test()));
+    let written = std::fs::read_to_string(config.join("settings.jsonc")).unwrap_or_default();
+    assert!(written.contains("\"git.autoPull\": \"always\""), "{written}");
+
+    // The "…" menu shows it checked, and turns it off again.
+    let point = gpui::point(gpui::px(80.), gpui::px(80.));
+    scm.update(cx, |_, cx| cx.emit(crate::scm::ScmEvent::MoreActions(point)));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_checked_for_test("Pull Automatically", cx)), Some(true));
+    wb.update(cx, |wb, cx| wb.select_menu_for_test("Pull Automatically", cx));
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.global::<Settings>().git_auto_pull.clone()), "off");
+
+    // "Don't Ask Again" is kept in the state: a new session does not ask.
+    f.push_elsewhere("b.txt", "b\n");
+    fetch(cx);
+    wb.update(cx, |wb, cx| wb.ask_auto_pull_again_for_test(cx));
+    let serial = question(cx).expect("asked in the new session");
+    press(cx, serial, 2);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.state_value_for_test("git.autoPull.offer")).as_deref(), Some("never"));
+    wb.update(cx, |wb, cx| wb.ask_auto_pull_again_for_test(cx));
+    assert_eq!(question(cx), None, "never again");
+    let _ = std::fs::remove_dir_all(&config);
 }
 
 /// "open" pulls once per repository and session; "off" never does, however many fetches.

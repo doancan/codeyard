@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Themes: five more built-in color themes, adapted from MIT-licensed palettes: **Catppuccin Latte**, **Rosé Pine**, **Rosé Pine Dawn** (a warm light theme), **Everforest Dark** (soft green-gray, little blue light) and **Kanagawa Wave**. Like the others they pass every contrast pair as written.
 - File icons: two icon sets drawn for Codeyard, **Codeyard Prism** (`"workbench.iconTheme": "prism"`, filled pages with one color and glyph per kind of file) and **Codeyard Line** (`"line"`, gray outlines with the glyph in color). Both read on light and dark themes and have open and closed folders by purpose; `scripts/drawn_icon_sets.py` draws them.
+- Notifications: a message can carry several buttons, on its card and in the list, whatever its severity; each is a Tab stop with its own name for screen readers. Information and warnings with buttons show as a card instead of status bar text. Pressing a button runs it and removes the message, except Show in Folder, Open File and Retry.
+- Source Control: automatic pull can be turned on where it matters. While `git.autoPull` is off and the branch has commits to pull, a one-time notice (once per session, staying until answered; × means Not Now) offers **Pull Automatically** (sets `git.autoPull` to `always` and pulls right away), **Not Now** and **Don't Ask Again**; the Source Control "…" menu has a checked **Pull Automatically** toggle and the palette *Git: Toggle Auto Pull*. An automatic pull that waits for your changes or commits now says so once in a notice, not only in the sync tooltip.
 
 ### Changed
 
@@ -19,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Terminal: ANSI blue, magenta and cyan came straight from three syntax colors, so some themes had two identical ANSI colors (Dracula's blue was green, GitHub's magenta was red, Solarized's magenta was green, Catppuccin's cyan was yellow). Each now takes the theme color with the right hue, or that hue made from the theme's own color; themes that already matched are unchanged.
-
+- Graph: commits that are not pulled yet were faded twice and row by row, so their lines were fainter than their text and a local branch passing them looked chopped. Their text, nodes and the lines that lead only to them are now drawn at one level, and the lines of your own history stay full where they pass. The yellow "Not pulled yet" line in the hover card and the yellow arrow in the rows are gone (screen readers still hear "not pulled yet"). While the branch is behind, its line is the accent color from the checked-out commit on, instead of taking the upstream's color.
 - Explorer: when a folder holds only another folder, the two share one row ("outer/inner") and anything dropped on it went into the inner folder, so nothing could be dragged into the outer one; each folder name on the row now takes its own drops. Dragging a name moves that folder, and right-clicking a name opens the menu for that folder (so New File… can create in the outer one).
 - Database Manager: a saved connection could be refused as busy for a moment after a terminal started, because the new process briefly shared the lock on the saved connections; it now looks again before calling them busy.
 

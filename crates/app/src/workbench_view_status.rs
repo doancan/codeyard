@@ -63,8 +63,9 @@ impl Workbench {
             (width - 400. - BELL_RESERVE - if detail_width >= 720. { 120. } else { 0. } - if detail_width >= 1100. { 200. } else { 0. }).max(NOTICE_MIN);
         let branch = self.vcs.branch.clone();
         let restricted = self.restricted_root(cx).is_some();
-        // Errors go in the card at bottom right (error_toast); only info here.
+        // Errors and notices with buttons go in the card at bottom right (error_toast); only plain info and warnings here.
         let notice = match &self.notice() {
+            _ if self.toast_is_card() => None,
             Some(Notice::Info(m)) => Some((m.clone(), p.text_muted)),
             Some(Notice::Warning(m)) => Some((m.clone(), p.warning)),
             _ => None,

@@ -118,6 +118,10 @@ impl Workbench {
         self.menu.as_ref().map(|m| m.menu.read(cx).labels())
     }
 
+    pub fn menu_checked_for_test(&self, label: &str, cx: &App) -> Option<bool> {
+        self.menu.as_ref().and_then(|m| m.menu.read(cx).checked_for_test(label))
+    }
+
     pub fn open_manage_menu_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_manage_menu(window, cx);
     }

@@ -26,7 +26,7 @@ mod sync;
 mod tag;
 mod worktree;
 
-pub use autopull::{AutoPull, Skip, auto_pull};
+pub use autopull::{AutoPull, AutoPullChoice, Skip, auto_pull};
 pub use branch::*;
 pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
