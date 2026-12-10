@@ -63,7 +63,7 @@ pub struct Ctx {
 pub struct Effects {
     /// A banner of the system (with a sound when `Ctx::sound`).
     pub banner: bool,
-    /// The chime, when no banner carries the sound.
+    /// The chime (`chime_unless` leaves it out when a banner carries the sound).
     pub chime: bool,
     /// One bounce of the Dock icon.
     pub bounce: bool,
@@ -71,9 +71,16 @@ pub struct Effects {
     pub notice: bool,
 }
 
+impl Effects {
+    /// Whether the chime plays once the banner is dealt with: not when a banner was handed over, for it carries the sound.
+    pub fn chime_unless(&self, banner_posted: bool) -> bool {
+        self.chime && !banner_posted
+    }
+}
+
 /// What a project going from `prev` (`None`: not seen before) to `next` does.
-/// Only news counts: a change to a status that asks for a look, in a project out of sight. A banner carries its own sound, so the
-/// chime plays only without one; the chime and the bounce are for a project that needs the person, not one that finished.
+/// Only news counts: a change to a status that asks for a look, in a project out of sight. The chime and the bounce are for a
+/// project that needs the person, not one that finished.
 pub fn decide(prev: Option<Status>, next: Status, ctx: &Ctx) -> Effects {
     let news = prev.is_some_and(|prev| prev != next) && !matches!(next, Status::Running | Status::Idle);
     if !news || ctx.watching {
@@ -85,7 +92,7 @@ pub fn decide(prev: Option<Status>, next: Status, ctx: &Ctx) -> Effects {
         (Mute::On, _) | (Mute::Default, NotifyMode::Always) => true,
     };
     let loud = ctx.mute != Mute::Off && next.needs_you();
-    Effects { banner, chime: loud && ctx.sound && !banner, bounce: loud && !ctx.app_active, notice: true }
+    Effects { banner, chime: loud && ctx.sound, bounce: loud && !ctx.app_active, notice: true }
 }
 
 #[cfg(test)]
@@ -125,8 +132,9 @@ mod tests {
         for next in NEWS {
             let fx = decide(Some(Status::Running), next, &ctx(NotifyMode::Always, true));
             assert!(fx.banner && fx.notice, "{next:?}");
-            // The banner carries the sound: no chime on top of it, and no bounce while the app is in front.
-            assert!(!fx.chime && !fx.bounce, "{next:?}");
+            // No bounce while the app is in front; the chime gives way to the banner's sound only once one is posted.
+            assert!(!fx.bounce, "{next:?}");
+            assert_eq!(fx.chime, next.needs_you(), "{next:?}");
         }
     }
 
@@ -182,6 +190,17 @@ mod tests {
         let quiet = Ctx { sound: false, ..ctx(NotifyMode::Off, false) };
         let fx = decide(Some(Status::Running), Status::Failed, &quiet);
         assert!(!fx.chime && fx.bounce);
+    }
+
+    #[test]
+    fn the_chime_plays_unless_a_banner_was_handed_over_with_its_sound() {
+        // Linux, an unbundled run, or banners refused: the banner was decided but not delivered, so the chime still plays.
+        let fx = decide(Some(Status::Running), Status::Attention, &ctx(NotifyMode::WhenInactive, false));
+        assert!(fx.banner && fx.chime);
+        assert!(fx.chime_unless(false));
+        assert!(!fx.chime_unless(true), "no second sound on top of the banner's");
+        let silent = decide(Some(Status::Running), Status::Attention, &Ctx { sound: false, ..ctx(NotifyMode::Off, false) });
+        assert!(!silent.chime_unless(false));
     }
 
     #[test]

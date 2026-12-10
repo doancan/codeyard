@@ -774,32 +774,35 @@ impl Workbench {
             seen.1 = needs;
         }
         let mut said = Vec::new();
-        let mut all = Effects::default();
+        let mut bounce = false;
         for project in projects {
             let prev = seen.0.insert(project.id, project.status);
             // Mute per project comes with its store; until then every project follows the setting.
             let ctx = Ctx { mode, mute: Mute::Default, watching: active && project.id == me, app_active: active, sound };
             // With `terminal.notifications` off a call for the person flags the project and says nothing.
             let fx = if project.status == Status::Attention && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
-            (all.chime, all.bounce) = (all.chime || fx.chime, all.bounce || fx.bounce);
-            if fx.banner || fx.notice {
-                said.push((project.id, news(project), project.note.clone(), fx));
+            bounce |= fx.bounce;
+            if fx != Effects::default() {
+                // What the program said belongs to its call for the person, not to a failure or a lost link after it.
+                let note = project.note.clone().filter(|_| project.status == Status::Attention);
+                said.push((project.id, news(project), note, fx));
             }
         }
         seen.0.retain(|id, _| projects.iter().any(|p| p.id == *id));
-        if all.bounce {
+        if bounce {
             crate::dock_attention::bounce();
         }
-        if all.chime {
-            crate::dock_attention::chime();
-        }
+        let mut chime = false;
         for (id, message, note, fx) in said {
-            if fx.banner {
-                crate::system_notifications::post(&message, note.as_deref(), id.as_u64(), sound);
-            }
+            let posted = fx.banner && crate::system_notifications::post(&message, note.as_deref(), id.as_u64(), sound);
+            chime |= fx.chime_unless(posted);
             if fx.notice {
                 self.notify_with(Notification::new(Severity::Info, NoticeSource::Terminal, message).action(NoticeAction::AgentProject(id.as_u64())));
             }
+        }
+        // One sound for the look, unless every project that called for it had a banner that carries it.
+        if chime {
+            crate::dock_attention::chime();
         }
     }
 
