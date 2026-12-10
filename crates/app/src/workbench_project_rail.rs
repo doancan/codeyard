@@ -276,11 +276,14 @@ impl Workbench {
     /// The projects of the last run that are not open now.
     pub(super) fn last_projects(&self, cx: &App) -> Vec<(Option<String>, String)> {
         let Some(saved) = self.persist.state.as_ref().and_then(|s| s.get(LAST_KEY)) else { return Vec::new() };
+        // This window is asked itself: it may be drawing (the Welcome page), and reading a window from inside its own update panics.
         let open: Vec<_> = cx
             .windows()
             .into_iter()
+            .filter(|w| *w != self.window_handle)
             .filter_map(|w| w.downcast::<Workbench>())
             .filter_map(|w| w.read_with(cx, |wb, cx| wb.workspace_key(cx)).ok().flatten())
+            .chain(self.workspace_key(cx))
             .collect();
         serde_json::from_str::<Vec<(Option<String>, String)>>(&saved).unwrap_or_default().into_iter().filter(|k| !open.contains(k)).take(MAX_PROJECTS).collect()
     }
@@ -1127,6 +1130,19 @@ mod tests {
         assert_eq!(by_recency(&list, &[id(3), id(1)]), vec![2, 0, 1]);
         assert_eq!(by_recency(&list, &[id(9)]), vec![0, 1, 2], "a closed project is skipped");
         assert_eq!(by_recency(&list, &[]), vec![0, 1, 2]);
+    }
+
+    /// The Welcome page asks for the last projects while its own window draws: reading that window again panicked at every
+    /// start once two projects had been open (an SSH folder and another one), and Codeyard no longer opened.
+    #[gpui::test]
+    fn the_last_projects_are_read_from_inside_their_own_window(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        // A second window, so the walk over the windows reads another one as well as skipping its own.
+        let (first, _second) = (open_window(cx), open_window(cx));
+        let last = r#"[["mess-d","/home/kmadmin/mess"],["messd-03","/home/kmadmin/mess"]]"#;
+        first.update(cx, |wb, _, _| wb.persist.state.as_ref().expect("state").set(LAST_KEY, last).expect("saved")).unwrap();
+        let keys = first.update(cx, |wb, _, cx| wb.last_projects(cx)).unwrap();
+        assert_eq!(keys.len(), 2, "nothing of the saved set is open yet");
     }
 
     #[gpui::test]
