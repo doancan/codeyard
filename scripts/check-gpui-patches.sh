@@ -31,6 +31,8 @@ need vendor/gpui/src/gpui.rs '^pub use svg_renderer::\*;' "SvgRenderer and SvgSi
 need vendor/gpui/src/svg_renderer.rs 'pub fn restricted\(&self\)' "SvgRenderer::restricted (no image hrefs for the image viewer)"
 need vendor/gpui/src/app.rs 'SvgRenderer::new\(asset_source(\.clone\(\))?\)\.restricted\(\)' "the shared SvgRenderer is restricted (Markdown and extension pictures cannot pull in other files)"
 need vendor/gpui/src/ui_scale.rs 'pub fn to_logical\(self, ui_scale: f32\)' "interface scale input conversion"
+need vendor/gpui/src/app.rs 'debug_assert!\(window.is_some\(\), "attempted to read a window that is already on the stack"\);' "reading a window from inside its own update is an error, not an abort, in release builds"
+absent vendor/gpui/src/app.rs '\.expect\("attempted to read a window that is already on the stack"\)' "abort on reading a window from inside its own update"
 need vendor/gpui/src/app.rs 'pub fn set_ui_scale\(&mut self, scale: f32\)' "App::set_ui_scale"
 need vendor/gpui/src/window.rs 'let event = event.to_logical\(window.ui_scale\);' "platform input converted to logical pixels"
 need vendor/gpui/src/window.rs 'self.sync_ui_scale\(cx\);' "interface scale applied before each frame"

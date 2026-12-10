@@ -233,10 +233,17 @@ pub(crate) mod tests {
         inner: Arc<dyn Host>,
         pub calls: std::sync::atomic::AtomicUsize,
         pub fail_stats: AtomicBool,
+        /// The agent daemon session it says it is attached to.
+        session: Option<String>,
     }
     impl FixtureHost {
         pub fn new() -> Arc<Self> {
-            Arc::new(Self { inner: Arc::new(host::local()), calls: std::sync::atomic::AtomicUsize::new(0), fail_stats: AtomicBool::new(false) })
+            Arc::new(Self { inner: Arc::new(host::local()), calls: std::sync::atomic::AtomicUsize::new(0), fail_stats: AtomicBool::new(false), session: None })
+        }
+
+        /// A host attached to the agent daemon session `id`.
+        pub fn with_session(id: &str) -> Arc<Self> {
+            Arc::new(Self { session: Some(id.to_string()), ..Arc::into_inner(Self::new()).expect("only owner") })
         }
     }
     impl Host for FixtureHost {
@@ -248,6 +255,9 @@ pub(crate) mod tests {
         }
         fn is_remote(&self) -> bool {
             true
+        }
+        fn session(&self) -> Option<String> {
+            self.session.clone()
         }
         fn call(&self, r: proto::Request) -> host::Result<proto::Response> {
             self.inner.call(r)
