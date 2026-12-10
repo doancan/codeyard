@@ -540,6 +540,26 @@ mod tests {
         assert!(SavedTerminals::parse(&json, 0).unwrap().terminals.iter().all(|t| t.agent.is_none() && t.shell.is_none()), "{json}");
     }
 
+    /// A terminal profile of the user's own that runs a CLI (no Agents panel arguments) comes back as that program, with no
+    /// notice, and is saved as it was.
+    #[gpui::test]
+    fn a_profile_terminal_that_runs_a_cli_comes_back_as_it_was(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-profile-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-profile");
+        let cwd = ui::local_path(&dir);
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        restore(&wb, cx, vec![saved_0_14(&cwd, "claude", Vec::new())]);
+        wait_ticking(cx, "the terminal restored", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+        let said = super::super::term_daemon_glue::lost_conversation_notice();
+        assert!(wb.read_with(cx, |wb, cx| !wb.terminals[0].read(cx).scrollback_text().contains(&said)), "no notice");
+        wb.update(cx, |wb, cx| wb.persist_terminals(cx));
+        let saved = SavedTerminals::parse(&saved_json(&wb, cx), 0).unwrap();
+        assert_eq!(saved.terminals[0].shell.as_deref(), Some("/opt/homebrew/bin/claude"), "saved as it was");
+        assert_eq!(saved.terminals[0].agent, None);
+    }
+
     /// A Codex agent waits for its session list; meanwhile the window leaves the folder (another folder, another connection). When
     /// the list arrives the agent is not started, nor a shell in its place: they were the previous folder's.
     #[gpui::test]

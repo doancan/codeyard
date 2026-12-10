@@ -2389,7 +2389,8 @@ sessions, pinned ones first, and continues the one you choose. An agent's termin
   the agent may still be running there, so it is not started a second time on the same conversation. When the conversation is
   not known (it never got an id, or its history was deleted), in that case, or when the CLI is missing, you get a new shell in
   its folder with the line *the conversation could not be resumed; started a new shell*; Codeyard never guesses a "last" conversation. Sign-in terminals are not kept.
-  Codeyard 0.14.0 saved an agent's terminal as the CLI and its arguments: after the update from it, such a terminal comes back
+  Codeyard 0.14.0 saved an agent's terminal as the CLI and its arguments: after the update from it, such a terminal (the CLI
+  with the arguments the Agents panel gave it; a terminal profile of your own that runs the CLI is left as it is) comes back
   as the agent its arguments name (Claude Code's account and history from its settings; Codex's and Antigravity's account is
   the one the panel had chosen for the project), and when they name no conversation (a Codex agent that started a new one, a
   sign-in) it is a new shell with that line. The CLI is never started again bare, without its account.
