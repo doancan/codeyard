@@ -288,8 +288,7 @@ mod workspace_file;
 
 use gpui::{App, Application, Bounds, Focusable, KeyBinding, TitlebarOptions, WindowOptions, prelude::*, px, size};
 
-#[cfg(unix)]
-use crate::cli_args::{accept_permissions_misuse, forward_to_running_app, option_misuse, parse_args, update_checks_enabled};
+use crate::cli_args::{accept_permissions_misuse, option_misuse, parse_args, update_checks_enabled};
 use crate::ui::{ActiveTheme, Assets};
 use crate::workbench::Workbench;
 
@@ -1118,7 +1117,7 @@ fn main() {
     }
     // `codeyard FILE` while Codeyard runs: the running one opens it (with --wait, this command returns when its tab closes).
     #[cfg(unix)]
-    if let Some(code) = forward_to_running_app(&args) {
+    if let Some(code) = crate::cli_args::forward_to_running_app(&args) {
         std::process::exit(code);
     }
     if !args.install.is_empty() || args.update_extensions {
