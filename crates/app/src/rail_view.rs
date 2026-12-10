@@ -2,14 +2,12 @@
 //! same colour, and one slot at the right (the model and the commands are in `workbench_project_rail.rs`).
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 
 /// The list's width: room for a project name next to its status.
 pub(super) const RAIL_W: f32 = 200.;
-/// How old the projects read for drawing may be before a frame reads them again (events and the tick read them at once).
-const RAIL_FRESH: Duration = Duration::from_millis(250);
 /// A row's height; rows touch, so their stripes make one gutter.
 const ROW_H: f32 = 28.;
 /// A group header's height.
@@ -28,6 +26,16 @@ pub(super) fn stripe_color(status: Status, link: Option<&Link>, p: &Palette) -> 
             Status::Failed => p.danger,
             Status::Done => p.success,
         },
+    }
+}
+
+/// The row's glyph: the connection while it is not up, else the status. Always a still icon: the stripe already says it
+/// runs, and an animation would redraw the window at every frame for as long as an agent works.
+pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<&'static str> {
+    match link {
+        Some(Link::Connecting) => Some("loader"),
+        Some(Link::Lost(_)) => Some("plug"),
+        None => status.glyph(),
     }
 }
 
@@ -126,18 +134,6 @@ fn tabular<E: Styled>(mut e: E) -> E {
 }
 
 impl Workbench {
-    /// The projects to draw: as last read when that is recent, else read now.
-    fn rail_rows(&mut self, window: &Window, cx: &mut Context<Self>) -> Rc<[Project]> {
-        if let Some((at, rows)) = &self.chrome.rail.drawn
-            && at.elapsed() < RAIL_FRESH
-        {
-            return rows.clone();
-        }
-        let rows: Rc<[Project]> = self.rail_projects(window, cx).into();
-        self.chrome.rail.drawn = Some((Instant::now(), rows.clone()));
-        rows
-    }
-
     /// The projects list at the right of the window, or nothing when it is closed.
     pub(in crate::workbench) fn project_rail(&mut self, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The tick runs closed too: the notices, banners and the Dock count say a project needs you.
@@ -146,7 +142,8 @@ impl Workbench {
         if self.chrome.zen.is_some() || !Self::projects_open(cx) {
             return None;
         }
-        let projects = self.rail_rows(window, cx);
+        // Shared with the rows' tooltips, which build their text only when they show.
+        let projects: Rc<[Project]> = self.rail_projects(window, cx).into();
         let me = window.window_handle().window_id();
         let mut list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
         let mut host: Option<&Option<String>> = None;
@@ -277,12 +274,7 @@ impl Workbench {
         let id = project.id;
         let status = project.status;
         let color = stripe_color(status, project.link.as_ref(), p);
-        let glyph: Option<AnyElement> = match (&project.link, status) {
-            // A spinner, still with reduced motion (`workbench.reduceMotion`).
-            (Some(Link::Connecting), _) | (None, Status::Running) => Some(ui::spinner(("rail-spin", id.as_u64() as usize), 12., color)),
-            (Some(Link::Lost(_)), _) => Some(ui::icon("plug", 12., color).into_any_element()),
-            (None, status) => status.glyph().map(|g| ui::icon(g, 12., color).into_any_element()),
-        };
+        let glyph = row_glyph(status, project.link.as_ref()).map(|g| ui::icon(g, 12., color));
         let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
         let slot = match right_slot(project, self.chrome.rail.hovered == Some(id)) {
             RightSlot::Close => Some(

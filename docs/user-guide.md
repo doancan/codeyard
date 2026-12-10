@@ -2373,8 +2373,7 @@ same place too.
   gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
   sign: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
-  a tick (green) when a long command or the agent session finished, a spinner (blue) while something runs (still with
-  `workbench.reduceMotion`), grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
+  a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
   keep their place.
 - At the right of a row: the `×` that closes the project under the pointer; otherwise how long the command that runs or waits
   has gone on (`3:12`; for an agent, its current stretch of work, not the age of the session); for two projects of a group with

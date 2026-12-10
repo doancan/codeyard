@@ -1,4 +1,4 @@
-use super::rail_view::{RAIL_W, RightSlot, clock, right_slot, stripe_color, tooltip_text};
+use super::rail_view::{RAIL_W, RightSlot, clock, right_slot, row_glyph, stripe_color, tooltip_text};
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -135,6 +135,17 @@ fn every_status_has_its_palette_role() {
     }
     // The link, while it is not up, says more than the terminals of a project that cannot be reached.
     assert_eq!(stripe_color(Status::Running, Some(&Link::Connecting), &p), p.text_muted);
+}
+
+/// A running project shows the still `loader` icon, never a spinner: an animation would redraw the window at every frame for
+/// as long as an agent works, and the blue stripe already says it runs. `row_glyph` names an icon, so nothing can animate.
+#[test]
+fn a_running_project_has_a_still_glyph() {
+    assert_eq!(row_glyph(Status::Running, None), Some("loader"));
+    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some("loader"));
+    assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some("plug"));
+    assert_eq!(row_glyph(Status::Attention, None), Some("bell"));
+    assert_eq!(row_glyph(Status::Idle, None), None);
 }
 
 /// The same folder name twice in a group: the branch tells them apart when the branches differ, else the parent folder.
