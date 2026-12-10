@@ -398,6 +398,15 @@ impl Workbench {
         }
     }
 
+    /// The window's saved terminals, with what an agent saved by 0.14.0 left out filled in (`settle_legacy_agent`).
+    fn parse_saved_terminals(&self, text: &str, lines: usize) -> Option<SavedTerminals> {
+        let mut saved = SavedTerminals::parse(text, lines)?;
+        for t in &mut saved.terminals {
+            self.settle_legacy_agent(t);
+        }
+        Some(saved)
+    }
+
     /// Bring the saved terminals back: the ones still running in the window's session are taken back as they are (in
     /// the panel here; those outside the panel when `restore_moved_terminals` places them), the others start again as
     /// new shells in their folders. Nothing saved is sent to any of them as input.
@@ -407,7 +416,7 @@ impl Workbench {
         }
         let text = self.persist.state.as_ref().and_then(|s| s.get(&saved_terminals_key(ws))).filter(|t| !t.is_empty());
         let lines = cx.global::<Settings>().terminal_persistent_scrollback;
-        let saved = match text.map(|t| SavedTerminals::parse(&t, lines)) {
+        let saved = match text.map(|t| self.parse_saved_terminals(&t, lines)) {
             None => SavedTerminals::default(),
             Some(Some(saved)) => saved,
             Some(None) => {
@@ -623,7 +632,8 @@ impl Workbench {
         // An agent that comes back as a shell (or anything that cannot start at the terminal limit) is not revived: an update's
         // old daemon keeps the only copy (`update_restart::old_daemon`).
         let term = self.terminals.get(before).cloned();
-        if term.is_none() || t.agent.is_some() {
+        let lost = t.agent.is_some() || t.legacy == crate::terminal_session::Legacy::Lost;
+        if term.is_none() || lost {
             crate::update_restart::old_daemon::not_revived(cx);
         }
         let term = term?;
@@ -639,7 +649,7 @@ impl Workbench {
                 &[&crate::i18n::tf("the folder {} no longer exists; started a new shell in the workspace folder", &[&t.cwd.clone().unwrap_or_default()])],
             );
             shown.push_str(&format!("\x1b[2m{status}\x1b[0m\n"));
-        } else if t.agent.is_some() {
+        } else if lost {
             let status = lost_conversation_notice();
             shown.push_str(&format!("\x1b[2m{status}\x1b[0m\n"));
         }
@@ -658,7 +668,7 @@ impl Workbench {
     /// restored; history is saved again at the next save only while `terminal.persistentScrollback` is above 0).
     pub(super) fn clear_saved_terminal_history(&mut self, cx: &mut Context<Self>) {
         let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) else { return };
-        if let Some(mut saved) = s.get(&saved_terminals_key(ws)).and_then(|t| SavedTerminals::parse(&t, 0)) {
+        if let Some(mut saved) = s.get(&saved_terminals_key(ws)).and_then(|t| self.parse_saved_terminals(&t, 0)) {
             for t in &mut saved.terminals {
                 t.history = None;
             }

@@ -710,6 +710,63 @@ fn an_agent_outlives_its_window_and_comes_back_as_the_windows_agent(cx: &mut gpu
     assert!(project.lock().is_ok());
 }
 
+/// The update from 0.14.0 while its Claude Code tab runs: the daemon kept the process, and 0.14.0 saved the tab as an ordinary
+/// terminal (the CLI and its account's arguments). The next window takes the same process back as its agent, on the account its
+/// arguments name, and saves it as the agent from then on, never as the CLI with its arguments.
+#[gpui::test]
+fn a_running_claude_tab_saved_by_0_14_comes_back_as_the_windows_agent(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-agent014-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent014");
+    let (sock, registry) = daemon_with_registry("agent014");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    let cli = home.join("bin").join("claude");
+    let pids = dir.join("agent014-pids");
+    std::fs::write(&cli, format!("#!/bin/sh\necho $$ >> '{}'\nexec cat\n", pids.display())).unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let id = "8c0c2a3e-1111-4222-8333-944455556666";
+    let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+    let args = vec!["--settings".to_string(), project.settings(1, HistoryMode::Private).to_string(), "--session-id".into(), id.into()];
+    {
+        let (wb, vcx) = window(cx, &home, &dir, &sock);
+        let launch = crate::terminal::Launch { shell: Some(ui::local_path(&cli)), args: Some(args), env: Vec::new(), color: None };
+        wb.update_in(vcx, |wb, window, cx| wb.new_terminal_launch(Some(ui::local_path(&dir)), launch, window, cx));
+        wait_ticking(vcx, "its token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals[0].read(cx).token().is_some()));
+        wait_for_file(&pids);
+        let json = saved_json(&wb, vcx);
+        assert!(json.contains("--session-id") && !json.contains("\"agent\""), "saved as 0.14.0 did: {json}");
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+    }
+    let first = std::fs::read_to_string(&pids).unwrap();
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        10,
+        "the agent taken back",
+        |cx| {
+            wb.read_with(cx, |wb, cx| {
+                format!(
+                    "{} terminals, token {:?}, {:?}",
+                    wb.terminals.len(),
+                    wb.terminals.first().map(|t| t.read(cx).token().is_some()),
+                    wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap()))
+                )
+            })
+        },
+        |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(300));
+            wb.read_with(cx, |wb, _| wb.terminals.len() == 1 && wb.agent_run_for_test().is_some())
+        },
+    );
+    let (_, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).unwrap();
+    assert_eq!(back, crate::terminal_session::AgentRef { provider: "claude".into(), profile: 1, mode: "private".into(), session_id: Some(id.into()) });
+    assert_eq!(std::fs::read_to_string(&pids).unwrap(), first, "the same process: nothing was started again");
+    wb.update(cx, |wb, cx| wb.persist_terminals(cx));
+    let json = saved_json(&wb, cx);
+    assert!(!json.contains("--settings") && !json.contains("--session-id") && !json.contains("bin/claude"), "{json}");
+}
+
 /// A script that stands in for an agent CLI: it waits for input.
 fn fake_cli(home: &std::path::Path) -> std::path::PathBuf {
     let cli = home.join("fake-agent");

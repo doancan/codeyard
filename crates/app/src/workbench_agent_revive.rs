@@ -24,6 +24,23 @@ impl Workbench {
         Some((folder, project, mode))
     }
 
+    /// A saved agent of 0.14.0 whose arguments did not name its account or history mode: those the Agents panel had chosen for
+    /// its project, which 0.14.0 started it with (the same keys, read the same way as `open_agents` does).
+    pub(in crate::workbench) fn settle_legacy_agent(&self, t: &mut SavedTerminal) {
+        let crate::terminal_session::Legacy::Unsettled { profile, mode } = t.legacy else { return };
+        t.legacy = crate::terminal_session::Legacy::No;
+        let Some(agent) = t.agent.as_mut() else { return };
+        let Some((_, project, _)) = self.saved_agent_project(agent, t.cwd.as_deref()) else { return };
+        let db = self.persist.state.as_ref();
+        if profile {
+            let count = stored_profile_count(db, project.provider);
+            agent.profile = db.and_then(|db| db.get(&profile_key(&project))).and_then(|p| p.parse().ok()).filter(|p| *p < count).unwrap_or(0);
+        }
+        if mode && project.provider == Provider::Claude && db.and_then(|db| db.get(&format!("{}.history", project.state_key()))).as_deref() == Some("shared") {
+            agent.mode = HistoryMode::Shared.key().to_owned();
+        }
+    }
+
     /// The Agents panel shows `project` with `profile` and `mode`, as when the agent being brought back was started.
     pub(super) fn select_saved_agent(&mut self, folder: PathBuf, project: Project, profile: u32, mode: HistoryMode, cx: &mut Context<Self>) {
         let root = self.active_root(cx);
@@ -147,7 +164,10 @@ mod tests {
     /// A script in place of the CLI: it writes the arguments it got and its account folder, then waits.
     fn recording_cli(data: &std::path::Path, out: &std::path::Path) -> PathBuf {
         let cli = data.join("fake-agent");
-        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}'\necho \"$CLAUDE_CONFIG_DIR\" > '{0}.env'\nexec cat\n", out.display());
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}'\necho \"$CODEX_HOME\" > '{0}.codex'\necho \"$CLAUDE_CONFIG_DIR\" > '{0}.env'\nexec cat\n",
+            out.display()
+        );
         std::fs::write(&cli, script).unwrap();
         std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         cli
@@ -386,5 +406,111 @@ mod tests {
             assert_eq!(wb.active_terminal, 3);
             assert!(wb.chrome.panel_open);
         });
+    }
+
+    /// The Agents panel's terminal as 0.14.0 saved it: the CLI as its program, the account's settings and the conversation
+    /// among its arguments, no `agent` (`v0.14.0:crates/app/src/workbench_agent_panel.rs`, `launch_agent`).
+    fn saved_0_14(cwd: &str, cli: &str, args: Vec<String>) -> SavedTerminal {
+        SavedTerminal { cwd: Some(cwd.into()), shell: Some(format!("/opt/homebrew/bin/{cli}")), args: Some(args), ..Default::default() }
+    }
+
+    fn saved_json(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> String {
+        wb.read_with(cx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap())
+    }
+
+    /// After the update from 0.14.0, its Claude Code tab (private history of the second account) resumes its conversation on that
+    /// account, as the window's agent, and is saved as the agent from then on, never as the CLI with its arguments.
+    #[gpui::test]
+    fn a_claude_tab_saved_by_0_14_resumes_on_its_account(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-014-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-014");
+        let out = home.join("agent-args");
+        let cli = recording_cli(&home, &out);
+        let id = "6b0c2a3e-1111-4222-8333-944455556666";
+        let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+        let transcript = project.watch_paths(1, HistoryMode::Private, Some(id))[1].1.clone();
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        std::fs::write(&transcript, "").unwrap();
+        let cwd = ui::local_path(&dir);
+        let args = vec!["--settings".into(), project.settings(1, HistoryMode::Private).to_string(), "--session-id".into(), id.into()];
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        wb.update(cx, |wb, _| wb.chrome.agents.test_cli = Some(cli));
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        restore(&wb, cx, vec![shell(&cwd, "one"), saved_0_14(&cwd, "claude", args)]);
+        wait_ticking(cx, "the agent started", |_| std::fs::read_to_string(format!("{}.env", out.display())).is_ok_and(|s| s.ends_with('\n')));
+        let (term, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).expect("the window's agent");
+        assert_eq!(back, AgentRef { provider: "claude".into(), profile: 1, mode: "private".into(), session_id: Some(id.into()) });
+        assert_eq!(wb.read_with(cx, |wb, _| wb.terminals[1].clone()), term, "in its own place");
+        let env = std::fs::read_to_string(format!("{}.env", out.display())).unwrap();
+        assert_eq!(env.trim(), project.profile(1).canonicalize().unwrap().to_string_lossy(), "the second account's folder");
+        let args = std::fs::read_to_string(&out).unwrap();
+        assert!(args.lines().any(|l| l == "--resume"), "its conversation: {args}");
+        let json = saved_json(&wb, cx);
+        assert!(!json.contains("--settings") && !json.contains("--session-id") && !json.contains("homebrew"), "{json}");
+        assert_eq!(SavedTerminals::parse(&json, 0).unwrap().terminals[1].agent, Some(back), "{json}");
+    }
+
+    /// A Codex tab of 0.14.0 that resumed a conversation (`resume <id>`) resumes it again, on the account the panel had chosen
+    /// for the project (0.14.0 kept Codex's account only in its environment).
+    #[gpui::test]
+    fn a_codex_tab_saved_by_0_14_resumes_its_conversation(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-014-codex-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-014-codex");
+        let out = home.join("agent-args");
+        let cli = recording_cli(&home, &out);
+        let project = Project::new(&home, &dir, Provider::Codex).unwrap();
+        let cwd = ui::local_path(&dir);
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        wb.update(cx, |wb, _| {
+            let db = wb.persist.state.as_ref().unwrap();
+            db.set(&profile_count_key(Provider::Codex), "3").unwrap();
+            db.set(&profile_key(&project), "2").unwrap();
+            wb.chrome.agents.test_cli = Some(cli);
+            wb.chrome.agents.test_listing = Some(Ok(vec![Session { id: "019a-77aa".into(), title: String::new(), path: None }]));
+        });
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        let args = vec!["--no-daemon".into(), "resume".into(), "019a-77aa".into()];
+        restore(&wb, cx, vec![saved_0_14(&cwd, "codex", args), shell(&cwd, "two")]);
+        wait_ticking(cx, "the agent started", |_| std::fs::read_to_string(&out).is_ok_and(|s| s.lines().any(|l| l == "019a-77aa")));
+        let (_, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).expect("the window's agent");
+        assert_eq!(back, AgentRef { provider: "codex".into(), profile: 2, mode: "private".into(), session_id: Some("019a-77aa".into()) });
+        wait_ticking(cx, "its environment written", |_| std::fs::read_to_string(format!("{}.codex", out.display())).is_ok_and(|s| s.ends_with('\n')));
+        let home_env = std::fs::read_to_string(format!("{}.codex", out.display())).unwrap();
+        assert_eq!(home_env.trim(), ui::local_path(&project.profile(2).canonicalize().unwrap()), "CODEX_HOME is the third account's");
+        let json = saved_json(&wb, cx);
+        assert!(!json.contains("--no-daemon") && !json.contains("homebrew"), "{json}");
+    }
+
+    /// A 0.14.0 agent tab whose conversation cannot be told (a Codex agent that started a new one, a sign-in) becomes a shell in its
+    /// folder that says so; the CLI is not started, and the shell is saved as a plain one.
+    #[gpui::test]
+    fn an_agent_tab_saved_by_0_14_without_a_conversation_becomes_a_shell(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-014-lost-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-014-lost");
+        let out = home.join("agent-args");
+        let cli = recording_cli(&home, &out);
+        let cwd = ui::local_path(&dir);
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        wb.update(cx, |wb, _| wb.chrome.agents.test_cli = Some(cli));
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        let lost = [saved_0_14(&cwd, "codex", vec!["--no-daemon".into()]), saved_0_14(&cwd, "claude", vec!["auth".into(), "login".into()])];
+        restore(&wb, cx, lost.into_iter().chain([shell(&cwd, "after")]).collect());
+        wait_ticking(cx, "the terminals restored", |cx| {
+            wb.read_with(cx, |wb, cx| wb.terminals.len() == 3 && wb.terminals.iter().all(|t| t.read(cx).pty_handle().is_some()))
+        });
+        let said = super::super::term_daemon_glue::lost_conversation_notice();
+        for ix in 0..2 {
+            let shown = wb.read_with(cx, |wb, cx| wb.terminals[ix].read(cx).scrollback_text());
+            assert!(shown.contains(&said), "terminal {ix}: {shown}");
+        }
+        assert!(wb.read_with(cx, |wb, cx| !wb.terminals[2].read(cx).scrollback_text().contains(&said)));
+        assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()));
+        assert!(!out.exists(), "the CLI was not started");
+        let json = saved_json(&wb, cx);
+        assert!(!json.contains("--no-daemon") && !json.contains("login") && !json.contains("homebrew"), "{json}");
+        assert!(SavedTerminals::parse(&json, 0).unwrap().terminals.iter().all(|t| t.agent.is_none() && t.shell.is_none()), "{json}");
     }
 }
