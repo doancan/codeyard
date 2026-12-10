@@ -28,6 +28,7 @@ A file or folder name cannot contain a slash.
 A file you opened names a schema that is hosted on {}. Downloading it sends a request to that server (your IP address and the schema's address). Only allow it if you trust the file and the host.	
 A folder cannot be moved into itself.	
 A folder named “{}” is already there; a file cannot replace it. Rename or remove it first.	
+A folder needs a name.	
 A foreign key can change other rows when a selected target row is deleted.	
 A git dependency: not looked up on crates.io.	
 A key that types text cannot be a shortcut on its own. Add Ctrl, Alt or Cmd, or press a function key.	
@@ -225,6 +226,7 @@ Applying schema changes…
 Apr	
 Archive entries {}	
 Archive {}	
+As Terminal: System Notifications says	
 Ascending	
 Ask before .http requests and schema downloads leave this computer: never, remote (the first request to each new host per session) or always. Your own settings only; a folder cannot change it	
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	
@@ -262,6 +264,7 @@ Back to audit history
 Back to database jobs	
 Back to differences	
 Back to grouping	
+Back to its host's group	
 Back to job run history	
 Back to recovery job	
 Back to recovery jobs	
@@ -1182,6 +1185,7 @@ Delete tag {}?
 Delete the profile “{}”?	
 Delete which branch on the remote?	
 Delete which branch?	
+Delete which folder? Its projects go back to their hosts.	
 Delete which tag on the remote?	
 Delete which tag?	
 Delete {}	
@@ -1302,6 +1306,7 @@ Downloading the {0} dictionary (about {1} MB)…
 Downloading works with a connected SSH host: connect first (⌃R).	
 Downloads folder unavailable	
 Download…	
+Drag projects here	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
@@ -1686,6 +1691,7 @@ Focus Right Editor Group
 Fold	
 Fold All	
 Fold line {}	
+Fold this folder	
 Fold this group	
 Folded {0} fixup commit|Folded {0} fixup commits	
 Folder for build output (empty: the project's own target folder)	
@@ -2301,8 +2307,11 @@ Move deleted local files to the Trash
 Move down	
 Move earlier	
 Move later	
+Move this project to…	
 Move to Trash	
 Move up	
+Move which folder down?	
+Move which folder up?	
 Move “{0}” into “{1}”?	
 Move “{}” to the Trash?	
 Moved {}	
@@ -2311,6 +2320,7 @@ NOT NULL
 Name	
 Name imported connection	
 Name of the copy (it starts with the settings, keybindings and snippets in use)	
+Name of the folder	
 Name of the new branch (from the current one)	
 Name of the new branch (starts at this commit)	
 Name of the new branch (starts at {})	
@@ -2334,6 +2344,7 @@ Network RX / TX rate
 Network received	
 Network sent	
 Networks	
+Never; its colour in the list still shows	
 New (untracked)	
 New Connection…	
 New File	
@@ -2623,6 +2634,7 @@ Notifications: Toggle Do Not Disturb
 Notifications: off	
 Notifications: whenever the project is out of sight	
 Notifications: while Codeyard is in the background	
+Notify when this project waits	
 Nov	
 Now	
 Nullable	
@@ -2700,6 +2712,7 @@ Open a folder first
 Open a folder first (⌘O), then create files in it.	
 Open a folder first, then save it as a project.	
 Open a folder first.	
+Open a folder first: a window without one cannot be moved in the list.	
 Open a folder first: project settings live in it.	
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	
 Open a folder first; folders are added to it.	
@@ -2941,12 +2954,21 @@ Project name
 Project settings that start programs	
 Projects	
 Projects: Add Folder to Projects…	
+Projects: Delete Folder…	
 Projects: Edit Projects	
 Projects: Go to Project…	
+Projects: Move Folder Down…	
+Projects: Move Folder Up…	
+Projects: Move Project Down	
+Projects: Move Project Up	
+Projects: Move to Folder…	
+Projects: New Folder…	
 Projects: Next Project	
 Projects: Next Project Needing Me	
+Projects: Notify When Waiting…	
 Projects: Previous Project	
 Projects: Remove from Recent…	
+Projects: Rename Folder…	
 Projects: Reopen Last Projects	
 Projects: Switch Project… (Open Recent)	
 Proposed: {0} {1}, {2}.	
@@ -3164,6 +3186,7 @@ Remove dependency “{}”
 Remove filter {}	
 Remove folder from workspace	
 Remove from Favorites	
+Remove from Folder	
 Remove from Recent	
 Remove from recent	
 Remove from the workspace file	
@@ -3220,6 +3243,7 @@ Rename the matching HTML/XML tag while you edit one
 Rename to	
 Rename to “{}”	
 Rename which branch?	
+Rename which folder?	
 Rename which remote?	
 Rename {0} to {1}	
 Renamed	
@@ -3738,6 +3762,7 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
+Show the projects of this folder	
 Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	
@@ -4217,6 +4242,7 @@ The language server's refactoring is too large to review ({0} files, {1} changes
 The last background fetch failed: {}	
 The last command exited with code {}	
 The last session ended without closing normally, and no crash report explains why.	
+The list holds up to {} folders.	
 The local port is busy	
 The managed installation is incomplete or belongs to another catalogue. Reinstall the services to repair it.	
 The message of the commit cannot be empty.	
@@ -4408,6 +4434,7 @@ There is no commit above to swap with
 There is no commit below to swap with	
 There is no commit to undo	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
+There is no folder yet; Projects: New Folder… makes one.	
 There is no log file yet.	
 There is no open file to run.	
 There is no profile named “{}”.	
@@ -4478,6 +4505,7 @@ This language server does not support outgoing calls
 This language server does not support subtypes	
 This language server does not support supertypes	
 This looks like a binary file, so it was not opened as text.	
+This project is here	
 This pulls and pushes commits from and to “{}”.	
 This pulls commits from “{}”.	
 This pushes commits to “{}”.	
@@ -4831,6 +4859,7 @@ When
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
 When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at	
 When the close button of a tab shows	
+Whenever the project is out of sight	
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	
 Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)	
 Where forwarded ports listen: this computer only, or every network interface	
@@ -4972,6 +5001,7 @@ diff
 different kinds	
 differs only in letter case	
 disabled	
+double-click to rename	
 download failed	
 draft	
 e.g. 3000 or 3000:8080	

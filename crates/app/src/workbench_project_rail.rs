@@ -16,7 +16,13 @@ use crate::terminal::TerminalView;
 
 pub(super) use super::project_status::{Link, Status};
 use super::project_status::{TermSnapshot, elapsed, project_status};
+use project_folders::{Folders, ProjectKey, Row};
 
+#[path = "project_folders.rs"]
+pub(super) mod project_folders;
+#[path = "rail_folders.rs"]
+pub(super) mod rail_folders;
+pub(super) use rail_folders::FolderPick;
 #[path = "rail_view.rs"]
 mod rail_view;
 #[cfg(test)]
@@ -27,16 +33,18 @@ mod tests;
 pub(super) const MAX_PROJECTS: usize = 32;
 
 /// Whether the projects list is open (one answer for every window, so a switch keeps it where it was, and kept for the next
-/// start), and the groups the person folded (`None`: this computer, else the SSH host).
+/// start), and the person's folders, order, folded groups and mutes (`project_folders`).
 #[derive(Default)]
 pub(super) struct ProjectsOpen {
     pub open: bool,
-    folded: std::collections::HashSet<Option<String>>,
+    pub(super) folders: Folders,
 }
 impl gpui::Global for ProjectsOpen {}
 
 const OPEN_KEY: &str = "projects_open";
+/// The folded host groups of earlier versions, read once into `FOLDERS_KEY`.
 const FOLDED_KEY: &str = "projects_folded";
+const FOLDERS_KEY: &str = "projects_folders";
 
 /// The project window on screen: the one in front, or the one that was last while the app is in the background. A new project
 /// takes its place; set when a window comes forward, so it is right even before the first tick.
@@ -95,6 +103,8 @@ pub(super) struct RailState {
     note: Option<(gpui::WeakEntity<TerminalView>, String)>,
     /// The row under the pointer: its right slot shows the close button.
     hovered: Option<gpui::WindowId>,
+    /// The folder whose name is edited in its header.
+    renaming: Option<rail_folders::Renaming>,
 }
 
 /// A terminal or a connection changed: look at every project, from the window that speaks for all, once the current update is
@@ -179,12 +189,15 @@ pub(super) struct Project {
     elapsed: Option<Duration>,
     /// What the program that calls for the person said (OSC 9/777), while that call is not seen yet: never the terminal's text.
     osc_message: Option<String>,
-    /// The project says nothing out of sight (*Notify When Waiting* ▸ Off); its colour still shows.
-    muted: bool,
+    /// The project's own say over its banners (*Notify When Waiting*); Off: it says nothing out of sight, its colour still shows.
+    pub(super) mute: Mute,
     /// Another project of the group has the same name: what tells this one apart (`mark_twins`).
     twin: Option<String>,
-    /// The folder and host the window holds (`Workbench::workspace_key`), `None` while it holds none.
-    pub(super) key: Option<(Option<String>, String)>,
+    /// The person's folder the project is in; else it is in its host's group.
+    pub(super) folder: Option<u64>,
+    /// The SSH alias of the connection whatever its state (`conn_alias`) and the folder the window holds, `None` while it holds
+    /// none: what the person's folders, order and mutes know it by.
+    pub(super) key: Option<ProjectKey>,
     /// The panel terminal that asks for the person, to show when walking to the project.
     urgent_tab: Option<usize>,
     /// A limit message on the agent session's screen: its account (provider key, profile) and when it resets.
@@ -193,11 +206,23 @@ pub(super) struct Project {
     link: Option<Link>,
 }
 
-/// What a row shows after the project's name so two rows never read the same: the parent folder for two of one group with that
-/// name, the SSH host for a name another group has too (this computer's own goes without).
+impl Project {
+    /// Whether the project out of sight says nothing (*Notify When Waiting* ▸ Off).
+    pub(super) fn muted(&self) -> bool {
+        self.mute == Mute::Off
+    }
+
+    /// Another project shown next to this one, of the same host: in the same folder of the person, or both in their host's group.
+    fn beside(&self, other: &Project) -> bool {
+        self.id != other.id && self.host == other.host && self.folder == other.folder
+    }
+}
+
+/// What a row shows after the project's name so two rows never read the same: the parent folder for two of one host in one
+/// group (a folder of the person, or the host's group) with that name, the SSH host for a name of another host too (in a
+/// folder of projects from several hosts as much as across groups; this computer's own goes without).
 pub(super) fn row_detail(project: &Project, all: &[Project]) -> Option<String> {
-    let same_name = |q: &&Project| q.id != project.id && q.name == project.name;
-    if all.iter().filter(same_name).any(|q| q.host == project.host) {
+    if all.iter().any(|q| project.beside(q) && q.name == project.name) {
         return project.key.as_ref().and_then(|(_, path)| std::path::Path::new(path).parent()).map(|d| ui::file_name(&d.to_string_lossy()).to_string());
     }
     host_detail(project, all)
@@ -208,25 +233,61 @@ pub(super) fn host_detail(project: &Project, all: &[Project]) -> Option<String> 
     project.host.clone().filter(|_| all.iter().any(|q| q.id != project.id && q.name == project.name && q.host != project.host))
 }
 
-/// The rail's order: this computer first, then each SSH host in the order its first project was opened; within a group, the order
-/// the projects were opened. Attention never moves a row (the keys and the eye stay on the same place).
-pub(super) fn ordered(mut projects: Vec<Project>) -> Vec<Project> {
-    projects.sort_by_key(|p| p.id.as_u64());
-    let mut hosts: Vec<Option<String>> = vec![None];
-    for p in &projects {
-        if !hosts.contains(&p.host) {
-            hosts.push(p.host.clone());
-        }
-    }
-    projects.sort_by_key(|p| (hosts.iter().position(|h| *h == p.host).unwrap_or(usize::MAX), p.id.as_u64()));
-    projects
+/// A line of the list: a folder's header, a host group's header, or `projects[ix]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Line {
+    Folder(u64),
+    Host(Option<String>),
+    Project(usize),
 }
 
-/// Name the twins (projects of one group with the same name): by branch when their branches differ, else by parent folder.
+/// What the folders know `project` by. A window without a folder gets a key of its own that is never kept (`project_folders`
+/// keeps no key with a control character), so it stays in its host's group, in the order it was opened.
+fn rail_key(project: &Project) -> ProjectKey {
+    project.key.clone().unwrap_or_else(|| (project.host.clone(), format!("\0{}", project.id.as_u64())))
+}
+
+/// The list's lines for `projects` as `Folders::display_order` lays them out (the one source of the order): the person's
+/// folders, then this computer, then each SSH host in the order its first project was opened, and within a host's group its
+/// own order, else the order the projects were opened. Attention never moves a row (the keys and the eye stay on the same place).
+pub(super) fn arrange(projects: &[Project], folders: &Folders) -> Vec<Line> {
+    let mut by_opening: Vec<usize> = (0..projects.len()).collect();
+    by_opening.sort_by_key(|&i| projects[i].id.as_u64());
+    let open: Vec<ProjectKey> = by_opening.iter().map(|&i| rail_key(&projects[i])).collect();
+    let mut lines = Vec::with_capacity(projects.len() + 4);
+    for row in folders.display_order(&open) {
+        match row {
+            Row::Folder(id) => lines.push(Line::Folder(id)),
+            Row::Host(host) => lines.push(Line::Host(host)),
+            // Two windows of one folder are both listed.
+            Row::Project(key) => lines.extend(by_opening.iter().filter(|&&i| rail_key(&projects[i]) == key).map(|&i| Line::Project(i))),
+        }
+    }
+    lines
+}
+
+/// `projects` in the order the list shows them (`arrange`), each with its folder.
+pub(super) fn ordered(projects: Vec<Project>, folders: &Folders) -> Vec<Project> {
+    let lines = arrange(&projects, folders);
+    let mut slots: Vec<Option<Project>> = projects.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(slots.len());
+    let mut folder = None;
+    for line in lines {
+        match line {
+            Line::Folder(id) => folder = Some(id),
+            Line::Host(_) => folder = None,
+            Line::Project(ix) => out.extend(slots[ix].take().map(|p| Project { folder, ..p })),
+        }
+    }
+    out
+}
+
+/// Name the twins (projects of one host in one group with the same name): by branch when their branches differ, else by
+/// parent folder.
 fn mark_twins(projects: &mut [Project]) {
     for i in 0..projects.len() {
         let p = &projects[i];
-        let mut twins = projects.iter().filter(|q| q.id != p.id && q.host == p.host && q.name == p.name).peekable();
+        let mut twins = projects.iter().filter(|q| p.beside(q) && q.name == p.name).peekable();
         if twins.peek().is_none() {
             continue;
         }
@@ -407,15 +468,17 @@ impl Workbench {
             }),
             // The SSH alias (its group), also while it connects or after it failed.
             host: self.conn_alias(),
+            mute: Mute::Default,
+            folder: None,
             branch: self.vcs.branch.as_ref().map(ToString::to_string),
             changes: self.vcs.status.as_ref().map_or(0, |s| s.changes.len()),
             status,
             elapsed: elapsed(&terms, status),
             osc_message,
-            // Mute per project comes with its store; until then no project is muted.
-            muted: false,
             twin: None,
-            key: self.workspace_key(cx),
+            // The connection's alias in every state of the link (`folder_alias` has none while a link is first made), so the
+            // project keeps its folder, order and mute.
+            key: self.rail_key_here(cx),
             urgent_tab,
             limit,
             link,
@@ -425,6 +488,7 @@ impl Workbench {
     /// Every open project window in rail order. A window being updated right now (one that opened this one, say) cannot be read
     /// and is left out: `update` says so where `read_with` would panic.
     pub(super) fn rail_projects(&self, window: &Window, cx: &mut App) -> Vec<Project> {
+        self.load_projects_state(cx);
         let me = window.window_handle().window_id();
         let mut out = vec![self.rail_project(me, cx)];
         for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()) {
@@ -434,7 +498,11 @@ impl Workbench {
                 out.push(project);
             }
         }
-        let mut out = ordered(out);
+        let folders = &cx.global::<ProjectsOpen>().folders;
+        let mut out = ordered(out, folders);
+        for p in &mut out {
+            p.mute = p.key.as_ref().map_or(Mute::Default, |k| folders.mute_of(k));
+        }
         mark_twins(&mut out);
         out
     }
@@ -524,30 +592,35 @@ impl Workbench {
         cx.refresh_windows();
     }
 
-    /// Read whether the list was open, and the folded groups, from the last run (once per run).
-    fn load_projects_state(&self, cx: &mut App) {
+    /// Read whether the list was open, and the folders, from the last run (once per run). A store that holds no folders yet
+    /// takes the folded groups of an earlier version; a damaged or oversized one is not read (`Folders::parse`).
+    pub(super) fn load_projects_state(&self, cx: &mut App) {
         if cx.has_global::<ProjectsOpen>() {
             return;
         }
         let state = self.persist.state.as_ref();
         let open = state.and_then(|s| s.get(OPEN_KEY)).is_some_and(|v| v == "1");
-        let folded =
-            state.and_then(|s| s.get(FOLDED_KEY)).and_then(|v| serde_json::from_str::<Vec<Option<String>>>(&v).ok()).unwrap_or_default().into_iter().collect();
-        cx.set_global(ProjectsOpen { open, folded });
+        let folders = match state.and_then(|s| s.get(FOLDERS_KEY)) {
+            Some(saved) => Folders::parse(&saved).unwrap_or_default(),
+            None => state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(),
+        };
+        cx.set_global(ProjectsOpen { open, folders });
+    }
+
+    /// Change the folders (`edit`), keep them for the next start and redraw every window's list.
+    pub(super) fn edit_folders<R>(&self, cx: &mut App, edit: impl FnOnce(&mut Folders) -> R) -> R {
+        self.load_projects_state(cx);
+        let folders = &mut cx.global_mut::<ProjectsOpen>().folders;
+        let out = edit(folders);
+        if let (Some(s), Some(v)) = (&self.persist.state, folders.to_json()) {
+            let _ = s.set(FOLDERS_KEY, &v);
+        }
+        cx.refresh_windows();
+        out
     }
 
     fn toggle_group(&mut self, host: Option<String>, cx: &mut Context<Self>) {
-        let folded = {
-            let state = cx.global_mut::<ProjectsOpen>();
-            if !state.folded.remove(&host) {
-                state.folded.insert(host);
-            }
-            state.folded.iter().cloned().collect::<Vec<_>>()
-        };
-        if let (Some(s), Ok(v)) = (&self.persist.state, serde_json::to_string(&folded)) {
-            let _ = s.set(FOLDED_KEY, &v);
-        }
-        cx.refresh_windows();
+        self.edit_folders(cx, |f| f.toggle_host(host));
     }
 
     /// "Projects: Go to Project…" (*Cmd+Alt+P*): every project by name, the last one you were in first, so Enter goes back and a
@@ -816,8 +889,7 @@ impl Workbench {
         let mut bounce = false;
         for project in projects {
             let prev = seen.0.insert(project.id, project.status);
-            // Mute per project comes with its store; until then every project follows the setting.
-            let ctx = Ctx { mode, mute: Mute::Default, watching: active && project.id == me, app_active: active, sound };
+            let ctx = Ctx { mode, mute: project.mute, watching: active && project.id == me, app_active: active, sound };
             // With `terminal.notifications` off a call for the person flags the project and says nothing.
             let fx = if project.status == Status::Attention && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
             bounce |= fx.bounce;

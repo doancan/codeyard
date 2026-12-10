@@ -85,6 +85,15 @@ impl Workbench {
             Command::action("Projects: Next Project Needing Me", NextProjectNeedingMe),
             Command::action("Projects: Reopen Last Projects", ReopenLastProjects),
             Command::action("Projects: Go to Project…", GoToProject),
+            Command::action("Projects: New Folder…", NewProjectFolder),
+            Command::action("Projects: Rename Folder…", RenameProjectFolder),
+            Command::action("Projects: Delete Folder…", DeleteProjectFolder),
+            Command::action("Projects: Move Folder Up…", MoveProjectFolderUp),
+            Command::action("Projects: Move Folder Down…", MoveProjectFolderDown),
+            Command::action("Projects: Move to Folder…", MoveProjectToFolder),
+            Command::action("Projects: Move Project Up", MoveProjectUp),
+            Command::action("Projects: Move Project Down", MoveProjectDown),
+            Command::action("Projects: Notify When Waiting…", ProjectNotifyWhenWaiting),
             Command::action("Agents: New Session", NewAgentSession),
             Command::action("Agents: Resume Session…", ResumeAgentSession),
             Command::action("Agents: Session Actions…", AgentSessionActions),
@@ -957,6 +966,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.start_picked_agent_session(pick, window, cx);
             }
+            (OverlayKind::ProjectFolders(picks), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let pick = picks[*index].clone();
+                self.close_overlay(window, cx);
+                self.rail_folder_pick(pick, window, cx);
+            }
             (OverlayKind::GoToProject(ids), PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let id = ids[*index];
                 self.close_overlay(window, cx);
@@ -1212,6 +1226,7 @@ impl Workbench {
                 | OverlayKind::SavedCommand
                 | OverlayKind::ForgetCommand
                 | OverlayKind::GoToProject(_)
+                | OverlayKind::ProjectFolders(_)
                 | OverlayKind::AgentSession(_)
                 | OverlayKind::AgentSessionMenu(_)
                 | OverlayKind::TerminalDefaultProfile { .. }
