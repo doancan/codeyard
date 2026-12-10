@@ -284,7 +284,7 @@ impl Workbench {
         let mut active = 0;
         let mut terminals = Vec::new();
         for (ix, t) in self.terminals.iter().enumerate() {
-            if let Some(saved) = t.read(cx).saved(lines) {
+            if let Some(saved) = t.read(cx).saved(lines).map(|saved| self.with_agent(t, saved)) {
                 if ix == self.active_terminal {
                     active = terminals.len();
                 }
@@ -464,7 +464,20 @@ impl Workbench {
         let (host, _) = self.terminal_host();
         let term = cx.new(|cx| crate::terminal::TerminalView::reattached(host, pty, saved, dropped, cx));
         self.adopt_terminal(&term, window, cx);
+        // An agent's terminal is the window's agent again, before anything saves the window's terminals without it.
+        if let Some(agent) = &saved.agent {
+            self.reattach_agent(&term, agent, saved.cwd.as_deref(), window, cx);
+        }
         term
+    }
+
+    /// `saved` of `term`, with the agent it runs (if it runs this window's agent) in place of its program and arguments:
+    /// those hold the account's settings and are never saved.
+    pub(super) fn with_agent(&self, term: &Entity<crate::terminal::TerminalView>, saved: SavedTerminal) -> SavedTerminal {
+        match self.agent_ref_for(term) {
+            Some(agent) => SavedTerminal { shell: None, args: None, agent: Some(agent), ..saved },
+            None => saved,
+        }
     }
 
     /// A saved terminal that cannot be taken back: a new shell in its folder (or the workspace folder), its saved

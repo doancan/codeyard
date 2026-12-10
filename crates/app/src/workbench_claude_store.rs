@@ -24,6 +24,11 @@ impl Provider {
         }
     }
 
+    /// The provider whose `key` this is.
+    pub(super) fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|provider| provider.key() == key)
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
@@ -99,6 +104,11 @@ impl HistoryMode {
             Self::Private => "private",
             Self::Shared => "shared",
         }
+    }
+
+    /// The mode whose `key` this is.
+    pub(super) fn from_key(key: &str) -> Option<Self> {
+        [Self::Private, Self::Shared].into_iter().find(|mode| mode.key() == key)
     }
 }
 

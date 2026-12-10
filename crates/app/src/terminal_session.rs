@@ -3,9 +3,13 @@
 //! back with its saved token (the window's daemon session plus the terminal's own token, never a process id); any other
 //! is restored as a new shell: nothing saved is ever sent to a terminal as input, and saved history is plain text with
 //! every control sequence removed, so showing it cannot run anything or change the terminal's state. Environment
-//! variables are never saved (they may hold secrets).
+//! variables are never saved (they may hold secrets), nor an agent's arguments (`agent_ref`).
 
 use serde::{Deserialize, Serialize};
+
+#[path = "agent_ref.rs"]
+pub mod agent_ref;
+pub use agent_ref::AgentRef;
 
 const VERSION: u32 = 1;
 /// Terminals saved per window (the panel opens at most this many anyway).
@@ -36,6 +40,9 @@ pub struct SavedTerminal {
     /// The token to take it back from the terminal daemon, when the daemon kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<SavedPty>,
+    /// The agent it runs (Agents panel), so a restart finds the agent again; never its environment or arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentRef>,
 }
 
 /// A terminal's token on the terminal daemon: its id in the window's session, the daemon's instance id and the
@@ -58,7 +65,7 @@ impl SavedTerminal {
         history_lines: usize,
     ) -> Self {
         let history = (history_lines > 0).then(|| sanitize_history(history, history_lines)).flatten();
-        Self { cwd, shell: launched.0, args: launched.1, color, icon: None, title, history, token: None }
+        Self { cwd, shell: launched.0, args: launched.1, color, icon: None, title, history, token: None, agent: None }
     }
 }
 
@@ -147,6 +154,7 @@ impl SavedTerminals {
             t.history = t.history.as_deref().and_then(|h| sanitize_history(h, history_lines));
             // A glyph name that is not a bundled one (a hand-edited file) is dropped.
             t.icon = t.icon.take().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
+            t.agent = t.agent.take().and_then(AgentRef::sanitized);
         }
         saved.active = saved.active.min(saved.terminals.len().saturating_sub(1));
         // A token is only ever compared by the daemon, but a hand-edited file must not make it hold anything large.

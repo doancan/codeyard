@@ -1233,8 +1233,9 @@ impl Workbench {
             // Terminals in windows of their own or in the editor area belong to this window: they end with it, unless the
             // app is quitting with them kept for the next start (`keep_terminals_for_restart`).
             cx.on_release(|this, cx| {
-                this.close_agent_terminal(cx);
+                // A kept agent runs on like the shells, for the next start to take back.
                 if !this.persist.keeping_terminals {
+                    this.close_agent_terminal(cx);
                     this.close_detached_terminals(cx);
                 }
                 this.close_editor_windows(cx);

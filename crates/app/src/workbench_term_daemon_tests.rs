@@ -636,3 +636,72 @@ fn a_clone_runs_outside_the_daemon_session(cx: &mut gpui::TestAppContext) {
     });
     assert!(!on_daemon, "the clone runs on the project's own host, not on the daemon session");
 }
+
+/// An agent started from the Agents panel runs on the daemon like a shell: the app quits, and the next window of the folder takes
+/// the same process back as its agent (project lock, end observed, history watched), with what is saved of it free of its
+/// arguments and environment. A script stands in for the CLI: it writes its pid and waits.
+#[gpui::test]
+fn an_agent_outlives_its_window_and_comes_back_as_the_windows_agent(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-agent-home");
+    let dir = crate::qa_workbench_tests::project("termd-agent");
+    let (sock, registry) = daemon_with_registry("agent");
+    let cli = home.join("fake-agent");
+    let pids = dir.join("agent-pids");
+    std::fs::write(&cli, format!("#!/bin/sh\necho $$ >> '{}'\nexec cat\n", pids.display())).unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let started = |pids: &std::path::Path| std::fs::read_to_string(pids).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+
+    let (token, agent) = {
+        let (wb, vcx) = window(cx, &home, &dir, &sock);
+        wb.update_in(vcx, |wb, window, cx| {
+            wb.open_agents(cx);
+            wb.launch_test_agent(cli.clone(), window, cx);
+        });
+        wait_ticking(vcx, "the agent's token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
+        wait_for_file(&pids);
+        let (term, agent) = wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).expect("the agent runs");
+        assert_eq!((agent.provider.as_str(), agent.profile, agent.mode.as_str()), ("claude", 0, "private"));
+        assert!(agent.session_id.is_some(), "a new Claude Code session has its id from the start");
+        let token = wb.read_with(vcx, |wb, cx| {
+            assert_eq!(wb.terminals[0], term);
+            wb.terminals[0].read(cx).token().cloned().unwrap()
+        });
+        // The view holds the daemon connection: nothing of the window may outlive it.
+        drop(term);
+        let json = wb.read_with(vcx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap());
+        let saved = SavedTerminals::parse(&json, 0).unwrap();
+        assert_eq!(saved.terminals[0].agent.as_ref(), Some(&agent));
+        assert_eq!((saved.terminals[0].shell.as_deref(), saved.terminals[0].args.as_ref()), (None, None), "{json}");
+        assert!(!json.contains("--settings") && !json.contains("CLAUDE_CONFIG_DIR") && !json.contains("fake-agent"), "{json}");
+        quit(wb, vcx);
+        wait_for_detach(&registry);
+        (token, agent)
+    };
+    let first = started(&pids);
+    assert_eq!(first.len(), 1);
+    assert!(alive(&first[0]), "quitting leaves the agent running");
+
+    let (wb, cx) = window(cx, &home, &dir, &sock);
+    wait_ticking(cx, "the agent taken back", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1 && wb.agent_run_for_test().is_some()));
+    let (term, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).unwrap();
+    wb.read_with(cx, |wb, cx| {
+        assert_eq!(wb.terminals[0], term, "the panel's agent is the terminal taken back");
+        assert_eq!(term.read(cx).token(), Some(&token), "the same PTY");
+    });
+    assert_eq!(back, agent, "same CLI, account, history and conversation");
+    assert_eq!(started(&pids), first, "the same process: nothing was started again");
+    let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+    assert!(project.lock().is_err(), "the project is locked while its agent runs");
+
+    // Its history is watched again: the conversation's transcript appearing shows up in the panel.
+    let id = agent.session_id.clone().unwrap();
+    let transcript = project.watch_paths(0, HistoryMode::Private, Some(&id))[1].1.clone();
+    std::fs::write(&transcript, "").unwrap();
+    wait_ticking(cx, "the panel lists the conversation", |cx| wb.read_with(cx, |wb, _| wb.agent_session_ids_for_test().contains(&id)));
+
+    // Its end is observed again: the panel's run is over and the lock is released.
+    wb.update(cx, |wb, cx| wb.terminals[0].read(cx).kill());
+    wait_ticking(cx, "the agent's end is noticed", |cx| wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()));
+    assert!(project.lock().is_ok());
+}
