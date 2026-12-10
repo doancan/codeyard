@@ -325,7 +325,7 @@ mod tests {
         let group = wb.read_with(cx, |wb, _| wb.tabs.layout.focused());
         let json = serde_json::json!({"version": 1, "terminals": [{"place": {"group": group}, "cwd": ui::local_path(&dir), "agent": agent}]});
         let moved = Moved::parse(&json.to_string()).expect("a valid arrangement");
-        wb.update_in(cx, |wb, window, cx| wb.place_moved_terminals(moved, Vec::new(), window, cx));
+        wb.update_in(cx, |wb, window, cx| wb.place_moved_terminals(moved, Default::default(), window, cx));
         wait_ticking(cx, "the agent started", |_| std::fs::read_to_string(&out).is_ok_and(|s| s.contains("--resume")));
         let (term, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).expect("the window's agent again");
         assert_eq!(back, agent);

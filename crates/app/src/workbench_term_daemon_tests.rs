@@ -564,11 +564,17 @@ fn a_failed_connection_never_ends_the_shells_it_could_not_take_back() {
     let tokens = [token(1)];
 
     let hiccup = ScriptedDaemon::new(vec![1, 2], || host::HostError::Disconnected("pipe closed".into()));
-    assert!(adopt_all(&hiccup, &tokens).is_empty());
+    let adopted = adopt_all(&hiccup, &tokens);
+    assert!(adopted.back.is_empty() && adopted.gone.is_empty(), "nothing taken back, nothing proven gone");
     assert!(hiccup.killed.lock().unwrap().is_empty(), "nothing was proven about shell 1: it lives");
 
     let refused = ScriptedDaemon::new(vec![1, 2], || host::HostError::Op(proto::Error::PermissionDenied("not this session's".into())));
-    assert!(adopt_all(&refused, &tokens).is_empty());
+    let adopted = adopt_all(&refused, &tokens);
+    assert!(adopted.back.is_empty());
+    assert_eq!(adopted.gone, vec![Slot::Panel(0)], "refused: its process is not one of the daemon's");
+
+    let elsewhere = ScriptedDaemon::new(vec![1], || host::HostError::Op(proto::Error::AlreadyExists("another connection has it".into())));
+    assert!(adopt_all(&elsewhere, &tokens).gone.is_empty(), "another connection has it: it runs");
     assert_eq!(*refused.killed.lock().unwrap(), vec![1], "refused: no window can reach it; shell 2 is newer than the saved ones and stays");
 }
 
@@ -878,6 +884,80 @@ fn an_update_from_the_unversioned_socket_keeps_its_terminals(cx: &mut gpui::Test
     wb.update_in(cx, |wb, window, cx| wb.new_terminal_launch(None, crate::terminal::Launch::default(), window, cx));
     wait_ticking(cx, "the new terminal's token", |cx| wb.read_with(cx, |wb, cx| wb.terminals.len() == 2 && wb.terminals[1].read(cx).token().is_some()));
     assert!(alive(&first));
+}
+
+/// A socket where something listens and hangs up at once: a daemon that answered and then failed.
+fn hanging_up_daemon(sock: &std::path::Path) {
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(sock);
+    let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            drop(stream);
+        }
+    });
+}
+
+/// A saved Claude Code agent with a token restores: started again on its conversation only when the daemons proved its process
+/// gone; when they could not be asked (the old daemon answered and failed, another window holds the session), it may still run
+/// there, and a second copy on the same conversation must not start: a shell that says so takes its place.
+#[gpui::test]
+fn an_agent_whose_process_may_still_run_is_never_started_again(cx: &mut gpui::TestAppContext) {
+    use super::claude_store::{HistoryMode, Project, Provider};
+    let home = crate::qa_workbench_tests::fresh("termd-unproven-home");
+    let dir = crate::qa_workbench_tests::project("termd-unproven");
+    let id = "9d0c2a3e-1111-4222-8333-944455556666";
+    let project = Project::new(&home, &dir, Provider::Claude).unwrap();
+    let transcript = project.watch_paths(0, HistoryMode::Private, Some(id))[1].1.clone();
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "").unwrap();
+    let agent = crate::terminal_session::AgentRef { provider: "claude".into(), profile: 0, mode: "private".into(), session_id: Some(id.into()) };
+    for case in ["proven gone", "old daemon failed", "session held by another window"] {
+        let tag = case.split(' ').nth(1).unwrap();
+        let out = home.join(format!("args-{tag}"));
+        let cli = home.join(format!("cli-{tag}"));
+        std::fs::write(&cli, format!("#!/bin/sh\necho started > '{}'\nexec cat\n", out.display())).unwrap();
+        std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let sock = daemon(&format!("unp-{tag}"));
+        let legacy = sock.with_file_name("l.sock");
+        if case == "old daemon failed" {
+            hanging_up_daemon(&legacy);
+        }
+        let (wb, cx) = window(cx, &home, &dir, &sock);
+        let session = new_session();
+        if case == "session held by another window" {
+            assert!(claim(&session));
+        }
+        let saved = SavedTerminal {
+            cwd: Some(ui::local_path(&dir)),
+            agent: Some(agent.clone()),
+            token: Some(SavedPty { pty: 7, instance: "ab".into(), secret: "cd".into() }),
+            ..Default::default()
+        };
+        let json = SavedTerminals { version: 1, active: 0, terminals: vec![saved], session: Some(session.clone()) }.to_json().unwrap();
+        wb.update_in(cx, |wb, window, cx| {
+            wb.use_test_cli(cli.clone());
+            if case == "old daemon failed" {
+                wb.use_terminal_daemons_for_test(sock.clone(), legacy.clone());
+            }
+            let ws = wb.persist.workspace_id.unwrap();
+            wb.persist.state.as_ref().unwrap().set(&saved_terminals_key(ws), &json).unwrap();
+            wb.terminals.clear();
+            wb.restore_terminals(ws, window, cx);
+        });
+        wait_ticking(cx, "the terminal restored", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).pty_handle().is_some())));
+        if case == "proven gone" {
+            wait_ticking(cx, "the agent started again", |_| out.exists());
+            assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_some()), "{case}");
+        } else {
+            let said = lost_conversation_notice();
+            wait_ticking(cx, "the notice", |cx| wb.read_with(cx, |wb, cx| wb.terminals[0].read(cx).scrollback_text().contains(&said)));
+            assert!(wb.read_with(cx, |wb, _| wb.agent_run_for_test().is_none()), "{case}");
+            assert!(!out.exists(), "{case}: the CLI was not started");
+            release(&session);
+        }
+        close(wb, cx);
+    }
 }
 
 /// A daemon on `sock` that speaks another protocol: it answers every hello with a version mismatch, after `first_hello` has run
