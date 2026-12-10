@@ -197,8 +197,21 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("terminal.scrollSensitivity", crate::i18n::tr("Mouse wheel and trackpad scroll speed multiplier"), Kind::Number { min: 0.1, max: 10. }),
     e("terminal.shellIntegration", crate::i18n::tr("Mark prompts, commands and the folder in zsh, bash, fish and PowerShell"), Kind::Bool),
-    e("terminal.notifications", crate::i18n::tr("Flag a terminal and the taskbar when its program rings the bell or asks for you"), Kind::Bool),
+    e(
+        "terminal.notifications",
+        crate::i18n::tr(
+            "Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way",
+        ),
+        Kind::Bool,
+    ),
     e("terminal.notificationSound", crate::i18n::tr("Play a sound when a project starts waiting for you (macOS and Linux)"), Kind::Bool),
+    e(
+        "terminal.systemNotifications",
+        crate::i18n::tr(
+            "When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at",
+        ),
+        Kind::Choice(&crate::workbench::rail_notify::NotifyMode::NAMES),
+    ),
     e(
         "workbench.panel.firstTerminalMaximized",
         crate::i18n::tr("The first terminal opened in a window fills the whole editor area; restore it with the panel's maximize button"),
@@ -505,6 +518,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.shellIntegration" => json!(s.terminal_shell_integration),
         "terminal.notifications" => json!(s.terminal_notifications),
         "terminal.notificationSound" => json!(s.terminal_notification_sound),
+        "terminal.systemNotifications" => json!(s.terminal_system_notifications.as_str()),
         "terminal.copyOnSelection" => json!(s.terminal_copy_on_selection),
         "workbench.panel.openFromMaximized" => json!(s.panel_open_from_maximized),
         "workbench.panel.firstTerminalMaximized" => json!(s.panel_first_terminal_maximized),

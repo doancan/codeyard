@@ -496,12 +496,9 @@ impl TerminalView {
                 _ => {}
             }
         }
+        // Always said: the flag on the terminal and the project shows whatever `terminal.notifications` says about notices.
         if let Some(message) = self.marks.attention.take() {
-            if cx.global::<crate::settings::Settings>().terminal_notifications {
-                cx.emit(TerminalEvent::Attention(message));
-            } else if self.unseen_finish() == Some(Finished::Attention) {
-                self.mark_seen();
-            }
+            cx.emit(TerminalEvent::Attention(message));
         }
         if let Some((command, code)) = self.marks.long_finish.take()
             && cx.global::<crate::settings::Settings>().terminal_notifications

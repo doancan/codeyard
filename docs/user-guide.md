@@ -2307,8 +2307,8 @@ the bottom or the right restores its size.
   command and its result, and flashes the taskbar button when the window is in the background.
 - A program that rings the bell or asks for you (OSC 9 or OSC 777, as Claude Code and Codex do when they wait for an
   answer) leaves a yellow dot, and the Terminal tab counts such terminals while they are out of sight. A message it sent
-  shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn this off
-  with `terminal.notifications`.
+  shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn the notice
+  and the flashing off with `terminal.notifications`; the yellow dot and the project's bell still show.
 - Hover a row for its folder and what it runs. Double-click renames it, middle-click closes it.
 - Split terminals stay together: picking either one shows both, and picking another terminal and coming back brings the
   pair back. ⇧⌘] / ⇧⌘[ (Ctrl+Shift+] / [) go to the next / previous terminal.
@@ -2374,9 +2374,13 @@ same place too.
   tick when it finished and a spinner while something runs. A waiting project is in bold. The tooltip has the branch, the number of
   changes and terminals and the last line of the main terminal. Rows keep their place.
 - When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
-  sight, a change gets a notice with *Open Project*; with Codeyard in the background on macOS it is a banner in Notification Center
-  (a click opens the project), and the Dock icon counts the projects that wait and bounces once when one more starts.
-  `terminal.notificationSound` (off by default) also plays a sound.
+  sight, a change (it waits, hit a limit, failed or finished) gets a notice with *Open Project*, and on macOS a banner in
+  Notification Center (a click opens the project). `terminal.systemNotifications` says when banners show: `whenInactive` (the
+  default) only while Codeyard is in the background, `always` also while it is in front, for any project but the one you look at,
+  `off` never. A banner says which project and what the program said when it sent a message (OSC 9 or OSC 777), never the
+  terminal's text, since banners can show on the lock screen. Going to a project removes its banners from Notification Center.
+  The Dock icon counts the projects that wait and bounces once when one more starts while Codeyard is in the background.
+  `terminal.notificationSound` (off by default) gives banners a sound, or plays one when no banner shows.
 - Going to a project that waits opens its terminal panel on the terminal that asked.
 - *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
   *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and

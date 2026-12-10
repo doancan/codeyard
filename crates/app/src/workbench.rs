@@ -161,6 +161,8 @@ pub(crate) mod panels_glue;
 mod project_rail;
 #[path = "project_status.rs"]
 mod project_status;
+#[path = "rail_notify.rs"]
+pub(crate) mod rail_notify;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
 pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};
@@ -1430,7 +1432,7 @@ impl Workbench {
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
                 zen: None,
-                rail_tick: None,
+                rail: Default::default(),
                 window_bounds: None,
             },
             nav: state_glue::NavState {

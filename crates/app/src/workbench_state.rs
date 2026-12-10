@@ -197,8 +197,8 @@ pub(super) struct ChromeLayout {
     pub(super) activity_hints: std::cell::Cell<(bool, bool)>,
     /// Zen mode: the previous layout is kept here while it is on.
     pub(super) zen: Option<ZenSaved>,
-    /// The project rail's once-a-second refresh (workbench_project_rail.rs).
-    pub(super) rail_tick: Option<gpui::Task<()>>,
+    /// The project rail's refresh and what it says of this window (workbench_project_rail.rs).
+    pub(super) rail: super::project_rail::RailState,
     /// Window bounds at the last draw (saved on exit, used at the next launch).
     pub(super) window_bounds: Option<gpui::WindowBounds>,
 }

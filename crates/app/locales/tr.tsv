@@ -2514,7 +2514,7 @@ Terminal: Change Color…	Terminal: Rengi Değiştir…
 Terminal: Kill All Terminals	Terminal: Tüm Terminalleri Sonlandır
 Copy Last Command Output	Son Komutun Çıktısını Kopyala
 Mark prompts, commands and the folder in zsh, bash, fish and PowerShell	zsh, bash, fish ve PowerShell'de istemleri, komutları ve klasörü işaretle
-Flag a terminal and the taskbar when its program rings the bell or asks for you	Terminaldeki program zil çaldığında veya sizi beklediğinde terminali ve görev çubuğunu işaretle
+Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	Terminaldeki program zil çaldığında veya sizi beklediğinde bunu bir bildirimle ve görev çubuğunda söyle; terminal ve projesi her durumda işaretlenir
 A command failed with code {}	Bir komut {} koduyla başarısız oldu
 A command finished	Bir komut bitti
 Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
@@ -4450,6 +4450,7 @@ There is no agent session in this project to mark.	İşaretlenecek bir ajan otur
 {}: limit reached	{}: limit doldu
 {} finished	{} bitti
 {} stopped with an error	{} hatayla durdu
+{}: connection lost	{}: bağlantı koptu
 Open Project	Projeyi Aç
 Close {}	{} sekmesini kapat
 {}% left	%{} kaldı
@@ -5850,6 +5851,7 @@ No other project was open when Codeyard last quit.	Codeyard son kapandığında 
 No {} session in this project yet.	Bu projede henüz {} oturumu yok.
 Open a folder of this computer first.	Önce bu bilgisayardan bir klasör açın.
 Play a sound when a project starts waiting for you (macOS and Linux)	Bir proje sizi beklemeye başladığında ses çal (macOS ve Linux)
+When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at	Sizi bekleyen veya biten bir projenin sistem bildirimi gösterdiği durum: hiçbir zaman, yalnızca Codeyard arka plandayken ya da bakmadığınız her proje için her zaman
 Previous Project	Önceki Proje
 Recoverable session	Kurtarılabilir oturum
 Remove a saved command	Kayıtlı bir komutu kaldırın

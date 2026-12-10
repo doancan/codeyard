@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use super::notifications_glue::model::{NoticeAction, Notification, Severity};
+use super::rail_notify::{Ctx, Effects, Mute, decide};
 use super::*;
 use crate::agent_accounts::Limits;
 use crate::agent_limits;
@@ -45,6 +46,8 @@ pub(crate) fn set_shown(id: gpui::WindowId, cx: &mut App) {
     recent.retain(|w| *w != id);
     recent.insert(0, id);
     recent.truncate(MAX_PROJECTS);
+    // The person looks at it: its banners in Notification Center have said their piece.
+    crate::system_notifications::clear_project(id.as_u64());
 }
 
 pub(crate) fn shown_project(cx: &App) -> Option<gpui::WindowId> {
@@ -73,6 +76,49 @@ struct Layout {
 #[derive(Default)]
 struct Seen(std::collections::HashMap<gpui::WindowId, Status>, usize);
 impl gpui::Global for Seen {}
+
+/// A look at every project is due once the current update is over (`review_soon`).
+#[derive(Default)]
+struct ReviewDue(bool);
+impl gpui::Global for ReviewDue {}
+
+/// The rail's state in one window.
+#[derive(Default)]
+pub(super) struct RailState {
+    /// The once-a-second refresh.
+    pub(super) tick: Option<gpui::Task<()>>,
+    /// What a program out of sight said when it called for the person (OSC 9/777), for the banner: never the terminal's text.
+    note: Option<(gpui::WeakEntity<TerminalView>, String)>,
+}
+
+/// A terminal or a connection changed: look at every project, from the window that speaks for all, once the current update is
+/// over (a window being updated cannot be read, and several changes at once make one look). The tick looks again each second
+/// for what no event says (an agent gone quiet, a limit message).
+pub(super) fn review_soon(cx: &mut App) {
+    if std::mem::replace(&mut cx.default_global::<ReviewDue>().0, true) {
+        return;
+    }
+    cx.defer(|cx| {
+        cx.default_global::<ReviewDue>().0 = false;
+        if let Some(handle) = shown_project(cx).and_then(|id| Workbench::rail_handle(id, cx)) {
+            handle.update(cx, |wb, window, cx| wb.rail_review(window, cx)).ok();
+        }
+    });
+}
+
+/// What a change of `project` to its status says, for a notice and the banner's title.
+fn news(project: &Project) -> String {
+    let name = &project.name;
+    match project.status {
+        Status::Attention => tf("{} needs you", &[name]),
+        Status::Limit => tf("{}: limit reached", &[name]),
+        Status::Failed if matches!(project.link, Some(Link::Lost(_))) => tf("{}: connection lost", &[name]),
+        Status::Failed => tf("{} stopped with an error", &[name]),
+        Status::Done => tf("{} finished", &[name]),
+        // Never news (`decide`); the name alone.
+        Status::Running | Status::Idle => name.clone(),
+    }
+}
 
 impl Status {
     pub(super) fn label(self) -> SharedString {
@@ -122,7 +168,10 @@ pub(super) struct Project {
     changes: usize,
     terminals: usize,
     pub(super) status: Status,
+    /// The terminal's last line, for the tooltip only.
     last_line: String,
+    /// What the program that calls for the person said, while that call is not seen yet.
+    note: Option<String>,
     /// The folder and host the window holds (`Workbench::workspace_key`), `None` while it holds none.
     pub(super) key: Option<(Option<String>, String)>,
     /// The panel terminal that asks for the person, to show when walking to the project.
@@ -308,6 +357,13 @@ impl Workbench {
             self.terminals.iter().map(|t| snapshot(t.read(cx), false)).chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true))).collect();
         let (status, urgent) = project_status(&terms, link.as_ref(), limited);
         let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
+        let note = self
+            .chrome
+            .rail
+            .note
+            .as_ref()
+            .filter(|(term, _)| term.upgrade().is_some_and(|t| t.read(cx).unseen_finish() == Some(crate::terminal::Finished::Attention)))
+            .map(|(_, note)| note.clone());
         Project {
             id,
             name: self.roots.primary.read(cx).root().map(|r| ui::file_name(r).to_string()).unwrap_or_else(|| match self.conn_alias() {
@@ -321,6 +377,7 @@ impl Workbench {
             terminals: self.terminals.len(),
             status,
             last_line: last,
+            note,
             key: self.workspace_key(cx),
             urgent_tab,
             limit,
@@ -655,13 +712,13 @@ impl Workbench {
         });
     }
 
-    /// Once a second while the window is in front: redraw the statuses, count the projects that need the person on the Dock, and
-    /// say (a notice, and a banner when the app is in the background) what changed in a project out of sight.
+    /// Once a second, from the window that speaks for all: redraw the elapsed times, note limit messages, and look at every
+    /// project for what no event says (`review_soon` says the rest at once).
     pub(super) fn start_rail_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chrome.rail_tick.is_some() {
+        if self.chrome.rail.tick.is_some() {
             return;
         }
-        self.chrome.rail_tick = Some(cx.spawn_in(window, async move |this, cx| {
+        self.chrome.rail.tick = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = this
@@ -685,55 +742,78 @@ impl Workbench {
 
     fn rail_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.rail_projects(window, cx);
-        let me = window.window_handle().window_id();
-        let active = cx.active_window().is_some();
-        let now = now_secs();
         // A limit message marks its account, for the Agents panel's account choice.
+        let now = now_secs();
         for (provider, profile, resets) in projects.iter().filter_map(|p| p.limit.clone()) {
             cx.default_global::<Limits>().mark(&provider, profile, resets, now);
         }
+        self.announce(&projects, window, cx);
+        // Deferred: every project window is read, this one among them.
+        cx.defer(remember_open_projects);
+        cx.notify();
+    }
+
+    /// Look at every project now and say what changed (`review_soon`).
+    fn rail_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let projects = self.rail_projects(window, cx);
+        self.announce(&projects, window, cx);
+        cx.notify();
+    }
+
+    /// Count the projects that need the person on the Dock, and say what changed in each since the last look as
+    /// `rail_notify::decide` rules: a notice here, a banner, the chime, a bounce.
+    fn announce(&mut self, projects: &[Project], window: &Window, cx: &mut Context<Self>) {
+        let me = window.window_handle().window_id();
+        let active = cx.active_window().is_some();
+        let settings = cx.global::<crate::settings::Settings>();
+        let (mode, sound, bells) = (settings.terminal_system_notifications, settings.terminal_notification_sound, settings.terminal_notifications);
         let needs = projects.iter().filter(|p| p.status.needs_you() && (p.id != me || !active)).count();
-        let sound = cx.global::<crate::settings::Settings>().terminal_notification_sound;
-        let seen = &mut cx.default_global::<Seen>();
-        if needs > seen.1 {
-            if !active {
-                crate::dock_attention::bounce();
-            }
-            if sound {
-                crate::dock_attention::chime();
-            }
-        }
+        let seen = cx.default_global::<Seen>();
         if needs != seen.1 {
             crate::dock_attention::set_badge(needs);
             seen.1 = needs;
         }
-        let mut news = Vec::new();
-        let seen = &mut seen.0;
-        for project in &projects {
-            let before = seen.insert(project.id, project.status);
-            let watching = active && project.id == me;
-            let said = match (before, project.status) {
-                (Some(old), new) if old != new && !watching => match new {
-                    Status::Attention => Some(tf("{} needs you", &[&project.name])),
-                    Status::Limit => Some(tf("{}: limit reached", &[&project.name])),
-                    Status::Failed => Some(tf("{} stopped with an error", &[&project.name])),
-                    Status::Done => Some(tf("{} finished", &[&project.name])),
-                    Status::Running | Status::Idle => None,
-                },
-                _ => None,
-            };
-            news.extend(said.map(|message| (project.id, message, project.last_line.clone())));
-        }
-        seen.retain(|id, _| projects.iter().any(|p| p.id == *id));
-        // Deferred: every project window is read, this one among them.
-        cx.defer(remember_open_projects);
-        for (id, message, last_line) in news {
-            if !active {
-                crate::system_notifications::post(&message, &last_line, id.as_u64());
+        let mut said = Vec::new();
+        let mut all = Effects::default();
+        for project in projects {
+            let prev = seen.0.insert(project.id, project.status);
+            // Mute per project comes with its store; until then every project follows the setting.
+            let ctx = Ctx { mode, mute: Mute::Default, watching: active && project.id == me, app_active: active, sound };
+            // With `terminal.notifications` off a call for the person flags the project and says nothing.
+            let fx = if project.status == Status::Attention && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
+            (all.chime, all.bounce) = (all.chime || fx.chime, all.bounce || fx.bounce);
+            if fx.banner || fx.notice {
+                said.push((project.id, news(project), project.note.clone(), fx));
             }
-            self.notify_with(Notification::new(Severity::Info, NoticeSource::Terminal, message).action(NoticeAction::AgentProject(id.as_u64())));
         }
-        cx.notify();
+        seen.0.retain(|id, _| projects.iter().any(|p| p.id == *id));
+        if all.bounce {
+            crate::dock_attention::bounce();
+        }
+        if all.chime {
+            crate::dock_attention::chime();
+        }
+        for (id, message, note, fx) in said {
+            if fx.banner {
+                crate::system_notifications::post(&message, note.as_deref(), id.as_u64(), sound);
+            }
+            if fx.notice {
+                self.notify_with(Notification::new(Severity::Info, NoticeSource::Terminal, message).action(NoticeAction::AgentProject(id.as_u64())));
+            }
+        }
+    }
+
+    /// A terminal of this window called for the person (`message`: what its program said, OSC 9/777): keep the words for the
+    /// project's banner and look at the projects.
+    pub(super) fn rail_attention(&mut self, term: &Entity<TerminalView>, message: Option<String>, cx: &mut Context<Self>) {
+        let rail = &mut self.chrome.rail;
+        match message {
+            Some(message) => rail.note = Some((term.downgrade(), message)),
+            // A bare bell says nothing of its own; it does not take the words of another terminal's call.
+            None if rail.note.as_ref().is_some_and(|(t, _)| *t == term.downgrade()) => rail.note = None,
+            None => {}
+        }
+        review_soon(cx);
     }
 
     /// A banner of Notification Center was clicked: the project it names, here.
@@ -1041,6 +1121,44 @@ mod tests {
             .unwrap();
     }
 
+    /// Two projects, the first one shown and looked at once; then the second one's agent asks for the person, out of sight,
+    /// after printing `screen`. Returns the windows and the second project as the rail reads it.
+    fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, screen: &str) -> (gpui::WindowHandle<Workbench>, Project) {
+        crate::qa_workbench_tests::globals(cx);
+        cx.update(|cx| cx.global_mut::<crate::settings::Settings>().terminal_notifications = notifications);
+        let (first, second) = (open_window(cx), open_window(cx));
+        second.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| set_shown(first.window_id(), cx));
+        first.update(cx, |wb, window, cx| wb.rail_review(window, cx)).unwrap();
+        let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+        let bytes = format!("{screen}\r\n\x1b]9;Claude needs your permission\x07");
+        term.update(cx, |t, cx| t.feed_and_report_for_test(bytes.as_bytes(), cx));
+        // The call is said at once, not at the next tick.
+        cx.run_until_parked();
+        let id = second.window_id();
+        let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
+        (first, other)
+    }
+
+    #[gpui::test]
+    fn a_call_out_of_sight_keeps_the_programs_words_for_the_banner_and_says_so_at_once(cx: &mut TestAppContext) {
+        let (first, other) = a_call_out_of_sight(cx, true, "export TOKEN=hunter2");
+        assert_eq!(other.status, Status::Attention);
+        assert_eq!(other.note.as_deref(), Some("Claude needs your permission"), "the banner's body: what the program said");
+        assert!(!other.note.as_deref().unwrap_or_default().contains("hunter2"), "never the terminal's text");
+        let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+        assert!(notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
+    }
+
+    #[gpui::test]
+    fn with_terminal_notifications_off_a_call_still_flags_the_project_but_says_nothing(cx: &mut TestAppContext) {
+        let (first, other) = a_call_out_of_sight(cx, false, "");
+        assert_eq!(other.status, Status::Attention, "the flag shows whatever the setting says");
+        let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+        assert!(!notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
+    }
+
     fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         Project {
             id: gpui::WindowId::from(id),
@@ -1051,6 +1169,7 @@ mod tests {
             terminals: 0,
             status,
             last_line: String::new(),
+            note: None,
             key: None,
             urgent_tab: None,
             limit: None,

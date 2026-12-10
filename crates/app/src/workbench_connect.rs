@@ -255,6 +255,7 @@ impl Workbench {
                         // stays. Only a folder that is gone from a reachable server asks to be removed (`attach_host`).
                         this.persist.opening_recent = None;
                         this.remote.conn = if this.remote.host.is_remote() { origin } else { Conn::Failed { alias, message } };
+                        super::project_rail::review_soon(cx);
                         cx.notify();
                     }
                 }
@@ -421,6 +422,7 @@ impl Workbench {
                         if let Some(pending) = pending {
                             this.remote.connection_origin = Some(std::mem::replace(&mut this.remote.conn, pending));
                         }
+                        super::project_rail::review_soon(cx);
                         cx.notify();
                     })
                     .is_ok();

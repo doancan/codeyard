@@ -310,7 +310,11 @@ impl Workbench {
                         None => this.close_editor_terminal(source, cx),
                     }
                 }
-                TerminalEvent::TitleChanged | TerminalEvent::Exited => cx.notify(),
+                TerminalEvent::TitleChanged => cx.notify(),
+                TerminalEvent::Exited => {
+                    super::project_rail::review_soon(cx);
+                    cx.notify();
+                }
                 TerminalEvent::ActivityChanged => this.terminal_activity_changed(source, window, cx),
                 TerminalEvent::Attention(message) => this.terminal_wants_attention(source, message.clone(), window, cx),
                 TerminalEvent::LongCommandFinished { command, code } => this.long_command_finished(source, command, *code, window, cx),
@@ -923,6 +927,7 @@ impl Workbench {
         if window.is_window_active() && self.terminal_on_screen(t) {
             t.update(cx, |t, _| t.mark_seen());
         }
+        super::project_rail::review_soon(cx);
         cx.notify();
     }
 
@@ -951,12 +956,16 @@ impl Workbench {
     }
 
     /// The bell or a notification (Claude Code, Codex waiting for an answer). Seen at once when its terminal is on screen
-    /// in the active window; otherwise the list and the tab are flagged, a message shows as a notice, and an inactive
-    /// window asks for the user from the taskbar.
+    /// in the active window; otherwise the list, the tab and the project are flagged and, unless `terminal.notifications` is
+    /// off, a message shows as a notice and an inactive window asks for the user from the taskbar.
     fn terminal_wants_attention(&mut self, t: &Entity<TerminalView>, message: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
         if active && self.terminal_on_screen(t) {
             t.update(cx, |t, _| t.mark_seen());
+            return cx.notify();
+        }
+        self.rail_attention(t, message.clone(), cx);
+        if !cx.global::<Settings>().terminal_notifications {
             return cx.notify();
         }
         if let Some(message) = message.filter(|_| !self.terminal_on_screen(t)) {
