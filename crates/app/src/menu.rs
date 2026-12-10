@@ -258,6 +258,12 @@ impl ContextMenu {
         self.items.iter().map(|i| i.label.to_string()).collect()
     }
 
+    /// The check mark of the item labelled `label` (`None`: no such item, or not a toggle).
+    #[cfg(test)]
+    pub fn checked_for_test(&self, label: &str) -> Option<bool> {
+        self.items.iter().find(|i| i.label == label)?.checked
+    }
+
     /// Before which item there is a separator line (tests verify the grouping).
     #[cfg(test)]
     pub fn separators(&self) -> Vec<bool> {

@@ -661,6 +661,13 @@ fn auto_pull_brings_in_what_others_pushed_and_nothing_else(cx: &mut TestAppConte
     wait_ticking(cx, "the note", |cx| wb.read_with(cx, |wb, _| wb.sync_tooltip_for_test()).contains("Automatic pull is waiting"));
     assert!(!f.dir.join("s.txt").exists());
     assert_eq!(std::fs::read_to_string(f.dir.join("r.txt")).unwrap(), "mine\n");
+    // Said once as a notice too, not after every fetch while the reason stays.
+    assert_eq!(notice(&wb, cx), "Automatic pull is waiting: tracked files have changes");
+    wb.update(cx, |wb, _| wb.dismiss_notice());
+    wait_ticking(cx, "idle", idle);
+    assert!(wb.update(cx, |wb, cx| wb.autofetch_for_test(true, cx)));
+    wait_ticking(cx, "fetched again", idle);
+    assert_eq!(notice(&wb, cx), "", "the same reason is not told twice");
     // Once the tree is clean it goes on, and the note goes.
     git_in(&f.dir, &["checkout", "--", "r.txt"]);
     wait_ticking(cx, "idle", idle);
@@ -675,6 +682,48 @@ fn auto_pull_brings_in_what_others_pushed_and_nothing_else(cx: &mut TestAppConte
     assert!(wb.update(cx, |wb, cx| wb.autofetch_for_test(true, cx)));
     wait_ticking(cx, "the note again", |cx| wb.read_with(cx, |wb, _| wb.sync_tooltip_for_test()).contains("has commits the upstream does not"));
     assert_eq!(git_in(&f.dir, &["rev-parse", "HEAD"]), before);
+}
+
+/// With automatic pull off, Source Control asks once when there is something to pull. "Pull Automatically" writes the setting
+/// and pulls at once; "Don't Ask Again" hides the question; the "…" menu's toggle turns it off again.
+#[gpui::test]
+fn source_control_offers_automatic_pull_once_and_the_menu_toggles_it(cx: &mut TestAppContext) {
+    let f = Fixture::new("sync-autopull-offer");
+    let (wb, cx) = opened(cx, &f, auto_pull("off"));
+    let scm = wb.read_with(cx, |wb, _| wb.scm_panel());
+    let config = f.dir.with_extension("config");
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::create_dir_all(&config).unwrap();
+    wb.update(cx, |wb, _| wb.set_config_dir_for_test(config.clone()));
+    let offered = |cx: &mut VisualTestContext| scm.read_with(cx, |s, cx| s.auto_pull_offered(cx));
+    assert!(!offered(cx), "nothing to pull: nothing to ask");
+    f.push_elsewhere("a.txt", "a\n");
+    wb.update(cx, |wb, cx| wb.sync_for_test(vec![crate::git::SyncOp::Fetch], cx));
+    wait_ticking(cx, "the question", offered);
+
+    // "Don't Ask Again" hides it (the answer is kept in the state).
+    scm.update(cx, |_, cx| cx.emit(crate::scm::ScmEvent::AutoPull(crate::scm::AutoPullChoice::Never)));
+    cx.run_until_parked();
+    assert!(!offered(cx));
+    scm.update(cx, |s, cx| s.set_auto_pull_never(false, cx));
+    assert!(offered(cx), "back for the rest of this test");
+
+    // "Pull Automatically": the setting is written to the user's settings, and what was waiting comes in without another period.
+    scm.update(cx, |_, cx| cx.emit(crate::scm::ScmEvent::AutoPull(crate::scm::AutoPullChoice::Enable)));
+    wait_ticking(cx, "pulled at once", |cx| f.dir.join("a.txt").exists() && !wb.read_with(cx, |wb, _| wb.sync_running_for_test()));
+    let written = std::fs::read_to_string(config.join("settings.jsonc")).unwrap_or_default();
+    assert!(written.contains("\"git.autoPull\": \"always\""), "{written}");
+    assert!(!offered(cx), "on: nothing to ask");
+
+    // The "…" menu shows it checked, and turns it off again.
+    let point = gpui::point(gpui::px(80.), gpui::px(80.));
+    scm.update(cx, |_, cx| cx.emit(crate::scm::ScmEvent::MoreActions(point)));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_checked_for_test("Pull Automatically", cx)), Some(true));
+    wb.update(cx, |wb, cx| wb.select_menu_for_test("Pull Automatically", cx));
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.global::<Settings>().git_auto_pull.clone()), "off");
+    let _ = std::fs::remove_dir_all(&config);
 }
 
 /// "open" pulls once per repository and session; "off" never does, however many fetches.
