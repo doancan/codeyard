@@ -20,6 +20,8 @@ use project_folders::{Folders, ProjectKey, Row};
 
 #[path = "project_folders.rs"]
 pub(super) mod project_folders;
+#[path = "rail_drag.rs"]
+mod rail_drag;
 #[path = "rail_folders.rs"]
 pub(super) mod rail_folders;
 pub(super) use rail_folders::FolderPick;
@@ -40,13 +42,23 @@ pub(super) const MAX_PROJECTS: usize = 32;
 pub(super) struct ProjectsOpen {
     pub open: bool,
     pub(super) folders: Folders,
+    /// The list's width as dragged (`rail_drag::clamp_width`; 0: never dragged), the same in every window.
+    width: f32,
 }
 impl gpui::Global for ProjectsOpen {}
+
+impl ProjectsOpen {
+    /// The list's width: as dragged, else the default, within its limits.
+    pub(super) fn width(&self) -> f32 {
+        if self.width > 0. { rail_drag::clamp_width(self.width) } else { rail_view::RAIL_W }
+    }
+}
 
 const OPEN_KEY: &str = "projects_open";
 /// The folded host groups of earlier versions, read once into `FOLDERS_KEY`.
 const FOLDED_KEY: &str = "projects_folded";
 const FOLDERS_KEY: &str = "projects_folders";
+const WIDTH_KEY: &str = "projects_width";
 
 /// The project window on screen: the one in front, or the one that was last while the app is in the background. A new project
 /// takes its place; set when a window comes forward, so it is right even before the first tick.
@@ -114,6 +126,8 @@ pub(super) struct RailState {
     scroll: gpui::ScrollHandle,
     /// What the open menu of the list acts on, and where it opened (its submenus open there too).
     menu_on: Option<(rail_menu::RailItem, gpui::Point<gpui::Pixels>)>,
+    /// The list's left edge is being dragged (`rail_drag`).
+    resizing: bool,
 }
 
 /// A terminal or a connection changed: look at every project, from the window that speaks for all, once the current update is
@@ -617,7 +631,8 @@ impl Workbench {
             Some(saved) => Folders::parse(&saved).unwrap_or_default(),
             None => state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(),
         };
-        cx.set_global(ProjectsOpen { open, folders });
+        let width = state.and_then(|s| s.get(WIDTH_KEY)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.);
+        cx.set_global(ProjectsOpen { open, folders, width });
     }
 
     /// Change the folders (`edit`), keep them for the next start and redraw every window's list.
