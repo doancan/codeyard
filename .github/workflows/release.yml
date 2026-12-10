@@ -848,6 +848,8 @@ jobs:
         id: package
         run: |
           $env:AGENTS_DIR = (Resolve-Path agents).Path
+          # The restored build cache can hold the packages of an earlier version; only this build's may be found below.
+          if (Test-Path -LiteralPath target/windows) { Remove-Item -LiteralPath target/windows -Recurse -Force }
           ./scripts/bundle-windows.ps1
           if (-not (Get-ChildItem target/windows/*-setup.exe)) {
             throw 'Windows installer was not generated'
