@@ -159,6 +159,8 @@ mod codex_store;
 pub(crate) mod panels_glue;
 #[path = "workbench_project_rail.rs"]
 mod project_rail;
+#[path = "project_status.rs"]
+mod project_status;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
 pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};

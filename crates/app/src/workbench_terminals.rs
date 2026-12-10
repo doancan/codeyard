@@ -310,7 +310,8 @@ impl Workbench {
                         None => this.close_editor_terminal(source, cx),
                     }
                 }
-                TerminalEvent::TitleChanged | TerminalEvent::Exited | TerminalEvent::ActivityChanged => cx.notify(),
+                TerminalEvent::TitleChanged | TerminalEvent::Exited => cx.notify(),
+                TerminalEvent::ActivityChanged => this.terminal_activity_changed(source, window, cx),
                 TerminalEvent::Attention(message) => this.terminal_wants_attention(source, message.clone(), window, cx),
                 TerminalEvent::LongCommandFinished { command, code } => this.long_command_finished(source, command, *code, window, cx),
                 TerminalEvent::Kept => {
@@ -915,6 +916,14 @@ impl Workbench {
     /// The Terminal tab's badge: terminals out of sight whose program asked for the user.
     pub(crate) fn terminals_asking(&self, cx: &App) -> usize {
         self.terminals.iter().filter(|t| !self.terminal_on_screen(t) && t.read(cx).unseen_finish() == Some(crate::terminal::Finished::Attention)).count()
+    }
+
+    /// A command started or ended. One that ended on screen in the active window was watched: its finish is seen.
+    fn terminal_activity_changed(&mut self, t: &Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() && self.terminal_on_screen(t) {
+            t.update(cx, |t, _| t.mark_seen());
+        }
+        cx.notify();
     }
 
     /// A long command ended. Nothing to say when its terminal is on screen in the active window; otherwise a notice (when
