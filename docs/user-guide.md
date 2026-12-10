@@ -881,8 +881,8 @@ dependency). The format, plurals, quality bar, the template file and the command
 Messages from the app (a language server that did not start, a failed update, a Git error, a file that could not be
 saved) used to replace each other and vanish. Now every one is kept.
 
-- **Toasts.** An information message or a warning shows in the status bar for a few seconds; an error shows as a card at
-  the bottom right until you close it.
+- **Toasts.** An information message or a warning shows in the status bar for a few seconds; an error, or any message
+  with buttons, shows as a card at the bottom right (an error until you close it; a question until you answer it).
 - **The bell** at the right end of the status bar counts the warnings and errors you have not looked at yet, in red when
   one of them is an error. Information messages ("Copied", "Pushed") are kept in the list but never counted. Click the
   bell, or run *Notifications: Show*, to open the list.
@@ -891,8 +891,10 @@ saved) used to replace each other and vanish. Now every one is kept.
   a counter (`×3`) that moves to the top. Each row has **Copy** (the message and its details, such as a command's error
   output) and **Dismiss**; the header has **Do Not Disturb**, **Clear all** and **Close**. The list keeps the last 200
   messages and is empty again when you restart: nothing is saved to disk.
-- **Buttons on a message.** When there is something you can do about a message, its row has one button, and an error
-  card shows the same button: **Show in Folder** opens the file or folder in Finder or Explorer (the nearest folder that
+- **Buttons on a message.** When there is something you can do about a message, its row has a button (a question has
+  one per answer, each reached with Tab and pressed with Enter), and its card shows the same buttons. Pressing one runs it
+  and removes the message, except **Show in Folder**, **Open File** and **Retry**, which keep it until the problem is gone.
+  **Show in Folder** opens the file or folder in Finder or Explorer (the nearest folder that
   still exists when the path is gone), **Open File** opens a file in a tab (a `settings.jsonc` that does not parse opens at the line of the mistake), **Retry** runs the failed step again (save the
   file, write the setting, check for updates), and a few messages offer a command, such as *Check for Updates…*. A retry
   that works removes the old failure from the list; saving the file by hand does the same. Retry is careful: it never
@@ -1387,9 +1389,10 @@ shows in the sync item's tooltip) and `"git.autoPull"` (`off` by default; `open`
 An automatic pull is only ever a fast-forward and needs no `git.autofetch`: it waits (and the sync item's tooltip says why) while tracked files have
 changes, while the branch has commits the upstream does not, during a merge, rebase, cherry-pick or revert, and does nothing on a detached HEAD or a branch without an
 upstream. The first time it waits for changes or commits of yours, a notice says so too (once, not after every fetch). It never merges and never rebases; a notice says how many commits came in.
-While `git.autoPull` is `off` and the branch has commits to pull, Source Control asks once, above the commit box, whether to pull automatically
-when others push: **Pull Automatically** sets `git.autoPull` to `always` in your settings and pulls right away, **Not Now** asks again after the next
-start, **Don't Ask Again** never asks. **Pull Automatically** in the Source Control "…" menu (checked while it is on) and *Git: Toggle Auto Pull* turn it
+While `git.autoPull` is `off` and the branch has commits to pull and none of its own, a notice asks once per session, as a card with three buttons, whether to pull
+automatically when others push: **Pull Automatically** sets `git.autoPull` to `always` in your settings and pulls right away, **Not Now** asks again
+after the next start (closing the card with × is the same), **Don't Ask Again** never asks. The card stays until you answer, and later fetches do not
+ask again. **Pull Automatically** in the Source Control "…" menu (checked while it is on) and *Git: Toggle Auto Pull* turn it
 on and off; otherwise you keep pulling yourself. `git.confirmSync`, `git.postCommitCommand` and `git.autoPull` are read from your
 own settings only: a repository cannot turn the question on or off, make your commits push by themselves or move your branch.
 

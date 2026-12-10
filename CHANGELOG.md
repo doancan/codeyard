@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Source Control: automatic pull can be turned on where it matters. While `git.autoPull` is off and the branch has commits to pull, a one-time question above the commit box offers **Pull Automatically** (sets `git.autoPull` to `always` and pulls right away), **Not Now** and **Don't Ask Again**; the Source Control "…" menu has a checked **Pull Automatically** toggle and the palette *Git: Toggle Auto Pull*. An automatic pull that waits for your changes or commits now says so once in a notice, not only in the sync tooltip.
+- Notifications: a message can carry several buttons, on its card and in the list, whatever its severity; each is a Tab stop with its own name for screen readers. Information and warnings with buttons show as a card instead of status bar text. Pressing a button runs it and removes the message, except Show in Folder, Open File and Retry.
+- Source Control: automatic pull can be turned on where it matters. While `git.autoPull` is off and the branch has commits to pull, a one-time notice (once per session, staying until answered; × means Not Now) offers **Pull Automatically** (sets `git.autoPull` to `always` and pulls right away), **Not Now** and **Don't Ask Again**; the Source Control "…" menu has a checked **Pull Automatically** toggle and the palette *Git: Toggle Auto Pull*. An automatic pull that waits for your changes or commits now says so once in a notice, not only in the sync tooltip.
 
 ### Fixed
 
