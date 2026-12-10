@@ -378,12 +378,12 @@ pub fn embedded_icon_names() -> Vec<&'static str> {
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        let found = ICONS.iter().chain(crate::file_icons_assets::FILE_ICONS).find(|(p, _)| *p == path);
+        let found = ICONS.iter().chain(crate::icon_theme::embedded()).find(|(p, _)| *p == path);
         Ok(found.map(|(_, b)| Cow::Borrowed(*b)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS.iter().chain(crate::file_icons_assets::FILE_ICONS).filter(|(p, _)| p.starts_with(path)).map(|(p, _)| SharedString::from(*p)).collect())
+        Ok(ICONS.iter().chain(crate::icon_theme::embedded()).filter(|(p, _)| p.starts_with(path)).map(|(p, _)| SharedString::from(*p)).collect())
     }
 }
 

@@ -127,6 +127,7 @@ mod ext_watch_tests;
 mod features_tests;
 mod file_batch;
 mod file_icons_assets;
+mod file_icons_drawn;
 mod find;
 mod folder_settings;
 mod fsutil;
