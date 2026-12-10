@@ -36,6 +36,10 @@ impl Workbench {
             return self.switch_to_project(w.window_id(), window, cx);
         }
         if self.workspace_key(cx) == key {
+            // A project whose connection failed: picking it again tries again.
+            if matches!(self.remote.conn, Conn::Failed { .. }) {
+                self.reconnect_lost(window, cx);
+            }
             return;
         }
         let again = r.clone();

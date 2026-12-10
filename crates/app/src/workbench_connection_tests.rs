@@ -328,6 +328,15 @@ fn a_failed_first_connection_keeps_the_folder_it_was_for(cx: &mut gpui::TestAppC
     settle(cx);
     assert!(wb.read_with(cx, |wb, _| matches!(wb.remote.conn, Conn::Failed { .. })));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.workspace_key(cx)), key, "after it failed");
+    // The same recent picked again (Recents, the Dock menu) tries again.
+    let recent = state::RecentWorkspace { host: Some(alias.into()), path: "/home/kmadmin/mess-erp".into(), last_opened_at: 0 };
+    let again = wb.update_in(cx, |wb, window, cx| {
+        wb.open_recent(recent, window, cx);
+        matches!(&wb.remote.conn, Conn::Connecting { alias: a, .. } if a == alias)
+    });
+    assert!(again, "picking the recent again connects again");
+    // That attempt fails too (its late answer is dropped).
+    wb.update_in(cx, |wb, _, _| wb.remote.conn = Conn::Failed { alias: alias.into(), message: "timed out".into() });
     wb.update_in(cx, |wb, window, cx| wb.reconnect_host(&ReconnectHost, window, cx));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.workspace_key(cx)), key, "Reconnect goes back to that folder");
 }
