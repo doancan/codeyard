@@ -4,6 +4,20 @@
 use super::*;
 
 impl TerminalView {
+    pub fn has_exited(&self) -> bool {
+        self.exit.is_some()
+    }
+
+    /// Exit status reported by the process host, if available.
+    pub(crate) fn exit_code(&self) -> Option<i32> {
+        self.exit.flatten()
+    }
+
+    /// A terminal whose program could not be started.
+    pub(crate) fn launch_failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     /// Whether a shell runs in it (a task's output terminal has none).
     pub fn has_shell(&self) -> bool {
         self.has_shell

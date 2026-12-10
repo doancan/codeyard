@@ -22,6 +22,18 @@ pub(crate) fn clone_argv(url: &str, target: &str) -> Vec<String> {
     ["git", "clone", "--progress", "--", url, target].map(str::to_owned).to_vec()
 }
 
+/// `url` as it may be shown: a password or token in it (`https://user:token@host/…`) is left out.
+pub(crate) fn display_url(url: &str) -> String {
+    let url = url.trim();
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let authority = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..authority].rfind('@') {
+            return format!("{scheme}://{}", &rest[at + 1..]);
+        }
+    }
+    url.to_owned()
+}
+
 /// The folder `typed` names: `~` is the home folder and a relative path is taken from it (`home` is asked only then).
 pub(crate) fn resolve_target(typed: &str, home: impl FnOnce() -> Option<String>) -> Result<String, String> {
     let typed = typed.trim();
@@ -36,7 +48,8 @@ pub(crate) fn resolve_target(typed: &str, home: impl FnOnce() -> Option<String>)
     let home = home.trim_end_matches('/');
     Ok(match trimmed.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
-        _ => format!("{home}/{trimmed}"),
+        Some(_) => return Err(t("Only your own home folder can be written as ~; type the full path.").to_owned()),
+        None => format!("{home}/{trimmed}"),
     })
 }
 
@@ -119,7 +132,9 @@ impl Workbench {
     pub(super) fn start_clone(&mut self, url: String, target: String, window: &mut Window, cx: &mut Context<Self>) {
         let mut argv = clone_argv(&url, &target).into_iter();
         let launch = Launch { shell: argv.next(), args: Some(argv.collect()), ..Launch::default() };
-        let Some(term) = self.spawn_terminal(None, launch, window, cx) else { return };
+        // Not kept on a daemon session: its token would never be saved (see below), so a clone left running when the app quits
+        // would go on unseen, perhaps waiting at a password prompt. On the project's own host it ends with the app.
+        let Some(term) = self.spawn_terminal_on(self.remote.host.clone(), false, None, launch, window, cx) else { return };
         // Transient before it is listed anywhere: no save of the session may ever hold the clone.
         term.update(cx, |t, _| {
             t.mark_transient();
@@ -141,7 +156,7 @@ impl Workbench {
         self.chrome.panel_open = true;
         self.chrome.bottom = super::Bottom::Terminal;
         self.focus_terminal(window, cx);
-        self.notify(NoticeSource::App, Notice::Info(tf("Cloning {}…", &[&url]).into()));
+        self.notify(NoticeSource::App, Notice::Info(tf("Cloning {}…", &[&display_url(&url)]).into()));
         cx.notify();
     }
 
@@ -190,7 +205,17 @@ mod tests {
         assert_eq!(resolve_target("src/r", home).unwrap(), "/home/me/src/r");
         assert_eq!(resolve_target("  /abs/r/ ", || panic!("home is not needed")).unwrap(), "/abs/r");
         assert!(resolve_target("~/r", || None).is_err());
+        let other = resolve_target("~bob/r", home).unwrap_err();
+        assert!(other.contains("full path"), "another user's home is refused, not taken as a folder named ~bob: {other}");
         assert!(resolve_target("   ", home).is_err());
+    }
+
+    #[test]
+    fn a_token_in_the_address_is_never_shown() {
+        assert_eq!(display_url("https://user:ghp_secret@github.com/o/r.git"), "https://github.com/o/r.git");
+        assert_eq!(display_url(" https://token@host/a@b "), "https://host/a@b");
+        assert_eq!(display_url("git@github.com:o/r.git"), "git@github.com:o/r.git", "an scp-style user is no secret");
+        assert_eq!(display_url("https://host/o/r"), "https://host/o/r");
     }
 
     #[test]

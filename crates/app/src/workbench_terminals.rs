@@ -280,6 +280,20 @@ impl Workbench {
     /// Start a shell running `launch` in `cwd`, listened to by this workbench; the caller gives it a place. `None` (and a
     /// notice) when as many terminals as allowed are open.
     pub(super) fn spawn_terminal(&mut self, cwd: Option<String>, launch: Launch, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
+        let (host, keep) = self.terminal_host();
+        self.spawn_terminal_on(host, keep, cwd, launch, window, cx)
+    }
+
+    /// `spawn_terminal` on `host`; `keep`: it runs on a daemon session and asks for the token to take it back after a restart.
+    pub(super) fn spawn_terminal_on(
+        &mut self,
+        host: Arc<dyn Host>,
+        keep: bool,
+        cwd: Option<String>,
+        launch: Launch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
         // The number of processes is limited: after eight terminals (wherever they are shown) no new one is opened.
         if self.terminals.len() + self.chrome.detached.len() + self.editor_terminal_count() >= MAX_TERMINALS {
             self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::tf("Close a terminal first: at most {} can be open.", &[&MAX_TERMINALS]).into()));
@@ -287,10 +301,7 @@ impl Workbench {
             return None;
         }
         // On the terminal daemon when the window has a session there (it outlives the app), else on the folder's host.
-        let term = match self.terminal_host() {
-            (host, true) => cx.new(|cx| TerminalView::kept(host, cwd, launch, cx)),
-            (host, false) => cx.new(|cx| TerminalView::new_with(host, cwd, launch, cx)),
-        };
+        let term = if keep { cx.new(|cx| TerminalView::kept(host, cwd, launch, cx)) } else { cx.new(|cx| TerminalView::new_with(host, cwd, launch, cx)) };
         self.adopt_terminal(&term, window, cx);
         Some(term)
     }
