@@ -141,6 +141,8 @@ pub(super) enum OverlayKind {
     RemoteFolder {
         dir: String,
         names: Vec<String>,
+        /// The folder opens as a project of its own when this window holds one (the host was chosen again to connect to).
+        new_project: bool,
     },
     // --- compare ---
     /// "Compare: Folders…": the folders to choose from, and the left one once it is chosen.

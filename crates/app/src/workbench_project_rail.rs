@@ -1178,6 +1178,40 @@ mod tests {
         assert_eq!(saved(cx).as_deref(), Some(both.as_str()), "both stay to be reopened on their hosts");
     }
 
+    /// Connected to an SSH host with a folder open, the person connects to that host again (the rail's *Connect to SSH Host…*)
+    /// and picks another folder there: it opens as a project of its own next to the first, which keeps its folder.
+    #[gpui::test]
+    fn another_folder_on_the_same_host_opens_as_a_project_of_its_own(cx: &mut TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let alias = "codeyard-test-nohost";
+        let (one, two) =
+            (ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-one")), ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-two")));
+        let first = open_window(cx);
+        let path = one.clone();
+        first
+            .update(cx, |wb, window, cx| {
+                wb.remote.pending_path = Some(path);
+                wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias.into(), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let path = two.clone();
+        first
+            .update(cx, |wb, window, cx| {
+                wb.pick_switch(super::projects::SwitchChoice::Connect(alias.into()), window, cx);
+                let picker = wb.overlay.as_ref().expect("the folder picker").picker.clone();
+                picker.update(cx, |p, cx| p.set_query(path, cx));
+                wb.on_folder_event(&crate::picker::PickerEvent::Confirm(crate::picker::Pick::Input), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(first.read_with(cx, |wb, cx| wb.root(cx)).unwrap().as_deref(), Some(one.as_str()), "the first project keeps its folder");
+        let windows: Vec<_> = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+        assert_eq!(windows.len(), 2, "a project of its own");
+        let key = windows[1].read_with(cx, |wb, cx| wb.workspace_key(cx)).unwrap();
+        assert_eq!(key, Some((Some(alias.to_string()), two)), "that folder on the same host");
+    }
+
     /// An SSH window connected with no folder yet (its folder picker was closed): the rail's *Open Folder…* opens this computer's
     /// folder as a project of its own, never as a folder of that path on the server.
     #[gpui::test]

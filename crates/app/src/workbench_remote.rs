@@ -192,7 +192,7 @@ impl Workbench {
 
     pub(super) fn run_remote_menu(&mut self, cmd: RemoteMenuCmd, alias: String, window: &mut Window, cx: &mut Context<Self>) {
         match cmd {
-            RemoteMenuCmd::Connect if self.connected_to(&alias) => self.open_remote_folder(window, cx),
+            RemoteMenuCmd::Connect if self.connected_to(&alias) => self.open_remote_folder_as_project(window, cx),
             RemoteMenuCmd::Connect => self.connect(alias, window, cx),
             RemoteMenuCmd::ConnectNewWindow => self.connect_in_new_window(alias, None, cx),
             RemoteMenuCmd::Disconnect => self.disconnect(cx),
