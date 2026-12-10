@@ -2659,6 +2659,7 @@ Only the {} changed file.|Only the {} changed files.
 Only the {} open file.|Only the {} open files.	
 Only this host's entry is removed. The previous file is kept as config.codeyard-bak.	
 Only trust folders from people you know: what you trust can run programs on the computer that holds it, with your rights.	
+Only your own home folder can be written as ~; type the full path.	
 Opacity	
 Open	
 Open Changes	

@@ -1389,6 +1389,7 @@ Folder to clone into	Klonlanacak klasör
 Cloning {}…	{} klonlanıyor…
 Could not find the home folder; type an absolute path.	Ev klasörü bulunamadı; mutlak bir yol yazın.
 Type the folder to clone into.	Klonlanacak klasörü yazın.
+Only your own home folder can be written as ~; type the full path.	Yalnızca kendi ev klasörünüz ~ olarak yazılabilir; tam yolu yazın.
 {} already exists and is not a folder.	{} zaten var ve bir klasör değil.
 {} is not empty: choose a new or an empty folder.	{} boş değil: yeni ya da boş bir klasör seçin.
 Can't clone into that folder: {}	Bu klasöre klonlanamıyor: {}
