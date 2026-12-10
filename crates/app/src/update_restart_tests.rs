@@ -143,6 +143,10 @@ fn only_the_update_restart_keeps_terminals_for_an_hour(cx: &mut gpui::TestAppCon
         assert_eq!(terminal_keep_secs(5, cx), 300, "an ordinary quit");
         mark_restarting(cx);
         assert_eq!(terminal_keep_secs(5, cx), 3600, "a quit for an update");
+        // A restart that did not quit after all: a later ordinary quit keeps the setting again.
+        let long_ago = std::time::Instant::now().checked_sub(Duration::from_secs(120)).expect("a time two minutes ago");
+        mark_restarting_at(long_ago, cx);
+        assert_eq!(terminal_keep_secs(5, cx), 300, "an old mark does not count");
     });
 }
 

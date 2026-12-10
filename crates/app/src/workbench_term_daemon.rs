@@ -20,7 +20,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-use super::claude_store::Session;
 use super::*;
 use crate::terminal_session::agent_ref::{Revive, revive_plan};
 use crate::terminal_session::{SavedPty, SavedTerminal, SavedTerminals};
@@ -298,6 +297,14 @@ impl Workbench {
                 terminals.push(saved);
             }
         }
+        // An agent still on its way back (its CLI listing its sessions) is saved in its place, so it is never lost meanwhile.
+        if let Some((slot, saved)) = self.pending_agent_revival() {
+            let at = slot.min(terminals.len());
+            if at <= active && !terminals.is_empty() {
+                active += 1;
+            }
+            terminals.insert(at, saved);
+        }
         let session = self.terminal_session();
         // Kept under what the next start reopens: the workspace file when one is open (Recents and a restart reopen
         // that), else the folder.
@@ -374,20 +381,12 @@ impl Workbench {
             .background_executor()
             .spawn(async move { cwds.iter().map(|c| c.as_ref().is_none_or(|c| host.stat(c).is_ok_and(|m| m.kind == proto::Kind::Dir))).collect::<Vec<_>>() });
         let asked = (self.remote.host.clone(), self.persist.workspace_id);
-        let listing = self.saved_agent_listing(&saved);
         cx.spawn_in(window, async move |this, cx| {
             let taken = match taking {
                 Some(task) => task.await,
                 None => None,
             };
             let present = present.await;
-            // A Codex or Antigravity agent that did not come back is resumed only by an id its CLI lists.
-            let listed = match listing {
-                Some((ix, list)) if !taken.as_ref().is_some_and(|t| t.back.iter().any(|(slot, _, _)| *slot == Slot::Panel(ix))) => {
-                    cx.background_executor().spawn(async move { list() }).await
-                }
-                _ => Vec::new(),
-            };
             this.update_in(cx, |this, window, cx| {
                 this.persist.term_restoring = false;
                 this.persist.panel_restoring = false;
@@ -410,7 +409,7 @@ impl Workbench {
                     .collect();
                 let reconnected = back.len() + moved_back.len();
                 if !saved.terminals.is_empty() {
-                    this.revive_terminals(&saved, back, present, &listed, window, cx);
+                    this.revive_terminals(&saved, back, present, window, cx);
                 }
                 // Terminals outside the panel waited for the session: place them now, or keep what was taken back for
                 // when their places are restored.
@@ -448,15 +447,7 @@ impl Workbench {
     }
 
     /// Put the saved terminals in the panel: the ones taken back, the others as new shells.
-    fn revive_terminals(
-        &mut self,
-        saved: &SavedTerminals,
-        mut back: Back,
-        present: Vec<bool>,
-        listed: &[Session],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn revive_terminals(&mut self, saved: &SavedTerminals, mut back: Back, present: Vec<bool>, window: &mut Window, cx: &mut Context<Self>) {
         let panel_open = self.chrome.panel_open;
         let fallback = self.root(cx);
         for (ix, (t, here)) in saved.terminals.iter().zip(present).enumerate() {
@@ -466,7 +457,7 @@ impl Workbench {
                 self.terminals.push(term);
                 continue;
             }
-            self.revive_as_new_shell(t, here, fallback.clone(), listed, window, cx);
+            self.revive_as_new_shell(t, here, fallback.clone(), window, cx);
         }
         self.active_terminal = saved.active.min(self.terminals.len().saturating_sub(1));
         // Restoring does not open the panel on its own.
@@ -506,26 +497,27 @@ impl Workbench {
     /// A saved terminal that cannot be taken back: an agent with a known conversation resumes it (`resume_saved_agent`);
     /// anything else is a new shell in its folder (or the workspace folder), its saved history shown as output and a line
     /// saying what happened. The shell is a plain terminal: it is never saved as the agent it replaces.
-    fn revive_as_new_shell(
+    fn revive_as_new_shell(&mut self, t: &SavedTerminal, here: bool, fallback: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if here && matches!(revive_plan(t), Revive::Resume(_)) && self.resume_saved_agent(t, self.terminals.len(), window, cx) {
+            return;
+        }
+        self.start_shell_for(t, here, fallback, window, cx);
+    }
+
+    /// The new shell of [`revive_as_new_shell`](Self::revive_as_new_shell), last in the panel.
+    pub(in crate::workbench) fn start_shell_for(
         &mut self,
         t: &SavedTerminal,
         here: bool,
         fallback: Option<String>,
-        listed: &[Session],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if here
-            && let Revive::Resume(agent) = revive_plan(t)
-            && self.resume_saved_agent(&agent, t.cwd.as_deref(), listed, window, cx)
-        {
-            return;
-        }
+    ) -> Option<Entity<crate::terminal::TerminalView>> {
         let cwd = if here { t.cwd.clone() } else { fallback };
         let before = self.terminals.len();
         let launch = crate::terminal::Launch { shell: t.shell.clone(), args: t.args.clone(), env: Vec::new(), color: t.color.clone() };
         self.new_terminal_launch(cwd, launch, window, cx);
-        let Some(term) = self.terminals.get(before).cloned() else { return };
+        let term = self.terminals.get(before).cloned()?;
         let mut shown = String::new();
         if let Some(history) = &t.history {
             shown.push_str(history);
@@ -550,6 +542,7 @@ impl Workbench {
             // Output only: shown in the terminal, never sent to the shell.
             term.append(shown.as_bytes(), cx);
         });
+        Some(term)
     }
 
     /// "Terminal: Clear Saved Terminal History": the saved histories of this folder are removed now (terminals are still

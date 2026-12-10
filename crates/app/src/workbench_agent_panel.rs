@@ -60,8 +60,11 @@ pub(super) struct AgentPanel {
     /// The terminal of the agent that ended last: an agent started again (an account switch, a handoff) takes its place in
     /// the terminal limit while it is still open (`apply_agent_profile` lets go of `terminal`, not of this).
     ended: Option<gpui::WeakEntity<TerminalView>>,
-    /// Where a restart's resumed agent goes in the panel's list (its saved place), instead of last, opened and focused.
-    revive_slot: Option<usize>,
+    /// A restart's Codex or Antigravity agent waiting for its CLI's list of sessions before it is resumed (saved meanwhile).
+    pending_revival: Option<revive::Revival>,
+    /// The sessions listed in place of the CLI's answer (tests).
+    #[cfg(test)]
+    test_listing: Option<Result<Vec<Session>, String>>,
     /// Started in place of the installed CLI (tests).
     #[cfg(test)]
     test_cli: Option<PathBuf>,
@@ -103,6 +106,8 @@ struct AgentLaunch {
     lock: File,
     start: Start,
     antigravity: Option<AntigravityRun>,
+    /// A restart's agent: its saved place in the panel, and the shell to open there if it cannot start.
+    revival: Option<revive::Revival>,
 }
 
 enum Start {
@@ -588,7 +593,6 @@ impl Workbench {
 
     fn agent_problem(&mut self, message: String, cx: &mut Context<Self>) {
         self.chrome.agents.message = Some(message);
-        self.chrome.agents.revive_slot = None;
         cx.notify();
     }
 
@@ -597,6 +601,11 @@ impl Workbench {
     }
 
     fn start_agent(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_agent_as(start, None, window, cx);
+    }
+
+    /// [`start_agent`](Self::start_agent), for a restart's agent when `revival` is given.
+    fn start_agent_as(&mut self, start: Start, revival: Option<revive::Revival>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.chrome.agents;
         if state.running.is_some()
             || state.transferring
@@ -629,13 +638,14 @@ impl Workbench {
                 return;
             }
         };
-        let mut launch = AgentLaunch { project, executable, lock, start, antigravity: None };
+        let mut launch = AgentLaunch { project, executable, lock, start, antigravity: None, revival };
         if provider != Provider::Antigravity || !provider.uses_local_profiles() {
             self.launch_agent(launch, window, cx);
             return;
         }
 
         self.chrome.agents.transferring = true;
+        let revival = launch.revival.clone();
         let operation = cx.background_executor().spawn(async move {
             let accounts = launch.project.antigravity_accounts();
             let run = match launch.start {
@@ -648,26 +658,39 @@ impl Workbench {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = operation.await;
-            this.update_in(cx, |this, window, cx| {
-                let state = &mut this.chrome.agents;
-                if !state.transferring || state.provider != Provider::Antigravity {
-                    return;
-                }
-                state.transferring = false;
-                match result {
-                    Ok(launch) if state.project.as_ref() == Some(&launch.project) => this.launch_agent(launch, window, cx),
-                    Ok(_) => cx.notify(),
-                    Err(error) => this.agent_problem(tf("Could not open the Antigravity account: {}", &[&error]), cx),
-                }
-            })
-            .ok();
+            this.update_in(cx, |this, window, cx| this.antigravity_ready(result, revival, window, cx)).ok();
         })
         .detach();
         cx.notify();
     }
 
+    /// The Antigravity account is the active one (or could not be made so): the agent starts. A restart's agent that does not
+    /// start leaves a shell in its place that says so.
+    fn antigravity_ready(&mut self, result: std::io::Result<AgentLaunch>, revival: Option<revive::Revival>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &mut self.chrome.agents;
+        let ours = state.transferring && state.provider == Provider::Antigravity;
+        if ours {
+            state.transferring = false;
+        }
+        let landed = match result {
+            Ok(launch) if ours && state.project.as_ref() == Some(&launch.project) => {
+                self.launch_agent(launch, window, cx);
+                self.chrome.agents.running.is_some()
+            }
+            Err(error) if ours => {
+                self.agent_problem(tf("Could not open the Antigravity account: {}", &[&error]), cx);
+                false
+            }
+            _ => false,
+        };
+        if !landed && let Some(revival) = revival {
+            self.revive_lost_agent(&revival, window, cx);
+        }
+        cx.notify();
+    }
+
     fn launch_agent(&mut self, launch: AgentLaunch, window: &mut Window, cx: &mut Context<Self>) {
-        let AgentLaunch { project, executable, lock, start, antigravity } = launch;
+        let AgentLaunch { project, executable, lock, start, antigravity, revival } = launch;
         let state = &self.chrome.agents;
         let provider = project.provider;
         let (profile, mode) = (state.profile, state.mode);
@@ -793,7 +816,7 @@ impl Workbench {
         // In the panel's terminal list like any other, named after the agent and its account.
         terminal.update(cx, |t, _| t.set_fixed_title(agent_title(provider, profile)));
         // A restart's agent takes its saved place, and leaves the panel, its tab and the focus as they were.
-        if let Some(slot) = self.chrome.agents.revive_slot.take() {
+        if let Some(slot) = revival.map(|r| r.slot) {
             let at = slot.min(self.terminals.len());
             if at <= self.active_terminal && !self.terminals.is_empty() {
                 self.active_terminal += 1;
@@ -1021,7 +1044,7 @@ impl Workbench {
     pub(super) fn launch_test_agent(&mut self, executable: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.chrome.agents.project.clone() else { return };
         let lock = project.lock().expect("the project is not locked");
-        self.launch_agent(AgentLaunch { project, executable, lock, start: Start::New, antigravity: None }, window, cx);
+        self.launch_agent(AgentLaunch { project, executable, lock, start: Start::New, antigravity: None, revival: None }, window, cx);
     }
 
     /// The running agent conversation's terminal and what is saved of it (tests).

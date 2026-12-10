@@ -4,7 +4,15 @@
 //! A live process is taken back instead (`reattach_agent`); an agent whose conversation is not known becomes a shell.
 
 use super::*;
-use crate::terminal_session::SavedTerminals;
+use crate::terminal_session::SavedTerminal;
+
+/// A restart's agent on its way back: its place in the panel, and what was saved of it (for the shell that takes that place
+/// if it cannot start, and to be saved again meanwhile).
+#[derive(Clone)]
+pub(in crate::workbench) struct Revival {
+    pub(super) slot: usize,
+    saved: SavedTerminal,
+}
 
 impl Workbench {
     /// The folder, project and history mode a saved agent names, if this window can run it (on this computer, its folder
@@ -36,34 +44,61 @@ impl Workbench {
         self.load_agent_pins();
     }
 
-    /// For a restore: the panel index of the saved agent that may have to be resumed, and the lookup of the sessions its CLI
-    /// lists, to run off the UI thread only if its process did not come back (Codex starts a process to answer). `None`
-    /// for Claude Code (its transcript is looked up as it starts) and for an agent without a conversation id.
-    pub(in crate::workbench) fn saved_agent_listing(&self, saved: &SavedTerminals) -> Option<(usize, impl FnOnce() -> Vec<Session> + Send + 'static)> {
-        let (ix, t) = saved.terminals.iter().enumerate().find(|(_, t)| t.agent.as_ref().is_some_and(|a| a.session_id.is_some() && a.provider != "claude"))?;
-        let agent = t.agent.as_ref()?;
-        let (_, project, mode) = self.saved_agent_project(agent, t.cwd.as_deref())?;
-        let profile = agent.profile;
-        Some((ix, move || project.sessions(profile, mode).unwrap_or_default()))
+    /// The agent waiting for its sessions to be listed, and its place, so the panel's terminals are saved with it meanwhile.
+    pub(in crate::workbench) fn pending_agent_revival(&self) -> Option<(usize, SavedTerminal)> {
+        self.chrome.agents.pending_revival.as_ref().map(|r| (r.slot, SavedTerminal { token: None, ..r.saved.clone() }))
     }
 
-    /// `agent`, whose process is gone, started again on its conversation as the window's agent, in the panel at the place
-    /// the next terminal would take. `false`: it cannot be (its conversation is not found, another agent runs here, its CLI
-    /// is missing, the terminal limit is reached), nothing was opened, and the caller starts a shell instead.
-    pub(in crate::workbench) fn resume_saved_agent(
-        &mut self,
-        agent: &AgentRef,
-        cwd: Option<&str>,
-        listed: &[Session],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    /// `saved`'s agent, whose process is gone, started again on its conversation as the window's agent, at the panel's place
+    /// `slot`. Claude Code starts now; Codex and Antigravity once their CLI has listed its sessions (the other terminals do not
+    /// wait for that), and if the listing fails they resume the saved id anyway (a wrong one fails in their own terminal).
+    /// `false`: it cannot be (no conversation, another agent here, its CLI missing, the terminal limit), nothing was opened,
+    /// and the caller starts a shell instead.
+    pub(in crate::workbench) fn resume_saved_agent(&mut self, saved: &SavedTerminal, slot: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(agent) = saved.agent.clone().filter(|a| a.session_id.is_some()) else { return false };
+        let state = &self.chrome.agents;
+        if state.running.is_some() || state.transferring || state.pending_revival.is_some() || self.remote.host.is_remote() {
+            return false;
+        }
+        let Some((_, project, mode)) = self.saved_agent_project(&agent, saved.cwd.as_deref()) else { return false };
+        let revival = Revival { slot, saved: saved.clone() };
+        if project.provider == Provider::Claude {
+            return self.resume_revival(&agent, revival, &[], window, cx);
+        }
+        #[cfg(test)]
+        let canned = self.chrome.agents.test_listing.clone();
+        #[cfg(not(test))]
+        let canned: Option<Result<Vec<Session>, String>> = None;
+        let profile = agent.profile;
+        let listing =
+            cx.background_executor().spawn(async move { canned.map(|r| r.map_err(std::io::Error::other)).unwrap_or_else(|| project.sessions(profile, mode)) });
+        self.chrome.agents.pending_revival = Some(revival);
+        cx.spawn_in(window, async move |this, cx| {
+            let listed = listing.await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(revival) = this.chrome.agents.pending_revival.take() else { return };
+                let id = agent.session_id.clone().unwrap_or_default();
+                let listed = listed.unwrap_or_else(|_| vec![Session { id, title: String::new(), path: None }]);
+                if !this.resume_revival(&agent, revival.clone(), &listed, window, cx) {
+                    this.revive_lost_agent(&revival, window, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        true
+    }
+
+    /// Start `agent` on its conversation now (`listed`: the sessions its CLI lists, for Codex and Antigravity). `true`: it runs
+    /// in its place, or its Antigravity account is being made the active one (which ends with the agent or a shell there).
+    fn resume_revival(&mut self, agent: &AgentRef, revival: Revival, listed: &[Session], window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(id) = agent.session_id.clone() else { return false };
         let state = &self.chrome.agents;
         if state.running.is_some() || state.transferring || self.remote.host.is_remote() {
             return false;
         }
-        let Some((folder, project, mode)) = self.saved_agent_project(agent, cwd) else { return false };
+        let Some((folder, project, mode)) = self.saved_agent_project(agent, revival.saved.cwd.as_deref()) else { return false };
         let profile = agent.profile;
         let found = match project.provider {
             Provider::Claude => project.session_path(profile, mode, &id).is_some(),
@@ -75,15 +110,23 @@ impl Workbench {
         self.select_saved_agent(folder, project, profile, mode, cx);
         self.chrome.agents.sessions = listed.to_vec();
         let before = self.terminals.len();
-        self.chrome.agents.revive_slot = Some(before);
-        self.start_agent(Start::Resume(id), window, cx);
-        let state = &mut self.chrome.agents;
-        // An Antigravity account is made the active one first: its terminal comes once that is done, into the same place.
-        if state.transferring && state.revive_slot.is_some() {
-            return true;
+        self.start_agent_as(Start::Resume(id), Some(revival), window, cx);
+        let state = &self.chrome.agents;
+        state.transferring || (state.running.is_some() && self.terminals.len() > before)
+    }
+
+    /// A restart's agent that could not start after all: a shell in its place, saying so, saved as a plain terminal.
+    pub(super) fn revive_lost_agent(&mut self, revival: &Revival, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(term) = self.start_shell_for(&revival.saved, true, None, window, cx) else { return };
+        if let Some(from) = self.terminals.iter().position(|t| *t == term) {
+            let term = self.terminals.remove(from);
+            let at = revival.slot.min(self.terminals.len());
+            if at <= self.active_terminal && self.active_terminal < from {
+                self.active_terminal += 1;
+            }
+            self.terminals.insert(at, term);
         }
-        state.revive_slot = None;
-        state.running.is_some() && self.terminals.len() > before
+        self.persist_terminals(cx);
     }
 }
 
@@ -91,7 +134,7 @@ impl Workbench {
 mod tests {
     use super::*;
     use crate::qa_integration_tests::wait_ticking;
-    use crate::terminal_session::SavedTerminal;
+    use crate::terminal_session::SavedTerminals;
     use crate::workbench::term_daemon_glue::saved_terminals_key;
 
     /// A script in place of the CLI: it writes the arguments it got and its account folder, then waits.
@@ -236,6 +279,105 @@ mod tests {
         wb.read_with(cx, |wb, _| {
             assert!(wb.terminals.is_empty(), "not in the panel");
             assert_eq!(wb.tabs.group(group).unwrap().terminals, [term], "in its editor group");
+        });
+    }
+
+    /// A Codex agent whose session list cannot be had (a cold `codex app-server` timing out while every project restores)
+    /// is resumed by its saved id all the same, in its place, and stays saved as the agent.
+    #[gpui::test]
+    fn a_codex_agent_is_resumed_when_its_sessions_cannot_be_listed(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-codex-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-codex");
+        let out = home.join("agent-args");
+        let cli = recording_cli(&home, &out);
+        let agent = AgentRef { provider: "codex".into(), profile: 0, mode: "private".into(), session_id: Some("019a-77aa".into()) };
+        let cwd = ui::local_path(&dir);
+        let saved_agent = SavedTerminal { cwd: Some(cwd.clone()), agent: Some(agent.clone()), ..Default::default() };
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        wb.update(cx, |wb, _| {
+            wb.chrome.agents.test_cli = Some(cli);
+            wb.chrome.agents.test_listing = Some(Err("Codex did not answer in time".into()));
+        });
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        restore(&wb, cx, vec![shell(&cwd, "one"), saved_agent, shell(&cwd, "two")]);
+        wait_ticking(cx, "the agent started", |_| std::fs::read_to_string(&out).is_ok_and(|s| s.lines().any(|l| l == "019a-77aa")));
+        let args = std::fs::read_to_string(&out).unwrap();
+        let lines: Vec<_> = args.lines().collect();
+        let at = lines.iter().position(|l| *l == "resume").expect(&args);
+        assert_eq!(lines[at + 1], "019a-77aa", "{args}");
+        let (term, back) = wb.read_with(cx, |wb, _| wb.agent_run_for_test()).expect("the window's agent again");
+        assert_eq!(back, agent);
+        assert_eq!(wb.read_with(cx, |wb, _| wb.terminals.len()), 3);
+        assert_eq!(wb.read_with(cx, |wb, _| wb.terminals[1].clone()), term, "in its own place");
+        let json = wb.read_with(cx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap());
+        assert_eq!(SavedTerminals::parse(&json, 0).unwrap().terminals[1].agent.as_ref(), Some(&agent), "{json}");
+    }
+
+    /// While the sessions are being listed, the shells are back and the agent is saved in its place.
+    #[gpui::test]
+    fn the_other_terminals_do_not_wait_for_an_agents_session_list(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-wait-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-wait");
+        let agent = AgentRef { provider: "codex".into(), profile: 0, mode: "private".into(), session_id: Some("019a-88bb".into()) };
+        let cwd = ui::local_path(&dir);
+        let saved_agent = SavedTerminal { cwd: Some(cwd.clone()), agent: Some(agent.clone()), ..Default::default() };
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        wb.update(cx, |wb, _| wb.chrome.agents.test_listing = Some(Ok(Vec::new())));
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        // Taken over by hand: the listing is still out when the shells are already there.
+        wb.update_in(cx, |wb, window, cx| {
+            let t = &saved_agent;
+            assert!(wb.resume_saved_agent(t, 1, window, cx), "on its way");
+            wb.start_shell_for(&shell(&cwd, "one"), true, None, window, cx);
+            wb.persist_terminals(cx);
+        });
+        let json = wb.read_with(cx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap());
+        let saved = SavedTerminals::parse(&json, 0).unwrap();
+        assert_eq!(saved.terminals.len(), 2, "{json}");
+        assert_eq!(saved.terminals[1].agent.as_ref(), Some(&agent), "saved meanwhile: {json}");
+        // Not listed: a shell in its place, saying so.
+        wait_ticking(cx, "the shell in its place", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 2));
+        let shown = wb.read_with(cx, |wb, cx| wb.terminals[1].read(cx).scrollback_text());
+        assert!(shown.contains("could not be resumed"), "{shown}");
+    }
+
+    /// An Antigravity account that cannot be made the active one leaves a shell in the agent's place that says so, and the
+    /// next agent started by hand opens as usual (last, in front), not in that old place.
+    #[gpui::test]
+    fn a_failed_account_switch_leaves_a_shell_in_the_agents_place(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-agy-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-agy");
+        let cli = recording_cli(&home, &home.join("agent-args"));
+        let cwd = ui::local_path(&dir);
+        let agent = AgentRef { provider: "antigravity".into(), profile: 1, mode: "private".into(), session_id: Some("c0ffee".into()) };
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        restore_on(cx);
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        wb.update_in(cx, |wb, window, cx| {
+            for title in ["one", "two"] {
+                wb.start_shell_for(&shell(&cwd, title), true, None, window, cx);
+            }
+            wb.chrome.agents.provider = Provider::Antigravity;
+            wb.chrome.agents.transferring = true;
+            let revival = Revival { slot: 1, saved: SavedTerminal { cwd: Some(cwd.clone()), agent: Some(agent.clone()), ..Default::default() } };
+            wb.antigravity_ready(Err(std::io::Error::other("The selected Antigravity account is missing from Keychain")), Some(revival), window, cx);
+            assert!(!wb.chrome.agents.transferring);
+        });
+        wait_ticking(cx, "the shell in its place", |cx| {
+            wb.read_with(cx, |wb, cx| wb.terminals.len() == 3 && wb.terminals[1].read(cx).scrollback_text().contains("could not be resumed"))
+        });
+        let json = wb.read_with(cx, |wb, _| wb.persist.state.as_ref().unwrap().get(&saved_terminals_key(wb.persist.workspace_id.unwrap())).unwrap());
+        assert!(SavedTerminals::parse(&json, 0).unwrap().terminals.iter().all(|t| t.agent.is_none()), "{json}");
+        wb.update_in(cx, |wb, window, cx| {
+            wb.chrome.agents.provider = Provider::Claude;
+            wb.chrome.agents.project = Some(Project::new(&home, &dir, Provider::Claude).unwrap());
+            wb.launch_test_agent(cli, window, cx);
+            let term = wb.agent_terminal().expect("it runs");
+            assert_eq!(wb.terminals.last(), Some(&term), "last, not in the old place");
+            assert_eq!(wb.active_terminal, 3);
+            assert!(wb.chrome.panel_open);
         });
     }
 }

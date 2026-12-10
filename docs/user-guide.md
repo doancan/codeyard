@@ -2367,7 +2367,8 @@ sessions, pinned ones first, and continues the one you choose. An agent's termin
   history and conversation the terminal runs, never its arguments or environment. Closing the window ends the agent, as it ends
   shells. An update's restart keeps agents (and shells) for at least an hour. If the agent's process is gone (the terminal daemon
   ended, or you came back later than that), Codeyard starts the CLI again on **the same conversation**, account and history, in
-  the same place in the panel: Claude Code resumes its saved transcript, Codex and Antigravity a session they still list.
+  the same place in the panel: Claude Code resumes its saved transcript, Codex and Antigravity a session they still list (if they cannot list their
+  sessions, the saved one is resumed anyway; the other terminals do not wait for that).
   Nothing is typed into it and the panel stays as it was. When the conversation is not known (it never got an id, or its
   history was deleted), or the CLI is missing, you get a new shell in its folder with the line *the conversation could not be
   resumed; started a new shell*; Codeyard never guesses a "last" conversation. Sign-in terminals are not kept.
