@@ -2614,10 +2614,14 @@ Nothing was installed. What the update server sent didn't match the signed check
 Nothing yet.	
 Nothing yet: open a folder to see it here.	
 Notifications	
+Notifications muted for this project	
 Notifications, Do Not Disturb is on	
 Notifications: Clear	
 Notifications: Show	
 Notifications: Toggle Do Not Disturb	
+Notifications: off	
+Notifications: whenever the project is out of sight	
+Notifications: while Codeyard is in the background	
 Nov	
 Now	
 Nullable	
@@ -5590,7 +5594,6 @@ your words
 {} supertype|{} supertypes	
 {} tab with unsaved changes stayed open.|{} tabs with unsaved changes stayed open.	
 {} terminals have programs running. Close them anyway?	
-{} terminal|{} terminals	
 {} test|{} tests	
 {} type definition|{} type definitions	
 {} unchanged line|{} unchanged lines	
@@ -5635,6 +5638,7 @@ your words
 {}: finish or abort it first, then try again.	
 {}: invalid color {}	
 {}: limit reached	
+{}: next project that needs you	
 {}: no answer from the debug adapter	
 {}: no changed files.	
 {}: no crate with this name on crates.io	

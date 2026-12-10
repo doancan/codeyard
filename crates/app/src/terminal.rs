@@ -62,7 +62,7 @@ mod modes;
 pub use keys::key_to_bytes;
 #[cfg(test)]
 use keys::macos_line_editing;
-pub use marks::{Activity, Finished};
+pub use marks::{Activity, Finished, QUIET_GAP};
 
 #[path = "terminal_mouse.rs"]
 mod mouse;

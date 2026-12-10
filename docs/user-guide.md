@@ -2301,7 +2301,7 @@ the bottom or the right restores its size.
 **Terminal list.** With two or more terminals a list appears beside them:
 
 - Drag its left edge to resize it; the width is remembered.
-- Bars beside a terminal's glyph move while a command runs in it. A red dot means its last command failed.
+- Bars beside a terminal's glyph move while a command runs in it. A red dot means its last command failed (one you stopped with Ctrl+C is not a failure).
 - A command that ran for three seconds or more and finished while its terminal was out of sight leaves a green (success)
   or red (failure) dot until you open that terminal. One that ran for ten seconds or more also shows a notice with the
   command and its result, and flashes the taskbar button when the window is in the background.
@@ -2369,10 +2369,19 @@ running. (Each project keeps a window of its own behind the scenes; the one you 
 comes forward.) A project opened any other way (*Open Folder…*, *Shift+Cmd+N*, the `codeyard` command, a recent project) takes the
 same place too.
 
-- Each row says what the project needs from you with an icon, without colours: a bell when a program waits for an answer (Claude
-  Code and Codex ring when they wait), a gauge when the agent's account hit its limit, a cross when the agent session failed, a
-  tick when it finished and a spinner while something runs. A waiting project is in bold. The tooltip has the branch, the number of
-  changes and terminals and the last line of the main terminal. Rows keep their place.
+- Each row has a status stripe at the list's left edge, the full height of the row (rows touch, so the stripes make one
+  gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
+  sign: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
+  agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
+  a tick (green) when a long command or the agent session finished, a spinner (blue) while something runs (still with
+  `workbench.reduceMotion`), grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
+  keep their place.
+- At the right of a row: the `×` that closes the project under the pointer; otherwise how long the command that runs or waits
+  has gone on (`3:12`; for an agent, its current stretch of work, not the age of the session); for two projects of a group with
+  the same name, their branch when the branches differ, else their parent folder.
+- The tooltip has the name, the status and its time, the branch and the number of changes, the path and host, what the program
+  said when it called for you (never the terminal's text), whether its calls notify you out of sight, and the shortcut to the
+  next project that waits.
 - When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
   sight, a change (it waits, hit a limit, failed or finished) gets a notice with *Open Project*, and on macOS a banner in
   Notification Center (a click opens the project). `terminal.systemNotifications` says when banners show: `whenInactive` (the

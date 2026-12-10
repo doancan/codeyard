@@ -1,4 +1,4 @@
-use super::rail_view::RAIL_W;
+use super::rail_view::{RAIL_W, RightSlot, clock, right_slot, stripe_color, tooltip_text};
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -84,8 +84,8 @@ fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, screen: &st
 fn a_call_out_of_sight_keeps_the_programs_words_for_the_banner_and_says_so_at_once(cx: &mut TestAppContext) {
     let (first, other) = a_call_out_of_sight(cx, true, "export TOKEN=hunter2");
     assert_eq!(other.status, Status::Attention);
-    assert_eq!(other.note.as_deref(), Some("Claude needs your permission"), "the banner's body: what the program said");
-    assert!(!other.note.as_deref().unwrap_or_default().contains("hunter2"), "never the terminal's text");
+    assert_eq!(other.osc_message.as_deref(), Some("Claude needs your permission"), "the banner's body: what the program said");
+    assert!(!other.osc_message.as_deref().unwrap_or_default().contains("hunter2"), "never the terminal's text");
     let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
     assert!(notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
 }
@@ -105,15 +105,114 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         host: host.map(str::to_string),
         branch: None,
         changes: 0,
-        terminals: 0,
         status,
-        last_line: String::new(),
-        note: None,
+        elapsed: None,
+        osc_message: None,
+        muted: false,
+        twin: None,
         key: None,
         urgent_tab: None,
         limit: None,
         link: None,
     }
+}
+
+#[test]
+fn every_status_has_its_palette_role() {
+    let p = theme::DARK;
+    let cases = [
+        (Status::Idle, None, p.text_muted),
+        (Status::Running, None, p.info),
+        (Status::Attention, None, p.warning),
+        (Status::Limit, None, p.warning),
+        (Status::Failed, None, p.danger),
+        (Status::Done, None, p.success),
+        (Status::Idle, Some(Link::Connecting), p.text_muted),
+        (Status::Failed, Some(Link::Lost("gone".into())), p.danger),
+    ];
+    for (status, link, color) in cases {
+        assert_eq!(stripe_color(status, link.as_ref(), &p), color, "{status:?} {link:?}");
+    }
+    // The link, while it is not up, says more than the terminals of a project that cannot be reached.
+    assert_eq!(stripe_color(Status::Running, Some(&Link::Connecting), &p), p.text_muted);
+}
+
+/// The same folder name twice in a group: the branch tells them apart when the branches differ, else the parent folder.
+#[test]
+fn twins_show_the_branch_when_branches_differ() {
+    let twin = |id, path: &str, branch: Option<&str>| Project {
+        name: "api".into(),
+        key: Some((None, path.into())),
+        branch: branch.map(str::to_string),
+        ..project(id, None, Status::Idle)
+    };
+    let mut list = vec![twin(1, "/w/shop/api", Some("main")), twin(2, "/w/blog/api", Some("fix-login")), project(3, None, Status::Idle)];
+    mark_twins(&mut list);
+    assert_eq!(list[0].twin.as_deref(), Some("main"));
+    assert_eq!(list[1].twin.as_deref(), Some("fix-login"));
+    assert_eq!(list[2].twin, None, "a name of its own needs nothing beside it");
+    assert_eq!(right_slot(&list[1], false), RightSlot::Twin("fix-login".into()));
+    let mut list = vec![twin(1, "/w/shop/api", Some("main")), twin(2, "/w/blog/api", Some("main"))];
+    mark_twins(&mut list);
+    assert_eq!((list[0].twin.as_deref(), list[1].twin.as_deref()), (Some("shop"), Some("blog")), "the same branch: the parent folder");
+    // The same name on another host is in another group: no twin.
+    let mut list = vec![twin(1, "/w/shop/api", None), Project { host: Some("box".into()), ..twin(2, "/w/blog/api", None) }];
+    mark_twins(&mut list);
+    assert_eq!((list[0].twin.as_deref(), list[1].twin.as_deref()), (None, None));
+}
+
+#[test]
+fn the_close_button_wins_the_right_slot_on_hover() {
+    let busy = Project { elapsed: Some(Duration::from_secs(75)), muted: true, twin: Some("main".into()), ..project(1, None, Status::Running) };
+    assert_eq!(right_slot(&busy, true), RightSlot::Close);
+    assert_eq!(right_slot(&busy, false), RightSlot::Muted, "then the muted bell");
+    let unmuted = Project { muted: false, ..busy };
+    assert_eq!(right_slot(&unmuted, false), RightSlot::Elapsed(Duration::from_secs(75)), "then the elapsed time");
+    assert_eq!(right_slot(&project(2, None, Status::Idle), false), RightSlot::None);
+}
+
+#[test]
+fn elapsed_shows_for_running_and_waiting_only() {
+    let with = |status| Project { elapsed: Some(Duration::from_secs(192)), twin: Some("main".into()), ..project(1, None, status) };
+    for status in [Status::Running, Status::Attention] {
+        assert_eq!(right_slot(&with(status), false), RightSlot::Elapsed(Duration::from_secs(192)), "{status:?}");
+    }
+    for status in [Status::Idle, Status::Done, Status::Failed, Status::Limit] {
+        assert_eq!(right_slot(&with(status), false), RightSlot::Twin("main".into()), "{status:?}");
+    }
+    assert_eq!(clock(Duration::from_secs(192)), "3:12");
+    assert_eq!(clock(Duration::from_secs(5)), "0:05");
+    assert_eq!(clock(Duration::from_secs(3 * 3600 + 62)), "3:01:02");
+}
+
+/// The tooltip, in its order: name, status and time, branch and changes, path and host, what the program said (never the
+/// terminal's text), the notification state, a shortcut.
+#[test]
+fn the_tooltip_says_the_rest_in_order() {
+    let p = Project {
+        branch: Some("main".into()),
+        changes: 3,
+        elapsed: Some(Duration::from_secs(192)),
+        osc_message: Some("Claude needs your permission".into()),
+        key: Some((Some("box".into()), "/srv/api".into())),
+        ..project(1, Some("box"), Status::Attention)
+    };
+    let tip = tooltip_text(&p, "Notifications: always", Some("⌥⌘A: next project that needs you"));
+    let lines: Vec<&str> = tip.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "p1",
+            &*format!("{} · 3:12", Status::Attention.label()),
+            &*format!("main · {}", tf("{} changes", &[&3])),
+            "/srv/api · box",
+            "Claude needs your permission",
+            "Notifications: always",
+            "⌥⌘A: next project that needs you",
+        ]
+    );
+    let lost = Project { link: Some(Link::Lost("timeout".into())), ..project(2, Some("box"), Status::Failed) };
+    assert_eq!(tooltip_text(&lost, "n", None).lines().nth(1), Some(&*tf("Not connected: {}", &[&"timeout"])));
 }
 
 #[test]
@@ -293,7 +392,7 @@ fn the_set_of_open_projects_is_kept_until_this_run_closes_down_to_one() {
 #[test]
 fn a_waiting_terminal_outranks_a_running_one() {
     use crate::terminal::{Activity, Finished};
-    let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None };
+    let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None, running_for: None };
     let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
     assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
     assert!(Status::Attention < Status::Running);
