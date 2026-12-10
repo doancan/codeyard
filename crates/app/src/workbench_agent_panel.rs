@@ -1238,9 +1238,33 @@ fn an_account_switch_at_the_terminal_limit_starts_the_agent_again(cx: &mut gpui:
         wb.chrome.agents.switch_to = Some(1);
         wb.stop_agent_terminal(cx);
     });
-    crate::qa_integration_tests::wait_ticking(cx, "the agent runs again on the other account", |cx| {
-        wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_some() && wb.chrome.agents.profile == 1)
-    });
+    crate::qa_integration_tests::wait_secs_describing(
+        cx,
+        10,
+        "the agent runs again on the other account",
+        |cx| {
+            wb.read_with(cx, |wb, cx| {
+                let s = &wb.chrome.agents;
+                format!(
+                    "running {} profile {} mode {:?} selected {:?} switch {:?} stopping {} message {:?} terminals {} exited {:?} ended {}",
+                    s.running.is_some(),
+                    s.profile,
+                    s.mode,
+                    s.selected,
+                    s.switch_to,
+                    s.stopping,
+                    s.message,
+                    wb.terminals.len(),
+                    s.terminal.as_ref().map(|t| t.read(cx).has_exited()),
+                    s.ended.is_some()
+                )
+            })
+        },
+        |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(300));
+            wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_some() && wb.chrome.agents.profile == 1)
+        },
+    );
 }
 
 /// At the terminal limit, an agent started again (an account switch, a handoff) takes the place of its own ended terminal.
