@@ -897,6 +897,7 @@ impl Workbench {
         let term = self.terminals.remove(ix);
         term.read(cx).kill();
         self.task_terminal_closed(&term, cx);
+        self.agent_terminal_closed(&term);
         self.persist_terminals(cx);
         if self.term_split.as_ref().is_some_and(|(l, r)| *l == term || *r == term) {
             self.term_split = None;
