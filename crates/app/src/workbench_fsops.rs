@@ -312,7 +312,7 @@ impl Workbench {
             InputPurpose::AddSshHost => self.finish_add_ssh_host(name, window, cx),
             InputPurpose::EditHostField { alias, field } => self.finish_edit_host_field(alias, field, name, cx),
             InputPurpose::FilterLog { path } => self.run_filter_log(path, name, window, cx),
-            InputPurpose::CloneTarget { url } => self.run_clone(url, name, cx),
+            InputPurpose::CloneTarget { url } => self.run_clone(url, name, window, cx),
             InputPurpose::NewExtension { kind } => self.create_extension(kind, name, window, cx),
             InputPurpose::InstallFromRegistry => self.review_registry_extension(name, None, window, cx),
             InputPurpose::CommitBranch { hash, repo } => {
