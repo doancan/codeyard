@@ -187,3 +187,57 @@ project with `set_root`.
 
 Exact file split (respect the repo's file-size limits — the rail file is already ~1160 lines; split rendering, folders, and
 notifications into sibling modules), test names, palette command labels, and migration of the existing `projects_folded` value.
+
+## 9. Review amendments (Fable, approved with changes) — these supersede the sections above
+
+Status and bells
+- Prompt state is three-valued per terminal: `Unknown` (no OSC 133 seen: launcher agents run as the PTY program, reattached
+  terminals, shells without integration), `AtPrompt`, `Running`. A bare BEL is ignored only in `AtPrompt`.
+- Failed/Done use the existing `NOTABLE_RUN` (3 s) `unseen` slot; exit codes 130 and 143 (Ctrl+C / SIGTERM) are neither Failed
+  nor Done. `unseen` is cleared when the finished command's terminal is on screen in the shown, active window (not only on tab
+  select). The single-slot precedence (Attention > Failed > Succeeded; a later success does not overwrite an unseen failure) is
+  explicit and tested.
+- Agent idle: a launcher/agent terminal counts as `Running` only while output arrived within the last 5 s; otherwise `Idle`, so blue
+  means work and the elapsed time is the current burst, not the session age.
+
+Notifications
+- `"always"` requires a `userNotificationCenter:willPresentNotification:` delegate method returning banner+sound; without it macOS
+  hides foreground banners.
+- Deferred: `threadIdentifier` stacking and the permission-denied settings row.
+
+Keys
+- One indexed action `workbench.goToProject { index }` (like `OpenEditorAt`), shipped unbound (Ctrl+1–9 are taken). Move Up/Down
+  in the list uses Alt+↑/↓ while the list is focused (Cmd+Alt+↑/↓ are Next/Previous Project). Toggle already has a default.
+
+Folders
+- Keyed on `conn_alias` + path (stable while an SSH link is connecting or failed), not `host_alias`.
+- Order of delivery: model + menu/keyboard moves first (ACCESSIBILITY.md); drag and drop and the resizable width ship last.
+  Cross-host folders are allowed but the extra `server` glyph is deferred.
+
+Restore
+- `terminal.persistentScrollback` default stays 0 (no terminal output on disk by default; live reattach replays output). The owner
+  may opt in.
+- The 60 min keep time applies only to the update-restart path; an ordinary quit keeps today's timeout.
+- Persist `AgentRef { provider, profile, mode, session_id }` only (never args/env). Revive and live reattach both go through the
+  existing `start_agent(Start::Resume(..))` / a re-attach of the panel's `Running` (lock, observer, history watcher). Claude resumes
+  by session file via `session_path`; Codex by id in `state.sessions`; Antigravity handled the same way where it can resume.
+  A Codex id is persisted only when exactly one new session appeared. No id → plain shell + notice (no "continue last" guess).
+- Daemon socket is keyed on `proto::VERSION`; on a mismatch the new app asks the old daemon (pid passed in the handover) to end its
+  sessions after the new one has revived them, so no agent runs twice.
+- Hidden project windows already take part in the handover; they must reopen hidden (`main.rs:1237`).
+
+Clone
+- `git` is spawned as the PTY program with argv (no shell, no typing); the exit code comes from the process as the agent observer
+  does; a `None` exit code is a failure; the clone terminal is excluded from `persist_terminals`.
+
+Architecture
+- `project_status.rs` (pure; `project_status(&[TermSnapshot], link, limit) -> Status`, table tests), prompt/BEL logic in
+  `terminal_marks.rs` (`terminal.rs` is at the size cap), `project_folders.rs` (no GPUI, serde, bounded parse, migration from
+  `projects_folded`, `display_order()` as the single ordering source), `rail_notify.rs` (pure `decide(prev, next, Ctx) -> Effects`),
+  rail split into model/commands, `rail_view.rs`, `rail_menu.rs`, `workbench_project_rail_tests.rs`. Status and notices react to
+  `TerminalEvent`s and connection changes; the 1 Hz tick stays only for elapsed time and limit scans. App globals for folders, mute,
+  mode, `Seen`; per-window focus/rename/drag state. `main.rs` and `settings.rs` do not grow.
+
+Build order: (1) project_status (2) notifications (3) stripe/row/tooltip + file split (4) clone (5) agents on daemon + AgentRef +
+re-attach (6) revive + update-only keep + hidden reopen (7) proto-versioned socket + old daemon shutdown (8) folders model + menu/
+keyboard (9) list focus, go-to-n, header + context menus (10) drag and drop + resizable width.
