@@ -890,25 +890,46 @@ fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
     let home = crate::qa_workbench_tests::fresh("termd-old-home");
     let dir = crate::qa_workbench_tests::project("termd-old");
     let other = crate::qa_workbench_tests::project("termd-old-other");
-    let (before, before_registry) = daemon_with_registry("old-before");
     let (ours, _) = daemon_with_registry("old-ours");
+    // The old version's daemon: a process of its own (the real one), beside ours.
+    let old_sock = ours.with_file_name(agent::daemon::socket_name(proto::VERSION - 1));
+    let old = std::process::Command::new(crate::test_sshd::agents_dir().expect("codeyard-agent is built").join("codeyard-agent"))
+        .arg("--daemon")
+        .arg(&old_sock)
+        .spawn()
+        .unwrap();
+    // Ended with the test whatever happens (a failed assertion never leaves it running).
+    struct Ends(std::process::Child);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut old = Ends(old);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while agent::daemon::connect(&old_sock).is_err() {
+        assert!(std::time::Instant::now() < deadline, "the old daemon did not start");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let running = |old: &mut Ends| old.0.try_wait().unwrap().is_none();
     let cli = home.join("fake-agent");
     let pids = dir.join("agent-pids");
     std::fs::write(&cli, format!("#!/bin/sh\necho $$ >> '{}'\nexec cat\n", pids.display())).unwrap();
     std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let started = || std::fs::read_to_string(&pids).unwrap_or_default().lines().count();
 
-    // The last run: an agent on the daemon of the version before.
+    // The last run: an agent on the daemon of the version before, whose pid that version hands over.
     let agent = {
-        let (wb, vcx) = window(cx, &home, &dir, &before);
+        let (wb, vcx) = window(cx, &home, &dir, &old_sock);
         wb.update_in(vcx, |wb, window, cx| {
             wb.open_agents(cx);
             wb.launch_test_agent(cli.clone(), window, cx);
         });
         wait_ticking(vcx, "the agent's token is saved", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())));
         let agent = wb.read_with(vcx, |wb, _| wb.agent_run_for_test()).expect("the agent runs").1;
+        assert_eq!(wb.read_with(vcx, |wb, _| wb.terminal_daemon_pid()), Some(old.0.id()), "the daemon's pid, from its socket");
         quit(wb, vcx);
-        wait_for_detach(&before_registry);
         agent
     };
     let id = agent.session_id.clone().expect("a Claude Code session has its id");
@@ -916,21 +937,9 @@ fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(&transcript, "").unwrap();
     assert_eq!(started(), 1);
-
-    // The old version's daemon, a process of its own (the real one), beside ours; the new version cannot reach its session.
-    let old_sock = ours.with_file_name(agent::daemon::socket_name(proto::VERSION - 1));
-    let mut old = std::process::Command::new(crate::test_sshd::agents_dir().expect("codeyard-agent is built").join("codeyard-agent"))
-        .arg("--daemon")
-        .arg(&old_sock)
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while agent::daemon::connect(&old_sock).is_err() {
-        assert!(std::time::Instant::now() < deadline, "the old daemon did not start");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let running = |old: &mut std::process::Child| old.try_wait().unwrap().is_none();
-    cx.update(|cx| crate::update_restart::old_daemon::arm(Some(old.id()), vec![ui::local_path(&dir), ui::local_path(&other)], cx));
+    let first = std::fs::read_to_string(&pids).unwrap().lines().next().unwrap().to_string();
+    assert!(alive(&first), "quitting leaves the agent running on the old daemon");
+    cx.update(|cx| crate::update_restart::old_daemon::arm(Some(old.0.id()), vec![ui::local_path(&dir), ui::local_path(&other)], cx));
 
     {
         let (wb, vcx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
@@ -947,7 +956,10 @@ fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
             vcx.executor().advance_clock(std::time::Duration::from_millis(100));
             vcx.run_until_parked();
         }
-        assert!(running(&mut old), "another project of the handover has not come back yet");
+        // Still waiting for the other project: nothing was sent to the old daemon (asked of the tracker, not of the signal's timing).
+        let waiting = vcx.update(|_, cx| crate::update_restart::old_daemon::pid_for_test(cx));
+        assert_eq!(waiting, Some(old.0.id()), "another project of the handover has not come back yet");
+        assert!(running(&mut old) && alive(&first));
         close(wb, vcx);
     }
     let (_wb, vcx) = window(cx, &home, &other, &ours);
@@ -955,10 +967,24 @@ fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
     while running(&mut old) {
         vcx.run_until_parked();
         if std::time::Instant::now() > deadline {
-            let _ = old.kill();
             panic!("the old daemon still runs after every project revived its terminals");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(started(), 2, "the agent runs once");
+    // The old daemon's agent ended with it: the conversation runs once, in the new agent.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while alive(&first) {
+        assert!(std::time::Instant::now() < deadline, "the old agent {first} outlived its daemon");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(started(), 2, "nothing else started");
+}
+
+/// The app's socket carries the protocol version, and the unversioned one beside it is where 0.14.0's daemon is looked for.
+#[test]
+fn the_unversioned_socket_is_looked_for_beside_ours() {
+    let ours = std::path::PathBuf::from("/state/terminals").join(agent::daemon::socket_name(proto::VERSION));
+    let s = Sockets::beside(ours.clone());
+    assert_eq!((s.ours, s.legacy), (ours, Some(std::path::PathBuf::from("/state/terminals/d.sock"))));
+    assert_eq!(Sockets::beside("/x/d.sock".into()).legacy, None, "never itself");
 }

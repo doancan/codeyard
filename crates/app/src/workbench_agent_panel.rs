@@ -683,8 +683,12 @@ impl Workbench {
             }
             _ => false,
         };
+        let reviving = revival.is_some();
         if !landed && let Some(revival) = revival {
             self.revive_lost_agent(&revival, window, cx);
+        }
+        if reviving {
+            self.report_panel_restored(cx);
         }
         cx.notify();
     }
