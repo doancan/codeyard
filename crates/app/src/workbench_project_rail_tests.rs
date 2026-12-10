@@ -536,7 +536,7 @@ fn keyed(id: u64, host: Option<&str>, path: &str) -> Project {
 fn next_project_follows_display_order() {
     let mut folders = Folders::default();
     let work = folders.create("Work");
-    folders.put((Some("box".into()), "/srv/api".into()), Some(work));
+    folders.put((Some("box".into()), "/srv/api".into()), Some(work), &[]);
     let list = |folders: &Folders| {
         ordered(vec![keyed(1, None, "/a"), keyed(2, Some("box"), "/srv/api"), keyed(3, None, "/b"), project(4, None, Status::Idle)], folders)
     };
@@ -591,7 +591,7 @@ fn folder_membership_survives_a_lost_link(cx: &mut TestAppContext) {
         assert_eq!(wb.rail_project(window.window_handle().window_id(), cx).key.as_ref(), Some(&key));
         wb.edit_folders(cx, |f| {
             let id = f.create("Servers");
-            f.put(key.clone(), Some(id));
+            f.put(key.clone(), Some(id), &[]);
         });
     })
     .unwrap();
@@ -617,8 +617,8 @@ fn folder_membership_survives_a_lost_link(cx: &mut TestAppContext) {
 fn a_folded_group_hides_its_projects_but_the_current_one() {
     let mut folders = Folders::default();
     let (empty, work) = (folders.create("Empty"), folders.create("Work"));
-    folders.put((None, "/a".into()), Some(work));
-    folders.put((None, "/b".into()), Some(work));
+    folders.put((None, "/a".into()), Some(work), &[]);
+    folders.put((None, "/b".into()), Some(work), &[]);
     let list = ordered(vec![keyed(1, None, "/a"), keyed(2, None, "/b"), keyed(3, None, "/c")], &folders);
     let me = gpui::WindowId::from(2);
     assert_eq!(
@@ -646,8 +646,8 @@ fn closed_members_are_hidden_and_an_empty_folder_shows_a_hint_row(cx: &mut TestA
             let key = wb.rail_project(window.window_handle().window_id(), cx).key.expect("a folder is open");
             let ids = wb.edit_folders(cx, |f| {
                 let (empty, full) = (f.create("Empty"), f.create("Full"));
-                f.put((None, "/closed/project".into()), Some(empty));
-                f.put(key, Some(full));
+                f.put((None, "/closed/project".into()), Some(empty), &[]);
+                f.put(key, Some(full), &[]);
                 (empty, full)
             });
             wb.toggle_project_rail(&ToggleProjectRail, window, cx);

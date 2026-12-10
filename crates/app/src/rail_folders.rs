@@ -85,17 +85,25 @@ impl Workbench {
     }
 
     /// The name typed for a new folder (with `put` in it) or for folder `rename`.
-    pub(in crate::workbench) fn finish_folder_input(&mut self, rename: Option<u64>, put: Option<ProjectKey>, name: String, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn finish_folder_input(
+        &mut self,
+        rename: Option<u64>,
+        put: Option<ProjectKey>,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(name) = clean_name(&name) else {
             self.notify(NoticeSource::App, Notice::Error(t("A folder needs a name.").into()));
             return cx.notify();
         };
+        let open = self.open_keys(window, cx);
         self.edit_folders(cx, |f| match rename {
             Some(id) => f.rename(id, &name),
             None => {
                 let id = f.create(&name);
                 if let Some(key) = put {
-                    f.put(key, Some(id));
+                    f.put(key, Some(id), &open);
                 }
             }
         });
@@ -149,10 +157,15 @@ impl Workbench {
     /// This project one place up or down among the ones shown next to it (in its folder, or its host's group).
     fn move_project_by(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.key_or_notice(cx) else { return };
+        let open = self.open_keys(window, cx);
+        self.edit_folders(cx, |f| f.move_shown(&key, step, &open));
+    }
+
+    /// The keys of the open projects, in the order they were opened.
+    fn open_keys(&self, window: &Window, cx: &mut App) -> Vec<ProjectKey> {
         let mut projects = self.rail_projects(window, cx);
         projects.sort_by_key(|p| p.id.as_u64());
-        let open: Vec<ProjectKey> = projects.iter().filter_map(|p| p.key.clone()).collect();
-        self.edit_folders(cx, |f| f.move_shown(&key, step, &open));
+        projects.into_iter().filter_map(|p| p.key).collect()
     }
 
     /// "Projects: Notify When Waiting…": whether this project's calls for you post a banner, chime and bounce out of sight.
@@ -187,12 +200,14 @@ impl Workbench {
             FolderPick::NewWith => self.ask_folder_name(None, key, window, cx),
             FolderPick::PutIn(to) => {
                 if let Some(key) = key {
-                    self.edit_folders(cx, |f| f.put(key, to));
+                    let open = self.open_keys(window, cx);
+                    self.edit_folders(cx, |f| f.put(key, to, &open));
                 }
             }
             FolderPick::Mute(mute) => {
                 if let Some(key) = key {
-                    self.edit_folders(cx, |f| f.set_mute(key, mute));
+                    let open = self.open_keys(window, cx);
+                    self.edit_folders(cx, |f| f.set_mute(key, mute, &open));
                 }
             }
         }

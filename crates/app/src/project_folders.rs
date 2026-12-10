@@ -28,7 +28,9 @@ const MAX_ALIAS: usize = 255;
 /// The most folded SSH groups.
 const MAX_HOSTS: usize = 64;
 
+/// A field missing from a saved value (written before it existed) is read as its default, never as a broken value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Folders {
     pub version: u32,
     /// In the order they are shown, above the host groups.
@@ -42,7 +44,8 @@ pub struct Folders {
     pub mute: Vec<(ProjectKey, Mute)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Folder {
     pub id: u64,
     pub name: String,
@@ -76,6 +79,14 @@ pub fn clean_name(name: &str) -> Option<String> {
 fn sane_key((alias, path): &ProjectKey) -> bool {
     let clean = |s: &str| !s.chars().any(char::is_control);
     !path.is_empty() && path.len() <= MAX_PATH && clean(path) && alias.as_deref().is_none_or(|a| !a.is_empty() && a.len() <= MAX_ALIAS && clean(a))
+}
+
+/// The key of `kept` to drop so one more fits within `MAX_KEYS`: the oldest that is not `open`, else the oldest.
+fn room(kept: &[ProjectKey], open: &[ProjectKey]) -> Option<ProjectKey> {
+    if kept.len() < MAX_KEYS {
+        return None;
+    }
+    kept.iter().find(|k| !open.contains(k)).or(kept.first()).cloned()
 }
 
 /// Move the item at `from` by `delta` places within `list`, stopping at either end.
@@ -144,8 +155,9 @@ impl Folders {
         self.folders.iter().find(|f| f.members.contains(key)).map(|f| f.id)
     }
 
-    /// Put `key` at the end of folder `to`, or back in its host group (`None`).
-    pub fn put(&mut self, key: ProjectKey, to: Option<u64>) {
+    /// Put `key` at the end of folder `to`, or back in its host group (`None`). At the limit a member that is not `open` (else
+    /// the oldest) makes room, so the newest is the one kept.
+    pub fn put(&mut self, key: ProjectKey, to: Option<u64>, open: &[ProjectKey]) {
         if !sane_key(&key) {
             return;
         }
@@ -153,6 +165,14 @@ impl Folders {
             folder.members.retain(|k| *k != key);
         }
         self.order.retain(|k| *k != key);
+        if to.is_some_and(|id| self.folder(id).is_some()) {
+            let members: Vec<ProjectKey> = self.folders.iter().flat_map(|f| f.members.iter().cloned()).collect();
+            if let Some(gone) = room(&members, open) {
+                for folder in &mut self.folders {
+                    folder.members.retain(|k| *k != gone);
+                }
+            }
+        }
         if let Some(folder) = to.and_then(|id| self.folder_mut(id)) {
             folder.members.push(key);
         }
@@ -248,9 +268,14 @@ impl Folders {
         self.mute.iter().find(|(k, _)| k == key).map_or(Mute::Default, |(_, m)| *m)
     }
 
-    pub fn set_mute(&mut self, key: ProjectKey, mute: Mute) {
+    /// At the limit a project that is not `open` (else the oldest) loses its mute, so the newest is the one kept.
+    pub fn set_mute(&mut self, key: ProjectKey, mute: Mute, open: &[ProjectKey]) {
         self.mute.retain(|(k, _)| *k != key);
         if mute != Mute::Default && sane_key(&key) {
+            let keys: Vec<ProjectKey> = self.mute.iter().map(|(k, _)| k.clone()).collect();
+            if let Some(gone) = room(&keys, open) {
+                self.mute.retain(|(k, _)| *k != gone);
+            }
             self.mute.push((key, mute));
         }
     }
@@ -351,15 +376,15 @@ mod tests {
     fn folders_render_above_host_groups_in_saved_order() {
         let mut f = Folders::default();
         let (work, play) = (f.create("Work"), f.create("Play"));
-        f.put(key(Some("box"), "/srv/api"), Some(work));
-        f.put(key(None, "/a"), Some(play));
+        f.put(key(Some("box"), "/srv/api"), Some(work), &[]);
+        f.put(key(None, "/a"), Some(play), &[]);
         let open = [key(None, "/a"), key(None, "/b"), key(Some("box"), "/srv/api"), key(Some("box"), "/srv/web")];
         assert_eq!(projects(&f.display_order(&open)), ["F", "/srv/api", "F", "/a", "H:local", "/b", "H:ssh", "/srv/web"]);
         assert!(f.move_folder(play, -1));
         assert!(!f.move_folder(play, -1), "already first");
         assert_eq!(f.display_order(&open)[0], Row::Folder(play));
         // A folder of members from two hosts; a host whose every project is in a folder has no group row.
-        f.put(key(Some("box"), "/srv/web"), Some(work));
+        f.put(key(Some("box"), "/srv/web"), Some(work), &[]);
         assert_eq!(projects(&f.display_order(&open)), ["F", "/a", "F", "/srv/api", "/srv/web", "H:local", "/b"]);
         // The saved order survives a round trip.
         let back = Folders::parse(&f.to_json().unwrap()).unwrap();
@@ -370,8 +395,8 @@ mod tests {
     fn deleting_a_folder_returns_members_to_their_host() {
         let mut f = Folders::default();
         let id = f.create("Work");
-        f.put(key(Some("box"), "/srv/api"), Some(id));
-        f.put(key(None, "/a"), Some(id));
+        f.put(key(Some("box"), "/srv/api"), Some(id), &[]);
+        f.put(key(None, "/a"), Some(id), &[]);
         f.delete(id);
         let open = [key(None, "/a"), key(Some("box"), "/srv/api")];
         assert_eq!(
@@ -385,12 +410,12 @@ mod tests {
     fn closed_members_stay_members_and_an_empty_folder_keeps_its_row() {
         let mut f = Folders::default();
         let id = f.create("Work");
-        f.put(key(None, "/closed"), Some(id));
+        f.put(key(None, "/closed"), Some(id), &[]);
         let open = [key(None, "/a")];
         assert_eq!(f.display_order(&open), vec![Row::Folder(id), Row::Host(None), Row::Project(key(None, "/a"))]);
         assert_eq!(f.folder_of(&key(None, "/closed")), Some(id), "a closed member is still one");
         // Folded, its open members are still rows (the view hides them; Next Project and Go to Project N count them).
-        f.put(key(None, "/a"), Some(id));
+        f.put(key(None, "/a"), Some(id), &[]);
         f.toggle_folder(id);
         assert!(f.folder(id).unwrap().folded);
         assert_eq!(f.display_order(&open), vec![Row::Folder(id), Row::Project(key(None, "/a"))]);
@@ -401,7 +426,7 @@ mod tests {
         let mut f = Folders::default();
         let id = f.create("Work");
         for p in ["/a", "/closed", "/b"] {
-            f.put(key(None, p), Some(id));
+            f.put(key(None, p), Some(id), &[]);
         }
         let open = [key(None, "/a"), key(None, "/b"), key(None, "/x"), key(None, "/y"), key(None, "/z")];
         assert!(f.move_shown(&key(None, "/b"), -1, &open), "one place up on screen, past the closed member");
@@ -457,13 +482,13 @@ mod tests {
         for n in 0..MAX_FOLDERS + 3 {
             let id = f.create(&"\"".repeat(MAX_NAME + 9));
             for m in 0..10 {
-                f.put((Some("a".repeat(MAX_ALIAS)), long(n * 10 + m)), Some(id));
+                f.put((Some("a".repeat(MAX_ALIAS)), long(n * 10 + m)), Some(id), &[]);
             }
         }
         for n in 0..MAX_KEYS + 5 {
             let k = (Some("a".repeat(MAX_ALIAS)), long(10_000 + n));
             f.order.push(k.clone());
-            f.set_mute(k, Mute::On);
+            f.set_mute(k, Mute::On, &[]);
         }
         let text = f.to_json().unwrap();
         assert!(text.len() <= MAX_BYTES, "{} bytes", text.len());
@@ -473,15 +498,50 @@ mod tests {
         assert_eq!(Folders::parse(&back.to_json().unwrap()), Some(back));
     }
 
+    /// A value written before a field existed (a later version adds one) is read with that field empty, never thrown away
+    /// with the person's folders.
+    #[test]
+    fn a_value_missing_a_field_still_parses_and_keeps_its_folders() {
+        let old = r#"{"version":1,"folders":[{"id":4,"name":"Work","members":[[null,"/a"]]}]}"#;
+        let f = Folders::parse(old).expect("read");
+        assert_eq!((f.folders[0].id, f.folders[0].name.as_str(), f.folders[0].folded), (4, "Work", false));
+        assert_eq!(f.folders[0].members, [key(None, "/a")]);
+        assert!(f.order.is_empty() && f.mute.is_empty() && f.folded_hosts.is_empty());
+    }
+
+    /// At the limit, the newest mute and the newest member survive a save: a key that is not open makes room, else the oldest.
+    #[test]
+    fn at_the_limit_the_newest_mute_and_membership_survive_a_save() {
+        let mut f = Folders::default();
+        let id = f.create("Work");
+        let k = |n: usize| key(None, &format!("/p{n}"));
+        for n in 0..MAX_KEYS {
+            f.put(k(n), Some(id), &[]);
+            f.set_mute(k(n), Mute::Off, &[]);
+        }
+        let open = [k(0), k(2)];
+        f.put(k(9999), Some(id), &open);
+        f.set_mute(k(9999), Mute::On, &open);
+        let back = Folders::parse(&f.to_json().unwrap()).unwrap();
+        assert_eq!(back.folder_of(&k(9999)), Some(id));
+        assert_eq!(back.mute_of(&k(9999)), Mute::On);
+        assert_eq!((back.folder_of(&k(0)), back.mute_of(&k(0))), (Some(id), Mute::Off), "an open project keeps its place");
+        assert_eq!((back.folder_of(&k(1)), back.mute_of(&k(1))), (None, Mute::Default), "the oldest closed one made room");
+        // Every key open: the oldest goes.
+        let all: Vec<ProjectKey> = (0..MAX_KEYS).map(k).chain([k(9999)]).collect();
+        f.set_mute(k(7777), Mute::On, &all);
+        assert_eq!(Folders::parse(&f.to_json().unwrap()).unwrap().mute_of(&k(7777)), Mute::On);
+    }
+
     #[test]
     fn a_mute_is_kept_per_project_and_default_is_not_written() {
         let mut f = Folders::default();
         let k = key(Some("box"), "/srv/api");
         assert_eq!(f.mute_of(&k), Mute::Default);
-        f.set_mute(k.clone(), Mute::Off);
-        f.set_mute(k.clone(), Mute::On);
+        f.set_mute(k.clone(), Mute::Off, &[]);
+        f.set_mute(k.clone(), Mute::On, &[]);
         assert_eq!(f.mute_of(&k), Mute::On);
-        f.set_mute(k.clone(), Mute::Default);
+        f.set_mute(k.clone(), Mute::Default, &[]);
         assert!(f.mute.is_empty());
     }
 
