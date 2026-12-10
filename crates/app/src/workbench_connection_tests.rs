@@ -311,3 +311,23 @@ fn a_lost_connection_shows_a_bar_whose_reconnect_stays_in_this_window(cx: &mut g
     assert!(again, "Reconnect connects this window again");
     assert_eq!(cx.update(|_, cx| cx.windows().len()), windows, "no second window for the same server");
 }
+
+/// A reopened SSH project whose server does not answer (a VPN that is off) is still that folder on that host: the rail and the
+/// set kept for the next start name it, and Reconnect goes back to that folder instead of asking for one.
+#[gpui::test]
+fn a_failed_first_connection_keeps_the_folder_it_was_for(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let alias = "codeyard-test-nohost";
+    let key = Some((Some(alias.to_string()), "/home/kmadmin/mess-erp".to_string()));
+    let tx = wb.update_in(cx, |wb, window, cx| {
+        wb.remote.pending_path = key.clone().map(|(_, path)| path);
+        pending(wb, alias, window, cx)
+    });
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.workspace_key(cx)), key, "while it connects");
+    assert!(tx.send(Err(host::HostError::Disconnected("timed out".into()))).is_ok());
+    settle(cx);
+    assert!(wb.read_with(cx, |wb, _| matches!(wb.remote.conn, Conn::Failed { .. })));
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.workspace_key(cx)), key, "after it failed");
+    wb.update_in(cx, |wb, window, cx| wb.reconnect_host(&ReconnectHost, window, cx));
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.workspace_key(cx)), key, "Reconnect goes back to that folder");
+}

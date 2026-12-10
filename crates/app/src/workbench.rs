@@ -1469,6 +1469,7 @@ impl Workbench {
                 host,
                 conn: Conn::Local,
                 pending_path: None,
+                wanted_path: None,
                 connection_origin: None,
                 ssh_hosts: host::ssh::list_hosts(),
                 bundle: Arc::new(crate::bundled_agents::discover()),
