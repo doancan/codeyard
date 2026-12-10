@@ -337,6 +337,7 @@ CSV
 CSV file	
 Call Stack	
 Calls	
+Can't clone into that folder: {}	
 Can't copy a folder into itself.	
 Can't move a folder into itself.	
 Can't open {0}: {1}	
@@ -574,8 +575,8 @@ Clipboard image is empty or exceeds the 32 MiB limit
 Clone	
 Clone Git Repository…	
 Clone Repository…	
-Clone failed: {}	
-Cloned. Opening the folder…	
+Clone failed — see the terminal	
+Cloned into {}.	
 Cloning {}…	
 Close	
 Close (Esc)	
@@ -4566,6 +4567,7 @@ Type a query and press Enter to search.
 Type a query. Esc closes the bar.	
 Type into terminals	
 Type the command to keep, e.g. claude	
+Type the folder to clone into.	
 Type the host and the client id, separated by a space.	
 Type {} to install it.	
 TypeScript {} · TypeScript Language Server {} · HTML/CSS {}	
@@ -5014,7 +5016,6 @@ function
 function breakpoint	
 function name, e.g. main or app::run	
 git blame gave no answer	
-git clone failed	
 git commit failed	
 git failed	
 git is not installed on this host	
@@ -5427,6 +5428,7 @@ your words
 {} added	
 {} additional foreign keys are outside this diagram.	
 {} address	
+{} already exists and is not a folder.	
 {} already exists. Choose another name.	
 {} already runs in this project; it is in the terminal list.	
 {} bookmark|{} bookmarks	
@@ -5517,6 +5519,7 @@ your words
 {} is not a trusted folder, so nothing is deleted from it. Open it as a folder and trust it first.	
 {} is not a trusted folder, so nothing is written to it. Open it as a folder and trust it first.	
 {} is not an array	
+{} is not empty: choose a new or an empty folder.	
 {} is not in HEAD yet.	
 {} is not in any of your registries	
 {} is not in the package	

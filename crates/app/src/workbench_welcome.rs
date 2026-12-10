@@ -1,12 +1,12 @@
-//! Welcome screen, Settings page and "Clone Git Repository": pages that open as tabs
+//! Welcome screen and Settings page: pages that open as tabs
 //! in the editor area. An empty editor shows the same welcome content (`workbench.startupEditor`).
 
 use gpui::{AnyElement, AppContext as _, Context, Focusable as _, IntoElement as _, ParentElement as _, SharedString, Window, div, prelude::*, px};
 
 use super::{
-    CloneRepository, CommandPalette, FindInFiles, InputPurpose, NewFile, Notice, NoticeSource, OpenFolder, OpenMarkdownPreview, OpenMergeEditor,
-    OpenSettingsPage, Page, QuickOpen, SelectIconTheme, SelectTheme, ShowAbout, ShowDiskAccess, ShowKeyboardShortcuts, ShowRemote, ShowScm, ShowShortcutsPage,
-    ShowWelcome, ToggleTerminal, Tooltip, Workbench, kbd, tilde,
+    CloneRepository, CommandPalette, FindInFiles, NewFile, Notice, NoticeSource, OpenFolder, OpenMarkdownPreview, OpenMergeEditor, OpenSettingsPage, Page,
+    QuickOpen, SelectIconTheme, SelectTheme, ShowAbout, ShowDiskAccess, ShowKeyboardShortcuts, ShowRemote, ShowScm, ShowShortcutsPage, ShowWelcome,
+    ToggleTerminal, Tooltip, Workbench, kbd, tilde,
 };
 use crate::commands::{Command, Run};
 use crate::settings_page::{SettingsEvent, SettingsPage};
@@ -36,12 +36,6 @@ pub const TIPS: &[&str] = &[
 /// Today's tip (rotates by day count).
 pub fn tip_of_the_day(days_since_epoch: u64) -> &'static str {
     crate::i18n::t(TIPS[(days_since_epoch as usize) % TIPS.len()])
-}
-
-/// Folder name from a repo URL: "https://x/y/repo.git" → "repo", "git@h:u/r" → "r".
-pub fn repo_name(url: &str) -> String {
-    let t = url.trim().trim_end_matches('/').trim_end_matches(".git");
-    t.rsplit(['/', ':']).next().unwrap_or("").to_string()
 }
 
 /// Brand colors: separate for light and dark themes (on dark, a mint-green mark on a dark tile; on light, a dark-green
@@ -710,67 +704,6 @@ impl Workbench {
             )
             .into_any_element()
     }
-
-    /// "Clone Git Repository…": URL, then target folder; the folder opens once cloned.
-    pub(super) fn clone_repository(&mut self, _: &CloneRepository, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_input(InputPurpose::CloneUrl, crate::i18n::t("Next"), crate::i18n::t("Repository URL (https://… or git@host:owner/repo)"), "", window, cx);
-    }
-
-    pub(super) fn ask_clone_target(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let url = url.trim().to_string();
-        if url.is_empty() {
-            return;
-        }
-        let name = repo_name(&url);
-        if name.is_empty() {
-            self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("That does not look like a repository address.").into()));
-            cx.notify();
-            return;
-        }
-        let initial = format!("~/{name}");
-        self.show_input(InputPurpose::CloneTarget { url }, crate::i18n::t("Clone"), crate::i18n::t("Folder to clone into"), &initial, window, cx);
-    }
-
-    pub(super) fn run_clone(&mut self, url: String, target: String, cx: &mut Context<Self>) {
-        let host = self.remote.host.clone();
-        self.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("Cloning {}…", &[&url]).into()));
-        cx.notify();
-        let task = cx.background_executor().spawn(async move {
-            // No shell here, so expand "~" to the home folder ourselves.
-            let target = match target.strip_prefix('~') {
-                Some(rest) => {
-                    let home = if host.is_remote() {
-                        host.exec("printenv", &["HOME"], None, None).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_string())
-                    } else {
-                        dirs::home_dir().map(|h| h.to_string_lossy().into_owned())
-                    };
-                    match home {
-                        Some(h) => format!("{}{rest}", h.trim_end_matches('/')),
-                        None => return Err(crate::i18n::t("Could not find the home folder; type an absolute path.").to_string()),
-                    }
-                }
-                None => target,
-            };
-            let out = host.exec("git", &["clone", "--", &url, &target], None, None).map_err(|e| e.to_string())?;
-            if out.ok() { Ok(target) } else { Err(out.stderr_str().lines().last().unwrap_or(crate::i18n::t("git clone failed")).to_string()) }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| match result {
-                Ok(path) => {
-                    this.notify(NoticeSource::App, Notice::Info(crate::i18n::t("Cloned. Opening the folder…").into()));
-                    this.set_root(path, cx);
-                    cx.notify();
-                }
-                Err(e) => {
-                    this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Clone failed: {}", &[&e]).into()));
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
 }
 
 impl Workbench {
@@ -803,14 +736,6 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn repo_names_come_from_the_address() {
-        assert_eq!(repo_name("https://github.com/doancan/codeyard.git"), "codeyard");
-        assert_eq!(repo_name("git@github.com:owner/repo"), "repo");
-        assert_eq!(repo_name("https://host/a/b/"), "b");
-        assert_eq!(repo_name("  /tmp/local.git "), "local");
-    }
 
     #[test]
     fn brand_colors_differ_per_theme_and_stay_readable() {

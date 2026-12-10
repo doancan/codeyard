@@ -1346,6 +1346,15 @@ Continue for a rebase); the commit button reads *Resolve Conflicts* until none i
 committed with the message box empty, which keeps the message git prepared. A stash that conflicts when applied leaves the files
 conflicted and keeps the stash. The Graph does not draw stashes, which have their own list.
 
+**Clone Repository…** (also in the workspace switcher and on the Welcome screen) asks for the
+address, then the folder (`~/<name>` by default; `~` and relative paths are taken from your home folder, on the SSH server
+for an SSH project). The folder must not exist yet or be empty. `git clone` then runs in a new terminal of the current
+project, as its own program rather than a typed command, so password, passphrase and host-key questions are asked right
+there, progress shows as git prints it, ⌃C cancels, and there is no time limit; this works the same over SSH. When git
+finishes successfully the folder opens as a new project in the rail (in the window itself when it holds no project yet);
+when it fails, the terminal stays with git's message and a notice says *Clone failed — see the terminal*. The clone's
+terminal is never saved with the session, so a restart does not run the clone again.
+
 **Sync Changes:** when the branch has an upstream and differs from it, a full-width button under
 Commit reads "Sync Changes ↓2 ↑1" (↓ commits to pull, ↑ commits to push); a branch with no upstream
 shows "Publish Branch" instead (when the repository has a remote). The sync item in the status bar

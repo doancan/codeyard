@@ -234,6 +234,8 @@ pub struct TerminalView {
     launched: (Option<String>, Option<Vec<String>>),
     /// Started with a shell (not an output-only terminal): saved for the next start from the moment it opens.
     has_shell: bool,
+    /// Runs one command for the app (a `git clone`): never saved, so a restart cannot run it again.
+    transient: bool,
     /// The token to take this terminal back after a restart (a terminal kept by the terminal daemon).
     token: Option<crate::terminal_session::SavedPty>,
     term: Term<Listener>,
@@ -368,6 +370,7 @@ impl TerminalView {
             title_waiting: false,
             launched: (None, None),
             has_shell: false,
+            transient: false,
             token: None,
             term,
             parser: Processor::new(),

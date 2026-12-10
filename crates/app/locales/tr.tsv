@@ -1388,9 +1388,12 @@ Clone	Klonla
 Folder to clone into	Klonlanacak klasör
 Cloning {}…	{} klonlanıyor…
 Could not find the home folder; type an absolute path.	Ev klasörü bulunamadı; mutlak bir yol yazın.
-git clone failed	git clone başarısız
-Cloned. Opening the folder…	Klonlandı. Klasör açılıyor…
-Clone failed: {}	Klonlama başarısız: {}
+Type the folder to clone into.	Klonlanacak klasörü yazın.
+{} already exists and is not a folder.	{} zaten var ve bir klasör değil.
+{} is not empty: choose a new or an empty folder.	{} boş değil: yeni ya da boş bir klasör seçin.
+Can't clone into that folder: {}	Bu klasöre klonlanamıyor: {}
+Clone failed — see the terminal	Klonlama başarısız — terminale bakın
+Cloned into {}.	{} klasörüne klonlandı.
 Could not save the theme: {}	Tema kaydedilemedi: {}
 Unknown theme '{0}'. Available: {1}	Bilinmeyen tema: '{0}'. Kullanılabilir olanlar: {1}
 dark	koyu

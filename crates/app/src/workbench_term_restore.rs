@@ -121,8 +121,8 @@ impl Workbench {
         let fits = |s: Option<String>, max: usize| s.filter(|s| s.len() <= max && !s.contains('\0'));
         let mut entry = |term: &Entity<TerminalView>, place: Place, cx: &App| {
             let t = term.read(cx);
-            // A task's output has no shell to start again.
-            if !t.has_shell() {
+            // A task's output has no shell to start again, and a transient command (a clone) must not run again.
+            if !t.has_shell() || t.is_transient() {
                 return;
             }
             let color = t.color.clone().filter(|c| crate::terminal_profiles::COLORS.contains(&c.as_str()));

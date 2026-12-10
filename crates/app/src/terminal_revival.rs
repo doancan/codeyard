@@ -9,6 +9,16 @@ impl TerminalView {
         self.has_shell
     }
 
+    /// Whether it runs a one-off command for the app (a `git clone`) that a restart must not start again.
+    pub fn is_transient(&self) -> bool {
+        self.transient
+    }
+
+    /// Make it transient (see `is_transient`): it is left out of every saved session.
+    pub fn mark_transient(&mut self) {
+        self.transient = true;
+    }
+
     /// The title, when it was set on purpose (a rename or a task) rather than by the shell.
     pub fn fixed_title(&self) -> Option<String> {
         self.title_locked.then(|| self.title.to_string())

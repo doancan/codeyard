@@ -291,6 +291,8 @@ mod tests_glue;
 mod views_glue;
 #[cfg(test)]
 pub(crate) use testing_glue::DialogView;
+#[path = "workbench_clone.rs"]
+mod clone_glue;
 #[path = "workbench_theme.rs"]
 mod theme_glue;
 #[path = "workbench_transfer.rs"]
