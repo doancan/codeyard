@@ -247,11 +247,28 @@ impl Workbench {
     /// The session to resume when connecting to `alias` for `path` (the one this window's terminals were kept in), if
     /// no other window of this app has it.
     pub(super) fn claim_remote_session(&mut self, alias: &str, path: Option<&str>) -> Option<String> {
+        // The same host again (Reconnect, a reload): the session this window holds, whatever a folder's key says.
+        if let Some(held) = self.persist.remote_claim.as_ref().map(|c| c.0.clone())
+            && self.folder_alias().as_deref() == Some(alias)
+            && self.remote.host.session().as_deref() == Some(held.as_str())
+        {
+            return Some(held);
+        }
         self.persist.remote_claim = None;
         let saved = self.persist.state.as_ref()?.get(&remote_session_key(alias, path?)).filter(|s| !s.is_empty())?;
         let session = Some(saved).filter(|s| claim(s))?;
         self.persist.remote_claim = Some(Claim(session.clone()));
         Some(session)
+    }
+
+    /// The window is attached to its host: the session is this window's from now on, a new one too (`claim_remote_session` claims
+    /// only a saved one), so another window that finds its id under a folder's key starts its own instead of taking this one over.
+    pub(super) fn claim_attached_session(&mut self) {
+        let Some(session) = self.remote.host.session().filter(|_| self.remote.host.is_remote()) else { return };
+        if self.persist.remote_claim.as_ref().is_some_and(|c| c.0 == session) {
+            return;
+        }
+        self.persist.remote_claim = claim(&session).then(|| Claim(session));
     }
 
     /// Save the panel's terminals for the next start (with `window.restoreSession`; history only with

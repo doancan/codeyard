@@ -301,6 +301,7 @@ impl Workbench {
         self.persist_session(cx);
         self.persist.workspace_id = None;
         self.remote.host = host;
+        self.claim_attached_session();
         self.listen_fs(cx);
         self.listen_status(alias.clone(), cx);
         self.remote.conn = Conn::Connected { alias: alias.clone() };
@@ -487,6 +488,7 @@ impl Workbench {
         self.stop_ports();
         self.close_all_terminals(cx);
         self.remote.host = Arc::new(host::local());
+        self.persist.remote_claim = None;
         self.listen_fs(cx);
         self.status_task = None;
         self.remote.conn = Conn::Local;
