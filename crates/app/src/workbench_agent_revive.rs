@@ -12,6 +12,26 @@ use crate::terminal_session::SavedTerminal;
 pub(in crate::workbench) struct Revival {
     pub(super) slot: usize,
     saved: SavedTerminal,
+    /// The window's folder and connection it was found in: it starts only in them.
+    workspace: Option<i64>,
+    host: Arc<dyn Host>,
+    /// Which revival it is (a callback finishes only its own).
+    id: u64,
+}
+
+impl Workbench {
+    /// A revival of `saved` in `slot`, in this window's folder and connection.
+    pub(super) fn revival(&self, slot: usize, saved: SavedTerminal) -> Revival {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Revival { slot, saved, workspace: self.persist.workspace_id, host: self.remote.host.clone(), id }
+    }
+
+    /// Whether `revival` was found in the folder and connection the window has now (it is dropped otherwise: its agent was the
+    /// previous folder's, and is left to whatever still runs it).
+    pub(super) fn revival_here(&self, revival: &Revival) -> bool {
+        Arc::ptr_eq(&revival.host, &self.remote.host) && revival.workspace == self.persist.workspace_id
+    }
 }
 
 impl Workbench {
@@ -84,7 +104,7 @@ impl Workbench {
             return false;
         }
         let Some((_, project, mode)) = self.saved_agent_project(&agent, saved.cwd.as_deref()) else { return false };
-        let revival = Revival { slot, saved: saved.clone() };
+        let revival = self.revival(slot, saved.clone());
         if project.provider == Provider::Claude {
             return self.resume_revival(&agent, revival, &[], window, cx);
         }
@@ -95,11 +115,17 @@ impl Workbench {
         let profile = agent.profile;
         let listing =
             cx.background_executor().spawn(async move { canned.map(|r| r.map_err(std::io::Error::other)).unwrap_or_else(|| project.sessions(profile, mode)) });
+        let id = revival.id;
         self.chrome.agents.pending_revival = Some(revival);
         cx.spawn_in(window, async move |this, cx| {
             let listed = listing.await;
             this.update_in(cx, |this, window, cx| {
-                let Some(revival) = this.chrome.agents.pending_revival.take() else { return };
+                // Let go of meanwhile (the folder's terminals closed), or another's.
+                let Some(revival) = this.chrome.agents.pending_revival.take_if(|r| r.id == id) else { return };
+                if !this.revival_here(&revival) {
+                    crate::update_restart::old_daemon::not_revived(cx);
+                    return;
+                }
                 let id = agent.session_id.clone().unwrap_or_default();
                 let listed = listed.unwrap_or_else(|_| vec![Session { id, title: String::new(), path: None }]);
                 if !this.resume_revival(&agent, revival.clone(), &listed, window, cx) {
@@ -388,7 +414,7 @@ mod tests {
             }
             wb.chrome.agents.provider = Provider::Antigravity;
             wb.chrome.agents.transferring = true;
-            let revival = Revival { slot: 1, saved: SavedTerminal { cwd: Some(cwd.clone()), agent: Some(agent.clone()), ..Default::default() } };
+            let revival = wb.revival(1, SavedTerminal { cwd: Some(cwd.clone()), agent: Some(agent.clone()), ..Default::default() });
             wb.antigravity_ready(Err(std::io::Error::other("The selected Antigravity account is missing from Keychain")), Some(revival), window, cx);
             assert!(!wb.chrome.agents.transferring);
         });
@@ -512,5 +538,119 @@ mod tests {
         let json = saved_json(&wb, cx);
         assert!(!json.contains("--no-daemon") && !json.contains("login") && !json.contains("homebrew"), "{json}");
         assert!(SavedTerminals::parse(&json, 0).unwrap().terminals.iter().all(|t| t.agent.is_none() && t.shell.is_none()), "{json}");
+    }
+
+    /// A Codex agent waits for its session list; meanwhile the window leaves the folder (another folder, another connection). When
+    /// the list arrives the agent is not started, nor a shell in its place: they were the previous folder's.
+    #[gpui::test]
+    fn a_pending_revival_does_not_follow_the_window_to_another_folder(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-leave-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-leave");
+        let out = home.join("agent-args");
+        let cli = recording_cli(&home, &out);
+        let agent = AgentRef { provider: "codex".into(), profile: 0, mode: "private".into(), session_id: Some("019a-99cc".into()) };
+        let cwd = ui::local_path(&dir);
+        let saved_agent = SavedTerminal { cwd: Some(cwd.clone()), agent: Some(agent), ..Default::default() };
+        let listed = Ok(vec![Session { id: "019a-99cc".into(), title: String::new(), path: None }]);
+        for leave in ["close all terminals", "another workspace"] {
+            let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+            restore_on(cx);
+            wb.update(cx, |wb, _| {
+                wb.chrome.agents.test_cli = Some(cli.clone());
+                wb.chrome.agents.test_listing = Some(listed.clone());
+            });
+            crate::qa_workbench_tests::open(&wb, &dir, cx);
+            wb.update_in(cx, |wb, window, cx| {
+                assert!(wb.resume_saved_agent(&saved_agent, 0, window, cx), "on its way");
+                if leave == "close all terminals" {
+                    wb.close_all_terminals(cx);
+                    assert!(wb.pending_agent_revival().is_none(), "let go with the folder's terminals");
+                } else {
+                    wb.persist.workspace_id = wb.persist.workspace_id.map(|ws| ws + 1000);
+                }
+            });
+            for _ in 0..10 {
+                cx.run_until_parked();
+                cx.executor().advance_clock(std::time::Duration::from_millis(300));
+            }
+            wb.read_with(cx, |wb, _| {
+                assert!(wb.agent_run_for_test().is_none(), "{leave}: the agent did not start here");
+                assert!(wb.terminals.is_empty(), "{leave}: nor a shell in its place");
+                assert!(wb.pending_agent_revival().is_none(), "{leave}");
+            });
+            assert!(!out.exists(), "{leave}: the CLI was not started");
+        }
+    }
+
+    /// An Antigravity account made the active one for a restart's agent after the window left that folder: neither the agent nor
+    /// a shell in its place opens here.
+    #[gpui::test]
+    fn an_antigravity_revival_does_not_follow_the_window_to_another_folder(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-revive-agy-leave-home");
+        let dir = crate::qa_workbench_tests::project("agent-revive-agy-leave");
+        let out = home.join("agent-args");
+        let cli = recording_cli(&home, &out);
+        let agent = AgentRef { provider: "antigravity".into(), profile: 0, mode: "private".into(), session_id: Some("c0ffee".into()) };
+        let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+        crate::qa_workbench_tests::open(&wb, &dir, cx);
+        wb.update_in(cx, |wb, window, cx| {
+            let project = Project::new(&home, &dir, Provider::Antigravity).unwrap();
+            let revival = wb.revival(0, SavedTerminal { cwd: Some(ui::local_path(&dir)), agent: Some(agent), ..Default::default() });
+            wb.chrome.agents.provider = Provider::Antigravity;
+            wb.chrome.agents.project = Some(project.clone());
+            wb.chrome.agents.transferring = true;
+            wb.persist.workspace_id = wb.persist.workspace_id.map(|ws| ws + 1000);
+            let lock = project.lock().unwrap();
+            let launch = AgentLaunch { project, executable: cli, lock, start: Start::New, antigravity: None, revival: Some(revival.clone()) };
+            for result in [Ok(launch), Err(std::io::Error::other("no account"))] {
+                wb.chrome.agents.transferring = true;
+                wb.antigravity_ready(result, Some(revival.clone()), window, cx);
+                assert!(wb.chrome.agents.running.is_none(), "the agent did not start here");
+                assert!(wb.terminals.is_empty(), "nor a shell in its place");
+            }
+        });
+        cx.run_until_parked();
+        assert!(!out.exists(), "the CLI was not started");
+    }
+
+    /// An agent's ended terminal lets the agent start again at the terminal limit only while it is open: once closed (before or
+    /// after the agent ended), a new agent counts like any terminal.
+    #[gpui::test]
+    fn a_closed_agent_terminal_does_not_let_the_limit_be_passed(cx: &mut gpui::TestAppContext) {
+        let home = crate::qa_workbench_tests::fresh("agent-limit-closed-home");
+        let dir = crate::qa_workbench_tests::project("agent-limit-closed");
+        let cli = home.join("fake-agent");
+        std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+        std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for closed_while_running in [false, true] {
+            let (wb, cx) = crate::qa_workbench_tests::setup_persistent(cx, &home);
+            crate::qa_workbench_tests::open(&wb, &dir, cx);
+            wb.update_in(cx, |wb, window, cx| {
+                wb.open_agents(cx);
+                wb.launch_test_agent(cli.clone(), window, cx);
+            });
+            wait_ticking(cx, "the agent runs", |cx| wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some())));
+            let at = wb.read_with(cx, |wb, _| wb.terminals.iter().position(|t| Some(t) == wb.agent_terminal().as_ref()).unwrap());
+            if closed_while_running {
+                wb.update_in(cx, |wb, window, cx| wb.close_terminal(at, window, cx));
+            } else {
+                wb.update(cx, |wb, cx| wb.agent_terminal().unwrap().read(cx).kill());
+            }
+            wait_ticking(cx, "the agent ended", |cx| wb.read_with(cx, |wb, _| wb.chrome.agents.running.is_none()));
+            if !closed_while_running {
+                wb.update_in(cx, |wb, window, cx| wb.close_terminal(at, window, cx));
+            }
+            wb.update_in(cx, |wb, window, cx| {
+                // Output-only terminals fill the limit without starting processes.
+                while wb.terminals.len() < crate::terminal_session::MAX_TERMINALS {
+                    let host = wb.remote.host.clone();
+                    let term = cx.new(|cx| crate::terminal::TerminalView::output_only(host, "output".into(), cx));
+                    wb.terminals.push(term);
+                }
+                wb.launch_test_agent(cli.clone(), window, cx);
+                assert!(wb.chrome.agents.running.is_none(), "closed while running: {closed_while_running}");
+                assert_eq!(wb.terminals.len(), crate::terminal_session::MAX_TERMINALS);
+            });
+        }
     }
 }
