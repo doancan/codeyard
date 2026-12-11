@@ -782,6 +782,62 @@ fn table_browser_fixture(response: Value) -> MockHost {
     host
 }
 
+fn rows_grid(count: usize) -> Value {
+    let rows: Vec<Value> = (0..count).map(|index| json!([{"kind":"text","text":index.to_string()}, {"kind":"text","text":"v"}])).collect();
+    json!({ "columns": ["id", "amount"], "rows": rows, "more_rows": false, "hidden_columns": 0 })
+}
+
+fn grid_table_key(node: &Value) -> Option<String> {
+    if let Some(key) = node["key"].as_str().filter(|key| key.starts_with("grid-")) {
+        return Some(key.to_owned());
+    }
+    node["children"].as_array()?.iter().find_map(grid_table_key)
+}
+
+fn rendered_table_key(host: &MockHost) -> String {
+    grid_table_key(&host.render(VIEW).unwrap()).expect("a grid table is on screen")
+}
+
+#[test]
+fn refreshing_the_same_object_keeps_the_table_key() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"},{"schema":"","name":"receipts","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":rows_grid(3)}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    let key = rendered_table_key(&host);
+    select_rows(&host, &key, &["0", "2"]);
+    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![0, 2]));
+
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"grid":rows_grid(2)}).to_string().into_bytes()));
+    click(&host, "refresh");
+    assert_eq!(rendered_table_key(&host), key);
+    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![0]), "a selected row that no longer exists is dropped");
+    select_rows(&host, &key, &["1"]);
+    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![1]), "the kept key still accepts selection");
+
+    let mut paged = rows_grid(2);
+    paged["more_rows"] = json!(true);
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"grid":paged}).to_string().into_bytes()));
+    select_row(&host, "database-objects", "object-1");
+    let other = rendered_table_key(&host);
+    assert_ne!(other, key, "another object is another table");
+    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![]));
+
+    host.process_once(
+        PROGRAM,
+        &["data"],
+        ProcessFixture::ok(
+            json!({"grid":{"columns":["id","amount"],"rows":[[{"kind":"text","text":"9"},{"kind":"text","text":"v"}]],"more_rows":true,"hidden_columns":0}})
+                .to_string()
+                .into_bytes(),
+        ),
+    );
+    click(&host, "next");
+    assert_ne!(rendered_table_key(&host), other, "another page is another table");
+}
+
 #[test]
 fn connection_access_requires_confirmation_and_preserves_the_current_table() {
     let host = table_browser_fixture(json!({"grid":grid("keep the current preview")}));
@@ -1518,7 +1574,7 @@ fn data_find_filters_the_visible_page_and_keeps_server_requests_unchanged() {
     host.answer_pick(&[1]).answer_pick(&[5]).answer_input("10");
     click(&host, "add-filter");
     let filters = json!([{"column":"amount","operator":"greater_than","term":"10"}]);
-    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     let old_grid = grid_key();
     select_row(&host, &old_grid, "2");
     let before = spawn_count(&host);
@@ -1593,7 +1649,7 @@ fn data_find_row_pickers_target_matching_physical_rows() {
     click(&host, "back-from-inspection");
     host.answer_pick(&[1]);
     click(&host, "enable-edits");
-    let grid_key = format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid_key = format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     select_row(&host, &grid_key, "2");
     for (action, title) in [("update-multiple-rows", "Choose rows to stage for editing"), ("delete-multiple-rows", "Choose rows to stage for deletion")] {
         let before = host.calls().len();
@@ -1631,7 +1687,7 @@ fn data_multi_selection_copies_and_saves_visible_columns_in_page_order() {
     }}));
     host.answer_pick(&[1, 0]);
     click(&host, "choose-columns");
-    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     let old_grid = grid_key();
     assert!(rendered(&host).contains(r#""selection":"many""#));
     let copy = "Copy selected rows as CSV";
@@ -7394,7 +7450,7 @@ fn duplicate_row_seeds_only_fresh_writable_values_and_uses_insert_review() {
         "rows":[cells(cached),cells(["2","another row","","","","",""])],
         "more_rows":false,"hidden_columns":0
     }}));
-    let grid = format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid = format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     let before = spawn_count(&host);
     select_row(&host, &grid, "0");
     click(&host, "duplicate-row");

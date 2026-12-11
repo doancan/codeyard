@@ -72,6 +72,8 @@ struct Session {
     error: Option<String>,
     status: Option<String>,
     grid_epoch: u64,
+    /// Names the grid table node. It changes only when the rows mean something else (another object, page, filter, sort or result); a re-read of the same rows keeps it so the host keeps scroll, cursor and selection.
+    table_key: u64,
     workspace_generation: u64,
     keep_alive: Option<Timer>,
     active_query: Option<(query_control::QueryControl, &'static str)>,
@@ -291,6 +293,17 @@ impl Workspace {
         let grid = &tab.result.as_ref()?.grid;
         query_inspector::visible_columns(grid, *row, tab.result_columns()).next()?;
         Some((*row, grid))
+    }
+
+    /// Drops selection and the cursor row when a re-read left fewer rows than they point at.
+    fn prune_selection(&mut self) {
+        let data_rows = self.grid.as_ref().map_or(0, |grid| grid.rows.len());
+        self.selected_data_rows.retain(|index| *index < data_rows);
+        let query_rows = self.queries.active().result.as_ref().map_or(0, |result| result.grid.rows.len());
+        self.selected_query_rows.retain(|index| *index < query_rows);
+        if self.row.is_some_and(|row| row >= data_rows) {
+            self.row = None;
+        }
     }
 
     fn clear_query_selection(&mut self) {
@@ -519,7 +532,7 @@ impl Extension for DatabaseManager {
                 }
                 let changed = SESSION.with(|session| {
                     let mut session = session.borrow_mut();
-                    if grid_key != format!("grid-{}", session.grid_epoch) {
+                    if grid_key != format!("grid-{}", session.table_key) {
                         return false;
                     }
                     let Some(workspace) = session.connections.active_mut() else { return false };
@@ -744,15 +757,28 @@ fn workspace<T>(operation: impl FnOnce(&mut Workspace) -> T) -> Option<T> {
 }
 
 fn swap_grid(operation: impl FnOnce(&mut Workspace)) {
+    swap_grid_with(true, operation);
+}
+
+/// `reset: false` is a re-read of the same rows (a refresh): the table keeps its key, and only selection that no longer points at a row is dropped.
+fn swap_grid_with(reset: bool, operation: impl FnOnce(&mut Workspace)) {
     SESSION.with(|session| {
         let mut session = session.borrow_mut();
         session.grid_epoch = session.grid_epoch.wrapping_add(1);
+        if reset {
+            session.table_key = session.table_key.wrapping_add(1);
+        }
         if let Some(workspace) = session.connections.active_mut() {
-            workspace.row = None;
-            workspace.selected_data_rows.clear();
+            if reset {
+                workspace.row = None;
+                workspace.selected_data_rows.clear();
+                workspace.clear_query_selection();
+            }
             workspace.object_definition = None;
-            workspace.clear_query_selection();
             operation(workspace);
+            if !reset {
+                workspace.prune_selection();
+            }
             if workspace.pane != Pane::Inspector {
                 workspace.inspection = None;
             }
@@ -778,6 +804,7 @@ fn update_query_result_filter(key: &str, value: &str) -> bool {
         tab.result_filter = filter;
         workspace.clear_query_selection();
         session.grid_epoch = session.grid_epoch.wrapping_add(1);
+        session.table_key = session.table_key.wrapping_add(1);
         true
     })
 }
@@ -1334,6 +1361,7 @@ async fn open(ctx: &Context, source: Source) -> Result<()> {
 fn assign_activation(session: &mut Session) {
     session.workspace_generation = session.workspace_generation.wrapping_add(1);
     session.grid_epoch = session.grid_epoch.wrapping_add(1);
+    session.table_key = session.table_key.wrapping_add(1);
     if let Some(workspace) = session.connections.active_mut() {
         workspace.generation = session.workspace_generation;
         workspace.row = None;
@@ -2544,15 +2572,22 @@ async fn manage_preview_sort_keys(ctx: &Context, columns: &[(usize, String)], so
 }
 
 async fn show(ctx: &Context, pane: Pane) -> Result<()> {
+    show_pane(ctx, pane, false).await
+}
+
+/// `same_rows` re-reads what is already shown: the old rows stay on screen until the new ones arrive, and the table keeps its key.
+async fn show_pane(ctx: &Context, pane: Pane, same_rows: bool) -> Result<()> {
     if matches!(pane, Pane::Indexes | Pane::Constraints | Pane::Triggers) {
         return show_object_metadata(ctx, pane).await;
     }
-    swap_grid(|workspace| {
-        workspace.pane = pane;
-        workspace.grid = None;
-        workspace.definition.clear();
-        workspace.migration = None;
-    });
+    if !same_rows {
+        swap_grid(|workspace| {
+            workspace.pane = pane;
+            workspace.grid = None;
+            workspace.definition.clear();
+            workspace.migration = None;
+        });
+    }
     if pane == Pane::Query {
         sql_catalog_cache::schedule(ctx, false);
         return Ok(());
@@ -2582,7 +2617,7 @@ async fn show(ctx: &Context, pane: Pane) -> Result<()> {
         }
     };
     let response = driver::run(ctx, &source, request.object(&object)).await?;
-    swap_grid(|workspace| {
+    swap_grid_with(!same_rows, |workspace| {
         if let Some(grid) = &response.grid {
             match pane {
                 Pane::Data => workspace.known_columns.clone_from(&grid.columns),
@@ -2777,17 +2812,14 @@ async fn refresh(ctx: &Context) -> Result<()> {
     })
     .unwrap_or(false);
     sql_catalog_cache::schedule(ctx, false);
-    show(
-        ctx,
-        if matches!(pane, Pane::Inspector | Pane::Compare | Pane::SchemaDiff | Pane::Migration | Pane::MigrationSql | Pane::Relationships)
-            || (matches!(pane, Pane::Indexes | Pane::Triggers | Pane::Constraints) && object_changed)
-        {
-            Pane::Data
-        } else {
-            pane
-        },
-    )
-    .await
+    let target = if matches!(pane, Pane::Inspector | Pane::Compare | Pane::SchemaDiff | Pane::Migration | Pane::MigrationSql | Pane::Relationships)
+        || (matches!(pane, Pane::Indexes | Pane::Triggers | Pane::Constraints) && object_changed)
+    {
+        Pane::Data
+    } else {
+        pane
+    };
+    show_pane(ctx, target, !object_changed && target == pane && matches!(pane, Pane::Data | Pane::Columns | Pane::Definition | Pane::Query)).await
 }
 
 async fn turn_page(ctx: &Context, next: bool) -> Result<()> {
@@ -4508,7 +4540,7 @@ fn grid_action(key: &str, prefix: &str, pane: Pane) -> bool {
     let Some(epoch) = key.strip_prefix(prefix).and_then(|epoch| epoch.parse::<u64>().ok()) else { return false };
     SESSION.with(|session| {
         let session = session.borrow();
-        epoch == session.grid_epoch && session.connections.active().is_some_and(|workspace| workspace.pane == pane)
+        epoch == session.table_key && session.connections.active().is_some_and(|workspace| workspace.pane == pane)
     })
 }
 

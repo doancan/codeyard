@@ -20,7 +20,7 @@ pub(crate) fn render(ctx: &Context, session: &Session, profiles: &[OrganizedProf
     let root = root.key(format!("connection-{}", workspace.generation));
 
     if let Some(pending) = &workspace.pending_import {
-        return import_review(feedback(root, session), workspace, pending, busy, session.grid_epoch).into();
+        return import_review(feedback(root, session), workspace, pending, busy, session.table_key).into();
     }
 
     let has_edits = !workspace.changes.is_empty();
@@ -38,7 +38,7 @@ pub(crate) fn render(ctx: &Context, session: &Session, profiles: &[OrganizedProf
         .child(ui::button("connection-actions", "Connection…").icon("chevron-down").disabled(busy || has_edits))
         .children(has_parked.then(|| ui::button("switch-connection", "Switch connection…").disabled(busy || has_edits)));
     let root = feedback(root.child(header).child(ui::divider()), session);
-    let contents = work_area(workspace, busy, session.grid_epoch);
+    let contents = work_area(workspace, busy, session.table_key);
     root.child(ui::split().child(navigator(ctx, workspace, busy)).child(contents)).into()
 }
 
@@ -96,7 +96,7 @@ fn diagnostic_report(root: Column, session: &Session, report: &DiagnosticReport)
         root
     };
     let storage = matches!(report.kind, ReportKind::StorageUsage(_)).then(|| format_storage_grid(&report.grid));
-    grid_view(root, storage.as_ref().unwrap_or(&report.grid), report.title, session.grid_epoch, ui::Selection::None)
+    grid_view(root, storage.as_ref().unwrap_or(&report.grid), report.title, session.table_key, ui::Selection::None)
 }
 
 fn format_storage_grid(grid: &Grid) -> Grid {
