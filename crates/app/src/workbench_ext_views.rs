@@ -507,6 +507,9 @@ impl Workbench {
                 let event = UiEvent::SubmitAtCursor { path: path.clone(), text: field.text().to_string(), cursor: *cursor };
                 self.send_ext_view_event(id, event, window, cx);
             }
+            // Escape with no completion list to close (the field closes one itself and says nothing): the field did
+            // not use it, so it is the view's `cancel`, also while the field is read-only (a query running from it).
+            FieldEvent::Escape => self.send_ext_view_event(id, UiEvent::Cancel { path: path.clone() }, window, cx),
             _ => {}
         }
     }

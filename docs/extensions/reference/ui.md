@@ -344,8 +344,9 @@ keys move between rows, Space selects, Right and Left expand and collapse a tree
 opens a link. On a `select`, Space or Enter opens its options at the current one, Up and Down move, Enter chooses (you
 get `change`) and Escape closes them without a change; while it is closed, Up and Down step through the options.
 
-Escape goes first to what has the keyboard: a text input or code input takes it (closing its completion list if one is
-open), and so does an open menu. Only an Escape that nothing took reaches your view, as `cancel`.
+Escape goes first to what has the keyboard: an open menu closes, and a text input or code input closes its completion
+list if one is open. Otherwise Escape reaches your view as `cancel`, with the path of the control that has the keyboard,
+a text input included, also one that is disabled while your work runs. One Escape is never both.
 
 ## What extensions cannot draw over
 

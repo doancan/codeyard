@@ -80,8 +80,12 @@ pub(crate) fn check_against(wasm: &[u8], manifest: &Manifest, host: &Host) -> Re
 
     let mut problems = Vec::new();
     let mut interfaces = Vec::new();
-    // `net-from-setting` is a manifest field of API 1.1; the imports below can only raise this.
+    // `net-from-setting` is a manifest field of API 1.1 and the `when` key `view` one of API 1.4; the imports below can
+    // only raise this.
     let mut min_api = if manifest.permissions.net_from_setting.is_some() { Version(1, 1, 0) } else { Version(1, 0, 0) };
+    if uses_view_key(manifest) {
+        min_api = min_api.max(Version(1, 4, 0));
+    }
     let mut built_for: Option<Version> = None;
     let perms = &manifest.permissions;
     let newer = |m: String| Diagnostic::new(Code::NeedsNewerCodeyard, m).fix("update Codeyard");
@@ -182,4 +186,11 @@ fn imported_items(types: &wasmparser::types::Types, name: &str) -> Vec<String> {
 fn not_declared(interface: &str, need: Need) -> Diagnostic {
     Diagnostic::new(Code::NotDeclared, format!("the code uses `{interface}`, which needs the {} permission, but the manifest does not declare it", need.name()))
         .fix(format!("add to [permissions]:  {}", need.manifest_line()))
+}
+
+/// Whether any `when` or `enablement` of the manifest reads the key `view` (API 1.4): an older Codeyard refuses it.
+fn uses_view_key(manifest: &Manifest) -> bool {
+    let c = &manifest.contributions;
+    let whens = c.keybindings.iter().map(|k| &k.when).chain(c.views.iter().map(|v| &v.when)).chain(c.menus.iter().map(|m| &m.when));
+    whens.chain(c.commands.iter().map(|x| &x.enablement)).flatten().any(|w| ext_manifest::when::parse(w).is_ok_and(|e| e.keys().contains(&"view")))
 }

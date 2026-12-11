@@ -1818,22 +1818,55 @@ fn escape_in_a_view_sends_cancel_with_the_focused_path(cx: &mut TestAppContext) 
     assert_eq!(cancels(&wb, cx).len(), 2);
 }
 
-/// A text input takes Escape itself (an open completion list closes first): the view does not also get `cancel`.
+/// In a text or code input, Escape first closes an open completion list (no `cancel`). With nothing to close it is the
+/// view's `cancel` with the field's path, also while the field is disabled (read-only while its query runs).
 #[gpui::test]
-fn escape_in_a_text_input_is_handled_by_the_field_not_sent_as_cancel(cx: &mut TestAppContext) {
+fn escape_in_a_text_input_closes_its_completions_first_then_cancels(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx, "escape-field", true);
     open(&wb, cx, EDITOR);
-    render(&wb, cx, EDITOR, &column([input("name", "web"), button("go", "Go")]));
+    let items = [("public.orders", "public.orders"), ("public.order_items", "public.order_items")]
+        .map(|(label, insert_text)| ext_ui::CodeSuggestion { label: label.into(), insert_text: insert_text.into() });
+    let view = |busy| {
+        let sql =
+            Node::new(Element::CodeInput { label: "SQL statement".into(), placeholder: String::new(), value: "SELECT public.orer".into(), disabled: busy })
+                .key("sql")
+                .child(Node::new(Element::CodeSuggestions { items: items.to_vec() }));
+        let name = Node::new(Element::TextInput {
+            label: "Name".into(),
+            placeholder: String::new(),
+            value: "web".into(),
+            multiline: false,
+            disabled: busy,
+            hint: None,
+        })
+        .key("name");
+        column([sql, name])
+    };
+    render(&wb, cx, EDITOR, &view(false));
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("sql"));
+    cx.simulate_keystrokes("end left left d");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("code-completion-item-1").is_some(), "the completion list is open");
+    press(cx, "escape");
+    assert!(cx.debug_bounds("code-completion-item-1").is_none(), "Escape closed it");
+    assert!(cancels(&wb, cx).is_empty(), "closing the list is all that Escape did");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["sql"]}}"#], "with nothing to close, Escape cancels");
+    // A plain text input, and both fields once disabled while they keep the keyboard.
+    cx.simulate_keystrokes("tab");
     assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
     press(cx, "escape");
-    assert!(cancels(&wb, cx).is_empty(), "the field took Escape");
-    let field = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("a field");
-    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "web");
-    // On the button next to it, Escape is the view's.
-    cx.simulate_keystrokes("tab");
+    render(&wb, cx, EDITOR, &view(true));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
     press(cx, "escape");
-    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["go"]}}"#]);
+    let field = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("a field");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "web", "Escape does not clear the field");
+    assert_eq!(
+        cancels(&wb, cx),
+        [r#"{"cancel":{"path":["sql"]}}"#, r#"{"cancel":{"path":["name"]}}"#, r#"{"cancel":{"path":["name"]}}"#],
+        "one cancel per Escape, never two"
+    );
 }
 
 /// Space or Enter opens a focused select's menu at the current option; Up and Down move in it, Enter chooses (one

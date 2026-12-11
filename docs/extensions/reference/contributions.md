@@ -283,7 +283,7 @@ A `key` is one to four keystrokes separated by spaces (`ctrl-k ctrl-r`), each mo
 
 A key binding runs without your extension's code, so its `when` may use only `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '<language id>'` and `view == '<extension id>.<view id>'`, joined with `&&`, `||` and `!`. Any other key or comparison is refused, and the binding is left out with a warning.
 
-`view == 'you.ext.board'` holds while the keyboard is anywhere in that view of yours: on one of its controls, in one of its text inputs or in one of its tables. Use it for keys that act on the view, such as running or cancelling its work. Codeyard writes the id with `_` for `.` in its own key context (`ExtView` with `view = you_ext_board`); you always write the id with dots.
+`view == 'you.ext.board'` holds while the keyboard is anywhere in that view of yours: on one of its controls, in one of its text inputs or in one of its tables. Use it for keys that act on the view, such as running or cancelling its work. Needs API 1.4: `cyx` gives a package that uses `view` in any `when` a minimum of API 1.4, and an older Codeyard refuses the manifest. Codeyard writes the id with `_` for `.` in its own key context (`ExtView` with `view = you_ext_board`); you always write the id with dots.
 
 ```toml
 [[commands]]

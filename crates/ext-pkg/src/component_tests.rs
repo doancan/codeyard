@@ -69,6 +69,22 @@ fn net_from_setting_needs_api_1_1() {
     assert_eq!(c.min_api, ext_api::Version(1, 1, 0));
 }
 
+/// The `when` key `view` (`view == '<extension id>.<view id>'`) is API 1.4: an older Codeyard refuses the manifest, so
+/// the package says it needs 1.4. Other keys leave the minimum alone.
+#[test]
+fn a_when_that_reads_view_needs_api_1_4() {
+    let with_key = |when: &str| {
+        let m = manifest(&format!("\n[[keybindings]]\nkey = \"secondary-shift-alt-r\"\ncommand = \"go\"\nwhen = \"{when}\"\n"));
+        check_component(crate::testing::COMPONENT, &m).unwrap().min_api
+    };
+    assert_eq!(with_key("view == 'a.b.board'"), ext_api::Version(1, 4, 0));
+    assert_eq!(with_key("editor && !(view != 'a.b.board')"), ext_api::Version(1, 4, 0));
+    assert_eq!(with_key("editor && editor.language == 'rust'"), ext_api::Version(1, 0, 0));
+    let without = check_component(crate::testing::COMPONENT, &manifest("")).unwrap();
+    assert_eq!(without.min_api, ext_api::Version(1, 0, 0));
+    assert_eq!(ext_api::codeyard_for(with_key("view == 'a.b.board'")), Some("0.15.1"));
+}
+
 #[test]
 fn an_import_needs_its_permission() {
     let wasm = build(&["codeyard:api/net@1.0.0", "codeyard:api/process@1.0.0"], true, "");
