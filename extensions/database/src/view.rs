@@ -502,8 +502,9 @@ fn query_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64, api14
     let mut root = root.child(
         ui::row()
             .gap(1)
-            .children(workspace_tabs.tabs.iter().flat_map(|item| crate::query_tab_bar::tab(item, item.id == tab.id, busy, api14)))
+            .children(workspace_tabs.tabs.iter().map(|item| crate::query_tab_bar::tab(item, item.id == tab.id, busy, api14)))
             .child(crate::query_tab_bar::new_tab_button(workspace_tabs, busy, api14))
+            .child(crate::query_tab_bar::close_tab_button(workspace_tabs, busy, api14))
             .child(ui::button("query-actions", "Query").icon("chevron-down").disabled(busy))
             .children((!collapsed).then(|| ui::button("run", "Run SQL").icon("play").tone(Tone::Accent).disabled(busy || !editable)))
             .children(preview_limits.map(|limits| ui::text(limits).tone(Tone::Muted))),

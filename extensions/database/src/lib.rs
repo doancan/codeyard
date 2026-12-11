@@ -897,9 +897,6 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
         Some("sql-file-actions") => sql_file_action(ctx).await?,
         other => other,
     };
-    if let Some(id) = click.and_then(|key| key.strip_prefix("close-query-tab-")).and_then(|key| key.parse().ok()) {
-        return close_query_tab(ctx, Some(id)).await;
-    }
     if let Some(id) = click.and_then(|key| key.strip_prefix("query-tab-")).and_then(|key| key.parse().ok()) {
         swap_grid(|workspace| workspace.queries.select(id));
         return Ok(());
@@ -1011,7 +1008,7 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
             workspace(|workspace| workspace.queries.new_tab(None, String::new())).transpose()?;
             swap_grid(|workspace| workspace.pane = Pane::Query);
         }
-        Some("close-query-tab") => close_query_tab(ctx, None).await?,
+        Some("close-query-tab") => close_query_tab(ctx).await?,
         Some("rename-query-tab") => rename_query_tab(ctx).await?,
         Some("duplicate-query-tab") => {
             let cloned = workspace(|workspace| (workspace.pane == Pane::Query).then(|| workspace.queries.duplicate_active())).flatten().transpose()?;
@@ -3115,28 +3112,18 @@ async fn rename_query_tab(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
-/// Close the tab `id`, or the active one. A tab with text asks first. Closing another tab keeps the active tab active.
-async fn close_query_tab(ctx: &Context, id: Option<u64>) -> Result<()> {
-    let Some((generation, active, id, title, has_text)) = workspace(|workspace| {
-        (workspace.pane == Pane::Query).then_some(())?;
-        let active = workspace.queries.active().id;
-        let tab = workspace.queries.tabs.iter().find(|tab| tab.id == id.unwrap_or(active))?;
-        Some((workspace.generation, active, tab.id, tab.title.clone(), !tab.draft.trim().is_empty()))
+/// Close the active tab. A tab with text asks first, and closes only if it is still the active tab afterwards.
+async fn close_query_tab(ctx: &Context) -> Result<()> {
+    let Some((generation, id, title, has_text)) = workspace(|workspace| {
+        let tab = workspace.queries.active();
+        (workspace.pane == Pane::Query).then(|| (workspace.generation, tab.id, tab.title.clone(), !tab.draft.trim().is_empty()))
     })
     .flatten() else {
         return Ok(());
     };
-    if !has_text || confirmed(ctx, format!("Close {title}?"), "Close query tab").await? {
-        let closed = workspace(|workspace| {
-            let unchanged = workspace.generation == generation && workspace.pane == Pane::Query && workspace.queries.active().id == active;
-            (unchanged && workspace.queries.tabs.iter().any(|tab| tab.id == id)).then(|| workspace.queries.close(id))
-        })
-        .flatten()
-        .transpose()?;
-        // Another tab going leaves the active tab's results and selection as they are.
-        if closed.is_some() && id == active {
-            swap_grid(|workspace| workspace.pane = Pane::Query);
-        }
+    if (!has_text || confirmed(ctx, format!("Close {title}?"), "Close query tab").await?) && current_query_tab_is(generation, id) {
+        workspace(|workspace| workspace.queries.close_active()).transpose()?;
+        swap_grid(|workspace| workspace.pane = Pane::Query);
     }
     Ok(())
 }

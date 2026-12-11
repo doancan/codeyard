@@ -195,40 +195,41 @@ fn the_tab_cap_explains_itself_and_tabs_close_in_one_click() {
     for id in &ids {
         let tab = button(&tree, &format!("query-tab-{id}")).unwrap();
         assert_eq!(tab["selected"] == true, *id == active, "{tab}");
-        let close = button(&tree, &format!("close-query-tab-{id}")).unwrap_or_else(|| panic!("no close button for tab {id}"));
-        assert_eq!(close["icon"], "x");
-        assert_eq!(close["label"], format!("Close {}", tab["label"].as_str().unwrap()));
     }
+    assert!(!tree.to_string().contains("close-query-tab-"), "no close button per tab");
+    let close = button(&tree, "close-query-tab").expect("one Close Tab button");
+    assert_eq!((close["label"].as_str(), close["icon"].as_str()), (Some("Close Tab"), Some("x")));
+    let title = workspace(|workspace| workspace.queries.active().title.clone()).unwrap();
+    assert_eq!(close["hint"], format!("Close {title}"));
 
-    // An empty background tab closes at once; the active tab stays active.
-    let active = active_tab();
-    let first = ids[0].clone();
+    // An empty active tab closes in one click; its neighbour becomes active.
+    let closing = active_tab();
     let before = host.calls().len();
-    click(&host, &format!("close-query-tab-{first}"));
+    click(&host, "close-query-tab");
     assert!(host.calls()[before..].iter().all(|call| !matches!(call, Call::QuickPick { .. })), "an empty tab closes without asking");
     let tree = host.render(VIEW).unwrap();
     assert_eq!(tab_ids(&tree).len(), 5);
-    assert_eq!(active_tab(), active);
+    assert!(!tab_ids(&tree).contains(&closing.to_string()));
     assert!(button(&tree, "new-query-tab").unwrap().get("hint").is_none(), "below the cap there is no hint");
+    let title = workspace(|workspace| workspace.queries.active().title.clone()).unwrap();
+    assert_eq!(button(&tree, "close-query-tab").unwrap()["hint"], format!("Close {title}"), "the hint follows the active tab");
 
-    // A tab with text asks first, with its own title, and stays when the answer is Cancel.
-    click(&host, &format!("query-tab-{}", tab_ids(&tree)[0]));
+    // A tab with text asks first, with its title, and stays when the answer is Cancel.
     let with_text = active_tab();
     change_text(&host, &format!("sql-input-1-{with_text}"), "SELECT 2");
-    click(&host, &format!("query-tab-{active}"));
     host.answer_pick(&[0]);
-    click(&host, &format!("close-query-tab-{with_text}"));
-    let title = workspace(|workspace| workspace.queries.tabs.iter().find(|tab| tab.id == with_text).map(|tab| tab.title.clone())).flatten().unwrap();
+    click(&host, "close-query-tab");
     assert!(
         host.calls().iter().any(|call| matches!(call, Call::QuickPick { options, .. } if options.title.as_deref() == Some(format!("Close {title}?").as_str())))
     );
     assert_eq!(tab_ids(&host.render(VIEW).unwrap()).len(), 5);
-    assert_eq!(active_tab(), active);
+    assert_eq!(active_tab(), with_text);
 
     host.answer_pick(&[1]);
-    click(&host, &format!("close-query-tab-{with_text}"));
-    assert_eq!(tab_ids(&host.render(VIEW).unwrap()).len(), 4);
-    assert_eq!(active_tab(), active, "closing a tab to the left keeps the active tab");
+    click(&host, "close-query-tab");
+    let ids = tab_ids(&host.render(VIEW).unwrap());
+    assert_eq!(ids.len(), 4);
+    assert!(!ids.contains(&with_text.to_string()));
 }
 
 fn add_named_server(host: &MockHost, name: &str) {
@@ -298,6 +299,26 @@ fn connection_prompt_errors_name_the_wrong_part() {
     assert_eq!(prompts[1].prompt.as_deref(), Some("Port must be a number from 1 to 65535."), "the prompt reopens with the reason");
     assert_eq!(prompts[1].value.as_deref(), Some("tester@db.example.com:99999 sales"), "and the answer to fix");
     assert_eq!(prompts[2].value.as_deref(), Some("sales @ db.example.com"), "then the name step");
+
+    assert_eq!(profiles::without_password("alice:secret@db.example.com:5432 app"), "alice@db.example.com:5432 app");
+    assert_eq!(profiles::without_password("postgresql://alice:secret@db.example.com:5432/app"), "postgresql://alice@db.example.com:5432/app");
+    assert_eq!(profiles::without_password("alice@db.example.com:5432 app:x"), "alice@db.example.com:5432 app:x");
+    for typed in ["alice:secret@db.example.com:5432 app", "postgresql://alice:secret@db.example.com:5432/app"] {
+        let host = MockHost::new();
+        host.activate::<DatabaseManager>().unwrap();
+        host.answer_pick(&[0]).answer_input(typed);
+        click(&host, "add-profile");
+        let refilled: Vec<_> = host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::InputBox(options) => options.value,
+                _ => None,
+            })
+            .collect();
+        assert!(!refilled.is_empty(), "{typed}: the refused address is refilled");
+        assert!(refilled.iter().all(|value| !value.contains("secret")), "{typed}: {refilled:?}");
+    }
 }
 
 #[test]
@@ -523,9 +544,8 @@ fn an_older_host_gets_no_hints_selected_buttons_or_row_actions() {
         click(&host, "new-query-tab");
     }
     let output = clean(&host);
-    assert!(output.contains("close-query-tab-"), "{output}");
-    let first = tab_ids(&host.render(VIEW).unwrap())[0].clone();
-    click(&host, &format!("close-query-tab-{first}"));
+    assert!(output.contains(r#""key":"close-query-tab""#), "{output}");
+    click(&host, "close-query-tab");
     assert_eq!(tab_ids(&host.render(VIEW).unwrap()).len(), 5);
     clean(&host);
 }

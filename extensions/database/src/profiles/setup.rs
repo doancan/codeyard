@@ -109,12 +109,40 @@ pub(super) async fn ask_address(ctx: &Context, engine: Engine, value: Option<Str
     let port = if engine == Engine::Mysql { 3306 } else { 5432 };
     let example = format!("user@db.example.com:{port} sales");
     let options = InputOptions { prompt: Some(format!("Server and database, such as {example}")), placeholder: Some(example), value, ..Default::default() };
-    ask(ctx, options, |text| parse(text, engine)).await
+    ask_refilled(ctx, options, |text| parse(text, engine), without_password).await
+}
+
+/// `text` with any password taken out of its user part (`alice:secret@host` becomes `alice@host`), in the short form or a
+/// URL, so a refused address is never put back on screen with a password in it.
+pub(crate) fn without_password(text: &str) -> String {
+    let (start, end) = match text.find("://") {
+        Some(scheme) => {
+            let authority = scheme + 3;
+            let end = text[authority..].find(['/', '?', '#']).map_or(text.len(), |at| authority + at);
+            (authority, end)
+        }
+        None => (0, text.find(char::is_whitespace).unwrap_or(text.len())),
+    };
+    let Some(at) = text[start..end].rfind('@').map(|at| start + at) else { return text.to_owned() };
+    match text[start..at].find(':') {
+        Some(colon) => format!("{}{}", &text[..start + colon], &text[at..]),
+        None => text.to_owned(),
+    }
 }
 
 /// Ask until `check` accepts the answer or the prompt is dismissed. A refused answer reopens the prompt with the answer to
 /// fix and the reason as its prompt. Codeyard hides the prompt while the field has text, so the reason is also a notice.
-pub(super) async fn ask<T>(ctx: &Context, mut options: InputOptions, check: impl Fn(&str) -> Result<T>) -> Result<Option<(String, T)>> {
+pub(super) async fn ask<T>(ctx: &Context, options: InputOptions, check: impl Fn(&str) -> Result<T>) -> Result<Option<(String, T)>> {
+    ask_refilled(ctx, options, check, str::to_owned).await
+}
+
+/// `ask`, refilling a refused answer as `refill` gives it back.
+async fn ask_refilled<T>(
+    ctx: &Context,
+    mut options: InputOptions,
+    check: impl Fn(&str) -> Result<T>,
+    refill: impl Fn(&str) -> String,
+) -> Result<Option<(String, T)>> {
     loop {
         let Some(text) = ctx.input(options.clone()).await? else { return Ok(None) };
         match check(&text) {
@@ -122,7 +150,7 @@ pub(super) async fn ask<T>(ctx: &Context, mut options: InputOptions, check: impl
             Err(Error::Invalid(problem)) => {
                 ctx.notice(&problem);
                 options.prompt = Some(problem);
-                options.value = Some(text);
+                options.value = Some(refill(&text));
             }
             Err(error) => return Err(error),
         }

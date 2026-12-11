@@ -18,6 +18,9 @@ use crate::table_views;
 
 mod setup;
 
+#[cfg(test)]
+pub(crate) use setup::without_password;
+
 const PROFILES: &str = "saved-profiles";
 const MAX_PROFILES: usize = 100;
 const MAX_CA_BYTES: u64 = 32 * 1024;
