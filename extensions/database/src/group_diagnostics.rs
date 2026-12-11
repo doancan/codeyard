@@ -16,7 +16,7 @@ pub(crate) enum Outcome {
 impl Outcome {
     fn label(self) -> &'static str {
         match self {
-            Self::Pending => "Pending",
+            Self::Pending => "Waiting",
             Self::Testing => "Testing",
             Self::Passed => "Passed",
             Self::Failed => "Failed",
@@ -138,7 +138,7 @@ mod tests {
         .unwrap();
         let mut grid = grid(&[profile]);
         assert_eq!(grid.columns, ["Connection", "Environment", "Engine", "Result", "Transport", "Connect and ping"]);
-        assert_eq!(grid.rows[0], [text("Daily reporting"), text("Staging"), text("MySQL"), text("Pending"), text(""), text("")]);
+        assert_eq!(grid.rows[0], [text("Daily reporting"), text("Staging"), text("MySQL"), text("Waiting"), text(""), text("")]);
         let good = diagnostic("TLS (verified)", "Accepted by server", "37 ms");
         assert!(passed(&good));
         set_outcome(&mut grid, 0, Outcome::Passed, Some(&good));

@@ -2,6 +2,8 @@ use codeyard_extension_test::{Call, MockHost, ProcessFixture};
 
 use super::*;
 
+mod actions;
+
 const PROGRAM: &str = "./bin/database-driver";
 const ROW_CHANGE_RECEIPT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -945,9 +947,11 @@ fn connection_access_keeps_an_unstaged_insert_draft() {
 #[test]
 fn connection_access_explains_saved_read_only_policies_without_offering_writes() {
     let host = server_table_fixture(json!({"grid":grid("42")}));
-    for (environment, reason) in
-        [(None, "The saved profile is read-only."), (Some(2), "Production profiles are always read-only."), (Some(3), "Unclassified profiles are read-only.")]
-    {
+    for (environment, reason) in [
+        (None, "The saved connection is read-only."),
+        (Some(2), "Production connections are always read-only."),
+        (Some(3), "Unclassified connections are read-only."),
+    ] {
         if let Some(environment) = environment {
             click(&host, "disconnect");
             host.answer_pick(&[0]).answer_pick(&[2]).answer_pick(&[environment]);
@@ -2181,7 +2185,7 @@ fn opens_a_workspace_database_and_runs_the_active_sql_selection() {
     host.activate::<DatabaseManager>().unwrap();
     click(&host, "open-file");
     let output = rendered(&host);
-    assert!(output.contains("Rows 1–1") && output.contains("Database objects") && output.contains("Schema…"), "{output}");
+    assert!(output.contains("Rows 1–1") && output.contains("Database objects") && output.contains(r#""label":"Schema""#), "{output}");
 
     host.active_document("scratch.sql", "sql", "SELECT 1;\nSELECT\n  sum(amount)\nFROM orders;")
         .selections(&[Range::new(Position::new(1, 0), Position::new(3, 12))]);
@@ -2691,7 +2695,7 @@ fn changing_a_parked_server_in_another_window_preserves_the_active_sqlite_draft(
     assert_eq!(connection_scope(&host).as_deref(), Some(sqlite_scope.as_str()));
     let output = rendered(&host);
     assert!(output.contains("orders.db") && output.contains("SELECT 'keep SQLite draft'"), "{output}");
-    assert!(output.contains("This connection profile changed or was removed"), "{output}");
+    assert!(output.contains("This saved connection changed or was removed"), "{output}");
     assert!(host.calls()[before_switch..].iter().all(|call| !matches!(call, Call::SecretGet(_) | Call::Spawn(_))));
 }
 
@@ -7180,7 +7184,7 @@ fn stages_sql_and_applies_only_after_confirmation() {
     host.answer_pick(&[1]);
     driver_response(&host, "apply", json!({}));
     click(&host, "apply");
-    assert!(rendered(&host).contains("Applied 1 staged edits"));
+    assert!(rendered(&host).contains("Applied 1 staged change."));
     let request = last_driver_request(&host, "apply");
     assert_eq!(request["changes"][0]["kind"], "update");
     assert_eq!(request["changes"][0]["original"]["note"], json!({"kind":"text","text":"independent field"}));
@@ -7240,7 +7244,7 @@ fn assert_staged_row_requires_review_and_confirmation(host: &MockHost, sql: &str
     assert_eq!(&applied["changes"], change);
     assert_eq!(applied["reviewed_change_digest"], ROW_CHANGE_RECEIPT);
     let output = rendered(host);
-    assert!(output.contains("Applied 1 staged edits") && !output.contains("Review (1)"), "{output}");
+    assert!(output.contains("Applied 1 staged change.") && !output.contains("Review (1)"), "{output}");
 }
 
 #[test]
@@ -7699,7 +7703,7 @@ fn staged_update_on_multi_row_page(third_kind: &str) -> (MockHost, Value, Value)
                 [{"kind":"text","text":"3"},{"kind":third_kind,"text":"74"}]],
         "more_rows":false,"hidden_columns":0
     }}));
-    assert!(!data_action_labels(&host).iter().any(|label| label == "Delete multiple rows…"));
+    assert!(!data_action_labels(&host).iter().any(|label| label == "Rows: Delete multiple rows…"));
     host.answer_pick(&[1]);
     click(&host, "enable-edits");
     let epoch = SESSION.with(|session| session.borrow().grid_epoch);
@@ -7726,7 +7730,7 @@ fn stages_multiple_deletes_in_page_order_in_one_plan_and_applies_only_after_revi
     click(&host, "edit-row");
     click(&host, "delete-row");
     assert!(host.calls()[before_single..].iter().all(|call| !matches!(call, Call::QuickPick { .. } | Call::Spawn(_))));
-    let action = data_action_labels(&host).iter().position(|label| label == "Delete multiple rows…").expect("multiple visible editable rows");
+    let action = data_action_labels(&host).iter().position(|label| label == "Rows: Delete multiple rows…").expect("multiple visible editable rows");
     let action = u32::try_from(action).unwrap();
     let before = host.calls().len();
     host.answer_pick(&[]);
@@ -7774,7 +7778,7 @@ fn stages_multiple_deletes_in_page_order_in_one_plan_and_applies_only_after_revi
     assert_eq!(applied["object"], planned["object"]);
     assert_eq!(applied["changes"], planned["changes"]);
     assert_eq!(applied["reviewed_change_digest"], digest);
-    assert!(rendered(&host).contains("Applied 3 staged edits"));
+    assert!(rendered(&host).contains("Applied 3 staged changes."));
 }
 
 #[test]
@@ -7967,7 +7971,7 @@ fn multiple_row_update_blocks_invalid_preview_and_unavailable_null() {
     let before = host.calls().len();
     host.answer_pick(&[0, 2]);
     click(&host, "update-multiple-rows");
-    assert!(rendered(&host).contains("Bulk edits require a complete primary key for every selected row."));
+    assert!(rendered(&host).contains("Changing several rows needs a complete primary key for every selected row."));
     let calls = host.calls();
     assert!(calls[before..].iter().all(|call| !matches!(call, Call::Spawn(command) if command.args != ["columns"])));
     assert!(calls[before..].iter().all(|call| !matches!(call, Call::InputBox(_))));
@@ -9293,5 +9297,5 @@ fn a_failed_reload_keeps_the_success_of_its_own_action() {
     fail_next_data_load(&host);
     click(&host, "apply");
     let output = rendered(&host);
-    assert!(output.contains("Applied 1 staged edits") && output.contains("Table is unavailable."), "{output}");
+    assert!(output.contains("Applied 1 staged change.") && output.contains("Table is unavailable."), "{output}");
 }

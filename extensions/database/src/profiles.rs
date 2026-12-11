@@ -16,6 +16,8 @@ use crate::query_library::Library;
 use crate::query_recovery::{Recovery, ServerLibrary as RecoveryLibrary};
 use crate::table_views;
 
+mod setup;
+
 const PROFILES: &str = "saved-profiles";
 const MAX_PROFILES: usize = 100;
 const MAX_CA_BYTES: u64 = 32 * 1024;
@@ -169,22 +171,22 @@ impl Catalog {
             None => Self::new(Vec::new()),
         };
         if catalog.version < CLIENT_CERTIFICATE_CATALOG_VERSION && catalog.profiles.iter().any(|profile| profile.client_certificate) {
-            return Err(Error::Invalid("The saved client certificate requires a newer profile catalog format.".into()));
+            return Err(Error::Invalid("The saved client certificate requires a newer saved connections format.".into()));
         }
         if catalog.version < COLUMN_LAYOUT_CATALOG_VERSION && catalog.table_views.has_column_layouts() {
-            return Err(Error::Invalid("The saved column layout requires a newer profile catalog format.".into()));
+            return Err(Error::Invalid("The saved column layout requires a newer saved connections format.".into()));
         }
         if catalog.version < QUERY_HISTORY_CATALOG_VERSION && !catalog.query_history.is_empty() {
-            return Err(Error::Invalid("Persistent SQL history requires a newer profile catalog format.".into()));
+            return Err(Error::Invalid("Persistent SQL history requires a newer saved connections format.".into()));
         }
         if catalog.version < QUERY_RECOVERY_CATALOG_VERSION && !catalog.query_recovery.is_empty() {
-            return Err(Error::Invalid("SQL draft recovery requires a newer profile catalog format.".into()));
+            return Err(Error::Invalid("SQL draft recovery requires a newer saved connections format.".into()));
         }
         if catalog.version < OBJECT_FAVORITES_CATALOG_VERSION && !catalog.object_favorites.is_empty() {
-            return Err(Error::Invalid("Object favorites require a newer profile catalog format.".into()));
+            return Err(Error::Invalid("Object favorites require a newer saved connections format.".into()));
         }
         if catalog.version < ORGANIZATION_CATALOG_VERSION && !catalog.organization.is_empty() {
-            return Err(Error::Invalid("Connection organization requires a newer profile catalog format.".into()));
+            return Err(Error::Invalid("Connection organization requires a newer saved connections format.".into()));
         }
         catalog.table_views.validate_column_layouts()?;
         catalog.query_history.validate()?;
@@ -299,21 +301,21 @@ impl Catalog {
                 return Ok(result);
             }
         }
-        Err(Error::Invalid("Saved connections changed in another window. Reopen the profile and try again.".into()))
+        Err(Error::Invalid("Saved connections changed in another window. Reopen the connection and try again.".into()))
     }
 
     fn require_current(&self, profile: &Profile) -> Result<usize> {
         self.profiles
             .iter()
             .position(|existing| existing == profile)
-            .ok_or_else(|| Error::Invalid("This connection profile changed or was removed. Reopen it from Saved connections.".into()))
+            .ok_or_else(|| Error::Invalid("This saved connection changed or was removed. Reopen it from Saved connections.".into()))
     }
 
     fn require_profile_id(&self, profile_id: u64) -> Result<()> {
         if self.profiles.iter().any(|profile| profile.id == profile_id) {
             return Ok(());
         }
-        Err(Error::Invalid("This connection profile was removed. Reopen Saved connections.".into()))
+        Err(Error::Invalid("This saved connection was removed. Reopen Saved connections.".into()))
     }
 
     fn require_addition(&self, source: Option<&Profile>) -> Result<()> {
@@ -321,23 +323,23 @@ impl Catalog {
             self.require_current(source)?;
         }
         if self.profiles.len() >= MAX_PROFILES {
-            return Err(Error::Invalid("Remove an unused profile before adding another.".into()));
+            return Err(Error::Invalid("Remove an unused saved connection before adding another.".into()));
         }
         Ok(())
     }
 
     fn require_reviewed_endpoint(&self, profile_id: u64, review: Option<EndpointReview<'_>>) -> Result<()> {
         if review.map(|review| review.views) != Some(self.table_views.revisions(profile_id).as_slice()) {
-            return Err(Error::Invalid("Saved table views changed in another window. Reopen the profile and review the server change again.".into()));
+            return Err(Error::Invalid("Saved table views changed in another window. Reopen the connection and review the server change again.".into()));
         }
         if review.and_then(|review| review.history) != self.query_history.get(profile_id) {
-            return Err(Error::Invalid("Persistent SQL history changed in another window. Reopen the profile and review the server change again.".into()));
+            return Err(Error::Invalid("Persistent SQL history changed in another window. Reopen the connection and review the server change again.".into()));
         }
         if review.and_then(|review| review.recovery) != self.query_recovery.get(profile_id) {
-            return Err(Error::Invalid("SQL draft recovery changed in another window. Reopen the profile and review the server change again.".into()));
+            return Err(Error::Invalid("SQL draft recovery changed in another window. Reopen the connection and review the server change again.".into()));
         }
         if review.map(|review| review.favorites) != Some(self.object_favorites.get(profile_id)) {
-            return Err(Error::Invalid("Object favorites changed in another window. Reopen the profile and review the server change again.".into()));
+            return Err(Error::Invalid("Object favorites changed in another window. Reopen the connection and review the server change again.".into()));
         }
         Ok(())
     }
@@ -584,28 +586,7 @@ pub(crate) async fn pick_organized(ctx: &Context, title: &str, entries: Vec<Orga
 }
 
 pub(crate) async fn add(ctx: &Context) -> Result<Option<Profile>> {
-    cleanup_credentials(ctx).await;
-    let options = PickOptions { title: Some("Database engine".into()), ..Default::default() };
-    let engine = match ctx.quick_pick(["PostgreSQL", "MySQL"], options).await? {
-        Some(0) => Engine::Postgres,
-        Some(1) => Engine::Mysql,
-        _ => return Ok(None),
-    };
-    let Some(mut profile) = prompt_endpoint(ctx, engine, None).await? else {
-        return Ok(None);
-    };
-    let Some(name) = prompt_name(ctx, &profile.name).await? else { return Ok(None) };
-    profile.name = name;
-    let Some(environment) = choose_environment(ctx, profile.environment).await? else {
-        return Ok(None);
-    };
-    set_environment(&mut profile, environment);
-    let Some(mode) = choose_transport(ctx, &profile, TransportPolicy::New).await? else { return Ok(None) };
-    if !apply_transport(ctx, &mut profile, mode).await? {
-        return Ok(None);
-    }
-    let Some(credential) = prompt_new_credential(ctx, &profile).await? else { return Ok(None) };
-    persist_credential(ctx, profile, CredentialChange::New { source: None }, &credential).await.map(Some)
+    setup::add(ctx).await
 }
 
 pub(crate) async fn duplicate(ctx: &Context) -> Result<Option<Profile>> {
@@ -655,7 +636,7 @@ pub(crate) async fn edit_scoped(ctx: &Context, is_available: impl Fn(&Profile) -
         if is_available(&previous) {
             Ok(())
         } else {
-            Err(Error::Invalid("This connection has an open workspace. Close it before changing its saved profile.".into()))
+            Err(Error::Invalid("This connection has an open workspace. Close it before changing its saved settings.".into()))
         }
     };
     check_scope()?;
@@ -663,7 +644,7 @@ pub(crate) async fn edit_scoped(ctx: &Context, is_available: impl Fn(&Profile) -
     cleanup_credentials(ctx).await;
     check_scope()?;
     let choices = [
-        "Rename profile",
+        "Rename connection",
         "Change server or account",
         "Change environment",
         "Change row access",
@@ -1019,13 +1000,16 @@ fn fresh_id(catalog: &Catalog) -> u64 {
 }
 
 async fn prompt_name(ctx: &Context, previous: &str) -> Result<Option<String>> {
-    let options = InputOptions { prompt: Some("Profile name".into()), value: Some(previous.into()), ..Default::default() };
-    let Some(name) = ctx.input(options).await? else { return Ok(None) };
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
-        return Err(Error::Invalid("Enter a profile name of 1–80 printable characters.".into()));
-    }
-    Ok(Some(name.into()))
+    let options = InputOptions { prompt: Some("Connection name".into()), value: Some(previous.into()), ..Default::default() };
+    let answer = setup::ask(ctx, options, |name| {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
+            return Err(Error::Invalid("Enter a connection name of 1–80 printable characters.".into()));
+        }
+        Ok(name.to_owned())
+    })
+    .await?;
+    Ok(answer.map(|(_, name)| name))
 }
 
 async fn prompt_endpoint(ctx: &Context, engine: Engine, previous: Option<&Profile>) -> Result<Option<Profile>> {
@@ -1034,8 +1018,7 @@ async fn prompt_endpoint(ctx: &Context, engine: Engine, previous: Option<&Profil
         let host = if profile.host.contains(':') { format!("[{}]", profile.host) } else { profile.host.clone() };
         format!("{user}@{host}:{} {}", profile.port, profile.database)
     });
-    let options = InputOptions { prompt: Some("Server and database · user@host:port database".into()), value, ..Default::default() };
-    ctx.input(options).await?.as_deref().map(|text| parse(text, engine)).transpose()
+    Ok(setup::ask_address(ctx, engine, value).await?.map(|(_, profile)| profile))
 }
 
 async fn prompt_password(ctx: &Context) -> Result<Option<String>> {
@@ -1235,6 +1218,9 @@ pub(crate) fn parse(text: &str, expected: Engine) -> Result<Profile> {
     let url_text = if text.contains("://") {
         text
     } else {
+        if let Some(problem) = setup::address_problem(text) {
+            return Err(Error::Invalid(problem.into()));
+        }
         let (address, database) = text.split_once(char::is_whitespace).ok_or_else(invalid)?;
         if address.contains(['/', '?', '#']) || database.trim().is_empty() {
             return Err(invalid());
@@ -1479,7 +1465,7 @@ mod tests {
                 })?;
                 let error = commit_credential(&ctx, &profile, change).unwrap_err();
                 release_reservation(&ctx, &[key]).await;
-                assert!(error.to_string().contains("profile changed or was removed"));
+                assert!(error.to_string().contains("saved connection changed or was removed"));
                 assert!(reserve_credential(&ctx, &template, change).is_err());
                 Ok(())
             });
@@ -1518,7 +1504,7 @@ mod tests {
                     Ok(())
                 })
                 .unwrap_err();
-                assert!(error.to_string().contains("profile was removed"));
+                assert!(error.to_string().contains("saved connection was removed"));
                 assert_eq!(calls, 1, "retry must check profile identity before applying a stale write");
                 assert_eq!(crate::query_library::list(&ctx, 42)?, vec![other]);
                 assert!(crate::query_library::list(&ctx, 41).is_err());
@@ -2056,7 +2042,7 @@ mod tests {
         assert_eq!(saved["table_views"]["views"][0]["columns"], json!([]));
         saved["version"] = json!(CLIENT_CERTIFICATE_CATALOG_VERSION);
         let err = Catalog::decode(Some(&serde_json::to_vec(&saved).unwrap())).unwrap_err();
-        assert!(err.to_string().contains("column layout requires a newer profile catalog"));
+        assert!(err.to_string().contains("column layout requires a newer saved connections format"));
 
         host.command("profiles-delete-table-view", Value::Null).unwrap();
         let deleted: Value = serde_json::from_slice(&host.storage()[PROFILES]).unwrap();
@@ -2166,7 +2152,7 @@ mod tests {
         host.command("seed-profile", json!(full)).unwrap();
         host.answer_pick(&[0]);
         let error = host.command("profiles-duplicate", Value::Null).unwrap_err();
-        assert!(error.to_string().contains("Remove an unused profile"));
+        assert!(error.to_string().contains("Remove an unused saved connection"));
         assert!(host.calls().iter().all(|call| !matches!(call, Call::InputBox(_) | Call::SecretGet(_) | Call::SecretSet { .. })));
     }
 
@@ -2450,7 +2436,7 @@ mod tests {
         host.activate::<ProfileTest>().unwrap();
         seed_legacy(&host);
         let error = host.command("profiles-stale-rotation", Value::Null).unwrap();
-        assert!(error.as_str().unwrap().contains("profile changed"));
+        assert!(error.as_str().unwrap().contains("saved connection changed"));
         let saved = host.command("profiles-list", Value::Null).unwrap();
         assert_eq!(saved[0]["environment"], "production");
         assert_eq!(saved[0]["credential_revision"], 0);

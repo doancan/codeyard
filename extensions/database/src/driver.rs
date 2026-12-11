@@ -101,7 +101,7 @@ impl From<String> for Credential {
 impl Credential {
     fn validate(&self, profile: &Profile) -> Result<()> {
         if self.client_identity.is_some() != profile.client_certificate {
-            return Err(Error::Invalid("The client certificate is missing or no longer matches the saved profile.".into()));
+            return Err(Error::Invalid("The client certificate is missing or no longer matches the saved connection.".into()));
         }
         if let Some(identity) = &self.client_identity {
             if profile.local_plaintext {

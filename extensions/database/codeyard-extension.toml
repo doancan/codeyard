@@ -39,6 +39,42 @@ enablement = "editor.language == 'sql'"
 id = "refresh-sql-suggestions"
 title = "Database Manager: Refresh SQL Suggestions"
 
+[[commands]]
+id = "new-query-tab"
+title = "Database Manager: New Query Tab"
+
+[[commands]]
+id = "close-query-tab"
+title = "Database Manager: Close Query Tab"
+
+[[commands]]
+id = "refresh"
+title = "Database Manager: Refresh"
+
+[[commands]]
+id = "apply-changes"
+title = "Database Manager: Review and Apply Changes"
+
+[[keybindings]]
+key = "secondary-shift-alt-t"
+command = "new-query-tab"
+when = "view == 'codeyard.database.database'"
+
+[[keybindings]]
+key = "secondary-shift-alt-w"
+command = "close-query-tab"
+when = "view == 'codeyard.database.database'"
+
+[[keybindings]]
+key = "secondary-shift-alt-r"
+command = "refresh"
+when = "view == 'codeyard.database.database'"
+
+[[keybindings]]
+key = "secondary-shift-alt-enter"
+command = "apply-changes"
+when = "view == 'codeyard.database.database'"
+
 [[languages]]
 id = "sql"
 name = "SQL"

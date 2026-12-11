@@ -664,6 +664,17 @@ impl QueryTabs {
         Ok(())
     }
 
+    /// Close the tab `id`. Closing another tab than the active one keeps the active tab active.
+    pub fn close(&mut self, id: u64) -> Result<()> {
+        let active = self.active().id;
+        self.select(id);
+        self.close_active()?;
+        if active != id {
+            self.select(active);
+        }
+        Ok(())
+    }
+
     pub(crate) fn can_reopen_closed(&self) -> bool {
         !self.recently_closed.is_empty() && self.check_can_open().is_ok()
     }
