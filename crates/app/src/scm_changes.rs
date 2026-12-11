@@ -170,6 +170,8 @@ impl ScmPanel {
         };
         let Some(key) = ChangeKey::of(line, st) else { return row };
         let ring = palette(cx).focus_ring;
+        // The ring only for the keyboard's cursor, never after a click (`ui::keyboard_focus`).
+        let current = current && crate::ui::keyboard_focus(cx);
         // A press puts the cursor on the row; the click itself still opens the diff or folds the group.
         div()
             .relative()

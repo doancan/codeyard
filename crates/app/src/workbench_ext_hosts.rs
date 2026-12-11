@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::ext_view_glue::{action_button, section_title};
+use super::ext_view_glue::{ring_button, section_title};
 use super::*;
 
 #[derive(Default)]
@@ -49,7 +49,7 @@ impl Workbench {
             let (e, h) = (ext.clone(), host.clone());
             section = section.child(
                 div().id(("ext-user-host", i)).flex().items_center().gap(px(theme::SPACE[2])).child(div().child(host)).child(
-                    action_button("ext-remove-host", crate::i18n::t("Remove"), p)
+                    ring_button("ext-remove-host", crate::i18n::t("Remove"), p, ui::keyboard_focus(cx))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_extension_user_host(e.clone(), h.clone(), cx))),
                 ),
             );
@@ -58,7 +58,7 @@ impl Workbench {
         Some(
             section.child(
                 div().child(
-                    action_button("ext-allow-host", crate::i18n::t("Allow Host…"), p)
+                    ring_button("ext-allow-host", crate::i18n::t("Allow Host…"), p, ui::keyboard_focus(cx))
                         .on_click(cx.listener(move |this, _, window, cx| this.start_allow_extension_host(ext.clone(), typed.clone(), window, cx))),
                 ),
             ),

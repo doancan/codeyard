@@ -73,7 +73,7 @@ enum Step {
 
 impl Workbench {
     /// `list` (a uniform list of `kind` rows) as a keyboard list: it takes the focus, shows the focus ring while it has
-    /// it, and runs the row actions.
+    /// it from the keyboard (never after a click: `ui::keyboard_focus`), and runs the row actions.
     pub(super) fn row_list(&self, kind: RowFrame, list: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
         let p = *crate::ui::palette(cx);
         div()
@@ -83,19 +83,38 @@ impl Workbench {
             .key_context(ROW_LIST)
             .border_1()
             .border_color(crate::ui::ca(p.focus_ring, 0.))
-            .focus(|d| d.border_color(c(p.focus_ring)))
-            .on_action(cx.listener(move |this, _: &RowPrevious, _, cx| this.step_row(kind, Step::By(-1), cx)))
-            .on_action(cx.listener(move |this, _: &RowNext, _, cx| this.step_row(kind, Step::By(1), cx)))
-            .on_action(cx.listener(move |this, _: &RowFirst, _, cx| this.step_row(kind, Step::First, cx)))
-            .on_action(cx.listener(move |this, _: &RowLast, _, cx| this.step_row(kind, Step::Last, cx)))
-            .on_action(cx.listener(move |this, _: &RowActivate, window, cx| this.activate_row(kind, window, cx)))
-            .on_action(cx.listener(move |this, _: &crate::menu::ShowContextMenu, window, cx| this.row_context_menu(kind, window, cx)))
+            .when(crate::ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+            // A bound key runs its action without the window's key-down capture seeing it: each says the keyboard moved here.
+            .on_action(cx.listener(move |this, _: &RowPrevious, _, cx| {
+                crate::ui::set_keyboard_focus(true, cx);
+                this.step_row(kind, Step::By(-1), cx);
+            }))
+            .on_action(cx.listener(move |this, _: &RowNext, _, cx| {
+                crate::ui::set_keyboard_focus(true, cx);
+                this.step_row(kind, Step::By(1), cx);
+            }))
+            .on_action(cx.listener(move |this, _: &RowFirst, _, cx| {
+                crate::ui::set_keyboard_focus(true, cx);
+                this.step_row(kind, Step::First, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &RowLast, _, cx| {
+                crate::ui::set_keyboard_focus(true, cx);
+                this.step_row(kind, Step::Last, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &RowActivate, window, cx| {
+                crate::ui::set_keyboard_focus(true, cx);
+                this.activate_row(kind, window, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &crate::menu::ShowContextMenu, window, cx| {
+                crate::ui::set_keyboard_focus(true, cx);
+                this.row_context_menu(kind, window, cx);
+            }))
             .child(list)
             .into_any_element()
     }
 
     /// One row of such a list: its painted bounds are recorded, the cursor row is highlighted while the list has the
-    /// keyboard, and a press on it moves the cursor there (the row's own click handler still runs).
+    /// focus (with the ring only when the keyboard moved it there), and a press on it moves the cursor there (the row's own click handler still runs).
     pub(super) fn nav_row(&self, kind: RowFrame, ix: usize, row: AnyElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let nav = &self.chrome.row_nav;
         let current = nav.focus(kind).is_focused(window) && self.row_cursor(kind, cx) == Some(ix);
@@ -105,7 +124,9 @@ impl Workbench {
             .w_full()
             .when(current, |d| d.bg(c(crate::ui::focused_selection(&p))))
             .child(row)
-            .when(current, |d| d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(c(p.focus_ring))))
+            .when(self.row_ring_shown(kind, ix, window, cx), |d| {
+                d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(c(p.focus_ring)))
+            })
             .child(a11y::row_frame(kind, ix, cx))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -122,6 +143,12 @@ impl Workbench {
                 }),
             )
             .into_any_element()
+    }
+
+    /// Whether row `ix` of `kind` draws the focus ring: the cursor row of the focused list, once the keyboard moved the focus (a
+    /// click gives the list the keyboard but draws no ring).
+    pub(super) fn row_ring_shown(&self, kind: RowFrame, ix: usize, window: &Window, cx: &App) -> bool {
+        crate::ui::keyboard_focus(cx) && self.chrome.row_nav.focus(kind).is_focused(window) && self.row_cursor(kind, cx) == Some(ix)
     }
 
     /// The cursor row of `kind`, kept inside the list as it is now (`None` for an empty list).

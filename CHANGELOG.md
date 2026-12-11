@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Projects: rows no longer show a running clock (`3:12`) at the right or in their tooltip; the stripe and icon already say a project runs or waits.
+- Focus rings show only after a key moved the focus, never after a click: in the keyboard lists of Run and Debug, Testing, Remote Explorer, Ports and Problems (an arrow key in such a list now counts as keyboard use too), the Extensions and marketplace views, the extension inspector, the workspace trust dialog, the update notes and Source Control's repository and change lists.
 
 ## [0.15.0] - 2026-12-10
 

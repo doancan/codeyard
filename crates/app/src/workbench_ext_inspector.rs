@@ -71,13 +71,14 @@ fn level_text(l: LogLevel) -> &'static str {
     }
 }
 
-/// A button that takes keyboard focus, with an id per row.
-fn row_button(id: impl Into<gpui::ElementId>, label: &'static str, p: &Palette) -> gpui::Stateful<gpui::Div> {
+/// A button that takes keyboard focus, with an id per row; its ring shows only while the keyboard moves the focus (`keyboard`,
+/// `ui::keyboard_focus`), never after a click.
+fn row_button(id: impl Into<gpui::ElementId>, label: &'static str, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {
     super::container_monitor_glue::button(id, label, p)
         .tab_index(0)
         .border_1()
         .border_color(ui::ca(p.focus_ring, 0.))
-        .focus(|d| d.border_color(c(p.focus_ring)))
+        .when(keyboard, |d| d.focus(|d| d.border_color(c(p.focus_ring))))
 }
 
 /// The plain-words line of one switch ("Connect to api.example.com (any port)").
@@ -224,7 +225,7 @@ impl Workbench {
                     .child(div().flex_1().min_w_0().text_color(c(if on { p.text } else { p.text_muted })).child(label.clone()))
                     .child(
                         self.pressable(
-                            row_button(("ext-switch", i), if on { crate::i18n::t("On") } else { crate::i18n::t("Off") }, p),
+                            row_button(("ext-switch", i), if on { crate::i18n::t("On") } else { crate::i18n::t("Off") }, p, ui::keyboard_focus(cx)),
                             crate::a11y_controls::Control::new(surface.clone(), format!("switch:{i}:{label}"), accesskit::Role::Switch, label.to_string())
                                 .description(crate::i18n::t("Permission switches"))
                                 .toggled(on),
@@ -255,7 +256,7 @@ impl Workbench {
                     )
                     .children(fix.map(|fix| {
                         self.pressable(
-                            row_button(("ext-denial-fix", i), crate::i18n::t("Copy fix"), p),
+                            row_button(("ext-denial-fix", i), crate::i18n::t("Copy fix"), p, ui::keyboard_focus(cx)),
                             crate::a11y_controls::Control::button(surface.clone(), format!("denial:{i}"), crate::i18n::t("Copy fix"), |_, _| {})
                                 .description(text.clone()),
                             cx,
@@ -298,21 +299,21 @@ impl Workbench {
                     .gap(px(theme::SPACE[2]))
                     .when(e.previous.is_some(), |d| {
                         d.child(self.pressable(
-                            row_button("ext-crash-reinstall", crate::i18n::t("Reinstall Previous Version"), p),
+                            row_button("ext-crash-reinstall", crate::i18n::t("Reinstall Previous Version"), p, ui::keyboard_focus(cx)),
                             crash("ext-crash-reinstall", crate::i18n::t("Reinstall Previous Version")),
                             cx,
                             move |this, w, cx| this.reinstall_previous_extension(back.clone(), w, cx),
                         ))
                     })
                     .child(self.pressable(
-                        row_button("ext-crash-copy", crate::i18n::t("Copy Report"), p),
+                        row_button("ext-crash-copy", crate::i18n::t("Copy Report"), p, ui::keyboard_focus(cx)),
                         crash("ext-crash-copy", crate::i18n::t("Copy Report")),
                         cx,
                         move |this, _, cx| this.copy_crash_report(&copy, cx),
                     ))
                     .when(reportable, |d| {
                         d.child(self.pressable(
-                            row_button("ext-crash-report", crate::i18n::t("Report…"), p),
+                            row_button("ext-crash-report", crate::i18n::t("Report…"), p, ui::keyboard_focus(cx)),
                             crash("ext-crash-report", crate::i18n::t("Report…")),
                             cx,
                             move |this, w, cx| this.report_crash(&report, w, cx),
@@ -428,11 +429,12 @@ impl Workbench {
                     .tab_index(0)
                     .border_1()
                     .border_color(ui::ca(p.focus_ring, 0.))
-                    .focus(|d| d.border_color(c(p.focus_ring)))
+                    .when(ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
                     .text_size(px(text::XS.0))
                     .child(div().flex_1().min_w_0().child(l.text))
                     .children(l.fix.map(|fix| {
-                        row_button(("insp-fix", i), crate::i18n::t("Copy fix"), p).on_click(cx.listener(move |this, _, _, cx| this.copy_fix(&fix, cx)))
+                        row_button(("insp-fix", i), crate::i18n::t("Copy fix"), p, ui::keyboard_focus(cx))
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy_fix(&fix, cx)))
                     }))
                     .into_any_element(),
             });
