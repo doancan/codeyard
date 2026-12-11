@@ -71,6 +71,8 @@ pub struct SwitcherInput<'a> {
     pub now_ms: i64,
     /// *Connect to SSH Host…*: the SSH hosts and the SSH actions alone, no folders, recents or other targets.
     pub ssh_only: bool,
+    /// The projects open in a window now (host, path): their recents say so, and picking one shows it where it is.
+    pub open: &'a [(Option<String>, String)],
 }
 
 const PROJECTS_FILE: &str = "projects.jsonc";
@@ -171,7 +173,13 @@ fn switcher_rows(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
             continue;
         }
         let place = r.host.as_ref().map_or(r.path.clone(), |h| format!("{h}:{}", r.path));
-        let here = if i.current_root == Some(r.path.as_str()) { format!(" · {}", t("current")) } else { String::new() };
+        let here = if i.current_root == Some(r.path.as_str()) {
+            format!(" · {}", t("current"))
+        } else if i.open.iter().any(|(h, p)| *h == r.host && *p == r.path) {
+            format!(" · {}", t("open"))
+        } else {
+            String::new()
+        };
         let pin = if pinned { format!(" · {}", t("pinned")) } else { String::new() };
         rows.push((
             PickItem {
@@ -249,6 +257,14 @@ impl Workbench {
         let conn = self.conn_summary();
         let saved = self.saved_projects();
         let current = self.root(cx);
+        let me = self.window_handle;
+        let open: Vec<(Option<String>, String)> = cx
+            .windows()
+            .into_iter()
+            .filter(|w| *w != me)
+            .filter_map(|w| w.downcast::<Workbench>())
+            .filter_map(|w| w.read(cx).ok()?.workspace_key(cx))
+            .collect();
         let rows = build_switcher(&SwitcherInput {
             docker_enabled: cx.global::<crate::settings::Settings>().docker_enabled,
             saved: &saved,
@@ -259,6 +275,7 @@ impl Workbench {
             current_root: current.as_deref(),
             now_ms: state::now_ms(),
             ssh_only,
+            open: &open,
         });
         let (items, choices): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let placeholder = if ssh_only { t("Connect to an SSH host") } else { t("Open a project, connect to a host, or switch workspace") };
@@ -565,6 +582,7 @@ mod tests {
             current_root: Some("/a/kod"),
             now_ms: 1_000_000_000,
             ssh_only: false,
+            open: &[],
         }
     }
 
@@ -638,6 +656,19 @@ mod tests {
         let rows = build_switcher(&i);
         assert_eq!(labels(&rows)[..2], ["● devbox", "build"]);
         assert_eq!(labels(&rows).last().map(String::as_str), Some("Disconnect from devbox"));
+    }
+
+    /// A recent open in another window says so (picking it shows it where it is: `open_recent`).
+    #[test]
+    fn the_switcher_marks_recents_that_are_open() {
+        let recents = vec![recent(None, "/a/one", 10), recent(Some("devbox"), "/srv/app", 20)];
+        let open = vec![(Some("devbox".to_string()), "/srv/app".to_string())];
+        let mut i = input(&[], &recents, &[], ConnSummary::Local);
+        i.open = &open;
+        let rows = build_switcher(&i);
+        let detail = |label: &str| rows.iter().find(|(r, _)| r.label == label).and_then(|(r, _)| r.detail.clone()).unwrap().to_string();
+        assert!(detail("app").ends_with(&format!(" · {}", t("open"))), "{}", detail("app"));
+        assert!(!detail("one").contains(t("open")), "{}", detail("one"));
     }
 
     #[test]
