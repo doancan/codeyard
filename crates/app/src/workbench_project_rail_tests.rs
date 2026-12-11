@@ -1746,12 +1746,12 @@ fn a_lost_project_reconnects_to_its_folder_from_the_list(cx: &mut TestAppContext
     assert_eq!((connected.as_deref(), picker), (Some("mess-d"), false));
 }
 
-/// File ▸ Close Project has ⇧⌘W (Ctrl+Shift+W), as the list's ×.
+/// File ▸ Close Project has ⇧⌘W on macOS, as the list's ×; elsewhere no key (Ctrl+Shift+W closes a terminal tab there).
 #[gpui::test]
 fn close_project_has_a_key(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
     let keys = cx.update(|cx| crate::commands::Command::action("", CloseProject).shortcut(cx));
-    assert!(keys.is_some(), "a key for Close Project");
+    assert_eq!(keys.is_some(), cfg!(target_os = "macos"), "a key for Close Project on macOS only");
 }
 
 /// A project saved under a name of its own (★ in ⌃R, projects.jsonc) is called by that name in the list too.

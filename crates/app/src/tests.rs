@@ -3373,10 +3373,11 @@ fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
     assert!(!wb.read_with(cx, |wb, _| wb.remote_folder_open()));
     wait_ticking(cx, "ağaç", |cx| wb.read_with(cx, |wb, cx| wb.tree_names(cx)).contains(&"readme.txt".to_string()));
 
-    // ⌘O opens the picker on the remote host at the open folder; a nonexistent path errors.
-    cx.simulate_keystrokes("cmd-o");
+    // The remote folder picker in place (what ⌘O does in an empty window) starts at the open folder; a nonexistent path errors.
+    // ⌘O with a project open opens a project of its own instead (workbench_project_rail_tests).
+    wb.update_in(cx, |wb, window, cx| wb.open_remote_folder(window, cx));
     wait_ticking(cx, "⌘O seçici", |cx| wb.read_with(cx, |wb, _| wb.remote_folder_open()));
-    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{base_s}/alpha/")));
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{base_s}/")), "it starts where this host was last browsed");
     cx.update(|_, cx| wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(format!("{base_s}/yok"), cx)));
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
@@ -3384,7 +3385,9 @@ fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), Some(format!("{base_s}/alpha")), "root doesn't change");
 
     // Esc: the picker closes, the open folder remains.
-    cx.simulate_keystrokes("cmd-o escape");
+    wb.update_in(cx, |wb, window, cx| wb.open_remote_folder(window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!wb.read_with(cx, |wb, _| wb.remote_folder_open()));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), Some(format!("{base_s}/alpha")));
@@ -4586,10 +4589,14 @@ fn ssh_restore_failure_and_reopen(cx: &mut TestAppContext) {
     wait_ticking(cx, "one açıldı", |cx| wb.read_with(cx, |wb, cx| wb.root_for_test(cx)).as_deref() == Some(one.as_str()));
     wait_ticking(cx, "ağaç", |cx| wb.read_with(cx, |wb, cx| wb.tree_names(cx)).contains(&"a.txt".to_string()));
 
-    // ⌘O while connected: starting path is the open folder; switch to another folder.
-    cx.simulate_keystrokes("cmd-o");
+    // The picker in place while connected: starting path is the open folder; switch to another folder.
+    wb.update_in(cx, |wb, window, cx| wb.open_remote_folder(window, cx));
     wait_ticking(cx, "⌘O seçici", |cx| wb.read_with(cx, |wb, _| wb.remote_folder_open()));
-    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{one}/")));
+    assert_eq!(
+        wb.read_with(cx, |wb, cx| wb.overlay_query(cx)),
+        Some(format!("{}/", crate::ui::local_path(&base))),
+        "it starts where this host was last browsed"
+    );
     cx.update(|_, cx| wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(two.clone(), cx)));
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");

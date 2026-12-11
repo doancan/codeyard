@@ -70,7 +70,7 @@ pub fn subdirs(host: &dyn Host, dir: &str, partial: &str) -> Result<Vec<String>,
 
 impl Workbench {
     /// Open the folder picker (remote host). Start path: the open folder, else home.
-    pub(super) fn open_remote_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_remote_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick_remote_folder(false, window, cx);
     }
 
