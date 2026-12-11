@@ -78,6 +78,9 @@ pub(super) struct HostedView {
     pub(super) fields: HashMap<KeyPath, (Entity<TextField>, Subscription)>,
     /// Interactive elements and row containers, so Tab reaches them and a screen reader can focus them.
     pub(super) focus: HashMap<KeyPath, FocusHandle>,
+    /// The view's frame, never a Tab stop: the keyboard lands here when the control that had it leaves the tree (a
+    /// pane switch, a re-keyed table), so the view's key bindings and Escape keep reaching the view.
+    pub(super) root: FocusHandle,
     /// The keyboard row of each list, table and tree.
     pub(super) cursor: HashMap<KeyPath, usize>,
     /// The row of each table that was last clicked plainly: Shift+click selects from it.
@@ -97,9 +100,10 @@ pub(super) struct HostedView {
 }
 
 impl HostedView {
-    fn new(decl: Declared) -> Self {
+    fn new(decl: Declared, cx: &mut App) -> Self {
         HostedView {
             decl,
+            root: cx.focus_handle(),
             tree: None,
             state: ext_ui::State::new(),
             error: None,
@@ -243,7 +247,7 @@ impl Workbench {
             }
         }
         if self.ext_view(id).is_none() {
-            self.cfg.exts.views.hosted.push(HostedView::new(decl));
+            self.cfg.exts.views.hosted.push(HostedView::new(decl, cx));
         }
         if self.ext_view(id).is_some_and(|h| h.tree.is_some()) {
             self.focus_ext_view(id, window, cx);
@@ -260,7 +264,7 @@ impl Workbench {
     pub(super) fn ensure_ext_view(&mut self, decl: Declared, window: &mut Window, cx: &mut Context<Self>) {
         let id = decl.id.clone();
         if self.ext_view(&id).is_none() {
-            self.cfg.exts.views.hosted.push(HostedView::new(decl));
+            self.cfg.exts.views.hosted.push(HostedView::new(decl, cx));
         }
         if self.ext_view(&id).is_some_and(|h| h.tree.is_none() && !h.in_flight) {
             self.request_ext_view_render(&id, window, cx);
@@ -386,6 +390,10 @@ impl Workbench {
                 let rows = if kind == Kind::Tree { super::ext_ui_glue::tree_rows(n, h.state.get(&path)).len() } else { n.children.len() };
                 let c = h.cursor.entry(path.clone()).or_default();
                 *c = (*c).min(rows.saturating_sub(1));
+                // Shift+click selects from the anchor row: forget it once that row is gone.
+                if h.anchor.get(&path).is_some_and(|a| !n.children.iter().any(|r| r.key.as_ref() == Some(a))) {
+                    h.anchor.remove(&path);
+                }
             }
             match &n.element {
                 Element::TextInput { placeholder, .. } | Element::CodeInput { placeholder, .. } if keyed => {
@@ -428,7 +436,13 @@ impl Workbench {
             let below_tree = in_tree || kind == Kind::Tree;
             stack.extend(n.children.iter().map(|c| (c, path.clone(), below_tree)));
         }
+        // The control with the keyboard left the tree: the frame takes it, so the keyboard stays in the view.
+        let lost = window.focused(cx).is_some_and(|f| h.focus.iter().any(|(p, h)| *h == f && !live.contains(p)));
+        if lost {
+            window.focus(&h.root);
+        }
         h.focus.retain(|p, _| live.contains(p));
+        h.anchor.retain(|p, _| live.contains(p));
         h.fields.retain(|p, _| live.contains(p));
         h.pending_text.retain(|p, _| live.contains(p));
         h.cursor.retain(|p, _| live.contains(p));
@@ -437,6 +451,7 @@ impl Workbench {
         h.images.retain(|k, _| imgs.contains(k));
         h.remote.want(urls);
         h.tree = Some(tree);
+        self.cfg.exts.views.select_bounds.borrow_mut().retain(|(view, p), _| view != id || live.contains(p));
         for (path, placeholder, multiline, code, disabled, text, suggestions) in new_fields {
             let field = cx.new(|cx| {
                 let f = TextField::new(&placeholder, cx);
@@ -1043,6 +1058,15 @@ impl Workbench {
 
     pub fn focus_ext_view_for_test(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_ext_view(id, window, cx);
+    }
+
+    /// What the host keeps by path for view `id`: the tables with a Shift+click anchor, and the selects whose bounds it
+    /// remembers.
+    pub fn ext_view_kept_for_test(&self, id: &str) -> (Vec<String>, Vec<String>) {
+        let join = |p: &KeyPath| p.iter().map(Key::as_str).collect::<Vec<_>>().join("/");
+        let anchors = self.ext_view(id).map(|h| h.anchor.keys().map(join).collect()).unwrap_or_default();
+        let selects = self.cfg.exts.views.select_bounds.borrow().keys().filter(|(v, _)| v == id).map(|(_, p)| join(p)).collect();
+        (anchors, selects)
     }
 
     /// The text field the host keeps for the text input at `path`.

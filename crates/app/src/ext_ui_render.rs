@@ -369,11 +369,14 @@ impl Workbench {
         #[cfg(test)]
         self.cfg.exts.views.drawn_with.set(p.bg);
         let view = id.to_string();
+        let root = h.root.clone();
         div()
             .id(draw.eid("frame"))
             .debug_selector(move || format!("ext-view-{tag}"))
             // Key bindings with `when = "view == '<id>'"` apply in here (`ext::gpui_when`).
             .key_context(crate::ext::view_key_context(id))
+            // Where the keyboard goes when its control leaves the tree (`prepare_ext_view`); never a Tab stop.
+            .track_focus(&root)
             .size_full()
             .min_h_0()
             .flex()

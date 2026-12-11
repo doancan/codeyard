@@ -202,3 +202,34 @@ fn a_table_without_row_actions_has_no_menu(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-f10");
     assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)), None);
 }
+
+/// The Shift+click anchor is forgotten when its row or its table leaves the tree, and a select's remembered bounds when
+/// the select does, so neither grows with every re-keyed table.
+#[gpui::test]
+fn anchors_and_select_bounds_go_with_their_elements(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "table-kept", true);
+    open(&wb, cx, EDITOR);
+    let select = Node::new(Element::Select {
+        label: "Mode".into(),
+        options: vec![Choice { key: "a".into(), label: "A".into() }],
+        selected: Some("a".into()),
+        disabled: false,
+        hint: None,
+    })
+    .key("mode");
+    render(&wb, cx, EDITOR, &column([grid(Selection::Many, &[], people()), select]));
+    let second = row_at(cx, 1);
+    cx.simulate_click(second, Modifiers::none());
+    let kept = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.ext_view_kept_for_test(EDITOR));
+    assert_eq!(kept(cx), (vec!["grid".to_string()], vec!["mode".to_string()]));
+    // The anchor row ("10") is gone: the anchor goes; the select is gone: its bounds go.
+    let rest: Vec<Node> = people().into_iter().filter(|r| r.key.as_ref().map(|k| k.as_str()) != Some("10")).collect();
+    render(&wb, cx, EDITOR, &column([grid(Selection::Many, &[], rest)]));
+    assert_eq!(kept(cx), (Vec::new(), Vec::new()));
+    // A plain click anchors again; the table leaving takes its anchor along.
+    let first = row_at(cx, 0);
+    cx.simulate_click(first, Modifiers::none());
+    assert_eq!(kept(cx).0, ["grid"]);
+    render(&wb, cx, EDITOR, &column([text("empty")]));
+    assert_eq!(kept(cx).0, Vec::<String>::new());
+}

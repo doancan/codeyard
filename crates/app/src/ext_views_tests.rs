@@ -1818,6 +1818,39 @@ fn escape_in_a_view_sends_cancel_with_the_focused_path(cx: &mut TestAppContext) 
     assert_eq!(cancels(&wb, cx).len(), 2);
 }
 
+/// The control with the keyboard leaves the tree (a pane switch, a table re-keyed by a refresh): the keyboard stays in
+/// the view, on its frame, so a `view == '…'` key binding still applies and Escape is still `cancel` (with `[]`).
+/// Tab then goes on to the view's controls.
+#[gpui::test]
+fn the_keyboard_stays_in_the_view_when_its_control_leaves(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "focus-leaves", true);
+    open(&wb, cx, EDITOR);
+    let grid = |key: &str| {
+        Node::new(Element::Table { label: "Rows".into(), columns: vec!["Id".into()], selection: Selection::One, row_actions: Vec::new() })
+            .key(key)
+            .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("r0").child(text("r0")))
+    };
+    render(&wb, cx, EDITOR, &column([grid("grid-1"), button("next", "Next")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("grid-1"));
+    let binding = gpui::KeyBindingContextPredicate::parse(&crate::ext::gpui_when(&format!("view == '{EDITOR}'")).unwrap()).unwrap();
+    let in_view = |cx: &mut VisualTestContext| cx.update(|window, _| binding.depth_of(&window.context_stack()).is_some());
+    assert!(in_view(cx));
+
+    render(&wb, cx, EDITOR, &column([grid("grid-2"), button("next", "Next")]));
+    assert!(in_view(cx), "a view key binding still applies after the table is re-keyed");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":[]}}"#], "Escape still reaches the view");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("grid-2"), "Tab goes on from the frame to the first control");
+
+    // A pane switch: nothing the keyboard was on is left.
+    render(&wb, cx, EDITOR, &column([text("Query"), button("run", "Run")]));
+    assert!(in_view(cx), "a view key binding still applies after a pane switch");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx).len(), 2);
+}
+
 /// In a text or code input, Escape first closes an open completion list (no `cancel`). With nothing to close it is the
 /// view's `cancel` with the field's path, also while the field is disabled (read-only while its query runs).
 #[gpui::test]
