@@ -411,6 +411,9 @@ pub(crate) struct Request<'a> {
     migration: &'a [MigrationStep],
     #[serde(skip)]
     root: Option<&'a str>,
+    /// Runs behind the user's back (SQL suggestions): it shows no progress and leaves the error and status alone.
+    #[serde(skip)]
+    background: bool,
 }
 
 impl<'a> Request<'a> {
@@ -442,6 +445,7 @@ impl<'a> Request<'a> {
             transfer: None,
             migration: &[],
             root: None,
+            background: false,
         }
     }
 
@@ -537,6 +541,11 @@ impl<'a> Request<'a> {
         self
     }
 
+    pub fn background(mut self) -> Self {
+        self.background = true;
+        self
+    }
+
     pub fn transfer(mut self, transfer: crate::transfer::Transfer<'a>, root: &'a str) -> Self {
         self.transfer = Some(transfer);
         self.root = Some(root);
@@ -601,6 +610,7 @@ pub(crate) async fn export_connection_template(ctx: &Context, root: &str, path: 
 }
 
 pub(crate) async fn run_with_outcome(ctx: &Context, source: &Source, request: Request<'_>) -> std::result::Result<Response, RequestFailure> {
+    let _busy = (!request.background).then(|| crate::activity::Busy::start(ctx, request.operation));
     if matches!(request.operation, "apply" | "import-csv" | "import-jsonl") && !source.allows_writes() {
         return Err(Error::Invalid("This connection is configured for read-only access.".into()).into());
     }
@@ -696,6 +706,7 @@ fn server_connection<'a>(profile: &'a Profile, credential: &'a Credential) -> Co
 }
 
 async fn spawn(ctx: &Context, connection: Option<Connection<'_>>, request: Request<'_>, root: Option<&str>) -> std::result::Result<Response, RequestFailure> {
+    let _busy = (!request.background).then(|| crate::activity::Busy::start(ctx, request.operation));
     let command = Command::new(PROGRAM).arg(request.operation);
     let command = if let Some(root) = root { command.cwd(root) } else { command };
     #[derive(Serialize)]

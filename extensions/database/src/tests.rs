@@ -9036,3 +9036,239 @@ fn a_failed_refresh_of_the_same_rows_keeps_them_and_shows_the_error() {
     assert!(output.contains("kept row") && output.contains("Table is unavailable."), "{output}");
     assert!(!output.contains("Couldn't load data"), "{output}");
 }
+
+fn find_node<'a>(node: &'a Value, matches: &dyn Fn(&Value) -> bool) -> Option<&'a Value> {
+    if matches(node) {
+        return Some(node);
+    }
+    node["children"].as_array()?.iter().find_map(|child| find_node(child, matches))
+}
+
+fn table_cells(host: &MockHost) -> Vec<Value> {
+    let tree = host.render(VIEW).unwrap();
+    let table = find_node(&tree, &|node| node["key"].as_str().is_some_and(|key| key.starts_with("grid-"))).expect("a grid table").clone();
+    table["children"].as_array().unwrap().iter().flat_map(|row| row["children"].as_array().unwrap().clone()).collect()
+}
+
+fn busy_starts() -> usize {
+    SESSION.with(|session| session.borrow().busy_starts)
+}
+
+fn set_error(message: &str) {
+    SESSION.with(|session| session.borrow_mut().error = Some(message.into()));
+}
+
+fn shown_error() -> Option<String> {
+    SESSION.with(|session| session.borrow().error.clone())
+}
+
+#[test]
+fn a_picker_does_not_show_busy_or_clear_the_error() {
+    let host = staged_update_fixture(None);
+    set_error("An earlier failure.");
+    let starts = busy_starts();
+    host.answer_pick(&[0]);
+    click(&host, "discard");
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { options, .. } if options.title.as_deref() == Some("Discard 1 staged change?"))));
+    assert_eq!(busy_starts(), starts, "busy never starts while only a picker is open");
+    assert_eq!(shown_error().as_deref(), Some("An earlier failure."));
+    assert!(rendered(&host).contains("An earlier failure."));
+    assert_eq!(workspace(|workspace| workspace.changes.len()), Some(1));
+
+    host.answer_pick(&[]);
+    click(&host, "data-actions");
+    assert_eq!(busy_starts(), starts, "a dismissed action menu runs nothing");
+    assert_eq!(shown_error().as_deref(), Some("An earlier failure."));
+    click(&host, "review-edits");
+    click(&host, "refresh-change-plan");
+    assert_eq!(busy_starts(), starts + 1, "a request shows busy");
+    assert_eq!(shown_error(), None, "and clears the earlier error as it starts");
+}
+
+#[test]
+fn a_second_click_while_a_picker_is_open_is_ignored() {
+    let host = table_browser_fixture(json!({"grid":grid("first")}));
+    let spawns = spawn_count(&host);
+    let picks = host.calls().iter().filter(|call| matches!(call, Call::QuickPick { .. })).count();
+    SESSION.with(|session| session.borrow_mut().acting = true);
+    click(&host, "refresh");
+    click(&host, "data-actions");
+    SESSION.with(|session| session.borrow_mut().acting = false);
+    assert_eq!(spawn_count(&host), spawns, "no request runs while another click is still being handled");
+    assert_eq!(host.calls().iter().filter(|call| matches!(call, Call::QuickPick { .. })).count(), picks);
+}
+
+#[test]
+fn a_selection_while_a_picker_is_open_is_recorded() {
+    let host = two_object_fixture(&["a", "b", "c"]);
+    let key = rendered_table_key(&host);
+    SESSION.with(|session| session.borrow_mut().acting = true);
+    select_row(&host, &key, "1");
+    SESSION.with(|session| session.borrow_mut().acting = false);
+    assert_eq!(selected_data(&host), [1]);
+    assert_eq!(workspace(|workspace| workspace.selection_dropped), Some(false));
+    next_data(&host, keyed_rows(&["a", "b", "c"]));
+    click(&host, "refresh");
+    assert_eq!(rendered_table_key(&host), key, "the selection the host shows was recorded, so the refresh keeps the table");
+}
+
+#[test]
+fn an_error_stays_until_dismissed_or_the_next_operation_runs() {
+    let host = table_browser_fixture(json!({"grid":grid("kept row")}));
+    fail_next_data_load(&host);
+    click(&host, "refresh");
+    assert_eq!(shown_error().as_deref(), Some("Table is unavailable."));
+    click(&host, "toggle-data-find");
+    assert_eq!(shown_error().as_deref(), Some("Table is unavailable."), "an action that runs nothing keeps the error");
+    let output = rendered(&host);
+    assert!(output.contains(r#""key":"dismiss-error""#), "{output}");
+
+    click(&host, "dismiss-error");
+    let output = rendered(&host);
+    assert!(!output.contains("Table is unavailable.") && !output.contains("dismiss-error"), "{output}");
+    assert!(output.contains("kept row"), "{output}");
+
+    fail_next_data_load(&host);
+    click(&host, "refresh");
+    assert_eq!(shown_error().as_deref(), Some("Table is unavailable."));
+    click(&host, "refresh");
+    assert_eq!(shown_error(), None, "the next operation clears the error when it starts");
+    assert!(rendered(&host).contains("kept row"));
+}
+
+#[test]
+fn dismissing_a_load_error_keeps_retry() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    fail_next_data_load(&host);
+    click(&host, "data");
+    click(&host, "dismiss-error");
+    let output = rendered(&host);
+    assert!(!output.contains("Table is unavailable."), "{output}");
+    assert!(output.contains("Couldn't load data") && output.contains(r#""key":"retry-data""#), "{output}");
+    assert!(!output.contains("The error is shown above."), "{output}");
+    click(&host, "retry-data");
+    assert!(!rendered(&host).contains("Couldn't load data"));
+}
+
+#[test]
+fn success_shows_a_check_icon_with_its_text() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    SESSION.with(|session| session.borrow_mut().status = Some("Copied 1 row.".into()));
+    let tree = host.render(VIEW).unwrap();
+    let status = find_node(&tree, &|node| {
+        node["element"]["row"].is_object()
+            && node["children"].as_array().is_some_and(|children| children.iter().any(|child| child["element"]["text"]["text"] == "Copied 1 row."))
+    })
+    .unwrap_or_else(|| panic!("no status row in {tree}"));
+    let children = status["children"].as_array().unwrap();
+    assert_eq!(children[0]["element"]["icon"]["icon"], "circle-check");
+    assert_eq!(children[0]["element"]["icon"]["tone"], "success");
+    assert_eq!(children[1]["element"]["text"]["tone"], "success");
+}
+
+#[test]
+fn progress_names_the_operation() {
+    assert_eq!(activity::progress_label("data"), "Loading rows…");
+    assert_eq!(activity::progress_label("query"), "Running query…");
+    assert_eq!(activity::progress_label("explain"), "Running query…");
+    assert_eq!(activity::progress_label("apply"), "Applying changes…");
+    assert_eq!(activity::progress_label("import-csv"), "Applying changes…");
+    assert_eq!(activity::progress_label("columns"), "Working…");
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.busy = true;
+        session.operation = "query";
+    });
+    let output = rendered(&host);
+    SESSION.with(|session| session.borrow_mut().busy = false);
+    assert!(output.contains(r#""label":"Running query…""#), "{output}");
+}
+
+#[test]
+fn cancel_shows_cancelling_at_once_and_disables_the_button() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    let control = query_control::QueryControl::default();
+    let start = |control: &query_control::QueryControl| {
+        SESSION.with(|session| {
+            let mut session = session.borrow_mut();
+            session.busy = true;
+            session.operation = "query";
+            session.active_query = Some((control.clone(), "Cancel query"));
+        });
+    };
+    start(&control);
+    let cancel_button = |host: &MockHost| {
+        let tree = host.render(VIEW).unwrap();
+        find_node(&tree, &|node| node["key"] == "cancel-query").map(|node| node["element"]["button"].clone())
+    };
+    let button = cancel_button(&host).expect("a cancel button while the query runs");
+    assert_eq!(button["label"], "Cancel query");
+    assert!(button.get("disabled").is_none_or(|disabled| disabled == false));
+
+    let invalidated = host.invalidated().len();
+    click(&host, "cancel-query");
+    assert!(host.invalidated().len() > invalidated, "the view redraws at once");
+    let button = cancel_button(&host).unwrap();
+    assert_eq!(button["label"], "Cancelling…");
+    assert_eq!(button["disabled"], true);
+    assert!(pin_cancelled(&control));
+
+    let control = query_control::QueryControl::default();
+    start(&control);
+    SESSION.with(|session| session.borrow_mut().cancelling = false);
+    host.view_event(VIEW, json!({"cancel":{"path":[]}})).unwrap();
+    assert!(pin_cancelled(&control), "Escape while a query runs cancels it");
+    assert_eq!(cancel_button(&host).unwrap()["label"], "Cancelling…");
+
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.busy = false;
+        session.active_query = None;
+        session.cancelling = false;
+    });
+    set_error("Keep me.");
+    host.view_event(VIEW, json!({"cancel":{"path":[]}})).unwrap();
+    assert_eq!(shown_error().as_deref(), Some("Keep me."), "Escape with nothing running does nothing");
+}
+
+fn pin_cancelled(control: &query_control::QueryControl) -> bool {
+    let mut work = std::pin::pin!(control.clone().run(std::future::pending::<Result<()>>()));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    matches!(work.as_mut().poll(&mut cx), std::task::Poll::Ready(Err(Error::Cancelled)))
+}
+
+#[test]
+fn null_empty_and_the_word_null_render_differently() {
+    let host = table_browser_fixture(json!({"grid":{
+        "columns":["a","b","c"],
+        "rows":[[{"kind":"null","text":""},{"kind":"text","text":""},{"kind":"text","text":"NULL"}]],
+        "more_rows":false,"hidden_columns":0
+    }}));
+    let cells = table_cells(&host);
+    let null = &cells[0];
+    assert!(null["element"]["row"].is_object(), "{null}");
+    let parts = null["children"].as_array().unwrap();
+    assert_eq!(parts[0]["element"]["icon"]["icon"], "circle-slash-2");
+    assert_eq!(parts[0]["element"]["icon"]["label"], "SQL NULL");
+    assert_eq!(parts[0]["element"]["icon"]["tone"], "muted");
+    assert_eq!(parts[1]["element"]["text"], json!({"text":"NULL","tone":"muted"}));
+    assert_eq!(cells[1]["element"]["text"], json!({"text":"‹empty›","tone":"muted"}));
+    assert_eq!(cells[2]["element"]["text"], json!({"text":"NULL"}));
+}
+
+#[test]
+fn an_empty_metadata_cell_is_not_marked_empty() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    driver_response(
+        &host,
+        "columns",
+        json!({"grid":{"columns":["name","default"],"rows":[[{"kind":"text","text":"id"},{"kind":"text","text":""}]],"more_rows":false,"hidden_columns":0}}),
+    );
+    host.answer_pick(&[0]);
+    click(&host, "schema-actions");
+    let cells = table_cells(&host);
+    assert_eq!(cells[0]["element"]["text"], json!({"text":"id"}));
+    assert_eq!(cells[1]["element"]["text"], json!({"text":""}), "an empty default means none, not an empty string");
+}

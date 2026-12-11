@@ -44,7 +44,7 @@ pub(crate) fn render(ctx: &Context, session: &Session, profiles: &[OrganizedProf
         let (noun, them) = if count == 1 { ("change", "it") } else { ("changes", "them") };
         ui::banner(format!("{count} staged {noun}. Apply or discard {them} to browse other tables.")).tone(Tone::Warning)
     }));
-    let contents = work_area(workspace, busy, session.table_key, session.error.is_some());
+    let contents = work_area(workspace, busy, session.table_key, session.failed.then_some(session.error.is_some()));
     root.child(ui::split().child(navigator(ctx, workspace, busy)).child(contents)).into()
 }
 
@@ -249,7 +249,8 @@ fn navigator(ctx: &Context, workspace: &Workspace, busy: bool) -> Column {
     nav
 }
 
-fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: bool) -> Column {
+/// `failed` is `Some(error_shown)` after a failed action.
+fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: Option<bool>) -> Column {
     let object = workspace.object();
     let object_title = || object.map_or_else(|| "Database".into(), |object| label(&object.label()));
     let title = match workspace.pane {
@@ -348,10 +349,19 @@ fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: bool) -> Col
         Pane::Data if object.is_none() && workspace.objects.is_empty() && workspace.object_catalog.is_none() => {
             root.child(ui::empty_state("No tables or views", "Run SQL to create one, or open another database."))
         }
-        Pane::Data if object.is_some() && workspace.grid.is_none() && failed => root.child(
-            ui::empty_state("Couldn't load data", "The error is shown above. Check the connection, then try again.")
+        Pane::Data
+            if object.is_some()
+                && workspace.grid.is_none()
+                && let Some(error_shown) = failed =>
+        {
+            root.child(
+                ui::empty_state(
+                    "Couldn't load data",
+                    if error_shown { "The error is shown above. Check the connection, then try again." } else { "Check the connection, then try again." },
+                )
                 .child(ui::button("retry-data", "Retry").tone(Tone::Accent).disabled(busy)),
-        ),
+            )
+        }
         Pane::Data if object.is_some() => data_view(root, workspace, busy, epoch),
         Pane::Indexes | Pane::Constraints | Pane::Triggers if let Some(grid) = &workspace.grid => object_definitions_view(root, workspace, grid, busy, epoch),
         Pane::Definition if !workspace.definition.is_empty() => root.child(ui::code(clip(&workspace.definition, 16000)).language("sql")),
@@ -442,14 +452,18 @@ fn migration_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64) -
 
 fn feedback(mut root: Column, session: &Session) -> Column {
     if session.busy {
-        let progress = ui::row().gap(1).child(ui::progress("Database operation in progress"));
-        root = root.child(progress.children(session.active_query.as_ref().map(|(_, label)| ui::button("cancel-query", *label))));
+        let progress = ui::row().gap(1).child(ui::progress(crate::activity::progress_label(session.operation)));
+        let cancel = session
+            .active_query
+            .as_ref()
+            .map(|(_, label)| if session.cancelling { ui::button("cancel-query", "Cancelling…").disabled(true) } else { ui::button("cancel-query", *label) });
+        root = root.child(progress.children(cancel));
     }
     if let Some(error) = &session.error {
-        root = root.child(ui::banner(clip(error, 3500)).tone(Tone::Danger));
+        root = root.child(ui::row().gap(1).child(ui::banner(clip(error, 3500)).tone(Tone::Danger)).child(ui::button("dismiss-error", "Dismiss")));
     }
     if let Some(status) = &session.status {
-        root = root.child(ui::text(clip(status, 3500)).tone(Tone::Success));
+        root = root.child(ui::row().gap(1).child(ui::icon("circle-check").tone(Tone::Success)).child(ui::text(clip(status, 3500)).tone(Tone::Success)));
     }
     root
 }
@@ -606,7 +620,7 @@ fn query_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64) -> Co
         root = root.child(inspector);
     }
     let selection = if shown == 0 { ui::Selection::None } else { ui::Selection::Many };
-    projected_grid_view(root, grid, heading, epoch, selection, projection, displayed.as_deref())
+    projected_grid_view(root, grid, heading, epoch, selection, projection, displayed.as_deref(), true)
 }
 
 fn query_cell_inspector(grid: &Grid, row: usize, column: usize, projection: Option<&[usize]>, busy: bool) -> Option<Column> {
@@ -729,7 +743,7 @@ fn data_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64) -> Col
             ui::text(format!("Last count · {count}{matching} {noun}")).tone(Tone::Muted)
         }));
     let selection = if shown == 0 { ui::Selection::None } else { ui::Selection::Many };
-    let root = projected_grid_view(root, grid, "Table data", epoch, selection, projection.as_deref(), displayed.as_deref());
+    let root = projected_grid_view(root, grid, "Table data", epoch, selection, projection.as_deref(), displayed.as_deref(), true);
     root.children(projection.as_ref().is_some_and(Vec::is_empty).then(|| ui::button("reset-columns", "Show all columns").disabled(busy))).child(footer)
 }
 
@@ -814,9 +828,11 @@ fn review(root: Column, workspace: &Workspace, busy: bool) -> Column {
 }
 
 fn grid_view(root: Column, grid: &Grid, title: &str, epoch: u64, selection: ui::Selection) -> Column {
-    projected_grid_view(root, grid, title, epoch, selection, None, None)
+    projected_grid_view(root, grid, title, epoch, selection, None, None, false)
 }
 
+/// `values` marks a grid of stored values (table data, query results), where an empty string is shown as `‹empty›`; in metadata grids an empty cell means "none".
+#[allow(clippy::too_many_arguments)]
 fn projected_grid_view(
     mut root: Column,
     grid: &Grid,
@@ -825,6 +841,7 @@ fn projected_grid_view(
     selection: ui::Selection,
     projection: Option<&[usize]>,
     row_order: Option<&[usize]>,
+    values: bool,
 ) -> Column {
     if grid.columns.is_empty() {
         return root.child(ui::text("No columns returned.").tone(Tone::Muted));
@@ -851,11 +868,15 @@ fn projected_grid_view(
     let indices = row_order.into_iter().flatten().copied().chain(original_order);
     let table = ui::table(format!("grid-{epoch}"), title, columns.clone().map(|(_, name)| label(name))).selection(selection).children(
         indices.filter_map(|index| grid.rows.get(index).map(|cells| (index, cells))).map(|(index, cells)| {
-            ui::row().key(index.to_string()).children(columns.clone().map(|(column, _)| {
-                let Some(cell) = cells.get(column) else { return ui::text("—").tone(Tone::Muted) };
+            ui::row().key(index.to_string()).children(columns.clone().map(|(column, _)| -> ui::Node {
+                let Some(cell) = cells.get(column) else { return ui::text("—").tone(Tone::Muted).into() };
                 match cell.kind {
-                    CellKind::Text | CellKind::Truncated => ui::text(grid_cell_text(cell)),
-                    CellKind::Null | CellKind::Blob => ui::text(grid_cell_text(cell)).tone(Tone::Muted),
+                    CellKind::Text if values && cell.text.is_empty() => ui::text("‹empty›").tone(Tone::Muted).into(),
+                    CellKind::Text | CellKind::Truncated => ui::text(grid_cell_text(cell)).into(),
+                    CellKind::Null => {
+                        ui::row().gap(1).child(ui::icon("circle-slash-2").tone(Tone::Muted).label("SQL NULL")).child(ui::text("NULL").tone(Tone::Muted)).into()
+                    }
+                    CellKind::Blob => ui::text(grid_cell_text(cell)).tone(Tone::Muted).into(),
                 }
             }))
         }),

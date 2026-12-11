@@ -1,3 +1,4 @@
+mod activity;
 mod bulk_update;
 mod change_review;
 mod compat;
@@ -71,8 +72,19 @@ thread_local! {
 struct Session {
     connections: ConnectionSlots,
     busy: bool,
+    acting: bool,
+    cancelling: bool,
+    operation: &'static str,
+    /// No database request has run yet in the current action, so the first one clears the previous error and status.
+    fresh_action: bool,
+    #[cfg(test)]
+    busy_starts: usize,
     error: Option<String>,
+    /// The last action failed. Dismissing the error banner keeps this, so a failed load keeps its Retry.
+    failed: bool,
     status: Option<String>,
+    /// The status was set by the current action, so its requests keep it.
+    status_from_action: bool,
     grid_epoch: u64,
     /// Names the grid table node. It changes only when the rows mean something else (another object, page, filter, sort or result); a re-read of the same rows keeps it so the host keeps scroll, cursor and selection.
     table_key: u64,
@@ -427,35 +439,33 @@ impl Extension for DatabaseManager {
         });
         ctx.on_view_event(VIEW, async |ctx, event| {
             let click = event_key(&event, "click");
-            if click == Some("cancel-query") {
-                if let Some((query, _)) = SESSION.with(|session| session.borrow().active_query.clone()) {
-                    query.cancel();
-                }
+            if click == Some("cancel-query") || event.get("cancel").is_some() {
+                activity::cancel_query(&ctx);
+                return Ok(());
+            }
+            if click == Some("dismiss-error") {
+                activity::dismiss_error(&ctx);
                 return Ok(());
             }
             let report = SESSION.with(|session| {
                 let session = session.borrow();
-                session.diagnostics.as_ref().map(|report| (report.kind, session.busy))
+                session.diagnostics.as_ref().map(|report| (report.kind, session.busy || session.acting))
             });
             if let Some((kind, busy)) = report {
                 match (click, kind) {
                     (Some("close-diagnostics"), _) if !busy => {
-                        SESSION.with(|session| {
-                            let mut session = session.borrow_mut();
-                            session.diagnostics = None;
-                            if kind.refresh_action().is_some() {
-                                session.error = None;
-                            }
-                        });
+                        SESSION.with(|session| session.borrow_mut().diagnostics = None);
                         ctx.invalidate(VIEW);
                     }
                     (Some("refresh-session-activity"), ReportKind::SessionActivity) if !busy => {
-                        let _busy = Busy::start(&ctx);
-                        finish(connection_snapshot(&ctx, "session-activity").await);
+                        if let Some(_acting) = activity::Acting::start(&ctx) {
+                            finish(connection_snapshot(&ctx, "session-activity").await);
+                        }
                     }
                     (Some("refresh-storage-usage"), ReportKind::StorageUsage(_)) if !busy => {
-                        let _busy = Busy::start(&ctx);
-                        finish(connection_snapshot(&ctx, "storage-usage").await);
+                        if let Some(_acting) = activity::Acting::start(&ctx) {
+                            finish(connection_snapshot(&ctx, "storage-usage").await);
+                        }
                     }
                     _ => {}
                 }
@@ -482,15 +492,20 @@ impl Extension for DatabaseManager {
                 }
                 return Ok(());
             }
-            let busy = SESSION.with(|session| session.borrow().busy);
+            let (busy, acting) = SESSION.with(|session| {
+                let session = session.borrow();
+                (session.busy, session.acting)
+            });
+            // While an action is handled (a picker may be open), every other control waits; only a running request drops grid selections.
+            let locked = busy || acting;
             if click == Some("toggle-query-editor") {
-                if !busy && workspace(|workspace| workspace.pane == Pane::Query && workspace.queries.active_mut().toggle_editor()) == Some(true) {
+                if !locked && workspace(|workspace| workspace.pane == Pane::Query && workspace.queries.active_mut().toggle_editor()) == Some(true) {
                     ctx.invalidate(VIEW);
                 }
                 return Ok(());
             }
             if click == Some("toggle-query-result-search") {
-                if !busy
+                if !locked
                     && let Some(filter_cleared) = workspace(|workspace| {
                         (workspace.pane == Pane::Query).then_some(())?;
                         let tab = workspace.queries.active_mut();
@@ -511,7 +526,7 @@ impl Extension for DatabaseManager {
             let submitted = event_key(&event, "submit");
             if let Some(key) = change.or(submitted).filter(|key| key.starts_with("data-find-")) {
                 let path = if change.is_some() { "/change/value/text" } else { "/submit/text" };
-                if !busy
+                if !locked
                     && let Some(value) = event.pointer(path).and_then(Value::as_str)
                     && update_data_find(key, value)
                 {
@@ -521,7 +536,7 @@ impl Extension for DatabaseManager {
             }
             if let Some(key) = change.or(submitted).filter(|key| key.starts_with("query-result-filter-")) {
                 let text_path = if change.is_some() { "/change/value/text" } else { "/submit/text" };
-                if !busy
+                if !locked
                     && let Some(value) = event.pointer(text_path).and_then(Value::as_str)
                     && update_query_result_filter(key, value)
                 {
@@ -531,13 +546,11 @@ impl Extension for DatabaseManager {
             }
             if let Some(grid_key) = event_key(&event, "select") {
                 if grid_key == "database-objects" {
-                    if busy {
-                        return Ok(());
-                    }
                     let object =
                         event.pointer("/select/rows/0").and_then(Value::as_str).and_then(|key| workspace(|workspace| workspace.object_for_row(key)).flatten());
-                    if let Some(object) = object {
-                        let _busy = Busy::start(&ctx);
+                    if let Some(object) = object
+                        && let Some(_acting) = activity::Acting::start(&ctx)
+                    {
                         finish(select_object(&ctx, object).await);
                     }
                     return Ok(());
@@ -607,12 +620,13 @@ impl Extension for DatabaseManager {
                 }
                 return Ok(());
             }
-            if busy {
+            if locked {
                 return Ok(());
             }
             if submitted == Some("object-search") {
-                if let Some(query) = event.pointer("/submit/text").and_then(Value::as_str) {
-                    let _busy = Busy::start(&ctx);
+                if let Some(query) = event.pointer("/submit/text").and_then(Value::as_str)
+                    && let Some(_acting) = activity::Acting::start(&ctx)
+                {
                     finish(search_objects(&ctx, query).await);
                 }
                 return Ok(());
@@ -630,7 +644,7 @@ impl Extension for DatabaseManager {
             {
                 return Ok(());
             }
-            let _busy = Busy::start(&ctx);
+            let Some(_acting) = activity::Acting::start(&ctx) else { return Ok(()) };
             let result = if submit.is_some() {
                 let value = if at_cursor.is_some() { "/submit-at-cursor/text" } else { "/submit/text" };
                 match event.pointer(value).and_then(Value::as_str) {
@@ -691,32 +705,6 @@ impl Extension for DatabaseManager {
 
 codeyard_extension::export!(DatabaseManager);
 
-struct Busy<'a>(&'a Context);
-
-impl<'a> Busy<'a> {
-    fn start(ctx: &'a Context) -> Self {
-        SESSION.with(|session| {
-            let mut session = session.borrow_mut();
-            session.busy = true;
-            session.error = None;
-            session.status = None;
-        });
-        ctx.invalidate(VIEW);
-        Self(ctx)
-    }
-}
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        SESSION.with(|session| {
-            let mut session = session.borrow_mut();
-            session.busy = false;
-            session.active_query = None;
-        });
-        self.0.invalidate(VIEW);
-    }
-}
-
 fn event_key<'a>(event: &'a Value, kind: &str) -> Option<&'a str> {
     let path = event.get(kind)?.get("path")?.as_array()?;
     match path.as_slice() {
@@ -739,8 +727,15 @@ fn query_input_identity(key: &str) -> Option<(u64, u64, u64)> {
     Some((generation.parse().ok()?, tab.parse().ok()?, revision))
 }
 
+/// Show the action's error. Success leaves an earlier error up: only the next database request, or Dismiss, clears it.
 fn finish(result: Result<()>) {
-    SESSION.with(|session| session.borrow_mut().error = result.err().map(|error| error.to_string()));
+    if let Err(error) = result {
+        SESSION.with(|session| {
+            let mut session = session.borrow_mut();
+            session.error = Some(error.to_string());
+            session.failed = true;
+        });
+    }
 }
 
 fn keep_workspace_alive(ctx: &Context) {
@@ -765,7 +760,11 @@ fn keep_workspace_alive(ctx: &Context) {
 }
 
 fn status(message: impl Into<String>) {
-    SESSION.with(|session| session.borrow_mut().status = Some(message.into()));
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.status = Some(message.into());
+        session.status_from_action = session.acting;
+    });
 }
 
 fn workspace<T>(operation: impl FnOnce(&mut Workspace) -> T) -> Option<T> {
@@ -2896,7 +2895,11 @@ fn start_query(ctx: &Context) -> query_control::QueryControl {
 
 fn start_cancellable(ctx: &Context, cancel_label: &'static str) -> query_control::QueryControl {
     let control = query_control::QueryControl::default();
-    SESSION.with(|session| session.borrow_mut().active_query = Some((control.clone(), cancel_label)));
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.active_query = Some((control.clone(), cancel_label));
+        session.cancelling = false;
+    });
     ctx.invalidate(VIEW);
     control
 }
@@ -3072,20 +3075,22 @@ async fn run_editor_command(ctx: &Context, destination: QueryDestination) -> Res
         ctx.notice("Open a connection in Database Manager first.");
         return Ok(());
     }
-    if SESSION.with(|session| session.borrow().busy) {
-        ctx.notice("A database operation is already running.");
-        return Ok(());
-    }
     if workspace(|workspace| workspace.pending_import.is_some()).unwrap_or(false) {
         ctx.notice("Apply or close the import review first.");
         return Ok(());
     }
-    let _busy = Busy::start(ctx);
+    let Some(_acting) = activity::Acting::start(ctx) else {
+        ctx.notice("A database operation is already running.");
+        return Ok(());
+    };
     SESSION.with(|session| session.borrow_mut().diagnostics = None);
     let result = run_editor_sql(ctx, destination).await;
     match &result {
         Ok(()) => {
-            let message = SESSION.with(|session| session.borrow().status.clone());
+            let message = SESSION.with(|session| {
+                let session = session.borrow();
+                session.status.clone().filter(|_| session.status_from_action)
+            });
             ctx.notice(message.as_deref().unwrap_or("Query complete. Results are in Database Manager."));
         }
         Err(error) => ctx.notice(error.to_string()),
