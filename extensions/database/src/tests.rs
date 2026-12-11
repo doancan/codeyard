@@ -7180,6 +7180,7 @@ fn row_apply_blocks_retry_after_an_unknown_commit_until_discard() {
             assert!(output.contains("Commit outcome unknown") && output.contains(sql), "{case}: {output}");
         }
 
+        host.answer_pick(&[1]);
         click(&host, "discard");
         let output = rendered(&host);
         assert!(output.contains("Rows 1–1") && !output.contains("Review (1)") && !output.contains("Commit outcome unknown"), "{case}: {output}");
@@ -7213,6 +7214,58 @@ fn staged_batch_fixture() -> (MockHost, Value) {
     .expect("connected table");
     click(&host, "review-edits");
     (host, changes)
+}
+
+#[test]
+fn discarding_changes_asks_first_and_keeps_them_on_cancel() {
+    let (host, _) = staged_batch_fixture();
+    let staged = || workspace(|workspace| workspace.changes.len()).unwrap();
+    assert_eq!(staged(), 2);
+    host.answer_pick(&[0]);
+    click(&host, "discard");
+    assert_eq!(staged(), 2);
+    assert!(rendered(&host).contains("Staged changes (2)"));
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { items, options }
+        if options.title.as_deref() == Some("Discard 2 staged changes?") && items.last().map(|item| item.label.as_str()) == Some("Discard Changes"))));
+    host.answer_pick(&[1]);
+    click(&host, "discard");
+    assert_eq!(staged(), 0);
+    assert!(!rendered(&host).contains("Staged changes"));
+}
+
+#[test]
+fn discarding_one_change_uses_the_singular() {
+    let (host, changes) = staged_batch_fixture();
+    workspace(|workspace| workspace.changes = serde_json::from_value(json!([changes[0]])).unwrap());
+    host.answer_pick(&[0]);
+    click(&host, "discard");
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { options, .. } if options.title.as_deref() == Some("Discard 1 staged change?"))));
+}
+
+#[test]
+fn discarding_a_row_draft_asks_first() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"},{"schema":"","name":"archive","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":grid("42")}));
+    insert_columns_fixture(&host);
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "enable-edits");
+    host.answer_pick(&[2]).answer_pick(&[0]).answer_input("84").answer_pick(&[]);
+    click(&host, "insert-row");
+    click(&host, "refresh");
+    assert_eq!(inspect_amount_insert_prefill(&host).as_deref(), Some("84"));
+
+    host.answer_pick(&[0]);
+    click(&host, "discard-insert-draft");
+    assert_eq!(inspect_amount_insert_prefill(&host).as_deref(), Some("84"));
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { items, options }
+        if options.title.as_deref() == Some("Discard this row draft?") && items.last().map(|item| item.label.as_str()) == Some("Discard Draft"))));
+    host.answer_pick(&[1]);
+    click(&host, "discard-insert-draft");
+    assert_eq!(inspect_amount_insert_prefill(&host), None);
 }
 
 #[test]
@@ -7493,6 +7546,7 @@ fn insert_drafts_follow_their_table_through_refresh_navigation_and_discard() {
     assert_eq!(inspect_amount_insert_prefill(&host).as_deref(), Some("84"));
 
     let before = spawn_count(&host);
+    host.answer_pick(&[1]);
     click(&host, "discard-insert-draft");
     assert_eq!(spawn_count(&host), before);
     assert_eq!(inspect_amount_insert_prefill(&host), None);

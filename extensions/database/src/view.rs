@@ -769,7 +769,7 @@ fn review(root: Column, workspace: &Workspace, busy: bool) -> Column {
             .child(ui::button("apply", "Review and apply…").tone(Tone::Accent).disabled(busy || workspace.apply_unconfirmed))
             .child(ui::button("refresh-change-plan", "Refresh plan").disabled(busy || workspace.apply_unconfirmed))
             .child(ui::button("remove-staged-change", "Remove staged change…").disabled(busy || workspace.apply_unconfirmed))
-            .child(ui::button("discard", "Discard staged edits").disabled(busy)),
+            .child(ui::button("discard", "Discard staged edits").tone(Tone::Danger).disabled(busy)),
     )
 }
 

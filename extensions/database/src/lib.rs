@@ -1080,6 +1080,9 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
         Some("insert-row") => insert_row(ctx).await?,
         Some("duplicate-row") => duplicate_row(ctx).await?,
         Some("discard-insert-draft") => {
+            if !confirmed(ctx, "Discard this row draft?".into(), "Discard Draft").await? {
+                return Ok(());
+            }
             workspace(|workspace| {
                 if workspace.pane == Pane::Data
                     && let Some(object) = workspace.object().cloned()
@@ -1093,6 +1096,11 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
         Some("delete-multiple-rows") => stage_selected_rows(ctx, BatchRowAction::Delete).await?,
         Some("update-multiple-rows") => stage_selected_rows(ctx, BatchRowAction::Update).await?,
         Some("discard") => {
+            let count = workspace(|workspace| workspace.changes.len()).unwrap_or(0);
+            let noun = if count == 1 { "change" } else { "changes" };
+            if !confirmed(ctx, format!("Discard {count} staged {noun}?"), "Discard Changes").await? {
+                return Ok(());
+            }
             workspace(Workspace::clear_changes);
             show(ctx, Pane::Data).await?;
         }
