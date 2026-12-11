@@ -1259,3 +1259,21 @@ fn width_is_clamped_and_remembered(cx: &mut TestAppContext) {
     reload(cx);
     assert_eq!(width(cx), 360., "a saved value out of range reads back within it");
 }
+
+#[gpui::test]
+fn a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-ring-a", "rail-ring-b"]);
+    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, _| wb.rail_ring_shown(window)).unwrap();
+    let at = row_at(&mut visual, w[0]);
+    visual.simulate_click(at, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(list_state(w[0], cx).1, "a click gives the list the keyboard");
+    assert!(!ring(cx), "but a pointer click draws no ring");
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    assert!(ring(cx), "a key in the list shows where its cursor is");
+    let header = visual.debug_bounds("rail-group-0").expect("the group header is drawn").center();
+    visual.simulate_click(header, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "the next click hides it again");
+}

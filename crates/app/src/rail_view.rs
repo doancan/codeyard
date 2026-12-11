@@ -227,9 +227,8 @@ impl Workbench {
         let drops = DropCtx::new(folders.clone(), &projects);
         // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).
         let items = walk_items(&lines, &projects);
-        let focused = self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window));
         let cursor = self.chrome.rail.cursor.clone().filter(|c| items.contains(c)).unwrap_or(RailItem::Project(me));
-        let ring = focused.then_some(cursor);
+        let ring = self.rail_ring_shown(window).then_some(cursor);
         let mut rows = Vec::with_capacity(projects.len() + 4);
         for (at, line) in lines.into_iter().enumerate() {
             let (element, item, label, expanded) = match line {

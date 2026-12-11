@@ -385,6 +385,7 @@ impl Workbench {
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
         cx.listener(move |this, _: &A, window, cx| {
             if this.rail_has_keys(window) {
+                this.chrome.rail.keyboard = true;
                 f(this, window, cx);
             } else {
                 cx.propagate();
@@ -392,9 +393,15 @@ impl Workbench {
         })
     }
 
+    /// Whether the list draws its focus ring on the cursor's item.
+    pub(super) fn rail_ring_shown(&self, window: &Window) -> bool {
+        self.chrome.rail.keyboard && self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
+    }
+
     /// `list` (the list's lines) as a keyboard list: it takes the focus, scrolls with the cursor and runs the keys.
     pub(super) fn rail_keys(&mut self, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         list.track_focus(&self.rail_focus(cx))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.chrome.rail.keyboard = false))
             .track_scroll(&self.chrome.rail.scroll)
             .key_context(format!("{ROW_LIST} {PROJECT_LIST}").as_str())
             .on_action(Self::on_list_key::<RowPrevious>(cx, |this, window, cx| this.rail_cursor_step(Step::By(-1), window, cx)))
@@ -552,6 +559,7 @@ impl Workbench {
             self.flip_projects(cx);
         }
         self.chrome.rail.cursor = Some(RailItem::Project(window.window_handle().window_id()));
+        self.chrome.rail.keyboard = true;
         let focus = self.rail_focus(cx);
         window.focus(&focus);
         cx.notify();
