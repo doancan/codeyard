@@ -217,6 +217,7 @@ registry! {
     "remote.connectWsl" => wb::RemoteWsl,
     "workbench.showRemote" => wb::ShowRemote,
     "remote.connectSsh" => wb::ConnectToSshHost,
+    "remote.openFolderOnHost" => wb::OpenFolderOnHost,
     "workbench.showSourceControl" => wb::ShowScm,
     "workbench.showRemoteExplorer" => wb::ShowRemoteExplorer,
     "workbench.showRunAndDebug" => wb::ShowRunAndDebug,

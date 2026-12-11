@@ -111,6 +111,8 @@ pub(in crate::workbench) enum RailCmd {
     Fold,
     DeleteFolder,
     OpenFolder,
+    /// The folder picker on the SSH host of the project the menu is on (this one for the header's "+").
+    OpenFolderOnHost,
     ConnectSsh,
     CloneRepo,
     /// Opens the three modes.
@@ -142,6 +144,7 @@ impl RailCmd {
             (Fold, _) => Box::new(FoldProjectGroup),
             (DeleteFolder, _) => Box::new(DeleteProjectFolder),
             (OpenFolder, _) => Box::new(super::super::OpenFolder),
+            (OpenFolderOnHost, _) => Box::new(super::super::OpenFolderOnHost),
             (ConnectSsh, _) => Box::new(super::super::ConnectToSshHost),
             (CloneRepo, _) => Box::new(CloneRepository),
             (Notifications | Mode(_), _) => Box::new(ProjectNotifications),
@@ -160,19 +163,29 @@ fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") { t("Reveal in Finder") } else { t("Reveal in File Manager") }
 }
 
-/// A project's menu. A window without a folder has nothing to move, copy or reveal; an SSH project nothing to reveal here.
+/// "Open Folder on <host>…".
+fn on_host_label(host: &str) -> String {
+    tf("Open Folder on {}…", &[&host])
+}
+
+/// A project's menu. A window without a folder has nothing to move, copy or reveal; an SSH project nothing to reveal here, and
+/// while it is connected, another folder of its host to open.
 pub(in crate::workbench) fn project_menu(project: &Project, _folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
     let keyed = project.key.is_some();
-    vec![
-        (MenuItem::new(t("Switch to Project")), RailCmd::Switch),
-        (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
-        (MenuItem::new(t("Copy Path")).enabled(keyed), RailCmd::CopyPath),
-        (submenu(t("Move to Folder")).enabled(keyed).separator(), RailCmd::MoveToFolder),
-        (MenuItem::new(t("Move Up")).enabled(keyed), RailCmd::MoveUp),
-        (MenuItem::new(t("Move Down")).enabled(keyed), RailCmd::MoveDown),
-        (submenu(t("Notify When Waiting")).enabled(keyed).separator(), RailCmd::NotifyWhenWaiting),
-        (MenuItem::new(t("Close Project")).separator(), RailCmd::Close),
-    ]
+    let on_host = project.host.as_deref().filter(|_| project.link.is_none());
+    vec![(MenuItem::new(t("Switch to Project")), RailCmd::Switch)]
+        .into_iter()
+        .chain(on_host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost)))
+        .chain([
+            (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
+            (MenuItem::new(t("Copy Path")).enabled(keyed), RailCmd::CopyPath),
+            (submenu(t("Move to Folder")).enabled(keyed).separator(), RailCmd::MoveToFolder),
+            (MenuItem::new(t("Move Up")).enabled(keyed), RailCmd::MoveUp),
+            (MenuItem::new(t("Move Down")).enabled(keyed), RailCmd::MoveDown),
+            (submenu(t("Notify When Waiting")).enabled(keyed).separator(), RailCmd::NotifyWhenWaiting),
+            (MenuItem::new(t("Close Project")).separator(), RailCmd::Close),
+        ])
+        .collect()
 }
 
 /// *Move to Folder ▸*: the folders (the project's own checked), a new one, back to its host's group.
@@ -212,13 +225,16 @@ pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders) 
     ]
 }
 
-/// The header's "+".
-pub(in crate::workbench) fn plus_menu() -> Vec<(MenuItem, RailCmd)> {
-    vec![
-        (MenuItem::new(t("Open Folder…")), RailCmd::OpenFolder),
-        (MenuItem::new(t("Connect to SSH Host…")), RailCmd::ConnectSsh),
-        (MenuItem::new(t("Clone Git Repository…")), RailCmd::CloneRepo),
-    ]
+/// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
+pub(in crate::workbench) fn plus_menu(host: Option<&str>) -> Vec<(MenuItem, RailCmd)> {
+    host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost))
+        .into_iter()
+        .chain([
+            (MenuItem::new(t("Open Folder…")), RailCmd::OpenFolder),
+            (MenuItem::new(t("Connect to SSH Host…")), RailCmd::ConnectSsh),
+            (MenuItem::new(t("Clone Git Repository…")), RailCmd::CloneRepo),
+        ])
+        .collect()
 }
 
 /// The header's "…".
@@ -530,6 +546,19 @@ impl Workbench {
                 }
             }
             RailCmd::OpenFolder => self.rail_open_folder(window, cx),
+            RailCmd::OpenFolderOnHost => match project {
+                // Another project's row: that project comes forward and its picker opens there.
+                Some(p) if p.id != window.window_handle().window_id() => {
+                    let id = p.id;
+                    self.switch_to_project(id, window, cx);
+                    cx.defer(move |cx| {
+                        if let Some(handle) = Self::rail_handle(id, cx) {
+                            handle.update(cx, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).ok();
+                        }
+                    });
+                }
+                _ => self.open_folder_on_host(&OpenFolderOnHost, window, cx),
+            },
             // The palette's own commands: the same thing, by the same path.
             RailCmd::ConnectSsh | RailCmd::CloneRepo | RailCmd::ReopenLast | RailCmd::FoldAll | RailCmd::UnfoldAll => {
                 window.dispatch_action(cmd.palette_action(&on), cx)

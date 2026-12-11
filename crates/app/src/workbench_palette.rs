@@ -350,6 +350,7 @@ impl Workbench {
             Command::action("View: Files", ShowExplorer),
             Command::action("Remote: Connect to Host or Switch Workspace…", ShowRemote),
             Command::action("Remote: Connect to SSH Host…", ConnectToSshHost),
+            Command::action("Remote: Open Folder on This SSH Host…", OpenFolderOnHost),
             Command::action("Theme: Pick Color Theme…", SelectTheme),
             Command::action("Theme: Pick File Icon Theme…", SelectIconTheme),
             Command::action("Remote: Add SSH Host…", AddSshHost),

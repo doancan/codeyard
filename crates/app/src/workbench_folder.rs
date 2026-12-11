@@ -14,6 +14,20 @@ use host::Host;
 /// At most this many folders are shown in the list.
 const MAX_DIRS: usize = 200;
 
+/// Per SSH host, the folder whose subfolders were listed when a folder was last opened there: the next folder picker on that
+/// host starts there (the siblings of the folder opened are one step away).
+#[derive(Default)]
+struct LastBrowsed(std::collections::HashMap<String, String>);
+impl gpui::Global for LastBrowsed {}
+
+/// Where a folder picker on `alias` starts: the folder last browsed there, else the parent of `root` (the folder open now), else
+/// `home`; always ending in "/".
+pub fn picker_start(last: Option<&str>, root: Option<&str>, home: &str) -> String {
+    let parent = root.map(|r| r.trim_end_matches('/')).and_then(|r| r.rsplit_once('/')).map(|(up, _)| if up.is_empty() { "/" } else { up });
+    let start = last.or(parent).unwrap_or(home);
+    format!("{}/", start.trim_end_matches('/'))
+}
+
 /// Split the typed path into (dir, prefix): dir ends with "/", prefix is the last segment.
 /// "~" is the home directory; a relative path is relative to home.
 pub fn split_query(query: &str, home: &str) -> (String, String) {
@@ -60,10 +74,21 @@ impl Workbench {
         self.pick_remote_folder(false, window, cx);
     }
 
-    /// The host this window is on was chosen again to connect to: the folder picked opens as a project of its own next to this
-    /// one, as a folder of another host does.
+    /// The host this window is on was chosen again to connect to (or *Open Folder on <host>…*): the folder picked opens as a
+    /// project of its own next to this one, on the same host over the same connection.
     pub(super) fn open_remote_folder_as_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick_remote_folder(true, window, cx);
+    }
+
+    /// "Open Folder on <host>…" (the projects list's "+" and an SSH project's menu, *Remote: Open Folder on This SSH Host…*):
+    /// the folder picker on this project's host, no host to choose and no new connection; the folder chosen opens as a project
+    /// of its own in this window's list.
+    pub(super) fn open_folder_on_host(&mut self, _: &super::OpenFolderOnHost, window: &mut Window, cx: &mut Context<Self>) {
+        if self.host_alias().is_none() {
+            self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("This project is not on a connected SSH host.").into()));
+            return cx.notify();
+        }
+        self.open_remote_folder_as_project(window, cx);
     }
 
     fn pick_remote_folder(&mut self, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -73,8 +98,8 @@ impl Workbench {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);
         }
-        let start = self.root(cx).unwrap_or_else(|| self.remote.host.info().home.clone());
-        let start = format!("{}/", start.trim_end_matches('/'));
+        let last = self.conn_alias().and_then(|alias| cx.try_global::<LastBrowsed>().and_then(|l| l.0.get(&alias).cloned()));
+        let start = picker_start(last.as_deref(), self.root(cx).as_deref(), &self.remote.host.info().home);
         let message = crate::i18n::tf("Open a folder on {}", &[&self.remote.host.label()]);
         let picker = cx.new(|cx| {
             Picker::new(
@@ -126,18 +151,27 @@ impl Workbench {
                 let q = q.clone();
                 self.list_remote_dirs(q, cx);
             }
-            // Picking a subfolder descends into it: the path becomes "dir/name/" and the list refreshes.
-            PickerEvent::Confirm(Pick::Item { index, .. }) => {
+            // Tab completes the typed path with the subfolder under the cursor: the path becomes "dir/name/" and the list refreshes.
+            PickerEvent::Complete(Pick::Item { index, .. }) => {
                 if let Some(name) = names.get(*index) {
                     let next = format!("{dir}{name}/");
                     picker.clone().update(cx, |p, cx| p.set_query(next, cx));
                 }
             }
+            // A subfolder picked (Enter or a click): after a partial name ("/mess-apps/er") it is the folder meant, and opens;
+            // at a folder's end ("/mess-apps/") it is descended into, as Tab does.
+            PickerEvent::Confirm(Pick::Item { index, .. }) => {
+                let Some(name) = names.get(*index).cloned() else { return true };
+                let (dir, new_project) = (dir.clone(), *new_project);
+                if picker.read(cx).query().ends_with('/') {
+                    picker.clone().update(cx, |p, cx| p.set_query(format!("{dir}{name}/"), cx));
+                } else {
+                    self.open_picked(dir.clone(), format!("{dir}{name}"), new_project, window, cx);
+                }
+            }
             PickerEvent::Confirm(Pick::Input) => {
-                let (typed, new_project) = (picker.read(cx).query().to_string(), *new_project);
-                self.chrome.rail.opened_by = None;
-                self.close_overlay(window, cx);
-                self.open_remote_path(typed, new_project, window, cx);
+                let (typed, new_project, dir) = (picker.read(cx).query().to_string(), *new_project, dir.clone());
+                self.open_picked(dir, typed, new_project, window, cx);
             }
             PickerEvent::Dismiss => {
                 self.close_overlay(window, cx);
@@ -147,6 +181,16 @@ impl Workbench {
             _ => {}
         }
         true
+    }
+
+    /// Open `path` from the picker, whose list showed `dir`: the next picker on this host starts at `dir`.
+    fn open_picked(&mut self, dir: String, path: String, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(alias) = self.conn_alias().filter(|_| !dir.is_empty()) {
+            cx.default_global::<LastBrowsed>().0.insert(alias, dir);
+        }
+        self.chrome.rail.opened_by = None;
+        self.close_overlay(window, cx);
+        self.open_remote_path(path, new_project, window, cx);
     }
 
     /// Validate the typed path (is it a folder, is it readable) and make it the root.
@@ -629,5 +673,13 @@ mod tests {
         assert_eq!(subdirs(&host, &d, ".").unwrap(), [".hidden"], "a dot shows hidden folders");
         assert!(subdirs(&host, &format!("{d}missing/"), "").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_folder_picker_starts_where_the_last_one_was_else_at_the_open_folders_parent() {
+        assert_eq!(picker_start(Some("/mess-apps"), Some("/mess"), "/home/me"), "/mess-apps/");
+        assert_eq!(picker_start(None, Some("/mess-apps/erp/"), "/home/me"), "/mess-apps/");
+        assert_eq!(picker_start(None, Some("/mess"), "/home/me"), "/", "the parent of a folder at the root is the root");
+        assert_eq!(picker_start(None, None, "/home/me"), "/home/me/");
     }
 }

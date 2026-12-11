@@ -2489,11 +2489,18 @@ a folder, closes again and the project you came from is back.
   Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
-- The list's header has *New Folder* (folder icon), *+* (*Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
+- The list's header has *New Folder* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
+  SSH host, then *Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
   `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row closes that project where
   it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
-- Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Reveal in Finder*, *Copy
+- **Another folder on the same server.** Working in `/mess` on `mess-d` and want `erp` next to it (`/mess-apps/erp`)? *+ ▸ Open
+  Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
+  that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
+  host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
+  its own in this window's list, on the same host, with a terminal.
+- Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
+  SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Folder ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
   the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Fold*, *Move Up / Down*.
   Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
@@ -3588,9 +3595,10 @@ status/logs, Dev Container creation, rebuild and cancellation are described in
 
 Uses your system `ssh` and `~/.ssh/config`. Pick a host in the workspace switcher (⌃R) or type a name.
 The last remote folder only opens again at start if `"window.startup"` is `"continue"`. After connecting, a folder prompt opens:
-type a path (`~` is your home folder), pick sub-folders from the list to step into them, and press
-Enter on the first row to open the typed path. Esc keeps the home folder. `⌘O` opens the same prompt
-on a remote host.
+type a path (`~` is your home folder), pick sub-folders from the list to step into them (Tab steps into the one under the cursor),
+and press Enter on the first row to open the typed path. After a partial name (`/mess-apps/er`) the first matching folder is under
+the cursor, so Enter opens it. The prompt starts where you last opened a folder on that host, else at the parent of the folder
+open. Esc keeps the window without a folder. `⌘O` opens the same prompt on a remote host.
 
 On first connect a static agent (about 1.5 MB) is
 copied to `~/.cache/codeyard/` on the server (SHA-256 checked). Passwords, key passphrases,

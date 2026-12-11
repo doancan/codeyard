@@ -985,7 +985,9 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Project(p.id), mute_choices(Mute::Default)),
         (RailItem::Folder(id), folder_menu(&folder)),
         (RailItem::Host(None), host_menu(&None, &folders)),
-        (RailItem::Header, plus_menu()),
+        (RailItem::Header, plus_menu(None)),
+        (RailItem::Header, plus_menu(Some("box"))),
+        (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), ..p.clone() }, &folders)),
         (RailItem::Header, more_menu()),
         (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
     ];
@@ -1523,4 +1525,67 @@ fn the_bell_counts_its_own_list_and_a_banner_of_another_set_shows_it_where_it_is
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(b.window_id()), "b comes forward");
     assert_ne!(b.read_with(cx, |wb, _| wb.chrome.sidebar_w).unwrap(), a_frame + 17., "not as a switch inside a's list (no layout taken)");
+}
+
+/// Connected to mess-d in /mess, the person wants erp, a sibling of /mess, on the same server: the list's "+" offers *Open
+/// Folder on mess-d…*, whose picker opens on that host at /mess's parent; a few letters and Enter open erp (the first match,
+/// not the partial path) as a project of its own in this window's list, on the same host. The next picker on that host starts
+/// where this one was; Tab completes a partial name. A local project's "+" has no such entry.
+#[gpui::test]
+fn open_folder_on_host_opens_a_sibling_on_the_same_host_in_this_list(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let alias = "mess-d";
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("rail-on-host"));
+    for d in ["mess", "erp", "hr"] {
+        std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
+    }
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    assert!(!plus_menu(None).iter().any(|(_, cmd)| *cmd == RailCmd::OpenFolderOnHost), "a local project's + has no host entry");
+    assert_eq!(plus_menu(Some(alias))[0].0.label, tf("Open Folder on {}…", &[&alias]));
+    let first = window_on(cx, alias, &format!("{base}/mess"));
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    let query = |cx: &mut VisualTestContext| first.read_with(cx, |wb, cx| wb.overlay_query(cx)).unwrap();
+    let wait_for = |cx: &mut VisualTestContext, label: &str| {
+        let start = std::time::Instant::now();
+        while !first.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().unwrap_or_default().iter().any(|l| l == label) {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "{label} listed");
+            cx.executor().advance_clock(std::time::Duration::from_millis(150));
+            cx.run_until_parked();
+        }
+    };
+    first
+        .update(&mut visual, |wb, window, cx| {
+            wb.chrome.rail.menu_on = Some((RailItem::Header, gpui::point(px(10.), px(10.))));
+            wb.run_rail_menu(RailCmd::OpenFolderOnHost, window, cx);
+        })
+        .unwrap();
+    visual.run_until_parked();
+    assert_eq!(query(&mut visual).as_deref(), Some(&*format!("{base}/")), "the picker starts at the parent of /mess");
+    first.update(&mut visual, |wb, _, cx| wb.overlay.as_ref().unwrap().picker.update(cx, |p, cx| p.set_query(format!("{base}/er"), cx))).unwrap();
+    wait_for(&mut visual, "erp/");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let windows: Vec<_> = visual.update(|_, cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    assert_eq!(windows.len(), 2, "a project of its own");
+    let erp = windows.into_iter().find(|w| *w != first).unwrap();
+    assert_eq!(erp.read_with(&visual, |wb, cx| wb.workspace_key(cx)).unwrap(), Some((Some(alias.to_string()), format!("{base}/erp"))));
+    assert_eq!(first.read_with(&visual, |wb, cx| wb.root(cx)).unwrap(), Some(format!("{base}/mess")), "/mess stays");
+    assert_eq!(ids(first, &mut visual), [first.window_id(), erp.window_id()], "in this window's list");
+
+    // From erp's own "+": the picker starts where the last one on mess-d was; Tab completes "h" to "hr/".
+    erp.update(&mut visual, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).unwrap();
+    let mut on_erp = VisualTestContext::from_window(erp.into(), &visual);
+    on_erp.run_until_parked();
+    let query = |cx: &mut VisualTestContext| erp.read_with(cx, |wb, cx| wb.overlay_query(cx)).unwrap();
+    assert_eq!(query(&mut on_erp).as_deref(), Some(&*format!("{base}/")), "where the last picker on mess-d was");
+    erp.update(&mut on_erp, |wb, _, cx| wb.overlay.as_ref().unwrap().picker.update(cx, |p, cx| p.set_query(format!("{base}/h"), cx))).unwrap();
+    let start = std::time::Instant::now();
+    while !erp.read_with(&on_erp, |wb, cx| wb.overlay_labels(cx)).unwrap().unwrap_or_default().iter().any(|l| l == "hr/") {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "hr/ listed");
+        on_erp.executor().advance_clock(std::time::Duration::from_millis(150));
+        on_erp.run_until_parked();
+    }
+    on_erp.simulate_keystrokes("tab");
+    on_erp.run_until_parked();
+    assert_eq!(query(&mut on_erp).as_deref(), Some(&*format!("{base}/hr/")), "Tab completes the folder under the cursor");
 }

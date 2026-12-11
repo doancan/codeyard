@@ -323,7 +323,8 @@ impl Workbench {
     fn open_header_menu(&mut self, plus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let key = if plus { "add" } else { "more" };
         let at = crate::a11y_controls::bounds_of(cx, window, SURFACE, key).map_or_else(|| gpui::point(px(0.), px(0.)), |b| b.bottom_left());
-        self.show_rail_menu(if plus { plus_menu() } else { more_menu() }, RailItem::Header, at, window, cx);
+        let menu = if plus { plus_menu(self.host_alias().as_deref()) } else { more_menu() };
+        self.show_rail_menu(menu, RailItem::Header, at, window, cx);
     }
 
     /// What every header and row of the list shares: the focus ring while the cursor is on it, a right click that opens its

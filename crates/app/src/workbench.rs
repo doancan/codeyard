@@ -340,6 +340,7 @@ actions!(
         ShowExplorer,
         ShowRemote,
         ConnectToSshHost,
+        OpenFolderOnHost,
         CloseEditor,
         Quit,
         SelectTheme,

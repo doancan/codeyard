@@ -122,6 +122,8 @@ pub enum PickerEvent {
     Dismiss,
     /// Active source is `Remote` and the query changed (prefix stripped, trimmed).
     Query(String),
+    /// Tab in a folder input (`Source::Dirs`): complete the typed path with the row under the cursor.
+    Complete(Pick),
 }
 
 /// What the accessibility tree (a11y.rs) shows of a picker.
@@ -352,16 +354,32 @@ impl Picker {
         }
     }
 
-    /// Subfolder list for the folder input (and the status shown when empty).
+    /// Subfolder list for the folder input (and the status shown when empty). While the last part of the typed path is a
+    /// partial name that folders match, the first match is under the cursor (Enter opens it, Tab completes it), not the
+    /// literal partial path.
     pub fn set_dirs(&mut self, new_items: Vec<PickItem>, new_status: impl Into<SharedString>, cx: &mut Context<Self>) {
         let keep = self.selected;
+        let partial = !self.query.ends_with('/') && !self.query.trim().is_empty() && !new_items.is_empty();
         if let Some(Source::Dirs { items, status }) = self.sources.first_mut() {
             *items = new_items;
             *status = new_status.into();
             self.refilter();
-            self.selected = keep.min(self.rows.len().saturating_sub(1));
+            self.selected = if partial { 1.min(self.rows.len().saturating_sub(1)) } else { keep.min(self.rows.len().saturating_sub(1)) };
             cx.notify();
         }
+    }
+
+    /// Tab in a folder input: the row under the cursor completes the typed path (`PickerEvent::Complete`).
+    fn complete_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform || modifiers.function || modifiers.shift {
+            return;
+        }
+        if let Some(pick) = self.rows.get(self.selected).and_then(|r| r.pick) {
+            cx.emit(PickerEvent::Complete(pick));
+        }
+        window.prevent_default();
+        cx.stop_propagation();
     }
 
     /// The program changes the query (descending into a folder, completion); a `Query` event goes out.
@@ -969,6 +987,7 @@ impl Render for Picker {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .when(many, |d| d.on_key_down(cx.listener(Self::toggle_key)))
+            .when(matches!(self.sources.first(), Some(Source::Dirs { .. })), |d| d.on_key_down(cx.listener(Self::complete_key)))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(|this, _: &PickLeft, _, cx| this.move_query(QueryMove::Left, false, cx)))

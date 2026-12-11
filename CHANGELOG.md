@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: each window has a list of its own. *New Window* (⇧⌘N), the Dock's *Open Folder…* and Remote Explorer's *Connect in New Window* open a window beside the one in front (which stays on screen) with an empty list; projects opened from a window join its list. Next/Previous Project, the title bar's bell, closing a project and *Go to Project…* stay within the list; a folder already open anywhere is shown where it is, never opened twice; a banner of another window's project brings that window forward. Quitting and an update restart bring back every window's list as it was.
 - Projects: with `window.restoreSession` on, a start brings back the projects that were open whatever their number (one project too), with the one you were in in front.
 - Projects: a new project whose SSH connection fails, or whose folder picker is closed before a folder is chosen, closes again and the project you came from is back, with the reason.
+- SSH: *Open Folder on <host>…* in the projects list's *+* (while the project in front is on a connected host), in an SSH project's row menu and as *Remote: Open Folder on This SSH Host…*: the folder picker on that host over the existing connection, at the open folder's parent; the folder chosen opens as a project of its own in this window's list on the same host, with a terminal.
+- SSH folder picker: Tab steps into the folder under the cursor; after a partial name Enter opens the first matching folder instead of failing on the partial path; it starts where you last opened a folder on that host, else at the open folder's parent.
 
 ## [0.15.0] - 2026-12-10
 
