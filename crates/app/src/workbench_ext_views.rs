@@ -81,8 +81,6 @@ pub(super) struct HostedView {
     /// The view's frame, never a Tab stop: the keyboard lands here when the control that had it leaves the tree (a
     /// pane switch, a re-keyed table), so the view's key bindings and Escape keep reaching the view.
     pub(super) root: FocusHandle,
-    /// Its extension was built for API 1.4 or later, which added the `cancel` event: an older one never gets it.
-    takes_cancel: bool,
     /// The keyboard row of each list, table and tree.
     pub(super) cursor: HashMap<KeyPath, usize>,
     /// The row of each table that was last clicked plainly: Shift+click selects from it.
@@ -101,17 +99,9 @@ pub(super) struct HostedView {
     pub(super) last_ops: usize,
 }
 
-/// Whether extension `id` was built for API 1.4 or later (its component names that API), so it knows `cancel`.
-fn built_for_cancel(id: &str) -> bool {
-    let reg = crate::ext::current();
-    let Some(active) = reg.active.iter().find(|e| e.id() == id) else { return false };
-    std::fs::read(active.file(ext_pkg::COMPONENT)).ok().and_then(|wasm| ext_pkg::built_against(&wasm)).is_some_and(|v| v >= ext_api::Version(1, 4, 0))
-}
-
 impl HostedView {
     fn new(decl: Declared, cx: &mut App) -> Self {
         HostedView {
-            takes_cancel: built_for_cancel(&decl.extension),
             decl,
             root: cx.focus_handle(),
             tree: None,
@@ -194,6 +184,9 @@ pub(super) struct ViewsState {
     pub(super) row_menu: Option<super::ext_ui_glue::RowMenu>,
     /// Rows the last frame built per row container (tests: only the visible ones).
     pub(super) built_rows: HashMap<KeyPath, usize>,
+    /// Whether a component (by file and modification time) was built for API 1.4 or later, which added `cancel`. Looked
+    /// up on each Escape, so an extension updated while its view is open is read as it is now.
+    takes_cancel: HashMap<(std::path::PathBuf, Option<std::time::SystemTime>), bool>,
     /// Tests: requests and events are recorded, not sent.
     #[cfg(test)]
     pub(super) offline: bool,
@@ -608,13 +601,24 @@ impl Workbench {
     /// one too: Run while busy), or `[]` when the keyboard is in the view but on none of its controls. Only to an
     /// extension built for API 1.4 or later; false (Escape goes on) for an older one.
     pub(super) fn ext_view_cancel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(h) = self.ext_view(id) else { return false };
-        if !h.takes_cancel {
+        let Some(extension) = self.ext_view(id).map(|h| h.decl.extension.clone()) else { return false };
+        if !self.ext_takes_cancel(&extension) {
             return false;
         }
+        let Some(h) = self.ext_view(id) else { return false };
         let path = h.focus.iter().find(|(_, f)| f.is_focused(window)).map(|(p, _)| p.clone()).unwrap_or_default();
         self.send_ext_view_event(id, UiEvent::Cancel { path }, window, cx);
         true
+    }
+
+    /// Whether extension `id`, as installed now, was built for API 1.4 or later (its component names that API).
+    fn ext_takes_cancel(&mut self, id: &str) -> bool {
+        let reg = crate::ext::current();
+        let Some(active) = reg.active.iter().find(|e| e.id() == id) else { return false };
+        let file = active.file(ext_pkg::COMPONENT);
+        let key = (file.clone(), std::fs::metadata(&file).and_then(|m| m.modified()).ok());
+        let built_for_1_4 = || std::fs::read(&file).ok().and_then(|wasm| ext_pkg::built_against(&wasm)).is_some_and(|v| v >= ext_api::Version(1, 4, 0));
+        *self.cfg.exts.views.takes_cancel.entry(key).or_insert_with(built_for_1_4)
     }
 
     pub(super) fn ext_view_choose(&mut self, id: &str, path: KeyPath, choice: Key, window: &mut Window, cx: &mut Context<Self>) {

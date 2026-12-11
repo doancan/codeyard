@@ -113,16 +113,15 @@ pub(super) async fn ask_address(ctx: &Context, engine: Engine, value: Option<Str
 }
 
 /// `text` with any password taken out of its user part (`alice:secret@host` becomes `alice@host`), in the short form or a
-/// URL, so a refused address is never put back on screen with a password in it. A password may hold anything, whitespace,
-/// `/`, `?`, `#`, `:` and `@` included, so everything from the first `:` of the user part (before the first `@`) up to the
-/// last `@` goes: what follows the last `@` is the host. Without a `:` before the first `@` there is no password.
+/// URL, so a refused address is never put back on screen with a password in it. What follows the last `@` is the host;
+/// before it, the user name runs to the first `:` (it may hold `@` itself, as `user@server` does) and the password is the
+/// rest, whatever it holds (whitespace, `/`, `?`, `#`, `:`, `@`). Without a `:` before the last `@` there is no password.
+/// An odd address may lose more than its password, never less.
 pub(crate) fn without_password(text: &str) -> String {
     let start = text.find("://").map_or(0, |scheme| scheme + 3);
     let rest = &text[start..];
-    let (Some(colon), Some(first_at), Some(last_at)) = (rest.find(':'), rest.find('@'), rest.rfind('@')) else { return text.to_owned() };
-    if colon > first_at {
-        return text.to_owned();
-    }
+    let Some(last_at) = rest.rfind('@') else { return text.to_owned() };
+    let Some(colon) = rest[..last_at].find(':') else { return text.to_owned() };
     format!("{}{}", &text[..start + colon], &rest[last_at..])
 }
 

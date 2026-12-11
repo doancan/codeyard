@@ -62,6 +62,11 @@ fn config_dir(name: &str) -> PathBuf {
     d
 }
 
+/// The folder `config_dir(name)` made, as it is.
+fn config_dir_kept(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("codeyard-extviews-{name}-{}", std::process::id()))
+}
+
 fn install(cfg: &Path, manifest: &str, wasm: &[u8]) {
     let entries = vec![
         ext_pkg::Entry { path: ext_manifest::FILE_NAME.into(), data: manifest.as_bytes().to_vec(), executable: false },
@@ -1880,6 +1885,29 @@ fn escape_sends_no_cancel_to_an_extension_built_for_an_older_api(cx: &mut TestAp
     assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"));
     press(cx, "escape");
     assert!(cancels(&wb, cx).is_empty());
+}
+
+/// The API is read from the extension as it is now, not as it was when the view opened: updated in place to a build for
+/// API 1.4, an open view gets `cancel` from then on.
+#[gpui::test]
+fn an_extension_updated_to_api_1_4_gets_cancel_in_a_view_already_open(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "escape-updated", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([button("first", "First")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty(), "built for 1.1");
+
+    install(&config_dir_kept("escape-updated"), &MANIFEST.replace("version = \"1.0.0\"", "version = \"1.1.0\""), API_1_4);
+    wb.update_in(cx, |wb, window, cx| {
+        let _guard = crate::ext_runtime::load_without_exthost_for_test();
+        wb.reload_config_for_test(window, cx);
+    });
+    cx.run_until_parked();
+    render(&wb, cx, EDITOR, &column([button("first", "First")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#]);
 }
 
 /// In a text or code input, Escape first closes an open completion list (no `cancel`). With nothing to close it is the

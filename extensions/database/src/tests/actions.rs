@@ -318,6 +318,10 @@ fn connection_prompt_errors_name_the_wrong_part() {
         ("postgresql://alice:a/b?c#d@db.example.com:5432/app", "postgresql://alice@db.example.com:5432/app"),
         ("postgresql://alice:p@ss w:rd@db.example.com/app?sslmode=require", "postgresql://alice@db.example.com/app?sslmode=require"),
         ("mysql://alice:@db.example.com/app", "mysql://alice@db.example.com/app"),
+        // A user name may hold `@` itself (Azure: user@server).
+        ("myadmin@srv:secret@host.example.com:5432 app", "myadmin@srv@host.example.com:5432 app"),
+        ("postgresql://myadmin@srv:se@cret@host.example.com:5432/app", "postgresql://myadmin@srv@host.example.com:5432/app"),
+        ("alice@db.example.com:5432 app", "alice@db.example.com:5432 app"),
         ("db.example.com:5432 app", "db.example.com:5432 app"),
         ("postgresql://db.example.com:5432/app", "postgresql://db.example.com:5432/app"),
     ] {
