@@ -11,12 +11,6 @@ use super::ext_glue::{ExtEntry, contribution_lines, high_risk_line, permission_l
 use super::*;
 use crate::ext_updates::Offer;
 
-/// A text button that takes keyboard focus. Its ring always shows when it has the focus: kept for the extension views'
-/// renderer; everything else uses `ring_button`.
-pub(super) fn action_button(id: &'static str, label: &'static str, p: &Palette) -> gpui::Stateful<gpui::Div> {
-    ring_button(id, label, p, true)
-}
-
 /// A text button that takes keyboard focus; its ring shows only while the keyboard moves the focus (`keyboard`,
 /// `ui::keyboard_focus`), never after a click.
 pub(super) fn ring_button(id: &'static str, label: &'static str, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {

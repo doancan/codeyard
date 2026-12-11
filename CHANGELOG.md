@@ -31,9 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Database Manager on Linux and Windows: Ctrl+R in a database tab refreshes it again instead of opening the project switcher (both use Ctrl+R there; on macOS they are ⌘R and ⌃R).
-
-### Fixed
-
 - Projects: rows no longer show a running clock (`3:12`) at the right or in their tooltip; the stripe and icon already say a project runs or waits.
 - Focus rings show only after a key moved the focus, never after a click: in the keyboard lists of Run and Debug, Testing, Remote Explorer, Ports and Problems (an arrow key in such a list now counts as keyboard use too), the Extensions and marketplace views, the extension inspector, the workspace trust dialog, the update notes and Source Control's repository and change lists.
 - SSH: *Connect to SSH Host…* (the File menu, the Dock, the projects list's *+*, the Welcome page, the palette's new *Remote: Connect to SSH Host…*) lists only your SSH hosts with their state and the SSH actions, no longer this computer's folders and recents. ⌃R, the status bar's indicator and *Switch Workspace or Connect to Host…* keep the whole switcher.
