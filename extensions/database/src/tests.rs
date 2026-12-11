@@ -9272,3 +9272,26 @@ fn an_empty_metadata_cell_is_not_marked_empty() {
     assert_eq!(cells[0]["element"]["text"], json!({"text":"id"}));
     assert_eq!(cells[1]["element"]["text"], json!({"text":""}), "an empty default means none, not an empty string");
 }
+
+#[test]
+fn an_earlier_success_goes_when_an_action_fails_before_any_request() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    SESSION.with(|session| session.borrow_mut().status = Some("Copied 3 rows.".into()));
+    host.answer_input("not a page");
+    click(&host, "jump-page");
+    assert!(shown_error().is_some_and(|error| error.contains("Enter a page number")), "{:?}", shown_error());
+    let output = rendered(&host);
+    assert!(!output.contains("Copied 3 rows.") && !output.contains("circle-check"), "{output}");
+}
+
+#[test]
+fn a_failed_reload_keeps_the_success_of_its_own_action() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    host.answer_pick(&[1]);
+    driver_response(&host, "apply", json!({}));
+    fail_next_data_load(&host);
+    click(&host, "apply");
+    let output = rendered(&host);
+    assert!(output.contains("Applied 1 staged edits") && output.contains("Table is unavailable."), "{output}");
+}

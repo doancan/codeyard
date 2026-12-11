@@ -727,13 +727,17 @@ fn query_input_identity(key: &str) -> Option<(u64, u64, u64)> {
     Some((generation.parse().ok()?, tab.parse().ok()?, revision))
 }
 
-/// Show the action's error. Success leaves an earlier error up: only the next database request, or Dismiss, clears it.
+/// Show the action's error, replacing an earlier action's success. Success leaves an earlier error up: only the next database request, or Dismiss, clears it.
 fn finish(result: Result<()>) {
     if let Err(error) = result {
         SESSION.with(|session| {
             let mut session = session.borrow_mut();
             session.error = Some(error.to_string());
             session.failed = true;
+            // A success from an earlier action would read as part of this failure; one from this action (applied, then a failed reload) stays.
+            if !session.status_from_action {
+                session.status = None;
+            }
         });
     }
 }
