@@ -67,6 +67,7 @@ Some properties and events are marked "Needs API 1.4": `hint` on `button`, `text
 view that has any of these properties (it reads the view as malformed), so an extension that also supports older
 versions sets them only when `ctx.env().api_version` (Rust) or `ctx.env().apiVersion` (TypeScript) is 1.4.0 or newer.
 The events are never sent by an older Codeyard, and `cancel` goes only to an extension built for API 1.4 or later.
+TypeScript extensions do not receive `cancel` yet: the TypeScript toolchain builds against API 1.1.
 
 A `hint` is one line of help text for its control, shown as its help: 1 to 300 characters, not blank (leave the property
 out instead), with no control or invisible characters.
@@ -336,7 +337,8 @@ The `cursor` points to a UTF-8 byte boundary in the full `text` value. When a se
 
 Escape was pressed and nothing in the view took it. `path` is the focused control's path, or `[]` for the view itself
 when no control has focus (also after the focused control left the tree: the keyboard stays in the view). Needs API
-1.4, and sent only to an extension built for API 1.4 or later; for an older one Escape goes on as before.
+1.4, and sent only to an extension built for API 1.4 or later; for an older one Escape goes on as before. TypeScript
+extensions do not receive it yet, because the TypeScript toolchain builds against API 1.1.
 
 Ignore an event you do not know: a later Codeyard may add events.
 

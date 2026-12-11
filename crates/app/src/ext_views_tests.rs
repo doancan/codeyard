@@ -1880,11 +1880,21 @@ fn the_keyboard_stays_in_the_view_when_its_control_leaves(cx: &mut TestAppContex
 fn escape_sends_no_cancel_to_an_extension_built_for_an_older_api(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx, "escape-old-api", true);
     open(&wb, cx, EDITOR);
-    render(&wb, cx, EDITOR, &column([button("first", "First")]));
+    render(&wb, cx, EDITOR, &column([button("first", "First"), name_input()]));
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
     assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"));
     press(cx, "escape");
     assert!(cancels(&wb, cx).is_empty());
+    // Nor from a text input, whose Escape the field hands on itself.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty(), "no cancel from a text input either");
+}
+
+fn name_input() -> Node {
+    Node::new(Element::TextInput { label: "Name".into(), placeholder: String::new(), value: "web".into(), multiline: false, disabled: false, hint: None })
+        .key("name")
 }
 
 /// The API is read from the extension as it is now, not as it was when the view opened: updated in place to a build for
@@ -1904,10 +1914,13 @@ fn an_extension_updated_to_api_1_4_gets_cancel_in_a_view_already_open(cx: &mut T
         wb.reload_config_for_test(window, cx);
     });
     cx.run_until_parked();
-    render(&wb, cx, EDITOR, &column([button("first", "First")]));
+    render(&wb, cx, EDITOR, &column([button("first", "First"), name_input()]));
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
     press(cx, "escape");
     assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#]);
+    cx.simulate_keystrokes("tab");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#, r#"{"cancel":{"path":["name"]}}"#], "a text input sends it too");
 }
 
 /// In a text or code input, Escape first closes an open completion list (no `cancel`). With nothing to close it is the

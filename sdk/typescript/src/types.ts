@@ -149,7 +149,8 @@ export interface ViewEvent {
   /** A table's row action: its key, and the rows it applies to (every selected row when the row is selected). API 1.4. */
   "row-action"?: { path: string[]; action: string; rows: string[] };
   /** Escape that nothing in the view took, with the path of the control that has the keyboard (`[]` for none). Sent
-   * only to an extension built for API 1.4 or later. */
+   * only to an extension built for API 1.4 or later, so not yet to TypeScript extensions: the TypeScript toolchain
+   * builds against API 1.1. */
   cancel?: { path: string[] };
 }
 

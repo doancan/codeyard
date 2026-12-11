@@ -527,7 +527,13 @@ impl Workbench {
             }
             // Escape with no completion list to close (the field closes one itself and says nothing): the field did
             // not use it, so it is the view's `cancel`, also while the field is read-only (a query running from it).
-            FieldEvent::Escape => self.send_ext_view_event(id, UiEvent::Cancel { path: path.clone() }, window, cx),
+            // Only to an extension built for API 1.4 or later, as from the frame.
+            FieldEvent::Escape => {
+                let (path, extension) = (path.clone(), h.decl.extension.clone());
+                if self.ext_takes_cancel(&extension) {
+                    self.send_ext_view_event(id, UiEvent::Cancel { path }, window, cx);
+                }
+            }
             _ => {}
         }
     }
