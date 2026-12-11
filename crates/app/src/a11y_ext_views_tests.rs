@@ -196,3 +196,45 @@ fn a_selected_button_is_exposed_as_selected(cx: &mut TestAppContext) {
     assert_eq!(button("Wrap").is_selected(), Some(true));
     assert_ne!(button("Plain").is_selected(), Some(true));
 }
+
+#[gpui::test]
+fn a_table_row_with_row_actions_opens_them_from_the_tree(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "a11y-ext-row-actions", true);
+    open(&wb, cx, VIEW);
+    let table = |actions: Vec<ext_ui::Choice>| {
+        ext_ui::Node::new(Element::Table { label: "Results".into(), columns: vec!["Item".into()], selection: ext_ui::Selection::Many, row_actions: actions })
+            .key("grid")
+            .children(
+                ["a", "b"]
+                    .map(|key| ext_ui::Node::new(Element::Row { gap: ext_ui::Space(0), pad: ext_ui::Space(0) }).key(key).child(text(&format!("Row {key}")))),
+            )
+    };
+    render(&wb, cx, VIEW, &column([table(vec![ext_ui::Choice { key: "inspect".into(), label: "Inspect".into() }])]));
+    let snap = snapshot(&wb, cx);
+    let tree = snap.to_tree();
+    let (row_b, row) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Row && n.label() == Some("Row b")).unwrap();
+    assert!(row.supports_action(Action::ShowContextMenu));
+    let (more, button) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some("More Actions…") && n.description() == Some("Row b"))
+        .expect("each row has a More Actions… button");
+    assert_eq!(button.has_popup(), Some(accesskit::HasPopup::Menu));
+    assert!(row.children().contains(more));
+
+    dispatch(&wb, cx, &snap, *more, Action::Click, None);
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)), Some(vec!["Inspect".to_string()]));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()), [r#"{"select":{"path":["grid"],"rows":["b"]}}"#]);
+    wb.update_in(cx, |wb, _, cx| wb.select_menu_for_test("Inspect", cx));
+    cx.run_until_parked();
+    let snap = snapshot(&wb, cx);
+    dispatch(&wb, cx, &snap, *row_b, Action::ShowContextMenu, None);
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)), Some(vec!["Inspect".to_string()]));
+    wb.update_in(cx, |wb, window, cx| wb.close_menu_for_test(window, cx));
+
+    // Without row actions: neither the action nor the button.
+    render(&wb, cx, VIEW, &column([table(Vec::new())]));
+    let tree = snapshot(&wb, cx).to_tree();
+    assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some("More Actions…")));
+    assert!(tree.nodes.iter().filter(|(_, n)| n.role() == Role::Row).all(|(_, n)| !n.supports_action(Action::ShowContextMenu)));
+}

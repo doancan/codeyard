@@ -80,6 +80,8 @@ pub(super) struct HostedView {
     pub(super) focus: HashMap<KeyPath, FocusHandle>,
     /// The keyboard row of each list, table and tree.
     pub(super) cursor: HashMap<KeyPath, usize>,
+    /// The row of each table that was last clicked plainly: Shift+click selects from it.
+    pub(super) anchor: HashMap<KeyPath, Key>,
     pub(super) scroll: HashMap<KeyPath, UniformListScrollHandle>,
     /// Parsed `markdown` sources and decoded `image` bytes, by a hash of their content.
     pub(super) markdown: HashMap<u64, Rc<Vec<crate::markdown::Block>>>,
@@ -107,6 +109,7 @@ impl HostedView {
             fields: HashMap::new(),
             focus: HashMap::new(),
             cursor: HashMap::new(),
+            anchor: HashMap::new(),
             scroll: HashMap::new(),
             markdown: HashMap::new(),
             images: HashMap::new(),
@@ -171,6 +174,8 @@ pub(super) struct ViewsState {
     pub(super) hidden: HashSet<String>,
     /// The select whose menu is open: view, path and its option keys.
     choosing: Option<(String, KeyPath, Vec<Key>)>,
+    /// The table whose row actions' menu is open.
+    pub(super) row_menu: Option<super::ext_ui_glue::RowMenu>,
     /// Rows the last frame built per row container (tests: only the visible ones).
     pub(super) built_rows: HashMap<KeyPath, usize>,
     /// Tests: requests and events are recorded, not sent.
@@ -191,7 +196,7 @@ impl Workbench {
         self.cfg.exts.views.hosted.iter().find(|h| h.decl.id == id)
     }
 
-    fn ext_view_mut(&mut self, id: &str) -> Option<&mut HostedView> {
+    pub(super) fn ext_view_mut(&mut self, id: &str) -> Option<&mut HostedView> {
         self.cfg.exts.views.hosted.iter_mut().find(|h| h.decl.id == id)
     }
 

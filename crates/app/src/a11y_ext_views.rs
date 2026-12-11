@@ -25,6 +25,8 @@ pub(crate) enum Act {
     Link(KeyPath),
     /// A row of the list, table or tree at the path.
     Row(KeyPath, Key),
+    /// The "More Actions…" button of a table row: the table's row actions for that row.
+    RowMenu(KeyPath, Key),
     /// The "Load more" row of a tree level.
     More(KeyPath, Option<Key>, PageToken),
 }
@@ -47,6 +49,8 @@ pub(crate) struct NodeSnap {
     pub disabled: bool,
     pub multiselectable: bool,
     pub focused: bool,
+    /// A table row with row actions: `ShowContextMenu` opens them.
+    pub menu: bool,
 }
 
 impl NodeSnap {
@@ -67,6 +71,7 @@ impl NodeSnap {
             disabled: false,
             multiselectable: false,
             focused: false,
+            menu: false,
         }
     }
 }
@@ -128,6 +133,12 @@ impl ViewSnap {
             }
             if n.role == UiRole::Alert {
                 node.set_live(Live::Assertive);
+            }
+            if n.menu {
+                node.add_action(Action::ShowContextMenu);
+            }
+            if matches!(n.act, Act::RowMenu(..)) {
+                node.set_has_popup(accesskit::HasPopup::Menu);
             }
             match &n.act {
                 Act::None => {}
@@ -314,20 +325,30 @@ impl Build<'_> {
             }
         } else {
             let total = n.children.len();
+            let menu = matches!(&n.element, Element::Table { row_actions, .. } if !row_actions.is_empty());
             let start = cursor.saturating_sub(MAX_OPTIONS / 2).min(total.saturating_sub(MAX_OPTIONS));
             for (i, row) in n.children.iter().enumerate().skip(start).take(MAX_OPTIONS) {
                 let a = row.access(ancestors);
                 let key = row.key.clone().unwrap_or_else(|| Key::new(""));
-                let mut s = NodeSnap::new(a.role, a.label);
+                let mut s = NodeSnap::new(a.role, a.label.clone());
                 s.selected = Some(st.is_some_and(|x| x.selected.contains(&key)));
                 s.position = Some((i + 1, total));
                 s.focused = i == cursor && self.focused(path);
                 s.act = Act::Row(path.clone(), key.clone());
+                s.menu = menu;
                 let Some(me) = self.push(s) else { break };
                 if n.kind() == Kind::Table {
                     ancestors.push(Kind::Row);
-                    let cells: Vec<usize> = row.children.iter().filter_map(|c| self.push(NodeSnap::new(UiRole::Cell, c.access(ancestors).label))).collect();
+                    let mut cells: Vec<usize> = row.children.iter().filter_map(|c| self.push(NodeSnap::new(UiRole::Cell, c.access(ancestors).label))).collect();
                     ancestors.pop();
+                    // As on the rows of the app's own lists (`a11y_row_menus.rs`): the native adapters do not forward
+                    // `ShowContextMenu` yet, so the button is what a screen reader reaches.
+                    if menu {
+                        let mut more = NodeSnap::new(UiRole::Button, t("More Actions…").to_string());
+                        more.description = Some(a.label);
+                        more.act = Act::RowMenu(path.clone(), key.clone());
+                        cells.extend(self.push(more));
+                    }
                     self.nodes[me].children = cells;
                 }
                 out.push(me);
@@ -403,7 +424,7 @@ impl Workbench {
                     field.update(cx, |field, cx| field.set_accessible_value(text, cx));
                 }
             }
-            (Action::Focus, Act::Focus(p) | Act::Click(p) | Act::Toggle(p) | Act::Link(p)) => focus(self, &p, window),
+            (Action::Focus, Act::Focus(p) | Act::Click(p) | Act::Toggle(p) | Act::Link(p) | Act::RowMenu(p, _)) => focus(self, &p, window),
             (Action::Click, Act::Focus(p)) => focus(self, &p, window),
             (Action::Click, Act::Click(p)) => self.ext_view_click(&vid, p, window, cx),
             (Action::Click, Act::Toggle(p)) => self.ext_view_toggle(&vid, p, window, cx),
@@ -415,6 +436,12 @@ impl Workbench {
                 }
             }
             (Action::Click, Act::More(p, item, page)) => self.ext_view_load_more(&vid, p, item, page, window, cx),
+            (Action::ShowContextMenu, Act::Row(p, key)) | (Action::Click, Act::RowMenu(p, key)) if req.action == Action::Click || current.menu => {
+                let ix = self.ext_view(&vid).and_then(|h| h.find(&p)).and_then(|n| n.children.iter().position(|r| r.key.as_ref() == Some(&key)));
+                if let Some(ix) = ix {
+                    self.ext_table_row_menu(&vid, &p, ix, None, window, cx);
+                }
+            }
             _ => {}
         }
         true

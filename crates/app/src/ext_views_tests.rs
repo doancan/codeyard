@@ -48,7 +48,7 @@ location = "editor"
 
 pub(crate) const SIDE: &str = "you.probe.counter";
 const BOTTOM: &str = "you.probe.log";
-const EDITOR: &str = "you.probe.board";
+pub(crate) const EDITOR: &str = "you.probe.board";
 
 #[path = "ext_views_when_images_tests.rs"]
 mod when_images;

@@ -211,6 +211,13 @@ Properties: `label`, `columns` (headers, 1 to 32), `selection` (optional), `row-
 `row-actions` is a list of `{"key": …, "label": …}`, at most 20 with unique keys: actions on a row, offered in its
 menu. Choosing one sends `row-action` for that row, or for every selected row when the row is selected. Needs API 1.4.
 
+The host makes every table behave like a desktop table. The menu opens on a right click, Shift+F10 or the Menu key. A
+right click first selects the row unless it is selected already. No menu opens when `row-actions` is empty. Cmd/Ctrl+C
+copies the selected rows, in the order shown, as text: a header row, then one line per row with cells separated by
+tabs. Each cell is copied as the text it shows: its texts one after another, with icons left out. A cell that holds a
+tab, a line break or `"` is put in quotes, and its own quotes are doubled. In a `many` table, Cmd/Ctrl+A selects every
+row and Shift+click selects from the row last clicked to the clicked one. Both send one `select`.
+
 ```json view
 {
   "key": "builds",

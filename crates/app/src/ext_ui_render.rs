@@ -4,15 +4,18 @@
 //! Everything stays inside the view's frame (no element floats or overlays), and the frame names the publisher.
 //! State and events are in `workbench_ext_views.rs`.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use ext_manifest::ViewLocation;
 use ext_ui::{Element, ImageSource, InputState, Key, KeyPath, Kind, Node, PageToken, Selection, Space, Tone};
-use gpui::{Bounds, DispatchPhase, ElementId, KeyDownEvent, MouseButton, Pixels, RenderOnce, ScrollHandle, relative, uniform_list};
+use gpui::{ElementId, KeyDownEvent, MouseButton, RenderOnce, relative, uniform_list};
 
 use super::ext_views_glue::{HostedView, content_hash};
 use super::*;
+
+#[path = "ext_ui_table.rs"]
+mod table;
+pub(super) use table::RowMenu;
+pub use table::ext_table_keys;
+use table::{TABLE_COLUMN_GAP, TableColumn, table_columns};
 
 /// A spacing step (0–4) on the theme's spacing scale.
 pub(super) fn space(s: Space) -> f32 {
@@ -97,203 +100,6 @@ pub(super) fn disabled(e: &Element) -> bool {
             | Element::Checkbox { disabled: true, .. }
             | Element::Select { disabled: true, .. }
     )
-}
-
-const TABLE_COLUMN_MIN: f32 = 116.;
-const TABLE_COLUMN_GAP: f32 = theme::SPACE[3];
-const TABLE_SIDE_PADDING: f32 = theme::SPACE[2];
-
-#[derive(Clone, Copy)]
-struct TableColumn {
-    basis: f32,
-    grow: f32,
-}
-
-fn table_columns(labels: &[String], rows: &[Node]) -> Rc<[TableColumn]> {
-    fn estimate(text: &str) -> f32 {
-        let length = text.chars().take(64).take_while(|&ch| ch != '\n').count();
-        TABLE_COLUMN_MIN.max(8. + 7.5 * length as f32)
-    }
-
-    let mut widths: Vec<_> = labels.iter().map(|label| estimate(label)).collect();
-    let samples = rows.len().min(24);
-    for sample in 0..samples {
-        let row = &rows[sample * (rows.len() - 1) / samples.saturating_sub(1).max(1)];
-        for (width, cell) in widths.iter_mut().zip(&row.children) {
-            let text = match &cell.element {
-                Element::Text { text, .. } | Element::Heading { text, .. } | Element::Badge { text, .. } => text,
-                Element::Button { label, .. } | Element::Link { label, .. } => label,
-                Element::Code { source, .. } => source,
-                _ => continue,
-            };
-            *width = width.max(estimate(text));
-        }
-    }
-    let evenly = widths.iter().all(|&width| width == TABLE_COLUMN_MIN);
-    widths.into_iter().map(|basis| TableColumn { basis, grow: if evenly { 1. } else { basis - TABLE_COLUMN_MIN } }).collect()
-}
-
-fn table_cell(column: TableColumn) -> gpui::Div {
-    let mut cell = div().min_w(px(TABLE_COLUMN_MIN)).truncate();
-    let style = cell.style();
-    style.flex_basis = Some(px(column.basis).into());
-    style.flex_grow = Some(column.grow);
-    cell
-}
-
-#[derive(Default)]
-struct TableScroll {
-    handle: ScrollHandle,
-    grab: Rc<Cell<Option<Pixels>>>,
-    overflow: bool,
-}
-
-struct HorizontalThumb {
-    viewport: Bounds<Pixels>,
-    range: Pixels,
-    width: Pixels,
-    left: Pixels,
-}
-
-impl HorizontalThumb {
-    fn measure(scroll: &ScrollHandle) -> Option<Self> {
-        let range = scroll.max_offset().width;
-        let viewport = scroll.bounds();
-        let track = viewport.size.width;
-        if range <= px(0.) || track <= px(1.) {
-            return None;
-        }
-        let width = (track * (track / (track + range))).max(px(24.).min(track / 2.));
-        let left = (track - width) * (-scroll.offset().x / range);
-        Some(Self { viewport, range, width, left })
-    }
-
-    fn scroll_to(&self, scroll: &ScrollHandle, mouse_x: Pixels, grab: Pixels) {
-        let progress = (mouse_x - self.viewport.left() - grab) / (self.viewport.size.width - self.width);
-        scroll.set_offset(gpui::point(-self.range * progress.clamp(0., 1.), px(0.)));
-    }
-}
-
-#[derive(IntoElement)]
-struct TableViewport {
-    id: String,
-    frame: gpui::Stateful<gpui::Div>,
-    content: AnyElement,
-    palette: Palette,
-    focus: Option<FocusHandle>,
-}
-
-impl RenderOnce for TableViewport {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(ElementId::Name(self.id.clone().into()), cx, |_, _| TableScroll::default());
-        let TableScroll { handle, grab, overflow } = state.read(cx);
-        let overflow = *overflow;
-        let (scroll, drag_grab) = (handle.clone(), grab.clone());
-        let (click_scroll, click_grab) = (handle.clone(), grab.clone());
-        let paint_scroll = handle.clone();
-        let (keyboard, release_grab) = (handle.clone(), grab.clone());
-        let track_id = self.id.clone();
-        let thumb_color = self.palette.text_muted;
-        let track = div()
-            .id(ElementId::Name(self.id.into()))
-            .debug_selector(move || track_id)
-            .flex_none()
-            .h(px(if overflow { 12. } else { 0. }))
-            .bg(c(self.palette.surface))
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                if let Some(thumb) = HorizontalThumb::measure(&click_scroll) {
-                    let at = event.position.x - thumb.viewport.left() - thumb.left;
-                    let grab = if at >= px(0.) && at <= thumb.width {
-                        at
-                    } else {
-                        let middle = thumb.width / 2.;
-                        thumb.scroll_to(&click_scroll, event.position.x, middle);
-                        middle
-                    };
-                    click_grab.set(Some(grab));
-                    window.refresh();
-                    cx.stop_propagation();
-                }
-            })
-            .child(
-                gpui::canvas(
-                    move |_, _, _| HorizontalThumb::measure(&paint_scroll),
-                    move |bounds, thumb, window, cx| {
-                        if overflow != thumb.is_some() {
-                            let overflow = thumb.is_some();
-                            cx.defer(move |cx| {
-                                state.update(cx, |state, cx| {
-                                    state.overflow = overflow;
-                                    cx.notify();
-                                })
-                            });
-                        }
-                        let Some(thumb) = thumb.filter(|_| overflow) else { return };
-                        let origin = bounds.origin + gpui::point(thumb.left, px(3.));
-                        let thumb_bounds = Bounds::new(origin, gpui::size(thumb.width, px(6.)));
-                        let mut fill = gpui::fill(thumb_bounds, ui::ca(thumb_color, if drag_grab.get().is_some() { 0.65 } else { 0.48 }));
-                        fill.corner_radii = px(3.).into();
-                        window.paint_quad(fill);
-                        // Keep dragging after the pointer leaves the track.
-                        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture
-                                && let Some(grab) = drag_grab.get()
-                            {
-                                if event.dragging() {
-                                    thumb.scroll_to(&scroll, event.position.x, grab);
-                                    cx.stop_propagation();
-                                } else {
-                                    drag_grab.set(None);
-                                }
-                                window.refresh();
-                            }
-                        });
-                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, _| {
-                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left && release_grab.take().is_some() {
-                                window.refresh();
-                            }
-                        });
-                    },
-                )
-                .size_full(),
-            );
-
-        self.frame
-            .on_key_down(move |event, window, cx| {
-                let key = &event.keystroke;
-                if key.modifiers != gpui::Modifiers::none() || !self.focus.as_ref().is_some_and(|focus| focus.is_focused(window)) {
-                    return;
-                }
-                let direction = match key.key.as_str() {
-                    "left" => 1.,
-                    "right" => -1.,
-                    _ => return,
-                };
-                let range = keyboard.max_offset().width;
-                if range > px(0.) {
-                    let offset = (keyboard.offset().x + px(TABLE_COLUMN_MIN * direction)).clamp(-range, px(0.));
-                    keyboard.set_offset(gpui::point(offset, px(0.)));
-                    window.refresh();
-                    cx.stop_propagation();
-                }
-            })
-            .child(
-                div()
-                    .id("horizontal-viewport")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_x_scroll()
-                    .track_scroll(handle)
-                    .map(|mut d| {
-                        d.style().restrict_scroll_to_axis = Some(true);
-                        d
-                    })
-                    .child(self.content),
-            )
-            .child(track)
-    }
 }
 
 /// Split panes and virtual row containers fill the available height and manage their own scrolling.
@@ -993,7 +799,7 @@ impl Workbench {
         .when_some(draw.h.scroll.get(&path), |l, s| l.track_scroll(s.clone()))
         .flex_1()
         .min_h(px(layout::ROW_H * (count.clamp(1, 3) as f32)));
-        let (v1, p1) = (draw.id.to_string(), path);
+        let (v1, p1) = (draw.id.to_string(), path.clone());
         let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), Ring::plain(p))
             .flex_1()
             .min_h_0()
@@ -1009,51 +815,7 @@ impl Workbench {
         let (Element::Table { columns, .. }, Some(tracks)) = (&node.element, tracks) else {
             return frame.child(list).into_any_element();
         };
-
-        let width = px(columns.len() as f32 * TABLE_COLUMN_MIN + columns.len().saturating_sub(1) as f32 * TABLE_COLUMN_GAP + 2. * (TABLE_SIDE_PADDING + 1.));
-        let tag = draw.tag;
-        let header = div()
-            .flex()
-            .flex_none()
-            .h(px(layout::ROW_H))
-            .items_center()
-            .gap(px(TABLE_COLUMN_GAP))
-            .px(px(TABLE_SIDE_PADDING + 1.))
-            .border_b_1()
-            .border_color(c(p.border))
-            .bg(c(p.surface))
-            .text_size(px(text::XS.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(c(p.text_muted))
-            .children(
-                columns
-                    .iter()
-                    .zip(tracks.iter())
-                    .enumerate()
-                    .map(|(i, (label, track))| table_cell(*track).debug_selector(|| format!("ext-view-{tag}:{slot}:header:{i}")).child(label.clone())),
-            );
-        // One horizontal viewport keeps the stationary header and the virtual rows on the same column tracks.
-        // The list handles vertical scrolling within it.
-        TableViewport {
-            id: format!("ext-view-{tag}:{slot}:table-scrollbar"),
-            frame: frame.min_w_0(),
-            content: div()
-                .w_full()
-                .min_w(width)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(header)
-                .child(list.map(|mut l| {
-                    l.style().restrict_scroll_to_axis = Some(true);
-                    l
-                }))
-                .into_any_element(),
-            palette: *p,
-            focus,
-        }
-        .into_any_element()
+        self.ext_table(draw, &path, columns, tracks, frame, list, slot, focus, cx)
     }
 
     /// Rows `range` of the list, table or tree at `path`.
@@ -1113,24 +875,15 @@ impl Workbench {
                     let key = row.key.clone().unwrap_or_else(|| Key::new(""));
                     let selected = st.is_some_and(|s| s.selected.contains(&key));
                     let cells: Vec<AnyElement> = if let Some(tracks) = table_tracks {
-                        anc.push(Kind::Row);
-                        let mut rp = path.clone();
-                        rp.push(key.clone());
-                        row.children
-                            .iter()
-                            .zip(tracks)
-                            .enumerate()
-                            .map(|(i, (cell, track))| {
-                                table_cell(*track)
-                                    .debug_selector(|| format!("ext-view-{tag}:{slot}:cell:{ix}:{i}"))
-                                    .child(self.ext_node(&draw, cell, &rp, &format!("{slot}:{ix}.{i}"), &mut anc, cx))
-                                    .into_any_element()
-                            })
-                            .collect()
+                        self.ext_table_cells(&draw, row, path, &key, tracks, slot, ix, &mut anc, cx)
                     } else {
                         vec![self.ext_node(&draw, row, path, &format!("{slot}:{ix}"), &mut anc, cx)]
                     };
                     let (view, lp) = (id.to_string(), path.clone());
+                    if table_tracks.is_some() {
+                        out.push(self.ext_table_row(row_base(selected).gap(px(TABLE_COLUMN_GAP)).children(cells), node, id, path, key, cx));
+                        continue;
+                    }
                     row_base(selected)
                         .gap(px(TABLE_COLUMN_GAP))
                         .children(cells)
