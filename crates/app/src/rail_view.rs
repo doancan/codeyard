@@ -2,7 +2,6 @@
 //! same colour, and one slot at the right (the model and the commands are in `workbench_project_rail.rs`).
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use super::project_folders::{Folder, Folders, Row};
 use super::rail_drag::{DropCtx, RailDrag, drag_source};
@@ -52,13 +51,11 @@ pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<&'static 
 pub(super) enum RightSlot {
     Close,
     Muted,
-    Elapsed(Duration),
     Twin(String),
     None,
 }
 
-/// The right slot, by priority: the close button under the pointer, the muted bell, the time of what runs or waits, what tells
-/// a twin apart.
+/// The right slot, by priority: the close button under the pointer, the muted bell, what tells a twin apart.
 pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
     if hovered {
         return RightSlot::Close;
@@ -66,35 +63,20 @@ pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
     if project.muted() {
         return RightSlot::Muted;
     }
-    if let Some(elapsed) = project.elapsed.filter(|_| matches!(project.status, Status::Running | Status::Attention)) {
-        return RightSlot::Elapsed(elapsed);
-    }
     match &project.twin {
         Some(twin) => RightSlot::Twin(twin.clone()),
         None => RightSlot::None,
     }
 }
 
-/// `3:12`, `1:04:09`.
-pub(super) fn clock(d: Duration) -> String {
-    let s = d.as_secs();
-    match s / 3600 {
-        0 => format!("{}:{:02}", s / 60, s % 60),
-        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
-    }
-}
-
-/// The row's tooltip: name · status and time · branch and changes · path and host · what the program said · the notification
+/// The row's tooltip: name · status · branch and changes · path and host · what the program said · the notification
 /// state · a shortcut.
 pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) -> String {
     let mut lines: Vec<String> = vec![project.name.clone()];
     lines.push(match &project.link {
         Some(Link::Connecting) => t("Connecting…").to_string(),
         Some(Link::Lost(why)) => tf("Not connected: {}", &[why]),
-        None => match project.elapsed.filter(|_| matches!(project.status, Status::Running | Status::Attention)) {
-            Some(elapsed) => format!("{} · {}", project.status.label(), clock(elapsed)),
-            None => project.status.label().to_string(),
-        },
+        None => project.status.label().to_string(),
     });
     if let Some(branch) = &project.branch {
         lines.push(match project.changes {
@@ -525,7 +507,6 @@ impl Workbench {
                     .into_any_element(),
             ),
             RightSlot::Muted => Some(ui::icon("bell-off", 12., p.text_muted).into_any_element()),
-            RightSlot::Elapsed(elapsed) => Some(tabular(div().text_size(px(text::XS.0)).text_color(c(p.text_muted))).child(clock(elapsed)).into_any_element()),
             RightSlot::Twin(twin) => Some(
                 div()
                     .max_w(px(56.))
@@ -566,7 +547,7 @@ impl Workbench {
             .child(div().absolute().left(px(-theme::SPACE[2])).top_0().bottom_0().w(px(if current { 5. } else { 3. })).bg(c(color)))
             .child(badge)
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(project.name.clone()))
-            // Shrinks before the name and the right slot do, so the elapsed time and the close button never lose their place.
+            // Shrinks before the name and the right slot do, so the twin hint and the close button never lose their place.
             .when_some(detail, |d, detail| {
                 d.child(
                     div()

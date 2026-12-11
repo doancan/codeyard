@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.1] - Unreleased
 
+### Fixed
+
+- Projects: rows no longer show a running clock (`3:12`) at the right or in their tooltip; the stripe and icon already say a project runs or waits.
+
 ## [0.15.0] - 2026-12-10
 
 ### Added

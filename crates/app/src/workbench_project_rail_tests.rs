@@ -1,6 +1,6 @@
 use super::project_folders::Folders;
 use super::rail_menu::{RailCmd, RailItem, folder_choices, folder_menu, host_menu, mode_choices, more_menu, mute_choices, plus_menu, project_menu};
-use super::rail_view::{Drawn, RAIL_W, RightSlot, clock, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
+use super::rail_view::{Drawn, RAIL_W, RightSlot, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
 use super::*;
 use crate::picker::{Pick, PickerEvent};
 use crate::workbench::rail_notify::Mute;
@@ -142,7 +142,6 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         branch: None,
         changes: 0,
         status,
-        elapsed: None,
         osc_message: None,
         mute: Mute::Default,
         twin: None,
@@ -211,36 +210,32 @@ fn twins_show_the_branch_when_branches_differ() {
 
 #[test]
 fn the_close_button_wins_the_right_slot_on_hover() {
-    let busy = Project { elapsed: Some(Duration::from_secs(75)), mute: Mute::Off, twin: Some("main".into()), ..project(1, None, Status::Running) };
+    let busy = Project { mute: Mute::Off, twin: Some("main".into()), ..project(1, None, Status::Running) };
     assert_eq!(right_slot(&busy, true), RightSlot::Close);
     assert_eq!(right_slot(&busy, false), RightSlot::Muted, "then the muted bell");
     let unmuted = Project { mute: Mute::Default, ..busy };
-    assert_eq!(right_slot(&unmuted, false), RightSlot::Elapsed(Duration::from_secs(75)), "then the elapsed time");
+    assert_eq!(right_slot(&unmuted, false), RightSlot::Twin("main".into()), "then the twin hint");
     assert_eq!(right_slot(&project(2, None, Status::Idle), false), RightSlot::None);
 }
 
+/// No row shows a clock: whatever runs or waits, the right slot is the twin hint (or nothing), and the tooltip says the status
+/// alone.
 #[test]
-fn elapsed_shows_for_running_and_waiting_only() {
-    let with = |status| Project { elapsed: Some(Duration::from_secs(192)), twin: Some("main".into()), ..project(1, None, status) };
-    for status in [Status::Running, Status::Attention] {
-        assert_eq!(right_slot(&with(status), false), RightSlot::Elapsed(Duration::from_secs(192)), "{status:?}");
-    }
-    for status in [Status::Idle, Status::Done, Status::Failed, Status::Limit] {
+fn no_row_shows_how_long_its_project_has_run_or_waited() {
+    let with = |status| Project { twin: Some("main".into()), ..project(1, None, status) };
+    for status in [Status::Running, Status::Attention, Status::Idle, Status::Done, Status::Failed, Status::Limit] {
         assert_eq!(right_slot(&with(status), false), RightSlot::Twin("main".into()), "{status:?}");
+        assert_eq!(tooltip_text(&with(status), "n", None).lines().nth(1), Some(&*status.label().to_string()), "{status:?}");
     }
-    assert_eq!(clock(Duration::from_secs(192)), "3:12");
-    assert_eq!(clock(Duration::from_secs(5)), "0:05");
-    assert_eq!(clock(Duration::from_secs(3 * 3600 + 62)), "3:01:02");
 }
 
-/// The tooltip, in its order: name, status and time, branch and changes, path and host, what the program said (never the
+/// The tooltip, in its order: name, status, branch and changes, path and host, what the program said (never the
 /// terminal's text), the notification state, a shortcut.
 #[test]
 fn the_tooltip_says_the_rest_in_order() {
     let p = Project {
         branch: Some("main".into()),
         changes: 3,
-        elapsed: Some(Duration::from_secs(192)),
         osc_message: Some("Claude needs your permission".into()),
         key: Some((Some("box".into()), "/srv/api".into())),
         ..project(1, Some("box"), Status::Attention)
@@ -251,7 +246,7 @@ fn the_tooltip_says_the_rest_in_order() {
         lines,
         [
             "p1",
-            &*format!("{} · 3:12", Status::Attention.label()),
+            &*Status::Attention.label().to_string(),
             &*format!("main · {}", tf("{} changes", &[&3])),
             "/srv/api · box",
             "Claude needs your permission",
@@ -443,16 +438,7 @@ fn the_set_of_open_projects_is_kept_until_this_run_closes_down_to_one() {
 #[test]
 fn a_waiting_terminal_outranks_a_running_one() {
     use crate::terminal::{Activity, Finished};
-    let term = |unseen, activity| TermSnapshot {
-        exited: false,
-        exit_code: None,
-        launcher: false,
-        unseen,
-        activity,
-        quiet_for: None,
-        running_for: None,
-        waiting_for: None,
-    };
+    let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None };
     let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
     assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
     assert!(Status::Attention < Status::Running);

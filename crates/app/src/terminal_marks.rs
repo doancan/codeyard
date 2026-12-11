@@ -49,12 +49,8 @@ pub(super) struct Marks {
     pub started: Option<std::time::Instant>,
     /// When the program last printed something.
     pub last_output: Option<std::time::Instant>,
-    /// When the current burst of output began (the first output after `QUIET_GAP` without any).
-    pub burst_from: Option<std::time::Instant>,
     /// A long command finished; cleared once the terminal is looked at.
     pub unseen: Option<Finished>,
-    /// When the program first called for the person (`unseen` became `Attention`); cleared with it.
-    pub attention_since: Option<std::time::Instant>,
     /// A command started or ended since the app was last told.
     pub activity_changed: bool,
     /// A program asked for the user (bell, OSC 9/777) since the app was last told: the message, if it sent one.
@@ -313,25 +309,7 @@ impl TerminalView {
     }
 
     fn note_output_at(&mut self, now: std::time::Instant) {
-        if self.marks.last_output.is_none_or(|last| now.saturating_duration_since(last) >= QUIET_GAP) {
-            self.marks.burst_from = Some(now);
-        }
         self.marks.last_output = Some(now);
-    }
-
-    /// How long the running command has run (OSC 133;C), `None` at the prompt.
-    pub fn command_running_for(&self) -> Option<std::time::Duration> {
-        self.marks.started.map(|at| at.elapsed())
-    }
-
-    /// How long the program has waited for the person since it first called, until the terminal is looked at.
-    pub fn waiting_for(&self) -> Option<std::time::Duration> {
-        self.marks.attention_since.map(|at| at.elapsed())
-    }
-
-    /// How long the current burst of output has lasted (an agent at work), `None` before any output.
-    pub fn burst_running_for(&self) -> Option<std::time::Duration> {
-        self.marks.burst_from.map(|at| at.elapsed())
     }
 
     /// When the program last printed something.
@@ -341,9 +319,6 @@ impl TerminalView {
 
     /// A program asked for the user: the terminal list flags it until it is looked at. A later finish does not hide it.
     pub(super) fn ask_attention(&mut self, message: Option<String>) {
-        if self.marks.unseen != Some(Finished::Attention) {
-            self.marks.attention_since = Some(std::time::Instant::now());
-        }
         self.marks.unseen = Some(Finished::Attention);
         // A bell after a notification keeps the notification's message.
         match &mut self.marks.attention {
@@ -364,7 +339,6 @@ impl TerminalView {
 
     /// The terminal was looked at: forget the unseen finish.
     pub fn mark_seen(&mut self) -> bool {
-        self.marks.attention_since = None;
         self.marks.unseen.take().is_some()
     }
 
@@ -409,12 +383,6 @@ impl TerminalView {
     #[cfg(test)]
     pub fn backdate_command_for_test(&mut self, secs: u64) {
         self.marks.started = self.marks.started.map(|t| t - std::time::Duration::from_secs(secs));
-    }
-
-    /// The program printed something at `at`.
-    #[cfg(test)]
-    pub fn output_at_for_test(&mut self, at: std::time::Instant) {
-        self.note_output_at(at);
     }
 
     #[cfg(test)]

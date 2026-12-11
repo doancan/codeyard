@@ -15,7 +15,7 @@ use crate::i18n::{t, tf};
 use crate::terminal::TerminalView;
 
 pub(super) use super::project_status::{Link, Status};
-use super::project_status::{TermSnapshot, elapsed, project_status};
+use super::project_status::{TermSnapshot, project_status};
 use project_folders::{Folders, ProjectKey, Row};
 
 #[path = "project_folders.rs"]
@@ -195,8 +195,6 @@ fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
         unseen: term.unseen_finish(),
         activity: term.activity(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
-        running_for: if launcher { term.burst_running_for() } else { term.command_running_for() },
-        waiting_for: term.waiting_for(),
     }
 }
 
@@ -210,8 +208,6 @@ pub(super) struct Project {
     branch: Option<String>,
     changes: usize,
     pub(super) status: Status,
-    /// How long the command (or the agent's burst of output) that makes it run or wait has gone on.
-    elapsed: Option<Duration>,
     /// What the program that calls for the person said (OSC 9/777), while that call is not seen yet: never the terminal's text.
     osc_message: Option<String>,
     /// The project's own say over its banners (*Notify When Waiting*); Off: it says nothing out of sight, its colour still shows.
@@ -510,7 +506,6 @@ impl Workbench {
             branch: self.vcs.branch.as_ref().map(ToString::to_string),
             changes: self.vcs.status.as_ref().map_or(0, |s| s.changes.len()),
             status,
-            elapsed: elapsed(&terms, status),
             osc_message,
             twin: None,
             // The connection's alias in every state of the link (`folder_alias` has none while a link is first made), so the
@@ -861,7 +856,7 @@ impl Workbench {
         });
     }
 
-    /// Once a second, from the window that speaks for all: redraw the elapsed times, note limit messages, and look at every
+    /// Once a second, from the window that speaks for all: note limit messages, and look at every
     /// project for what no event says (`review_soon` says the rest at once).
     pub(super) fn start_rail_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chrome.rail.tick.is_some() {

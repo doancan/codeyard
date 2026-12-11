@@ -2422,11 +2422,9 @@ same place too.
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
   a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
   keep their place.
-- At the right of a row: the `×` that closes the project under the pointer; otherwise, while it runs, how long the command has
-  gone on (`3:12`; for an agent, its current stretch of work, not the age of the session), and while it waits for you, how long
-  it has waited; for two projects of a group with
-  the same name, their branch when the branches differ, else their parent folder.
-- The tooltip has the name, the status and its time, the branch and the number of changes, the path and host, what the program
+- At the right of a row: the `×` that closes the project under the pointer; a crossed-out bell for a project whose calls are
+  muted; for two projects of a group with the same name, their branch when the branches differ, else their parent folder.
+- The tooltip has the name, the status, the branch and the number of changes, the path and host, what the program
   said when it called for you (never the terminal's text), whether its calls notify you out of sight, and the shortcut to the
   next project that waits.
 - When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
