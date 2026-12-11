@@ -1628,3 +1628,48 @@ fn open_folder_with_a_project_here_opens_a_project_of_its_own(cx: &mut TestAppCo
     let new_project = w.read_with(cx, |wb, _| matches!(wb.overlay, Some(Overlay { kind: OverlayKind::RemoteFolder { new_project: true, .. }, .. }))).unwrap();
     assert!(new_project, "the folder picked opens as a project of its own");
 }
+
+/// The keys for Next / Previous Project that need no backtick reach the project switch from the terminal and from the editor,
+/// where Cmd+Alt+arrows are taken (Add Cursor, the terminal's previous and next command).
+#[gpui::test]
+fn the_project_keys_without_a_backtick_work_in_the_terminal_and_the_editor(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let (first, second) = (open_window(cx), open_window(cx));
+    let (dir_a, dir_b) = (canon("rail-keys-a"), canon("rail-keys-b"));
+    for (w, dir) in [(first, &dir_a), (second, &dir_b)] {
+        w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
+    }
+    first.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    cx.run_until_parked();
+    let front = |cx: &mut TestAppContext| cx.update(|cx| cx.active_window().map(|w| w.window_id()));
+    // From the terminal.
+    first
+        .update(cx, |wb, window, cx| {
+            window.activate_window();
+            let term = wb.terminals_for_test().remove(0);
+            window.focus(&term.focus_handle(cx));
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes(crate::PROJECT_DOWN);
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(second.window_id()), "from the terminal");
+    // From the editor.
+    let file = dir_b.clone() + "/src/main.rs";
+    second.update(cx, |wb, window, cx| wb.open_path(&file, window, cx)).unwrap();
+    cx.run_until_parked();
+    second
+        .update(cx, |wb, window, cx| {
+            window.activate_window();
+            let ed = wb.active_editor_entity().expect("an editor");
+            window.focus(&ed.focus_handle(cx));
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(second.into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes(crate::PROJECT_UP);
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(first.window_id()), "from the editor");
+}

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSH folder picker: Tab steps into the folder under the cursor; after a partial name Enter opens the first matching folder instead of failing on the partial path; it starts where you last opened a folder on that host, else at the open folder's parent.
 - ⌃R: *Disconnect from <host>* is the last row, no longer the first (⌃R and Enter no longer ended the connection and every terminal), and it asks first while a command or an agent runs in the project.
 - ⌘O (*File ▸ Open Folder…*) in a window that holds a project opens the folder as a project of its own in that window's list (on its SSH host for an SSH project), as the projects list's *+* does, instead of replacing the project in place.
+- Projects: the keys for Next / Previous Project that need no backtick (Turkish Q and other layouts where it is a dead key) are now Ctrl+Cmd+Down / Up (Ctrl+Alt+Page Down / Up on Windows and Linux) and work in the editor and the terminal; Cmd+Alt+Down / Up were taken there by Add Cursor and the terminal's previous / next command.
 
 ## [0.15.0] - 2026-12-10
 

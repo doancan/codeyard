@@ -325,9 +325,10 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-alt-a", NextProjectNeedingMe, None),
         KeyBinding::new("secondary-alt-b", ToggleProjectRail, None),
         KeyBinding::new("secondary-alt-p", GoToProject, None),
-        // The backtick needs a dead key on some layouts (Turkish Q among them): the arrows do the same everywhere.
-        KeyBinding::new("secondary-alt-down", NextProject, None),
-        KeyBinding::new("secondary-alt-up", PreviousProject, None),
+        // The backtick needs a dead key on some layouts (Turkish Q among them): these do the same everywhere, the editor and
+        // the terminal included (no editor or terminal key uses them; Cmd+Alt+arrows are Add Cursor and the terminal's commands).
+        KeyBinding::new(PROJECT_DOWN, NextProject, None),
+        KeyBinding::new(PROJECT_UP, PreviousProject, None),
         KeyBinding::new("secondary-k secondary-q", GoToLastEdit, None),
         KeyBinding::new("secondary-w", CloseEditor, None),
         KeyBinding::new("secondary-q", Quit, None),
@@ -954,6 +955,10 @@ fn dump_dock_menu() {
         }
     }
 }
+
+/// Next and Previous Project for keyboards whose backtick is a dead key: a chord no editor or terminal key uses.
+pub const PROJECT_DOWN: &str = if cfg!(target_os = "macos") { "ctrl-cmd-down" } else { "ctrl-alt-pagedown" };
+pub const PROJECT_UP: &str = if cfg!(target_os = "macos") { "ctrl-cmd-up" } else { "ctrl-alt-pageup" };
 
 /// How a new project window comes (`rail_groups`).
 #[derive(Clone, Copy)]

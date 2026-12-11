@@ -2471,7 +2471,7 @@ a folder, closes again and the project you came from is back.
   Dock bounce: *Default* (as `terminal.systemNotifications` says), *On* (whenever the project is out of sight) or *Off* (never;
   its colour in the list still shows, and the row shows a crossed-out bell).
 - *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
-  *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and
+  *Cmd+`* / *Shift+Cmd+`* (or *Ctrl+Cmd+Down* / *Ctrl+Cmd+Up*, on Windows and Linux *Ctrl+Alt+Page Down* / *Ctrl+Alt+Page Up*, for keyboards where the backtick is a dead key, such as Turkish Q) go to the next and
   previous project, *Cmd+Alt+A* to the next one that waits for you (with none waiting it does nothing and says nothing); all of
   them work in the terminal too. In a project, *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has
   the same commands.
