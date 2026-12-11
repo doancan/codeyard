@@ -180,14 +180,17 @@ fn image_bytes_are_padded_base64() {
 
 #[test]
 fn new_properties_are_left_out_until_set() {
-    let json = |tree: &ui::Node| serde_json::to_string(tree).unwrap();
-    assert_eq!(json(&ui::button("go", "Go").into()), r#"{"key":"go","element":{"button":{"label":"Go"}}}"#);
+    // Compared as JSON values: the key order of the text depends on serde_json's `preserve_order`, which a workspace build
+    // may turn on; what matters is which properties are there.
+    let json = |tree: &ui::Node| serde_json::to_value(tree).unwrap();
+    let want = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    assert_eq!(json(&ui::button("go", "Go").into()), want(r#"{"key":"go","element":{"button":{"label":"Go"}}}"#));
     assert_eq!(
         json(&ui::button("go", "Go").hint("Runs").selected(true).into()),
-        r#"{"key":"go","element":{"button":{"hint":"Runs","label":"Go","selected":true}}}"#
+        want(r#"{"key":"go","element":{"button":{"hint":"Runs","label":"Go","selected":true}}}"#)
     );
     assert_eq!(
         json(&ui::table("t", "T", ["A"]).row_actions([ui::Choice::new("a", "A")]).into()),
-        r#"{"key":"t","element":{"table":{"columns":["A"],"label":"T","row-actions":[{"key":"a","label":"A"}]}}}"#
+        want(r#"{"key":"t","element":{"table":{"columns":["A"],"label":"T","row-actions":[{"key":"a","label":"A"}]}}}"#)
     );
 }
