@@ -388,15 +388,66 @@ pub(super) const FOCUS_RING_WIDTH: f32 = 2.;
 /// Badge text: never below the 11 px floor.
 pub(super) const BADGE_TEXT: (f32, f32, u16) = text::XXS;
 
-/// The focus ring's colour. On an accent fill the theme's ring is often the accent itself, so it is `on_accent`, which
-/// every theme keeps at 4.5:1 or more against the accent (`theme::themes::guard_contrast`).
-pub(super) fn focus_ring_color(p: &Palette, accent_fill: bool) -> u32 {
-    if accent_fill { p.on_accent } else { p.focus_ring }
+/// A focus ring: `inner` is the 2 px border inside the control; `outer`, when set, a 2 px ring around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Ring {
+    pub(super) inner: u32,
+    pub(super) outer: Option<u32>,
+}
+
+impl Ring {
+    pub(super) fn plain(p: &Palette) -> Self {
+        Ring { inner: p.focus_ring, outer: None }
+    }
+}
+
+/// How a button is drawn: fill, label, hover fill and focus ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ButtonLook {
+    pub(super) bg: u32,
+    pub(super) fg: u32,
+    pub(super) hover: u32,
+    pub(super) ring: Ring,
+}
+
+/// The accent pressed (selected or hovered): moved away from `on_accent`, so the label only gains contrast.
+fn pressed_accent(p: &Palette) -> u32 {
+    let light_label = theme::themes::contrast(p.on_accent, 0x000000) >= theme::themes::contrast(p.on_accent, 0xffffff);
+    ui::mix(p.accent, if light_label { 0x000000 } else { 0xffffff }, 0.25)
+}
+
+/// A button's look from its tone and `selected`. On an accent fill the theme's ring is often the accent itself, so the
+/// ring is doubled: `on_accent` inside (4.5:1 or more against the accent in every theme, `guard_contrast`) and
+/// `focus_ring` outside, against the page.
+pub(super) fn button_look(tone: Tone, selected: bool, p: &Palette) -> ButtonLook {
+    if tone == Tone::Accent {
+        let pressed = pressed_accent(p);
+        return ButtonLook {
+            bg: if selected { pressed } else { p.accent },
+            fg: p.on_accent,
+            hover: pressed,
+            ring: Ring { inner: p.on_accent, outer: Some(p.focus_ring) },
+        };
+    }
+    let fg = if tone == Tone::Neutral { p.text } else { tone_color(tone, p) };
+    ButtonLook { bg: if selected { p.surface_active } else { p.surface_hover }, fg, hover: p.surface_active, ring: Ring::plain(p) }
 }
 
 /// A focus ring that shows only while the element has the keyboard.
-fn focus_ring<E: Styled + InteractiveElement>(e: E, ring: u32) -> E {
-    let mut e = e.border_color(ui::ca(ring, 0.)).focus(move |s| s.border_color(c(ring)));
+fn focus_ring<E: Styled + InteractiveElement>(e: E, ring: Ring) -> E {
+    let Ring { inner, outer } = ring;
+    let mut e = e.border_color(ui::ca(inner, 0.)).focus(move |mut s| {
+        s.border_color = Some(c(inner).into());
+        if let Some(outer) = outer {
+            s.box_shadow = Some(vec![gpui::BoxShadow {
+                color: c(outer).into(),
+                offset: gpui::point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(FOCUS_RING_WIDTH),
+            }]);
+        }
+        s
+    });
     e.style().border_widths = gpui::EdgesRefinement {
         top: Some(px(FOCUS_RING_WIDTH).into()),
         right: Some(px(FOCUS_RING_WIDTH).into()),
@@ -630,13 +681,10 @@ impl Workbench {
                 }
             }
             Element::Button { label, icon: glyph, tone, disabled, hint, selected } => {
-                let primary = *tone == Tone::Accent;
-                let (bg, fg) = match (primary, *selected) {
-                    (true, false) => (p.accent, p.on_accent),
-                    (true, true) => (ui::darken(p.accent), p.on_accent),
-                    (false, false) => (p.surface_hover, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }),
-                    (false, true) => (p.surface_active, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }),
-                };
+                let look = button_look(*tone, *selected, p);
+                #[cfg(test)]
+                self.cfg.exts.views.drawn_buttons.borrow_mut().insert(path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/"), look);
+                let ButtonLook { bg, fg, hover, ring } = look;
                 let b = focus_ring(
                     div()
                         .id(draw.eid(slot))
@@ -654,7 +702,7 @@ impl Workbench {
                         .text_color(c(fg))
                         .children(glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg)))
                         .child(div().min_w_0().truncate().child(label.clone())),
-                    focus_ring_color(p, primary),
+                    ring,
                 );
                 // A disabled control keeps its focus handle, so it keeps the keyboard when it goes disabled; it takes
                 // no click and shows no hover. Its handle is not a tab stop (`prepare_ext_view`).
@@ -662,7 +710,6 @@ impl Workbench {
                 if *disabled {
                     return inert(b).into_any_element();
                 }
-                let hover = if primary { ui::darken(p.accent) } else { p.surface_active };
                 b.cursor_pointer()
                     .hover(move |s| s.bg(c(hover)))
                     .on_click(cx.listener(move |this, _, w, cx| this.ext_view_click(&view, path.clone(), w, cx)))
@@ -728,7 +775,7 @@ impl Workbench {
                                 .when(checked, |d| d.bg(c(p.accent)).child(icon("check", 12., p.on_accent))),
                         )
                         .child(label.clone()),
-                    focus_ring_color(p, false),
+                    Ring::plain(p),
                 );
                 let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 if *disabled {
@@ -752,7 +799,7 @@ impl Workbench {
                         .bg(c(p.bg))
                         .child(div().flex_1().min_w_0().truncate().child(shown))
                         .child(icon("chevron-down", 14., p.text_muted)),
-                    focus_ring_color(p, false),
+                    Ring::plain(p),
                 );
                 let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 let b = if *disabled {
@@ -861,7 +908,7 @@ impl Workbench {
             Element::Banner { text: t, tone } => banner(t.clone(), *tone, p).into_any_element(),
             Element::Link { label, url } => {
                 let tip = url.as_ref().map(|u| u.as_str().to_string());
-                focus_ring(div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), focus_ring_color(p, false))
+                focus_ring(div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), Ring::plain(p))
                     .flex_none()
                     .cursor_pointer()
                     .text_color(c(p.accent))
@@ -933,7 +980,7 @@ impl Workbench {
         .flex_1()
         .min_h(px(layout::ROW_H * (count.clamp(1, 3) as f32)));
         let (v1, p1) = (draw.id.to_string(), path);
-        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), focus_ring_color(p, false))
+        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), Ring::plain(p))
             .flex_1()
             .min_h_0()
             .flex()

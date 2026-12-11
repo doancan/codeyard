@@ -1681,19 +1681,49 @@ fn a_disabled_input_keeps_its_text_and_focus(cx: &mut TestAppContext) {
     assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "webs", "enabled again, it edits");
 }
 
-/// The focus ring of a primary (accent) button is not the accent: it stands out from the fill in every bundled theme.
+/// A primary (accent) button, plain or selected, in every bundled theme: the label stays readable on the fill, and the
+/// focus ring is doubled, an inner edge that stands out from the fill and an outer one that stands out from the page.
 #[test]
 fn the_focus_ring_of_an_accent_button_differs_from_its_fill_in_every_theme() {
+    use theme::themes::contrast;
     let themes = theme::themes::builtin();
     assert!(themes.len() >= 20, "every bundled theme: {}", themes.len());
     for t in themes {
         let p = t.palette;
-        let ring = Workbench::ext_view_focus_ring_for_test(&p, true);
-        let ratio = theme::themes::contrast(ring, p.accent);
-        assert_ne!(ring, p.accent, "{}", t.id);
-        assert!(ratio >= 3., "{}: ring {ring:06x} on accent {:06x} is {ratio:.2}:1", t.id, p.accent);
+        for selected in [false, true] {
+            let (fill, label, hover, inner, outer) = Workbench::ext_view_button_look_for_test(&p, Tone::Accent, selected);
+            let id = format!("{}, selected: {selected}", t.id);
+            for (name, bg) in [("fill", fill), ("hover", hover)] {
+                assert!(contrast(label, bg) >= 4.5, "{id}: label {label:06x} on {name} {bg:06x} is {:.2}:1", contrast(label, bg));
+            }
+            assert_ne!(inner, fill, "{id}");
+            assert!(contrast(inner, fill) >= 3., "{id}: inner ring {inner:06x} on fill {fill:06x} is {:.2}:1", contrast(inner, fill));
+            let outer = outer.unwrap_or_else(|| panic!("{id}: an accent button has an outer ring"));
+            for (name, page) in [("bg", p.bg), ("surface", p.surface), ("surface-raised", p.surface_raised)] {
+                assert!(contrast(outer, page) >= 3., "{id}: outer ring {outer:06x} on {name} {page:06x} is {:.2}:1", contrast(outer, page));
+            }
+        }
     }
     assert_eq!(Workbench::ext_view_focus_ring_width_for_test(), 2.);
+}
+
+/// The Button arm draws an accent button with that look: the doubled ring and the readable label, plain and selected.
+#[gpui::test]
+fn an_accent_button_is_drawn_with_the_doubled_ring(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "accent-ring", true);
+    open(&wb, cx, EDITOR);
+    let selected = Node::new(Element::Button { label: "On".into(), icon: None, tone: Tone::Accent, disabled: false, hint: None, selected: true }).key("on");
+    render(&wb, cx, EDITOR, &column([button_with("run", "Run", Tone::Accent, false), button("plain", "Plain"), selected]));
+    let p = cx.update(|_, cx| *crate::ui::palette(cx));
+    let drawn = |path: &str| wb.read_with(cx, |wb, _| wb.ext_view_drawn_button_for_test(path)).unwrap_or_else(|| panic!("{path} drawn"));
+    let (fill, label, inner, outer) = drawn("run");
+    assert_eq!((fill, label, inner, outer), (p.accent, p.on_accent, p.on_accent, Some(p.focus_ring)));
+    let (fill, label, inner, outer) = drawn("on");
+    assert_ne!(fill, p.accent, "a selected accent button is drawn pressed");
+    assert!(theme::themes::contrast(label, fill) >= 4.5);
+    assert_eq!((inner, outer), (p.on_accent, Some(p.focus_ring)));
+    let (_, _, inner, outer) = drawn("plain");
+    assert_eq!((inner, outer), (p.focus_ring, None), "a plain button keeps the single theme ring");
 }
 
 #[test]

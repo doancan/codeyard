@@ -49,12 +49,6 @@ pub fn luminance_is_light(hex: u32) -> bool {
     0.2126 * r + 0.7152 * g + 0.0722 * b > 140.
 }
 
-/// Darken a color (for readable badge text on a light background).
-pub fn darken(hex: u32) -> u32 {
-    let ch = |shift: u32| (((hex >> shift) & 0xff) as f32 * 0.55) as u32;
-    (ch(16) << 16) | (ch(8) << 8) | ch(0)
-}
-
 /// 0xRRGGBB color with alpha (0.0-1.0).
 /// Mix two colors: `t` = 0 gives `a`, 1 gives `b`. For when a solid color is needed instead of transparency (hover background, border).
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {

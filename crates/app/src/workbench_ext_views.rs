@@ -181,6 +181,9 @@ pub(super) struct ViewsState {
     /// The background colour of the theme the last view frame was drawn with.
     #[cfg(test)]
     pub(super) drawn_with: std::cell::Cell<u32>,
+    /// The look each button was last drawn with, by key path joined with `/`.
+    #[cfg(test)]
+    pub(super) drawn_buttons: std::cell::RefCell<HashMap<String, super::ext_ui_glue::ButtonLook>>,
 }
 
 impl Workbench {
@@ -984,6 +987,11 @@ impl Workbench {
         super::ext_ui_glue::focus_order(tree).iter().map(|p| p.iter().map(Key::as_str).collect::<Vec<_>>().join("/")).collect()
     }
 
+    /// The look the button at `path` (keys joined with `/`) was last drawn with: (fill, label, inner ring, outer ring).
+    pub fn ext_view_drawn_button_for_test(&self, path: &str) -> Option<(u32, u32, u32, Option<u32>)> {
+        self.cfg.exts.views.drawn_buttons.borrow().get(path).map(|l| (l.bg, l.fg, l.ring.inner, l.ring.outer))
+    }
+
     pub fn ext_view_drawn_with_for_test(&self) -> u32 {
         self.cfg.exts.views.drawn_with.get()
     }
@@ -998,9 +1006,10 @@ impl Workbench {
         self.ext_view(id)?.fields.get(&path).map(|(f, _)| f.clone())
     }
 
-    /// The colour of a control's focus ring; `accent_fill`: the control is filled with the accent.
-    pub fn ext_view_focus_ring_for_test(p: &Palette, accent_fill: bool) -> u32 {
-        super::ext_ui_glue::focus_ring_color(p, accent_fill)
+    /// How the Button arm draws a button of `tone`: (fill, label, hover fill, inner ring, outer ring).
+    pub fn ext_view_button_look_for_test(p: &Palette, tone: ext_ui::Tone, selected: bool) -> (u32, u32, u32, u32, Option<u32>) {
+        let l = super::ext_ui_glue::button_look(tone, selected, p);
+        (l.bg, l.fg, l.hover, l.ring.inner, l.ring.outer)
     }
 
     pub fn ext_view_focus_ring_width_for_test() -> f32 {
