@@ -73,6 +73,9 @@ pub struct SwitcherInput<'a> {
     pub ssh_only: bool,
     /// The projects open in a window now (host, path): their recents say so, and picking one shows it where it is.
     pub open: &'a [(Option<String>, String)],
+    /// The SSH hosts another project is connected to now: shown connected too (picking one opens a folder picker on it as a
+    /// project of its own, over that connection).
+    pub live: &'a [String],
 }
 
 const PROJECTS_FILE: &str = "projects.jsonc";
@@ -197,6 +200,7 @@ fn switcher_rows(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
             ConnSummary::Connecting(a) if a == alias => Some(("… ".to_string(), t("connecting").to_string())),
             ConnSummary::Reconnecting(a) if a == alias => Some(("… ".to_string(), t("reconnecting").to_string())),
             ConnSummary::Failed(a, why) if a == alias => Some(("✖ ".to_string(), why.clone())),
+            _ if i.live.contains(alias) => Some(("● ".to_string(), t("connected").to_string())),
             _ => None,
         };
         let (mark, status) = state.unwrap_or_default();
@@ -265,6 +269,8 @@ impl Workbench {
             .filter_map(|w| w.downcast::<Workbench>())
             .filter_map(|w| w.read(cx).ok()?.workspace_key(cx))
             .collect();
+        let live: Vec<String> =
+            cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>()).filter_map(|w| w.read(cx).ok()?.host_alias()).collect();
         let rows = build_switcher(&SwitcherInput {
             docker_enabled: cx.global::<crate::settings::Settings>().docker_enabled,
             saved: &saved,
@@ -276,6 +282,7 @@ impl Workbench {
             now_ms: state::now_ms(),
             ssh_only,
             open: &open,
+            live: &live,
         });
         let (items, choices): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let placeholder = if ssh_only { t("Connect to an SSH host") } else { t("Open a project, connect to a host, or switch workspace") };
@@ -587,6 +594,7 @@ mod tests {
             now_ms: 1_000_000_000,
             ssh_only: false,
             open: &[],
+            live: &[],
         }
     }
 
@@ -673,6 +681,17 @@ mod tests {
         let detail = |label: &str| rows.iter().find(|(r, _)| r.label == label).and_then(|(r, _)| r.detail.clone()).unwrap().to_string();
         assert!(detail("app").ends_with(&format!(" · {}", t("open"))), "{}", detail("app"));
         assert!(!detail("one").contains(t("open")), "{}", detail("one"));
+    }
+
+    /// A host another project is connected to shows connected here too, not as never connected.
+    #[test]
+    fn a_host_live_in_another_project_shows_connected() {
+        let hosts = vec![("mess-d".to_string(), None), ("build".to_string(), None)];
+        let live = vec!["mess-d".to_string()];
+        let mut i = input(&[], &[], &hosts, ConnSummary::Local);
+        i.live = &live;
+        let l = labels(&build_switcher(&i));
+        assert!(l.contains(&"● mess-d".to_string()) && l.contains(&"build".to_string()), "{l:?}");
     }
 
     #[test]
