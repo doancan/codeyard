@@ -14,8 +14,8 @@ use host::Host;
 /// At most this many folders are shown in the list.
 const MAX_DIRS: usize = 200;
 
-/// Per SSH host, the folder whose subfolders were listed when a folder was last opened there: the next folder picker on that
-/// host starts there (the siblings of the folder opened are one step away).
+/// Per SSH host, the parent of the folder last opened there: the next folder picker on that host starts there (the siblings
+/// of the folder opened are one step away).
 #[derive(Default)]
 struct LastBrowsed(std::collections::HashMap<String, String>);
 impl gpui::Global for LastBrowsed {}
@@ -124,6 +124,7 @@ impl Workbench {
         self.folder_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(100)).await;
             let (dir, partial) = split_query(&query, &home);
+            let typed_partial = !partial.is_empty();
             let d = dir.clone();
             let found = cx.background_executor().spawn(async move { subdirs(host.as_ref(), &d, &partial) }).await;
             this.update(cx, |this, cx| {
@@ -136,7 +137,7 @@ impl Workbench {
                 *shown = dir;
                 *names = list.clone();
                 let items = list.into_iter().map(|n| PickItem { label: format!("{n}/").into(), detail: None, keys: None }).collect();
-                picker.update(cx, |p, cx| p.set_dirs(items, status, cx)).ok();
+                picker.update(cx, |p, cx| p.set_dirs(items, status, typed_partial, cx)).ok();
             })
             .ok();
         }));
@@ -163,15 +164,16 @@ impl Workbench {
             PickerEvent::Confirm(Pick::Item { index, .. }) => {
                 let Some(name) = names.get(*index).cloned() else { return true };
                 let (dir, new_project) = (dir.clone(), *new_project);
-                if picker.read(cx).query().ends_with('/') {
+                let home = self.remote.host.info().home.clone();
+                if split_query(picker.read(cx).query(), &home).1.is_empty() {
                     picker.clone().update(cx, |p, cx| p.set_query(format!("{dir}{name}/"), cx));
                 } else {
-                    self.open_picked(dir.clone(), format!("{dir}{name}"), new_project, window, cx);
+                    self.open_picked(format!("{dir}{name}"), new_project, window, cx);
                 }
             }
             PickerEvent::Confirm(Pick::Input) => {
-                let (typed, new_project, dir) = (picker.read(cx).query().to_string(), *new_project, dir.clone());
-                self.open_picked(dir, typed, new_project, window, cx);
+                let (typed, new_project) = (picker.read(cx).query().to_string(), *new_project);
+                self.open_picked(typed, new_project, window, cx);
             }
             PickerEvent::Dismiss => {
                 self.close_overlay(window, cx);
@@ -183,10 +185,12 @@ impl Workbench {
         true
     }
 
-    /// Open `path` from the picker, whose list showed `dir`: the next picker on this host starts at `dir`.
-    fn open_picked(&mut self, dir: String, path: String, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(alias) = self.conn_alias().filter(|_| !dir.is_empty()) {
-            cx.default_global::<LastBrowsed>().0.insert(alias, dir);
+    /// Open `path` from the picker: the next picker on this host starts at its parent (its siblings one step away).
+    fn open_picked(&mut self, path: String, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let full = normalize(&path, &self.remote.host.info().home);
+        let parent = full.rsplit_once('/').map(|(up, _)| if up.is_empty() { "/".to_string() } else { up.to_string() });
+        if let (Some(alias), Some(parent)) = (self.conn_alias(), parent) {
+            cx.default_global::<LastBrowsed>().0.insert(alias, parent);
         }
         self.chrome.rail.opened_by = None;
         self.close_overlay(window, cx);

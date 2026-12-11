@@ -355,11 +355,11 @@ impl Picker {
     }
 
     /// Subfolder list for the folder input (and the status shown when empty). While the last part of the typed path is a
-    /// partial name that folders match, the first match is under the cursor (Enter opens it, Tab completes it), not the
-    /// literal partial path.
-    pub fn set_dirs(&mut self, new_items: Vec<PickItem>, new_status: impl Into<SharedString>, cx: &mut Context<Self>) {
+    /// partial name (`partial`, as the caller split the path) that folders match, the first match is under the cursor (Enter
+    /// opens it, Tab completes it), not the literal partial path.
+    pub fn set_dirs(&mut self, new_items: Vec<PickItem>, new_status: impl Into<SharedString>, partial: bool, cx: &mut Context<Self>) {
         let keep = self.selected;
-        let partial = !self.query.ends_with('/') && !self.query.trim().is_empty() && !new_items.is_empty();
+        let partial = partial && !new_items.is_empty();
         if let Some(Source::Dirs { items, status }) = self.sources.first_mut() {
             *items = new_items;
             *status = new_status.into();
@@ -367,6 +367,12 @@ impl Picker {
             self.selected = if partial { 1.min(self.rows.len().saturating_sub(1)) } else { keep.min(self.rows.len().saturating_sub(1)) };
             cx.notify();
         }
+    }
+
+    /// The row under the cursor.
+    #[cfg(test)]
+    pub fn selected_for_test(&self) -> usize {
+        self.selected
     }
 
     /// Tab in a folder input: the row under the cursor completes the typed path (`PickerEvent::Complete`).

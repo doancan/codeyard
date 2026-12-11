@@ -1594,6 +1594,41 @@ fn open_folder_on_host_opens_a_sibling_on_the_same_host_in_this_list(cx: &mut Te
     on_erp.simulate_keystrokes("tab");
     on_erp.run_until_parked();
     assert_eq!(query(&mut on_erp).as_deref(), Some(&*format!("{base}/hr/")), "Tab completes the folder under the cursor");
+    // Enter then opens hr itself (the path typed), and the next picker on mess-d starts at hr's parent, not inside hr.
+    on_erp.executor().advance_clock(std::time::Duration::from_millis(150));
+    on_erp.run_until_parked();
+    on_erp.simulate_keystrokes("enter");
+    on_erp.run_until_parked();
+    let hr = on_erp.update(|_, cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).find(|w| *w != first && *w != erp).expect("hr opened");
+    assert_eq!(hr.read_with(&on_erp, |wb, cx| wb.root(cx)).unwrap(), Some(format!("{base}/hr")));
+    hr.update(&mut on_erp, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).unwrap();
+    on_erp.run_until_parked();
+    assert_eq!(hr.read_with(&on_erp, |wb, cx| wb.overlay_query(cx)).unwrap().as_deref(), Some(&*format!("{base}/")), "at hr's parent");
+}
+
+/// `~` and Enter opens the home folder: an empty last part is no partial name, so no subfolder is under the cursor.
+#[gpui::test]
+fn the_home_folder_and_enter_opens_home_not_its_first_subfolder(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("rail-picker-home"));
+    std::fs::create_dir_all(format!("{base}/sub")).unwrap();
+    let w = window_on(cx, "mess-d", &format!("{base}/sub"));
+    let mut visual = VisualTestContext::from_window(w.into(), cx);
+    w.update(&mut visual, |wb, window, cx| {
+        wb.open_remote_folder(window, cx);
+        wb.overlay.as_ref().unwrap().picker.update(cx, |p, cx| p.set_query(format!("{base}/"), cx));
+    })
+    .unwrap();
+    visual.executor().advance_clock(std::time::Duration::from_millis(150));
+    visual.run_until_parked();
+    let selected = w.read_with(&visual, |wb, cx| wb.overlay.as_ref().map(|o| o.picker.read(cx).selected_for_test())).unwrap();
+    assert_eq!(selected, Some(0), "the typed path, not the first subfolder");
+    let home = w.read_with(&visual, |wb, _| wb.remote.host.info().home.clone()).unwrap();
+    w.update(&mut visual, |wb, _, cx| wb.overlay.as_ref().unwrap().picker.update(cx, |p, cx| p.set_query("~".into(), cx))).unwrap();
+    visual.executor().advance_clock(std::time::Duration::from_millis(150));
+    visual.run_until_parked();
+    let selected = w.read_with(&visual, |wb, cx| wb.overlay.as_ref().map(|o| o.picker.read(cx).selected_for_test())).unwrap();
+    assert_eq!(selected, Some(0), "~ is {home}: the typed path stays under the cursor");
 }
 
 /// ⌃R's Disconnect is the last row, and while a command runs in the project it asks first: disconnecting ends it.
