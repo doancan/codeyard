@@ -131,6 +131,8 @@ struct Workspace {
     row: Option<usize>,
     selected_data_rows: Vec<usize>,
     selected_query_rows: Vec<usize>,
+    /// A selection event arrived while the grid was busy and was ignored; the host may highlight rows the extension never recorded.
+    selection_dropped: bool,
     query_inspection_column: Option<usize>,
     row_count: Option<u64>,
     inspection: Option<Inspection>,
@@ -226,6 +228,7 @@ impl Workspace {
             row: None,
             selected_data_rows: Vec::new(),
             selected_query_rows: Vec::new(),
+            selection_dropped: false,
             query_inspection_column: None,
             row_count: None,
             inspection: None,
@@ -295,15 +298,22 @@ impl Workspace {
         Some((*row, grid))
     }
 
-    /// Drops selection and the cursor row when a re-read left fewer rows than they point at.
-    fn prune_selection(&mut self) {
-        let data_rows = self.grid.as_ref().map_or(0, |grid| grid.rows.len());
-        self.selected_data_rows.retain(|index| *index < data_rows);
-        let query_rows = self.queries.active().result.as_ref().map_or(0, |result| result.grid.rows.len());
-        self.selected_query_rows.retain(|index| *index < query_rows);
-        if self.row.is_some_and(|row| row >= data_rows) {
-            self.row = None;
-        }
+    /// The cells of every selected data row and of the cursor row, by index.
+    fn selected_cells(&self) -> Vec<(usize, Option<Vec<driver::Cell>>)> {
+        let mut indices = self.selected_data_rows.clone();
+        indices.extend(self.row);
+        indices.sort_unstable();
+        indices.dedup();
+        indices.into_iter().map(|index| (index, self.grid.as_ref().and_then(|grid| grid.rows.get(index)).cloned())).collect()
+    }
+
+    /// True when each of those rows still exists with the same cells and is not hidden by the page find.
+    fn selection_is_unchanged(&self, before: &[(usize, Option<Vec<driver::Cell>>)]) -> bool {
+        let Some(grid) = &self.grid else { return before.is_empty() };
+        let visible = self.filtered_data_rows(grid, self.data_column_indices(grid).as_deref());
+        before.iter().all(|(index, cells)| {
+            cells.is_some() && grid.rows.get(*index) == cells.as_ref() && visible.as_ref().is_none_or(|rows| rows.binary_search(index).is_ok())
+        })
     }
 
     fn clear_query_selection(&mut self) {
@@ -536,6 +546,10 @@ impl Extension for DatabaseManager {
                         return false;
                     }
                     let Some(workspace) = session.connections.active_mut() else { return false };
+                    if busy && workspace.pane != Pane::Query {
+                        workspace.selection_dropped = true;
+                        return false;
+                    }
                     if workspace.pane == Pane::Query {
                         let tab = workspace.queries.active();
                         let row_count = tab.result.as_ref().filter(|result| !result.grid.columns.is_empty()).map_or(0, |result| result.grid.rows.len());
@@ -760,28 +774,31 @@ fn swap_grid(operation: impl FnOnce(&mut Workspace)) {
     swap_grid_with(true, operation);
 }
 
-/// `reset: false` is a re-read of the same rows (a refresh): the table keeps its key, and only selection that no longer points at a row is dropped.
+/// `reset: false` is a re-read of the same rows (a refresh). The table keeps its key only when every selected row (and the cursor row) still holds the same cells and is still shown; otherwise the selection could point at a different row, so it falls back to a full reset.
 fn swap_grid_with(reset: bool, operation: impl FnOnce(&mut Workspace)) {
     SESSION.with(|session| {
         let mut session = session.borrow_mut();
         session.grid_epoch = session.grid_epoch.wrapping_add(1);
-        if reset {
-            session.table_key = session.table_key.wrapping_add(1);
-        }
+        let mut reset = reset;
         if let Some(workspace) = session.connections.active_mut() {
+            let before = (!reset).then(|| workspace.selected_cells());
+            workspace.object_definition = None;
+            operation(workspace);
+            if let Some(before) = before {
+                reset = workspace.selection_dropped || !workspace.selection_is_unchanged(&before);
+            }
+            workspace.selection_dropped = false;
             if reset {
                 workspace.row = None;
                 workspace.selected_data_rows.clear();
                 workspace.clear_query_selection();
             }
-            workspace.object_definition = None;
-            operation(workspace);
-            if !reset {
-                workspace.prune_selection();
-            }
             if workspace.pane != Pane::Inspector {
                 workspace.inspection = None;
             }
+        }
+        if reset {
+            session.table_key = session.table_key.wrapping_add(1);
         }
     });
 }

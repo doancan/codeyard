@@ -782,11 +782,6 @@ fn table_browser_fixture(response: Value) -> MockHost {
     host
 }
 
-fn rows_grid(count: usize) -> Value {
-    let rows: Vec<Value> = (0..count).map(|index| json!([{"kind":"text","text":index.to_string()}, {"kind":"text","text":"v"}])).collect();
-    json!({ "columns": ["id", "amount"], "rows": rows, "more_rows": false, "hidden_columns": 0 })
-}
-
 fn grid_table_key(node: &Value) -> Option<String> {
     if let Some(key) = node["key"].as_str().filter(|key| key.starts_with("grid-")) {
         return Some(key.to_owned());
@@ -798,44 +793,106 @@ fn rendered_table_key(host: &MockHost) -> String {
     grid_table_key(&host.render(VIEW).unwrap()).expect("a grid table is on screen")
 }
 
-#[test]
-fn refreshing_the_same_object_keeps_the_table_key() {
+fn keyed_rows(values: &[&str]) -> Value {
+    let rows: Vec<Value> = values.iter().map(|value| json!([{"kind":"text","text":value}, {"kind":"text","text":"v"}])).collect();
+    json!({ "columns": ["id", "amount"], "rows": rows, "more_rows": false, "hidden_columns": 0 })
+}
+
+fn two_object_fixture(rows: &[&str]) -> MockHost {
     let host = MockHost::new();
     host.file("orders.db", Vec::new()).answer_pick(&[0]);
     driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"},{"schema":"","name":"receipts","kind":"table"}]}));
-    driver_response(&host, "data", json!({"grid":rows_grid(3)}));
+    driver_response(&host, "data", json!({"grid":keyed_rows(rows)}));
     host.activate::<DatabaseManager>().unwrap();
     click(&host, "open-file");
+    host
+}
+
+fn next_data(host: &MockHost, grid: Value) {
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"grid":grid}).to_string().into_bytes()));
+}
+
+fn selected_data(_host: &MockHost) -> Vec<usize> {
+    workspace(|workspace| workspace.selected_data_rows.clone()).unwrap()
+}
+
+#[test]
+fn refreshing_the_same_object_keeps_the_table_key() {
+    let host = two_object_fixture(&["a", "b", "c"]);
     let key = rendered_table_key(&host);
     select_rows(&host, &key, &["0", "2"]);
-    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![0, 2]));
+    assert_eq!(selected_data(&host), [0, 2]);
 
-    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"grid":rows_grid(2)}).to_string().into_bytes()));
+    next_data(&host, keyed_rows(&["a", "b", "c"]));
     click(&host, "refresh");
-    assert_eq!(rendered_table_key(&host), key);
-    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![0]), "a selected row that no longer exists is dropped");
+    assert_eq!(rendered_table_key(&host), key, "identical rows keep the table");
+    assert_eq!(selected_data(&host), [0, 2]);
     select_rows(&host, &key, &["1"]);
-    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![1]), "the kept key still accepts selection");
+    assert_eq!(selected_data(&host), [1], "the kept key still accepts selection");
 
-    let mut paged = rows_grid(2);
+    let mut paged = keyed_rows(&["x", "y"]);
     paged["more_rows"] = json!(true);
-    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"grid":paged}).to_string().into_bytes()));
+    next_data(&host, paged);
     select_row(&host, "database-objects", "object-1");
     let other = rendered_table_key(&host);
     assert_ne!(other, key, "another object is another table");
-    assert_eq!(workspace(|workspace| workspace.selected_data_rows.clone()), Some(vec![]));
+    assert!(selected_data(&host).is_empty());
 
-    host.process_once(
-        PROGRAM,
-        &["data"],
-        ProcessFixture::ok(
-            json!({"grid":{"columns":["id","amount"],"rows":[[{"kind":"text","text":"9"},{"kind":"text","text":"v"}]],"more_rows":true,"hidden_columns":0}})
-                .to_string()
-                .into_bytes(),
-        ),
-    );
+    next_data(&host, keyed_rows(&["z"]));
     click(&host, "next");
     assert_ne!(rendered_table_key(&host), other, "another page is another table");
+}
+
+#[test]
+fn a_refresh_that_moves_or_removes_selected_rows_resets_the_table() {
+    for rows in [&["a", "x", "b"][..], &["a"][..]] {
+        let host = two_object_fixture(&["a", "b", "c"]);
+        let key = rendered_table_key(&host);
+        select_row(&host, &key, "1");
+        assert_eq!(workspace(|workspace| workspace.row), Some(Some(1)));
+        next_data(&host, keyed_rows(rows));
+        click(&host, "refresh");
+        assert_ne!(rendered_table_key(&host), key, "{rows:?}");
+        assert!(selected_data(&host).is_empty());
+        assert_eq!(workspace(|workspace| workspace.row), Some(None));
+    }
+}
+
+#[test]
+fn a_refresh_that_hides_a_selected_row_behind_the_find_resets_the_table() {
+    let host = two_object_fixture(&["apple", "banana", "avocado"]);
+    click(&host, "toggle-data-find");
+    let find = workspace(|workspace| workspace.data_find_key()).unwrap();
+    change_text(&host, &find, "a");
+    let key = rendered_table_key(&host);
+    select_rows(&host, &key, &["0", "2"]);
+    assert_eq!(selected_data(&host), [0, 2]);
+    next_data(&host, keyed_rows(&["apple", "banana", "avocado"]));
+    click(&host, "refresh");
+    assert_eq!(rendered_table_key(&host), key);
+    assert_eq!(selected_data(&host), [0, 2]);
+
+    let key = rendered_table_key(&host);
+    next_data(&host, keyed_rows(&["pear", "banana", "avocado"]));
+    click(&host, "refresh");
+    assert_ne!(rendered_table_key(&host), key, "row 0 no longer matches the find");
+    assert!(selected_data(&host).is_empty());
+    assert_eq!(workspace(|workspace| workspace.row), Some(None));
+}
+
+#[test]
+fn a_selection_made_while_the_grid_refreshes_resets_the_table() {
+    let host = two_object_fixture(&["a", "b", "c"]);
+    let key = rendered_table_key(&host);
+    select_row(&host, &key, "0");
+    SESSION.with(|session| session.borrow_mut().busy = true);
+    select_row(&host, &key, "2");
+    SESSION.with(|session| session.borrow_mut().busy = false);
+    assert_eq!(selected_data(&host), [0], "the event during the refresh is not recorded");
+    next_data(&host, keyed_rows(&["a", "b", "c"]));
+    click(&host, "refresh");
+    assert_ne!(rendered_table_key(&host), key, "the host selection no longer matches, so the table is re-created");
+    assert!(selected_data(&host).is_empty());
 }
 
 #[test]
