@@ -164,7 +164,7 @@ impl ViewSnap {
             if n.menu {
                 node.add_action(Action::ShowContextMenu);
             }
-            if matches!(n.act, Act::RowMenu(..)) {
+            if matches!(n.act, Act::RowMenu(..)) || n.role == UiRole::ComboBox {
                 node.set_has_popup(accesskit::HasPopup::Menu);
             }
             match &n.act {
@@ -221,6 +221,8 @@ fn role(r: UiRole) -> Role {
 struct Build<'a> {
     h: &'a super::ext_views_glue::HostedView,
     window: &'a Window,
+    /// The select whose menu is open.
+    open_select: Option<&'a KeyPath>,
     nodes: Vec<NodeSnap>,
 }
 
@@ -278,6 +280,7 @@ impl Build<'_> {
                 s.value = chosen.and_then(|k| options.iter().find(|o| &o.key == k)).map(|o| o.label.clone());
                 s.act = Act::Focus(path.clone());
                 s.disabled = *disabled;
+                s.expanded = Some(self.open_select == Some(&path));
             }
             Element::Link { .. } if keyed => s.act = Act::Link(path.clone()),
             Element::Progress { percent, .. } => s.percent = *percent,
@@ -438,7 +441,7 @@ impl Workbench {
             .filter_map(|id| {
                 let h = self.ext_view(&id)?;
                 let d = &h.decl;
-                let mut b = Build { h, window, nodes: Vec::new() };
+                let mut b = Build { h, window, open_select: self.ext_view_open_select_path(&id), nodes: Vec::new() };
                 let title = if d.shows_identity_header() { tf("{0}, by {1}", &[&d.title, &d.publisher()]) } else { d.title.clone() };
                 b.push(NodeSnap::new(UiRole::Group, title));
                 let kids = match (&h.error, &h.tree) {

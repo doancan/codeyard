@@ -174,6 +174,8 @@ pub(super) struct ViewsState {
     pub(super) hidden: HashSet<String>,
     /// The select whose menu is open: view, path and its option keys.
     choosing: Option<(String, KeyPath, Vec<Key>)>,
+    /// Where each select (by view and path) was laid out last frame: the keyboard opens its menu below it.
+    pub(super) select_bounds: crate::painted::RowBounds<(String, KeyPath)>,
     /// The table whose row actions' menu is open.
     pub(super) row_menu: Option<super::ext_ui_glue::RowMenu>,
     /// Rows the last frame built per row container (tests: only the visible ones).
@@ -574,6 +576,14 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Escape that nothing in the view took: `cancel` with the path of the control that has the keyboard (a disabled
+    /// one too: Run while busy), or `[]` when the keyboard is in the view but on none of its controls.
+    pub(super) fn ext_view_cancel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = self.ext_view(id) else { return };
+        let path = h.focus.iter().find(|(_, f)| f.is_focused(window)).map(|(p, _)| p.clone()).unwrap_or_default();
+        self.send_ext_view_event(id, UiEvent::Cancel { path }, window, cx);
+    }
+
     pub(super) fn ext_view_choose(&mut self, id: &str, path: KeyPath, choice: Key, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.ext_view_mut(id) else { return };
         let Some(s) = h.state.get_mut(&path) else { return };
@@ -608,9 +618,27 @@ impl Workbench {
         let items = options.iter().map(|o| MenuItem::new(&o.label).checked(chosen.as_ref() == Some(&o.key))).collect();
         let commands = (0..options.len()).map(MenuCmd::ExtViewChoice).collect();
         let keys = options.iter().map(|o| o.key.clone()).collect();
+        let current = chosen.and_then(|k| options.iter().position(|o| o.key == k));
         self.cfg.exts.views.choosing = Some((id.to_string(), path, keys));
         let target = MenuTarget { path: String::new(), is_dir: false, tab: None };
         self.show_menu(items, commands, Vec::new(), target, at, window, cx);
+        // It opens at the current option, as a pop-up button does: Up and Down move from there.
+        if let (Some(i), Some(state)) = (current, &self.menu) {
+            state.menu.update(cx, |m, cx| m.highlight(i, cx));
+        }
+    }
+
+    /// Space or Enter on a focused select: its menu, under the select.
+    pub(super) fn ext_view_open_select_from_keyboard(&mut self, id: &str, path: KeyPath, window: &mut Window, cx: &mut Context<Self>) {
+        let bounds = self.cfg.exts.views.select_bounds.borrow().get(&(id.to_string(), path.clone())).copied();
+        let at = bounds.map_or_else(|| window.viewport_size().center(), |b| b.bottom_left());
+        self.ext_view_open_select(id, path, at, window, cx);
+    }
+
+    /// The select of view `id` whose menu is open (screen readers hear it expanded).
+    pub(super) fn ext_view_open_select_path(&self, id: &str) -> Option<&KeyPath> {
+        let open = self.menu.as_ref().is_some_and(|m| m.commands.iter().any(|c| matches!(c, MenuCmd::ExtViewChoice(_))));
+        self.cfg.exts.views.choosing.as_ref().filter(|(v, _, _)| open && v == id).map(|(_, p, _)| p)
     }
 
     pub(super) fn ext_view_choice_from_menu(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -984,6 +1012,15 @@ impl Workbench {
             .into_iter()
             .flat_map(|v| v.nodes.into_iter().map(|n| (format!("{:?}", n.role), n.label, n.act != super::a11y::ExtViewAct::None)))
             .collect()
+    }
+
+    /// Whether the select labelled `label` reads as expanded to a screen reader (`None`: no such select, or no state).
+    pub fn ext_view_expanded_for_test(&self, label: &str, window: &Window) -> Option<bool> {
+        self.a11y_ext_views(window)
+            .into_iter()
+            .flat_map(|v| v.nodes)
+            .find(|n| n.role == ext_ui::Role::ComboBox && n.label.contains(label))
+            .and_then(|n| n.expanded)
     }
 
     /// The tab stops of view `id` in order, as key paths joined with `/`.

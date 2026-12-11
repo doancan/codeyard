@@ -1386,7 +1386,10 @@ fn table_many_select_sends_noncontiguous_rows_and_toggles_them_off(cx: &mut Test
         .key("data")
         .children(rows);
     render(&wb, cx, EDITOR, &column([table, button("after-rows", "Next")]));
-    let events = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.ext_view_events_for_test());
+    // Escape on the table, with nothing in it to take Escape, is the view's `cancel` (counted apart).
+    let events = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).into_iter().filter(|e| !e.starts_with(r#"{"cancel""#)).collect::<Vec<_>>()
+    };
     let focused = |cx: &mut VisualTestContext| wb.update_in(cx, |wb, window, _| wb.ext_view_focused_for_test(EDITOR, window));
 
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
@@ -1407,6 +1410,7 @@ fn table_many_select_sends_noncontiguous_rows_and_toggles_them_off(cx: &mut Test
     cx.simulate_click(fourth, modifiers);
     cx.simulate_keystrokes("escape tab");
     assert_eq!(focused(cx).as_deref(), Some("after-rows"));
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["data"]}}"#]);
     assert_eq!(events(cx).last().map(String::as_str), Some(r#"{"select":{"path":["data"],"rows":["r0","r3"]}}"#));
 
     cx.simulate_keystrokes("shift-tab enter space");
@@ -1762,4 +1766,140 @@ fn the_accent_ring_lies_inside_every_clipping_container(cx: &mut TestAppContext)
 #[test]
 fn badge_text_is_at_least_11px() {
     assert!(Workbench::ext_view_badge_text_size_for_test() >= 11.);
+}
+
+fn region_select() -> Node {
+    Node::new(Element::Select {
+        label: "Region".into(),
+        options: vec![
+            Choice { key: "fra".into(), label: "Frankfurt".into() },
+            Choice { key: "iad".into(), label: "Virginia".into() },
+            Choice { key: "sfo".into(), label: "San Francisco".into() },
+        ],
+        selected: Some("fra".into()),
+        disabled: false,
+        hint: None,
+    })
+    .key("region")
+}
+
+/// A key pressed, then released in a later event, as a person types: what the press did has taken effect.
+fn press_apart(cx: &mut VisualTestContext, key: &str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    let k = keystroke.clone();
+    cx.update(|window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: k, is_held: false }), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx));
+    cx.run_until_parked();
+}
+
+fn cancels(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).into_iter().filter(|e| e.starts_with(r#"{"cancel""#)).collect()
+}
+
+/// Escape that nothing in the view takes is `cancel`, with the path of the control that has the keyboard, a disabled
+/// one included (Run while busy is what the user wants to cancel).
+#[gpui::test]
+fn escape_in_a_view_sends_cancel_with_the_focused_path(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "escape-cancel", true);
+    open(&wb, cx, EDITOR);
+    let view = |busy| column([button("first", "First"), button_with("run", "Run", Tone::Accent, busy)]);
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#]);
+    cx.simulate_keystrokes("tab");
+    render(&wb, cx, EDITOR, &view(true));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"));
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#, r#"{"cancel":{"path":["run"]}}"#]);
+    // Escape with a modifier is not Escape.
+    press(cx, "shift-escape");
+    assert_eq!(cancels(&wb, cx).len(), 2);
+}
+
+/// A text input takes Escape itself (an open completion list closes first): the view does not also get `cancel`.
+#[gpui::test]
+fn escape_in_a_text_input_is_handled_by_the_field_not_sent_as_cancel(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "escape-field", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([input("name", "web"), button("go", "Go")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty(), "the field took Escape");
+    let field = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("a field");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "web");
+    // On the button next to it, Escape is the view's.
+    cx.simulate_keystrokes("tab");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["go"]}}"#]);
+}
+
+/// Space or Enter opens a focused select's menu at the current option; Up and Down move in it, Enter chooses (one
+/// `change`) and Escape closes it without a change and without `cancel`. Closed, Up and Down still step the choice.
+#[gpui::test]
+fn space_or_enter_opens_a_select_and_arrows_choose(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "select-keys", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([region_select(), button("go", "Go")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("region"));
+    let menu = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, cx| wb.menu_labels(cx));
+    let expanded = |cx: &mut VisualTestContext| wb.update_in(cx, |wb, window, _| wb.ext_view_expanded_for_test("Region", window));
+    assert_eq!(expanded(cx), Some(false));
+
+    press_apart(cx, "space");
+    assert_eq!(menu(cx), Some(vec!["Frankfurt".to_string(), "Virginia".into(), "San Francisco".into()]), "Space opens the menu");
+    assert_eq!(expanded(cx), Some(true), "a screen reader hears it open");
+    press_apart(cx, "down");
+    press_apart(cx, "enter");
+    assert_eq!(menu(cx), None, "Enter chooses and closes; its release does not open the menu again");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("region"), "the keyboard is back on the select");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()), [r#"{"change":{"path":["region"],"value":{"choice":"iad"}}}"#]);
+
+    press_apart(cx, "enter");
+    assert!(menu(cx).is_some(), "Enter opens it too");
+    press_apart(cx, "down");
+    press_apart(cx, "escape");
+    assert_eq!(menu(cx), None);
+    assert_eq!(expanded(cx), Some(false));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("region"));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).len(), 1, "Escape neither changes the choice nor cancels");
+
+    press_apart(cx, "down");
+    assert_eq!(
+        wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).last().map(String::as_str),
+        Some(r#"{"change":{"path":["region"],"value":{"choice":"sfo"}}}"#)
+    );
+}
+
+/// `[[keybindings]]` with `when = "view == '…'"` goes through the manifest into the keymap and runs only while the
+/// keyboard is in that view: not outside any view, not in another view of the same extension.
+#[gpui::test]
+fn a_keybinding_scoped_to_a_view_runs_only_while_that_view_has_focus(cx: &mut TestAppContext) {
+    let manifest =
+        format!("{MANIFEST}\n[[keybindings]]\nkey = \"cmd-shift-alt-z\"\ncommand = \"core:workbench.toggleZenMode\"\nwhen = \"view == '{EDITOR}'\"\n");
+    let (wb, cx) = setup_with(cx, "view-keys", true, &manifest, None);
+    let keys = |b: &gpui::KeyBinding| b.keystrokes().iter().map(|k| k.unparse()).collect::<Vec<_>>().join(" ");
+    let want = keys(&gpui::KeyBinding::load("cmd-shift-alt-z", Box::new(gpui::NoAction), None, false, None, &gpui::DummyKeyboardMapper).unwrap());
+    let bound = cx.update(|_, cx| cx.key_bindings().borrow().bindings().any(|b| keys(b) == want && b.predicate().is_some()));
+    assert!(bound, "the extension's binding is in the keymap");
+    open(&wb, cx, SIDE);
+    render(&wb, cx, SIDE, &column([button("side", "Side")]));
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([button("board", "Board")]));
+    let zen = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.zen_for_test());
+
+    wb.update_in(cx, |wb, window, cx| window.focus(&gpui::Focusable::focus_handle(wb, cx)));
+    press(cx, "cmd-shift-alt-z");
+    assert!(!zen(cx), "outside any view");
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(SIDE, window, cx));
+    assert_eq!(focused(&wb, cx, SIDE).as_deref(), Some("side"));
+    press(cx, "cmd-shift-alt-z");
+    assert!(!zen(cx), "in another view");
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("board"));
+    press(cx, "cmd-shift-alt-z");
+    assert!(zen(cx), "in the view it names");
 }

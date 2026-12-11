@@ -341,7 +341,11 @@ You write no accessibility code. Every element is announced with a role and labe
 `list` row as a list item labelled with its text, a `table` row as a row of cells, a `tree` item as a tree item, a
 `warning` or `danger` banner as an alert. Tab moves between interactive elements. In a list, table or tree the arrow
 keys move between rows, Space selects, Right and Left expand and collapse a tree item, and Enter presses a button or
-opens a link.
+opens a link. On a `select`, Space or Enter opens its options at the current one, Up and Down move, Enter chooses (you
+get `change`) and Escape closes them without a change; while it is closed, Up and Down step through the options.
+
+Escape goes first to what has the keyboard: a text input or code input takes it (closing its completion list if one is
+open), and so does an open menu. Only an Escape that nothing took reaches your view, as `cancel`.
 
 ## What extensions cannot draw over
 

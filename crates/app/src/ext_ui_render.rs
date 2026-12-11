@@ -368,9 +368,12 @@ impl Workbench {
         };
         #[cfg(test)]
         self.cfg.exts.views.drawn_with.set(p.bg);
+        let view = id.to_string();
         div()
             .id(draw.eid("frame"))
             .debug_selector(move || format!("ext-view-{tag}"))
+            // Key bindings with `when = "view == '<id>'"` apply in here (`ext::gpui_when`).
+            .key_context(crate::ext::view_key_context(id))
             .size_full()
             .min_h_0()
             .flex()
@@ -381,7 +384,7 @@ impl Workbench {
             .tab_group()
             // `views.keystroke_frame_ms` (CODEYARD_PERF): a key that reaches the view, to the frame that shows its effect.
             .capture_key_down(|_, window, _| crate::perf::view_key(window))
-            .on_key_down(|event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let m = event.keystroke.modifiers;
                 if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform && !m.function {
                     if m.shift {
@@ -391,8 +394,13 @@ impl Workbench {
                     }
                     window.prevent_default();
                     cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && !m.modified() {
+                    // Only an Escape nothing inside took gets here: a text field, its completion list and an open menu
+                    // handle theirs as key bindings, which run before this listener.
+                    this.ext_view_cancel(&view, window, cx);
+                    cx.stop_propagation();
                 }
-            })
+            }))
             .children(header)
             .child(body)
             .into_any_element()
@@ -617,6 +625,8 @@ impl Workbench {
                         .gap(px(theme::SPACE[2]))
                         .rounded(px(theme::radius::MD))
                         .bg(c(p.bg))
+                        .relative()
+                        .child(crate::painted::layout_probe(&self.cfg.exts.views.select_bounds, (view.clone(), path.clone())))
                         .child(div().flex_1().min_w_0().truncate().child(shown))
                         .child(icon("chevron-down", 14., p.text_muted)),
                     Ring::plain(p),
@@ -627,17 +637,20 @@ impl Workbench {
                 } else {
                     let (v1, v2, p1, p2) = (view.clone(), view, path.clone(), path);
                     b.cursor_pointer()
+                        // The keyboard opens it on key down (below): the click gpui makes of the key's release would
+                        // open it again after Enter chose an option.
                         .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
-                            let at = ev.position();
-                            this.ext_view_open_select(&v1, p1.clone(), gpui::point(at.x, at.y + px(12.)), w, cx)
+                            if let Some(at) = ev.mouse_position() {
+                                this.ext_view_open_select(&v1, p1.clone(), gpui::point(at.x, at.y + px(12.)), w, cx)
+                            }
                         }))
                         .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, w, cx| {
-                            let step = match ev.keystroke.key.as_str() {
-                                "up" => -1,
-                                "down" => 1,
+                            match ev.keystroke.key.as_str() {
+                                "up" => this.ext_view_step_choice(&v2, p2.clone(), -1, w, cx),
+                                "down" => this.ext_view_step_choice(&v2, p2.clone(), 1, w, cx),
+                                "space" | "enter" if !ev.keystroke.modifiers.modified() => this.ext_view_open_select_from_keyboard(&v2, p2.clone(), w, cx),
                                 _ => return,
-                            };
-                            this.ext_view_step_choice(&v2, p2.clone(), step, w, cx);
+                            }
                             cx.stop_propagation();
                         }))
                 };

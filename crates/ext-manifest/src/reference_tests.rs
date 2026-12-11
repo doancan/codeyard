@@ -182,6 +182,16 @@ fn manifest_and_contributions() -> (String, String) {
         crate::KEY_MODIFIERS.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
         crate::KEY_NAMES.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")
     ));
+    contrib.push_str(
+        "\n## Key binding conditions\n\nA key binding runs without your extension's code, so its `when` may use only \
+         `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '<language id>'` and \
+         `view == '<extension id>.<view id>'`, joined with `&&`, `||` and `!`. Any other key or comparison is refused, and \
+         the binding is left out with a warning.\n\n`view == 'you.ext.board'` holds while the keyboard is anywhere in that \
+         view of yours: on one of its controls, in one of its text inputs or in one of its tables. Use it for keys that act \
+         on the view, such as running or cancelling its work. Codeyard writes the id with `_` for `.` in its own key \
+         context (`ExtView` with `view = you_ext_board`); you always write the id with dots.\n\n```toml\n[[commands]]\nid    = \"run\"\ntitle = \"Run\"\n\n[[keybindings]]\n\
+         key     = \"secondary-alt-enter\"\ncommand = \"run\"\nwhen    = \"view == 'you.ext.board'\"\n```\n",
+    );
     contrib.push_str(&format!(
         "\n## Language ids\n\nThe languages Codeyard gives files itself, for `language` and `languages` fields and \
          `editor.language`: {}. An extension's `[[languages]]` adds its own ids. `cyx check` warns about an id that is \

@@ -65,7 +65,7 @@ What an extension adds to Codeyard. Each kind is an array of tables (`[[commands
 | --- | --- | --- | --- |
 | `key` | string | yes | Key strokes such as `"cmd-shift-r"` or `"ctrl-k ctrl-r"`. |
 | `command` | string | yes | The local id of one of your commands, a dependency's full id, or a `core:` command. |
-| `when` | string | no | A `when` expression; the binding applies only while it holds. |
+| `when` | string | no | A `when` expression; the binding applies only while it holds ([which keys](#key-binding-conditions)). |
 
 ## languages
 
@@ -278,6 +278,23 @@ What an extension adds to Codeyard. Each kind is an array of tables (`[[commands
 ## Key names
 
 A `key` is one to four keystrokes separated by spaces (`ctrl-k ctrl-r`), each modifiers and one key joined by `-`. Modifiers: `cmd`, `ctrl`, `alt`, `shift`, `fn`, `super`, `win`, `secondary`. `secondary` is `cmd` on macOS and `ctrl` elsewhere. A key is one character (`a`, `1`, `/`; `ctrl--` is the minus key), `f1` to `f35`, or one of `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `menu`. A key a built-in shortcut uses is not bound; `cyx check` warns about it.
+
+## Key binding conditions
+
+A key binding runs without your extension's code, so its `when` may use only `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '<language id>'` and `view == '<extension id>.<view id>'`, joined with `&&`, `||` and `!`. Any other key or comparison is refused, and the binding is left out with a warning.
+
+`view == 'you.ext.board'` holds while the keyboard is anywhere in that view of yours: on one of its controls, in one of its text inputs or in one of its tables. Use it for keys that act on the view, such as running or cancelling its work. Codeyard writes the id with `_` for `.` in its own key context (`ExtView` with `view = you_ext_board`); you always write the id with dots.
+
+```toml
+[[commands]]
+id    = "run"
+title = "Run"
+
+[[keybindings]]
+key     = "secondary-alt-enter"
+command = "run"
+when    = "view == 'you.ext.board'"
+```
 
 ## Language ids
 

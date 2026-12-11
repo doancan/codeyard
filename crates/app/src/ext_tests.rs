@@ -153,6 +153,48 @@ fn when_expressions_become_gpui_predicates() {
     }
 }
 
+/// `view == '<extension id>.<view id>'` targets one extension view: its root carries the `ExtView` context with the
+/// view's id, dots written as `_` (GPUI identifiers have no dots; extension and view ids never contain `_`).
+#[test]
+fn gpui_when_accepts_an_extension_view() {
+    for (src, want) in [
+        ("view == 'codeyard.database.database'", "(ExtView && view == codeyard_database_database)"),
+        ("\"you.probe.board\" == view", "(ExtView && view == you_probe_board)"),
+        ("view != 'you.probe.board'", "!(ExtView && view == you_probe_board)"),
+        ("view == 'you.my-ext.side-2' && !editor", "((ExtView && view == you_my-ext_side-2) && !(Editor))"),
+    ] {
+        let got = crate::ext::gpui_when(src).unwrap();
+        assert_eq!(got, want, "{src}");
+        gpui::KeyBindingContextPredicate::parse(&got).unwrap_or_else(|e| panic!("{got}: {e}"));
+    }
+    // The root's context matches the predicate of its own view and no other.
+    let ctx = crate::ext::view_key_context("codeyard.database.database");
+    let hit = gpui::KeyBindingContextPredicate::parse(&crate::ext::gpui_when("view == 'codeyard.database.database'").unwrap()).unwrap();
+    let miss = gpui::KeyBindingContextPredicate::parse(&crate::ext::gpui_when("view == 'codeyard.database.other'").unwrap()).unwrap();
+    assert_eq!(hit.depth_of(std::slice::from_ref(&ctx)), Some(1));
+    assert_eq!(miss.depth_of(std::slice::from_ref(&ctx)), None);
+}
+
+#[test]
+fn gpui_when_refuses_other_comparisons() {
+    for bad in [
+        "editor == 'x'",
+        "terminal == 'you.probe.board'",
+        "panel != 'a.b.c'",
+        "view",
+        "view == 'you.probe'",
+        "view == 'you.probe.board.x'",
+        "view == 'You.probe.board'",
+        "view == 'you.probe.bo_ard'",
+        "view == ''",
+        "view == 3",
+        "view == editor.language",
+        "editor.language == 'you.probe.board'",
+    ] {
+        assert!(crate::ext::gpui_when(bad).is_err(), "{bad}");
+    }
+}
+
 #[gpui::test]
 fn a_chosen_keymap_preset_may_change_built_in_keys(cx: &mut TestAppContext) {
     let cfg = config_dir("preset");
