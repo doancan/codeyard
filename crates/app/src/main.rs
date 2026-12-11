@@ -309,6 +309,10 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None), KeyBinding::new("ctrl-f11", DebugStepInto, None)]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("f11", DebugStepInto, None)]);
+    // The project (its window), as the rail's ×: Close Window's place on macOS. Not bound elsewhere: Ctrl+Shift+W closes a
+    // tab in the terminals people come from, and here it would close the whole project with its programs.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-shift-w", workbench::CloseProject, None)]);
     cx.bind_keys(diff::key_bindings().into_iter().chain(t::filter_key_bindings()).chain(large::image_key_bindings()));
     cx.bind_keys(lsp::refactor::key_bindings().into_iter().chain(project_list_keys()).chain(ext_table_keys()));
     cx.bind_keys([
@@ -552,8 +556,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-k u", CloseSavedEditors, None),
         KeyBinding::new("secondary-k secondary-enter", KeepEditor, None),
         KeyBinding::new("secondary-k f", CloseFolder, None),
-        // The project (its window), as the rail's ×: Close Window's place on macOS.
-        KeyBinding::new("secondary-shift-w", workbench::CloseProject, None),
         KeyBinding::new("secondary-shift-s", SaveAs, None),
         KeyBinding::new("alt-up", MoveLineUp, ed),
         KeyBinding::new("alt-down", MoveLineDown, ed),
