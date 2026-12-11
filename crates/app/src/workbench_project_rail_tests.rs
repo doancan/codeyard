@@ -890,7 +890,7 @@ fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "→ unfolds it");
     visual.simulate_keystrokes("shift-f10");
     visual.run_until_parked();
-    let expected: Vec<String> = host_menu(&None, &Folders::default()).into_iter().map(|(item, _)| item.label.to_string()).collect();
+    let expected: Vec<String> = host_menu(&None, &Folders::default(), 0).into_iter().map(|(item, _)| item.label.to_string()).collect();
     assert_eq!(menu_labels(first, cx), expected, "the header's menu");
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -984,7 +984,9 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Project(p.id), folder_choices(&p, &folders)),
         (RailItem::Project(p.id), mute_choices(Mute::Default)),
         (RailItem::Folder(id), folder_menu(&folder)),
-        (RailItem::Host(None), host_menu(&None, &folders)),
+        (RailItem::Host(None), host_menu(&None, &folders, 0)),
+        (RailItem::Host(Some("box".into())), host_menu(&Some("box".into()), &folders, 2)),
+        (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), link: Some(Link::Lost("x".into())), ..p.clone() }, &folders)),
         (RailItem::Header, plus_menu(None)),
         (RailItem::Header, plus_menu(Some("box"))),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), ..p.clone() }, &folders)),
@@ -1672,4 +1674,35 @@ fn the_project_keys_without_a_backtick_work_in_the_terminal_and_the_editor(cx: &
     visual.simulate_keystrokes(crate::PROJECT_UP);
     visual.run_until_parked();
     assert_eq!(front(cx), Some(first.window_id()), "from the editor");
+}
+
+/// A project whose connection was lost has *Reconnect* in its menu, which comes back to its own folder (no folder picker); its
+/// host's header has *Reconnect All on <host>* while any of its projects is lost. Picking the lost host in ⌃R does the same.
+#[gpui::test]
+fn a_lost_project_reconnects_to_its_folder_from_the_list(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-reconnect"));
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    let w = window_on(cx, "mess-d", &dir);
+    w.update(cx, |wb, _, _| wb.remote.conn = Conn::Failed { alias: "mess-d".into(), message: "Connection lost".into() }).unwrap();
+    let id = w.window_id();
+    let p = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
+    let labels: Vec<String> = project_menu(&p, &Folders::default()).into_iter().map(|(i, _)| i.label.to_string()).collect();
+    assert!(labels.contains(&t("Reconnect").to_string()), "{labels:?}");
+    let header: Vec<String> = host_menu(&Some("mess-d".into()), &Folders::default(), 1).into_iter().map(|(i, _)| i.label.to_string()).collect();
+    assert_eq!(header[0], tf("Reconnect All on {}", &[&"mess-d"]));
+    w.update(cx, |wb, window, cx| {
+        wb.chrome.rail.menu_on = Some((RailItem::Project(id), gpui::point(px(10.), px(10.))));
+        wb.run_rail_menu(RailCmd::Reconnect, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (connected, root, picker) = w.read_with(cx, |wb, cx| (wb.host_alias(), wb.root(cx), wb.remote_folder_open())).unwrap();
+    assert_eq!((connected.as_deref(), root.as_deref(), picker), (Some("mess-d"), Some(dir.as_str()), false), "back in its folder");
+    // ⌃R: the lost host's row reconnects the same way.
+    w.update(cx, |wb, _, _| wb.remote.conn = Conn::Failed { alias: "mess-d".into(), message: "Connection lost".into() }).unwrap();
+    w.update(cx, |wb, window, cx| wb.pick_switch(super::projects::SwitchChoice::Connect("mess-d".into()), window, cx)).unwrap();
+    cx.run_until_parked();
+    let (connected, picker) = w.read_with(cx, |wb, _| (wb.host_alias(), wb.remote_folder_open())).unwrap();
+    assert_eq!((connected.as_deref(), picker), (Some("mess-d"), false));
 }

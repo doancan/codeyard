@@ -2502,7 +2502,9 @@ a folder, closes again and the project you came from is back.
 - Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Folder ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
-  the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Fold*, *Move Up / Down*.
+  the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Reconnect All on <host>* (while any of its
+  projects lost its connection), *Fold*, *Move Up / Down*. A project whose connection was lost also has *Reconnect*, back to its own
+  folder.
   Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
   Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the folder
   commands above), and screen readers find each row's menu under its "More Actions…" button.

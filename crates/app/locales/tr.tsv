@@ -5994,3 +5994,4 @@ Projects: Reveal Project in File Manager	Projeler: Projeyi Dosya Yöneticisinde 
 entry {0}: {1} must be a whole number such as 1	girdi {0}: {1} 1 gibi bir tam sayı olmalı
 Disconnect from {}?	{} ile bağlantı kesilsin mi?
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	Bu projede {} komut veya araç hâlâ çalışıyor; bağlantıyı kesmek onları sonlandırır.
+Reconnect All on {}	{} Üzerindeki Tümünü Yeniden Bağla

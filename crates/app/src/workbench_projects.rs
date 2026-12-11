@@ -290,6 +290,10 @@ impl Workbench {
             SwitchChoice::Connect(alias) if matches!(&self.remote.conn, super::Conn::Connected { alias: a } if *a == alias) && self.remote.host.is_remote() => {
                 self.open_remote_folder_as_project(window, cx)
             }
+            // This project's own host, its connection lost: it comes back to its folder, no folder picker.
+            SwitchChoice::Connect(alias) if self.conn_alias().as_deref() == Some(alias.as_str()) && matches!(self.remote.conn, super::Conn::Failed { .. }) => {
+                self.reconnect_lost(window, cx)
+            }
             SwitchChoice::Connect(alias) => self.connect(alias, window, cx),
             SwitchChoice::Disconnect => self.disconnect_asking(window, cx),
             SwitchChoice::Reconnect => self.reconnect_lost(window, cx),

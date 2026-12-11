@@ -113,6 +113,10 @@ pub(in crate::workbench) enum RailCmd {
     OpenFolder,
     /// The folder picker on the SSH host of the project the menu is on (this one for the header's "+").
     OpenFolderOnHost,
+    /// A project whose connection was lost connects again to the same folder.
+    Reconnect,
+    /// Every project of the host group whose connection was lost.
+    ReconnectAll,
     ConnectSsh,
     CloneRepo,
     /// Opens the three modes.
@@ -145,6 +149,7 @@ impl RailCmd {
             (DeleteFolder, _) => Box::new(DeleteProjectFolder),
             (OpenFolder, _) => Box::new(super::super::OpenFolder),
             (OpenFolderOnHost, _) => Box::new(super::super::OpenFolderOnHost),
+            (Reconnect | ReconnectAll, _) => Box::new(super::super::ReconnectHost),
             (ConnectSsh, _) => Box::new(super::super::ConnectToSshHost),
             (CloneRepo, _) => Box::new(CloneRepository),
             (Notifications | Mode(_), _) => Box::new(ProjectNotifications),
@@ -173,8 +178,10 @@ fn on_host_label(host: &str) -> String {
 pub(in crate::workbench) fn project_menu(project: &Project, _folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
     let keyed = project.key.is_some();
     let on_host = project.host.as_deref().filter(|_| project.link.is_none());
+    let lost = matches!(project.link, Some(Link::Lost(_)));
     vec![(MenuItem::new(t("Switch to Project")), RailCmd::Switch)]
         .into_iter()
+        .chain(lost.then(|| (MenuItem::new(t("Reconnect")), RailCmd::Reconnect)))
         .chain(on_host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost)))
         .chain([
             (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
@@ -217,12 +224,15 @@ pub(in crate::workbench) fn folder_menu(folder: &Folder) -> Vec<(MenuItem, RailC
     ]
 }
 
-pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
-    vec![
-        (MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") }), RailCmd::Fold),
-        (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp),
-        (MenuItem::new(t("Move Down")), RailCmd::MoveDown),
-    ]
+/// A host group's menu; `lost`: how many of its projects lost their connection (*Reconnect All on <host>* then).
+pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, lost: usize) -> Vec<(MenuItem, RailCmd)> {
+    let reconnect = host.as_deref().filter(|_| lost > 0).map(|h| (MenuItem::new(&tf("Reconnect All on {}", &[&h])), RailCmd::ReconnectAll));
+    let fold = MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") });
+    let fold = if reconnect.is_some() { fold.separator() } else { fold };
+    reconnect
+        .into_iter()
+        .chain([(fold, RailCmd::Fold), (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp), (MenuItem::new(t("Move Down")), RailCmd::MoveDown)])
+        .collect()
 }
 
 /// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
@@ -450,7 +460,10 @@ impl Workbench {
         let entries = match &item {
             RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| project_menu(p, &folders)),
             RailItem::Folder(id) => folders.folder(*id).map(folder_menu),
-            RailItem::Host(host) => Some(host_menu(host, &folders)),
+            RailItem::Host(host) => {
+                let lost = projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).count();
+                Some(host_menu(host, &folders, lost))
+            }
             RailItem::Header => None,
         };
         if let Some(entries) = entries {
@@ -546,6 +559,17 @@ impl Workbench {
                 }
             }
             RailCmd::OpenFolder => self.rail_open_folder(window, cx),
+            RailCmd::Reconnect => {
+                if let Some(p) = project {
+                    self.rail_reconnect(&[p.id], window, cx);
+                }
+            }
+            RailCmd::ReconnectAll => {
+                if let RailItem::Host(host) = &on {
+                    let lost: Vec<_> = projects.iter().filter(|p| p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect();
+                    self.rail_reconnect(&lost, window, cx);
+                }
+            }
             RailCmd::OpenFolderOnHost => match project {
                 // Another project's row: that project comes forward and its picker opens there.
                 Some(p) if p.id != window.window_handle().window_id() => {
@@ -568,6 +592,21 @@ impl Workbench {
                 self.show_rail_menu(mode_choices(now), on, at, window, cx);
             }
             RailCmd::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
+        }
+    }
+
+    /// Projects `ids` whose connection was lost connect again, each to its own folder (no folder picker), where they are.
+    fn rail_reconnect(&mut self, ids: &[gpui::WindowId], window: &mut Window, cx: &mut Context<Self>) {
+        let me = window.window_handle().window_id();
+        if ids.contains(&me) {
+            self.reconnect_lost(window, cx);
+        }
+        for id in ids.iter().copied().filter(|id| *id != me) {
+            cx.defer(move |cx| {
+                if let Some(handle) = Self::rail_handle(id, cx) {
+                    handle.update(cx, |wb, window, cx| wb.reconnect_lost(window, cx)).ok();
+                }
+            });
         }
     }
 

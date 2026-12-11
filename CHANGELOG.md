@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ⌘O (*File ▸ Open Folder…*) in a window that holds a project opens the folder as a project of its own in that window's list (on its SSH host for an SSH project), as the projects list's *+* does, instead of replacing the project in place.
 - Projects: the keys for Next / Previous Project that need no backtick (Turkish Q and other layouts where it is a dead key) are now Ctrl+Cmd+Down / Up (Ctrl+Alt+Page Down / Up on Windows and Linux) and work in the editor and the terminal; Cmd+Alt+Down / Up were taken there by Add Cursor and the terminal's previous / next command.
 - ⌃R marks the recents that are open in a window (*open*); picking one shows it where it is instead of opening it twice.
+- SSH: a project whose connection was lost has *Reconnect* in its row menu, and its host's header *Reconnect All on <host>*; both come back to each project's own folder, as picking the lost host in ⌃R now does too (it used to ask for a folder again).
 
 ## [0.15.0] - 2026-12-10
 
