@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Database Manager on Linux and Windows: Ctrl+R in a database tab refreshes it again instead of opening the project switcher (both use Ctrl+R there; on macOS they are ⌘R and ⌃R).
 - Codeyard no longer stops at start when the Welcome page lists the last projects of an SSH window: the page read its own window while drawing it.
 - SSH: another folder on the host a project is already on opens as a project of its own over the same connection; a project whose connection dropped or never came up keeps its host and folder and tries again from *Open Recent*; a new terminal session belongs to its own window, so another project never takes it over.
 - Projects: two projects with the same folder name on different hosts show their host in the list.

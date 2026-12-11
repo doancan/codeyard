@@ -526,7 +526,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-t", ReopenClosedEditor, None),
         KeyBinding::new("secondary-n", NewFile, None),
         KeyBinding::new("secondary-shift-n", NewWindow, None),
-        KeyBinding::new("ctrl-r", SwitchProject, Some("!Terminal")),
+        // Off macOS Ctrl+R is also the database tab's Refresh (`secondary-r`); with equal context depth the later binding
+        // would win, so the switcher steps aside in a database workspace there.
+        KeyBinding::new("ctrl-r", SwitchProject, Some(if cfg!(target_os = "macos") { "!Terminal" } else { "!Terminal && !DatabaseWorkspace" })),
         KeyBinding::new("secondary-shift-b", RunBuildTask, None),
         KeyBinding::new("f5", StartDebugging, None),
         KeyBinding::new("shift-f5", StopDebugging, None),
