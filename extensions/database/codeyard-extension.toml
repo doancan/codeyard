@@ -2,7 +2,7 @@ untrusted = false
 
 [extension]
 id = "codeyard.database"
-version = "0.93.0"
+version = "0.94.0"
 name = "Database Manager"
 license = "MIT OR Apache-2.0"
 description = "Connect to SQLite, PostgreSQL and MySQL, browse schemas, run SQL, and review row edits."
