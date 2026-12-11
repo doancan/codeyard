@@ -204,7 +204,7 @@ impl Workbench {
         let me = window.window_handle().window_id();
         let list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
         let mut list = self.rail_keys(list, cx);
-        let folders = cx.global::<ProjectsOpen>().folders.clone();
+        let folders = self.rail_folders_shown(&projects, window, cx);
         let lines = shown_lines(&projects, &folders, me);
         let drops = DropCtx::new(folders.clone(), &projects);
         // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).

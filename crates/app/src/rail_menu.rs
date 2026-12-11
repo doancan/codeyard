@@ -262,7 +262,8 @@ impl Workbench {
     fn rail_walk(&self, window: &Window, cx: &mut App) -> (Vec<Project>, Vec<RailItem>, Option<usize>) {
         let projects = self.rail_projects(window, cx);
         let me = window.window_handle().window_id();
-        let items = walk_items(&shown_lines(&projects, &cx.global::<ProjectsOpen>().folders, me), &projects);
+        let folders = self.rail_folders_shown(&projects, window, cx);
+        let items = walk_items(&shown_lines(&projects, &folders, me), &projects);
         let named = self.chrome.rail.cursor.as_ref().and_then(|c| items.iter().position(|i| i == c));
         let at = named.or_else(|| items.iter().position(|i| *i == RailItem::Project(me))).or((!items.is_empty()).then_some(0));
         (projects, items, at)
@@ -294,7 +295,8 @@ impl Workbench {
         let Some(cursor) = self.chrome.rail.cursor.clone() else { return };
         let projects = self.rail_projects(window, cx);
         let me = window.window_handle().window_id();
-        let lines = shown_lines(&projects, &cx.global::<ProjectsOpen>().folders, me);
+        let folders = self.rail_folders_shown(&projects, window, cx);
+        let lines = shown_lines(&projects, &folders, me);
         let at = lines.iter().position(|line| match (line, &cursor) {
             (Drawn::Folder(id), RailItem::Folder(c)) => id == c,
             (Drawn::Host(host, _), RailItem::Host(c)) => host == c,
@@ -592,7 +594,7 @@ impl Workbench {
     /// The groups shown (the folders, then the host groups), each with its name.
     fn rail_groups(&self, window: &Window, cx: &mut App) -> Vec<(RailItem, String)> {
         let projects = self.rail_projects(window, cx);
-        let folders = &cx.global::<ProjectsOpen>().folders;
+        let folders = &self.rail_folders_shown(&projects, window, cx);
         super::arrange(&projects, folders)
             .into_iter()
             .filter_map(|line| match line {

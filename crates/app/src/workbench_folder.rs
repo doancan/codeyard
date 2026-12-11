@@ -135,11 +135,14 @@ impl Workbench {
             }
             PickerEvent::Confirm(Pick::Input) => {
                 let (typed, new_project) = (picker.read(cx).query().to_string(), *new_project);
+                self.chrome.rail.opened_by = None;
                 self.close_overlay(window, cx);
                 self.open_remote_path(typed, new_project, window, cx);
             }
             PickerEvent::Dismiss => {
                 self.close_overlay(window, cx);
+                // A new project window closed before it had a folder: back to the project it came from.
+                self.give_up_new_project(None, window, cx);
             }
             _ => {}
         }
@@ -170,11 +173,14 @@ impl Workbench {
     fn open_remote_project(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(alias) = self.folder_alias() else { return self.set_root(path, cx) };
         let key = Some((Some(alias.clone()), path.clone()));
-        if let Some(project) = self.rail_projects(window, cx).into_iter().find(|p| p.key == key) {
+        // Open anywhere already (this list or another window's): shown where it is, never opened twice.
+        if let Some(project) = self.all_projects(window, cx).into_iter().find(|p| p.key == key) {
             return self.switch_to_project(project.id, window, cx);
         }
         self.open_as_new_project(window, cx, move |wb, window, cx| {
             wb.remote.pending_path = Some(path);
+            // With a shell once it is connected, as a folder from the list's "+" has.
+            wb.remote.docker.monitor.browser.terminal_target = Some(alias.clone());
             wb.connect(alias, window, cx);
         });
     }
@@ -223,8 +229,16 @@ impl Workbench {
             if let Ok(Ok(Some(paths))) = rx.await {
                 cx.update(|cx| {
                     for p in paths {
-                        if let Some(w) = crate::open_workbench_window(cx) {
-                            let p = p.to_string_lossy().into_owned();
+                        let p = p.to_string_lossy().into_owned();
+                        // A folder open already is shown where it is, never opened twice.
+                        let dir = std::fs::canonicalize(&p).map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|_| p.clone());
+                        let open =
+                            cx.windows().into_iter().filter_map(|w| w.downcast::<super::Workbench>()).find(|w| {
+                                w.read(cx).is_ok_and(|wb| wb.workspace_key(cx).is_some_and(|(host, path)| host.is_none() && (path == dir || path == p)))
+                            });
+                        if let Some(open) = open {
+                            super::show_project(open.window_id(), cx);
+                        } else if let Some(w) = crate::open_project_window(cx, crate::NewWindow::Apart) {
                             w.update(cx, |wb, window, cx| wb.open_path(&p, window, cx)).ok();
                         }
                     }

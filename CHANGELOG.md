@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: rows no longer show a running clock (`3:12`) at the right or in their tooltip; the stripe and icon already say a project runs or waits.
 - Focus rings show only after a key moved the focus, never after a click: in the keyboard lists of Run and Debug, Testing, Remote Explorer, Ports and Problems (an arrow key in such a list now counts as keyboard use too), the Extensions and marketplace views, the extension inspector, the workspace trust dialog, the update notes and Source Control's repository and change lists.
 - SSH: *Connect to SSH Host…* (the File menu, the Dock, the projects list's *+*, the Welcome page, the palette's new *Remote: Connect to SSH Host…*) lists only your SSH hosts with their state and the SSH actions, no longer this computer's folders and recents. ⌃R, the status bar's indicator and *Switch Workspace or Connect to Host…* keep the whole switcher.
+- Projects: each window has a list of its own. *New Window* (⇧⌘N), the Dock's *Open Folder…* and Remote Explorer's *Connect in New Window* open a window beside the one in front (which stays on screen) with an empty list; projects opened from a window join its list. Next/Previous Project, the title bar's bell, closing a project and *Go to Project…* stay within the list; a folder already open anywhere is shown where it is, never opened twice; a banner of another window's project brings that window forward. Quitting and an update restart bring back every window's list as it was.
+- Projects: with `window.restoreSession` on, a start brings back the projects that were open whatever their number (one project too), with the one you were in in front.
+- Projects: a new project whose SSH connection fails, or whose folder picker is closed before a folder is chosen, closes again and the project you came from is back, with the reason.
 
 ## [0.15.0] - 2026-12-10
 

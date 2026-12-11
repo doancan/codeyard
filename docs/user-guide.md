@@ -516,8 +516,8 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 
 - `"welcome"` (default): the **Welcome** screen. Start actions (new file, open folder, clone a
   repository, connect over SSH), your recent projects, customize links, the most useful shortcuts
-  and a tip of the day. Nothing else reconnects by itself, SSH hosts included; only when you quit with several projects
-  open and `window.restoreSession` is on do those projects come back (see *Projects* below).
+  and a tip of the day. Nothing else reconnects by itself, SSH hosts included; only when you quit with projects open and
+  `window.restoreSession` is on do those projects come back (see *Projects* below).
 - `"continue"`: like a browser, the last folder (or SSH host) and its tabs come back. If the folder is
   gone you land on the Welcome screen with a note.
 - `"blank"`: an empty window with just the logo.
@@ -537,8 +537,9 @@ shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens
 `"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
 you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
 Open Folder…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
-File ▸ Open Recent. The first window opens where the last one was closed; every other window opens at the size of the window
-in front, a little down and right of it. A recent project or Open Folder… never replaces the folder of the front window: an empty
+File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder…)
+opens at the size of the window in front, a little down and right of it, with a projects list of its own; a project opened from
+a window takes that window's place (see *Projects*). A recent project or Open Folder… never replaces the folder of the front window: an empty
 window takes it, a project that is already open comes forward, and any other opens in a window of its own.
 
 The gear at the bottom of the activity bar is one menu: **About Codeyard** (version), Settings,
@@ -2416,8 +2417,18 @@ projects it has (or a bell and how many wait for you) and folds the group with a
 its files, Git, editors and its own terminals, as you left them, in the same place, with the same side bar view and sizes; whether
 its panel is open or full size stays with each project. Nothing stops when you switch; the terminals of every project keep
 running. (Each project keeps a window of its own behind the scenes; the one you choose draws behind the one you leave before it
-comes forward.) A project opened any other way (*Open Folder…*, *Shift+Cmd+N*, the `codeyard` command, a recent project) takes the
-same place too.
+comes forward.) A project opened from a window (its list's *+*, *Open Folder…*, the `codeyard` command, a recent project)
+joins that window's list and takes the same place too.
+
+Each window has a list of its own. *Shift+Cmd+N* (*New Window*), the Dock's *Open Folder…* and Remote Explorer's *Connect in New
+Window* open a window that starts an empty list of its own, a little down and right of the window in front, which stays on
+screen; the projects you open from it are its own. So two windows side by side never show each other's projects, Next and
+Previous Project walk only their own list, and a change in one list never shows up in the other. A folder that is already open
+in any window is shown where it is, never opened twice; a notice or banner about a project of another window brings that window
+forward. The title bar's bell counts the projects of its own list that wait (a click goes there); the Dock's count is every
+window's. Your folders, order, mutes and the list's width are the same everywhere, but a folder whose open projects are all in
+another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
+a folder, closes again and the project you came from is back.
 
 - Each row has a status stripe at the list's left edge, the full height of the row (rows touch, so the stripes make one
   gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
@@ -2495,9 +2506,10 @@ same place too.
   *F2* renames a folder in place, *Alt+Up* / *Alt+Down* move the row, folder or group, and *Shift+F10* (or the Menu key) opens
   its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,
   `projectList.moveUp`, `projectList.moveDown`, and the `rows.*` commands of every list).
-- When you quit with several projects open, they come back by themselves at the next start while `window.restoreSession` is on
-  (the default), whatever `window.startup` says, each with its terminals and on its own SSH host (the same folder on two hosts is
-  two projects): the first in front, the others hidden behind it, as projects always are. With `window.restoreSession` off,
+- When you quit, the projects that were open (one or several) come back by themselves at the next start while
+  `window.restoreSession` is on (the default), whatever `window.startup` says, each with its terminals and on its own SSH host
+  (the same folder on two hosts is two projects), each window's list as it was: the project you were in in front, the others
+  hidden behind their list's window, as projects always are. An update restart does the same. With `window.restoreSession` off,
   *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last Projects*) brings them back.
 - *Agents: Mark Account as Limited / Available* correct a wrong limit guess.
 - On macOS a project in native full screen is only brought forward (a full-screen window has a Space of its own). On Windows and

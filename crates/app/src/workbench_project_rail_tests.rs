@@ -6,7 +6,18 @@ use crate::picker::{Pick, PickerEvent};
 use crate::workbench::rail_notify::Mute;
 use gpui::{TestAppContext, VisualTestContext};
 
+/// The group the windows of `open_window` share: one set of projects, as windows opened from one another's list are.
+const SET: u64 = 7;
+
+/// A project window of the test's one set of projects (`SET`).
 fn open_window(cx: &mut TestAppContext) -> gpui::WindowHandle<Workbench> {
+    let w = open_alone(cx);
+    cx.update(|app| rail_groups::join(w.window_id(), SET, app));
+    w
+}
+
+/// A project window that is a set by itself (a fresh start, *New Window*).
+fn open_alone(cx: &mut TestAppContext) -> gpui::WindowHandle<Workbench> {
     cx.update(|app| {
         app.open_window(gpui::WindowOptions::default(), |window, cx| cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx)))
             .expect("a window")
@@ -327,8 +338,9 @@ fn ssh_projects_whose_link_dropped_are_kept_with_their_hosts(cx: &mut TestAppCon
         cx.update(remember_open_projects);
         first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).unwrap()
     };
-    let both = serde_json::to_string(&[(Some("mess-d"), &dir), (Some("messd-03"), &dir)]).unwrap();
-    assert_eq!(saved(cx).as_deref(), Some(both.as_str()));
+    let both = vec![vec![(Some("mess-d".to_string()), dir.clone()), (Some("messd-03".to_string()), dir.clone())]];
+    let saved = |cx: &mut TestAppContext| LastProjects::parse(&saved(cx).unwrap_or_default()).groups;
+    assert_eq!(saved(cx), both);
     for (w, alias) in projects {
         w.update(cx, |wb, _, cx| {
             wb.remote.conn = Conn::Failed { alias: alias.into(), message: "Connection lost".into() };
@@ -336,7 +348,7 @@ fn ssh_projects_whose_link_dropped_are_kept_with_their_hosts(cx: &mut TestAppCon
         })
         .unwrap();
     }
-    assert_eq!(saved(cx).as_deref(), Some(both.as_str()), "both stay to be reopened on their hosts");
+    assert_eq!(saved(cx), both, "both stay to be reopened on their hosts");
 }
 
 /// Connected to an SSH host with a folder open, the person connects to that host again (the rail's *Connect to SSH Host…*)
@@ -349,6 +361,8 @@ fn another_folder_on_the_same_host_opens_as_a_project_of_its_own(cx: &mut TestAp
         (ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-one")), ui::local_path(&crate::qa_workbench_tests::fresh("rail-same-host-two")));
     let first = open_window(cx);
     let path = one.clone();
+    // The new project's connection to the host reaches the same fixture host.
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
     first
         .update(cx, |wb, window, cx| {
             wb.remote.pending_path = Some(path);
@@ -426,16 +440,6 @@ fn the_shown_project_is_remembered_most_recent_first(cx: &mut gpui::TestAppConte
 }
 
 #[test]
-fn the_set_of_open_projects_is_kept_until_this_run_closes_down_to_one() {
-    let one = vec![(None, "/a".to_string())];
-    let two = vec![(None, "/a".to_string()), (Some("mess-d".to_string()), "/srv/b".to_string())];
-    assert_eq!(set_to_keep(&[], true), None, "back to the welcome screen: the set stays to be reopened");
-    assert_eq!(set_to_keep(&one, false), None, "a start with one folder keeps the last run's set");
-    assert_eq!(set_to_keep(&one, true), Some(String::new()), "closed down to one: the others are not offered again");
-    assert_eq!(set_to_keep(&two, false).as_deref(), Some(r#"[[null,"/a"],["mess-d","/srv/b"]]"#));
-}
-
-#[test]
 fn a_waiting_terminal_outranks_a_running_one() {
     use crate::terminal::{Activity, Finished};
     let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None };
@@ -503,9 +507,9 @@ fn the_last_projects_reopen_by_themselves_when_restore_session_is_on(cx: &mut Te
     let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let record = made.clone();
     cx.update(|app| {
-        app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, show| {
+        app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, how| {
             let w = open_in_memory(app);
-            record.borrow_mut().push((w, show));
+            record.borrow_mut().push((w, !matches!(how, crate::NewWindow::Behind(_))));
             Some(w)
         })));
     });
@@ -1300,4 +1304,223 @@ fn connect_to_ssh_host_lists_only_ssh(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let l = labels(cx);
     assert!(l.iter().any(|l| l == t("Open Folder…")), "⌃R keeps everything: {l:?}");
+}
+
+fn ids(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> Vec<gpui::WindowId> {
+    w.update(cx, |wb, window, cx| wb.rail_project_ids_for_test(window, cx)).unwrap()
+}
+
+/// Two windows that each started a set of their own (a fresh start and *New Window*) list only their own projects; a project
+/// opened from one list joins that list; Next Project walks only its own list; a project of the other set is shown where it is.
+#[gpui::test]
+fn each_window_lists_only_its_own_set_of_projects(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let (dir_a, dir_b, dir_c) = (canon("rail-sets-a"), canon("rail-sets-b"), canon("rail-sets-c"));
+    cx.update(|app| app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(|app, _| Some(open_in_memory(app))))));
+    let (a, b) = (open_alone(cx), open_alone(cx));
+    for (w, dir) in [(a, &dir_a), (b, &dir_b)] {
+        w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
+    }
+    cx.run_until_parked();
+    assert_eq!(ids(a, cx), [a.window_id()], "a lists only itself");
+    assert_eq!(ids(b, cx), [b.window_id()], "b lists only itself");
+    // A folder from a's list ("+"): a new project of a's set.
+    a.update(cx, |wb, window, cx| wb.rail_open_path(&dir_c, window, cx)).unwrap();
+    cx.run_until_parked();
+    let c = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .filter_map(|w| w.downcast::<Workbench>())
+        .find(|w| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).ok().flatten().as_deref() == Some(dir_c.as_str()))
+        .expect("c opened");
+    assert_eq!(ids(a, cx), [a.window_id(), c.window_id()], "c joined a's list");
+    assert_eq!(ids(b, cx), [b.window_id()], "b's list is as it was");
+    // A folder open in the other set is shown there, never opened twice.
+    b.update(cx, |wb, window, cx| wb.rail_open_path(&dir_c, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3, "no second copy of c");
+    assert_eq!(ids(b, cx), [b.window_id()]);
+    // Next Project in b has nowhere to go: a's projects are not its own.
+    b.update(cx, |wb, window, cx| wb.next_project(&NextProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(ids(b, cx), [b.window_id()]);
+}
+
+/// The projects kept for the next start keep their sets and the one on screen, and *Reopen Last Projects* brings back each set
+/// as one list: the first in this window's list, the other in a window of its own beside it, with the one on screen in front.
+#[gpui::test]
+fn the_last_projects_come_back_set_by_set(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let (pa, pb, pc) = (canon("rail-last-sets-a"), canon("rail-last-sets-b"), canon("rail-last-sets-c"));
+    let (a, b, c) = (open_window(cx), open_window(cx), open_alone(cx));
+    for (w, dir) in [(a, &pa), (b, &pb), (c, &pc)] {
+        w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
+    }
+    cx.run_until_parked();
+    cx.update(|cx| set_shown(c.window_id(), cx));
+    cx.update(remember_open_projects);
+    let saved = a.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).unwrap().expect("saved");
+    let last = LastProjects::parse(&saved);
+    assert_eq!(last.groups, vec![vec![(None, pa.clone()), (None, pb.clone())], vec![(None, pc.clone())]], "two sets");
+    assert_eq!(last.front, Some((None, pc.clone())), "and the one on screen");
+
+    // The next start: one empty window, the saved value in its state.
+    let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let record = made.clone();
+    cx.update(|app| {
+        app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, how| {
+            let w = open_in_memory(app);
+            record.borrow_mut().push((w, how));
+            Some(w)
+        })))
+    });
+    let fresh = open_alone(cx);
+    fresh.update(cx, |wb, _, _| wb.persist.state.as_ref().map(|s| s.set(LAST_KEY, &saved))).unwrap();
+    // The earlier windows are gone by now.
+    for w in [a, b, c] {
+        w.update(cx, |_, window, _| window.remove_window()).unwrap();
+    }
+    cx.run_until_parked();
+    fresh.update(cx, |wb, window, cx| wb.reopen_last_projects(&ReopenLastProjects, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(fresh.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap(), Some(pa.clone()), "the first set in this window");
+    let made = made.borrow().clone();
+    let root = |w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap();
+    let hidden: Vec<_> = made.iter().filter(|(_, how)| matches!(how, crate::NewWindow::Behind(_))).map(|(w, _)| *w).collect();
+    let beside: Vec<_> = made.iter().filter(|(_, how)| matches!(how, crate::NewWindow::Apart)).map(|(w, _)| *w).collect();
+    assert_eq!((hidden.len(), beside.len()), (1, 1), "b behind this window, c in a window of its own");
+    assert_eq!(root(hidden[0], cx), Some(pb));
+    assert_eq!(root(beside[0], cx), Some(pc));
+    assert_eq!(ids(fresh, cx), [fresh.window_id(), hidden[0].window_id()], "a and b are one list again");
+    assert_eq!(ids(beside[0], cx), [beside[0].window_id()], "c is a list of its own");
+}
+
+/// With `window.restoreSession` on, a start brings back the last run's projects whatever their number: one project too.
+#[gpui::test]
+fn one_project_comes_back_at_the_start_too(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let only = canon("rail-one-back");
+    let first = open_window(cx);
+    first.update(cx, |wb, window, cx| wb.open_path(&only, window, cx)).unwrap();
+    cx.run_until_parked();
+    cx.update(remember_open_projects);
+    let saved = first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).unwrap();
+    assert!(saved.is_some(), "one project is kept for the next start");
+    let fresh = open_alone(cx);
+    fresh.update(cx, |wb, _, _| wb.persist.state.as_ref().map(|s| s.set(LAST_KEY, &saved.unwrap()))).unwrap();
+    first.update(cx, |_, window, _| window.remove_window()).unwrap();
+    cx.update(|app| {
+        let mut s = app.global::<Settings>().clone();
+        (s.startup, s.restore_session) = (crate::settings::Startup::Welcome, true);
+        app.set_global(s);
+    });
+    fresh.update(cx, |wb, window, cx| wb.restore_last(window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(fresh.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap(), Some(only));
+}
+
+/// A new project window whose connection fails closes, and the project it was opened from is shown again with why.
+#[gpui::test]
+fn a_new_project_that_cannot_connect_closes_and_the_last_project_is_back(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-give-up"));
+    let made = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = made.clone();
+    cx.update(|app| {
+        app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, _| {
+            count.set(count.get() + 1);
+            Some(open_in_memory(app))
+        })))
+    });
+    let first = open_window(cx);
+    first.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    first.update(cx, |wb, window, cx| wb.connect("codeyard-test-nohost-at-all.invalid".into(), window, cx)).unwrap();
+    let start = std::time::Instant::now();
+    cx.run_until_parked();
+    assert_eq!(made.get(), 1, "a new project window tried to connect");
+    while cx.update(|cx| cx.windows().len()) != 1 {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "the new window gives up");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+    let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+    assert!(notice.contains("codeyard-test-nohost-at-all.invalid"), "the opener says why: {notice:?}");
+}
+
+/// An update restart brings back each set of projects as one list: the first set in the window the process started with,
+/// the other in a window of its own beside it, the rest of each set hidden behind; the project that was in front is in front.
+#[gpui::test]
+fn an_update_restart_brings_back_each_set_as_one_list(cx: &mut TestAppContext) {
+    use crate::update_restart::{Folder, Handover};
+    crate::qa_workbench_tests::globals(cx);
+    let canon = |name: &str| ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project(name)).unwrap());
+    let (pa, pb, pc) = (canon("rail-restart-sets-a"), canon("rail-restart-sets-b"), canon("rail-restart-sets-c"));
+    let h = Handover {
+        to: "0.2.0".into(),
+        windows: vec![
+            Folder { host: None, path: pa.clone(), group: 0 },
+            Folder { host: None, path: pc.clone(), group: 1 },
+            Folder { host: None, path: pb.clone(), group: 0 },
+        ],
+        focused: 1,
+        old_daemon_pid: None,
+    };
+    let first = open_alone(cx);
+    let mut made = Vec::new();
+    cx.update(|app| {
+        crate::update_restart::reopen_windows(
+            &h,
+            first,
+            &mut |app, how| {
+                let w = open_in_memory(app);
+                made.push((w, how));
+                Some(w)
+            },
+            app,
+        )
+    });
+    cx.run_until_parked();
+    let root = |w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap();
+    assert_eq!(root(first, cx), Some(pa));
+    let beside = made.iter().find(|(_, how)| matches!(how, crate::NewWindow::Apart)).map(|(w, _)| *w).expect("c beside");
+    let behind = made.iter().find(|(_, how)| matches!(how, crate::NewWindow::Behind(_))).map(|(w, _)| *w).expect("b behind");
+    assert_eq!((root(beside, cx), root(behind, cx)), (Some(pc), Some(pb)));
+    assert_eq!(ids(first, cx), [first.window_id(), behind.window_id()], "a and b: one list");
+    assert_eq!(ids(beside, cx), [beside.window_id()], "c: a list of its own");
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(beside.window_id()), "the one that was in front");
+}
+
+/// The title bar's bell counts the projects of its own list that wait (a click walks that list), and a click on the banner
+/// of a project of another set brings that set's window forward instead of putting it in this window's place.
+#[gpui::test]
+fn the_bell_counts_its_own_list_and_a_banner_of_another_set_shows_it_where_it_is(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (a, b) = (open_alone(cx), open_alone(cx));
+    b.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        set_shown(b.window_id(), cx);
+        set_shown(a.window_id(), cx);
+    });
+    let term = b.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
+    cx.run_until_parked();
+    a.update(cx, |wb, window, cx| wb.rail_review(window, cx)).unwrap();
+    let waiting = |w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| {
+        cx.update(|cx| cx.try_global::<Seen>().and_then(|s| s.1.get(&rail_groups::group_of(w.window_id(), cx)).copied()).unwrap_or(0))
+    };
+    assert_eq!(waiting(a, cx), 0, "nothing of a's list waits");
+    let a_frame = a.update(cx, |wb, _, _| wb.chrome.sidebar_w).unwrap();
+    a.update(cx, |wb, window, cx| {
+        wb.chrome.sidebar_w = a_frame + 17.;
+        wb.switch_to_project(b.window_id(), window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(b.window_id()), "b comes forward");
+    assert_ne!(b.read_with(cx, |wb, _| wb.chrome.sidebar_w).unwrap(), a_frame + 17., "not as a switch inside a's list (no layout taken)");
 }

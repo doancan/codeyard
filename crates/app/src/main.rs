@@ -955,31 +955,59 @@ fn dump_dock_menu() {
     }
 }
 
-/// Open a workbench window; on close, back up unsaved changes or ask.
-pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
-    open_workbench_window_shown(cx, true)
+/// How a new project window comes (`rail_groups`).
+#[derive(Clone, Copy)]
+pub enum NewWindow {
+    /// A project of `opener`'s group, put exactly where `opener` is, which steps back once the new one has drawn.
+    Beside(gpui::AnyWindowHandle),
+    /// A project of group `group`, made hidden (a restore, an update restart).
+    Behind(u64),
+    /// A set of its own (a fresh start, *New Window*): a group by itself, shown a little down and to the right of the window
+    /// in front, which stays where it is.
+    Apart,
 }
 
-/// Like `open_workbench_window`; with `show` false the window is made without being ordered front (agent mode keeps its projects so).
-pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::WindowHandle<Workbench>> {
+/// The project window on screen: the one in front, or the one that was last while Codeyard is in the background.
+pub fn front_window(cx: &App) -> Option<gpui::WindowHandle<Workbench>> {
+    let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    let shown = cx.active_window().map(|a| a.window_id()).or_else(|| workbench::shown_project(cx));
+    windows.iter().find(|w| Some(w.window_id()) == shown).or(windows.last()).copied()
+}
+
+/// Open a workbench window as a project of the front window's group, in its place (a set of its own when there is no window);
+/// on close, back up unsaved changes or ask.
+pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
+    let how = front_window(cx).map_or(NewWindow::Apart, |w| NewWindow::Beside(w.into()));
+    open_project_window(cx, how)
+}
+
+/// ⇧⌘N: an empty window that starts a set of its own, beside the one in front (which stays), with the keyboard.
+pub fn new_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
+    let w = open_project_window(cx, NewWindow::Apart)?;
+    w.update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).ok();
+    Some(w)
+}
+
+/// Open a workbench window as `how` says; on close, back up unsaved changes or ask.
+pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowHandle<Workbench>> {
     let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     // The first window opens where and at the size the last closed window had; default if the saved position
     // is on a screen that's no longer attached.
     let first = cx.windows().is_empty();
     let saved =
         first.then(workbench::saved_window_bounds).flatten().filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), b.get_bounds())));
-    // Every other one takes the place of the project on screen (the one in front, or the one that was while Codeyard is in the
-    // background), which steps back: the person sees one window whatever the number of projects.
-    let front_window = (!first)
-        .then(|| {
-            let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
-            let shown = cx.active_window().map(|a| a.window_id()).or_else(|| workbench::shown_project(cx));
-            windows.iter().find(|w| Some(w.window_id()) == shown).or(windows.last()).copied()
-        })
-        .flatten();
+    // A project of a group takes the place of the window it was opened from, which steps back: the person sees one window
+    // whatever the number of projects. A set of its own opens a little down and to the right of the window in front.
+    let (front_window, show, takes_place) = match how {
+        NewWindow::Beside(opener) => (opener.downcast::<Workbench>().or_else(|| front_window(cx)), true, true),
+        NewWindow::Behind(_) => (front_window(cx), false, false),
+        NewWindow::Apart => (front_window(cx), true, false),
+    };
+    let front_window = front_window.filter(|_| !first);
     let front_place = front_window.and_then(|w| w.update(cx, |_, window, _| (window.bounds(), window.platform_frame(), window.is_fullscreen())).ok());
     let front = front_place.map(|(b, _, _)| b).filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), *b)));
-    let replaces = show && matches!(front_place, Some((_, Some(_), false)));
+    let front = if takes_place { front } else { front.map(|b| Bounds::new(b.origin + gpui::point(px(28.), px(28.)), b.size)) };
+    let replaces = takes_place && matches!(front_place, Some((_, Some(_), false)));
     let window = cx
         .open_window(
             WindowOptions {
@@ -1000,8 +1028,13 @@ pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::Win
             |window, cx| cx.new(|cx| Workbench::new(window, cx)),
         )
         .ok()?;
+    match (how, front_window) {
+        (NewWindow::Beside(_), Some(opener)) => workbench::join_group_of(window.window_id(), opener.window_id(), cx),
+        (NewWindow::Behind(group), _) => workbench::join_group(window.window_id(), group, cx),
+        _ => {}
+    }
     // Exactly where the window in front is (its bounds above are only close: the platform frame is exact), and that one hides.
-    if let (true, Some(front_window), Some((_, Some(frame), false))) = (show, front_window, front_place) {
+    if let (true, Some(front_window), Some((_, Some(frame), false))) = (replaces, front_window, front_place) {
         window
             .update(cx, |_, window, cx| {
                 window.place_window_at(frame);
@@ -1182,11 +1215,9 @@ fn main() {
         let window = open_workbench_window(cx).expect("could not open window");
         #[cfg(unix)]
         install_askpass(cx);
-        // ⇧⌘N (or menu): empty new window.
+        // ⇧⌘N (or menu): an empty window that starts a set of projects of its own.
         cx.on_action(|_: &workbench::NewWindow, cx| {
-            if let Some(w) = open_workbench_window(cx) {
-                w.update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).ok();
-            }
+            new_window(cx);
         });
         window
             .update(cx, |wb, window, cx| {
@@ -1234,7 +1265,7 @@ fn main() {
         workbench::start_database_audit_heartbeat(cx);
         perf::first_window(window, cx);
         if let Some(h) = &reopen {
-            update_restart::reopen_windows(h, window, &mut open_workbench_window_shown, cx);
+            update_restart::reopen_windows(h, window, &mut open_project_window, cx);
         }
         #[cfg(target_os = "macos")]
         if std::env::var_os("CODEYARD_DUMP_DOCK").is_some() {

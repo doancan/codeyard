@@ -4233,12 +4233,15 @@ fn new_window_opens_an_empty_workbench(cx: &mut TestAppContext) {
         }
     });
     let a = cx.update(crate::open_workbench_window).expect("ilk pencere");
-    let b = cx.update(crate::open_workbench_window).expect("ikinci pencere");
+    // ⇧⌘N: a set of projects of its own.
+    let b = cx.update(crate::new_window).expect("ikinci pencere");
     assert_ne!(a.window_id(), b.window_id());
     assert_eq!(cx.update(|cx| cx.windows().len()), 2);
     cx.run_until_parked();
     let open = b.update(cx, |wb, _, cx| wb.open_paths(cx)).unwrap();
     assert!(open.is_empty(), "new window opens empty");
+    let listed = b.update(cx, |wb, window, cx| wb.rail_project_ids_for_test(window, cx)).unwrap();
+    assert_eq!(listed, [b.window_id()], "its projects list has none of the other window's projects");
 
     // Picking in B the folder open in A doesn't open a second copy: B stays empty, A comes to the front.
     let dir = crate::ui::canonical_for_test(project("windows-same")).to_string_lossy().into_owned();

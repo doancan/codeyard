@@ -176,9 +176,10 @@ impl Workbench {
         })
     }
 
-    /// Opens a target in a new window: a recent folder, or the host's folder picker.
+    /// Opens a target in a new window that starts a set of projects of its own, beside this one: a recent folder, or the host's
+    /// folder picker.
     fn connect_in_new_window(&mut self, alias: String, path: Option<String>, cx: &mut Context<Self>) {
-        let Some(w) = crate::open_workbench_window(cx) else { return };
+        let Some(w) = crate::open_project_window(cx, crate::NewWindow::Apart) else { return };
         w.update(cx, move |wb, window, cx| match path {
             Some(path) => wb.open_recent(state::RecentWorkspace { host: Some(alias), path, last_opened_at: 0 }, window, cx),
             None => wb.connect(alias, window, cx),

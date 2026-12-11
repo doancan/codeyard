@@ -157,10 +157,13 @@ fn open_recent(n: usize, cx: &mut App) {
     cx.defer(move |cx| {
         let key = Some((r.host.clone(), r.path.clone()));
         let workbenches: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<wb::Workbench>()).collect();
-        let open_already = workbenches.iter().copied().find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key));
+        // Open already: shown where its set of projects is, never over another set's window.
+        if let Some(open) = workbenches.iter().copied().find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key)) {
+            return wb::show_project(open.window_id(), cx);
+        }
         let front = cx.active_window().and_then(|w| w.downcast::<wb::Workbench>()).or_else(|| workbenches.first().copied());
         let empty = front.filter(|w| w.read(cx).is_ok_and(|wb| !wb.holds_workspace(cx)));
-        let Some(target) = open_already.or(empty).or_else(|| crate::open_workbench_window(cx)) else { return };
+        let Some(target) = empty.or_else(|| crate::open_workbench_window(cx)) else { return };
         target
             .update(cx, |wb, window, cx| {
                 window.activate_window();

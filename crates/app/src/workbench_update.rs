@@ -1242,8 +1242,9 @@ impl Workbench {
         backend.quit(cx);
     }
 
-    /// The folders of all windows, in window order, and the index of the one in front (this window when none is): what the new
-    /// version reopens. Windows without a folder have nothing to come back to.
+    /// The folders of all windows, in window order, each with its set of projects (window group, numbered from 0), and the index
+    /// of the one in front (this window when none is): what the new version reopens. Windows without a folder have nothing to
+    /// come back to.
     pub(super) fn reopenable_windows(&self, cx: &App) -> (Vec<update_restart::Folder>, usize) {
         // The project on screen: the window in front, or (Codeyard in the background, the dialog in front) the one shown last.
         let active = cx.active_window().filter(|w| w.downcast::<Workbench>().is_some()).or_else(|| {
@@ -1251,7 +1252,7 @@ impl Workbench {
             cx.windows().into_iter().find(|w| w.window_id() == shown)
         });
         let me = self.window_handle;
-        let (mut folders, mut focused, mut mine) = (Vec::new(), None, None);
+        let (mut folders, mut focused, mut mine, mut groups) = (Vec::new(), None, None, Vec::new());
         for w in cx.windows() {
             let key = if w == me { self.workspace_key(cx) } else { w.downcast::<Workbench>().and_then(|h| h.read(cx).ok()?.workspace_key(cx)) };
             let Some((host, path)) = key else { continue };
@@ -1261,7 +1262,9 @@ impl Workbench {
             if Some(w) == active {
                 focused = Some(folders.len());
             }
-            folders.push(update_restart::Folder { host, path });
+            let g = crate::workbench::group_of(w.window_id(), cx);
+            let group = groups.iter().position(|x| *x == g).unwrap_or_else(|| (groups.push(g), groups.len() - 1).1);
+            folders.push(update_restart::Folder { host, path, group });
         }
         (folders, focused.or(mine).unwrap_or(0))
     }
