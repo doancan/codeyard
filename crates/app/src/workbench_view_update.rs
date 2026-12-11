@@ -106,7 +106,7 @@ impl Workbench {
         )
         .child(super::a11y::part_frame(super::a11y::Part::UpdateDialog, cx))
         .child(header)
-        .child(update_body(self, &model, p, &send, false))
+        .child(update_body(self, &model, p, &send, false, ui::keyboard_focus(cx)))
         .child(update_footer(self, &model, p, &send, false, ui::keyboard_focus(cx), Some(cx.entity().downgrade())));
         Some(deferred(
             div()
@@ -206,7 +206,8 @@ fn wire(card: gpui::Stateful<gpui::Div>, wb: &Workbench, model: &DialogModel, se
 
 /// `native`: the layout of the dialog's own window, which is small and tight: the notes are set small, sit on a fill instead of
 /// in a frame, and stop at `NOTES_BOX_MAX` (the window is as high as they need, up to that). Otherwise the card's larger layout.
-fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch, native: bool) -> AnyElement {
+/// `ring`: the notes draw the focus ring (only after the keyboard was used, as the buttons do).
+fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch, native: bool, ring: bool) -> AnyElement {
     let muted = |d: gpui::Div| {
         d.text_size(px(if native { text::XXS.0 } else { text::SM.0 })).line_height(px(if native { 14. } else { text::SM.1 })) // scale-keep: native alert caption line.text_color(c(p.text_muted))
     };
@@ -251,7 +252,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                         .track_scroll(&wb.update.notes_scroll)
                         .border_1()
                         .border_color(if native { gpui::transparent_black() } else { c(p.border).into() })
-                        .focus(|s| s.border_color(c(p.focus_ring)))
+                        .when(ring, |d| d.focus(|s| s.border_color(c(p.focus_ring))))
                         .on_key_down(move |event: &gpui::KeyDownEvent, window, app| {
                             if keys(UpdateCmd::NotesKey(event.keystroke.key.clone()), window, app) {
                                 app.stop_propagation();
@@ -382,15 +383,14 @@ pub(super) fn window_card(wb: &Workbench, model: &DialogModel, p: &Palette, send
                 mark,
             )))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE[5]))
-                    .child(title_block(model, p, status, true))
-                    .child(update_body(wb, model, p, send, true)),
+                div().flex_1().min_w_0().min_h_0().flex().flex_col().gap(px(theme::SPACE[5])).child(title_block(model, p, status, true)).child(update_body(
+                    wb,
+                    model,
+                    p,
+                    send,
+                    true,
+                    keys.get(),
+                )),
             ),
     )
     .child(update_footer(wb, model, p, send, true, keys.get(), None))

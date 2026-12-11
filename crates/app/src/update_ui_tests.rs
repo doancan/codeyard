@@ -1461,7 +1461,7 @@ fn new_process(cx: &mut VisualTestContext, home: &std::path::Path) -> Entity<Wor
 
 /// What `update_restart::reopen_windows` does for the window the process started with (the other windows are in the two-window tests).
 fn land(wb: &Entity<Workbench>, cx: &mut VisualTestContext, h: &Handover) {
-    let Folder { host, path } = h.windows[0].clone();
+    let Folder { host, path, .. } = h.windows[0].clone();
     wb.update_in(cx, |wb, window, cx| wb.reopen(host, path, window, cx));
     cx.run_until_parked();
 }
@@ -1484,7 +1484,10 @@ fn restarting_leaves_the_open_folder_for_the_new_version(cx: &mut TestAppContext
     assert_eq!(fake.count("quit"), 1);
     assert_eq!(cx.update(|_, cx| update_restart::terminal_keep_secs(5, cx)), 3600, "the terminals are kept for an hour");
     let h = update_restart::take(&home, "0.2.0", fake_now(&fake)).unwrap().expect("the file the new version reads");
-    assert_eq!(h, Handover { to: "0.2.0".into(), windows: vec![Folder { host: None, path: ui::local_path(&dir) }], focused: 0, old_daemon_pid: None });
+    assert_eq!(
+        h,
+        Handover { to: "0.2.0".into(), windows: vec![Folder { host: None, path: ui::local_path(&dir), group: 0 }], focused: 0, old_daemon_pid: None }
+    );
 }
 
 #[gpui::test]
@@ -1641,6 +1644,13 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     let canon = |name: &str| ui::local_path(&std::fs::canonicalize(project(name)).unwrap());
     let (a, b, c) = (canon("restart-two-a"), canon("restart-two-b"), canon("restart-two-c"));
     let (first, second, third, _no_folder) = (open_test_window(cx), open_test_window(cx), open_test_window(cx), open_test_window(cx));
+    // The first two are one set of projects (the second opened from the first one's list); the third is a set of its own
+    // (New Window).
+    cx.update(|app| {
+        for w in [second, _no_folder] {
+            crate::workbench::join_group_of(w.window_id(), first.window_id(), app);
+        }
+    });
     let fake = Fake::new();
     for (w, dir) in [(first, &a), (second, &b), (third, &c)] {
         w.update(cx, |wb, window, cx| wb.open_path(dir, window, cx)).unwrap();
@@ -1684,6 +1694,7 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     let folders: Vec<_> = h.windows.iter().map(|f| f.path.clone()).collect();
     assert_eq!(folders, [a.clone(), b.clone(), c.clone()], "all three folders in window order; the empty window is not there");
     assert_eq!(h.focused, 1, "the window that was in front");
+    assert_eq!(h.windows.iter().map(|w| w.group).collect::<Vec<_>>(), [0, 0, 1], "each window's set of projects");
 
     // The new process: one window to start with, the others made for it, hidden.
     let fresh_first = open_test_window(cx);
@@ -1692,8 +1703,8 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
         update_restart::reopen_windows(
             &h,
             fresh_first,
-            &mut |app, show| {
-                shown.push(show);
+            &mut |app, how| {
+                shown.push(!matches!(how, crate::NewWindow::Behind(_)));
                 let w = app
                     .open_window(gpui::WindowOptions::default(), |window, cx| {
                         cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx))
@@ -1708,7 +1719,7 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     cx.run_until_parked();
     let roots: Vec<_> = std::iter::once(fresh_first).chain(made.iter().copied()).map(|w| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap()).collect();
     assert_eq!(roots, [Some(a), Some(b), Some(c)]);
-    assert_eq!(shown, [false, false], "the other projects open hidden, as they were");
+    assert_eq!(shown, [false, true], "the other project of the first set opens hidden; the second set beside it");
     let front = cx.update(|app| crate::workbench::shown_project(app));
     assert_eq!(front, Some(made[0].window_id()), "the project that was in front is the one shown");
 }
@@ -1719,7 +1730,7 @@ fn a_folder_that_is_gone_is_said_so_and_the_other_windows_still_open(cx: &mut Te
     let ok = std::fs::canonicalize(project("restart-gone-ok")).unwrap().to_string_lossy().into_owned();
     let h = Handover {
         to: "0.2.0".into(),
-        windows: vec![Folder { host: None, path: "/no/such/folder-codeyard".into() }, Folder { host: None, path: ok.clone() }],
+        windows: vec![Folder { host: None, path: "/no/such/folder-codeyard".into(), group: 0 }, Folder { host: None, path: ok.clone(), group: 0 }],
         focused: 1,
         old_daemon_pid: None,
     };
@@ -1729,7 +1740,7 @@ fn a_folder_that_is_gone_is_said_so_and_the_other_windows_still_open(cx: &mut Te
         update_restart::reopen_windows(
             &h,
             first,
-            &mut |app, _| {
+            &mut |app, _: crate::NewWindow| {
                 let w = app
                     .open_window(gpui::WindowOptions::default(), |window, cx| {
                         cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx))

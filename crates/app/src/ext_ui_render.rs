@@ -243,13 +243,16 @@ pub(super) fn button_look(tone: Tone, selected: bool, p: &Palette) -> ButtonLook
 }
 
 /// A focus ring that shows only while the element has the keyboard (see `Ring`).
-fn focus_ring<E: Styled + InteractiveElement>(e: E, ring: Ring) -> E {
+fn focus_ring<E: Styled + InteractiveElement>(keyboard: bool, e: E, ring: Ring) -> E {
     let Ring { inner, outer } = ring;
     let edge = outer.unwrap_or(inner);
-    let mut e = e.border_color(ui::ca(edge, 0.)).focus(move |s| {
-        let s = s.border_color(c(edge));
-        if outer.is_some() { s.bg(c(inner)) } else { s }
-    });
+    let mut e = e.border_color(ui::ca(edge, 0.));
+    if keyboard {
+        e = e.focus(move |s| {
+            let s = s.border_color(c(edge));
+            if outer.is_some() { s.bg(c(inner)) } else { s }
+        });
+    }
     e.style().border_widths = gpui::EdgesRefinement {
         top: Some(px(FOCUS_RING_WIDTH).into()),
         right: Some(px(FOCUS_RING_WIDTH).into()),
@@ -335,7 +338,7 @@ impl Workbench {
                     .p(px(theme::SPACE[4]))
                     .child(banner(crate::i18n::tf("{0} could not draw this view: {1}", &[&d.extension, e]), Tone::Danger, p))
                     .child(
-                        super::ext_view_glue::action_button("ext-view-retry", crate::i18n::t("Try Again"), p)
+                        super::ext_view_glue::ring_button("ext-view-retry", crate::i18n::t("Try Again"), p, ui::keyboard_focus(cx))
                             .on_click(cx.listener(move |this, _, w, cx| this.request_ext_view_render(&view, w, cx))),
                     )
                     .into_any_element()
@@ -536,7 +539,7 @@ impl Workbench {
                 } else {
                     b.px(px(theme::SPACE[4])).items_center().gap(px(theme::SPACE[2])).children(parts())
                 };
-                let b = focus_ring(b, ring);
+                let b = focus_ring(ui::keyboard_focus(cx), b, ring);
                 // A disabled control keeps its focus handle, so it keeps the keyboard when it goes disabled; it takes
                 // no click and shows no hover. Its handle is not a tab stop (`prepare_ext_view`).
                 let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
@@ -588,6 +591,7 @@ impl Workbench {
             Element::Checkbox { label, disabled, hint, .. } => {
                 let checked = draw.h.state.get(&path).is_some_and(|s| s.checked);
                 let b = focus_ring(
+                    ui::keyboard_focus(cx),
                     div()
                         .id(draw.eid(slot))
                         .debug_selector(|| control_selector(draw.tag, "checkbox", &path))
@@ -620,6 +624,7 @@ impl Workbench {
                 let chosen = draw.h.state.get(&path).and_then(|s| s.choice.clone());
                 let shown = chosen.and_then(|k| options.iter().find(|o| o.key == k)).map_or_else(|| crate::i18n::t("Choose…").to_string(), |o| o.label.clone());
                 let b = focus_ring(
+                    ui::keyboard_focus(cx),
                     div()
                         .id(draw.eid(slot))
                         .debug_selector(|| control_selector(draw.tag, "select", &path))
@@ -746,7 +751,7 @@ impl Workbench {
             Element::Banner { text: t, tone } => banner(t.clone(), *tone, p).into_any_element(),
             Element::Link { label, url } => {
                 let tip = url.as_ref().map(|u| u.as_str().to_string());
-                focus_ring(div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), Ring::plain(p))
+                focus_ring(ui::keyboard_focus(cx), div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), Ring::plain(p))
                     .flex_none()
                     .cursor_pointer()
                     .text_color(c(p.accent))
@@ -818,7 +823,7 @@ impl Workbench {
         .flex_1()
         .min_h(px(layout::ROW_H * (count.clamp(1, 3) as f32)));
         let (v1, p1) = (draw.id.to_string(), path.clone());
-        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), Ring::plain(p))
+        let frame = focus_ring(ui::keyboard_focus(cx), div().id(draw.eid(&format!("{slot}:box"))), Ring::plain(p))
             .flex_1()
             .min_h_0()
             .flex()

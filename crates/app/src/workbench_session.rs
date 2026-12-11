@@ -417,10 +417,10 @@ impl Workbench {
     pub fn restore_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         let (continues, restores) = (settings.startup == crate::settings::Startup::Continue, settings.restore_session);
-        // Every project of the last run when there were several: by themselves with `window.restoreSession` (the Welcome page
-        // offers them only without it), or with `window.startup = "continue"`.
+        // Every project of the last run, one or several, each set as it was and the one you were in in front: by themselves with
+        // `window.restoreSession` (the Welcome page offers them only without it), or with `window.startup = "continue"`.
         let last = self.last_projects(cx).len();
-        if (continues && last > 0) || (restores && last >= 2) {
+        if (continues || restores) && last > 0 {
             return self.reopen_last_projects(&ReopenLastProjects, window, cx);
         }
         // Else the welcome screen; only `window.startup = "continue"` opens the last folder (including SSH).

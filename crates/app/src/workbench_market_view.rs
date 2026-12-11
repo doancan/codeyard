@@ -5,7 +5,7 @@
 use gpui::{AnyElement, Context, div, px};
 
 use super::ext_glue::{contribution_lines, high_risk_line, permission_lines};
-use super::ext_view_glue::{action_button, line_list, section_title};
+use super::ext_view_glue::{line_list, ring_button, section_title};
 use super::market_glue::{ExtTab, LoadedPage, page_release};
 use super::*;
 
@@ -47,7 +47,7 @@ impl Workbench {
                 .text_color(c(if on { p.text } else { p.text_muted }))
                 .when(on, |d| d.bg(c(p.surface_active)).font_weight(gpui::FontWeight::SEMIBOLD))
                 .hover(|d| d.bg(c(p.surface_hover)))
-                .focus(|d| d.border_color(c(p.focus_ring)))
+                .when(ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
                 .child(label)
                 .on_click(cx.listener(move |this, _, w, cx| this.set_extensions_tab(which, w, cx)))
                 .relative()
@@ -144,7 +144,7 @@ impl Workbench {
                 .when(on_page, |d| d.bg(c(p.surface_active)))
                 .when(highlighted && !on_page, |d| d.bg(c(p.surface_hover)))
                 .hover(|d| d.bg(c(p.surface_hover)))
-                .focus(|d| d.border_color(c(p.focus_ring)))
+                .when(ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
                 .child(
                     div()
                         .flex()
@@ -234,12 +234,13 @@ impl Workbench {
         };
         let mut actions = div().flex().flex_wrap().items_center().gap(px(theme::SPACE[2])).pt(px(theme::SPACE[2]));
         if let Some(label) = action {
-            actions = actions.child(action_button("market-install", label, p).on_click(cx.listener(|this, _, w, cx| this.install_from_market(w, cx))));
+            actions = actions
+                .child(ring_button("market-install", label, p, ui::keyboard_focus(cx)).on_click(cx.listener(|this, _, w, cx| this.install_from_market(w, cx))));
         }
         if let Some(v) = &installed {
             let (installed_id, tree_id) = (id.to_string(), id.to_string());
             actions = actions.child(div().text_color(c(p.text_muted)).child(crate::i18n::tf("Version {} is installed.", &[v]))).child(
-                action_button("market-show-installed", crate::i18n::t("Show Installed"), p)
+                ring_button("market-show-installed", crate::i18n::t("Show Installed"), p, ui::keyboard_focus(cx))
                     .relative()
                     .child(crate::a11y_controls::control(
                         crate::a11y_controls::Control::button(crate::i18n::t("Market"), "market-show-installed", crate::i18n::t("Show Installed"), |_, _| {})

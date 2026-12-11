@@ -15,9 +15,9 @@ fn handover() -> Handover {
     Handover {
         to: "0.2.0".into(),
         windows: vec![
-            Folder { host: None, path: "/Users/a/My \"Project\"; rm -rf $HOME".into() },
-            Folder { host: Some("build-box".into()), path: "/srv/app".into() },
-            Folder { host: None, path: "/tmp/ü ı".into() },
+            Folder { host: None, path: "/Users/a/My \"Project\"; rm -rf $HOME".into(), group: 0 },
+            Folder { host: Some("build-box".into()), path: "/srv/app".into(), group: 0 },
+            Folder { host: None, path: "/tmp/ü ı".into(), group: 0 },
         ],
         focused: 1,
         old_daemon_pid: Some(4242),
@@ -65,7 +65,7 @@ fn update_restart_without_a_file_is_not_an_error() {
 #[test]
 fn update_restart_write_replaces_an_earlier_file_and_leaves_no_temp_file() {
     let dir = scratch("replace");
-    write(&dir, &Handover { windows: vec![Folder { host: None, path: "/old".into() }], focused: 0, ..handover() }, at(1)).unwrap();
+    write(&dir, &Handover { windows: vec![Folder { host: None, path: "/old".into(), group: 0 }], focused: 0, ..handover() }, at(1)).unwrap();
     write(&dir, &handover(), at(2)).unwrap();
     assert_eq!(take(&dir, "0.2.0", at(3)).unwrap(), Some(handover()));
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "the atomic write's temp file is gone");
@@ -182,4 +182,24 @@ fn the_same_folder_on_two_hosts_reopens_as_two_projects() {
     assert_eq!(others, [key(Some("messd-03"), "/home/k/mess"), key(None, "/Users/a/app")]);
     assert_eq!(split_last(last.clone(), false), (None, last), "a window that holds a project keeps it");
     assert_eq!(split_last(Vec::new(), true), (None, Vec::new()));
+}
+
+/// Each window's set of projects goes over and comes back; a file of a version that wrote no set reads as one set.
+#[test]
+fn update_restart_hands_each_windows_set_over_and_an_old_file_is_one_set() {
+    let dir = scratch("sets");
+    let h = Handover {
+        windows: vec![
+            Folder { host: None, path: "/a".into(), group: 0 },
+            Folder { host: None, path: "/b".into(), group: 1 },
+            Folder { host: Some("mess-d".into()), path: "/mess".into(), group: 0 },
+        ],
+        focused: 1,
+        ..handover()
+    };
+    write(&dir, &h, at(1000)).unwrap();
+    assert_eq!(take(&dir, "0.2.0", at(1001)).unwrap(), Some(h));
+    raw(&dir, r#"{"schema":1,"to":"0.2.0","written_ms":1000000,"focused":0,"windows":[{"host":null,"path":"/a"},{"host":"h","path":"/b"}]}"#);
+    let old = take(&dir, "0.2.0", at(1001)).unwrap().unwrap();
+    assert!(old.windows.iter().all(|w| w.group == 0), "{:?}", old.windows);
 }

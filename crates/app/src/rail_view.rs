@@ -2,7 +2,6 @@
 //! same colour, and one slot at the right (the model and the commands are in `workbench_project_rail.rs`).
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use super::project_folders::{Folder, Folders, Row};
 use super::rail_drag::{DropCtx, RailDrag, drag_source};
@@ -52,13 +51,11 @@ pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<&'static 
 pub(super) enum RightSlot {
     Close,
     Muted,
-    Elapsed(Duration),
     Twin(String),
     None,
 }
 
-/// The right slot, by priority: the close button under the pointer, the muted bell, the time of what runs or waits, what tells
-/// a twin apart.
+/// The right slot, by priority: the close button under the pointer, the muted bell, what tells a twin apart.
 pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
     if hovered {
         return RightSlot::Close;
@@ -66,35 +63,22 @@ pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
     if project.muted() {
         return RightSlot::Muted;
     }
-    if let Some(elapsed) = project.elapsed.filter(|_| matches!(project.status, Status::Running | Status::Attention)) {
-        return RightSlot::Elapsed(elapsed);
-    }
     match &project.twin {
         Some(twin) => RightSlot::Twin(twin.clone()),
         None => RightSlot::None,
     }
 }
 
-/// `3:12`, `1:04:09`.
-pub(super) fn clock(d: Duration) -> String {
-    let s = d.as_secs();
-    match s / 3600 {
-        0 => format!("{}:{:02}", s / 60, s % 60),
-        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
-    }
-}
-
-/// The row's tooltip: name · status and time · branch and changes · path and host · what the program said · the notification
+/// The row's tooltip: name · status · branch and changes · path and host · what the program said · the notification
 /// state · a shortcut.
 pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) -> String {
     let mut lines: Vec<String> = vec![project.name.clone()];
     lines.push(match &project.link {
         Some(Link::Connecting) => t("Connecting…").to_string(),
+        // "Connection lost: …" says it already; anything else (a connection that never came up) gets the prefix.
+        Some(Link::Lost(why)) if why.starts_with(tf("Connection lost: {}", &[&""]).as_str()) => why.clone(),
         Some(Link::Lost(why)) => tf("Not connected: {}", &[why]),
-        None => match project.elapsed.filter(|_| matches!(project.status, Status::Running | Status::Attention)) {
-            Some(elapsed) => format!("{} · {}", project.status.label(), clock(elapsed)),
-            None => project.status.label().to_string(),
-        },
+        None => project.status.label().to_string(),
     });
     if let Some(branch) = &project.branch {
         lines.push(match project.changes {
@@ -222,7 +206,7 @@ impl Workbench {
         let me = window.window_handle().window_id();
         let list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
         let mut list = self.rail_keys(list, cx);
-        let folders = cx.global::<ProjectsOpen>().folders.clone();
+        let folders = self.rail_folders_shown(&projects, window, cx);
         let lines = shown_lines(&projects, &folders, me);
         let drops = DropCtx::new(folders.clone(), &projects);
         // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).
@@ -319,8 +303,8 @@ impl Workbench {
                     .child(t("Projects")),
             )
             .child(
-                button("project-rail-new-folder", "folder-plus", t("New Folder…"))
-                    .child(button_on(cx, t(SURFACE), "new-folder".into(), t("New Folder…"), |this, window, cx| {
+                button("project-rail-new-folder", "folder-plus", t("New Group…"))
+                    .child(button_on(cx, t(SURFACE), "new-folder".into(), t("New Group…"), |this, window, cx| {
                         this.new_project_folder(&NewProjectFolder, window, cx)
                     }))
                     .on_click(cx.listener(|this, _, window, cx| this.new_project_folder(&NewProjectFolder, window, cx))),
@@ -341,7 +325,8 @@ impl Workbench {
     fn open_header_menu(&mut self, plus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let key = if plus { "add" } else { "more" };
         let at = crate::a11y_controls::bounds_of(cx, window, SURFACE, key).map_or_else(|| gpui::point(px(0.), px(0.)), |b| b.bottom_left());
-        self.show_rail_menu(if plus { plus_menu() } else { more_menu() }, RailItem::Header, at, window, cx);
+        let menu = if plus { plus_menu(self.host_alias().as_deref()) } else { more_menu() };
+        self.show_rail_menu(menu, RailItem::Header, at, window, cx);
     }
 
     /// What every header and row of the list shares: the focus ring while the cursor is on it, a right click that opens its
@@ -434,7 +419,7 @@ impl Workbench {
         let id = folder.id;
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
         let tip: SharedString =
-            format!("{} · {}", if folder.folded { t("Show the projects of this folder") } else { t("Fold this folder") }, t("double-click to rename")).into();
+            format!("{} · {}", if folder.folded { t("Show the projects of this group") } else { t("Fold this group") }, t("double-click to rename")).into();
         let name = div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap();
         div()
             .id(gpui::ElementId::Name(format!("rail-folder-{id}").into()))
@@ -525,7 +510,6 @@ impl Workbench {
                     .into_any_element(),
             ),
             RightSlot::Muted => Some(ui::icon("bell-off", 12., p.text_muted).into_any_element()),
-            RightSlot::Elapsed(elapsed) => Some(tabular(div().text_size(px(text::XS.0)).text_color(c(p.text_muted))).child(clock(elapsed)).into_any_element()),
             RightSlot::Twin(twin) => Some(
                 div()
                     .max_w(px(56.))
@@ -566,7 +550,7 @@ impl Workbench {
             .child(div().absolute().left(px(-theme::SPACE[2])).top_0().bottom_0().w(px(if current { 5. } else { 3. })).bg(c(color)))
             .child(badge)
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(project.name.clone()))
-            // Shrinks before the name and the right slot do, so the elapsed time and the close button never lose their place.
+            // Shrinks before the name and the right slot do, so the twin hint and the close button never lose their place.
             .when_some(detail, |d, detail| {
                 d.child(
                     div()

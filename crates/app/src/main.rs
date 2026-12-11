@@ -309,6 +309,10 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None), KeyBinding::new("ctrl-f11", DebugStepInto, None)]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("f11", DebugStepInto, None)]);
+    // The project (its window), as the rail's ×: Close Window's place on macOS. Not bound elsewhere: Ctrl+Shift+W closes a
+    // tab in the terminals people come from, and here it would close the whole project with its programs.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-shift-w", workbench::CloseProject, None)]);
     cx.bind_keys(diff::key_bindings().into_iter().chain(t::filter_key_bindings()).chain(large::image_key_bindings()));
     cx.bind_keys(lsp::refactor::key_bindings().into_iter().chain(project_list_keys()).chain(ext_table_keys()));
     cx.bind_keys([
@@ -325,9 +329,10 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-alt-a", NextProjectNeedingMe, None),
         KeyBinding::new("secondary-alt-b", ToggleProjectRail, None),
         KeyBinding::new("secondary-alt-p", GoToProject, None),
-        // The backtick needs a dead key on some layouts (Turkish Q among them): the arrows do the same everywhere.
-        KeyBinding::new("secondary-alt-down", NextProject, None),
-        KeyBinding::new("secondary-alt-up", PreviousProject, None),
+        // The backtick needs a dead key on some layouts (Turkish Q among them): these do the same everywhere, the editor and
+        // the terminal included (no editor or terminal key uses them; Cmd+Alt+arrows are Add Cursor and the terminal's commands).
+        KeyBinding::new(PROJECT_DOWN, NextProject, None),
+        KeyBinding::new(PROJECT_UP, PreviousProject, None),
         KeyBinding::new("secondary-k secondary-q", GoToLastEdit, None),
         KeyBinding::new("secondary-w", CloseEditor, None),
         KeyBinding::new("secondary-q", Quit, None),
@@ -957,31 +962,73 @@ fn dump_dock_menu() {
     }
 }
 
-/// Open a workbench window; on close, back up unsaved changes or ask.
-pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
-    open_workbench_window_shown(cx, true)
+/// Next and Previous Project for keyboards whose backtick is a dead key: a chord no editor or terminal key uses.
+pub const PROJECT_DOWN: &str = if cfg!(target_os = "macos") { "ctrl-cmd-down" } else { "ctrl-alt-pagedown" };
+pub const PROJECT_UP: &str = if cfg!(target_os = "macos") { "ctrl-cmd-up" } else { "ctrl-alt-pageup" };
+
+/// How a new project window comes (`rail_groups`).
+#[derive(Clone, Copy)]
+pub enum NewWindow {
+    /// A project of `opener`'s group, put exactly where `opener` is, which steps back once the new one has drawn.
+    Beside(gpui::AnyWindowHandle),
+    /// A project of group `group`, made hidden (a restore, an update restart).
+    Behind(u64),
+    /// A set of its own (a fresh start, *New Window*): a group by itself, shown a little down and to the right of the window
+    /// in front, which stays where it is.
+    Apart,
 }
 
-/// Like `open_workbench_window`; with `show` false the window is made without being ordered front (agent mode keeps its projects so).
-pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::WindowHandle<Workbench>> {
+/// The project window on screen: the one in front, or the one that was last while Codeyard is in the background.
+pub fn front_window(cx: &App) -> Option<gpui::WindowHandle<Workbench>> {
+    let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    let shown = cx.active_window().map(|a| a.window_id()).or_else(|| workbench::shown_project(cx));
+    windows.iter().find(|w| Some(w.window_id()) == shown).or(windows.last()).copied()
+}
+
+/// Open a workbench window as a project of the front window's group, in its place (a set of its own when there is no window);
+/// on close, back up unsaved changes or ask.
+pub fn open_workbench_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
+    let how = front_window(cx).map_or(NewWindow::Apart, |w| NewWindow::Beside(w.into()));
+    open_project_window(cx, how)
+}
+
+/// ⇧⌘N: an empty window that starts a set of its own, beside the one in front (which stays), with the keyboard.
+pub fn new_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
+    let w = open_project_window(cx, NewWindow::Apart)?;
+    w.update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).ok();
+    Some(w)
+}
+
+/// The *New Window* action: once the window it came from is no longer being updated (its place is read for the new one's).
+pub fn on_new_window(cx: &mut App) {
+    cx.defer(|cx| {
+        new_window(cx);
+    });
+}
+
+/// Open a workbench window as `how` says; on close, back up unsaved changes or ask.
+pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowHandle<Workbench>> {
     let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     // The first window opens where and at the size the last closed window had; default if the saved position
     // is on a screen that's no longer attached.
     let first = cx.windows().is_empty();
     let saved =
         first.then(workbench::saved_window_bounds).flatten().filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), b.get_bounds())));
-    // Every other one takes the place of the project on screen (the one in front, or the one that was while Codeyard is in the
-    // background), which steps back: the person sees one window whatever the number of projects.
-    let front_window = (!first)
-        .then(|| {
-            let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
-            let shown = cx.active_window().map(|a| a.window_id()).or_else(|| workbench::shown_project(cx));
-            windows.iter().find(|w| Some(w.window_id()) == shown).or(windows.last()).copied()
-        })
-        .flatten();
+    // A project of a group takes the place of the window it was opened from, which steps back: the person sees one window
+    // whatever the number of projects. A set of its own opens a little down and to the right of the window in front.
+    let (front_window, show, takes_place) = match how {
+        NewWindow::Beside(opener) => (opener.downcast::<Workbench>().or_else(|| front_window(cx)), true, true),
+        NewWindow::Behind(_) => (front_window(cx), false, false),
+        NewWindow::Apart => (front_window(cx), true, false),
+    };
+    let front_window = front_window.filter(|_| !first);
     let front_place = front_window.and_then(|w| w.update(cx, |_, window, _| (window.bounds(), window.platform_frame(), window.is_fullscreen())).ok());
     let front = front_place.map(|(b, _, _)| b).filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), *b)));
-    let replaces = show && matches!(front_place, Some((_, Some(_), false)));
+    let front = match how {
+        NewWindow::Apart => front.map(|b| Bounds::new(b.origin + gpui::point(px(28.), px(28.)), b.size)),
+        _ => front,
+    };
+    let replaces = takes_place && matches!(front_place, Some((_, Some(_), false)));
     let window = cx
         .open_window(
             WindowOptions {
@@ -1002,8 +1049,13 @@ pub fn open_workbench_window_shown(cx: &mut App, show: bool) -> Option<gpui::Win
             |window, cx| cx.new(|cx| Workbench::new(window, cx)),
         )
         .ok()?;
+    match (how, front_window) {
+        (NewWindow::Beside(_), Some(opener)) => workbench::join_group_of(window.window_id(), opener.window_id(), cx),
+        (NewWindow::Behind(group), _) => workbench::join_group(window.window_id(), group, cx),
+        _ => {}
+    }
     // Exactly where the window in front is (its bounds above are only close: the platform frame is exact), and that one hides.
-    if let (true, Some(front_window), Some((_, Some(frame), false))) = (show, front_window, front_place) {
+    if let (true, Some(front_window), Some((_, Some(frame), false))) = (replaces, front_window, front_place) {
         window
             .update(cx, |_, window, cx| {
                 window.place_window_at(frame);
@@ -1184,12 +1236,8 @@ fn main() {
         let window = open_workbench_window(cx).expect("could not open window");
         #[cfg(unix)]
         install_askpass(cx);
-        // ⇧⌘N (or menu): empty new window.
-        cx.on_action(|_: &workbench::NewWindow, cx| {
-            if let Some(w) = open_workbench_window(cx) {
-                w.update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).ok();
-            }
-        });
+        // ⇧⌘N (or menu): an empty window that starts a set of projects of its own.
+        cx.on_action(|_: &workbench::NewWindow, cx| on_new_window(cx));
         window
             .update(cx, |wb, window, cx| {
                 if let Some(id) = &args.theme {
@@ -1236,7 +1284,7 @@ fn main() {
         workbench::start_database_audit_heartbeat(cx);
         perf::first_window(window, cx);
         if let Some(h) = &reopen {
-            update_restart::reopen_windows(h, window, &mut open_workbench_window_shown, cx);
+            update_restart::reopen_windows(h, window, &mut open_project_window, cx);
         }
         #[cfg(target_os = "macos")]
         if std::env::var_os("CODEYARD_DUMP_DOCK").is_some() {

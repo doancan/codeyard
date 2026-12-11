@@ -230,7 +230,7 @@ fn remote_tree(rows: &[RemoteRow], nodes: &mut Vec<(NodeId, Node)>, geometry: &G
                 expandable(&mut n, *expanded);
                 let connected = *status == HostStatus::Connected;
                 let mut buttons = vec![
-                    button(nodes, base + 1, if connected { t("Open Folder…") } else { t("Connect in Current Window") }, alias),
+                    button(nodes, base + 1, if connected { t("Open Folder…") } else { t("Connect") }, alias),
                     button(nodes, base + 2, t("Connect in New Window"), alias),
                 ];
                 if connected {

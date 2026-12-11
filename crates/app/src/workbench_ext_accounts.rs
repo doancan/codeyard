@@ -16,7 +16,7 @@ use ext_api::value::{self as v, Completion, Start};
 use ext_proto::ToHost;
 use futures::StreamExt;
 
-use super::ext_view_glue::{action_button, section_title};
+use super::ext_view_glue::{ring_button, section_title};
 use super::*;
 use crate::ext_accounts::{self as acc, Keychain, Provider, Publisher, Token, Vault};
 use crate::ext_broker::{Scope, Sink};
@@ -560,7 +560,7 @@ impl Workbench {
                     let signed = crate::i18n::tf("{0}: signed in as {1}", &[&name, label]);
                     row.child(div().child(signed.clone())).child(
                         self.pressable(
-                            action_button("ext-sign-out", crate::i18n::t("Sign Out"), p),
+                            ring_button("ext-sign-out", crate::i18n::t("Sign Out"), p, ui::keyboard_focus(cx)),
                             crate::a11y_controls::Control::button(m.name.to_string(), format!("sign-out:{provider}"), crate::i18n::t("Sign Out"), |_, _| {})
                                 .description(signed),
                             cx,
@@ -574,7 +574,7 @@ impl Workbench {
             if ext_manifest::split_account(&provider).1.is_some() {
                 row = row.child(
                     self.pressable(
-                        action_button("ext-remove-instance", crate::i18n::t("Remove"), p),
+                        ring_button("ext-remove-instance", crate::i18n::t("Remove"), p, ui::keyboard_focus(cx)),
                         crate::a11y_controls::Control::button(m.name.to_string(), format!("remove:{provider}"), crate::i18n::t("Remove"), |_, _| {})
                             .description(name.clone()),
                         cx,
@@ -584,7 +584,7 @@ impl Workbench {
             } else if found.and_then(|f| f.oauth).is_some_and(|o| o.instances) {
                 row = row.child(
                     self.pressable(
-                        action_button("ext-add-instance", crate::i18n::t("Add Instance…"), p),
+                        ring_button("ext-add-instance", crate::i18n::t("Add Instance…"), p, ui::keyboard_focus(cx)),
                         crate::a11y_controls::Control::button(m.name.to_string(), format!("add:{provider}"), crate::i18n::t("Add Instance…"), |_, _| {})
                             .description(name.clone()),
                         cx,

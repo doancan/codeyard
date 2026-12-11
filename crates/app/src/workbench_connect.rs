@@ -148,6 +148,10 @@ impl Workbench {
                 return;
             }
         }
+        #[cfg(test)]
+        if let Some(host) = cx.try_global::<TestSsh>().map(|t| t.0.clone()) {
+            return self.connect_using(alias, window, cx, move |_| async move { Ok(host) });
+        }
         let bundle = self.remote.bundle.clone();
         let target = alias.clone();
         // The folder's saved session, so the terminals kept in it can be taken back (restore on).
@@ -255,12 +259,14 @@ impl Workbench {
                         // Reason and "Reconnect" button are in the toast; the red indicator also stays in the status bar.
                         let why = crate::i18n::tf("Could not connect to {}: {}", &[&alias, &message]);
                         let told = with_hint(&why, &message, &alias);
-                        this.notify(NoticeSource::Remote, Notice::Error(told.into()));
+                        this.notify(NoticeSource::Remote, Notice::Error(told.clone().into()));
                         // A server out of reach is usually back later (VPN off, a reboot): the notice offers Reconnect, and the recent
                         // stays. Only a folder that is gone from a reachable server asks to be removed (`attach_host`).
                         this.persist.opening_recent = None;
                         this.remote.conn = if this.remote.host.is_remote() { origin } else { Conn::Failed { alias, message } };
                         super::project_rail::review_soon(cx);
+                        // A new project window that could not connect closes, and its opener says why.
+                        this.give_up_new_project(Some(told.into()), window, cx);
                         cx.notify();
                     }
                 }
@@ -343,6 +349,8 @@ impl Workbench {
         // only to be replaced a moment later.
         if !ask_folder {
             self.replace_root(chosen.unwrap_or(info.home), cx);
+            // It holds a folder: a new project window no longer goes back to its opener (`give_up_new_project`).
+            self.chrome.rail.opened_by = None;
         }
         self.sync_extension_workspace(Some(window), cx);
         // If the folder could not be replaced (unsaved files), Search Editors of the old connection must say so.
@@ -707,6 +715,12 @@ impl Workbench {
         }
     }
 }
+
+/// In tests: every SSH connection made by `connect` reaches this host (a fixture on this computer) instead of ssh.
+#[cfg(test)]
+pub(crate) struct TestSsh(pub Arc<dyn Host>);
+#[cfg(test)]
+impl gpui::Global for TestSsh {}
 
 #[cfg(test)]
 impl Workbench {

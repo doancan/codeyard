@@ -176,14 +176,18 @@ impl Workbench {
         })
     }
 
-    /// Opens a target in a new window: a recent folder, or the host's folder picker.
+    /// Opens a target in a new window that starts a set of projects of its own, beside this one: a recent folder, or the host's
+    /// folder picker.
     fn connect_in_new_window(&mut self, alias: String, path: Option<String>, cx: &mut Context<Self>) {
-        let Some(w) = crate::open_workbench_window(cx) else { return };
-        w.update(cx, move |wb, window, cx| match path {
-            Some(path) => wb.open_recent(state::RecentWorkspace { host: Some(alias), path, last_opened_at: 0 }, window, cx),
-            None => wb.connect(alias, window, cx),
-        })
-        .ok();
+        // Once this window's update is over: the new window is placed from this one, which cannot be read while it updates.
+        cx.defer(move |cx| {
+            let Some(w) = crate::open_project_window(cx, crate::NewWindow::Apart) else { return };
+            w.update(cx, move |wb, window, cx| match path {
+                Some(path) => wb.open_recent(state::RecentWorkspace { host: Some(alias), path, last_opened_at: 0 }, window, cx),
+                None => wb.connect(alias, window, cx),
+            })
+            .ok();
+        });
     }
 
     pub(super) fn connected_to(&self, alias: &str) -> bool {
@@ -206,7 +210,9 @@ impl Workbench {
     pub(super) fn open_host_menu(&mut self, alias: &str, group: Group, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let connected = self.connected_to(alias);
         let mut items = vec![
-            MenuItem::new(if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect in Current Window") }),
+            // Connected: another folder of the host as a project of this list; else connect, as a project of this list (this
+            // window itself when it is empty). In place would end the project here and its terminals (⌘O never does that either).
+            MenuItem::new(if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect") }),
             MenuItem::new(crate::i18n::t("Connect in New Window")),
         ];
         let mut commands = vec![RemoteMenuCmd::Connect, RemoteMenuCmd::ConnectNewWindow];
@@ -415,7 +421,7 @@ impl Workbench {
                                 ui::icon_button(
                                     ("remote-connect", ix),
                                     if connected { "folder-open" } else { "plug" },
-                                    if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect in Current Window") },
+                                    if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect") },
                                     p,
                                 )
                                 .on_click(cx.listener(move |this, _, w, cx| {

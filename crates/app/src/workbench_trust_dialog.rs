@@ -88,6 +88,8 @@ impl Workbench {
     /// The modal card with a scrim behind it, or `None` while no question is open.
     pub(in crate::workbench) fn trust_dialog(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let d = self.cfg.trust_ask.dialog.as_ref()?;
+        // The focus ring only while the keyboard moves the focus, never after a click.
+        let keyboard = ui::keyboard_focus(cx);
         let muted = c(p.text_muted);
         let folder_name = d.workspace.clone().unwrap_or_else(|| ui::file_name(&d.folder).to_string());
         let above = d.folder.trim_end_matches(['/', '\\']).rsplit_once(['/', '\\']).map(|(above, _)| above.to_string()).unwrap_or_default();
@@ -189,7 +191,7 @@ impl Workbench {
                 .border_1()
                 .border_color(c(if primary { ui::mix(p.border, accent, 0.6) } else { p.border }))
                 .hover(|s| s.bg(c(ui::mix(p.surface_hover, accent, if primary { 0.2 } else { 0.06 }))))
-                .focus(|s| s.border_color(c(p.focus_ring)))
+                .when(keyboard, |s| s.focus(|s| s.border_color(c(p.focus_ring))))
                 .child(
                     div()
                         .size(px(32.))
@@ -269,7 +271,7 @@ impl Workbench {
                     .border_1()
                     .border_color(ca(p.focus_ring, 0.))
                     .hover(|s| s.bg(c(p.surface_active)))
-                    .focus(|s| s.border_color(c(p.focus_ring)))
+                    .when(keyboard, |s| s.focus(|s| s.border_color(c(p.focus_ring))))
                     .child(t("Don't Trust"))
                     .on_click(cx.listener(|this, _, window, cx| this.answer_trust(DONT_TRUST, window, cx))),
             );

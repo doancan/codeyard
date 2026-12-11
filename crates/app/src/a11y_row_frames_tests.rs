@@ -37,7 +37,7 @@ fn row_buttons_have_the_frames_they_are_laid_out_at(cx: &mut gpui::TestAppContex
     let update = snap.to_tree();
     let row = labelled(&update.nodes, "fixture").bounds().expect("the host row's frame");
     let mut previous = row.x0;
-    for label in ["Connect in Current Window", "Connect in New Window", "More Actions…"] {
+    for label in ["Connect", "Connect in New Window", "More Actions…"] {
         let b = labelled(&update.nodes, label).bounds().unwrap_or_else(|| panic!("{label} has a frame"));
         assert!(b.x0 >= previous - 0.01 && b.x1 <= row.x1 + 0.01 && b.y0 >= row.y0 - 0.01 && b.y1 <= row.y1 + 0.01, "{label} {b:?} in {row:?}");
         previous = b.x1;

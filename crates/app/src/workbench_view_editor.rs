@@ -1249,7 +1249,7 @@ impl Workbench {
                                     .gap(px(theme::SPACE[1]))
                                     .child(heading(crate::i18n::heading(crate::i18n::t("Start"))))
                                     .child(self.start_row("st-open", "folder", crate::i18n::t("Open Folder…"), OpenFolder, p, cx))
-                                    .child(self.start_row("st-ssh", "server", crate::i18n::t("Connect over SSH"), ShowRemote, p, cx))
+                                    .child(self.start_row("st-ssh", "server", crate::i18n::t("Connect over SSH"), super::ConnectToSshHost, p, cx))
                                     .child(self.start_row("st-cmd", "search", crate::i18n::t("Command Palette"), CommandPalette, p, cx))
                                     .child(self.start_row("st-theme", "palette", crate::i18n::t("Color Theme"), SelectTheme, p, cx)),
                             )

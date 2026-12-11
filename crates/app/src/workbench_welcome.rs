@@ -5,8 +5,8 @@ use gpui::{AnyElement, AppContext as _, Context, Focusable as _, IntoElement as 
 
 use super::{
     CloneRepository, CommandPalette, FindInFiles, NewFile, Notice, NoticeSource, OpenFolder, OpenMarkdownPreview, OpenMergeEditor, OpenSettingsPage, Page,
-    QuickOpen, SelectIconTheme, SelectTheme, ShowAbout, ShowDiskAccess, ShowKeyboardShortcuts, ShowRemote, ShowScm, ShowShortcutsPage, ShowWelcome,
-    ToggleTerminal, Tooltip, Workbench, kbd, tilde,
+    QuickOpen, SelectIconTheme, SelectTheme, ShowAbout, ShowDiskAccess, ShowKeyboardShortcuts, ShowScm, ShowShortcutsPage, ShowWelcome, ToggleTerminal,
+    Tooltip, Workbench, kbd, tilde,
 };
 use crate::commands::{Command, Run};
 use crate::settings_page::{SettingsEvent, SettingsPage};
@@ -593,7 +593,7 @@ impl Workbench {
                                         .flex()
                                         .gap(px(theme::SPACE[4]))
                                         .child(self.start_tile("w-clone", "git-branch", crate::i18n::t("Clone Repository…"), CloneRepository, p, cx))
-                                        .child(self.start_tile("w-ssh", "server", crate::i18n::t("Connect over SSH"), ShowRemote, p, cx)),
+                                        .child(self.start_tile("w-ssh", "server", crate::i18n::t("Connect over SSH"), super::ConnectToSshHost, p, cx)),
                                 )
                                 .when(last_projects > 0, |d| {
                                     d.child(div().flex().gap(px(theme::SPACE[4])).child(self.start_tile(

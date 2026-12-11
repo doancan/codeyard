@@ -516,8 +516,8 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 
 - `"welcome"` (default): the **Welcome** screen. Start actions (new file, open folder, clone a
   repository, connect over SSH), your recent projects, customize links, the most useful shortcuts
-  and a tip of the day. Nothing else reconnects by itself, SSH hosts included; only when you quit with several projects
-  open and `window.restoreSession` is on do those projects come back (see *Projects* below).
+  and a tip of the day. Nothing else reconnects by itself, SSH hosts included; only when you quit with projects open and
+  `window.restoreSession` is on do those projects come back (see *Projects* below).
 - `"continue"`: like a browser, the last folder (or SSH host) and its tabs come back. If the folder is
   gone you land on the Welcome screen with a note.
 - `"blank"`: an empty window with just the logo.
@@ -536,9 +536,10 @@ a file whose name starts with `-` goes after `--`. An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
 `"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
 you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
-Open Folder…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
-File ▸ Open Recent. The first window opens where the last one was closed; every other window opens at the size of the window
-in front, a little down and right of it. A recent project or Open Folder… never replaces the folder of the front window: an empty
+Open Folder in New Window…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
+File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder in New Window…)
+opens at the size of the window in front, a little down and right of it, with a projects list of its own; a project opened from
+a window takes that window's place (see *Projects*). A recent project or Open Folder… never replaces the folder of the front window: an empty
 window takes it, a project that is already open comes forward, and any other opens in a window of its own.
 
 The gear at the bottom of the activity bar is one menu: **About Codeyard** (version), Settings,
@@ -1428,11 +1429,14 @@ tree: the whole patch is checked first and nothing changes if it does not apply.
 
 `⌃R` opens the **workspace switcher**, the one place for opening and connecting: saved projects first
 ("Projects: Add Folder to Projects…", stored in `~/.config/codeyard/projects.jsonc`), then recent folders
-(local or SSH, with how long ago), your SSH hosts with their live state (● connected, ✖ failed and why),
-and the actions Open Folder, Connect to SSH host (type a name or `user@host`), Clone Repository and
-containers. While connected it starts with **Disconnect**, after a lost connection with **Reconnect**. The status-bar
-connection indicator, "Connect to SSH Host…" in the menus, the Welcome screen and the command palette ("Remote:
-Connect to Host or Switch Workspace…") all open this same switcher; there is no separate hosts panel.
+(local or SSH, with how long ago, marked *open* when a window has one open: picking it shows it there), your SSH hosts with their live state (● connected, ✖ failed and why),
+and the actions Open Folder, Connect by Name (type a name or `user@host`), Clone Repository and
+containers. After a lost connection it starts with **Reconnect**; while connected **Disconnect** is the last row (it asks first while a command or an agent runs). The status-bar
+connection indicator, *View ▸ Switch Workspace or Connect to Host…* and the command palette ("Remote: Connect to Host or
+Switch Workspace…") open this same switcher; the Remote Explorer view shows the same hosts as a tree. **Connect to SSH Host…** (the File menu,
+the Dock, the projects list's *+*, *Connect over SSH* on the Welcome page, "Remote: Connect to SSH Host…") opens it with SSH
+alone: your hosts with their state, Disconnect or Reconnect, and the actions to connect by name, add and manage hosts; no
+folders of this computer and no recents.
 A folder that is already open in another window brings that window to the front. Windows reopen at their last
 size and place.
 
@@ -2407,14 +2411,24 @@ settings (up to 20).
 ### Projects
 
 Every open project is listed at the right of the window: the title bar's right toggle (*Toggle Secondary Side Bar*, when no view
-was moved there), *Cmd+Alt+B* or *Window ▸ Show Projects* opens and closes the list, in every window at once, and it stays as you
+was moved there), *Cmd+Alt+B* or *Window ▸ Toggle Projects* opens and closes the list, in every window at once, and it stays as you
 left it at the next start. Projects on this computer come first, then one group per SSH host; a group's header shows how many
 projects it has (or a bell and how many wait for you) and folds the group with a click. Choose a project and the window shows it:
 its files, Git, editors and its own terminals, as you left them, in the same place, with the same side bar view and sizes; whether
 its panel is open or full size stays with each project. Nothing stops when you switch; the terminals of every project keep
 running. (Each project keeps a window of its own behind the scenes; the one you choose draws behind the one you leave before it
-comes forward.) A project opened any other way (*Open Folder…*, *Shift+Cmd+N*, the `codeyard` command, a recent project) takes the
-same place too.
+comes forward.) A project opened from a window (its list's *+*, *Open Folder…*, the `codeyard` command, a recent project)
+joins that window's list and takes the same place too.
+
+Each window has a list of its own. *Shift+Cmd+N* (*New Window*), the Dock's *Open Folder in New Window…* and Remote Explorer's *Connect in New
+Window* open a window that starts an empty list of its own, a little down and right of the window in front, which stays on
+screen; the projects you open from it are its own. So two windows side by side never show each other's projects, Next and
+Previous Project walk only their own list, and a change in one list never shows up in the other. A folder that is already open
+in any window is shown where it is, never opened twice; a notice or banner about a project of another window brings that window
+forward. The title bar's bell counts the projects of its own list that wait (a click goes there); the Dock's count is every
+window's. Your groups, order, mutes and the list's width are the same everywhere, but a group whose open projects are all in
+another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
+a folder, closes again and the project you came from is back.
 
 - Each row has a status stripe at the list's left edge, the full height of the row (rows touch, so the stripes make one
   gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
@@ -2422,11 +2436,9 @@ same place too.
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
   a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
   keep their place.
-- At the right of a row: the `×` that closes the project under the pointer; otherwise, while it runs, how long the command has
-  gone on (`3:12`; for an agent, its current stretch of work, not the age of the session), and while it waits for you, how long
-  it has waited; for two projects of a group with
-  the same name, their branch when the branches differ, else their parent folder.
-- The tooltip has the name, the status and its time, the branch and the number of changes, the path and host, what the program
+- At the right of a row: the `×` that closes the project under the pointer; a crossed-out bell for a project whose calls are
+  muted; for two projects of a group with the same name, their branch when the branches differ, else their parent folder.
+- The tooltip has the name, the status, the branch and the number of changes, the path and host, what the program
   said when it called for you (never the terminal's text), whether its calls notify you out of sight, and the shortcut to the
   next project that waits.
 - When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
@@ -2438,20 +2450,20 @@ same place too.
   The Dock icon counts the projects that wait and bounces once when one more starts while Codeyard is in the background.
   `terminal.notificationSound` (off by default) gives banners a sound, or plays one when no banner shows.
 - Going to a project that waits opens its terminal panel on the terminal that asked.
-- Folders of your own come above the host groups: *Projects: New Folder…* makes one, *Projects: Move to Folder…* puts the
-  project in front in a folder (or a new one, or back in its host's group with *Remove from Folder*), *Projects: Rename
-  Folder…*, *Delete Folder…* and *Move Folder Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
-  front among the ones next to it. A click on a folder's header folds it, a double click renames it in place (Return keeps the
-  name, Escape the old one). A folder may hold projects of several hosts; two of the same name there show their host. Deleting a
-  folder loses nothing: its projects go back to their host's group. A folder remembers its projects when they are closed (they
+- Groups of your own come above the host groups: *Projects: New Group…* makes one, *Projects: Move to Group…* puts the
+  project in front in a group (or a new one, or back in its host's group with *Remove from Group*), *Projects: Rename
+  Group…*, *Delete Group…* and *Move Group Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
+  front among the ones next to it. A click on a group's header folds it, a double click renames it in place (Return keeps the
+  name, Escape the old one). A group may hold projects of several hosts; two of the same name there show their host. Deleting a
+  group loses nothing: its projects go back to their host's group. A group remembers its projects when they are closed (they
   show again when they open, also an SSH project whose connection is lost or still being made); one with none open shows a
-  dashed row. A folded folder or group still shows the project you are in, and a stripe in the colour of the project that needs
-  you most. *Next Project* and *Previous Project* follow the list as it is shown, folded folders included. Folders, order and
+  dashed row. A folded group still shows the project you are in, and a stripe in the colour of the project that needs
+  you most. *Next Project* and *Previous Project* follow the list as it is shown, folded groups included. Groups, order and
   folded groups are kept for the next start.
-- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group or folder,
-  or into the folder of the project it lands on. Dropped on a folder's header or its dashed row, it goes into that folder
-  (highlighted while you hover); dropped on its host's header, it leaves its folder. A project never goes into another host's
-  group: no line shows there and nothing moves. Drag a folder's header onto another folder to reorder the folders. A row is chosen
+- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group,
+  or into the group of the project it lands on. Dropped on a group's header or its dashed row, it goes into that group
+  (highlighted while you hover); dropped on its host's header, it leaves its group. A project never goes into another host's
+  group: no line shows there and nothing moves. Drag a group's header onto another group to reorder the groups. A row is chosen
   when you release the click, so dragging one never switches projects.
 - Drag the list's left edge to make it wider or narrower (160 to 360 pixels); the width is the same in every project window and
   kept for the next start.
@@ -2459,11 +2471,11 @@ same place too.
   Dock bounce: *Default* (as `terminal.systemNotifications` says), *On* (whenever the project is out of sight) or *Off* (never;
   its colour in the list still shows, and the row shows a crossed-out bell).
 - *Cmd+Alt+P* (*Go to Project…*) finds a project by name, the last one you were in first, so *Cmd+Alt+P Enter* goes back.
-  *Cmd+`* / *Shift+Cmd+`* (or *Cmd+Alt+Down* / *Cmd+Alt+Up*, for keyboards where the backtick is a dead key) go to the next and
+  *Cmd+`* / *Shift+Cmd+`* (or *Ctrl+Cmd+Down* / *Ctrl+Cmd+Up*, on Windows and Linux *Ctrl+Alt+Page Down* / *Ctrl+Alt+Page Up*, for keyboards where the backtick is a dead key, such as Turkish Q) go to the next and
   previous project, *Cmd+Alt+A* to the next one that waits for you (with none waiting it does nothing and says nothing); all of
   them work in the terminal too. In a project, *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has
   the same commands.
-- *Go to Project N* (`workbench.goToProjectAt`) shows the Nth project of the list, counted from 1 as the list shows them (folders
+- *Go to Project N* (`workbench.goToProjectAt`) shows the Nth project of the list, counted from 1 as the list shows them (groups
   first, folded ones included); past the last project it does nothing. It has no key by default (the number keys already go to editor
   tabs); bind the ones you want in `keybindings.jsonc` with the number in `args`:
 
@@ -2477,26 +2489,36 @@ same place too.
   Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
-- The list's header has *New Folder* (folder icon), *+* (*Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
+- The list's header has *New Group…* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
+  SSH host, then *Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
-  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row closes that project where
-  it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
-- Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Reveal in Finder*, *Copy
-  Path*, *Move to Folder ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
-  the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Fold*, *Move Up / Down*.
+  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row (or *File ▸ Close Project*, *Shift+Cmd+W*)
+  closes that project where it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+- **Another folder on the same server.** Working in `/mess` on `mess-d` and want `erp` next to it (`/mess-apps/erp`)? *+ ▸ Open
+  Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
+  that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
+  host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
+  its own in this window's list, on the same host, with a terminal.
+- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
+  SSH project while connected), *Reveal in Finder*, *Copy
+  Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
+  the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of its
+  projects lost its connection), *Fold*, *Move Up / Down*. A project whose connection was lost also has *Reconnect*, back to its own
+  folder.
   Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
-  Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the folder
+  Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the group
   commands above), and screen readers find each row's menu under its "More Actions…" button.
 - From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring around the row under its
-  cursor (a click on a folder or group header also moves the keyboard to the list, onto that header; the row under the cursor
+  cursor (a click on a group header also moves the keyboard to the list, onto that header; the row under the cursor
   shows its `×` as under the pointer). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
   shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),
-  *F2* renames a folder in place, *Alt+Up* / *Alt+Down* move the row, folder or group, and *Shift+F10* (or the Menu key) opens
+  *F2* renames a group of your own in place, *Alt+Up* / *Alt+Down* move the row or group, and *Shift+F10* (or the Menu key) opens
   its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,
   `projectList.moveUp`, `projectList.moveDown`, and the `rows.*` commands of every list).
-- When you quit with several projects open, they come back by themselves at the next start while `window.restoreSession` is on
-  (the default), whatever `window.startup` says, each with its terminals and on its own SSH host (the same folder on two hosts is
-  two projects): the first in front, the others hidden behind it, as projects always are. With `window.restoreSession` off,
+- When you quit, the projects that were open (one or several) come back by themselves at the next start while
+  `window.restoreSession` is on (the default), whatever `window.startup` says, each with its terminals and on its own SSH host
+  (the same folder on two hosts is two projects), each window's list as it was: the project you were in in front, the others
+  hidden behind their list's window, as projects always are. An update restart does the same. With `window.restoreSession` off,
   *Reopen N Projects from Last Time* on the welcome screen (or *Projects: Reopen Last Projects*) brings them back.
 - *Agents: Mark Account as Limited / Available* correct a wrong limit guess.
 - On macOS a project in native full screen is only brought forward (a full-screen window has a Space of its own). On Windows and
@@ -3575,9 +3597,10 @@ status/logs, Dev Container creation, rebuild and cancellation are described in
 
 Uses your system `ssh` and `~/.ssh/config`. Pick a host in the workspace switcher (⌃R) or type a name.
 The last remote folder only opens again at start if `"window.startup"` is `"continue"`. After connecting, a folder prompt opens:
-type a path (`~` is your home folder), pick sub-folders from the list to step into them, and press
-Enter on the first row to open the typed path. Esc keeps the home folder. `⌘O` opens the same prompt
-on a remote host.
+type a path (`~` is your home folder), pick sub-folders from the list to step into them (Tab steps into the one under the cursor),
+and press Enter on the first row to open the typed path. After a partial name (`/mess-apps/er`) the first matching folder is under
+the cursor, so Enter opens it. The prompt starts where you last opened a folder on that host, else at the parent of the folder
+open. Esc keeps the window without a folder. `⌘O` opens the same prompt on a remote host; with a folder already open, the one you pick opens as a project of its own beside it.
 
 On first connect a static agent (about 1.5 MB) is
 copied to `~/.cache/codeyard/` on the server (SHA-256 checked). Passwords, key passphrases,
@@ -3617,7 +3640,7 @@ reaches the same targets from the keyboard.
 - **Remote: Add SSH Host…** takes `user@host`, `user@host:2222` or `user@host as name` and appends a `Host` block to
   `~/.ssh/config` (nothing else in the file is touched; the previous file is kept as `config.codeyard-bak`). It then offers to connect.
   **Remote: Remove SSH Host…**, **Remote: Test SSH Connection…** (reachable? which architecture? is a matching agent bundled?) and
-  **Remote: Edit SSH Config** complete the set. The workspace switcher has an "Add SSH host…" row too.
+  **Remote: Edit SSH Config** complete the set. The workspace switcher has an "Add SSH Host…" row too.
 - **Download / upload** over the open ssh connection: right-click a file or folder in the explorer and choose *Download…*;
   choose *Upload Files Here…* on a folder, run **Remote: Upload Files to This Folder…**, or just drag files from Finder onto the explorer
   (in a local workspace the same drop copies them in). Transfers stream (no size limit), folders travel as `tar`, progress shows in the
