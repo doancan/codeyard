@@ -258,3 +258,15 @@ fn a_code_package_needs_its_component() {
     let p = read(&bytes).unwrap();
     assert_eq!(p.component.unwrap().min_api, ext_api::Version(1, 0, 0));
 }
+
+/// The API a component speaks: the newest version among its imports and exports, the `guest` export included.
+#[test]
+fn built_against_reads_the_newest_api_a_component_names() {
+    use ext_api::Version;
+    assert_eq!(crate::built_against(crate::testing::COMPONENT), Some(ext_api::VERSION), "guest.wasm imports nothing and exports guest");
+    assert_eq!(crate::built_against(crate::testing::COMPONENT_0_1), Some(Version(0, 1, 0)));
+    assert_eq!(crate::built_against(&build(&["codeyard:api/net@1.0.0"], true, "")), Some(ext_api::VERSION));
+    let (old, _) = build_from(|t| as_version(t, "1.3.0"), &["codeyard:api/net@1.3.0"], "codeyard:api/guest@1.3.0");
+    assert_eq!(crate::built_against(&old), Some(Version(1, 3, 0)));
+    assert_eq!(crate::built_against(b"not wasm"), None);
+}

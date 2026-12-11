@@ -12,6 +12,8 @@ use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
 const PROBE: &[u8] = include_bytes!("../../ext-host/testdata/probe.wasm");
+/// A component built for this API (it imports nothing and is never run): a view of it gets the events of API 1.4.
+const API_1_4: &[u8] = include_bytes!("../../ext-pkg/testdata/guest.wasm");
 
 const MANIFEST: &str = r#"[extension]
 id = "you.probe"
@@ -60,11 +62,11 @@ fn config_dir(name: &str) -> PathBuf {
     d
 }
 
-fn install(cfg: &Path, manifest: &str) {
+fn install(cfg: &Path, manifest: &str, wasm: &[u8]) {
     let entries = vec![
         ext_pkg::Entry { path: ext_manifest::FILE_NAME.into(), data: manifest.as_bytes().to_vec(), executable: false },
         ext_pkg::Entry { path: "Cargo.toml".into(), data: Vec::new(), executable: false },
-        ext_pkg::Entry { path: ext_pkg::COMPONENT.into(), data: PROBE.to_vec(), executable: false },
+        ext_pkg::Entry { path: ext_pkg::COMPONENT.into(), data: wasm.to_vec(), executable: false },
     ];
     let (bytes, _) = ext_pkg::write(entries).expect("the probe passes the import check");
     crate::ext::store(cfg).install(&bytes, ext_core::Source::File { path: "/downloads/probe.cyx".into() }).expect("installs");
@@ -75,6 +77,12 @@ pub(crate) fn setup<'a>(cx: &'a mut TestAppContext, name: &str, offline: bool) -
     setup_with(cx, name, offline, MANIFEST, None)
 }
 
+/// `setup`, offline, with the probe's manifest on a component built for API 1.4 (the probe itself was built for 1.1):
+/// its views get `cancel`.
+pub(crate) fn setup_api_1_4<'a>(cx: &'a mut TestAppContext, name: &str) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    setup_component(cx, name, true, MANIFEST, None, API_1_4)
+}
+
 /// `setup` with another manifest for the probe, and a `settings.jsonc`.
 fn setup_with<'a>(
     cx: &'a mut TestAppContext,
@@ -83,8 +91,19 @@ fn setup_with<'a>(
     manifest: &str,
     settings: Option<&str>,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    setup_component(cx, name, offline, manifest, settings, PROBE)
+}
+
+fn setup_component<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    offline: bool,
+    manifest: &str,
+    settings: Option<&str>,
+    wasm: &[u8],
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     let cfg = config_dir(name);
-    install(&cfg, manifest);
+    install(&cfg, manifest, wasm);
     if let Some(s) = settings {
         std::fs::write(cfg.join("settings.jsonc"), s).unwrap();
     }
@@ -1379,7 +1398,7 @@ fn table_scrolls_wide_columns_together_with_a_sticky_header(cx: &mut TestAppCont
 
 #[gpui::test]
 fn table_many_select_sends_noncontiguous_rows_and_toggles_them_off(cx: &mut TestAppContext) {
-    let (wb, cx) = setup(cx, "table-many-selection", true);
+    let (wb, cx) = setup_api_1_4(cx, "table-many-selection");
     open(&wb, cx, EDITOR);
     let rows = ["r0", "r1", "r2", "r3"].map(|key| Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(key).child(text(key)));
     let table = Node::new(Element::Table { label: "Query results".into(), columns: vec!["Id".into()], selection: Selection::Many, row_actions: Vec::new() })
@@ -1801,7 +1820,7 @@ fn cancels(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
 /// one included (Run while busy is what the user wants to cancel).
 #[gpui::test]
 fn escape_in_a_view_sends_cancel_with_the_focused_path(cx: &mut TestAppContext) {
-    let (wb, cx) = setup(cx, "escape-cancel", true);
+    let (wb, cx) = setup_api_1_4(cx, "escape-cancel");
     open(&wb, cx, EDITOR);
     let view = |busy| column([button("first", "First"), button_with("run", "Run", Tone::Accent, busy)]);
     render(&wb, cx, EDITOR, &view(false));
@@ -1823,7 +1842,7 @@ fn escape_in_a_view_sends_cancel_with_the_focused_path(cx: &mut TestAppContext) 
 /// Tab then goes on to the view's controls.
 #[gpui::test]
 fn the_keyboard_stays_in_the_view_when_its_control_leaves(cx: &mut TestAppContext) {
-    let (wb, cx) = setup(cx, "focus-leaves", true);
+    let (wb, cx) = setup_api_1_4(cx, "focus-leaves");
     open(&wb, cx, EDITOR);
     let grid = |key: &str| {
         Node::new(Element::Table { label: "Rows".into(), columns: vec!["Id".into()], selection: Selection::One, row_actions: Vec::new() })
@@ -1851,11 +1870,23 @@ fn the_keyboard_stays_in_the_view_when_its_control_leaves(cx: &mut TestAppContex
     assert_eq!(cancels(&wb, cx).len(), 2);
 }
 
+/// An extension built for an API older than 1.4 (the probe, 1.1) never gets `cancel`: Escape goes on as before.
+#[gpui::test]
+fn escape_sends_no_cancel_to_an_extension_built_for_an_older_api(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "escape-old-api", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([button("first", "First")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty());
+}
+
 /// In a text or code input, Escape first closes an open completion list (no `cancel`). With nothing to close it is the
 /// view's `cancel` with the field's path, also while the field is disabled (read-only while its query runs).
 #[gpui::test]
 fn escape_in_a_text_input_closes_its_completions_first_then_cancels(cx: &mut TestAppContext) {
-    let (wb, cx) = setup(cx, "escape-field", true);
+    let (wb, cx) = setup_api_1_4(cx, "escape-field");
     open(&wb, cx, EDITOR);
     let items = [("public.orders", "public.orders"), ("public.order_items", "public.order_items")]
         .map(|(label, insert_text)| ext_ui::CodeSuggestion { label: label.into(), insert_text: insert_text.into() });

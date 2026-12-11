@@ -62,6 +62,15 @@ marked *optional* may be left out.
 
 ## Elements
 
+Some properties and events are marked "Needs API 1.4": `hint` on `button`, `text-input`, `checkbox` and `select`,
+`selected` on `button`, `row-actions` on `table`, and the `row-action` and `cancel` events. An older Codeyard refuses a
+view that has any of these properties (it reads the view as malformed), so an extension that also supports older
+versions sets them only when `ctx.env().api_version` (Rust) or `ctx.env().apiVersion` (TypeScript) is 1.4.0 or newer.
+The events are never sent by an older Codeyard, and `cancel` goes only to an extension built for API 1.4 or later.
+
+A `hint` is one line of help text for its control, shown as its help: 1 to 300 characters, not blank (leave the property
+out instead), with no control or invisible characters.
+
 ### `column`
 
 Children top to bottom. Properties: `gap` (optional), `pad` (optional).
@@ -117,17 +126,13 @@ fails, the `alt` text is shown; a refusal is listed in the Inspector.
 Properties: `label`, `icon` (optional), `tone` (optional; `accent` marks the primary action), `disabled` (optional),
 `hint` (optional), `selected` (optional). Sends `click`.
 
-`hint` is a line of help text for the control, up to 300 characters, shown as its help. Needs API 1.4. `selected`
-draws the button pressed, for one that shows a state, such as a toggle. Needs API 1.4.
-
-An older Codeyard refuses a view that has a property marked "Needs API 1.4" (it reads the view as malformed), so an
-extension that also supports older versions sets them only when `ctx.env().api_version` (Rust) or
-`ctx.env().apiVersion` (TypeScript) is 1.4.0 or newer. The events marked so are never sent by an older Codeyard.
+`hint` is a line of help text for the control (see [Elements](#elements)). Needs API 1.4. `selected` draws the button
+pressed, for one that shows a state, such as a toggle. Needs API 1.4.
 
 ### `text-input`
 
 Properties: `label`, `placeholder` (optional), `value` (optional), `multiline` (optional), `disabled` (optional),
-`hint` (optional, a line of help text up to 300 characters; needs API 1.4). `value` is the starting text; after that
+`hint` (optional, a line of help text, not blank; needs API 1.4). `value` is the starting text; after that
 Codeyard keeps what the user types across renders. Send a different `value` to replace it. Sends `change` when the
 user pauses typing or presses a view button. Enter submits a single-line input. In a multiline input, Enter starts a new line and Cmd+Enter (Ctrl+Enter on other platforms) sends `submit`.
 
@@ -168,13 +173,13 @@ control or deceptive characters. Labels support up to 256 bytes and insertion te
 
 ### `checkbox`
 
-Properties: `label`, `checked` (optional), `disabled` (optional), `hint` (optional, a line of help text up to 300
-characters; needs API 1.4). Sends `change`.
+Properties: `label`, `checked` (optional), `disabled` (optional), `hint` (optional, a line of help text, not
+blank; needs API 1.4). Sends `change`.
 
 ### `select`
 
 Properties: `label`, `options` (a list of `{"key": …, "label": …}`, at most 256), `selected` (optional, an option's
-key), `disabled` (optional), `hint` (optional, a line of help text up to 300 characters; needs API 1.4). Sends `change`.
+key), `disabled` (optional), `hint` (optional, a line of help text, not blank; needs API 1.4). Sends `change`.
 
 ### `list`
 
@@ -215,7 +220,10 @@ The host makes every table behave like a desktop table. The menu opens on a righ
 right click first selects the row unless it is selected already. No menu opens when `row-actions` is empty. Cmd/Ctrl+C
 copies the selected rows, in the order shown, as text: a header row, then one line per row with cells separated by
 tabs. Each cell is copied as the text it shows: its texts one after another, with icons left out. A cell that holds a
-tab, a line break or `"` is put in quotes, and its own quotes are doubled. In a `many` table, Cmd/Ctrl+A selects every
+tab, a line break or `"` is put in quotes, and its own quotes are doubled. So what is copied is what the extension
+drew, not the value behind it: a value the extension shortened for display is copied shortened, and a placeholder it
+shows (`NULL`, `‹empty›`) is copied as that text. An extension whose cells can differ from their values offers a row
+action that copies the exact values. In a `many` table, Cmd/Ctrl+A selects every
 row and Shift+click selects from the row last clicked to the clicked one. Both send one `select`.
 
 ```json view
@@ -327,7 +335,10 @@ The `cursor` points to a UTF-8 byte boundary in the full `text` value. When a se
 ```
 
 Escape was pressed and nothing in the view took it. `path` is the focused control's path, or `[]` for the view itself
-when no control has focus. Needs API 1.4.
+when no control has focus (also after the focused control left the tree: the keyboard stays in the view). Needs API
+1.4, and sent only to an extension built for API 1.4 or later; for an older one Escape goes on as before.
+
+Ignore an event you do not know: a later Codeyard may add events.
 
 ## Limits
 

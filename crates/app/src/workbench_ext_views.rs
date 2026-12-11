@@ -81,6 +81,8 @@ pub(super) struct HostedView {
     /// The view's frame, never a Tab stop: the keyboard lands here when the control that had it leaves the tree (a
     /// pane switch, a re-keyed table), so the view's key bindings and Escape keep reaching the view.
     pub(super) root: FocusHandle,
+    /// Its extension was built for API 1.4 or later, which added the `cancel` event: an older one never gets it.
+    takes_cancel: bool,
     /// The keyboard row of each list, table and tree.
     pub(super) cursor: HashMap<KeyPath, usize>,
     /// The row of each table that was last clicked plainly: Shift+click selects from it.
@@ -99,9 +101,17 @@ pub(super) struct HostedView {
     pub(super) last_ops: usize,
 }
 
+/// Whether extension `id` was built for API 1.4 or later (its component names that API), so it knows `cancel`.
+fn built_for_cancel(id: &str) -> bool {
+    let reg = crate::ext::current();
+    let Some(active) = reg.active.iter().find(|e| e.id() == id) else { return false };
+    std::fs::read(active.file(ext_pkg::COMPONENT)).ok().and_then(|wasm| ext_pkg::built_against(&wasm)).is_some_and(|v| v >= ext_api::Version(1, 4, 0))
+}
+
 impl HostedView {
     fn new(decl: Declared, cx: &mut App) -> Self {
         HostedView {
+            takes_cancel: built_for_cancel(&decl.extension),
             decl,
             root: cx.focus_handle(),
             tree: None,
@@ -595,11 +605,16 @@ impl Workbench {
     }
 
     /// Escape that nothing in the view took: `cancel` with the path of the control that has the keyboard (a disabled
-    /// one too: Run while busy), or `[]` when the keyboard is in the view but on none of its controls.
-    pub(super) fn ext_view_cancel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(h) = self.ext_view(id) else { return };
+    /// one too: Run while busy), or `[]` when the keyboard is in the view but on none of its controls. Only to an
+    /// extension built for API 1.4 or later; false (Escape goes on) for an older one.
+    pub(super) fn ext_view_cancel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(h) = self.ext_view(id) else { return false };
+        if !h.takes_cancel {
+            return false;
+        }
         let path = h.focus.iter().find(|(_, f)| f.is_focused(window)).map(|(p, _)| p.clone()).unwrap_or_default();
         self.send_ext_view_event(id, UiEvent::Cancel { path }, window, cx);
+        true
     }
 
     pub(super) fn ext_view_choose(&mut self, id: &str, path: KeyPath, choice: Key, window: &mut Window, cx: &mut Context<Self>) {

@@ -400,8 +400,10 @@ impl Workbench {
                 } else if event.keystroke.key == "escape" && !m.modified() && !event.is_held {
                     // Only an Escape nothing inside took gets here: a text field, its completion list and an open menu
                     // handle theirs as key bindings, which run before this listener. A held Escape is one cancel.
-                    this.ext_view_cancel(&view, window, cx);
-                    cx.stop_propagation();
+                    // An extension built for an API older than 1.4 never gets `cancel`; its Escape goes on.
+                    if this.ext_view_cancel(&view, window, cx) {
+                        cx.stop_propagation();
+                    }
                 }
             }))
             .children(header)

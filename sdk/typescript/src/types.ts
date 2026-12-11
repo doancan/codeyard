@@ -146,6 +146,11 @@ export interface ViewEvent {
   /** The item whose next page is wanted (`null` for the top level), and that level's `more` token. */
   expand?: { path: string[]; item: string | null; page: string };
   link?: { path: string[] };
+  /** A table's row action: its key, and the rows it applies to (every selected row when the row is selected). API 1.4. */
+  "row-action"?: { path: string[]; action: string; rows: string[] };
+  /** Escape that nothing in the view took, with the path of the control that has the keyboard (`[]` for none). Sent
+   * only to an extension built for API 1.4 or later. */
+  cancel?: { path: string[] };
 }
 
 export interface StatusItem {

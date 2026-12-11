@@ -174,6 +174,30 @@ pub(crate) fn check_against(wasm: &[u8], manifest: &Manifest, host: &Host) -> Re
     Ok(Component { interfaces, min_api, built_for })
 }
 
+/// The API version a component was built against, read from its outer imports and exports alone (no validation): the
+/// newest `codeyard:api/…@version` among them. The `guest` export counts, so a component that imports nothing still
+/// says which API it speaks. `None` when the bytes cannot be read or name no API. The host uses it to send an event only
+/// to extensions built for the API that added it (the `cancel` event of API 1.4).
+pub fn built_against(wasm: &[u8]) -> Option<Version> {
+    let mut depth = 0usize;
+    let mut newest: Option<Version> = None;
+    let mut note = |name: &str| {
+        if let Import::Api { version: Some(v), .. } = ext_api::classify(name) {
+            newest = newest.max(Some(v));
+        }
+    };
+    for payload in Parser::new(0).parse_all(wasm) {
+        match payload.ok()? {
+            Payload::Version { .. } => depth += 1,
+            Payload::End(_) => depth = depth.saturating_sub(1),
+            Payload::ComponentImportSection(r) if depth == 1 => r.into_iter().flatten().for_each(|i| note(&i.name.full_name())),
+            Payload::ComponentExportSection(r) if depth == 1 => r.into_iter().flatten().for_each(|e| note(&e.name.full_name())),
+            _ => {}
+        }
+    }
+    newest
+}
+
 /// The names of the functions and types a component's import `name` (an instance) asks for.
 fn imported_items(types: &wasmparser::types::Types, name: &str) -> Vec<String> {
     use wasmparser::component_types::ComponentEntityType;
