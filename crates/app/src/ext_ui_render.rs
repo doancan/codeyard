@@ -388,7 +388,10 @@ pub(super) const FOCUS_RING_WIDTH: f32 = 2.;
 /// Badge text: never below the 11 px floor.
 pub(super) const BADGE_TEXT: (f32, f32, u16) = text::XXS;
 
-/// A focus ring: `inner` is the 2 px border inside the control; `outer`, when set, a 2 px ring around it.
+/// A focus ring, drawn inside the control's own bounds so no clipping container can cut it. Without `outer` it is the
+/// control's 2 px border in `inner`. With `outer` it is doubled: the 2 px border in `outer`, then a 2 px band in
+/// `inner` (the control's own fill, showing in its `FOCUS_RING_WIDTH` padding around a content child that carries the
+/// visible fill).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ring {
     pub(super) inner: u32,
@@ -433,20 +436,13 @@ pub(super) fn button_look(tone: Tone, selected: bool, p: &Palette) -> ButtonLook
     ButtonLook { bg: if selected { p.surface_active } else { p.surface_hover }, fg, hover: p.surface_active, ring: Ring::plain(p) }
 }
 
-/// A focus ring that shows only while the element has the keyboard.
+/// A focus ring that shows only while the element has the keyboard (see `Ring`).
 fn focus_ring<E: Styled + InteractiveElement>(e: E, ring: Ring) -> E {
     let Ring { inner, outer } = ring;
-    let mut e = e.border_color(ui::ca(inner, 0.)).focus(move |mut s| {
-        s.border_color = Some(c(inner).into());
-        if let Some(outer) = outer {
-            s.box_shadow = Some(vec![gpui::BoxShadow {
-                color: c(outer).into(),
-                offset: gpui::point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: px(FOCUS_RING_WIDTH),
-            }]);
-        }
-        s
+    let edge = outer.unwrap_or(inner);
+    let mut e = e.border_color(ui::ca(edge, 0.)).focus(move |s| {
+        let s = s.border_color(c(edge));
+        if outer.is_some() { s.bg(c(inner)) } else { s }
     });
     e.style().border_widths = gpui::EdgesRefinement {
         top: Some(px(FOCUS_RING_WIDTH).into()),
@@ -552,6 +548,7 @@ impl Workbench {
                 let grow = fills_height(tree);
                 div()
                     .id(draw.eid("body"))
+                    .debug_selector(move || format!("ext-view-{tag}:body"))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -685,25 +682,42 @@ impl Workbench {
                 #[cfg(test)]
                 self.cfg.exts.views.drawn_buttons.borrow_mut().insert(path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/"), look);
                 let ButtonLook { bg, fg, hover, ring } = look;
-                let b = focus_ring(
-                    div()
-                        .id(draw.eid(slot))
-                        .debug_selector(|| control_selector(draw.tag, "button", &path))
-                        .flex_none()
-                        .min_w_0()
-                        .max_w_full()
-                        .min_h(px(26.))
-                        .px(px(theme::SPACE[4]))
+                let group: SharedString = format!("xv{}:{slot}:button", draw.tag).into();
+                let parts = || {
+                    let glyph = glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg).into_any_element());
+                    glyph.into_iter().chain([div().min_w_0().truncate().child(label.clone()).into_any_element()]).collect::<Vec<_>>()
+                };
+                let b = div()
+                    .id(draw.eid(slot))
+                    .debug_selector(|| control_selector(draw.tag, "button", &path))
+                    .flex_none()
+                    .min_w_0()
+                    .max_w_full()
+                    .min_h(px(26.))
+                    .flex()
+                    .rounded(px(theme::radius::SM))
+                    .bg(c(bg))
+                    .text_color(c(fg));
+                // A doubled ring needs the fill on a child inset by the ring, so the band between them can turn `inner`.
+                let b = if ring.outer.is_some() {
+                    let fill = div()
+                        .debug_selector(|| control_selector(draw.tag, "button-fill", &path))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE[2]))
-                        .rounded(px(theme::radius::SM))
+                        .children(parts())
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(theme::SPACE[4] - 2. * FOCUS_RING_WIDTH))
+                        .line_height(px(26. - 4. * FOCUS_RING_WIDTH))
+                        .rounded(px(theme::radius::SM - FOCUS_RING_WIDTH))
                         .bg(c(bg))
-                        .text_color(c(fg))
-                        .children(glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg)))
-                        .child(div().min_w_0().truncate().child(label.clone())),
-                    ring,
-                );
+                        .when(!*disabled, |d| d.group_hover(group.clone(), move |s| s.bg(c(hover))));
+                    b.group(group).p(px(FOCUS_RING_WIDTH)).child(fill)
+                } else {
+                    b.px(px(theme::SPACE[4])).items_center().gap(px(theme::SPACE[2])).children(parts())
+                };
+                let b = focus_ring(b, ring);
                 // A disabled control keeps its focus handle, so it keeps the keyboard when it goes disabled; it takes
                 // no click and shows no hover. Its handle is not a tab stop (`prepare_ext_view`).
                 let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
@@ -1076,6 +1090,7 @@ impl Workbench {
             let row_base = |selected: bool| {
                 div()
                     .id(ElementId::Name(format!("xv{tag}:{slot}:row{ix}").into()))
+                    .debug_selector(|| format!("ext-view-{tag}:{slot}:row{ix}"))
                     .h(px(layout::ROW_H))
                     .w_full()
                     .flex()

@@ -1726,6 +1726,39 @@ fn an_accent_button_is_drawn_with_the_doubled_ring(cx: &mut TestAppContext) {
     assert_eq!((inner, outer), (p.focus_ring, None), "a plain button keeps the single theme ring");
 }
 
+/// The doubled ring is drawn inside the button, so it is whole wherever the button is: first in the view body (which
+/// scrolls and clips, with no top padding), flush left in a split pane, and in a list row (which clips to its height).
+#[gpui::test]
+fn the_accent_ring_lies_inside_every_clipping_container(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "accent-ring-clip", true);
+    open(&wb, cx, EDITOR);
+    let accent = || button_with("run", "Run", Tone::Accent, false);
+    let find = |cx: &mut VisualTestContext, pattern: &str| {
+        (0..3).find_map(|tag| cx.debug_bounds(Box::leak(pattern.replace("{tag}", &tag.to_string()).into_boxed_str())))
+    };
+    let list = Node::new(Element::List { label: "Items".into(), selection: Selection::One }).key("items").child(accent());
+    for (tree, button, clip) in [
+        (column([accent(), text("below")]), "ext-view-{tag}:button:run", "ext-view-{tag}:body"),
+        (Node::new(Element::Split {}).children([text("navigator"), accent()]), "ext-view-{tag}:button:run", "ext-view-{tag}:r:split:content"),
+        (column([list]), "ext-view-{tag}:button:items/run", "ext-view-{tag}:r.0:row0"),
+    ] {
+        render(&wb, cx, EDITOR, &tree);
+        let b = find(cx, button).unwrap_or_else(|| panic!("{button} drawn"));
+        let c = find(cx, clip).unwrap_or_else(|| panic!("{clip} drawn"));
+        assert!(
+            b.left() >= c.left() && b.top() >= c.top() && b.right() <= c.right() && b.bottom() <= c.bottom(),
+            "the button (and the ring inside it) {b:?} lies within {clip} {c:?}"
+        );
+        // The two 2 px bands (the outer edge, then the inner band) are between the button's bounds and its fill.
+        let fill = find(cx, &button.replace(":button:", ":button-fill:")).expect("the fill is a child inset by the ring");
+        let ring = gpui::px(2. * Workbench::ext_view_focus_ring_width_for_test());
+        assert_eq!((fill.left() - b.left(), fill.top() - b.top(), b.right() - fill.right(), b.bottom() - fill.bottom()), (ring, ring, ring, ring));
+        let path = button.rsplit(':').next().unwrap();
+        let (_, _, inner, outer) = wb.read_with(cx, |wb, _| wb.ext_view_drawn_button_for_test(path)).expect("drawn");
+        assert!(outer.is_some() && inner != outer.unwrap(), "{path}: a doubled ring");
+    }
+}
+
 #[test]
 fn badge_text_is_at_least_11px() {
     assert!(Workbench::ext_view_badge_text_size_for_test() >= 11.);
