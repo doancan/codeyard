@@ -69,6 +69,22 @@ fn net_from_setting_needs_api_1_1() {
     assert_eq!(c.min_api, ext_api::Version(1, 1, 0));
 }
 
+/// The `when` key `view` (`view == '<extension id>.<view id>'`) is API 1.4: an older Codeyard refuses the manifest, so
+/// the package says it needs 1.4. Other keys leave the minimum alone.
+#[test]
+fn a_when_that_reads_view_needs_api_1_4() {
+    let with_key = |when: &str| {
+        let m = manifest(&format!("\n[[keybindings]]\nkey = \"secondary-shift-alt-r\"\ncommand = \"go\"\nwhen = \"{when}\"\n"));
+        check_component(crate::testing::COMPONENT, &m).unwrap().min_api
+    };
+    assert_eq!(with_key("view == 'a.b.board'"), ext_api::Version(1, 4, 0));
+    assert_eq!(with_key("editor && !(view != 'a.b.board')"), ext_api::Version(1, 4, 0));
+    assert_eq!(with_key("editor && editor.language == 'rust'"), ext_api::Version(1, 0, 0));
+    let without = check_component(crate::testing::COMPONENT, &manifest("")).unwrap();
+    assert_eq!(without.min_api, ext_api::Version(1, 0, 0));
+    assert_eq!(ext_api::codeyard_for(with_key("view == 'a.b.board'")), Some("0.15.1"));
+}
+
 #[test]
 fn an_import_needs_its_permission() {
     let wasm = build(&["codeyard:api/net@1.0.0", "codeyard:api/process@1.0.0"], true, "");
@@ -241,4 +257,16 @@ fn a_code_package_needs_its_component() {
         write(vec![entry(ext_manifest::FILE_NAME, m.as_bytes()), entry("Cargo.toml", b""), entry(crate::COMPONENT, crate::testing::COMPONENT)]).unwrap();
     let p = read(&bytes).unwrap();
     assert_eq!(p.component.unwrap().min_api, ext_api::Version(1, 0, 0));
+}
+
+/// The API a component speaks: the newest version among its imports and exports, the `guest` export included.
+#[test]
+fn built_against_reads_the_newest_api_a_component_names() {
+    use ext_api::Version;
+    assert_eq!(crate::built_against(crate::testing::COMPONENT), Some(ext_api::VERSION), "guest.wasm imports nothing and exports guest");
+    assert_eq!(crate::built_against(crate::testing::COMPONENT_0_1), Some(Version(0, 1, 0)));
+    assert_eq!(crate::built_against(&build(&["codeyard:api/net@1.0.0"], true, "")), Some(ext_api::VERSION));
+    let (old, _) = build_from(|t| as_version(t, "1.3.0"), &["codeyard:api/net@1.3.0"], "codeyard:api/guest@1.3.0");
+    assert_eq!(crate::built_against(&old), Some(Version(1, 3, 0)));
+    assert_eq!(crate::built_against(b"not wasm"), None);
 }

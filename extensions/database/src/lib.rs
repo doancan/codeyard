@@ -1,7 +1,11 @@
+mod activity;
 mod bulk_update;
+mod change_review;
+mod compat;
 mod connection_slots;
 mod connection_template;
 mod data_controls;
+mod data_menu;
 mod driver;
 mod group_diagnostics;
 mod object_catalog;
@@ -17,12 +21,15 @@ mod query_library;
 mod query_parameters;
 mod query_preview_filters;
 mod query_recovery;
+mod query_tab_bar;
 mod query_tabs;
+mod row_actions;
 mod row_forms;
 mod row_inspector;
 mod saved_file_scope;
 mod schema_tools;
 mod select_draft;
+mod shortcuts;
 mod sql_catalog_cache;
 mod sql_completion;
 mod sql_document_completion;
@@ -69,9 +76,22 @@ thread_local! {
 struct Session {
     connections: ConnectionSlots,
     busy: bool,
+    acting: bool,
+    cancelling: bool,
+    operation: &'static str,
+    /// No database request has run yet in the current action, so the first one clears the previous error and status.
+    fresh_action: bool,
+    #[cfg(test)]
+    busy_starts: usize,
     error: Option<String>,
+    /// The last action failed. Dismissing the error banner keeps this, so a failed load keeps its Retry.
+    failed: bool,
     status: Option<String>,
+    /// The status was set by the current action, so its requests keep it.
+    status_from_action: bool,
     grid_epoch: u64,
+    /// Names the grid table node. It changes only when the rows mean something else (another object, page, filter, sort or result); a re-read of the same rows keeps it so the host keeps scroll, cursor and selection.
+    table_key: u64,
     workspace_generation: u64,
     keep_alive: Option<Timer>,
     active_query: Option<(query_control::QueryControl, &'static str)>,
@@ -129,6 +149,8 @@ struct Workspace {
     row: Option<usize>,
     selected_data_rows: Vec<usize>,
     selected_query_rows: Vec<usize>,
+    /// A selection event arrived while the grid was busy and was ignored; the host may highlight rows the extension never recorded.
+    selection_dropped: bool,
     query_inspection_column: Option<usize>,
     row_count: Option<u64>,
     inspection: Option<Inspection>,
@@ -224,6 +246,7 @@ impl Workspace {
             row: None,
             selected_data_rows: Vec::new(),
             selected_query_rows: Vec::new(),
+            selection_dropped: false,
             query_inspection_column: None,
             row_count: None,
             inspection: None,
@@ -293,6 +316,24 @@ impl Workspace {
         Some((*row, grid))
     }
 
+    /// The cells of every selected data row and of the cursor row, by index.
+    fn selected_cells(&self) -> Vec<(usize, Option<Vec<driver::Cell>>)> {
+        let mut indices = self.selected_data_rows.clone();
+        indices.extend(self.row);
+        indices.sort_unstable();
+        indices.dedup();
+        indices.into_iter().map(|index| (index, self.grid.as_ref().and_then(|grid| grid.rows.get(index)).cloned())).collect()
+    }
+
+    /// True when each of those rows still exists with the same cells and is not hidden by the page find.
+    fn selection_is_unchanged(&self, before: &[(usize, Option<Vec<driver::Cell>>)]) -> bool {
+        let Some(grid) = &self.grid else { return before.is_empty() };
+        let visible = self.filtered_data_rows(grid, self.data_column_indices(grid).as_deref());
+        before.iter().all(|(index, cells)| {
+            cells.is_some() && grid.rows.get(*index) == cells.as_ref() && visible.as_ref().is_none_or(|rows| rows.binary_search(index).is_ok())
+        })
+    }
+
     fn clear_query_selection(&mut self) {
         self.selected_query_rows.clear();
         self.query_inspection_column = None;
@@ -349,7 +390,7 @@ impl Workspace {
         if self.pending_import.is_some() {
             return Err(Error::Invalid("Apply or close the import review before changing tables or connections.".into()));
         }
-        if self.changes.is_empty() { Ok(()) } else { Err(Error::Invalid("Apply or discard the staged edits before changing tables or connections.".into())) }
+        if self.changes.is_empty() { Ok(()) } else { Err(Error::Invalid("Apply or discard the staged changes before changing tables or connections.".into())) }
     }
 
     fn has_unsaved_drafts(&self) -> bool {
@@ -402,35 +443,33 @@ impl Extension for DatabaseManager {
         });
         ctx.on_view_event(VIEW, async |ctx, event| {
             let click = event_key(&event, "click");
-            if click == Some("cancel-query") {
-                if let Some((query, _)) = SESSION.with(|session| session.borrow().active_query.clone()) {
-                    query.cancel();
-                }
+            if click == Some("cancel-query") || event.get("cancel").is_some() {
+                activity::cancel_query(&ctx);
+                return Ok(());
+            }
+            if click == Some("dismiss-error") {
+                activity::dismiss_error(&ctx);
                 return Ok(());
             }
             let report = SESSION.with(|session| {
                 let session = session.borrow();
-                session.diagnostics.as_ref().map(|report| (report.kind, session.busy))
+                session.diagnostics.as_ref().map(|report| (report.kind, session.busy || session.acting))
             });
             if let Some((kind, busy)) = report {
                 match (click, kind) {
                     (Some("close-diagnostics"), _) if !busy => {
-                        SESSION.with(|session| {
-                            let mut session = session.borrow_mut();
-                            session.diagnostics = None;
-                            if kind.refresh_action().is_some() {
-                                session.error = None;
-                            }
-                        });
+                        SESSION.with(|session| session.borrow_mut().diagnostics = None);
                         ctx.invalidate(VIEW);
                     }
                     (Some("refresh-session-activity"), ReportKind::SessionActivity) if !busy => {
-                        let _busy = Busy::start(&ctx);
-                        finish(connection_snapshot(&ctx, "session-activity").await);
+                        if let Some(_acting) = activity::Acting::start(&ctx) {
+                            finish(connection_snapshot(&ctx, "session-activity").await);
+                        }
                     }
                     (Some("refresh-storage-usage"), ReportKind::StorageUsage(_)) if !busy => {
-                        let _busy = Busy::start(&ctx);
-                        finish(connection_snapshot(&ctx, "storage-usage").await);
+                        if let Some(_acting) = activity::Acting::start(&ctx) {
+                            finish(connection_snapshot(&ctx, "storage-usage").await);
+                        }
                     }
                     _ => {}
                 }
@@ -457,15 +496,20 @@ impl Extension for DatabaseManager {
                 }
                 return Ok(());
             }
-            let busy = SESSION.with(|session| session.borrow().busy);
+            let (busy, acting) = SESSION.with(|session| {
+                let session = session.borrow();
+                (session.busy, session.acting)
+            });
+            // While an action is handled (a picker may be open), every other control waits; only a running request drops grid selections.
+            let locked = busy || acting;
             if click == Some("toggle-query-editor") {
-                if !busy && workspace(|workspace| workspace.pane == Pane::Query && workspace.queries.active_mut().toggle_editor()) == Some(true) {
+                if !locked && workspace(|workspace| workspace.pane == Pane::Query && workspace.queries.active_mut().toggle_editor()) == Some(true) {
                     ctx.invalidate(VIEW);
                 }
                 return Ok(());
             }
             if click == Some("toggle-query-result-search") {
-                if !busy
+                if !locked
                     && let Some(filter_cleared) = workspace(|workspace| {
                         (workspace.pane == Pane::Query).then_some(())?;
                         let tab = workspace.queries.active_mut();
@@ -486,7 +530,7 @@ impl Extension for DatabaseManager {
             let submitted = event_key(&event, "submit");
             if let Some(key) = change.or(submitted).filter(|key| key.starts_with("data-find-")) {
                 let path = if change.is_some() { "/change/value/text" } else { "/submit/text" };
-                if !busy
+                if !locked
                     && let Some(value) = event.pointer(path).and_then(Value::as_str)
                     && update_data_find(key, value)
                 {
@@ -496,7 +540,7 @@ impl Extension for DatabaseManager {
             }
             if let Some(key) = change.or(submitted).filter(|key| key.starts_with("query-result-filter-")) {
                 let text_path = if change.is_some() { "/change/value/text" } else { "/submit/text" };
-                if !busy
+                if !locked
                     && let Some(value) = event.pointer(text_path).and_then(Value::as_str)
                     && update_query_result_filter(key, value)
                 {
@@ -506,23 +550,25 @@ impl Extension for DatabaseManager {
             }
             if let Some(grid_key) = event_key(&event, "select") {
                 if grid_key == "database-objects" {
-                    if busy {
-                        return Ok(());
-                    }
                     let object =
                         event.pointer("/select/rows/0").and_then(Value::as_str).and_then(|key| workspace(|workspace| workspace.object_for_row(key)).flatten());
-                    if let Some(object) = object {
-                        let _busy = Busy::start(&ctx);
+                    if let Some(object) = object
+                        && let Some(_acting) = activity::Acting::start(&ctx)
+                    {
                         finish(select_object(&ctx, object).await);
                     }
                     return Ok(());
                 }
                 let changed = SESSION.with(|session| {
                     let mut session = session.borrow_mut();
-                    if grid_key != format!("grid-{}", session.grid_epoch) {
+                    if grid_key != format!("grid-{}", session.table_key) {
                         return false;
                     }
                     let Some(workspace) = session.connections.active_mut() else { return false };
+                    if busy && workspace.pane != Pane::Query {
+                        workspace.selection_dropped = true;
+                        return false;
+                    }
                     if workspace.pane == Pane::Query {
                         let tab = workspace.queries.active();
                         let row_count = tab.result.as_ref().filter(|result| !result.grid.columns.is_empty()).map_or(0, |result| result.grid.rows.len());
@@ -540,19 +586,11 @@ impl Extension for DatabaseManager {
                         workspace.query_inspection_column = None;
                         true
                     } else if !busy && workspace.pane == Pane::Data {
-                        let Some(grid) = &workspace.grid else { return false };
+                        if workspace.grid.is_none() {
+                            return false;
+                        }
                         let Some(keys) = event.pointer("/select/rows").and_then(Value::as_array) else { return false };
-                        let columns = workspace.data_column_indices(grid);
-                        let visible = workspace.filtered_data_rows(grid, columns.as_deref());
-                        let rows: BTreeSet<_> = keys
-                            .iter()
-                            .filter_map(|key| {
-                                let key = key.as_str()?;
-                                let index = key.parse::<usize>().ok()?;
-                                (index < grid.rows.len() && key == index.to_string() && visible.as_ref().is_none_or(|rows| rows.binary_search(&index).is_ok()))
-                                    .then_some(index)
-                            })
-                            .collect();
+                        let rows = row_actions::shown_rows(workspace, keys);
                         if rows.iter().copied().eq(workspace.selected_data_rows.iter().copied()) {
                             return false;
                         }
@@ -578,12 +616,20 @@ impl Extension for DatabaseManager {
                 }
                 return Ok(());
             }
-            if busy {
+            if locked {
+                return Ok(());
+            }
+            if let Some(table) = event_key(&event, "row-action") {
+                if let Some(_acting) = activity::Acting::start(&ctx) {
+                    finish(row_actions::run(&ctx, table, &event).await);
+                }
+                keep_workspace_alive(&ctx);
                 return Ok(());
             }
             if submitted == Some("object-search") {
-                if let Some(query) = event.pointer("/submit/text").and_then(Value::as_str) {
-                    let _busy = Busy::start(&ctx);
+                if let Some(query) = event.pointer("/submit/text").and_then(Value::as_str)
+                    && let Some(_acting) = activity::Acting::start(&ctx)
+                {
                     finish(search_objects(&ctx, query).await);
                 }
                 return Ok(());
@@ -601,7 +647,7 @@ impl Extension for DatabaseManager {
             {
                 return Ok(());
             }
-            let _busy = Busy::start(&ctx);
+            let Some(_acting) = activity::Acting::start(&ctx) else { return Ok(()) };
             let result = if submit.is_some() {
                 let value = if at_cursor.is_some() { "/submit-at-cursor/text" } else { "/submit/text" };
                 match event.pointer(value).and_then(Value::as_str) {
@@ -620,6 +666,7 @@ impl Extension for DatabaseManager {
             Ok(())
         });
         ctx.command("run-editor-sql", async |ctx, _| run_editor_command(&ctx, QueryDestination::ActiveTab).await);
+        shortcuts::register(&ctx);
         ctx.command("run-editor-sql-in-new-tab", async |ctx, _| run_editor_command(&ctx, QueryDestination::NewTab).await);
         ctx.command("format-editor-sql-selection", async |ctx, _| {
             if let Err(error) = format_editor_sql_selection(&ctx).await {
@@ -662,32 +709,6 @@ impl Extension for DatabaseManager {
 
 codeyard_extension::export!(DatabaseManager);
 
-struct Busy<'a>(&'a Context);
-
-impl<'a> Busy<'a> {
-    fn start(ctx: &'a Context) -> Self {
-        SESSION.with(|session| {
-            let mut session = session.borrow_mut();
-            session.busy = true;
-            session.error = None;
-            session.status = None;
-        });
-        ctx.invalidate(VIEW);
-        Self(ctx)
-    }
-}
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        SESSION.with(|session| {
-            let mut session = session.borrow_mut();
-            session.busy = false;
-            session.active_query = None;
-        });
-        self.0.invalidate(VIEW);
-    }
-}
-
 fn event_key<'a>(event: &'a Value, kind: &str) -> Option<&'a str> {
     let path = event.get(kind)?.get("path")?.as_array()?;
     match path.as_slice() {
@@ -710,8 +731,19 @@ fn query_input_identity(key: &str) -> Option<(u64, u64, u64)> {
     Some((generation.parse().ok()?, tab.parse().ok()?, revision))
 }
 
+/// Show the action's error, replacing an earlier action's success. Success leaves an earlier error up: only the next database request, or Dismiss, clears it.
 fn finish(result: Result<()>) {
-    SESSION.with(|session| session.borrow_mut().error = result.err().map(|error| error.to_string()));
+    if let Err(error) = result {
+        SESSION.with(|session| {
+            let mut session = session.borrow_mut();
+            session.error = Some(error.to_string());
+            session.failed = true;
+            // A success from an earlier action would read as part of this failure; one from this action (applied, then a failed reload) stays.
+            if !session.status_from_action {
+                session.status = None;
+            }
+        });
+    }
 }
 
 fn keep_workspace_alive(ctx: &Context) {
@@ -736,7 +768,11 @@ fn keep_workspace_alive(ctx: &Context) {
 }
 
 fn status(message: impl Into<String>) {
-    SESSION.with(|session| session.borrow_mut().status = Some(message.into()));
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.status = Some(message.into());
+        session.status_from_action = session.acting;
+    });
 }
 
 fn workspace<T>(operation: impl FnOnce(&mut Workspace) -> T) -> Option<T> {
@@ -744,18 +780,38 @@ fn workspace<T>(operation: impl FnOnce(&mut Workspace) -> T) -> Option<T> {
 }
 
 fn swap_grid(operation: impl FnOnce(&mut Workspace)) {
+    swap_grid_with(true, operation);
+}
+
+/// `reset: false` is a re-read of the same rows (a refresh). The table keeps its key only when every selected row (and the cursor row) still holds the same cells and is still shown; otherwise the selection could point at a different row, so it falls back to a full reset.
+fn swap_grid_with(reset: bool, operation: impl FnOnce(&mut Workspace)) {
     SESSION.with(|session| {
         let mut session = session.borrow_mut();
         session.grid_epoch = session.grid_epoch.wrapping_add(1);
+        let mut reset = reset;
         if let Some(workspace) = session.connections.active_mut() {
-            workspace.row = None;
-            workspace.selected_data_rows.clear();
+            let before = (!reset).then(|| workspace.selected_cells());
             workspace.object_definition = None;
-            workspace.clear_query_selection();
             operation(workspace);
+            if let Some(before) = before {
+                reset = workspace.selection_dropped || !workspace.selection_is_unchanged(&before);
+            }
+            workspace.selection_dropped = false;
+            if reset {
+                workspace.row = None;
+                workspace.selected_data_rows.clear();
+                workspace.clear_query_selection();
+            }
             if workspace.pane != Pane::Inspector {
                 workspace.inspection = None;
             }
+        }
+        // Row-action keys are page indices ("0", "1", …), not row identities, so a row menu drawn before this swap would
+        // name whatever row now sits at that index. It is safe only because a changed page always gets a new table key
+        // here (a select refused while busy sets `selection_dropped`, which forces the reset), and `row_actions::run`
+        // ignores an event for any `grid-{key}` but the current one. Keep re-keying on every change of rows.
+        if reset {
+            session.table_key = session.table_key.wrapping_add(1);
         }
     });
 }
@@ -778,6 +834,7 @@ fn update_query_result_filter(key: &str, value: &str) -> bool {
         tab.result_filter = filter;
         workspace.clear_query_selection();
         session.grid_epoch = session.grid_epoch.wrapping_add(1);
+        session.table_key = session.table_key.wrapping_add(1);
         true
     })
 }
@@ -831,7 +888,7 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
         }
         Some("manage-connections") if workspace(|_| ()).is_none() => manage_connections_action(ctx).await?,
         Some("connection-actions") => connection_action(ctx).await?,
-        Some("data-actions") => data_action(ctx).await?,
+        Some("data-actions") => data_menu::data_action(ctx).await?,
         Some("schema-actions") => schema_action(ctx).await?,
         Some("query-actions") => query_action(ctx).await?,
         Some("query-result-actions") => query_result_action(ctx).await?,
@@ -873,7 +930,7 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
                 open(ctx, Source::Server(profile)).await?;
             }
         }
-        Some("saved-profiles") => choose_profile(ctx).await?,
+        Some("saved-profiles" | "more-saved-profiles") => choose_profile(ctx).await?,
         Some("browse-profile-groups") => browse_profile_groups(ctx).await?,
         Some("organize-profiles") => organize_profile(ctx).await?,
         Some("manage-profile-groups") => manage_profile_groups(ctx).await?,
@@ -933,7 +990,7 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
                 workspace.object_search.clear();
             });
         }
-        Some("data") => show(ctx, Pane::Data).await?,
+        Some("data" | "retry-data") => show(ctx, Pane::Data).await?,
         Some("inspect-row") => inspect_row(ctx).await?,
         Some("inspect-field") => inspect_field(ctx).await?,
         Some("copy-inspected-field") => copy_inspected_field(ctx).await?,
@@ -1080,6 +1137,9 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
         Some("insert-row") => insert_row(ctx).await?,
         Some("duplicate-row") => duplicate_row(ctx).await?,
         Some("discard-insert-draft") => {
+            if !confirmed(ctx, "Discard this row draft?".into(), "Discard Draft").await? {
+                return Ok(());
+            }
             workspace(|workspace| {
                 if workspace.pane == Pane::Data
                     && let Some(object) = workspace.object().cloned()
@@ -1093,6 +1153,11 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
         Some("delete-multiple-rows") => stage_selected_rows(ctx, BatchRowAction::Delete).await?,
         Some("update-multiple-rows") => stage_selected_rows(ctx, BatchRowAction::Update).await?,
         Some("discard") => {
+            let count = workspace(|workspace| workspace.changes.len()).unwrap_or(0);
+            let noun = if count == 1 { "change" } else { "changes" };
+            if !confirmed(ctx, format!("Discard {count} staged {noun}?"), "Discard Changes").await? {
+                return Ok(());
+            }
             workspace(Workspace::clear_changes);
             show(ctx, Pane::Data).await?;
         }
@@ -1204,7 +1269,7 @@ async fn organize_profile(ctx: &Context) -> Result<()> {
     let current = entries
         .iter()
         .find(|entry| entry.profile == profile)
-        .ok_or_else(|| Error::Invalid("This connection profile changed or was removed. Choose a connection again.".into()))?;
+        .ok_or_else(|| Error::Invalid("This saved connection changed or was removed. Choose a connection again.".into()))?;
     let pinned = current.organization.pinned;
     let mut actions = vec![("pin", if pinned { "Unpin connection" } else { "Pin connection" }), ("group", "Move to a group…")];
     if current.organization.group.is_some() {
@@ -1326,6 +1391,7 @@ async fn open(ctx: &Context, source: Source) -> Result<()> {
 fn assign_activation(session: &mut Session) {
     session.workspace_generation = session.workspace_generation.wrapping_add(1);
     session.grid_epoch = session.grid_epoch.wrapping_add(1);
+    session.table_key = session.table_key.wrapping_add(1);
     if let Some(workspace) = session.connections.active_mut() {
         workspace.generation = session.workspace_generation;
         workspace.row = None;
@@ -1339,7 +1405,7 @@ fn ensure_all_connections_closed() -> Result<()> {
     SESSION.with(|session| {
         let session = session.borrow();
         if session.connections.active().is_some() || !session.connections.parked().is_empty() {
-            return Err(Error::Invalid("Close open workspaces before changing saved profiles.".into()));
+            return Err(Error::Invalid("Close open workspaces before changing saved connections.".into()));
         }
         Ok(())
     })
@@ -1885,99 +1951,6 @@ async fn check_sqlite_integrity(ctx: &Context, from_file_picker: bool) -> Result
         }
     });
     Ok(())
-}
-
-async fn data_action(ctx: &Context) -> Result<Option<&'static str>> {
-    let Some(actions) = workspace(|workspace| {
-        let mut actions = vec![("csv", "Copy displayed page as CSV"), ("export-csv", "Export entire object to CSV…")];
-        if !workspace.browse.filters.is_empty() {
-            actions.push(("export-matching-csv", "Export all matching rows to CSV…"));
-        } else if !workspace.browse.sorts.is_empty() {
-            actions.push(("export-matching-csv", "Export in current sort order to CSV…"));
-        }
-        if workspace.source.allows_writes() && workspace.object().is_some_and(|object| object.kind == "table") {
-            if workspace.edit_enabled && workspace.changes.is_empty() {
-                actions.push(("preview-import-csv", "Review CSV import…"));
-            } else if !workspace.edit_enabled {
-                actions.push(("enable-edits", "Enable row edits…"));
-            }
-        }
-        if workspace.object().is_some() && table_view_source(ctx, &workspace.source).is_some() {
-            actions.push(("table-views", "Saved table views…"));
-        }
-        actions.push(("export-jsonl", "Export entire object to JSON Lines…"));
-        if !workspace.browse.filters.is_empty() {
-            actions.push(("export-matching-jsonl", "Export all matching rows to JSON Lines…"));
-        } else if !workspace.browse.sorts.is_empty() {
-            actions.push(("export-matching-jsonl", "Export in current sort order to JSON Lines…"));
-        }
-        if workspace.edit_enabled
-            && workspace.changes.is_empty()
-            && workspace.source.allows_writes()
-            && workspace.object().is_some_and(|object| object.kind == "table")
-        {
-            actions.push(("preview-import-jsonl", "Review JSON Lines import…"));
-        }
-        if workspace.columns_for_visible_export().is_some() {
-            actions.push(("export-visible-csv", "Export visible columns to CSV…"));
-            actions.push(("export-visible-jsonl", "Export visible columns to JSON Lines…"));
-        }
-        if workspace.can_edit_multiple_rows() {
-            actions.push(("delete-multiple-rows", "Delete multiple rows…"));
-            actions.push(("update-multiple-rows", "Update multiple rows…"));
-        }
-        if workspace.pane == Pane::Data
-            && !workspace.selected_data_rows.is_empty()
-            && workspace
-                .grid
-                .as_ref()
-                .is_some_and(|grid| !grid.columns.is_empty() && workspace.data_column_indices(grid).is_none_or(|columns| !columns.is_empty()))
-        {
-            actions.push(("copy-selected-data-rows", "Copy selected rows as CSV"));
-            if query_files::available(ctx, &workspace.source) {
-                actions.push(("save-selected-data-rows", "Save selected rows as CSV…"));
-            }
-        }
-        if workspace.pane == Pane::Data
-            && let Some(grid) = &workspace.grid
-        {
-            let projection = workspace.data_column_indices(grid);
-            let shown = workspace.filtered_data_rows(grid, projection.as_deref()).as_ref().map_or(grid.rows.len(), Vec::len);
-            let single_row_available = shown > 0 && workspace.selected_data_rows.len() <= 1;
-            if grid.columns.len() > 1 || projection.is_some() && !grid.columns.is_empty() {
-                actions.push(("choose-columns", "Choose columns…"));
-            }
-            if projection.is_some() {
-                actions.push(("reset-columns", "Show all columns"));
-            }
-            if let Some(object) = workspace.object() {
-                if object.kind == "table" && single_row_available {
-                    actions.push(("inspect-row", "Inspect row…"));
-                }
-                actions.push(("count-rows", "Count rows"));
-                let has_draft = workspace.insert_drafts.contains_key(object);
-                if object.kind == "table" && workspace.edit_enabled && workspace.source.allows_writes() && !workspace.apply_unconfirmed {
-                    if single_row_available {
-                        actions.push(("edit-row", "Edit row…"));
-                    }
-                    actions.push(("insert-row", if has_draft { "Resume row draft…" } else { "Add row…" }));
-                    if single_row_available {
-                        if !grid.columns.is_empty() && projection.as_ref().is_none_or(|columns| !columns.is_empty()) && !has_draft {
-                            actions.push(("duplicate-row", "Duplicate row…"));
-                        }
-                        actions.push(("delete-row", "Delete row…"));
-                    }
-                }
-                if has_draft {
-                    actions.push(("discard-insert-draft", "Discard row draft"));
-                }
-            }
-        }
-        actions
-    }) else {
-        return Ok(None);
-    };
-    pick_action(ctx, "Data actions", &actions).await
 }
 
 async fn schema_action(ctx: &Context) -> Result<Option<&'static str>> {
@@ -2536,15 +2509,22 @@ async fn manage_preview_sort_keys(ctx: &Context, columns: &[(usize, String)], so
 }
 
 async fn show(ctx: &Context, pane: Pane) -> Result<()> {
+    show_pane(ctx, pane, false).await
+}
+
+/// `same_rows` re-reads what is already shown: the old rows stay on screen until the new ones arrive, and the table keeps its key.
+async fn show_pane(ctx: &Context, pane: Pane, same_rows: bool) -> Result<()> {
     if matches!(pane, Pane::Indexes | Pane::Constraints | Pane::Triggers) {
         return show_object_metadata(ctx, pane).await;
     }
-    swap_grid(|workspace| {
-        workspace.pane = pane;
-        workspace.grid = None;
-        workspace.definition.clear();
-        workspace.migration = None;
-    });
+    if !same_rows {
+        swap_grid(|workspace| {
+            workspace.pane = pane;
+            workspace.grid = None;
+            workspace.definition.clear();
+            workspace.migration = None;
+        });
+    }
     if pane == Pane::Query {
         sql_catalog_cache::schedule(ctx, false);
         return Ok(());
@@ -2574,7 +2554,7 @@ async fn show(ctx: &Context, pane: Pane) -> Result<()> {
         }
     };
     let response = driver::run(ctx, &source, request.object(&object)).await?;
-    swap_grid(|workspace| {
+    swap_grid_with(!same_rows, |workspace| {
         if let Some(grid) = &response.grid {
             match pane {
                 Pane::Data => workspace.known_columns.clone_from(&grid.columns),
@@ -2769,17 +2749,14 @@ async fn refresh(ctx: &Context) -> Result<()> {
     })
     .unwrap_or(false);
     sql_catalog_cache::schedule(ctx, false);
-    show(
-        ctx,
-        if matches!(pane, Pane::Inspector | Pane::Compare | Pane::SchemaDiff | Pane::Migration | Pane::MigrationSql | Pane::Relationships)
-            || (matches!(pane, Pane::Indexes | Pane::Triggers | Pane::Constraints) && object_changed)
-        {
-            Pane::Data
-        } else {
-            pane
-        },
-    )
-    .await
+    let target = if matches!(pane, Pane::Inspector | Pane::Compare | Pane::SchemaDiff | Pane::Migration | Pane::MigrationSql | Pane::Relationships)
+        || (matches!(pane, Pane::Indexes | Pane::Triggers | Pane::Constraints) && object_changed)
+    {
+        Pane::Data
+    } else {
+        pane
+    };
+    show_pane(ctx, target, !object_changed && target == pane && matches!(pane, Pane::Data | Pane::Columns | Pane::Definition | Pane::Query)).await
 }
 
 async fn turn_page(ctx: &Context, next: bool) -> Result<()> {
@@ -2837,7 +2814,11 @@ fn start_query(ctx: &Context) -> query_control::QueryControl {
 
 fn start_cancellable(ctx: &Context, cancel_label: &'static str) -> query_control::QueryControl {
     let control = query_control::QueryControl::default();
-    SESSION.with(|session| session.borrow_mut().active_query = Some((control.clone(), cancel_label)));
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.active_query = Some((control.clone(), cancel_label));
+        session.cancelling = false;
+    });
     ctx.invalidate(VIEW);
     control
 }
@@ -3013,20 +2994,22 @@ async fn run_editor_command(ctx: &Context, destination: QueryDestination) -> Res
         ctx.notice("Open a connection in Database Manager first.");
         return Ok(());
     }
-    if SESSION.with(|session| session.borrow().busy) {
-        ctx.notice("A database operation is already running.");
-        return Ok(());
-    }
     if workspace(|workspace| workspace.pending_import.is_some()).unwrap_or(false) {
         ctx.notice("Apply or close the import review first.");
         return Ok(());
     }
-    let _busy = Busy::start(ctx);
+    let Some(_acting) = activity::Acting::start(ctx) else {
+        ctx.notice("A database operation is already running.");
+        return Ok(());
+    };
     SESSION.with(|session| session.borrow_mut().diagnostics = None);
     let result = run_editor_sql(ctx, destination).await;
     match &result {
         Ok(()) => {
-            let message = SESSION.with(|session| session.borrow().status.clone());
+            let message = SESSION.with(|session| {
+                let session = session.borrow();
+                session.status.clone().filter(|_| session.status_from_action)
+            });
             ctx.notice(message.as_deref().unwrap_or("Query complete. Results are in Database Manager."));
         }
         Err(error) => ctx.notice(error.to_string()),
@@ -3133,6 +3116,7 @@ async fn rename_query_tab(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+/// Close the active tab. A tab with text asks first, and closes only if it is still the active tab afterwards.
 async fn close_query_tab(ctx: &Context) -> Result<()> {
     let Some((generation, id, title, has_text)) = workspace(|workspace| {
         let tab = workspace.queries.active();
@@ -3742,11 +3726,13 @@ async fn connection_access(ctx: &Context) -> Result<()> {
     let Some((generation, detail, action)) = workspace(|workspace| {
         let (detail, action) = if !workspace.source.allows_writes() {
             let explanation = match &workspace.source {
-                Source::Server(profile) if profile.environment == profiles::Environment::Production => "Production profiles are always read-only.",
+                Source::Server(profile) if profile.environment == profiles::Environment::Production => "Production connections are always read-only.",
                 Source::Server(profile) if profile.environment == profiles::Environment::Unclassified => {
-                    "Unclassified profiles are read-only. Close this connection and edit its saved profile to classify it."
+                    "Unclassified connections are read-only. Close this connection and edit its saved settings to classify it."
                 }
-                _ => "The saved profile is read-only. Close this connection, then choose Edit saved connection from the Connection or Manage connections menu.",
+                _ => {
+                    "The saved connection is read-only. Close this connection, then choose Edit saved connection from the Connection or Manage connections menu."
+                }
             };
             (explanation, None)
         } else if let Some(blocker) = row_edit_disable_blocker(workspace) {
@@ -4242,7 +4228,7 @@ async fn plan_changes(ctx: &Context, source: &Source, object: &Object, changes: 
         return Err(Error::Other("The driver did not return a complete change plan.".into()));
     }
     if view::review_sql(&result.updates).len() > 24_000 {
-        return Err(Error::Invalid("Apply or discard the current batch before staging more edits.".into()));
+        return Err(Error::Invalid("Apply or discard the current batch before staging more changes.".into()));
     }
     workspace(|workspace| {
         workspace.changes = changes;
@@ -4270,7 +4256,7 @@ async fn apply(ctx: &Context) -> Result<()> {
     let count = changes.len();
     let deleting = changes.iter().any(|change| matches!(change, Change::Delete { .. }));
     let action = if deleting { "Apply transaction including deletions" } else { "Apply transaction" };
-    if !confirmed(ctx, format!("Apply {count} staged edits to {}?", object.label()), action).await? {
+    if !confirmed(ctx, format!("Apply {count} staged {} to {}?", if count == 1 { "change" } else { "changes" }, object.label()), action).await? {
         return Ok(());
     }
     let request = Request::new("apply").object(&object).changes(&changes).reviewed_changes(&digest);
@@ -4289,7 +4275,7 @@ async fn apply(ctx: &Context) -> Result<()> {
         workspace.clear_changes();
         workspace.row_count = None;
     });
-    status(format!("Applied {count} staged edits."));
+    status(format!("Applied {count} staged {}.", if count == 1 { "change" } else { "changes" }));
     show(ctx, Pane::Data).await
 }
 
@@ -4500,7 +4486,7 @@ fn grid_action(key: &str, prefix: &str, pane: Pane) -> bool {
     let Some(epoch) = key.strip_prefix(prefix).and_then(|epoch| epoch.parse::<u64>().ok()) else { return false };
     SESSION.with(|session| {
         let session = session.borrow();
-        epoch == session.grid_epoch && session.connections.active().is_some_and(|workspace| workspace.pane == pane)
+        epoch == session.table_key && session.connections.active().is_some_and(|workspace| workspace.pane == pane)
     })
 }
 
@@ -4778,7 +4764,7 @@ async fn preview_import(ctx: &Context, format: transfer::ImportFormat) -> Result
         Some((workspace.source.clone(), workspace.object()?.clone()))
     })
     .flatten() else {
-        return Err(Error::Invalid("Enable edits on a writable table before importing.".into()));
+        return Err(Error::Invalid("Turn on row edits for a writable table before importing.".into()));
     };
     if let Some(pending) = transfer::preview(ctx, &source, &object, format).await? {
         swap_grid(|workspace| {

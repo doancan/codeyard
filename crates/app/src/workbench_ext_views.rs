@@ -78,8 +78,13 @@ pub(super) struct HostedView {
     pub(super) fields: HashMap<KeyPath, (Entity<TextField>, Subscription)>,
     /// Interactive elements and row containers, so Tab reaches them and a screen reader can focus them.
     pub(super) focus: HashMap<KeyPath, FocusHandle>,
+    /// The view's frame, never a Tab stop: the keyboard lands here when the control that had it leaves the tree (a
+    /// pane switch, a re-keyed table), so the view's key bindings and Escape keep reaching the view.
+    pub(super) root: FocusHandle,
     /// The keyboard row of each list, table and tree.
     pub(super) cursor: HashMap<KeyPath, usize>,
+    /// The row of each table that was last clicked plainly: Shift+click selects from it.
+    pub(super) anchor: HashMap<KeyPath, Key>,
     pub(super) scroll: HashMap<KeyPath, UniformListScrollHandle>,
     /// Parsed `markdown` sources and decoded `image` bytes, by a hash of their content.
     pub(super) markdown: HashMap<u64, Rc<Vec<crate::markdown::Block>>>,
@@ -95,9 +100,10 @@ pub(super) struct HostedView {
 }
 
 impl HostedView {
-    fn new(decl: Declared) -> Self {
+    fn new(decl: Declared, cx: &mut App) -> Self {
         HostedView {
             decl,
+            root: cx.focus_handle(),
             tree: None,
             state: ext_ui::State::new(),
             error: None,
@@ -107,6 +113,7 @@ impl HostedView {
             fields: HashMap::new(),
             focus: HashMap::new(),
             cursor: HashMap::new(),
+            anchor: HashMap::new(),
             scroll: HashMap::new(),
             markdown: HashMap::new(),
             images: HashMap::new(),
@@ -171,8 +178,15 @@ pub(super) struct ViewsState {
     pub(super) hidden: HashSet<String>,
     /// The select whose menu is open: view, path and its option keys.
     choosing: Option<(String, KeyPath, Vec<Key>)>,
+    /// Where each select (by view and path) was laid out last frame: the keyboard opens its menu below it.
+    pub(super) select_bounds: crate::painted::RowBounds<(String, KeyPath)>,
+    /// The table whose row actions' menu is open.
+    pub(super) row_menu: Option<super::ext_ui_glue::RowMenu>,
     /// Rows the last frame built per row container (tests: only the visible ones).
     pub(super) built_rows: HashMap<KeyPath, usize>,
+    /// Whether a component (by file and modification time) was built for API 1.4 or later, which added `cancel`. Looked
+    /// up on each Escape, so an extension updated while its view is open is read as it is now.
+    takes_cancel: HashMap<(std::path::PathBuf, Option<std::time::SystemTime>), bool>,
     /// Tests: requests and events are recorded, not sent.
     #[cfg(test)]
     pub(super) offline: bool,
@@ -181,6 +195,9 @@ pub(super) struct ViewsState {
     /// The background colour of the theme the last view frame was drawn with.
     #[cfg(test)]
     pub(super) drawn_with: std::cell::Cell<u32>,
+    /// The look each button was last drawn with, by key path joined with `/`.
+    #[cfg(test)]
+    pub(super) drawn_buttons: std::cell::RefCell<HashMap<String, super::ext_ui_glue::ButtonLook>>,
 }
 
 impl Workbench {
@@ -188,7 +205,7 @@ impl Workbench {
         self.cfg.exts.views.hosted.iter().find(|h| h.decl.id == id)
     }
 
-    fn ext_view_mut(&mut self, id: &str) -> Option<&mut HostedView> {
+    pub(super) fn ext_view_mut(&mut self, id: &str) -> Option<&mut HostedView> {
         self.cfg.exts.views.hosted.iter_mut().find(|h| h.decl.id == id)
     }
 
@@ -233,7 +250,7 @@ impl Workbench {
             }
         }
         if self.ext_view(id).is_none() {
-            self.cfg.exts.views.hosted.push(HostedView::new(decl));
+            self.cfg.exts.views.hosted.push(HostedView::new(decl, cx));
         }
         if self.ext_view(id).is_some_and(|h| h.tree.is_some()) {
             self.focus_ext_view(id, window, cx);
@@ -250,7 +267,7 @@ impl Workbench {
     pub(super) fn ensure_ext_view(&mut self, decl: Declared, window: &mut Window, cx: &mut Context<Self>) {
         let id = decl.id.clone();
         if self.ext_view(&id).is_none() {
-            self.cfg.exts.views.hosted.push(HostedView::new(decl));
+            self.cfg.exts.views.hosted.push(HostedView::new(decl, cx));
         }
         if self.ext_view(&id).is_some_and(|h| h.tree.is_none() && !h.in_flight) {
             self.request_ext_view_render(&id, window, cx);
@@ -356,6 +373,7 @@ impl Workbench {
         let mut live: HashSet<KeyPath> = HashSet::new();
         let (mut md, mut imgs, mut urls) = (HashSet::new(), HashSet::new(), Vec::new());
         let mut new_fields = Vec::new();
+        let mut off: HashSet<KeyPath> = HashSet::new();
         let mut stack: Vec<(&Node, KeyPath, bool)> = vec![(&tree, Vec::new(), false)];
         while let Some((n, mut path, in_tree)) = stack.pop() {
             if let Some(k) = &n.key {
@@ -366,21 +384,32 @@ impl Workbench {
             if keyed && (kind.is_interactive() && !(kind == Kind::Tree && in_tree)) {
                 live.insert(path.clone());
                 h.focus.entry(path.clone()).or_insert_with(|| cx.focus_handle().tab_stop(true));
+                if super::ext_ui_glue::disabled(&n.element) {
+                    off.insert(path.clone());
+                }
             }
             if keyed && kind.has_rows() && !in_tree {
                 h.scroll.entry(path.clone()).or_default();
                 let rows = if kind == Kind::Tree { super::ext_ui_glue::tree_rows(n, h.state.get(&path)).len() } else { n.children.len() };
                 let c = h.cursor.entry(path.clone()).or_default();
                 *c = (*c).min(rows.saturating_sub(1));
+                // Shift+click selects from the anchor row: forget it once that row is gone.
+                if h.anchor.get(&path).is_some_and(|a| !n.children.iter().any(|r| r.key.as_ref() == Some(a))) {
+                    h.anchor.remove(&path);
+                }
             }
             match &n.element {
                 Element::TextInput { placeholder, .. } | Element::CodeInput { placeholder, .. } if keyed => {
                     let text = h.state.get(&path).map(|s| s.text.clone()).unwrap_or_default();
                     let code = kind == Kind::CodeInput;
                     let suggestions = if matches!(n.element, Element::CodeInput { disabled: false, .. }) { n.code_suggestions() } else { &[] };
+                    let disabled = off.contains(&path);
                     if let Some((f, _)) = h.fields.get(&path)
                         && f.read(cx).is_code_input() == code
                     {
+                        if f.read(cx).is_read_only() != disabled {
+                            f.update(cx, |f, cx| f.set_read_only(disabled, cx));
+                        }
                         if f.read(cx).text() != text {
                             f.update(cx, |f, cx| f.set_text(&text, cx));
                         }
@@ -391,7 +420,7 @@ impl Workbench {
                         h.fields.remove(&path);
                         h.pending_text.remove(&path);
                         let multiline = matches!(n.element, Element::TextInput { multiline: true, .. });
-                        new_fields.push((path.clone(), placeholder.clone(), multiline, code, text, suggestions.to_vec()));
+                        new_fields.push((path.clone(), placeholder.clone(), multiline, code, disabled, text, suggestions.to_vec()));
                     }
                 }
                 Element::Markdown { source } => {
@@ -410,7 +439,13 @@ impl Workbench {
             let below_tree = in_tree || kind == Kind::Tree;
             stack.extend(n.children.iter().map(|c| (c, path.clone(), below_tree)));
         }
+        // The control with the keyboard left the tree: the frame takes it, so the keyboard stays in the view.
+        let lost = window.focused(cx).is_some_and(|f| h.focus.iter().any(|(p, h)| *h == f && !live.contains(p)));
+        if lost {
+            window.focus(&h.root);
+        }
         h.focus.retain(|p, _| live.contains(p));
+        h.anchor.retain(|p, _| live.contains(p));
         h.fields.retain(|p, _| live.contains(p));
         h.pending_text.retain(|p, _| live.contains(p));
         h.cursor.retain(|p, _| live.contains(p));
@@ -419,7 +454,8 @@ impl Workbench {
         h.images.retain(|k, _| imgs.contains(k));
         h.remote.want(urls);
         h.tree = Some(tree);
-        for (path, placeholder, multiline, code, text, suggestions) in new_fields {
+        self.cfg.exts.views.select_bounds.borrow_mut().retain(|(view, p), _| view != id || live.contains(p));
+        for (path, placeholder, multiline, code, disabled, text, suggestions) in new_fields {
             let field = cx.new(|cx| {
                 let f = TextField::new(&placeholder, cx);
                 if code {
@@ -432,6 +468,7 @@ impl Workbench {
             });
             field.update(cx, |f, cx| {
                 f.set_text(&text, cx);
+                f.set_read_only(disabled, cx);
                 if !suggestions.is_empty() {
                     f.set_code_suggestions(&suggestions, cx);
                 }
@@ -443,6 +480,12 @@ impl Workbench {
             let Some(h) = self.ext_view_mut(id) else { return };
             h.focus.insert(path.clone(), field.focus_handle(cx).tab_stop(true));
             h.fields.insert(path, (field, sub));
+        }
+        // A disabled control keeps its handle (and the keyboard, if it has it) but Tab skips it. The tab stop lives on
+        // the handle, so the field's own copy follows too.
+        let Some(h) = self.ext_view_mut(id) else { return };
+        for (path, f) in &h.focus {
+            let _ = f.clone().tab_stop(!off.contains(path));
         }
     }
 
@@ -481,6 +524,15 @@ impl Workbench {
                 // Older guests may ignore this event and still need the regular draft change.
                 let event = UiEvent::SubmitAtCursor { path: path.clone(), text: field.text().to_string(), cursor: *cursor };
                 self.send_ext_view_event(id, event, window, cx);
+            }
+            // Escape with no completion list to close (the field closes one itself and says nothing): the field did
+            // not use it, so it is the view's `cancel`, also while the field is read-only (a query running from it).
+            // Only to an extension built for API 1.4 or later, as from the frame.
+            FieldEvent::Escape => {
+                let (path, extension) = (path.clone(), h.decl.extension.clone());
+                if self.ext_takes_cancel(&extension) {
+                    self.send_ext_view_event(id, UiEvent::Cancel { path }, window, cx);
+                }
             }
             _ => {}
         }
@@ -551,6 +603,30 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Escape that nothing in the view took: `cancel` with the path of the control that has the keyboard (a disabled
+    /// one too: Run while busy), or `[]` when the keyboard is in the view but on none of its controls. Only to an
+    /// extension built for API 1.4 or later; false (Escape goes on) for an older one.
+    pub(super) fn ext_view_cancel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(extension) = self.ext_view(id).map(|h| h.decl.extension.clone()) else { return false };
+        if !self.ext_takes_cancel(&extension) {
+            return false;
+        }
+        let Some(h) = self.ext_view(id) else { return false };
+        let path = h.focus.iter().find(|(_, f)| f.is_focused(window)).map(|(p, _)| p.clone()).unwrap_or_default();
+        self.send_ext_view_event(id, UiEvent::Cancel { path }, window, cx);
+        true
+    }
+
+    /// Whether extension `id`, as installed now, was built for API 1.4 or later (its component names that API).
+    fn ext_takes_cancel(&mut self, id: &str) -> bool {
+        let reg = crate::ext::current();
+        let Some(active) = reg.active.iter().find(|e| e.id() == id) else { return false };
+        let file = active.file(ext_pkg::COMPONENT);
+        let key = (file.clone(), std::fs::metadata(&file).and_then(|m| m.modified()).ok());
+        let built_for_1_4 = || std::fs::read(&file).ok().and_then(|wasm| ext_pkg::built_against(&wasm)).is_some_and(|v| v >= ext_api::Version(1, 4, 0));
+        *self.cfg.exts.views.takes_cancel.entry(key).or_insert_with(built_for_1_4)
+    }
+
     pub(super) fn ext_view_choose(&mut self, id: &str, path: KeyPath, choice: Key, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.ext_view_mut(id) else { return };
         let Some(s) = h.state.get_mut(&path) else { return };
@@ -585,9 +661,27 @@ impl Workbench {
         let items = options.iter().map(|o| MenuItem::new(&o.label).checked(chosen.as_ref() == Some(&o.key))).collect();
         let commands = (0..options.len()).map(MenuCmd::ExtViewChoice).collect();
         let keys = options.iter().map(|o| o.key.clone()).collect();
+        let current = chosen.and_then(|k| options.iter().position(|o| o.key == k));
         self.cfg.exts.views.choosing = Some((id.to_string(), path, keys));
         let target = MenuTarget { path: String::new(), is_dir: false, tab: None };
         self.show_menu(items, commands, Vec::new(), target, at, window, cx);
+        // It opens at the current option, as a pop-up button does: Up and Down move from there.
+        if let (Some(i), Some(state)) = (current, &self.menu) {
+            state.menu.update(cx, |m, cx| m.highlight(i, cx));
+        }
+    }
+
+    /// Space or Enter on a focused select: its menu, under the select.
+    pub(super) fn ext_view_open_select_from_keyboard(&mut self, id: &str, path: KeyPath, window: &mut Window, cx: &mut Context<Self>) {
+        let bounds = self.cfg.exts.views.select_bounds.borrow().get(&(id.to_string(), path.clone())).copied();
+        let at = bounds.map_or_else(|| window.viewport_size().center(), |b| b.bottom_left());
+        self.ext_view_open_select(id, path, at, window, cx);
+    }
+
+    /// The select of view `id` whose menu is open (screen readers hear it expanded).
+    pub(super) fn ext_view_open_select_path(&self, id: &str) -> Option<&KeyPath> {
+        let open = self.menu.as_ref().is_some_and(|m| m.commands.iter().any(|c| matches!(c, MenuCmd::ExtViewChoice(_))));
+        self.cfg.exts.views.choosing.as_ref().filter(|(v, _, _)| open && v == id).map(|(_, p, _)| p)
     }
 
     pub(super) fn ext_view_choice_from_menu(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -963,10 +1057,24 @@ impl Workbench {
             .collect()
     }
 
+    /// Whether the select labelled `label` reads as expanded to a screen reader (`None`: no such select, or no state).
+    pub fn ext_view_expanded_for_test(&self, label: &str, window: &Window) -> Option<bool> {
+        self.a11y_ext_views(window)
+            .into_iter()
+            .flat_map(|v| v.nodes)
+            .find(|n| n.role == ext_ui::Role::ComboBox && n.label.contains(label))
+            .and_then(|n| n.expanded)
+    }
+
     /// The tab stops of view `id` in order, as key paths joined with `/`.
     pub fn ext_view_focus_order_for_test(&self, id: &str) -> Vec<String> {
         let Some(tree) = self.ext_view(id).and_then(|h| h.tree.as_ref()) else { return Vec::new() };
         super::ext_ui_glue::focus_order(tree).iter().map(|p| p.iter().map(Key::as_str).collect::<Vec<_>>().join("/")).collect()
+    }
+
+    /// The look the button at `path` (keys joined with `/`) was last drawn with: (fill, label, inner ring, outer ring).
+    pub fn ext_view_drawn_button_for_test(&self, path: &str) -> Option<(u32, u32, u32, Option<u32>)> {
+        self.cfg.exts.views.drawn_buttons.borrow().get(path).map(|l| (l.bg, l.fg, l.ring.inner, l.ring.outer))
     }
 
     pub fn ext_view_drawn_with_for_test(&self) -> u32 {
@@ -975,5 +1083,34 @@ impl Workbench {
 
     pub fn focus_ext_view_for_test(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_ext_view(id, window, cx);
+    }
+
+    /// What the host keeps by path for view `id`: the tables with a Shift+click anchor, and the selects whose bounds it
+    /// remembers.
+    pub fn ext_view_kept_for_test(&self, id: &str) -> (Vec<String>, Vec<String>) {
+        let join = |p: &KeyPath| p.iter().map(Key::as_str).collect::<Vec<_>>().join("/");
+        let anchors = self.ext_view(id).map(|h| h.anchor.keys().map(join).collect()).unwrap_or_default();
+        let selects = self.cfg.exts.views.select_bounds.borrow().keys().filter(|(v, _)| v == id).map(|(_, p)| join(p)).collect();
+        (anchors, selects)
+    }
+
+    /// The text field the host keeps for the text input at `path`.
+    pub fn ext_view_field_for_test(&self, id: &str, path: &[&str]) -> Option<Entity<TextField>> {
+        let path: KeyPath = path.iter().map(|k| Key::from(*k)).collect();
+        self.ext_view(id)?.fields.get(&path).map(|(f, _)| f.clone())
+    }
+
+    /// How the Button arm draws a button of `tone`: (fill, label, hover fill, inner ring, outer ring).
+    pub fn ext_view_button_look_for_test(p: &Palette, tone: ext_ui::Tone, selected: bool) -> (u32, u32, u32, u32, Option<u32>) {
+        let l = super::ext_ui_glue::button_look(tone, selected, p);
+        (l.bg, l.fg, l.hover, l.ring.inner, l.ring.outer)
+    }
+
+    pub fn ext_view_focus_ring_width_for_test() -> f32 {
+        super::ext_ui_glue::FOCUS_RING_WIDTH
+    }
+
+    pub fn ext_view_badge_text_size_for_test() -> f32 {
+        super::ext_ui_glue::BADGE_TEXT.0
     }
 }

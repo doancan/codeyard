@@ -17,13 +17,13 @@ export interface ElementProps {
   heading: { text: string; level: 1 | 2 | 3 };
   icon: { icon: string; tone?: Tone; label?: string | null };
   image: { alt: string; source: { bytes: string } | { url: string } };
-  button: { label: string; icon?: string | null; tone?: Tone; disabled?: boolean };
-  "text-input": { label: string; placeholder?: string; value?: string; multiline?: boolean; disabled?: boolean };
-  checkbox: { label: string; checked?: boolean; disabled?: boolean };
-  select: { label: string; options: { key: string; label: string }[]; selected?: string | null; disabled?: boolean };
+  button: { label: string; icon?: string | null; tone?: Tone; disabled?: boolean; hint?: string | null; selected?: boolean };
+  "text-input": { label: string; placeholder?: string; value?: string; multiline?: boolean; disabled?: boolean; hint?: string | null };
+  checkbox: { label: string; checked?: boolean; disabled?: boolean; hint?: string | null };
+  select: { label: string; options: { key: string; label: string }[]; selected?: string | null; disabled?: boolean; hint?: string | null };
   list: { label: string; selection?: Selection };
   tree: { label: string; description?: string | null; icon?: string | null; more?: string | null; selection?: Selection };
-  table: { label: string; columns: string[]; selection?: Selection };
+  table: { label: string; columns: string[]; selection?: Selection; "row-actions"?: { key: string; label: string }[] };
   badge: { text: string; tone?: Tone };
   progress: { label: string; percent?: number | null };
   markdown: { source: string };
@@ -236,6 +236,20 @@ export const VIEW_SCHEMA: ViewSchema = {
           "required": false,
           "type": "bool",
           "what": "disabled"
+        },
+        {
+          "name": "hint",
+          "nullable": true,
+          "required": false,
+          "type": "hint",
+          "what": "the hint"
+        },
+        {
+          "name": "selected",
+          "nullable": false,
+          "required": false,
+          "type": "bool",
+          "what": "selected"
         }
       ],
       "rows": false
@@ -279,6 +293,13 @@ export const VIEW_SCHEMA: ViewSchema = {
           "required": false,
           "type": "bool",
           "what": "disabled"
+        },
+        {
+          "name": "hint",
+          "nullable": true,
+          "required": false,
+          "type": "hint",
+          "what": "the hint"
         }
       ],
       "rows": false
@@ -308,6 +329,13 @@ export const VIEW_SCHEMA: ViewSchema = {
           "required": false,
           "type": "bool",
           "what": "disabled"
+        },
+        {
+          "name": "hint",
+          "nullable": true,
+          "required": false,
+          "type": "hint",
+          "what": "the hint"
         }
       ],
       "rows": false
@@ -344,6 +372,13 @@ export const VIEW_SCHEMA: ViewSchema = {
           "required": false,
           "type": "bool",
           "what": "disabled"
+        },
+        {
+          "name": "hint",
+          "nullable": true,
+          "required": false,
+          "type": "hint",
+          "what": "the hint"
         }
       ],
       "rows": false
@@ -438,6 +473,13 @@ export const VIEW_SCHEMA: ViewSchema = {
           "required": false,
           "type": "selection",
           "what": "the selection"
+        },
+        {
+          "name": "row-actions",
+          "nullable": false,
+          "required": false,
+          "type": "row-actions",
+          "what": "a row action"
         }
       ],
       "rows": true
@@ -678,6 +720,9 @@ export const VIEW_SCHEMA: ViewSchema = {
     }
   ],
   "events": {
+    "cancel": [
+      "path"
+    ],
     "change": [
       "path",
       "value"
@@ -692,6 +737,11 @@ export const VIEW_SCHEMA: ViewSchema = {
     ],
     "link": [
       "path"
+    ],
+    "row-action": [
+      "path",
+      "action",
+      "rows"
     ],
     "select": [
       "path",
@@ -717,12 +767,14 @@ export const VIEW_SCHEMA: ViewSchema = {
     "columns": 32,
     "depth": 32,
     "documentBytes": 65536,
+    "hintLen": 300,
     "iconLen": 40,
     "imageBytes": 1048576,
     "keyLen": 128,
     "labelLen": 256,
     "nodes": 50000,
     "problems": 100,
+    "rowActions": 20,
     "rowsPerPage": 10000,
     "spaceMax": 4,
     "textLen": 4096,

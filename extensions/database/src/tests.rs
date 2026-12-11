@@ -2,6 +2,8 @@ use codeyard_extension_test::{Call, MockHost, ProcessFixture};
 
 use super::*;
 
+mod actions;
+
 const PROGRAM: &str = "./bin/database-driver";
 const ROW_CHANGE_RECEIPT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -782,6 +784,119 @@ fn table_browser_fixture(response: Value) -> MockHost {
     host
 }
 
+fn grid_table_key(node: &Value) -> Option<String> {
+    if let Some(key) = node["key"].as_str().filter(|key| key.starts_with("grid-")) {
+        return Some(key.to_owned());
+    }
+    node["children"].as_array()?.iter().find_map(grid_table_key)
+}
+
+fn rendered_table_key(host: &MockHost) -> String {
+    grid_table_key(&host.render(VIEW).unwrap()).expect("a grid table is on screen")
+}
+
+fn keyed_rows(values: &[&str]) -> Value {
+    let rows: Vec<Value> = values.iter().map(|value| json!([{"kind":"text","text":value}, {"kind":"text","text":"v"}])).collect();
+    json!({ "columns": ["id", "amount"], "rows": rows, "more_rows": false, "hidden_columns": 0 })
+}
+
+fn two_object_fixture(rows: &[&str]) -> MockHost {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"},{"schema":"","name":"receipts","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":keyed_rows(rows)}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host
+}
+
+fn next_data(host: &MockHost, grid: Value) {
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"grid":grid}).to_string().into_bytes()));
+}
+
+fn selected_data(_host: &MockHost) -> Vec<usize> {
+    workspace(|workspace| workspace.selected_data_rows.clone()).unwrap()
+}
+
+#[test]
+fn refreshing_the_same_object_keeps_the_table_key() {
+    let host = two_object_fixture(&["a", "b", "c"]);
+    let key = rendered_table_key(&host);
+    select_rows(&host, &key, &["0", "2"]);
+    assert_eq!(selected_data(&host), [0, 2]);
+
+    next_data(&host, keyed_rows(&["a", "b", "c"]));
+    click(&host, "refresh");
+    assert_eq!(rendered_table_key(&host), key, "identical rows keep the table");
+    assert_eq!(selected_data(&host), [0, 2]);
+    select_rows(&host, &key, &["1"]);
+    assert_eq!(selected_data(&host), [1], "the kept key still accepts selection");
+
+    let mut paged = keyed_rows(&["x", "y"]);
+    paged["more_rows"] = json!(true);
+    next_data(&host, paged);
+    select_row(&host, "database-objects", "object-1");
+    let other = rendered_table_key(&host);
+    assert_ne!(other, key, "another object is another table");
+    assert!(selected_data(&host).is_empty());
+
+    next_data(&host, keyed_rows(&["z"]));
+    click(&host, "next");
+    assert_ne!(rendered_table_key(&host), other, "another page is another table");
+}
+
+#[test]
+fn a_refresh_that_moves_or_removes_selected_rows_resets_the_table() {
+    for rows in [&["a", "x", "b"][..], &["a"][..]] {
+        let host = two_object_fixture(&["a", "b", "c"]);
+        let key = rendered_table_key(&host);
+        select_row(&host, &key, "1");
+        assert_eq!(workspace(|workspace| workspace.row), Some(Some(1)));
+        next_data(&host, keyed_rows(rows));
+        click(&host, "refresh");
+        assert_ne!(rendered_table_key(&host), key, "{rows:?}");
+        assert!(selected_data(&host).is_empty());
+        assert_eq!(workspace(|workspace| workspace.row), Some(None));
+    }
+}
+
+#[test]
+fn a_refresh_that_hides_a_selected_row_behind_the_find_resets_the_table() {
+    let host = two_object_fixture(&["apple", "banana", "avocado"]);
+    click(&host, "toggle-data-find");
+    let find = workspace(|workspace| workspace.data_find_key()).unwrap();
+    change_text(&host, &find, "a");
+    let key = rendered_table_key(&host);
+    select_rows(&host, &key, &["0", "2"]);
+    assert_eq!(selected_data(&host), [0, 2]);
+    next_data(&host, keyed_rows(&["apple", "banana", "avocado"]));
+    click(&host, "refresh");
+    assert_eq!(rendered_table_key(&host), key);
+    assert_eq!(selected_data(&host), [0, 2]);
+
+    let key = rendered_table_key(&host);
+    next_data(&host, keyed_rows(&["pear", "banana", "avocado"]));
+    click(&host, "refresh");
+    assert_ne!(rendered_table_key(&host), key, "row 0 no longer matches the find");
+    assert!(selected_data(&host).is_empty());
+    assert_eq!(workspace(|workspace| workspace.row), Some(None));
+}
+
+#[test]
+fn a_selection_made_while_the_grid_refreshes_resets_the_table() {
+    let host = two_object_fixture(&["a", "b", "c"]);
+    let key = rendered_table_key(&host);
+    select_row(&host, &key, "0");
+    SESSION.with(|session| session.borrow_mut().busy = true);
+    select_row(&host, &key, "2");
+    SESSION.with(|session| session.borrow_mut().busy = false);
+    assert_eq!(selected_data(&host), [0], "the event during the refresh is not recorded");
+    next_data(&host, keyed_rows(&["a", "b", "c"]));
+    click(&host, "refresh");
+    assert_ne!(rendered_table_key(&host), key, "the host selection no longer matches, so the table is re-created");
+    assert!(selected_data(&host).is_empty());
+}
+
 #[test]
 fn connection_access_requires_confirmation_and_preserves_the_current_table() {
     let host = table_browser_fixture(json!({"grid":grid("keep the current preview")}));
@@ -832,9 +947,11 @@ fn connection_access_keeps_an_unstaged_insert_draft() {
 #[test]
 fn connection_access_explains_saved_read_only_policies_without_offering_writes() {
     let host = server_table_fixture(json!({"grid":grid("42")}));
-    for (environment, reason) in
-        [(None, "The saved profile is read-only."), (Some(2), "Production profiles are always read-only."), (Some(3), "Unclassified profiles are read-only.")]
-    {
+    for (environment, reason) in [
+        (None, "The saved connection is read-only."),
+        (Some(2), "Production connections are always read-only."),
+        (Some(3), "Unclassified connections are read-only."),
+    ] {
         if let Some(environment) = environment {
             click(&host, "disconnect");
             host.answer_pick(&[0]).answer_pick(&[2]).answer_pick(&[environment]);
@@ -1518,7 +1635,7 @@ fn data_find_filters_the_visible_page_and_keeps_server_requests_unchanged() {
     host.answer_pick(&[1]).answer_pick(&[5]).answer_input("10");
     click(&host, "add-filter");
     let filters = json!([{"column":"amount","operator":"greater_than","term":"10"}]);
-    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     let old_grid = grid_key();
     select_row(&host, &old_grid, "2");
     let before = spawn_count(&host);
@@ -1593,7 +1710,7 @@ fn data_find_row_pickers_target_matching_physical_rows() {
     click(&host, "back-from-inspection");
     host.answer_pick(&[1]);
     click(&host, "enable-edits");
-    let grid_key = format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid_key = format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     select_row(&host, &grid_key, "2");
     for (action, title) in [("update-multiple-rows", "Choose rows to stage for editing"), ("delete-multiple-rows", "Choose rows to stage for deletion")] {
         let before = host.calls().len();
@@ -1631,7 +1748,7 @@ fn data_multi_selection_copies_and_saves_visible_columns_in_page_order() {
     }}));
     host.answer_pick(&[1, 0]);
     click(&host, "choose-columns");
-    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid_key = || format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     let old_grid = grid_key();
     assert!(rendered(&host).contains(r#""selection":"many""#));
     let copy = "Copy selected rows as CSV";
@@ -2068,7 +2185,7 @@ fn opens_a_workspace_database_and_runs_the_active_sql_selection() {
     host.activate::<DatabaseManager>().unwrap();
     click(&host, "open-file");
     let output = rendered(&host);
-    assert!(output.contains("Rows 1–1") && output.contains("Database objects") && output.contains("Schema…"), "{output}");
+    assert!(output.contains("Rows 1–1") && output.contains("Database objects") && output.contains(r#""label":"Schema""#), "{output}");
 
     host.active_document("scratch.sql", "sql", "SELECT 1;\nSELECT\n  sum(amount)\nFROM orders;")
         .selections(&[Range::new(Position::new(1, 0), Position::new(3, 12))]);
@@ -2578,7 +2695,7 @@ fn changing_a_parked_server_in_another_window_preserves_the_active_sqlite_draft(
     assert_eq!(connection_scope(&host).as_deref(), Some(sqlite_scope.as_str()));
     let output = rendered(&host);
     assert!(output.contains("orders.db") && output.contains("SELECT 'keep SQLite draft'"), "{output}");
-    assert!(output.contains("This connection profile changed or was removed"), "{output}");
+    assert!(output.contains("This saved connection changed or was removed"), "{output}");
     assert!(host.calls()[before_switch..].iter().all(|call| !matches!(call, Call::SecretGet(_) | Call::Spawn(_))));
 }
 
@@ -7067,7 +7184,7 @@ fn stages_sql_and_applies_only_after_confirmation() {
     host.answer_pick(&[1]);
     driver_response(&host, "apply", json!({}));
     click(&host, "apply");
-    assert!(rendered(&host).contains("Applied 1 staged edits"));
+    assert!(rendered(&host).contains("Applied 1 staged change."));
     let request = last_driver_request(&host, "apply");
     assert_eq!(request["changes"][0]["kind"], "update");
     assert_eq!(request["changes"][0]["original"]["note"], json!({"kind":"text","text":"independent field"}));
@@ -7127,7 +7244,7 @@ fn assert_staged_row_requires_review_and_confirmation(host: &MockHost, sql: &str
     assert_eq!(&applied["changes"], change);
     assert_eq!(applied["reviewed_change_digest"], ROW_CHANGE_RECEIPT);
     let output = rendered(host);
-    assert!(output.contains("Applied 1 staged edits") && !output.contains("Review (1)"), "{output}");
+    assert!(output.contains("Applied 1 staged change.") && !output.contains("Review (1)"), "{output}");
 }
 
 #[test]
@@ -7180,6 +7297,7 @@ fn row_apply_blocks_retry_after_an_unknown_commit_until_discard() {
             assert!(output.contains("Commit outcome unknown") && output.contains(sql), "{case}: {output}");
         }
 
+        host.answer_pick(&[1]);
         click(&host, "discard");
         let output = rendered(&host);
         assert!(output.contains("Rows 1–1") && !output.contains("Review (1)") && !output.contains("Commit outcome unknown"), "{case}: {output}");
@@ -7213,6 +7331,58 @@ fn staged_batch_fixture() -> (MockHost, Value) {
     .expect("connected table");
     click(&host, "review-edits");
     (host, changes)
+}
+
+#[test]
+fn discarding_changes_asks_first_and_keeps_them_on_cancel() {
+    let (host, _) = staged_batch_fixture();
+    let staged = || workspace(|workspace| workspace.changes.len()).unwrap();
+    assert_eq!(staged(), 2);
+    host.answer_pick(&[0]);
+    click(&host, "discard");
+    assert_eq!(staged(), 2);
+    assert!(rendered(&host).contains("Staged changes (2)"));
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { items, options }
+        if options.title.as_deref() == Some("Discard 2 staged changes?") && items.last().map(|item| item.label.as_str()) == Some("Discard Changes"))));
+    host.answer_pick(&[1]);
+    click(&host, "discard");
+    assert_eq!(staged(), 0);
+    assert!(!rendered(&host).contains("Staged changes"));
+}
+
+#[test]
+fn discarding_one_change_uses_the_singular() {
+    let (host, changes) = staged_batch_fixture();
+    workspace(|workspace| workspace.changes = serde_json::from_value(json!([changes[0]])).unwrap());
+    host.answer_pick(&[0]);
+    click(&host, "discard");
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { options, .. } if options.title.as_deref() == Some("Discard 1 staged change?"))));
+}
+
+#[test]
+fn discarding_a_row_draft_asks_first() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"},{"schema":"","name":"archive","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":grid("42")}));
+    insert_columns_fixture(&host);
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "enable-edits");
+    host.answer_pick(&[2]).answer_pick(&[0]).answer_input("84").answer_pick(&[]);
+    click(&host, "insert-row");
+    click(&host, "refresh");
+    assert_eq!(inspect_amount_insert_prefill(&host).as_deref(), Some("84"));
+
+    host.answer_pick(&[0]);
+    click(&host, "discard-insert-draft");
+    assert_eq!(inspect_amount_insert_prefill(&host).as_deref(), Some("84"));
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { items, options }
+        if options.title.as_deref() == Some("Discard this row draft?") && items.last().map(|item| item.label.as_str()) == Some("Discard Draft"))));
+    host.answer_pick(&[1]);
+    click(&host, "discard-insert-draft");
+    assert_eq!(inspect_amount_insert_prefill(&host), None);
 }
 
 #[test]
@@ -7341,7 +7511,7 @@ fn duplicate_row_seeds_only_fresh_writable_values_and_uses_insert_review() {
         "rows":[cells(cached),cells(["2","another row","","","","",""])],
         "more_rows":false,"hidden_columns":0
     }}));
-    let grid = format!("grid-{}", SESSION.with(|session| session.borrow().grid_epoch));
+    let grid = format!("grid-{}", SESSION.with(|session| session.borrow().table_key));
     let before = spawn_count(&host);
     select_row(&host, &grid, "0");
     click(&host, "duplicate-row");
@@ -7493,6 +7663,7 @@ fn insert_drafts_follow_their_table_through_refresh_navigation_and_discard() {
     assert_eq!(inspect_amount_insert_prefill(&host).as_deref(), Some("84"));
 
     let before = spawn_count(&host);
+    host.answer_pick(&[1]);
     click(&host, "discard-insert-draft");
     assert_eq!(spawn_count(&host), before);
     assert_eq!(inspect_amount_insert_prefill(&host), None);
@@ -7532,7 +7703,7 @@ fn staged_update_on_multi_row_page(third_kind: &str) -> (MockHost, Value, Value)
                 [{"kind":"text","text":"3"},{"kind":third_kind,"text":"74"}]],
         "more_rows":false,"hidden_columns":0
     }}));
-    assert!(!data_action_labels(&host).iter().any(|label| label == "Delete multiple rows…"));
+    assert!(!data_action_labels(&host).iter().any(|label| label == "Rows: Delete multiple rows…"));
     host.answer_pick(&[1]);
     click(&host, "enable-edits");
     let epoch = SESSION.with(|session| session.borrow().grid_epoch);
@@ -7559,7 +7730,7 @@ fn stages_multiple_deletes_in_page_order_in_one_plan_and_applies_only_after_revi
     click(&host, "edit-row");
     click(&host, "delete-row");
     assert!(host.calls()[before_single..].iter().all(|call| !matches!(call, Call::QuickPick { .. } | Call::Spawn(_))));
-    let action = data_action_labels(&host).iter().position(|label| label == "Delete multiple rows…").expect("multiple visible editable rows");
+    let action = data_action_labels(&host).iter().position(|label| label == "Rows: Delete multiple rows…").expect("multiple visible editable rows");
     let action = u32::try_from(action).unwrap();
     let before = host.calls().len();
     host.answer_pick(&[]);
@@ -7607,7 +7778,7 @@ fn stages_multiple_deletes_in_page_order_in_one_plan_and_applies_only_after_revi
     assert_eq!(applied["object"], planned["object"]);
     assert_eq!(applied["changes"], planned["changes"]);
     assert_eq!(applied["reviewed_change_digest"], digest);
-    assert!(rendered(&host).contains("Applied 3 staged edits"));
+    assert!(rendered(&host).contains("Applied 3 staged changes."));
 }
 
 #[test]
@@ -7800,7 +7971,7 @@ fn multiple_row_update_blocks_invalid_preview_and_unavailable_null() {
     let before = host.calls().len();
     host.answer_pick(&[0, 2]);
     click(&host, "update-multiple-rows");
-    assert!(rendered(&host).contains("Bulk edits require a complete primary key for every selected row."));
+    assert!(rendered(&host).contains("Changing several rows needs a complete primary key for every selected row."));
     let calls = host.calls();
     assert!(calls[before..].iter().all(|call| !matches!(call, Call::Spawn(command) if command.args != ["columns"])));
     assert!(calls[before..].iter().all(|call| !matches!(call, Call::InputBox(_))));
@@ -8716,4 +8887,415 @@ fn verified_sqlite_backup_is_unavailable_for_server_connections() {
     click(&host, "backup-sqlite-verified");
     assert!(host.calls()[before..].iter().all(|call| !matches!(call, Call::QuickPick { .. } | Call::InputBox(_) | Call::Spawn(_))));
     assert!(!rendered(&host).contains("Verified SQLite backup saved"));
+}
+
+#[test]
+fn an_empty_database_shows_an_empty_state_not_a_blank_pane() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[]}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    let output = rendered(&host);
+    assert!(output.contains("No tables or views"), "{output}");
+    assert!(output.contains("Run SQL to create one, or open another database."), "{output}");
+}
+
+#[test]
+fn a_failed_data_load_shows_the_error_and_retry() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"}]}));
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"error":"Initial table is unavailable."}).to_string().into_bytes()));
+    driver_response(&host, "data", json!({"grid":grid("recovered")}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    let output = rendered(&host);
+    assert!(output.contains("Initial table is unavailable."), "{output}");
+    assert!(output.contains("Couldn't load data"), "{output}");
+    assert!(output.contains(r#""key":"retry-data""#) && output.contains(r#""label":"Retry""#), "{output}");
+
+    click(&host, "retry-data");
+    let output = rendered(&host);
+    assert!(output.contains("recovered") && !output.contains("Couldn't load data"), "{output}");
+}
+
+fn staged_update_fixture(api_version: Option<&str>) -> MockHost {
+    let host = MockHost::new();
+    if let Some(version) = api_version {
+        host.api_version(version);
+    }
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":grid("42")}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "enable-edits");
+    let epoch = SESSION.with(|session| session.borrow().grid_epoch);
+    select_row(&host, &format!("grid-{epoch}"), "0");
+    driver_response(
+        &host,
+        "plan",
+        json!({"updates":[{"sql":"UPDATE orders SET amount = ? WHERE id = ?","args":["84","1"],"guard":amount_update_guard()}],"change_digest":ROW_CHANGE_RECEIPT}),
+    );
+    host.answer_pick(&[0]).answer_pick(&[0]).answer_input("84");
+    click(&host, "edit-row");
+    host
+}
+
+#[test]
+fn staged_changes_show_why_browsing_is_locked() {
+    let host = staged_update_fixture(None);
+    let output = rendered(&host);
+    assert!(output.contains("1 staged change. Apply or discard it to browse other tables."), "{output}");
+    assert!(output.contains(r#""tone":"warning""#), "{output}");
+    assert!(output.contains(r#""hint":"Apply or discard the staged changes first.""#), "{output}");
+}
+
+#[test]
+fn an_older_host_gets_the_lock_banner_without_hints() {
+    let host = staged_update_fixture(Some("1.3.0"));
+    let output = rendered(&host);
+    assert!(output.contains("1 staged change. Apply or discard it to browse other tables."), "{output}");
+    assert!(!output.contains(r#""hint""#), "{output}");
+}
+
+#[test]
+fn a_pending_import_says_how_to_continue() {
+    let host = MockHost::new();
+    host.file("archive.db", Vec::new()).file("orders.db", Vec::new()).file("incoming.csv", b"id,amount\n1,42\n".to_vec()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":grid("42")}));
+    driver_response(
+        &host,
+        "preview-import-csv",
+        json!({"transfer":{"rows":1, "fields":["id","amount"], "digest":"fixture-reviewed-hash", "preview":grid("42")}}),
+    );
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "enable-edits");
+    host.answer_pick(&[0]);
+    click(&host, "preview-import-csv");
+    assert!(rendered(&host).contains("Finish or cancel the import to continue."));
+}
+
+#[test]
+fn change_review_rows_describe_each_change() {
+    use crate::change_review::{ReviewRow, rows};
+    let text = |text: &str| Cell { kind: CellKind::Text, text: text.into() };
+    let original: std::collections::BTreeMap<_, _> = [("id".to_owned(), text("7")), ("name".to_owned(), text("Ann"))].into();
+    let update = Change::Update { column: "name".into(), original: original.clone(), replacement: text("Anna") };
+    let row = |op, column: &str, old: &str, new: &str| ReviewRow { op, key: "id=7".into(), column: column.into(), old: old.into(), new: new.into() };
+    assert_eq!(rows(std::slice::from_ref(&update)), [row("Update", "name", "Ann", "Anna")]);
+    let two =
+        rows(&[update, Change::Update { column: "name".into(), original: original.clone(), replacement: Cell { kind: CellKind::Null, text: String::new() } }]);
+    assert_eq!(two[1].new, "NULL");
+    let deleted = rows(&[Change::Delete { original }]);
+    assert_eq!((deleted[0].op, deleted[0].key.as_str(), deleted[0].old.as_str()), ("Delete", "id=7", "id=7, name=Ann"));
+    let inserted = rows(&[Change::Insert { values: [("name".to_owned(), text("Bo"))].into() }]);
+    assert_eq!((inserted[0].op, inserted[0].column.as_str(), inserted[0].new.as_str()), ("Insert", "name", "Bo"));
+}
+
+#[test]
+fn the_review_shows_readable_rows_above_the_sql() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    let output = rendered(&host);
+    let table = output.find("review-rows").expect("a change table");
+    let sql = output.find("UPDATE orders SET amount").expect("the SQL");
+    assert!(table < sql && output.contains(r#""Update""#) && output.contains("id=1") && output.contains("42") && output.contains("84"), "{output}");
+    assert!(output.contains(r#""SQL""#), "{output}");
+}
+
+fn fail_next_data_load(host: &MockHost) {
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"error":"Table is unavailable."}).to_string().into_bytes()));
+}
+
+#[test]
+fn retry_reloads_the_data_while_changes_stay_staged() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    fail_next_data_load(&host);
+    click(&host, "data");
+    let output = rendered(&host);
+    assert!(output.contains("Couldn't load data") && output.contains(r#""key":"retry-data""#), "{output}");
+    assert!(output.contains("1 staged change."), "{output}");
+
+    click(&host, "retry-data");
+    let output = rendered(&host);
+    assert!(!output.contains("Couldn't load data") && output.contains("42"), "{output}");
+    assert!(output.contains("1 staged change.") && output.contains("Review (1)"), "{output}");
+}
+
+#[test]
+fn a_failed_refresh_of_the_same_rows_keeps_them_and_shows_the_error() {
+    let host = table_browser_fixture(json!({"grid":grid("kept row")}));
+    fail_next_data_load(&host);
+    click(&host, "refresh");
+    let output = rendered(&host);
+    assert!(output.contains("kept row") && output.contains("Table is unavailable."), "{output}");
+    assert!(!output.contains("Couldn't load data"), "{output}");
+}
+
+fn find_node<'a>(node: &'a Value, matches: &dyn Fn(&Value) -> bool) -> Option<&'a Value> {
+    if matches(node) {
+        return Some(node);
+    }
+    node["children"].as_array()?.iter().find_map(|child| find_node(child, matches))
+}
+
+fn table_cells(host: &MockHost) -> Vec<Value> {
+    let tree = host.render(VIEW).unwrap();
+    let table = find_node(&tree, &|node| node["key"].as_str().is_some_and(|key| key.starts_with("grid-"))).expect("a grid table").clone();
+    table["children"].as_array().unwrap().iter().flat_map(|row| row["children"].as_array().unwrap().clone()).collect()
+}
+
+fn busy_starts() -> usize {
+    SESSION.with(|session| session.borrow().busy_starts)
+}
+
+fn set_error(message: &str) {
+    SESSION.with(|session| session.borrow_mut().error = Some(message.into()));
+}
+
+fn shown_error() -> Option<String> {
+    SESSION.with(|session| session.borrow().error.clone())
+}
+
+#[test]
+fn a_picker_does_not_show_busy_or_clear_the_error() {
+    let host = staged_update_fixture(None);
+    set_error("An earlier failure.");
+    let starts = busy_starts();
+    host.answer_pick(&[0]);
+    click(&host, "discard");
+    assert!(host.calls().iter().any(|call| matches!(call, Call::QuickPick { options, .. } if options.title.as_deref() == Some("Discard 1 staged change?"))));
+    assert_eq!(busy_starts(), starts, "busy never starts while only a picker is open");
+    assert_eq!(shown_error().as_deref(), Some("An earlier failure."));
+    assert!(rendered(&host).contains("An earlier failure."));
+    assert_eq!(workspace(|workspace| workspace.changes.len()), Some(1));
+
+    host.answer_pick(&[]);
+    click(&host, "data-actions");
+    assert_eq!(busy_starts(), starts, "a dismissed action menu runs nothing");
+    assert_eq!(shown_error().as_deref(), Some("An earlier failure."));
+    click(&host, "review-edits");
+    click(&host, "refresh-change-plan");
+    assert_eq!(busy_starts(), starts + 1, "a request shows busy");
+    assert_eq!(shown_error(), None, "and clears the earlier error as it starts");
+}
+
+#[test]
+fn a_second_click_while_a_picker_is_open_is_ignored() {
+    let host = table_browser_fixture(json!({"grid":grid("first")}));
+    let spawns = spawn_count(&host);
+    let picks = host.calls().iter().filter(|call| matches!(call, Call::QuickPick { .. })).count();
+    SESSION.with(|session| session.borrow_mut().acting = true);
+    click(&host, "refresh");
+    click(&host, "data-actions");
+    SESSION.with(|session| session.borrow_mut().acting = false);
+    assert_eq!(spawn_count(&host), spawns, "no request runs while another click is still being handled");
+    assert_eq!(host.calls().iter().filter(|call| matches!(call, Call::QuickPick { .. })).count(), picks);
+}
+
+#[test]
+fn a_selection_while_a_picker_is_open_is_recorded() {
+    let host = two_object_fixture(&["a", "b", "c"]);
+    let key = rendered_table_key(&host);
+    SESSION.with(|session| session.borrow_mut().acting = true);
+    select_row(&host, &key, "1");
+    SESSION.with(|session| session.borrow_mut().acting = false);
+    assert_eq!(selected_data(&host), [1]);
+    assert_eq!(workspace(|workspace| workspace.selection_dropped), Some(false));
+    next_data(&host, keyed_rows(&["a", "b", "c"]));
+    click(&host, "refresh");
+    assert_eq!(rendered_table_key(&host), key, "the selection the host shows was recorded, so the refresh keeps the table");
+}
+
+#[test]
+fn an_error_stays_until_dismissed_or_the_next_operation_runs() {
+    let host = table_browser_fixture(json!({"grid":grid("kept row")}));
+    fail_next_data_load(&host);
+    click(&host, "refresh");
+    assert_eq!(shown_error().as_deref(), Some("Table is unavailable."));
+    click(&host, "toggle-data-find");
+    assert_eq!(shown_error().as_deref(), Some("Table is unavailable."), "an action that runs nothing keeps the error");
+    let output = rendered(&host);
+    assert!(output.contains(r#""key":"dismiss-error""#), "{output}");
+
+    click(&host, "dismiss-error");
+    let output = rendered(&host);
+    assert!(!output.contains("Table is unavailable.") && !output.contains("dismiss-error"), "{output}");
+    assert!(output.contains("kept row"), "{output}");
+
+    fail_next_data_load(&host);
+    click(&host, "refresh");
+    assert_eq!(shown_error().as_deref(), Some("Table is unavailable."));
+    click(&host, "refresh");
+    assert_eq!(shown_error(), None, "the next operation clears the error when it starts");
+    assert!(rendered(&host).contains("kept row"));
+}
+
+#[test]
+fn dismissing_a_load_error_keeps_retry() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    fail_next_data_load(&host);
+    click(&host, "data");
+    click(&host, "dismiss-error");
+    let output = rendered(&host);
+    assert!(!output.contains("Table is unavailable."), "{output}");
+    assert!(output.contains("Couldn't load data") && output.contains(r#""key":"retry-data""#), "{output}");
+    assert!(!output.contains("The error is shown above."), "{output}");
+    click(&host, "retry-data");
+    assert!(!rendered(&host).contains("Couldn't load data"));
+}
+
+#[test]
+fn success_shows_a_check_icon_with_its_text() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    SESSION.with(|session| session.borrow_mut().status = Some("Copied 1 row.".into()));
+    let tree = host.render(VIEW).unwrap();
+    let status = find_node(&tree, &|node| {
+        node["element"]["row"].is_object()
+            && node["children"].as_array().is_some_and(|children| children.iter().any(|child| child["element"]["text"]["text"] == "Copied 1 row."))
+    })
+    .unwrap_or_else(|| panic!("no status row in {tree}"));
+    let children = status["children"].as_array().unwrap();
+    assert_eq!(children[0]["element"]["icon"]["icon"], "circle-check");
+    assert_eq!(children[0]["element"]["icon"]["tone"], "success");
+    assert_eq!(children[1]["element"]["text"]["tone"], "success");
+}
+
+#[test]
+fn progress_names_the_operation() {
+    assert_eq!(activity::progress_label("data"), "Loading rows…");
+    assert_eq!(activity::progress_label("query"), "Running query…");
+    assert_eq!(activity::progress_label("explain"), "Running query…");
+    assert_eq!(activity::progress_label("apply"), "Applying changes…");
+    assert_eq!(activity::progress_label("import-csv"), "Applying changes…");
+    assert_eq!(activity::progress_label("columns"), "Working…");
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.busy = true;
+        session.operation = "query";
+    });
+    let output = rendered(&host);
+    SESSION.with(|session| session.borrow_mut().busy = false);
+    assert!(output.contains(r#""label":"Running query…""#), "{output}");
+}
+
+#[test]
+fn cancel_shows_cancelling_at_once_and_disables_the_button() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    let control = query_control::QueryControl::default();
+    let start = |control: &query_control::QueryControl| {
+        SESSION.with(|session| {
+            let mut session = session.borrow_mut();
+            session.busy = true;
+            session.operation = "query";
+            session.active_query = Some((control.clone(), "Cancel query"));
+        });
+    };
+    start(&control);
+    let cancel_button = |host: &MockHost| {
+        let tree = host.render(VIEW).unwrap();
+        find_node(&tree, &|node| node["key"] == "cancel-query").map(|node| node["element"]["button"].clone())
+    };
+    let button = cancel_button(&host).expect("a cancel button while the query runs");
+    assert_eq!(button["label"], "Cancel query");
+    assert!(button.get("disabled").is_none_or(|disabled| disabled == false));
+
+    let invalidated = host.invalidated().len();
+    click(&host, "cancel-query");
+    assert!(host.invalidated().len() > invalidated, "the view redraws at once");
+    let button = cancel_button(&host).unwrap();
+    assert_eq!(button["label"], "Cancelling…");
+    assert_eq!(button["disabled"], true);
+    assert!(pin_cancelled(&control));
+
+    let control = query_control::QueryControl::default();
+    start(&control);
+    SESSION.with(|session| session.borrow_mut().cancelling = false);
+    host.view_event(VIEW, json!({"cancel":{"path":[]}})).unwrap();
+    assert!(pin_cancelled(&control), "Escape while a query runs cancels it");
+    assert_eq!(cancel_button(&host).unwrap()["label"], "Cancelling…");
+
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        session.busy = false;
+        session.active_query = None;
+        session.cancelling = false;
+    });
+    set_error("Keep me.");
+    host.view_event(VIEW, json!({"cancel":{"path":[]}})).unwrap();
+    assert_eq!(shown_error().as_deref(), Some("Keep me."), "Escape with nothing running does nothing");
+}
+
+fn pin_cancelled(control: &query_control::QueryControl) -> bool {
+    let mut work = std::pin::pin!(control.clone().run(std::future::pending::<Result<()>>()));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    matches!(work.as_mut().poll(&mut cx), std::task::Poll::Ready(Err(Error::Cancelled)))
+}
+
+#[test]
+fn null_empty_and_the_word_null_render_differently() {
+    let host = table_browser_fixture(json!({"grid":{
+        "columns":["a","b","c"],
+        "rows":[[{"kind":"null","text":""},{"kind":"text","text":""},{"kind":"text","text":"NULL"}]],
+        "more_rows":false,"hidden_columns":0
+    }}));
+    let cells = table_cells(&host);
+    let null = &cells[0];
+    assert!(null["element"]["row"].is_object(), "{null}");
+    let parts = null["children"].as_array().unwrap();
+    assert_eq!(parts[0]["element"]["icon"]["icon"], "circle-slash-2");
+    assert_eq!(parts[0]["element"]["icon"]["label"], "SQL NULL");
+    assert_eq!(parts[0]["element"]["icon"]["tone"], "muted");
+    assert_eq!(parts[1]["element"]["text"], json!({"text":"NULL","tone":"muted"}));
+    assert_eq!(cells[1]["element"]["text"], json!({"text":"‹empty›","tone":"muted"}));
+    assert_eq!(cells[2]["element"]["text"], json!({"text":"NULL"}));
+}
+
+#[test]
+fn an_empty_metadata_cell_is_not_marked_empty() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    driver_response(
+        &host,
+        "columns",
+        json!({"grid":{"columns":["name","default"],"rows":[[{"kind":"text","text":"id"},{"kind":"text","text":""}]],"more_rows":false,"hidden_columns":0}}),
+    );
+    host.answer_pick(&[0]);
+    click(&host, "schema-actions");
+    let cells = table_cells(&host);
+    assert_eq!(cells[0]["element"]["text"], json!({"text":"id"}));
+    assert_eq!(cells[1]["element"]["text"], json!({"text":""}), "an empty default means none, not an empty string");
+}
+
+#[test]
+fn an_earlier_success_goes_when_an_action_fails_before_any_request() {
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    SESSION.with(|session| session.borrow_mut().status = Some("Copied 3 rows.".into()));
+    host.answer_input("not a page");
+    click(&host, "jump-page");
+    assert!(shown_error().is_some_and(|error| error.contains("Enter a page number")), "{:?}", shown_error());
+    let output = rendered(&host);
+    assert!(!output.contains("Copied 3 rows.") && !output.contains("circle-check"), "{output}");
+}
+
+#[test]
+fn a_failed_reload_keeps_the_success_of_its_own_action() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    host.answer_pick(&[1]);
+    driver_response(&host, "apply", json!({}));
+    fail_next_data_load(&host);
+    click(&host, "apply");
+    let output = rendered(&host);
+    assert!(output.contains("Applied 1 staged change.") && output.contains("Table is unavailable."), "{output}");
 }

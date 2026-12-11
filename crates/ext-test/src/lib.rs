@@ -125,6 +125,13 @@ impl MockHost {
         self
     }
 
+    /// Report `version` (`"1.3.0"`) as the host's API version in `ctx.env()`, as an older Codeyard would. The default is
+    /// 1.4.0, the newest.
+    pub fn api_version(&self, version: &str) -> &Self {
+        self.state.borrow_mut().api_version = Some(version.to_owned());
+        self
+    }
+
     /// Switch back to the local workspace.
     pub fn local_workspace(&self) -> &Self {
         let mut state = self.state.borrow_mut();

@@ -276,6 +276,15 @@ impl ContextMenu {
         cx.emit(MenuEvent::Select(i));
     }
 
+    /// Highlight item `i` (an enabled one) as the keyboard would, e.g. the current option of a select.
+    pub fn highlight(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.items.get(i).is_some_and(|item| item.enabled) {
+            self.selected = Some(i);
+            self.scroll.scroll_to_item(i);
+            cx.notify();
+        }
+    }
+
     /// The next/previous enabled item (disabled ones are skipped).
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let n = self.items.len();
