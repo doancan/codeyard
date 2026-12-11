@@ -614,7 +614,7 @@ pub(crate) async fn import_template(ctx: &Context, template: &Template, check_sc
         return Ok(None);
     }
     check_scope()?;
-    let Some(mode) = choose_transport(ctx, &profile, TransportPolicy::Template).await? else { return Ok(None) };
+    let Some(mode) = choose_transport(ctx, &profile, TransportPolicy::Template, None).await? else { return Ok(None) };
     check_scope()?;
     if !apply_transport(ctx, &mut profile, mode).await? {
         return Ok(None);
@@ -1058,7 +1058,7 @@ fn set_environment(profile: &mut Profile, environment: Environment) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Transport {
     System,
     WorkspaceCa,
@@ -1073,7 +1073,8 @@ enum TransportPolicy {
     Template,
 }
 
-async fn choose_transport(ctx: &Context, profile: &Profile, policy: TransportPolicy) -> Result<Option<Transport>> {
+/// `previous` is shown chosen, for a step reopened with its earlier answer.
+async fn choose_transport(ctx: &Context, profile: &Profile, policy: TransportPolicy, previous: Option<Transport>) -> Result<Option<Transport>> {
     let mut choices =
         vec![(Transport::System, "Verify server using system certificates"), (Transport::WorkspaceCa, "Verify server using a workspace CA file…")];
     if !matches!(policy, TransportPolicy::Template)
@@ -1088,7 +1089,8 @@ async fn choose_transport(ctx: &Context, profile: &Profile, policy: TransportPol
             .extend([(Transport::ClientSystem, "Client certificate with system CA…"), (Transport::ClientWorkspaceCa, "Client certificate with workspace CA…")]);
     }
     let options = PickOptions { title: Some("Transport security".into()), ..Default::default() };
-    let index = ctx.quick_pick(choices.iter().map(|(_, label)| *label), options).await?;
+    let items = choices.iter().map(|&(mode, label)| PickItem { label: label.into(), detail: None, picked: previous == Some(mode) });
+    let index = ctx.quick_pick(items, options).await?;
     Ok(index.and_then(|index| choices.get(index)).map(|(mode, _)| *mode))
 }
 
@@ -1108,7 +1110,7 @@ async fn apply_transport(ctx: &Context, profile: &mut Profile, mode: Transport) 
 }
 
 async fn configure_transport(ctx: &Context, profile: &mut Profile) -> Result<bool> {
-    let Some(mode) = choose_transport(ctx, profile, TransportPolicy::Existing).await? else { return Ok(false) };
+    let Some(mode) = choose_transport(ctx, profile, TransportPolicy::Existing, None).await? else { return Ok(false) };
     apply_transport(ctx, profile, mode).await
 }
 

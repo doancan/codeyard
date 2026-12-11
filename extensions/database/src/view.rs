@@ -1,4 +1,4 @@
-use codeyard_extension::prelude::{Context, Tone, ui};
+use codeyard_extension::prelude::{Context, Platform, Tone, ui};
 
 use crate::driver::{Cell, CellKind, Change, Engine, Grid, Source};
 use crate::profiles::OrganizedProfile;
@@ -45,11 +45,21 @@ pub(crate) fn render(ctx: &Context, session: &Session, profiles: &[OrganizedProf
         let (noun, them) = if count == 1 { ("change", "it") } else { ("changes", "them") };
         ui::banner(format!("{count} staged {noun}. Apply or discard {them} to browse other tables.")).tone(Tone::Warning)
     }));
-    let contents = work_area(workspace, busy, session.table_key, session.failed.then_some(session.error.is_some()), api14);
+    let sql_placeholder = sql_placeholder(ctx.env().platform);
+    let contents = work_area(workspace, busy, session.table_key, session.failed.then_some(session.error.is_some()), api14, sql_placeholder);
     root.child(ui::split().child(navigator(ctx, workspace, busy)).child(contents)).into()
 }
 
 const LOCK_HINT: &str = "Apply or discard the staged changes first.";
+
+/// The SQL editor's own submit keys (Codeyard's code input): the platform decides the modifier's name.
+pub(crate) fn sql_placeholder(platform: Platform) -> &'static str {
+    if platform == Platform::Macos {
+        "SELECT * FROM … · Cmd+Enter to run, Cmd+Shift+Enter to run the statement at the cursor"
+    } else {
+        "SELECT * FROM … · Ctrl+Enter to run, Ctrl+Shift+Enter to run the statement at the cursor"
+    }
+}
 
 fn hint_button(button: ui::El<ui::kind::Button>, hint: Option<&str>) -> ui::El<ui::kind::Button> {
     match hint {
@@ -260,7 +270,7 @@ fn navigator(ctx: &Context, workspace: &Workspace, busy: bool) -> Column {
 }
 
 /// `failed` is `Some(error_shown)` after a failed action.
-fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: Option<bool>, api14: bool) -> Column {
+fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: Option<bool>, api14: bool, sql_placeholder: &str) -> Column {
     let object = workspace.object();
     let object_title = || object.map_or_else(|| "Database".into(), |object| label(&object.label()));
     let title = match workspace.pane {
@@ -301,7 +311,7 @@ fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: Option<bool>
     }
     root = root.child(actions).child(ui::divider());
     match workspace.pane {
-        Pane::Query => query_view(root, workspace, busy, epoch, api14),
+        Pane::Query => query_view(root, workspace, busy, epoch, api14, sql_placeholder),
         Pane::Review => review(root, workspace, busy),
         Pane::Inspector if let Some(inspection) = &workspace.inspection => crate::row_inspector::render(root, &inspection.details, inspection.selected, busy),
         Pane::Migration | Pane::MigrationSql => migration_view(root, workspace, busy, epoch),
@@ -478,7 +488,7 @@ fn feedback(mut root: Column, session: &Session) -> Column {
     root
 }
 
-fn query_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64, api14: bool) -> Column {
+fn query_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64, api14: bool, sql_placeholder: &str) -> Column {
     let workspace_tabs = &workspace.queries;
     let tab = workspace_tabs.active();
     let collapsed = tab.editor_collapsed && tab.result.is_some();
@@ -508,7 +518,7 @@ fn query_view(root: Column, workspace: &Workspace, busy: bool, epoch: u64, api14
                 .child(
                     ui::code_input(tab.editor_key(workspace.generation), "SQL statement")
                         .value(&tab.draft)
-                        .placeholder("SELECT * FROM …")
+                        .placeholder(sql_placeholder)
                         .suggestions(sql_suggestions(workspace)),
                 )
                 .children(workspace.completion_catalog.is_loading().then(|| ui::text("Loading schema suggestions…").tone(Tone::Muted)));

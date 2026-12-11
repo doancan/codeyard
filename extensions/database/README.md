@@ -163,7 +163,7 @@ cyx test
 cyx package
 ```
 
-Install the `codeyard.database-0.93.0-<workspace-target>.cyx` package for your workspace host from the Extensions view in a Codeyard build with the split navigator, code suggestions and Extension API 1.3. Use the updated Codeyard build to run SQL at the caret and for SQL editing shortcuts, selected SQL execution, function call insertion, the multi-select column picker and SQLite views on SSH workspaces. Codeyard asks for consent to read selected workspace files and run the bundled driver.
+Install the `codeyard.database-0.93.0-<workspace-target>.cyx` package for your workspace host from the Extensions view in a Codeyard build with the split navigator, code suggestions and Extension API 1.4 (the view's key bindings and row menus need it). Use the updated Codeyard build to run SQL at the caret and for SQL editing shortcuts, selected SQL execution, function call insertion, the multi-select column picker and SQLite views on SSH workspaces. Codeyard asks for consent to read selected workspace files and run the bundled driver.
 
 The packaging workflow checks x64 and Arm64 builds for macOS and Linux and attaches a SHA-256 checksum to each archive. The macOS driver targets macOS 13. Windows x64 archives are for driver validation while Codeyard’s Windows extension sandbox is gated. The native verification step exercises SQLite storage usage and generates and runs a filtered SELECT draft in an isolated workspace. Cross-built archives can be inspected with `verify-package.py --inspect-only`, which checks their structure, hashes and binary metadata. [Go 1.27 platform requirements](https://go.dev/doc/go1.27#darwin)
 

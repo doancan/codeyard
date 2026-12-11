@@ -4,8 +4,8 @@
 use codeyard_extension::prelude::*;
 
 use super::{
-    CredentialChange, Environment, TransportPolicy, apply_transport, choose_environment, choose_transport, cleanup_credentials, parse, persist_credential,
-    prompt_name, prompt_new_credential, set_environment,
+    CredentialChange, Environment, Transport, TransportPolicy, apply_transport, choose_environment, choose_transport, cleanup_credentials, parse,
+    persist_credential, prompt_name, prompt_new_credential, set_environment,
 };
 use crate::driver::{Engine, Profile};
 
@@ -30,6 +30,7 @@ pub(super) async fn add(ctx: &Context) -> Result<Option<Profile>> {
     let mut address: Option<String> = None;
     let mut name: Option<String> = None;
     let mut environment = Environment::default();
+    let mut transport: Option<Transport> = None;
     let mut step = Step::Engine;
     loop {
         step = match step {
@@ -70,10 +71,11 @@ pub(super) async fn add(ctx: &Context) -> Result<Option<Profile>> {
             Step::Transport => {
                 // Built again from the answers on every pass, so a choice made before going back does not linger.
                 let mut candidate = profile(engine, address.as_deref(), name.as_deref(), environment)?;
-                let Some(mode) = choose_transport(ctx, &candidate, TransportPolicy::New).await? else {
+                let Some(mode) = choose_transport(ctx, &candidate, TransportPolicy::New, transport).await? else {
                     step = Step::Environment;
                     continue;
                 };
+                transport = Some(mode);
                 if apply_transport(ctx, &mut candidate, mode).await?
                     && let Some(credential) = prompt_new_credential(ctx, &candidate).await?
                 {
@@ -102,28 +104,23 @@ async fn choose_engine(ctx: &Context, previous: Option<Engine>) -> Result<Option
 }
 
 /// The server, user and database as one line, with an example for the engine. Returns the text as typed with the profile it describes.
+/// Codeyard draws the prompt in the empty field, so the example is in the prompt as well as in `placeholder`.
 pub(super) async fn ask_address(ctx: &Context, engine: Engine, value: Option<String>) -> Result<Option<(String, Profile)>> {
     let port = if engine == Engine::Mysql { 3306 } else { 5432 };
-    let options = InputOptions {
-        prompt: Some("Server and database · user@host:port database".into()),
-        placeholder: Some(format!("user@db.example.com:{port} sales")),
-        value,
-        ..Default::default()
-    };
+    let example = format!("user@db.example.com:{port} sales");
+    let options = InputOptions { prompt: Some(format!("Server and database, such as {example}")), placeholder: Some(example), value, ..Default::default() };
     ask(ctx, options, |text| parse(text, engine)).await
 }
 
-/// Ask until `check` accepts the answer or the prompt is dismissed. A refused answer reopens the prompt with the reason in
-/// place of the question and the answer to fix.
+/// Ask until `check` accepts the answer or the prompt is dismissed. A refused answer reopens the prompt with the answer to
+/// fix and the reason as its prompt. Codeyard hides the prompt while the field has text, so the reason is also a notice.
 pub(super) async fn ask<T>(ctx: &Context, mut options: InputOptions, check: impl Fn(&str) -> Result<T>) -> Result<Option<(String, T)>> {
-    if options.title.is_none() {
-        options.title.clone_from(&options.prompt);
-    }
     loop {
         let Some(text) = ctx.input(options.clone()).await? else { return Ok(None) };
         match check(&text) {
             Ok(value) => return Ok(Some((text, value))),
             Err(Error::Invalid(problem)) => {
+                ctx.notice(&problem);
                 options.prompt = Some(problem);
                 options.value = Some(text);
             }
@@ -154,6 +151,12 @@ pub(super) fn address_problem(text: &str) -> Option<&'static str> {
     };
     if host.is_empty() {
         return Some(SERVER);
+    }
+    if server.contains('/') {
+        return Some(DATABASE);
+    }
+    if server.contains(['?', '#']) {
+        return None;
     }
     if port.is_some_and(|port| !port.bytes().all(|byte| byte.is_ascii_digit()) || !matches!(port.parse::<u16>(), Ok(1..))) {
         return Some(PORT);

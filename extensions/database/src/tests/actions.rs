@@ -271,6 +271,7 @@ fn connection_prompt_errors_name_the_wrong_part() {
     assert_eq!(error("db.example.com:5432 sales"), "Add the user before @.");
     assert_eq!(error("@db.example.com:5432 sales"), "Add the user before @.");
     assert_eq!(error("tester@ sales"), "Add the server after @.");
+    assert_eq!(error("tester@db.example.com:5432/sales"), "Add the database name after a space.");
     assert!(error("alice:password@localhost app").contains("password"));
     assert!(error("mysql://alice@localhost/app").starts_with("Use "));
     assert_eq!(profiles::parse("alice@[::1]:5544 analytics prod", driver::Engine::Postgres).unwrap().port, 5544);
@@ -289,6 +290,11 @@ fn connection_prompt_errors_name_the_wrong_part() {
         })
         .collect();
     assert_eq!(prompts[0].placeholder.as_deref(), Some("user@db.example.com:5432 sales"));
+    assert!(
+        prompts[0].prompt.as_deref().is_some_and(|prompt| prompt.ends_with("user@db.example.com:5432 sales")),
+        "Codeyard draws the prompt in the empty field"
+    );
+    assert!(host.notices().iter().any(|notice| notice == "Port must be a number from 1 to 65535."), "{:?}", host.notices());
     assert_eq!(prompts[1].prompt.as_deref(), Some("Port must be a number from 1 to 65535."), "the prompt reopens with the reason");
     assert_eq!(prompts[1].value.as_deref(), Some("tester@db.example.com:99999 sales"), "and the answer to fix");
     assert_eq!(prompts[2].value.as_deref(), Some("sales @ db.example.com"), "then the name step");
@@ -309,6 +315,8 @@ fn escape_on_a_later_prompt_keeps_earlier_answers() {
         .answer_input("Metrics again")
         .answer_pick(&[0])
         .answer_pick(&[0])
+        .dismiss_input() // Esc on the password
+        .answer_pick(&[0])
         .answer_input("password");
     click(&host, "add-profile");
     let prompts: Vec<_> = host
@@ -322,6 +330,16 @@ fn escape_on_a_later_prompt_keeps_earlier_answers() {
     assert_eq!(prompts[2].value.as_deref(), Some("reader@db.example.com:3306 metrics"), "Esc on the name reopens the address with it kept");
     assert_eq!(prompts[4].value.as_deref(), Some("Metrics"), "Esc on the environment reopens the name with it kept");
     assert_eq!(prompts.last().unwrap().value, None, "the password is never filled in");
+    let transports: Vec<_> = host
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::QuickPick { items, options } if options.title.as_deref() == Some("Transport security") => Some(items),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(transports.len(), 2, "Esc on the password goes back to the transport");
+    assert!(transports[1][0].picked && !transports[0][0].picked, "with the earlier choice marked");
     let catalog: Value = serde_json::from_slice(&host.storage()["saved-profiles"]).unwrap();
     let saved = &catalog["profiles"][0];
     assert_eq!((saved["name"].as_str(), saved["engine"].as_str()), (Some("Metrics again"), Some("mysql")));
@@ -408,6 +426,35 @@ fn pull_down_buttons_have_no_ellipsis() {
         assert!(labels.iter().any(|shown| shown == label), "{label} in {labels:?}");
     }
     assert!(labels.iter().all(|label| !label.ends_with('…')), "{labels:?}");
+}
+
+#[test]
+fn data_actions_come_in_groups_with_destructive_items_last() {
+    let host = two_row_table(None);
+    enable_edits(&host);
+    select_row(&host, &rendered_table_key(&host), "0");
+    let labels = data_action_labels(&host);
+    let position = |label: &str| labels.iter().position(|shown| shown == label).unwrap_or_else(|| panic!("{label} in {labels:?}"));
+    let groups = ["Choose columns…", "Copy displayed page as CSV", "Review CSV import…", "Edit row…", "Rows: Delete row…"];
+    assert!(groups.windows(2).all(|pair| position(pair[0]) < position(pair[1])), "{labels:?}");
+    assert!(position("Count rows") < position("Export entire object to CSV…"), "View before Copy and Export: {labels:?}");
+    assert!(position("Review JSON Lines import…") < position("Add row…"), "Import before Rows: {labels:?}");
+    let first_destructive = labels.iter().position(|label| label.starts_with("Rows: ")).unwrap();
+    assert!(labels[first_destructive..].iter().all(|label| label.starts_with("Rows: ")), "{labels:?}");
+}
+
+#[test]
+fn the_sql_placeholder_names_the_run_keys_for_the_platform() {
+    assert_eq!(view::sql_placeholder(Platform::Macos), "SELECT * FROM … · Cmd+Enter to run, Cmd+Shift+Enter to run the statement at the cursor");
+    for platform in [Platform::Linux, Platform::Windows] {
+        assert!(view::sql_placeholder(platform).contains("Ctrl+Enter to run"));
+    }
+    for platform in [Platform::Macos, Platform::Linux, Platform::Windows] {
+        assert!(!view::sql_placeholder(platform).contains('⌘'));
+    }
+    let host = table_browser_fixture(json!({"grid":grid("row")}));
+    click(&host, "query");
+    assert!(rendered(&host).contains("Enter to run"));
 }
 
 const MANIFEST: &str = include_str!("../../codeyard-extension.toml");
