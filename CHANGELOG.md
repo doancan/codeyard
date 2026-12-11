@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Smaller fixes: the Dock's *Open Folder…* is named *Open Folder in New Window…* (what it does); *Window ▸ Show Projects* is *Toggle Projects*; the File menu has *Close Folder* and *Close Project* (⇧⌘W, as the list's ×); a lost project's tooltip no longer reads "Not connected: Connection lost: …"; the docs no longer say there is no hosts panel (Remote Explorer is one).
 - The switcher's actions are written like every other command (*Add SSH Host…*, *Manage SSH Hosts…*, *Connect to a Running Container…*), and the one that asks for a host name is *Connect by Name…*, so it no longer repeats *Connect to SSH Host…*, the command that opens the list.
 - The switcher shows an SSH host as connected (●) while another project is connected to it, not as never connected; picking it opens a project of its own on that host, its folder picker where you last opened a folder there.
+- Projects: a project saved under a name of its own (★ in ⌃R, `projects.jsonc`) is called by that name in the list, *Go to Project…* and its notices too.
 
 ## [0.15.0] - 2026-12-10
 

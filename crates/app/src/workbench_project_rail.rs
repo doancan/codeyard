@@ -63,6 +63,27 @@ const FOLDED_KEY: &str = "projects_folded";
 const FOLDERS_KEY: &str = "projects_folders";
 const WIDTH_KEY: &str = "projects_width";
 
+/// The names of the saved projects (`projects.jsonc`) by their key, read again only when the file changed.
+#[derive(Default)]
+struct SavedNames {
+    stamp: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    names: Vec<(ProjectKey, String)>,
+}
+impl gpui::Global for SavedNames {}
+
+fn saved_names(path: Option<std::path::PathBuf>, cx: &mut App) -> Vec<(ProjectKey, String)> {
+    let Some(path) = path else { return Vec::new() };
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let stamp = Some((path.clone(), modified));
+    let cache = cx.default_global::<SavedNames>();
+    if cache.stamp != stamp {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        cache.names = super::projects::parse_projects(&text).into_iter().map(|p| ((p.host, p.path), p.name)).collect();
+        cache.stamp = stamp;
+    }
+    cache.names.clone()
+}
+
 /// The project window on screen: the one in front, or the one that was last while the app is in the background. A new project
 /// takes its place; set when a window comes forward, so it is right even before the first tick.
 /// The projects shown, most recent first (*Go to Project…* offers the one before first, so Enter goes back).
@@ -577,6 +598,13 @@ impl Workbench {
                 && let Ok(project) = handle.update(cx, |wb, _, cx| wb.rail_project(handle.window_id(), cx))
             {
                 out.push(project);
+            }
+        }
+        // A project saved under a name of its own (projects.jsonc, the ★ of ⌃R) is called by that name here too.
+        let saved = saved_names(self.projects_path(), cx);
+        for p in &mut out {
+            if let Some((_, name)) = saved.iter().find(|(key, _)| Some(key) == p.key.as_ref()) {
+                p.name = name.clone();
             }
         }
         let folders = &cx.global::<ProjectsOpen>().folders;

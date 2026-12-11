@@ -232,7 +232,7 @@ fn switcher_rows(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
 }
 
 impl Workbench {
-    fn projects_path(&self) -> Option<std::path::PathBuf> {
+    pub(super) fn projects_path(&self) -> Option<std::path::PathBuf> {
         self.cfg.dir.as_ref().map(|d| d.join(PROJECTS_FILE))
     }
 

@@ -1718,3 +1718,22 @@ fn close_project_has_a_key(cx: &mut TestAppContext) {
     let keys = cx.update(|cx| crate::commands::Command::action("", CloseProject).shortcut(cx));
     assert!(keys.is_some(), "a key for Close Project");
 }
+
+/// A project saved under a name of its own (★ in ⌃R, projects.jsonc) is called by that name in the list too.
+#[gpui::test]
+fn a_saved_project_is_listed_by_its_saved_name(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let config = crate::qa_workbench_tests::fresh("rail-saved-name-config");
+    let dir = ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project("erp")).unwrap());
+    std::fs::write(config.join("projects.jsonc"), format!(r#"[{{ "name": "ERP", "path": {dir:?}, "host": null }}]"#)).unwrap();
+    let w = cx.update(|app| {
+        app.open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config.clone()), window, cx))
+        })
+        .expect("a window")
+    });
+    w.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
+    assert_eq!(name, "ERP");
+}
