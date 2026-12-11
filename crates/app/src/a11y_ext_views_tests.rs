@@ -238,3 +238,61 @@ fn a_table_row_with_row_actions_opens_them_from_the_tree(cx: &mut TestAppContext
     assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some("More Actions…")));
     assert!(tree.nodes.iter().filter(|(_, n)| n.role() == Role::Row).all(|(_, n)| !n.supports_action(Action::ShowContextMenu)));
 }
+
+#[gpui::test]
+fn a_table_exposes_its_column_headers_and_counts(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "a11y-ext-table-headers", true);
+    open(&wb, cx, VIEW);
+    let table = ext_ui::Node::new(Element::Table {
+        label: "Results".into(),
+        columns: vec!["Name".into(), "Size".into()],
+        selection: ext_ui::Selection::Many,
+        row_actions: vec![ext_ui::Choice { key: "inspect".into(), label: "Inspect".into() }],
+    })
+    .key("grid")
+    .children(["a", "b", "c"].map(|key| {
+        ext_ui::Node::new(Element::Row { gap: ext_ui::Space(0), pad: ext_ui::Space(0) })
+            .key(key)
+            .child(text(&format!("name {key}")))
+            .child(text(&format!("size {key}")))
+    }));
+    render(&wb, cx, VIEW, &column([table]));
+    let tree = snapshot(&wb, cx).to_tree();
+    let (_, grid) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Table).unwrap();
+    assert_eq!((grid.row_count(), grid.column_count()), (Some(4), Some(2)));
+    let headers: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::ColumnHeader).collect();
+    assert_eq!(headers.iter().map(|(_, n)| (n.label(), n.column_index())).collect::<Vec<_>>(), [(Some("Name"), Some(0)), (Some("Size"), Some(1))]);
+    let cell = |label| tree.nodes.iter().find(|(_, n)| n.role() == Role::Cell && n.label() == Some(label)).map(|(_, n)| n.clone()).unwrap();
+    for (label, row, column) in [("name a", 1, 0), ("size b", 2, 1), ("size c", 3, 1)] {
+        let c = cell(label);
+        assert_eq!((c.row_index(), c.column_index()), (Some(row), Some(column)), "{label}");
+    }
+    // The row-actions button is no column.
+    let (_, more) = tree.nodes.iter().find(|(_, n)| n.label() == Some("More Actions…")).unwrap();
+    assert_eq!(more.column_index(), None);
+}
+
+#[gpui::test]
+fn a_success_text_is_announced_politely(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "a11y-ext-success-live", true);
+    open(&wb, cx, VIEW);
+    let toned = |s: &str, tone| ext_ui::Node::new(Element::Text { text: s.into(), tone });
+    let banner = |s: &str, tone| ext_ui::Node::new(Element::Banner { text: s.into(), tone });
+    render(
+        &wb,
+        cx,
+        VIEW,
+        &column([
+            toned("Saved 3 changes", ext_ui::Tone::Success),
+            toned("Plain note", ext_ui::Tone::Neutral),
+            banner("Could not save", ext_ui::Tone::Danger),
+            banner("Careful", ext_ui::Tone::Warning),
+        ]),
+    );
+    let tree = snapshot(&wb, cx).to_tree();
+    let live = |label| tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).map(|(_, n)| n.live()).unwrap();
+    assert_eq!(live("Saved 3 changes"), Some(accesskit::Live::Polite));
+    assert_eq!(live("Plain note"), None);
+    assert_eq!(live("Could not save"), Some(accesskit::Live::Assertive));
+    assert_eq!(live("Careful"), Some(accesskit::Live::Assertive));
+}

@@ -225,7 +225,7 @@ The tree, in the order a screen reader walks it:
   closes, focus returns, the command runs); it acts only on the same menu with the same item at that place. Escape
   is unchanged.
 - Row menus (for assistive technology): an Explorer row, a Run and Debug variable (not a scope), call stack frame and
-  line breakpoint, a Remote Explorer host, a Ports row and a file of Source Control's change list have the `ShowContextMenu` action and a "More Actions…" `Button` (a menu popup, the row's name as
+  line breakpoint, a Remote Explorer host, a Ports row, a file of Source Control's change list and a row of an extension's table that has row actions have the `ShowContextMenu` action and a "More Actions…" `Button` (a menu popup, the row's name as
   description) among their children. Both open the menu a right click on the row opens (Set Value…, Copy Value, Add to
   Watch; Restart Frame, Copy Call Stack; Edit Condition…, Disable Breakpoint; Connect, Edit Host…, Remove Host…;
   Change Local Port…, Protocol, Retry, Stop Forwarding; Open Changes, Open File, Stage or Unstage, Discard changes,
@@ -440,6 +440,10 @@ group only toggles it from the state that was read, and committing checks the re
    A side view's own window holds that view's part of the workbench's tree (taken with that window, so focus and row
    frames are its own), named after the view; the main window's tree leaves it out. An extension view's window holds
    that view's nodes, and clicks and focus from the screen reader go to the extension as in the side bar.
+   An extension's `Table` reports its row count (header row included) and column count; its first row holds one
+   `ColumnHeader` per column, and each data row and cell has its row index and (cells) column index, so a screen reader
+   names a cell's column. The row-actions button is no column. A `Text` with tone Success is a polite live region;
+   Danger and Warning banners are assertive alerts.
 
 7. **Layout.** The main window's description says which view each side bar shows, which views live in the secondary
    side bar and where the panel is docked, so moving a view by drag and drop is reflected without reading the screen.

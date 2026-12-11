@@ -51,6 +51,15 @@ pub(crate) struct NodeSnap {
     pub focused: bool,
     /// A table row with row actions: `ShowContextMenu` opens them.
     pub menu: bool,
+    /// A success text: a polite live region.
+    pub polite: bool,
+    /// A table's row count (its header row included) and column count.
+    pub grid: Option<(usize, usize)>,
+    /// A row's or cell's index in its table (the header row is 0), and a cell's column index.
+    pub row_index: Option<usize>,
+    pub column_index: Option<usize>,
+    /// A cell of the header row: the column's name.
+    pub column_header: bool,
 }
 
 impl NodeSnap {
@@ -72,6 +81,11 @@ impl NodeSnap {
             multiselectable: false,
             focused: false,
             menu: false,
+            polite: false,
+            grid: None,
+            row_index: None,
+            column_index: None,
+            column_header: false,
         }
     }
 }
@@ -91,7 +105,7 @@ impl ViewSnap {
     /// Add this view's nodes; returns the id of its group.
     pub(super) fn append(&self, slot: usize, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         for (i, n) in self.nodes.iter().enumerate() {
-            let mut node = Node::new(role(n.role));
+            let mut node = Node::new(if n.column_header { Role::ColumnHeader } else { role(n.role) });
             if !n.label.is_empty() {
                 node.set_label(n.label.clone());
             }
@@ -133,6 +147,19 @@ impl ViewSnap {
             }
             if n.role == UiRole::Alert {
                 node.set_live(Live::Assertive);
+            }
+            if n.polite {
+                node.set_live(Live::Polite);
+            }
+            if let Some((rows, columns)) = n.grid {
+                node.set_row_count(rows);
+                node.set_column_count(columns);
+            }
+            if let Some(i) = n.row_index {
+                node.set_row_index(i);
+            }
+            if let Some(i) = n.column_index {
+                node.set_column_index(i);
             }
             if n.menu {
                 node.add_action(Action::ShowContextMenu);
@@ -254,6 +281,7 @@ impl Build<'_> {
             }
             Element::Link { .. } if keyed => s.act = Act::Link(path.clone()),
             Element::Progress { percent, .. } => s.percent = *percent,
+            Element::Text { tone: ext_ui::Tone::Success, .. } => s.polite = true,
             Element::List { selection, .. } | Element::Table { selection, .. } | Element::Tree { selection, .. } => {
                 s.multiselectable = *selection == ext_ui::Selection::Many;
             }
@@ -264,6 +292,9 @@ impl Build<'_> {
             let Some(me) = self.push(s) else { return Vec::new() };
             let rows = self.rows(n, &path, st, ancestors);
             self.nodes[me].children = rows;
+            if let Element::Table { columns, .. } = &n.element {
+                self.nodes[me].grid = Some((n.children.len() + usize::from(!columns.is_empty()), columns.len()));
+            }
             return vec![me];
         }
         if a.role == UiRole::Hidden && n.children.is_empty() {
@@ -326,6 +357,24 @@ impl Build<'_> {
         } else {
             let total = n.children.len();
             let menu = matches!(&n.element, Element::Table { row_actions, .. } if !row_actions.is_empty());
+            // A table's first row names its columns; data rows and cells count from there.
+            let header_rows = if let Element::Table { columns, .. } = &n.element { usize::from(!columns.is_empty()) } else { 0 };
+            if let Element::Table { columns, .. } = &n.element
+                && !columns.is_empty()
+                && let Some(head) = self.push(NodeSnap::new(UiRole::Row, String::new()))
+            {
+                let mut cells = Vec::new();
+                for (j, name) in columns.iter().enumerate() {
+                    let mut c = NodeSnap::new(UiRole::Cell, name.clone());
+                    c.column_header = true;
+                    c.row_index = Some(0);
+                    c.column_index = Some(j);
+                    cells.extend(self.push(c));
+                }
+                self.nodes[head].row_index = Some(0);
+                self.nodes[head].children = cells;
+                out.push(head);
+            }
             let start = cursor.saturating_sub(MAX_OPTIONS / 2).min(total.saturating_sub(MAX_OPTIONS));
             for (i, row) in n.children.iter().enumerate().skip(start).take(MAX_OPTIONS) {
                 let a = row.access(ancestors);
@@ -336,10 +385,19 @@ impl Build<'_> {
                 s.focused = i == cursor && self.focused(path);
                 s.act = Act::Row(path.clone(), key.clone());
                 s.menu = menu;
+                if n.kind() == Kind::Table {
+                    s.row_index = Some(i + header_rows);
+                }
                 let Some(me) = self.push(s) else { break };
                 if n.kind() == Kind::Table {
                     ancestors.push(Kind::Row);
-                    let mut cells: Vec<usize> = row.children.iter().filter_map(|c| self.push(NodeSnap::new(UiRole::Cell, c.access(ancestors).label))).collect();
+                    let mut cells = Vec::new();
+                    for (j, c) in row.children.iter().enumerate() {
+                        let mut cell = NodeSnap::new(UiRole::Cell, c.access(ancestors).label);
+                        cell.row_index = Some(i + header_rows);
+                        cell.column_index = Some(j);
+                        cells.extend(self.push(cell));
+                    }
                     ancestors.pop();
                     // As on the rows of the app's own lists (`a11y_row_menus.rs`): the native adapters do not forward
                     // `ShowContextMenu` yet, so the button is what a screen reader reaches.
