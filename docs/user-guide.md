@@ -3598,7 +3598,7 @@ The last remote folder only opens again at start if `"window.startup"` is `"cont
 type a path (`~` is your home folder), pick sub-folders from the list to step into them (Tab steps into the one under the cursor),
 and press Enter on the first row to open the typed path. After a partial name (`/mess-apps/er`) the first matching folder is under
 the cursor, so Enter opens it. The prompt starts where you last opened a folder on that host, else at the parent of the folder
-open. Esc keeps the window without a folder. `⌘O` opens the same prompt on a remote host.
+open. Esc keeps the window without a folder. `⌘O` opens the same prompt on a remote host; with a folder already open, the one you pick opens as a project of its own beside it.
 
 On first connect a static agent (about 1.5 MB) is
 copied to `~/.cache/codeyard/` on the server (SHA-256 checked). Passwords, key passphrases,

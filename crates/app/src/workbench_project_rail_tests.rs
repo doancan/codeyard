@@ -1611,3 +1611,20 @@ fn disconnect_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(w.read_with(cx, |wb, _| wb.host_alias()).unwrap().is_some(), "Cancel keeps the connection");
 }
+
+/// ⌘O in a project on an SSH host opens the folder picker for a project of its own (the folder open stays), as the list's "+"
+/// does; it never swaps the project here for another folder.
+#[gpui::test]
+fn open_folder_with_a_project_here_opens_a_project_of_its_own(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-cmd-o"));
+    let w = window_on(cx, "mess-d", &dir);
+    w.update(cx, |wb, window, cx| {
+        window.focus(&wb.focus_handle(cx));
+        window.dispatch_action(Box::new(super::super::OpenFolder), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let new_project = w.read_with(cx, |wb, _| matches!(wb.overlay, Some(Overlay { kind: OverlayKind::RemoteFolder { new_project: true, .. }, .. }))).unwrap();
+    assert!(new_project, "the folder picked opens as a project of its own");
+}

@@ -2273,9 +2273,14 @@ impl Workbench {
         }
     }
 
+    /// ⌘O: with a project here, the folder opens as a project of its own in this window's list (on this window's SSH host, or
+    /// on this computer), as the list's "+" does; an empty window takes it itself.
     fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote.host.is_remote() {
-            return self.open_remote_folder(window, cx);
+        match (self.remote.host.is_remote(), self.holds_workspace(cx)) {
+            (true, true) => return self.open_remote_folder_as_project(window, cx),
+            (true, false) => return self.open_remote_folder(window, cx),
+            (false, true) => return self.rail_open_folder(window, cx),
+            (false, false) => {}
         }
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
         cx.spawn(async move |this, cx| {
