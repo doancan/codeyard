@@ -588,6 +588,7 @@ Cloning {}…
 Close	
 Close (Esc)	
 Close Editor	
+Close Folder	
 Close Others	
 Close Preview	
 Close Project	
@@ -2695,6 +2696,7 @@ Open Editors ({})
 Open File	
 Open File (HEAD)	
 Open Folder	
+Open Folder in New Window…	
 Open Folder on {}…	
 Open Folder…	
 Open Launch Configuration	
@@ -3760,7 +3762,6 @@ Show Information
 Show Installed	
 Show Only Failed Tests	
 Show Output	
-Show Projects	
 Show Stash…	
 Show Warnings	
 Show a color swatch next to #rrggbb values	
@@ -4572,6 +4573,7 @@ Toggle Bookmark
 Toggle Breakpoint	
 Toggle Line Comment	
 Toggle Panel	
+Toggle Projects	
 Toggle Secondary Side Bar	
 Toggle Sidebar	
 Toggle Terminal	

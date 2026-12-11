@@ -267,6 +267,10 @@ fn the_tooltip_says_the_rest_in_order() {
     );
     let lost = Project { link: Some(Link::Lost("timeout".into())), ..project(2, Some("box"), Status::Failed) };
     assert_eq!(tooltip_text(&lost, "n", None).lines().nth(1), Some(&*tf("Not connected: {}", &[&"timeout"])));
+    // A lost connection's own words already say so: not "Not connected: Connection lost: …".
+    let why = tf("Connection lost: {}", &[&"broken pipe"]);
+    let dropped = Project { link: Some(Link::Lost(why.clone())), ..project(3, Some("box"), Status::Failed) };
+    assert_eq!(tooltip_text(&dropped, "n", None).lines().nth(1), Some(why.as_str()));
 }
 
 #[test]
@@ -1705,4 +1709,12 @@ fn a_lost_project_reconnects_to_its_folder_from_the_list(cx: &mut TestAppContext
     cx.run_until_parked();
     let (connected, picker) = w.read_with(cx, |wb, _| (wb.host_alias(), wb.remote_folder_open())).unwrap();
     assert_eq!((connected.as_deref(), picker), (Some("mess-d"), false));
+}
+
+/// File ▸ Close Project has ⇧⌘W (Ctrl+Shift+W), as the list's ×.
+#[gpui::test]
+fn close_project_has_a_key(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let keys = cx.update(|cx| crate::commands::Command::action("", CloseProject).shortcut(cx));
+    assert!(keys.is_some(), "a key for Close Project");
 }

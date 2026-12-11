@@ -5870,7 +5870,6 @@ Resume Agent Session…	Ajan Oturumuna Devam Et…
 Resume a {} session	Bir {} oturumuna devam edin
 Run a saved command	Kayıtlı bir komutu çalıştırın
 Save a Command…	Komut Kaydet…
-Show Projects	Projeleri Göster
 Show the projects of this group	Bu grubun projelerini göster
 This command is already saved.	Bu komut zaten kayıtlı.
 Type the command to keep, e.g. claude	Kaydedilecek komutu yazın, ör. claude
@@ -5994,3 +5993,6 @@ New Group…	Yeni Grup…
 Remove from Group	Gruptan Çıkar
 Move to Group	Gruba Taşı
 Delete Group	Grubu Sil
+Toggle Projects	Projeleri Aç/Kapat
+Open Folder in New Window…	Klasörü Yeni Pencerede Aç…
+Close Folder	Klasörü Kapat

@@ -75,6 +75,8 @@ pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) 
     let mut lines: Vec<String> = vec![project.name.clone()];
     lines.push(match &project.link {
         Some(Link::Connecting) => t("Connecting…").to_string(),
+        // "Connection lost: …" says it already; anything else (a connection that never came up) gets the prefix.
+        Some(Link::Lost(why)) if why.starts_with(tf("Connection lost: {}", &[&""]).as_str()) => why.clone(),
         Some(Link::Lost(why)) => tf("Not connected: {}", &[why]),
         None => project.status.label().to_string(),
     });

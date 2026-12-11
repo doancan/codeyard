@@ -536,8 +536,8 @@ a file whose name starts with `-` goes after `--`. An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
 `"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
 you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
-Open Folder…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
-File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder…)
+Open Folder in New Window…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
+File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder in New Window…)
 opens at the size of the window in front, a little down and right of it, with a projects list of its own; a project opened from
 a window takes that window's place (see *Projects*). A recent project or Open Folder… never replaces the folder of the front window: an empty
 window takes it, a project that is already open comes forward, and any other opens in a window of its own.
@@ -1433,7 +1433,7 @@ tree: the whole patch is checked first and nothing changes if it does not apply.
 and the actions Open Folder, Connect to SSH host (type a name or `user@host`), Clone Repository and
 containers. After a lost connection it starts with **Reconnect**; while connected **Disconnect** is the last row (it asks first while a command or an agent runs). The status-bar
 connection indicator, *View ▸ Switch Workspace or Connect to Host…* and the command palette ("Remote: Connect to Host or
-Switch Workspace…") open this same switcher; there is no separate hosts panel. **Connect to SSH Host…** (the File menu,
+Switch Workspace…") open this same switcher; the Remote Explorer view shows the same hosts as a tree. **Connect to SSH Host…** (the File menu,
 the Dock, the projects list's *+*, *Connect over SSH* on the Welcome page, "Remote: Connect to SSH Host…") opens it with SSH
 alone: your hosts with their state, Disconnect or Reconnect, and the actions to connect by name, add and manage hosts; no
 folders of this computer and no recents.
@@ -2411,7 +2411,7 @@ settings (up to 20).
 ### Projects
 
 Every open project is listed at the right of the window: the title bar's right toggle (*Toggle Secondary Side Bar*, when no view
-was moved there), *Cmd+Alt+B* or *Window ▸ Show Projects* opens and closes the list, in every window at once, and it stays as you
+was moved there), *Cmd+Alt+B* or *Window ▸ Toggle Projects* opens and closes the list, in every window at once, and it stays as you
 left it at the next start. Projects on this computer come first, then one group per SSH host; a group's header shows how many
 projects it has (or a bell and how many wait for you) and folds the group with a click. Choose a project and the window shows it:
 its files, Git, editors and its own terminals, as you left them, in the same place, with the same side bar view and sizes; whether
@@ -2420,7 +2420,7 @@ running. (Each project keeps a window of its own behind the scenes; the one you 
 comes forward.) A project opened from a window (its list's *+*, *Open Folder…*, the `codeyard` command, a recent project)
 joins that window's list and takes the same place too.
 
-Each window has a list of its own. *Shift+Cmd+N* (*New Window*), the Dock's *Open Folder…* and Remote Explorer's *Connect in New
+Each window has a list of its own. *Shift+Cmd+N* (*New Window*), the Dock's *Open Folder in New Window…* and Remote Explorer's *Connect in New
 Window* open a window that starts an empty list of its own, a little down and right of the window in front, which stays on
 screen; the projects you open from it are its own. So two windows side by side never show each other's projects, Next and
 Previous Project walk only their own list, and a change in one list never shows up in the other. A folder that is already open
@@ -2492,8 +2492,8 @@ a folder, closes again and the project you came from is back.
 - The list's header has *New Group…* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
-  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row closes that project where
-  it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row (or *File ▸ Close Project*, *Shift+Cmd+W*)
+  closes that project where it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
 - **Another folder on the same server.** Working in `/mess` on `mess-d` and want `erp` next to it (`/mess-apps/erp`)? *+ ▸ Open
   Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
   that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that

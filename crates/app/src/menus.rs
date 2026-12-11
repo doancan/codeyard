@@ -89,7 +89,7 @@ pub(crate) fn dock_items(windows: &[DockWindow], recent: &[state::RecentWorkspac
     use MenuItem as I;
     let mut items = vec![
         I::action(tr("New Window"), wb::NewWindow),
-        I::action(tr("Open Folder…"), wb::AddFolderInNewWindow),
+        I::action(tr("Open Folder in New Window…"), wb::AddFolderInNewWindow),
         I::action(tr("Connect to SSH Host…"), wb::ConnectToSshHost),
     ];
     // A project open in a window is already in the list macOS shows above; its recent row would only repeat it.
@@ -281,6 +281,8 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Revert File"), ed::RevertFile),
                 I::action(tr("Reopen Closed Editor"), wb::ReopenClosedEditor),
                 I::action(tr("Close Editor"), wb::CloseEditor),
+                I::action(tr("Close Folder"), wb::CloseFolder),
+                I::action(tr("Close Project"), wb::CloseProject),
             ],
         },
         Menu {
@@ -435,7 +437,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Minimize"), MinimizeWindow),
                 I::action(tr("Zoom"), ZoomWindow),
                 sep(),
-                I::action(tr("Show Projects"), wb::ToggleProjectRail),
+                I::action(tr("Toggle Projects"), wb::ToggleProjectRail),
                 I::action(tr("Go to Project…"), wb::GoToProject),
                 I::action(tr("Next Project"), wb::NextProject),
                 I::action(tr("Previous Project"), wb::PreviousProject),
@@ -505,7 +507,7 @@ pub(crate) mod tests {
             _ => "---".into(),
         };
         let names: Vec<String> = items.iter().map(label).collect();
-        assert_eq!(names, ["New Window", "Open Folder…", "Connect to SSH Host…", "---", "Recent Projects ▸", "---", "Settings…"]);
+        assert_eq!(names, ["New Window", "Open Folder in New Window…", "Connect to SSH Host…", "---", "Recent Projects ▸", "---", "Settings…"]);
         let MenuItem::Submenu(recent_menu) = &items[4] else { panic!("the recent projects are a submenu") };
         let rows: Vec<(String, String)> = recent_menu
             .items
