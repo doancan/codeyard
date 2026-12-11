@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Database Manager: one **Close Tab** button closes the active query tab, and a full tab bar says why no more tabs open. Past six saved connections, the landing shows **N more · Browse saved connections…**. Connection prompts show an example (`user@db.example.com:5432 sales`) and, when an answer is refused, the reason with the answer to fix (without its password). One name per thing: changes (never edits), connections, and one label per row action in the toolbar, the row menu and **Data Actions**.
 - Database Manager 0.94.0 needs Extension API 1.4 (Codeyard 0.15.1).
 
+### Fixed
+
+- Database Manager on Linux and Windows: Ctrl+R in a database tab refreshes it again instead of opening the project switcher (both use Ctrl+R there; on macOS they are ⌘R and ⌃R).
+
 ## [0.15.0] - 2026-12-10
 
 ### Added
@@ -47,7 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Database Manager on Linux and Windows: Ctrl+R in a database tab refreshes it again instead of opening the project switcher (both use Ctrl+R there; on macOS they are ⌘R and ⌃R).
 - Codeyard no longer stops at start when the Welcome page lists the last projects of an SSH window: the page read its own window while drawing it.
 - SSH: another folder on the host a project is already on opens as a project of its own over the same connection; a project whose connection dropped or never came up keeps its host and folder and tries again from *Open Recent*; a new terminal session belongs to its own window, so another project never takes it over.
 - Projects: two projects with the same folder name on different hosts show their host in the list.
