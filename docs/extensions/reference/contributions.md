@@ -291,7 +291,7 @@ id    = "run"
 title = "Run"
 
 [[keybindings]]
-key     = "secondary-alt-enter"
+key     = "secondary-shift-alt-r"
 command = "run"
 when    = "view == 'you.ext.board'"
 ```

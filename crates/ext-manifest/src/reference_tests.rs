@@ -190,7 +190,7 @@ fn manifest_and_contributions() -> (String, String) {
          view of yours: on one of its controls, in one of its text inputs or in one of its tables. Use it for keys that act \
          on the view, such as running or cancelling its work. Codeyard writes the id with `_` for `.` in its own key \
          context (`ExtView` with `view = you_ext_board`); you always write the id with dots.\n\n```toml\n[[commands]]\nid    = \"run\"\ntitle = \"Run\"\n\n[[keybindings]]\n\
-         key     = \"secondary-alt-enter\"\ncommand = \"run\"\nwhen    = \"view == 'you.ext.board'\"\n```\n",
+         key     = \"secondary-shift-alt-r\"\ncommand = \"run\"\nwhen    = \"view == 'you.ext.board'\"\n```\n",
     );
     contrib.push_str(&format!(
         "\n## Language ids\n\nThe languages Codeyard gives files itself, for `language` and `languages` fields and \

@@ -1875,15 +1875,18 @@ fn space_or_enter_opens_a_select_and_arrows_choose(cx: &mut TestAppContext) {
 }
 
 /// `[[keybindings]]` with `when = "view == '…'"` goes through the manifest into the keymap and runs only while the
-/// keyboard is in that view: not outside any view, not in another view of the same extension.
+/// keyboard is in that view: not outside any view, not in another view of the same extension. The key is the one the
+/// contributions reference shows, so the example is not refused as a built-in shortcut.
 #[gpui::test]
 fn a_keybinding_scoped_to_a_view_runs_only_while_that_view_has_focus(cx: &mut TestAppContext) {
     let manifest =
-        format!("{MANIFEST}\n[[keybindings]]\nkey = \"cmd-shift-alt-z\"\ncommand = \"core:workbench.toggleZenMode\"\nwhen = \"view == '{EDITOR}'\"\n");
+        format!("{MANIFEST}\n[[keybindings]]\nkey = \"secondary-shift-alt-r\"\ncommand = \"core:workbench.toggleZenMode\"\nwhen = \"view == '{EDITOR}'\"\n");
     let (wb, cx) = setup_with(cx, "view-keys", true, &manifest, None);
     let keys = |b: &gpui::KeyBinding| b.keystrokes().iter().map(|k| k.unparse()).collect::<Vec<_>>().join(" ");
-    let want = keys(&gpui::KeyBinding::load("cmd-shift-alt-z", Box::new(gpui::NoAction), None, false, None, &gpui::DummyKeyboardMapper).unwrap());
-    let bound = cx.update(|_, cx| cx.key_bindings().borrow().bindings().any(|b| keys(b) == want && b.predicate().is_some()));
+    let want = keys(&gpui::KeyBinding::load("secondary-shift-alt-r", Box::new(gpui::NoAction), None, false, None, &gpui::DummyKeyboardMapper).unwrap());
+    let bound = cx.update(|_, cx| {
+        cx.key_bindings().borrow().bindings().any(|b| keys(b) == want && b.predicate().is_some() && b.action().name().ends_with("ToggleZenMode"))
+    });
     assert!(bound, "the extension's binding is in the keymap");
     open(&wb, cx, SIDE);
     render(&wb, cx, SIDE, &column([button("side", "Side")]));
@@ -1892,14 +1895,14 @@ fn a_keybinding_scoped_to_a_view_runs_only_while_that_view_has_focus(cx: &mut Te
     let zen = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.zen_for_test());
 
     wb.update_in(cx, |wb, window, cx| window.focus(&gpui::Focusable::focus_handle(wb, cx)));
-    press(cx, "cmd-shift-alt-z");
+    press(cx, "secondary-shift-alt-r");
     assert!(!zen(cx), "outside any view");
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(SIDE, window, cx));
     assert_eq!(focused(&wb, cx, SIDE).as_deref(), Some("side"));
-    press(cx, "cmd-shift-alt-z");
+    press(cx, "secondary-shift-alt-r");
     assert!(!zen(cx), "in another view");
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
     assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("board"));
-    press(cx, "cmd-shift-alt-z");
+    press(cx, "secondary-shift-alt-r");
     assert!(zen(cx), "in the view it names");
 }
