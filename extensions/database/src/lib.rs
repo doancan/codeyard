@@ -806,6 +806,10 @@ fn swap_grid_with(reset: bool, operation: impl FnOnce(&mut Workspace)) {
                 workspace.inspection = None;
             }
         }
+        // Row-action keys are page indices ("0", "1", …), not row identities, so a row menu drawn before this swap would
+        // name whatever row now sits at that index. It is safe only because a changed page always gets a new table key
+        // here (a select refused while busy sets `selection_dropped`, which forces the reset), and `row_actions::run`
+        // ignores an event for any `grid-{key}` but the current one. Keep re-keying on every change of rows.
         if reset {
             session.table_key = session.table_key.wrapping_add(1);
         }
