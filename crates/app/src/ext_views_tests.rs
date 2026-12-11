@@ -1607,3 +1607,96 @@ fn a_real_extension_draws_its_view_and_hears_clicks(cx: &mut TestAppContext) {
     press(cx, "enter");
     wait(cx, "counter: 1 clicks");
 }
+
+fn button_with(key: &str, label: &str, tone: Tone, disabled: bool) -> Node {
+    Node::new(Element::Button { label: label.into(), icon: None, tone, disabled, hint: None, selected: false }).key(key)
+}
+
+fn focused(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    let id = id.to_string();
+    wb.update_in(cx, |wb, window, _| wb.ext_view_focused_for_test(&id, window))
+}
+
+/// Busy disables Run while it has the keyboard: it keeps it, and keeps it when Run comes back. Tab and Shift+Tab
+/// still skip a disabled control.
+#[gpui::test]
+fn a_focused_button_keeps_focus_when_it_goes_disabled_and_after(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "disabled-focus", true);
+    open(&wb, cx, EDITOR);
+    let view = |run_disabled| column([button("first", "First"), button_with("run", "Run", Tone::Accent, run_disabled), button("stop", "Stop")]);
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"));
+    render(&wb, cx, EDITOR, &view(true));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"), "a control that goes disabled keeps the keyboard");
+    press(cx, "enter");
+    press(cx, "space");
+    assert!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).is_empty(), "a disabled button does nothing");
+    render(&wb, cx, EDITOR, &view(false));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"), "and still has it when it is enabled again");
+    render(&wb, cx, EDITOR, &view(true));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("stop"), "Tab moves on to the next enabled control");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"), "Shift+Tab skips the disabled one");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_focus_order_for_test(EDITOR)), ["first", "stop"]);
+    // A click on the disabled button neither acts nor takes the keyboard.
+    let run = (0..3).find_map(|tag| cx.debug_bounds(Box::leak(format!("ext-view-{tag}:button:run").into_boxed_str()))).expect("Run is drawn");
+    cx.simulate_click(run.center(), gpui::Modifiers::none());
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"));
+    assert!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).is_empty());
+}
+
+/// A disabled text input stays the same field: its text, caret and selection stay, it keeps the keyboard, and the text
+/// can be selected and copied but not changed.
+#[gpui::test]
+fn a_disabled_input_keeps_its_text_and_focus(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "disabled-input", true);
+    open(&wb, cx, EDITOR);
+    let view = |disabled| {
+        column([
+            Node::new(Element::TextInput { label: "Name".into(), placeholder: String::new(), value: "web".into(), multiline: false, disabled, hint: None })
+                .key("name"),
+            button("go", "Go"),
+        ])
+    };
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    let field = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("a field");
+    render(&wb, cx, EDITOR, &view(true));
+    let now = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("still a field");
+    assert_eq!(now.entity_id(), field.entity_id(), "the same field, not static text");
+    assert!(field.read_with(cx, |f, _| f.is_read_only()));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    cx.simulate_keystrokes("end x backspace backspace");
+    cx.simulate_input("typed");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "web", "a disabled field is read-only");
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("web"), "its text can be selected and copied");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_focus_order_for_test(EDITOR)), ["go"]);
+    render(&wb, cx, EDITOR, &view(false));
+    assert!(!field.read_with(cx, |f, _| f.is_read_only()));
+    cx.simulate_keystrokes("end s");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "webs", "enabled again, it edits");
+}
+
+/// The focus ring of a primary (accent) button is not the accent: it stands out from the fill in every bundled theme.
+#[test]
+fn the_focus_ring_of_an_accent_button_differs_from_its_fill_in_every_theme() {
+    let themes = theme::themes::builtin();
+    assert!(themes.len() >= 20, "every bundled theme: {}", themes.len());
+    for t in themes {
+        let p = t.palette;
+        let ring = Workbench::ext_view_focus_ring_for_test(&p, true);
+        let ratio = theme::themes::contrast(ring, p.accent);
+        assert_ne!(ring, p.accent, "{}", t.id);
+        assert!(ratio >= 3., "{}: ring {ring:06x} on accent {:06x} is {ratio:.2}:1", t.id, p.accent);
+    }
+    assert_eq!(Workbench::ext_view_focus_ring_width_for_test(), 2.);
+}
+
+#[test]
+fn badge_text_is_at_least_11px() {
+    assert!(Workbench::ext_view_badge_text_size_for_test() >= 11.);
+}

@@ -91,6 +91,8 @@ pub struct TextField {
     completion: CompletionState,
     database_sql_accessibility: bool,
     history: Option<EditHistory>,
+    /// The user can move the caret, select and copy, but not change the text (a disabled extension view input).
+    read_only: bool,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -118,6 +120,7 @@ impl TextField {
             completion: CompletionState::default(),
             database_sql_accessibility: false,
             history: None,
+            read_only: false,
         }
     }
 
@@ -173,6 +176,21 @@ impl TextField {
         cx.notify();
     }
 
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Read-only: typing, pasting, cutting, undo, the accessible value and submit do nothing; the text set by
+    /// `set_text` still shows.
+    pub(crate) fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if self.read_only != read_only {
+            self.read_only = read_only;
+            self.marked = None;
+            self.completion.dismiss();
+            cx.notify();
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -226,7 +244,7 @@ impl TextField {
     /// Replace the value as an edit while retaining the caret or selection where possible.
     pub(crate) fn set_accessible_value(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = self.user_text(text);
-        if text == self.text {
+        if self.read_only || text == self.text {
             return;
         }
         self.record_edit(EditGroup::Atomic);
@@ -260,7 +278,7 @@ impl TextField {
     }
 
     fn edit_normalized(&mut self, range: Range<usize>, new: &str, group: EditGroup, cx: &mut Context<Self>) {
-        if new.is_empty() && range.is_empty() {
+        if self.read_only || (new.is_empty() && range.is_empty()) {
             return;
         }
         if &self.text[range.clone()] != new || matches!(group, EditGroup::Composition) {
@@ -294,6 +312,9 @@ impl TextField {
     }
 
     fn restore_history(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(history) = &mut self.history else { return };
         let available = if redo { history.can_redo() } else { history.can_undo() };
         if !available {
@@ -421,6 +442,9 @@ impl TextField {
     }
 
     fn show_completion(&mut self, _: &FieldShowCompletion, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.completion.request(&self.text, self.cursor, true);
         cx.notify();
     }
@@ -513,7 +537,9 @@ impl TextField {
         cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
     }
     fn cut(&mut self, _: &FieldCut, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(range) = self.selection_range() {
+        if !self.read_only
+            && let Some(range) = self.selection_range()
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(self.text[range.clone()].to_string()));
             self.edit(range, "", cx);
         }
@@ -527,6 +553,9 @@ impl TextField {
     }
 
     fn transform_lines(&mut self, operation: LineOperation, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(edit) = edit_lines(&self.text, self.cursor, self.selection_anchor, operation) else { return };
         let removed = self.text[edit.range.clone()].chars().count();
         let inserted = edit.replacement.chars().count();
@@ -560,6 +589,9 @@ impl TextField {
     }
 
     fn emit_submit(&mut self, event: FieldEvent, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.break_edit_group();
         if self.current_completion().is_some() || self.native_completion_empty() {
             self.completion.dismiss();
@@ -945,6 +977,9 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let group = if self.marked.is_some() { EditGroup::CompositionContinuation } else { EditGroup::Composition };
         let range = self.ime_replacement_range(range);
         let start = range.start;

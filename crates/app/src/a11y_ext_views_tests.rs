@@ -126,3 +126,73 @@ fn accessible_table_row_click_toggles_many_and_replaces_one(cx: &mut TestAppCont
         assert_eq!(row.is_selected(), Some(expected));
     }
 }
+
+fn hinted(disabled: bool) -> ext_ui::Node {
+    let hint = |what: &str| Some(format!("{what} {}", if disabled { "is off" } else { "is on" }));
+    column([
+        ext_ui::Node::new(Element::Button { label: "Run".into(), icon: None, tone: ext_ui::Tone::Accent, disabled, hint: hint("Run"), selected: false })
+            .key("run"),
+        ext_ui::Node::new(Element::TextInput {
+            label: "Host".into(),
+            placeholder: "localhost".into(),
+            value: String::new(),
+            multiline: false,
+            disabled,
+            hint: hint("Host"),
+        })
+        .key("host"),
+        ext_ui::Node::new(Element::Checkbox { label: "Safe".into(), checked: false, disabled, hint: hint("Safe") }).key("safe"),
+        ext_ui::Node::new(Element::Select {
+            label: "Region".into(),
+            options: vec![ext_ui::Choice { key: "fra".into(), label: "Frankfurt".into() }],
+            selected: None,
+            disabled,
+            hint: hint("Region"),
+        })
+        .key("region"),
+    ])
+}
+
+/// Hovering a control shows its hint, and a screen reader hears it as the description: whether or not it is disabled.
+#[gpui::test]
+fn a_hint_is_the_tooltip_and_the_accessible_description(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "a11y-ext-hint", true);
+    open(&wb, cx, VIEW);
+    for disabled in [false, true] {
+        render(&wb, cx, VIEW, &hinted(disabled));
+        let state = if disabled { "is off" } else { "is on" };
+        let tree = snapshot(&wb, cx).to_tree();
+        for (role, label) in [(Role::Button, "Run"), (Role::TextInput, "Host"), (Role::CheckBox, "Safe"), (Role::ComboBox, "Region")] {
+            let (_, node) = tree.nodes.iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).unwrap_or_else(|| panic!("{label}"));
+            assert_eq!(node.description(), Some(format!("{label} {state}").as_str()), "{label}, disabled: {disabled}");
+            assert_eq!(node.is_disabled(), disabled);
+        }
+        for (control, tip) in
+            [("button:run", "tooltip:Run"), ("text-input:host", "tooltip:Host"), ("checkbox:safe", "tooltip:Safe"), ("select:region", "tooltip:Region")]
+        {
+            let bounds = (0..3)
+                .find_map(|tag| cx.debug_bounds(Box::leak(format!("ext-view-{tag}:{control}").into_boxed_str())))
+                .unwrap_or_else(|| panic!("{control} is drawn"));
+            cx.simulate_mouse_move(gpui::point(gpui::px(0.), gpui::px(0.)), None, gpui::Modifiers::none());
+            cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+            cx.executor().advance_clock(Duration::from_millis(800));
+            cx.run_until_parked();
+            let tip: &'static str = Box::leak(format!("{tip} {state}").into_boxed_str());
+            assert!(cx.debug_bounds(tip).is_some(), "hovering {control} shows “{tip}”, disabled: {disabled}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_selected_button_is_exposed_as_selected(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "a11y-ext-selected", true);
+    open(&wb, cx, VIEW);
+    let toggle = |key: &str, selected| {
+        ext_ui::Node::new(Element::Button { label: key.into(), icon: None, tone: ext_ui::Tone::Neutral, disabled: false, hint: None, selected }).key(key)
+    };
+    render(&wb, cx, VIEW, &column([toggle("Wrap", true), toggle("Plain", false)]));
+    let tree = snapshot(&wb, cx).to_tree();
+    let button = |label| tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(label)).map(|(_, n)| n.clone()).unwrap();
+    assert_eq!(button("Wrap").is_selected(), Some(true));
+    assert_ne!(button("Plain").is_selected(), Some(true));
+}

@@ -210,16 +210,25 @@ impl Build<'_> {
         s.description = a.description;
         s.focused = self.focused(&path);
         let keyed = n.key.is_some();
+        // A hint is the control's description, whether or not it is disabled.
+        if let Element::Button { hint: Some(h), .. }
+        | Element::TextInput { hint: Some(h), .. }
+        | Element::Checkbox { hint: Some(h), .. }
+        | Element::Select { hint: Some(h), .. } = &n.element
+        {
+            s.description = Some(h.clone());
+        }
         match &n.element {
-            Element::Button { disabled, .. } if keyed => {
+            Element::Button { disabled, selected, .. } if keyed => {
                 s.act = Act::Click(path.clone());
                 s.disabled = *disabled;
+                s.selected = selected.then_some(true);
             }
+            // A disabled input that has the keyboard keeps it (it is read-only), so it is still reported focused.
             Element::TextInput { disabled, .. } | Element::CodeInput { disabled, .. } if keyed => {
                 s.value = st.map(|x| x.text.clone());
                 s.act = Act::TextInput(path.clone());
                 s.disabled = *disabled;
-                s.focused &= !disabled;
             }
             Element::Checkbox { disabled, .. } if keyed => {
                 s.checked = st.map(|x| x.checked);

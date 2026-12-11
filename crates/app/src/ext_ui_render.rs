@@ -88,7 +88,7 @@ pub(super) fn focus_order(tree: &Node) -> Vec<KeyPath> {
     out
 }
 
-fn disabled(e: &Element) -> bool {
+pub(super) fn disabled(e: &Element) -> bool {
     matches!(
         e,
         Element::Button { disabled: true, .. }
@@ -384,10 +384,45 @@ impl Draw<'_> {
     }
 }
 
+pub(super) const FOCUS_RING_WIDTH: f32 = 2.;
+/// Badge text: never below the 11 px floor.
+pub(super) const BADGE_TEXT: (f32, f32, u16) = text::XXS;
+
+/// The focus ring's colour. On an accent fill the theme's ring is often the accent itself, so it is `on_accent`, which
+/// every theme keeps at 4.5:1 or more against the accent (`theme::themes::guard_contrast`).
+pub(super) fn focus_ring_color(p: &Palette, accent_fill: bool) -> u32 {
+    if accent_fill { p.on_accent } else { p.focus_ring }
+}
+
 /// A focus ring that shows only while the element has the keyboard.
-fn focus_ring<E: Styled + InteractiveElement>(e: E, p: &Palette) -> E {
-    let ring = p.focus_ring;
-    e.border_1().border_color(ui::ca(ring, 0.)).focus(move |s| s.border_color(c(ring)))
+fn focus_ring<E: Styled + InteractiveElement>(e: E, ring: u32) -> E {
+    let mut e = e.border_color(ui::ca(ring, 0.)).focus(move |s| s.border_color(c(ring)));
+    e.style().border_widths = gpui::EdgesRefinement {
+        top: Some(px(FOCUS_RING_WIDTH).into()),
+        right: Some(px(FOCUS_RING_WIDTH).into()),
+        bottom: Some(px(FOCUS_RING_WIDTH).into()),
+        left: Some(px(FOCUS_RING_WIDTH).into()),
+    };
+    e
+}
+
+/// A control's hint, shown on hover whether or not the control is enabled.
+fn with_hint(e: gpui::Stateful<gpui::Div>, hint: &Option<String>) -> gpui::Stateful<gpui::Div> {
+    match hint.clone() {
+        Some(tip) => e.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into()),
+        None => e,
+    }
+}
+
+/// A disabled control: dimmed, and a click on it neither acts nor moves the keyboard to it (gpui focuses a tracked
+/// handle on mouse down unless the default is prevented).
+fn inert(e: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    e.opacity(0.5).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// The debug selector of an interactive element: `ext-view-<tag>:<kind>:<key path>`.
+fn control_selector(tag: usize, kind: &str, path: &KeyPath) -> String {
+    format!("ext-view-{tag}:{kind}:{}", path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/"))
 }
 
 impl Workbench {
@@ -594,14 +629,18 @@ impl Workbench {
                         .into_any_element(),
                 }
             }
-            Element::Button { label, icon: glyph, tone, disabled, .. } => {
+            Element::Button { label, icon: glyph, tone, disabled, hint, selected } => {
                 let primary = *tone == Tone::Accent;
-                let (bg, fg) =
-                    if primary { (p.accent, p.on_accent) } else { (p.surface_hover, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }) };
+                let (bg, fg) = match (primary, *selected) {
+                    (true, false) => (p.accent, p.on_accent),
+                    (true, true) => (ui::darken(p.accent), p.on_accent),
+                    (false, false) => (p.surface_hover, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }),
+                    (false, true) => (p.surface_active, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }),
+                };
                 let b = focus_ring(
                     div()
                         .id(draw.eid(slot))
-                        .debug_selector(|| format!("ext-view-{}:button:{}", draw.tag, path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/")))
+                        .debug_selector(|| control_selector(draw.tag, "button", &path))
                         .flex_none()
                         .min_w_0()
                         .max_w_full()
@@ -615,29 +654,41 @@ impl Workbench {
                         .text_color(c(fg))
                         .children(glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg)))
                         .child(div().min_w_0().truncate().child(label.clone())),
-                    p,
+                    focus_ring_color(p, primary),
                 );
+                // A disabled control keeps its focus handle, so it keeps the keyboard when it goes disabled; it takes
+                // no click and shows no hover. Its handle is not a tab stop (`prepare_ext_view`).
+                let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 if *disabled {
-                    return b.opacity(0.5).into_any_element();
+                    return inert(b).into_any_element();
                 }
                 let hover = if primary { ui::darken(p.accent) } else { p.surface_active };
                 b.cursor_pointer()
                     .hover(move |s| s.bg(c(hover)))
-                    .when_some(focus, |b, f| b.track_focus(&f))
                     .on_click(cx.listener(move |this, _, w, cx| this.ext_view_click(&view, path.clone(), w, cx)))
                     .into_any_element()
             }
             Element::TextInput { label, disabled, .. } | Element::CodeInput { label, disabled, .. } => {
                 let code = node.kind() == Kind::CodeInput;
                 let multiline = matches!(node.element, Element::TextInput { multiline: true, .. });
+                let hint = match &node.element {
+                    Element::TextInput { hint, .. } => hint,
+                    _ => &None,
+                };
                 let field = draw.h.fields.get(&path).map(|(f, _)| f.clone());
                 let input = match field {
-                    Some(f) if !*disabled => ui::input_box(draw.eid(slot), p, p.bg, false)
-                        .when(multiline, |d| d.h_auto().min_h(px(56.)).py(px(theme::SPACE[2])))
-                        .when(code, |d| d.h_auto().px_0())
-                        .child(f)
-                        .into_any_element(),
-                    _ => ui::input_box(draw.eid(slot), p, p.surface, false)
+                    // Disabled, it is the same field made read-only: caret, selection, scroll and focus stay.
+                    Some(f) => {
+                        // `focused: true` is the box without a hover; disabled, it keeps the plain border.
+                        let b = ui::input_box(draw.eid(slot), p, if *disabled { p.surface } else { p.bg }, *disabled)
+                            .debug_selector(|| control_selector(draw.tag, "text-input", &path))
+                            .when(multiline, |d| d.h_auto().min_h(px(56.)).py(px(theme::SPACE[2])))
+                            .when(code, |d| d.h_auto().px_0())
+                            .when(*disabled, |d| d.opacity(0.6).border_color(c(ui::input_border(p))))
+                            .child(f);
+                        with_hint(b, hint).into_any_element()
+                    }
+                    None => ui::input_box(draw.eid(slot), p, p.surface, false)
                         .opacity(0.6)
                         .when(code, |d| {
                             d.h(px(crate::input::CODE_VIEW_HEIGHT + 2.)).items_start().py(px(theme::SPACE[2])).overflow_hidden().font_family(ui::MONO_FONT)
@@ -654,11 +705,12 @@ impl Workbench {
                     .into_any_element()
             }
             Element::CodeSuggestions { .. } => div().into_any_element(),
-            Element::Checkbox { label, disabled, .. } => {
+            Element::Checkbox { label, disabled, hint, .. } => {
                 let checked = draw.h.state.get(&path).is_some_and(|s| s.checked);
                 let b = focus_ring(
                     div()
                         .id(draw.eid(slot))
+                        .debug_selector(|| control_selector(draw.tag, "checkbox", &path))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE[2]))
@@ -676,22 +728,21 @@ impl Workbench {
                                 .when(checked, |d| d.bg(c(p.accent)).child(icon("check", 12., p.on_accent))),
                         )
                         .child(label.clone()),
-                    p,
+                    focus_ring_color(p, false),
                 );
+                let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 if *disabled {
-                    return b.opacity(0.5).into_any_element();
+                    return inert(b).into_any_element();
                 }
-                b.cursor_pointer()
-                    .when_some(focus, |b, f| b.track_focus(&f))
-                    .on_click(cx.listener(move |this, _, w, cx| this.ext_view_toggle(&view, path.clone(), w, cx)))
-                    .into_any_element()
+                b.cursor_pointer().on_click(cx.listener(move |this, _, w, cx| this.ext_view_toggle(&view, path.clone(), w, cx))).into_any_element()
             }
-            Element::Select { label, options, disabled, .. } => {
+            Element::Select { label, options, disabled, hint, .. } => {
                 let chosen = draw.h.state.get(&path).and_then(|s| s.choice.clone());
                 let shown = chosen.and_then(|k| options.iter().find(|o| o.key == k)).map_or_else(|| crate::i18n::t("Choose…").to_string(), |o| o.label.clone());
                 let b = focus_ring(
                     div()
                         .id(draw.eid(slot))
+                        .debug_selector(|| control_selector(draw.tag, "select", &path))
                         .h(px(28.))
                         .px(px(theme::SPACE[3]))
                         .flex()
@@ -701,14 +752,14 @@ impl Workbench {
                         .bg(c(p.bg))
                         .child(div().flex_1().min_w_0().truncate().child(shown))
                         .child(icon("chevron-down", 14., p.text_muted)),
-                    p,
+                    focus_ring_color(p, false),
                 );
+                let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 let b = if *disabled {
-                    b.opacity(0.5)
+                    inert(b)
                 } else {
                     let (v1, v2, p1, p2) = (view.clone(), view, path.clone(), path);
                     b.cursor_pointer()
-                        .when_some(focus, |b, f| b.track_focus(&f))
                         .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
                             let at = ev.position();
                             this.ext_view_open_select(&v1, p1.clone(), gpui::point(at.x, at.y + px(12.)), w, cx)
@@ -740,8 +791,8 @@ impl Workbench {
                     .rounded(px(theme::radius::LG))
                     .bg(c(ui::tinted_bg(p.surface, color, 0.18, p.text)))
                     .text_color(c(if *tone == Tone::Neutral { p.text } else { color }))
-                    .text_size(px(text::BADGE.0))
-                    .line_height(px(text::BADGE.1))
+                    .text_size(px(BADGE_TEXT.0))
+                    .line_height(px(BADGE_TEXT.1))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(t.clone())
                     .into_any_element()
@@ -810,7 +861,7 @@ impl Workbench {
             Element::Banner { text: t, tone } => banner(t.clone(), *tone, p).into_any_element(),
             Element::Link { label, url } => {
                 let tip = url.as_ref().map(|u| u.as_str().to_string());
-                focus_ring(div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), p)
+                focus_ring(div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), focus_ring_color(p, false))
                     .flex_none()
                     .cursor_pointer()
                     .text_color(c(p.accent))
@@ -882,7 +933,7 @@ impl Workbench {
         .flex_1()
         .min_h(px(layout::ROW_H * (count.clamp(1, 3) as f32)));
         let (v1, p1) = (draw.id.to_string(), path);
-        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), p)
+        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), focus_ring_color(p, false))
             .flex_1()
             .min_h_0()
             .flex()

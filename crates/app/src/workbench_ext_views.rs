@@ -356,6 +356,7 @@ impl Workbench {
         let mut live: HashSet<KeyPath> = HashSet::new();
         let (mut md, mut imgs, mut urls) = (HashSet::new(), HashSet::new(), Vec::new());
         let mut new_fields = Vec::new();
+        let mut off: HashSet<KeyPath> = HashSet::new();
         let mut stack: Vec<(&Node, KeyPath, bool)> = vec![(&tree, Vec::new(), false)];
         while let Some((n, mut path, in_tree)) = stack.pop() {
             if let Some(k) = &n.key {
@@ -366,6 +367,9 @@ impl Workbench {
             if keyed && (kind.is_interactive() && !(kind == Kind::Tree && in_tree)) {
                 live.insert(path.clone());
                 h.focus.entry(path.clone()).or_insert_with(|| cx.focus_handle().tab_stop(true));
+                if super::ext_ui_glue::disabled(&n.element) {
+                    off.insert(path.clone());
+                }
             }
             if keyed && kind.has_rows() && !in_tree {
                 h.scroll.entry(path.clone()).or_default();
@@ -378,9 +382,13 @@ impl Workbench {
                     let text = h.state.get(&path).map(|s| s.text.clone()).unwrap_or_default();
                     let code = kind == Kind::CodeInput;
                     let suggestions = if matches!(n.element, Element::CodeInput { disabled: false, .. }) { n.code_suggestions() } else { &[] };
+                    let disabled = off.contains(&path);
                     if let Some((f, _)) = h.fields.get(&path)
                         && f.read(cx).is_code_input() == code
                     {
+                        if f.read(cx).is_read_only() != disabled {
+                            f.update(cx, |f, cx| f.set_read_only(disabled, cx));
+                        }
                         if f.read(cx).text() != text {
                             f.update(cx, |f, cx| f.set_text(&text, cx));
                         }
@@ -391,7 +399,7 @@ impl Workbench {
                         h.fields.remove(&path);
                         h.pending_text.remove(&path);
                         let multiline = matches!(n.element, Element::TextInput { multiline: true, .. });
-                        new_fields.push((path.clone(), placeholder.clone(), multiline, code, text, suggestions.to_vec()));
+                        new_fields.push((path.clone(), placeholder.clone(), multiline, code, disabled, text, suggestions.to_vec()));
                     }
                 }
                 Element::Markdown { source } => {
@@ -419,7 +427,7 @@ impl Workbench {
         h.images.retain(|k, _| imgs.contains(k));
         h.remote.want(urls);
         h.tree = Some(tree);
-        for (path, placeholder, multiline, code, text, suggestions) in new_fields {
+        for (path, placeholder, multiline, code, disabled, text, suggestions) in new_fields {
             let field = cx.new(|cx| {
                 let f = TextField::new(&placeholder, cx);
                 if code {
@@ -432,6 +440,7 @@ impl Workbench {
             });
             field.update(cx, |f, cx| {
                 f.set_text(&text, cx);
+                f.set_read_only(disabled, cx);
                 if !suggestions.is_empty() {
                     f.set_code_suggestions(&suggestions, cx);
                 }
@@ -443,6 +452,12 @@ impl Workbench {
             let Some(h) = self.ext_view_mut(id) else { return };
             h.focus.insert(path.clone(), field.focus_handle(cx).tab_stop(true));
             h.fields.insert(path, (field, sub));
+        }
+        // A disabled control keeps its handle (and the keyboard, if it has it) but Tab skips it. The tab stop lives on
+        // the handle, so the field's own copy follows too.
+        let Some(h) = self.ext_view_mut(id) else { return };
+        for (path, f) in &h.focus {
+            let _ = f.clone().tab_stop(!off.contains(path));
         }
     }
 
@@ -975,5 +990,24 @@ impl Workbench {
 
     pub fn focus_ext_view_for_test(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_ext_view(id, window, cx);
+    }
+
+    /// The text field the host keeps for the text input at `path`.
+    pub fn ext_view_field_for_test(&self, id: &str, path: &[&str]) -> Option<Entity<TextField>> {
+        let path: KeyPath = path.iter().map(|k| Key::from(*k)).collect();
+        self.ext_view(id)?.fields.get(&path).map(|(f, _)| f.clone())
+    }
+
+    /// The colour of a control's focus ring; `accent_fill`: the control is filled with the accent.
+    pub fn ext_view_focus_ring_for_test(p: &Palette, accent_fill: bool) -> u32 {
+        super::ext_ui_glue::focus_ring_color(p, accent_fill)
+    }
+
+    pub fn ext_view_focus_ring_width_for_test() -> f32 {
+        super::ext_ui_glue::FOCUS_RING_WIDTH
+    }
+
+    pub fn ext_view_badge_text_size_for_test() -> f32 {
+        super::ext_ui_glue::BADGE_TEXT.0
     }
 }
