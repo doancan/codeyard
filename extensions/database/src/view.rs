@@ -350,7 +350,7 @@ fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: bool) -> Col
         }
         Pane::Data if object.is_some() && workspace.grid.is_none() && failed => root.child(
             ui::empty_state("Couldn't load data", "The error is shown above. Check the connection, then try again.")
-                .child(ui::button("refresh", "Retry").tone(Tone::Accent).disabled(busy)),
+                .child(ui::button("retry-data", "Retry").tone(Tone::Accent).disabled(busy)),
         ),
         Pane::Data if object.is_some() => data_view(root, workspace, busy, epoch),
         Pane::Indexes | Pane::Constraints | Pane::Triggers if let Some(grid) = &workspace.grid => object_definitions_view(root, workspace, grid, busy, epoch),

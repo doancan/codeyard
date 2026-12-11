@@ -8909,9 +8909,9 @@ fn a_failed_data_load_shows_the_error_and_retry() {
     let output = rendered(&host);
     assert!(output.contains("Initial table is unavailable."), "{output}");
     assert!(output.contains("Couldn't load data"), "{output}");
-    assert!(output.contains(r#""key":"refresh""#) && output.contains(r#""label":"Retry""#), "{output}");
+    assert!(output.contains(r#""key":"retry-data""#) && output.contains(r#""label":"Retry""#), "{output}");
 
-    click(&host, "refresh");
+    click(&host, "retry-data");
     let output = rendered(&host);
     assert!(output.contains("recovered") && !output.contains("Couldn't load data"), "{output}");
 }
@@ -9005,4 +9005,34 @@ fn the_review_shows_readable_rows_above_the_sql() {
     let sql = output.find("UPDATE orders SET amount").expect("the SQL");
     assert!(table < sql && output.contains(r#""Update""#) && output.contains("id=1") && output.contains("42") && output.contains("84"), "{output}");
     assert!(output.contains(r#""SQL""#), "{output}");
+}
+
+fn fail_next_data_load(host: &MockHost) {
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"error":"Table is unavailable."}).to_string().into_bytes()));
+}
+
+#[test]
+fn retry_reloads_the_data_while_changes_stay_staged() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    fail_next_data_load(&host);
+    click(&host, "data");
+    let output = rendered(&host);
+    assert!(output.contains("Couldn't load data") && output.contains(r#""key":"retry-data""#), "{output}");
+    assert!(output.contains("1 staged change."), "{output}");
+
+    click(&host, "retry-data");
+    let output = rendered(&host);
+    assert!(!output.contains("Couldn't load data") && output.contains("42"), "{output}");
+    assert!(output.contains("1 staged change.") && output.contains("Review (1)"), "{output}");
+}
+
+#[test]
+fn a_failed_refresh_of_the_same_rows_keeps_them_and_shows_the_error() {
+    let host = table_browser_fixture(json!({"grid":grid("kept row")}));
+    fail_next_data_load(&host);
+    click(&host, "refresh");
+    let output = rendered(&host);
+    assert!(output.contains("kept row") && output.contains("Table is unavailable."), "{output}");
+    assert!(!output.contains("Couldn't load data"), "{output}");
 }

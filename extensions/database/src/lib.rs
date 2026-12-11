@@ -979,7 +979,7 @@ async fn handle_click(ctx: &Context, click: Option<&str>) -> Result<()> {
                 workspace.object_search.clear();
             });
         }
-        Some("data") => show(ctx, Pane::Data).await?,
+        Some("data" | "retry-data") => show(ctx, Pane::Data).await?,
         Some("inspect-row") => inspect_row(ctx).await?,
         Some("inspect-field") => inspect_field(ctx).await?,
         Some("copy-inspected-field") => copy_inspected_field(ctx).await?,
