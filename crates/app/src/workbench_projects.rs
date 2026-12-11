@@ -132,18 +132,25 @@ fn action_item(label: &str, detail: &str, keys: Option<&str>) -> PickItem {
     PickItem { label: label.to_string().into(), detail: Some(detail.to_string().into()), keys: keys.map(|k| k.to_string().into()) }
 }
 
-/// Workspace switcher rows, in order: connection action, saved projects (★), recents,
-/// SSH servers (with live status), actions. All in one list, filtered as you type.
+/// Workspace switcher rows, in order: Reconnect after a lost connection, saved projects (★), recents,
+/// SSH servers (with live status), actions, and Disconnect last (never the row Enter picks at once). All in one list, filtered
+/// as you type.
 pub fn build_switcher(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
-    let mut rows: Vec<(PickItem, SwitchChoice)> = Vec::new();
-    // 1) Action for the current connection.
-    match &i.conn {
-        ConnSummary::Connected(alias) => rows.push((
+    let mut rows = switcher_rows(i);
+    if let ConnSummary::Connected(alias) = &i.conn {
+        rows.push((
             action_item(&tf("Disconnect from {}", &[alias]), t("Back to this computer; files with unsaved changes must be saved or closed first"), None),
             SwitchChoice::Disconnect,
-        )),
-        ConnSummary::Failed(alias, why) => rows.push((action_item(&tf("Reconnect to {}", &[alias]), why, None), SwitchChoice::Reconnect)),
-        _ => {}
+        ));
+    }
+    rows
+}
+
+fn switcher_rows(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
+    let mut rows: Vec<(PickItem, SwitchChoice)> = Vec::new();
+    // 1) A lost connection: Reconnect first.
+    if let ConnSummary::Failed(alias, why) = &i.conn {
+        rows.push((action_item(&tf("Reconnect to {}", &[alias]), why, None), SwitchChoice::Reconnect));
     }
     // 2) Saved projects, 3) recents.
     let folders = !i.ssh_only;
@@ -267,7 +274,7 @@ impl Workbench {
                 self.open_remote_folder_as_project(window, cx)
             }
             SwitchChoice::Connect(alias) => self.connect(alias, window, cx),
-            SwitchChoice::Disconnect => self.disconnect(cx),
+            SwitchChoice::Disconnect => self.disconnect_asking(window, cx),
             SwitchChoice::Reconnect => self.reconnect_lost(window, cx),
             // A folder of this computer, as a project of its own when this window already holds one.
             SwitchChoice::OpenFolder if self.holds_workspace(cx) => self.rail_open_folder(window, cx),
@@ -280,6 +287,21 @@ impl Workbench {
             SwitchChoice::ManageHosts => self.show_host_menu(window, cx),
             SwitchChoice::Targets { wsl } => self.show_remote_targets(wsl, window, cx),
         }
+    }
+
+    /// Disconnect from the host, asking first while commands or an agent run in this project (they end with the connection).
+    fn disconnect_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::terminal::Activity;
+        let running = self.terminals.iter().filter(|t| matches!(t.read(cx).activity(), Activity::Running(_)) && !t.read(cx).has_exited()).count()
+            + self.agent_terminal().filter(|t| !t.read(cx).has_exited()).map_or(0, |_| 1);
+        let Some(alias) = self.host_alias().filter(|_| running > 0) else { return self.disconnect(cx) };
+        let answer = crate::questions::disconnect(&alias, running).ask(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Some(0) {
+                this.update(cx, |this, cx| this.disconnect(cx)).ok();
+            }
+        })
+        .detach();
     }
 
     /// "Projects: Add Folder to Projects…": save the open folder under a name.
@@ -572,10 +594,11 @@ mod tests {
     #[test]
     fn the_switcher_shows_connection_state_and_the_right_action() {
         let hosts = vec![("devbox".to_string(), Some("me@10.0.0.5".to_string())), ("build".to_string(), None)];
-        // Connected: the disconnect row is on top, the server row has ●.
+        // Connected: the disconnect row is last (Enter never picks it at once), the server row has ●.
         let rows = build_switcher(&input(&[], &[], &hosts, ConnSummary::Connected("devbox".into())));
-        assert_eq!(labels(&rows)[0], "Disconnect from devbox");
-        assert!(matches!(rows[0].1, SwitchChoice::Disconnect));
+        assert_eq!(labels(&rows).last().map(String::as_str), Some("Disconnect from devbox"));
+        assert!(matches!(rows.last().unwrap().1, SwitchChoice::Disconnect));
+        assert!(!matches!(rows[0].1, SwitchChoice::Disconnect));
         assert!(labels(&rows).contains(&"● devbox".to_string()), "{:?}", labels(&rows));
         assert!(!labels(&rows).iter().any(|l| l.starts_with("Reconnect")));
         // Dropped: "Reconnect" with the reason on top, the server row has ✖ and the reason.
@@ -613,7 +636,8 @@ mod tests {
         let mut i = input(&saved, &recents, &hosts, ConnSummary::Connected("devbox".into()));
         i.ssh_only = true;
         let rows = build_switcher(&i);
-        assert_eq!(labels(&rows)[..3], ["Disconnect from devbox", "● devbox", "build"]);
+        assert_eq!(labels(&rows)[..2], ["● devbox", "build"]);
+        assert_eq!(labels(&rows).last().map(String::as_str), Some("Disconnect from devbox"));
     }
 
     #[test]

@@ -1589,3 +1589,25 @@ fn open_folder_on_host_opens_a_sibling_on_the_same_host_in_this_list(cx: &mut Te
     on_erp.run_until_parked();
     assert_eq!(query(&mut on_erp).as_deref(), Some(&*format!("{base}/hr/")), "Tab completes the folder under the cursor");
 }
+
+/// ⌃R's Disconnect is the last row, and while a command runs in the project it asks first: disconnecting ends it.
+#[gpui::test]
+fn disconnect_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-disconnect-asks"));
+    let w = window_on(cx, "mess-d", &dir);
+    w.update(cx, |wb, window, cx| {
+        wb.set_shell("/bin/cat");
+        wb.new_terminal(&NewTerminal, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    w.update(cx, |wb, window, cx| wb.pick_switch(super::projects::SwitchChoice::Disconnect, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asks before ending the command");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |wb, _| wb.host_alias()).unwrap().is_some(), "Cancel keeps the connection");
+}

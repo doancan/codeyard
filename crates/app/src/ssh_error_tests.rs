@@ -308,8 +308,9 @@ fn the_switcher_offers_disconnect_while_connected_and_returns_to_this_computer(c
     wb.update_in(cx, |w, window, cx| w.run_command_for_test("Remote: Connect to Host or Switch Workspace…", window, cx));
     cx.run_until_parked();
     let labels = wb.read_with(cx, |w, cx| w.overlay_labels(cx)).unwrap_or_default();
-    assert_eq!(labels.first().map(String::as_str), Some(format!("Disconnect from {}", crate::test_sshd::ALIAS).as_str()), "{labels:?}");
+    assert_eq!(labels.last().map(String::as_str), Some(format!("Disconnect from {}", crate::test_sshd::ALIAS).as_str()), "last: {labels:?}");
     assert!(labels.iter().any(|l| *l == format!("● {}", crate::test_sshd::ALIAS)), "{labels:?}");
+    cx.simulate_input("Disconnect");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(conn(&wb, cx), "local", "Disconnect returns to this computer");

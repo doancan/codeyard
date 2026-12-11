@@ -1431,7 +1431,7 @@ tree: the whole patch is checked first and nothing changes if it does not apply.
 ("Projects: Add Folder to Projects…", stored in `~/.config/codeyard/projects.jsonc`), then recent folders
 (local or SSH, with how long ago), your SSH hosts with their live state (● connected, ✖ failed and why),
 and the actions Open Folder, Connect to SSH host (type a name or `user@host`), Clone Repository and
-containers. While connected it starts with **Disconnect**, after a lost connection with **Reconnect**. The status-bar
+containers. After a lost connection it starts with **Reconnect**; while connected **Disconnect** is the last row (it asks first while a command or an agent runs). The status-bar
 connection indicator, *View ▸ Switch Workspace or Connect to Host…* and the command palette ("Remote: Connect to Host or
 Switch Workspace…") open this same switcher; there is no separate hosts panel. **Connect to SSH Host…** (the File menu,
 the Dock, the projects list's *+*, *Connect over SSH* on the Welcome page, "Remote: Connect to SSH Host…") opens it with SSH
