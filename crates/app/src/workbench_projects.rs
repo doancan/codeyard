@@ -211,15 +211,15 @@ fn switcher_rows(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
             SwitchChoice::OpenFolder,
         ));
     }
-    rows.push((action_item(t("Connect to SSH host…"), t("Type a name from ~/.ssh/config or user@host"), None), SwitchChoice::ConnectByName));
-    rows.push((action_item(t("Add SSH host…"), t("Save user@host to ~/.ssh/config and connect"), None), SwitchChoice::AddHost));
-    rows.push((action_item(t("Manage SSH hosts…"), t("Edit, test, set up key login, remove"), None), SwitchChoice::ManageHosts));
+    rows.push((action_item(t("Connect by Name…"), t("Type a name from ~/.ssh/config or user@host"), None), SwitchChoice::ConnectByName));
+    rows.push((action_item(t("Add SSH Host…"), t("Save user@host to ~/.ssh/config and connect"), None), SwitchChoice::AddHost));
+    rows.push((action_item(t("Manage SSH Hosts…"), t("Edit, test, set up key login, remove"), None), SwitchChoice::ManageHosts));
     if i.ssh_only {
         return rows;
     }
     rows.push((action_item(t("Clone Git Repository…"), t("Into a folder on this computer or the connected host"), None), SwitchChoice::CloneRepository));
     if i.docker_enabled {
-        rows.push((action_item(t("Connect to a running container…"), t("Docker, then open a folder inside it"), None), SwitchChoice::Targets { wsl: false }));
+        rows.push((action_item(t("Connect to a Running Container…"), t("Docker, then open a folder inside it"), None), SwitchChoice::Targets { wsl: false }));
     }
     if cfg!(windows) {
         rows.push((action_item(t("Connect to WSL…"), t("Open a folder in a Linux distribution"), None), SwitchChoice::Targets { wsl: true }));
@@ -600,7 +600,7 @@ mod tests {
         assert_eq!(&l[..4], ["★ Kod", "app", "notes", "devbox"], "{l:?}");
         assert!(l.contains(&"build".to_string()));
         let mut actions =
-            vec!["Open Folder…", "Connect to SSH host…", "Add SSH host…", "Manage SSH hosts…", "Clone Git Repository…", "Connect to a running container…"];
+            vec!["Open Folder…", "Connect by Name…", "Add SSH Host…", "Manage SSH Hosts…", "Clone Git Repository…", "Connect to a Running Container…"];
         if cfg!(windows) {
             actions.push("Connect to WSL…");
         }
@@ -648,7 +648,7 @@ mod tests {
         let mut i = input(&saved, &recents, &hosts, ConnSummary::Local);
         i.ssh_only = true;
         let rows = build_switcher(&i);
-        assert_eq!(labels(&rows), ["devbox", "build", "Connect to SSH host…", "Add SSH host…", "Manage SSH hosts…"]);
+        assert_eq!(labels(&rows), ["devbox", "build", "Connect by Name…", "Add SSH Host…", "Manage SSH Hosts…"]);
         assert!(
             rows.iter()
                 .all(|(_, c)| !matches!(c, SwitchChoice::Open(_) | SwitchChoice::OpenFolder | SwitchChoice::CloneRepository | SwitchChoice::Targets { .. }))

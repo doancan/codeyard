@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remote Explorer: *Connect in Current Window* is now *Connect*, which is what it did: the host becomes a project of this window's list (this window itself when it is empty), never replacing the project here. *Connect in New Window* now really opens a separate window beside this one.
 - Projects: the list's folders of your own are called groups (*New Group…*, *Move to Group*, *Remove from Group*, *Delete Group*, *Projects: New Group…* and the other palette commands), so the header's button no longer reads like *New Folder* on disk next to *Open Folder…*.
 - Smaller fixes: the Dock's *Open Folder…* is named *Open Folder in New Window…* (what it does); *Window ▸ Show Projects* is *Toggle Projects*; the File menu has *Close Folder* and *Close Project* (⇧⌘W, as the list's ×); a lost project's tooltip no longer reads "Not connected: Connection lost: …"; the docs no longer say there is no hosts panel (Remote Explorer is one).
+- The switcher's actions are written like every other command (*Add SSH Host…*, *Manage SSH Hosts…*, *Connect to a Running Container…*), and the one that asks for a host name is *Connect by Name…*, so it no longer repeats *Connect to SSH Host…*, the command that opens the list.
 
 ## [0.15.0] - 2026-12-10
 

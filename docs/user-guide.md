@@ -1430,7 +1430,7 @@ tree: the whole patch is checked first and nothing changes if it does not apply.
 `⌃R` opens the **workspace switcher**, the one place for opening and connecting: saved projects first
 ("Projects: Add Folder to Projects…", stored in `~/.config/codeyard/projects.jsonc`), then recent folders
 (local or SSH, with how long ago, marked *open* when a window has one open: picking it shows it there), your SSH hosts with their live state (● connected, ✖ failed and why),
-and the actions Open Folder, Connect to SSH host (type a name or `user@host`), Clone Repository and
+and the actions Open Folder, Connect by Name (type a name or `user@host`), Clone Repository and
 containers. After a lost connection it starts with **Reconnect**; while connected **Disconnect** is the last row (it asks first while a command or an agent runs). The status-bar
 connection indicator, *View ▸ Switch Workspace or Connect to Host…* and the command palette ("Remote: Connect to Host or
 Switch Workspace…") open this same switcher; the Remote Explorer view shows the same hosts as a tree. **Connect to SSH Host…** (the File menu,
@@ -3640,7 +3640,7 @@ reaches the same targets from the keyboard.
 - **Remote: Add SSH Host…** takes `user@host`, `user@host:2222` or `user@host as name` and appends a `Host` block to
   `~/.ssh/config` (nothing else in the file is touched; the previous file is kept as `config.codeyard-bak`). It then offers to connect.
   **Remote: Remove SSH Host…**, **Remote: Test SSH Connection…** (reachable? which architecture? is a matching agent bundled?) and
-  **Remote: Edit SSH Config** complete the set. The workspace switcher has an "Add SSH host…" row too.
+  **Remote: Edit SSH Config** complete the set. The workspace switcher has an "Add SSH Host…" row too.
 - **Download / upload** over the open ssh connection: right-click a file or folder in the explorer and choose *Download…*;
   choose *Upload Files Here…* on a folder, run **Remote: Upload Files to This Folder…**, or just drag files from Finder onto the explorer
   (in a local workspace the same drop copies them in). Transfers stream (no size limit), folders travel as `tar`, progress shows in the

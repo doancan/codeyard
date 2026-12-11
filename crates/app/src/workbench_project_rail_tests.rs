@@ -1284,7 +1284,7 @@ fn connect_to_ssh_host_lists_only_ssh(cx: &mut TestAppContext) {
     let w = open_window(cx);
     let labels = |cx: &mut TestAppContext| w.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().expect("a list");
     let ssh_only = |labels: &[String]| {
-        labels.iter().any(|l| l == t("Add SSH host…"))
+        labels.iter().any(|l| l == t("Add SSH Host…"))
             && !labels.iter().any(|l| l == t("Open Folder…") || l == t("Clone Git Repository…") || l.starts_with('★'))
     };
     w.update(cx, |wb, window, cx| {
