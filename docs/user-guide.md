@@ -1431,8 +1431,11 @@ tree: the whole patch is checked first and nothing changes if it does not apply.
 (local or SSH, with how long ago), your SSH hosts with their live state (● connected, ✖ failed and why),
 and the actions Open Folder, Connect to SSH host (type a name or `user@host`), Clone Repository and
 containers. While connected it starts with **Disconnect**, after a lost connection with **Reconnect**. The status-bar
-connection indicator, "Connect to SSH Host…" in the menus, the Welcome screen and the command palette ("Remote:
-Connect to Host or Switch Workspace…") all open this same switcher; there is no separate hosts panel.
+connection indicator, *View ▸ Switch Workspace or Connect to Host…* and the command palette ("Remote: Connect to Host or
+Switch Workspace…") open this same switcher; there is no separate hosts panel. **Connect to SSH Host…** (the File menu,
+the Dock, the projects list's *+*, *Connect over SSH* on the Welcome page, "Remote: Connect to SSH Host…") opens it with SSH
+alone: your hosts with their state, Disconnect or Reconnect, and the actions to connect by name, add and manage hosts; no
+folders of this computer and no recents.
 A folder that is already open in another window brings that window to the front. Windows reopen at their last
 size and place.
 

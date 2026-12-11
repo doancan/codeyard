@@ -1263,3 +1263,41 @@ fn a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it(cx: &mut Test
     visual.run_until_parked();
     assert!(!ring(cx), "the next click hides it again");
 }
+
+/// The rail's *Connect to SSH Host…* (and the menu bar's, and the palette's) lists the SSH hosts and the SSH actions only, never
+/// this computer's folders or the recents; *Switch Project…* (⌃R) keeps the full list.
+#[gpui::test]
+fn connect_to_ssh_host_lists_only_ssh(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let labels = |cx: &mut TestAppContext| w.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().expect("a list");
+    let ssh_only = |labels: &[String]| {
+        labels.iter().any(|l| l == t("Add SSH host…"))
+            && !labels.iter().any(|l| l == t("Open Folder…") || l == t("Clone Git Repository…") || l.starts_with('★'))
+    };
+    w.update(cx, |wb, window, cx| {
+        window.focus(&wb.focus_handle(cx));
+        wb.chrome.rail.menu_on = Some((RailItem::Header, gpui::point(px(10.), px(10.))));
+        wb.run_rail_menu(RailCmd::ConnectSsh, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let l = labels(cx);
+    assert!(ssh_only(&l), "the rail's: {l:?}");
+    w.update(cx, |wb, window, cx| {
+        wb.close_overlay(window, cx);
+        wb.run_command_for_test("Remote: Connect to SSH Host…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let l = labels(cx);
+    assert!(ssh_only(&l), "the palette's: {l:?}");
+    w.update(cx, |wb, window, cx| {
+        wb.close_overlay(window, cx);
+        window.dispatch_action(Box::new(SwitchProject), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let l = labels(cx);
+    assert!(l.iter().any(|l| l == t("Open Folder…")), "⌃R keeps everything: {l:?}");
+}

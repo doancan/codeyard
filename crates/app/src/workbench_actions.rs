@@ -26,6 +26,7 @@ impl Workbench {
             .on_action(cx.listener(Self::toggle_full_screen))
             .on_action(cx.listener(Self::find_todos))
             .on_action(cx.listener(Self::show_remote))
+            .on_action(cx.listener(Self::connect_to_ssh_host))
             .on_action(cx.listener(Self::show_remote_explorer))
             .on_action(cx.listener(Self::show_run_debug))
             .on_action(cx.listener(Self::show_testing))

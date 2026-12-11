@@ -90,7 +90,7 @@ pub(crate) fn dock_items(windows: &[DockWindow], recent: &[state::RecentWorkspac
     let mut items = vec![
         I::action(tr("New Window"), wb::NewWindow),
         I::action(tr("Open Folder…"), wb::AddFolderInNewWindow),
-        I::action(tr("Connect to SSH Host…"), wb::ShowRemote),
+        I::action(tr("Connect to SSH Host…"), wb::ConnectToSshHost),
     ];
     // A project open in a window is already in the list macOS shows above; its recent row would only repeat it.
     let closed: Vec<_> = recent_rows(recent)
@@ -269,7 +269,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Open Folder…"), wb::OpenFolder),
                 I::submenu(Menu { name: tr("Open Recent").into(), items: open_recent }),
                 I::action(tr("Go to File…"), wb::QuickOpen),
-                I::action(tr("Connect to SSH Host…"), wb::ShowRemote),
+                I::action(tr("Connect to SSH Host…"), wb::ConnectToSshHost),
                 sep(),
                 I::action(tr("Save"), ed::Save),
                 I::action(tr("Save As…"), wb::SaveAs),

@@ -142,7 +142,7 @@ impl RailCmd {
             (Fold, _) => Box::new(FoldProjectGroup),
             (DeleteFolder, _) => Box::new(DeleteProjectFolder),
             (OpenFolder, _) => Box::new(super::super::OpenFolder),
-            (ConnectSsh, _) => Box::new(SwitchProject),
+            (ConnectSsh, _) => Box::new(super::super::ConnectToSshHost),
             (CloneRepo, _) => Box::new(CloneRepository),
             (Notifications | Mode(_), _) => Box::new(ProjectNotifications),
             (ReopenLast, _) => Box::new(ReopenLastProjects),

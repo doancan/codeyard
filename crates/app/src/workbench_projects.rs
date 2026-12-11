@@ -69,6 +69,8 @@ pub struct SwitcherInput<'a> {
     pub conn: ConnSummary,
     pub current_root: Option<&'a str>,
     pub now_ms: i64,
+    /// *Connect to SSH Host…*: the SSH hosts and the SSH actions alone, no folders, recents or other targets.
+    pub ssh_only: bool,
 }
 
 const PROJECTS_FILE: &str = "projects.jsonc";
@@ -144,7 +146,8 @@ pub fn build_switcher(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
         _ => {}
     }
     // 2) Saved projects, 3) recents.
-    for p in i.saved.iter().filter(|p| i.docker_enabled || !p.host.as_deref().is_some_and(crate::docker::is_target)) {
+    let folders = !i.ssh_only;
+    for p in i.saved.iter().filter(|_| folders).filter(|p| i.docker_enabled || !p.host.as_deref().is_some_and(crate::docker::is_target)) {
         let place = p.host.as_ref().map_or(p.path.clone(), |h| format!("{h}:{}", p.path));
         let tags = if p.tags.is_empty() { String::new() } else { format!(" · {}", p.tags.join(", ")) };
         rows.push((
@@ -152,7 +155,7 @@ pub fn build_switcher(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
             SwitchChoice::Open(RecentWorkspace { host: p.host.clone(), path: p.path.clone(), last_opened_at: 0 }),
         ));
     }
-    for (r, pinned) in ordered_recent(i.recent, i.pinned) {
+    for (r, pinned) in ordered_recent(i.recent, i.pinned).into_iter().filter(|_| folders) {
         if !i.docker_enabled && r.host.as_deref().is_some_and(crate::docker::is_target) {
             continue;
         }
@@ -187,10 +190,18 @@ pub fn build_switcher(i: &SwitcherInput) -> Vec<(PickItem, SwitchChoice)> {
         rows.push((PickItem { label: format!("{mark}{alias}").into(), detail: Some(detail.into()), keys: None }, SwitchChoice::Connect(alias.clone())));
     }
     // 5) Actions.
-    rows.push((action_item(t("Open Folder…"), t("On this computer"), Some(if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" })), SwitchChoice::OpenFolder));
+    if folders {
+        rows.push((
+            action_item(t("Open Folder…"), t("On this computer"), Some(if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" })),
+            SwitchChoice::OpenFolder,
+        ));
+    }
     rows.push((action_item(t("Connect to SSH host…"), t("Type a name from ~/.ssh/config or user@host"), None), SwitchChoice::ConnectByName));
     rows.push((action_item(t("Add SSH host…"), t("Save user@host to ~/.ssh/config and connect"), None), SwitchChoice::AddHost));
     rows.push((action_item(t("Manage SSH hosts…"), t("Edit, test, set up key login, remove"), None), SwitchChoice::ManageHosts));
+    if i.ssh_only {
+        return rows;
+    }
     rows.push((action_item(t("Clone Git Repository…"), t("Into a folder on this computer or the connected host"), None), SwitchChoice::CloneRepository));
     if i.docker_enabled {
         rows.push((action_item(t("Connect to a running container…"), t("Docker, then open a folder inside it"), None), SwitchChoice::Targets { wsl: false }));
@@ -213,6 +224,15 @@ impl Workbench {
     /// Workspace switcher: ⌃R, the status bar connection indicator, the welcome screen and the menus open it; the Remote
     /// Explorer view shows the same hosts and folders as a tree.
     pub(super) fn show_project_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_switcher(false, window, cx);
+    }
+
+    /// *Connect to SSH Host…*: the switcher with the SSH hosts (and their state) and the SSH actions only.
+    pub(super) fn show_ssh_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_switcher(true, window, cx);
+    }
+
+    fn show_switcher(&mut self, ssh_only: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);
         }
@@ -231,10 +251,11 @@ impl Workbench {
             conn,
             current_root: current.as_deref(),
             now_ms: state::now_ms(),
+            ssh_only,
         });
         let (items, choices): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-        let picker =
-            cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], t("Open a project, connect to a host, or switch workspace"), "", None, cx));
+        let placeholder = if ssh_only { t("Connect to an SSH host") } else { t("Open a project, connect to a host, or switch workspace") };
+        let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], placeholder, "", None, cx));
         self.show_overlay(picker, OverlayKind::Projects(choices), window, cx);
     }
 
@@ -512,7 +533,17 @@ mod tests {
     }
 
     fn input<'a>(saved: &'a [Project], recent_list: &'a [RecentWorkspace], hosts: &'a [(String, Option<String>)], conn: ConnSummary) -> SwitcherInput<'a> {
-        SwitcherInput { docker_enabled: true, saved, recent: recent_list, pinned: &[], hosts, conn, current_root: Some("/a/kod"), now_ms: 1_000_000_000 }
+        SwitcherInput {
+            docker_enabled: true,
+            saved,
+            recent: recent_list,
+            pinned: &[],
+            hosts,
+            conn,
+            current_root: Some("/a/kod"),
+            now_ms: 1_000_000_000,
+            ssh_only: false,
+        }
     }
 
     #[test]
@@ -560,6 +591,29 @@ mod tests {
         let rows = build_switcher(&input(&[], &[], &hosts, ConnSummary::Reconnecting("build".into())));
         let r = rows.iter().find(|(i, _)| i.label == "… build").expect("reconnecting row");
         assert!(r.0.detail.as_ref().unwrap().contains("reconnecting"));
+    }
+
+    /// *Connect to SSH Host…*: the SSH hosts with their state and the SSH actions only; no saved or recent folders (of this
+    /// computer or a host), no times, nothing of this computer, no containers.
+    #[test]
+    fn the_ssh_switcher_lists_only_the_hosts_and_the_ssh_actions() {
+        let saved = vec![Project { name: "Kod".into(), path: "/a/kod".into(), host: None, tags: vec![] }];
+        let recents = vec![recent(None, "/a/notes", 60), recent(Some("devbox"), "/srv/app", 7200)];
+        let hosts = vec![("devbox".to_string(), Some("me@10.0.0.5".to_string())), ("build".to_string(), None)];
+        let mut i = input(&saved, &recents, &hosts, ConnSummary::Local);
+        i.ssh_only = true;
+        let rows = build_switcher(&i);
+        assert_eq!(labels(&rows), ["devbox", "build", "Connect to SSH host…", "Add SSH host…", "Manage SSH hosts…"]);
+        assert!(
+            rows.iter()
+                .all(|(_, c)| !matches!(c, SwitchChoice::Open(_) | SwitchChoice::OpenFolder | SwitchChoice::CloneRepository | SwitchChoice::Targets { .. }))
+        );
+        assert!(rows.iter().all(|(i, _)| !i.detail.as_ref().is_some_and(|d| d.contains("2h"))), "no recents times");
+        // The connection's own action and state stay: they are about SSH.
+        let mut i = input(&saved, &recents, &hosts, ConnSummary::Connected("devbox".into()));
+        i.ssh_only = true;
+        let rows = build_switcher(&i);
+        assert_eq!(labels(&rows)[..3], ["Disconnect from devbox", "● devbox", "build"]);
     }
 
     #[test]

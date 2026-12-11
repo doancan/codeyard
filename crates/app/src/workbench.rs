@@ -338,6 +338,7 @@ actions!(
         ToggleSidebar,
         ShowExplorer,
         ShowRemote,
+        ConnectToSshHost,
         CloseEditor,
         Quit,
         SelectTheme,
@@ -2371,9 +2372,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// "Connect to SSH Host…", the status bar indicator, the welcome screen: all open the workspace switcher.
+    /// The status bar's connection indicator and *Switch Workspace or Connect to Host…*: the whole workspace switcher.
     fn show_remote(&mut self, _: &ShowRemote, window: &mut Window, cx: &mut Context<Self>) {
         self.show_project_switcher(window, cx);
+    }
+
+    /// "Connect to SSH Host…" (the menu bar, the Dock, the projects list's "+", the Welcome page): the switcher's SSH hosts and
+    /// SSH actions alone.
+    fn connect_to_ssh_host(&mut self, _: &ConnectToSshHost, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_ssh_switcher(window, cx);
     }
 
     fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
