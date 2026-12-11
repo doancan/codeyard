@@ -23,7 +23,7 @@ export interface ElementProps {
   select: { label: string; options: { key: string; label: string }[]; selected?: string | null; disabled?: boolean; hint?: string | null };
   list: { label: string; selection?: Selection };
   tree: { label: string; description?: string | null; icon?: string | null; more?: string | null; selection?: Selection };
-  table: { label: string; columns: string[]; selection?: Selection; row-actions?: { key: string; label: string }[] };
+  table: { label: string; columns: string[]; selection?: Selection; "row-actions"?: { key: string; label: string }[] };
   badge: { text: string; tone?: Tone };
   progress: { label: string; percent?: number | null };
   markdown: { source: string };

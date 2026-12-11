@@ -422,7 +422,7 @@ fn typescript() -> String {
                 if p.nullable {
                     t = format!("{t} | null");
                 }
-                format!("{}{}: {t}", p.name, if p.required { "" } else { "?" })
+                format!("{}{}: {t}", if p.name.contains('-') { format!("\"{}\"", p.name) } else { p.name.to_string() }, if p.required { "" } else { "?" })
             })
             .collect();
         if props.is_empty() {
