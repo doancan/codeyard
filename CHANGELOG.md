@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.1] - Unreleased
 
+### Added
+
+- Extensions: Extension API 1.4 (`codeyard:api@1.4.0`), additions only: a `hint` on `button`, `text-input`, `checkbox` and `select`, a `selected` button, `row-actions` on `table` with the `row-action` event, and the `cancel` event for Escape. A view that does not use them is unchanged, and an extension that uses nothing new still needs only the API it needed before. A property is refused by an older Codeyard, so extensions that support both check `api_version` first; the test host's `api_version(…)` imitates an older one.
+
 ## [0.15.0] - 2026-12-10
 
 ### Added

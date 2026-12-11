@@ -594,7 +594,7 @@ impl Workbench {
                         .into_any_element(),
                 }
             }
-            Element::Button { label, icon: glyph, tone, disabled } => {
+            Element::Button { label, icon: glyph, tone, disabled, .. } => {
                 let primary = *tone == Tone::Accent;
                 let (bg, fg) =
                     if primary { (p.accent, p.on_accent) } else { (p.surface_hover, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }) };

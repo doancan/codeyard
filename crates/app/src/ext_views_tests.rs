@@ -138,11 +138,12 @@ pub(crate) fn column(children: impl IntoIterator<Item = Node>) -> Node {
 }
 
 pub(crate) fn button(key: &str, label: &str) -> Node {
-    Node::new(Element::Button { label: label.into(), icon: None, tone: Tone::Neutral, disabled: false }).key(key)
+    Node::new(Element::Button { label: label.into(), icon: None, tone: Tone::Neutral, disabled: false, hint: None, selected: false }).key(key)
 }
 
 fn input(key: &str, value: &str) -> Node {
-    Node::new(Element::TextInput { label: "Name".into(), placeholder: "your name".into(), value: value.into(), multiline: false, disabled: false }).key(key)
+    Node::new(Element::TextInput { label: "Name".into(), placeholder: "your name".into(), value: value.into(), multiline: false, disabled: false, hint: None })
+        .key(key)
 }
 
 fn item(key: &str, more: Option<&str>) -> Node {
@@ -165,21 +166,30 @@ fn every_element() -> Node {
             Node::new(Element::Badge { text: "ready".into(), tone: Tone::Success }),
         ]),
         Node::new(Element::Image { source: ImageSource::Bytes(png), alt: "Logo".into() }),
-        Node::new(Element::Button { label: "Deploy".into(), icon: Some(IconName("play".into())), tone: Tone::Accent, disabled: false }).key("deploy"),
+        Node::new(Element::Button {
+            label: "Deploy".into(),
+            icon: Some(IconName("play".into())),
+            tone: Tone::Accent,
+            disabled: false,
+            hint: None,
+            selected: false,
+        })
+        .key("deploy"),
         input("name", "web"),
-        Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false }).key("preview"),
+        Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false, hint: None }).key("preview"),
         Node::new(Element::Select {
             label: "Region".into(),
             options: vec![Choice { key: "fra".into(), label: "Frankfurt".into() }, Choice { key: "iad".into(), label: "Virginia".into() }],
             selected: Some("fra".into()),
             disabled: false,
+            hint: None,
         })
         .key("region"),
         Node::new(Element::List { label: "Recent".into(), selection: Selection::One }).key("recent").children([text("one").key("1"), text("two").key("2")]),
         Node::new(Element::Tree { label: "Projects".into(), description: None, icon: None, more: Some(PageToken("p2".into())), selection: Selection::One })
             .key("projects")
             .children([item("web", None).child(item("api", None)), item("docs", Some(""))]),
-        Node::new(Element::Table { label: "Builds".into(), columns: vec!["Id".into(), "State".into()], selection: Selection::None })
+        Node::new(Element::Table { label: "Builds".into(), columns: vec!["Id".into(), "State".into()], selection: Selection::None, row_actions: Vec::new() })
             .key("builds")
             .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("b1").children([text("b1"), text("ok")])),
         Node::new(Element::Progress { label: "Uploading".into(), percent: Some(40) }),
@@ -406,7 +416,7 @@ fn code_input_keeps_results_visible_and_reveals_the_caret(cx: &mut TestAppContex
     let original = format!("{}\n{}", (0..12).map(|i| format!("SELECT {i}")).collect::<Vec<_>>().join("\n"), "x".repeat(220));
     let view = column([
         Node::new(Element::CodeInput { label: "SQL statement".into(), placeholder: "SELECT …".into(), value: original.clone(), disabled: false }).key("query"),
-        Node::new(Element::Table { label: "Results".into(), columns: vec!["Value".into()], selection: Selection::None })
+        Node::new(Element::Table { label: "Results".into(), columns: vec!["Value".into()], selection: Selection::None, row_actions: Vec::new() })
             .key("results")
             .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("r1").child(text("1"))),
     ]);
@@ -462,10 +472,11 @@ fn hiding_sql_editor_preserves_result_scroll_and_keyboard_navigation(cx: &mut Te
     let (wb, cx) = setup(cx, "sql-editor-visibility", true);
     open(&wb, cx, EDITOR);
     let columns: Vec<_> = (0..14).map(|i| format!("Field {i}")).collect();
-    let results =
-        Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::Many }).key("grid-8").children((0..40).map(
-            |index| Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(index.to_string().as_str()).children(columns.iter().map(|label| text(label))),
-        ));
+    let results = Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::Many, row_actions: Vec::new() })
+        .key("grid-8")
+        .children((0..40).map(|index| {
+            Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(index.to_string().as_str()).children(columns.iter().map(|label| text(label)))
+        }));
     let view = |sql: Option<(&str, &str)>| {
         let editor = column(sql.map(|(key, value)| {
             Node::new(Element::CodeInput { label: "SQL statement".into(), placeholder: "SELECT …".into(), value: value.into(), disabled: false }).key(key)
@@ -1251,6 +1262,7 @@ fn table_gives_plan_details_more_width_than_short_identifiers(cx: &mut TestAppCo
         label: "Estimated query plan".into(),
         columns: ["id", "parent", "notused", "detail"].map(str::to_string).to_vec(),
         selection: Selection::None,
+        row_actions: Vec::new(),
     })
     .key("plan")
     .children(rows);
@@ -1284,7 +1296,9 @@ fn table_scrolls_wide_columns_together_with_a_sticky_header(cx: &mut TestAppCont
         &wb,
         cx,
         EDITOR,
-        &Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::One }).key("data").children(rows),
+        &Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::One, row_actions: Vec::new() })
+            .key("data")
+            .children(rows),
     );
     assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_error_for_test(EDITOR)), None);
 
@@ -1368,7 +1382,9 @@ fn table_many_select_sends_noncontiguous_rows_and_toggles_them_off(cx: &mut Test
     let (wb, cx) = setup(cx, "table-many-selection", true);
     open(&wb, cx, EDITOR);
     let rows = ["r0", "r1", "r2", "r3"].map(|key| Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(key).child(text(key)));
-    let table = Node::new(Element::Table { label: "Query results".into(), columns: vec!["Id".into()], selection: Selection::Many }).key("data").children(rows);
+    let table = Node::new(Element::Table { label: "Query results".into(), columns: vec!["Id".into()], selection: Selection::Many, row_actions: Vec::new() })
+        .key("data")
+        .children(rows);
     render(&wb, cx, EDITOR, &column([table, button("after-rows", "Next")]));
     let events = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.ext_view_events_for_test());
     let focused = |cx: &mut VisualTestContext| wb.update_in(cx, |wb, window, _| wb.ext_view_focused_for_test(EDITOR, window));

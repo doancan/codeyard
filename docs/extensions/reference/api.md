@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/ext-api/wit: run `UPDATE_DOCS=1 cargo test -p ext-api reference` after changing it. -->
 
-`codeyard:api@1.3.0`. Authors use an SDK, which wraps these calls; this page says what each one does and which permission it needs. Calls that return a `ticket` finish later: the SDK turns them into async functions (Rust) or Promises (TypeScript).
+`codeyard:api@1.4.0`. Authors use an SDK, which wraps these calls; this page says what each one does and which permission it needs. Calls that return a `ticket` finish later: the SDK turns them into async functions (Rust) or Promises (TypeScript).
 
 Every item has the API version that added it. Within a major version a minor only adds: an extension that uses only items of 1.0 runs on every 1.x. An item newer than its interface says so with *since*; `cyx` works out the oldest Codeyard an extension needs from the items it uses.
 

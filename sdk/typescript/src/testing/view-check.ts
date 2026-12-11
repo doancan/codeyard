@@ -17,6 +17,8 @@ const L = VIEW_SCHEMA.limits as Record<
   | "imageBytes"
   | "choices"
   | "columns"
+  | "hintLen"
+  | "rowActions"
   | "codeSuggestions"
   | "codeSuggestionLabelBytes"
   | "codeSuggestionInsertBytes"
@@ -86,9 +88,10 @@ function property(kind: string, name: string, type: string, v: unknown) {
       if (typeof v !== "boolean") throw bad("a boolean");
       return;
     case "choices":
+    case "row-actions":
     case "pairs":
     case "code-suggestions": {
-      const [a, b] = type === "choices" ? ["key", "label"] : type === "pairs" ? ["name", "value"] : ["label", "insert_text"];
+      const [a, b] = type === "choices" || type === "row-actions" ? ["key", "label"] : type === "pairs" ? ["name", "value"] : ["label", "insert_text"];
       if (!Array.isArray(v)) throw bad("a list");
       for (const item of v) {
         if (!isObject(item)) throw bad(`a list of {${a}, ${b}}`);
@@ -337,6 +340,9 @@ class Validator {
         case "alt":
           if (v !== "") this.label(p.what, v as string);
           break;
+        case "hint":
+          this.hint(v as string);
+          break;
         case "body":
           this.body(p.what, v as string);
           break;
@@ -381,6 +387,18 @@ class Validator {
           }
           break;
         }
+        case "row-actions": {
+          const list = v as { key: string; label: string }[];
+          if (list.length > L.rowActions) this.problem(`has ${list.length} row actions; the limit is ${L.rowActions}`);
+          const seen = new Set<string>();
+          for (const a of list.slice(0, L.rowActions)) {
+            this.key("a row action key", a.key);
+            this.label("a row action label", a.label);
+            if (seen.has(a.key)) this.problem(`the row action key '${escapeDebug(a.key)}' is used twice`);
+            seen.add(a.key);
+          }
+          break;
+        }
         case "option-key":
           if (!options.has(v as string)) this.problem(`the selected option '${escapeDebug(v as string)}' is not one of the options`);
           break;
@@ -419,6 +437,13 @@ class Validator {
     if ([...s].every(isWhitespace)) this.problem(`${what} is empty`);
     else if (chars(s) > L.labelLen) this.problem(`${what} is longer than ${L.labelLen} characters`);
     else if (c !== undefined) this.problem(`${what} contains the invisible or control character U+${hex(c)}`);
+  }
+
+  hint(s: string) {
+    const c = [...s].find(isDeceptive);
+    if ([...s].every(isWhitespace)) this.problem("the hint is empty");
+    else if (chars(s) > L.hintLen) this.problem(`the hint is longer than ${L.hintLen} characters`);
+    else if (c !== undefined) this.problem(`the hint contains the invisible or control character U+${hex(c)}`);
   }
 
   body(what: string, s: string) {

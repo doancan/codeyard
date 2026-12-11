@@ -1,4 +1,4 @@
-package codeyard:api@1.3.0;
+package codeyard:api@1.4.0;
 
 /// Types shared by every interface. Importing it needs no permission.
 @since(version = 1.0.0)

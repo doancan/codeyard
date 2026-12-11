@@ -79,6 +79,8 @@ pub struct State {
     pub documents: BTreeMap<Uri, Document>,
     pub untrusted: bool,
     pub remote_workspace: bool,
+    /// The API version `env().api_version` reports; none means the version of this build of the SDK.
+    pub api_version: Option<String>,
     pub workspace_host_id: Option<String>,
     pub workspace_folders: Option<Vec<Uri>>,
     /// The workspace's machine cannot be reached, as over an SSH connection that dropped.
@@ -602,7 +604,7 @@ impl Host for Shared {
         let state = self.0.borrow();
         Env {
             codeyard_version: "0.5.0".into(),
-            api_version: "1.3.0".into(),
+            api_version: state.api_version.clone().unwrap_or_else(|| "1.4.0".into()),
             language: "en".into(),
             theme: ThemeKind::Dark,
             platform: if cfg!(target_os = "macos") {

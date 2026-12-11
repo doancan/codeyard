@@ -253,6 +253,8 @@ fn limit_values() -> Vec<(&'static str, u64)> {
         UI_IMAGE_URLS,
         UI_CHOICES,
         UI_COLUMNS,
+        UI_HINT_LEN,
+        UI_ROW_ACTIONS,
         UI_URL_LEN,
         SCM_MARKERS,
         SCM_RESOURCES,

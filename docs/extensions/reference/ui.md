@@ -114,15 +114,22 @@ fails, the `alt` text is shown; a refusal is listed in the Inspector.
 
 ### `button`
 
-Properties: `label`, `icon` (optional), `tone` (optional; `accent` marks the primary action), `disabled` (optional).
-Sends `click`.
+Properties: `label`, `icon` (optional), `tone` (optional; `accent` marks the primary action), `disabled` (optional),
+`hint` (optional), `selected` (optional). Sends `click`.
+
+`hint` is a line of help text for the control, up to 300 characters, shown as its help. Needs API 1.4. `selected`
+draws the button pressed, for one that shows a state, such as a toggle. Needs API 1.4.
+
+An older Codeyard refuses a view that has a property marked "Needs API 1.4" (it reads the view as malformed), so an
+extension that also supports older versions sets them only when `ctx.env().api_version` (Rust) or
+`ctx.env().apiVersion` (TypeScript) is 1.4.0 or newer. The events marked so are never sent by an older Codeyard.
 
 ### `text-input`
 
-Properties: `label`, `placeholder` (optional), `value` (optional), `multiline` (optional), `disabled` (optional).
-`value` is the starting text; after that Codeyard keeps what the user types across renders. Send a different `value`
-to replace it. Sends `change` when the user pauses typing or presses a view button. Enter submits a single-line input.
-In a multiline input, Enter starts a new line and Cmd+Enter (Ctrl+Enter on other platforms) sends `submit`.
+Properties: `label`, `placeholder` (optional), `value` (optional), `multiline` (optional), `disabled` (optional),
+`hint` (optional, a line of help text up to 300 characters; needs API 1.4). `value` is the starting text; after that
+Codeyard keeps what the user types across renders. Send a different `value` to replace it. Sends `change` when the
+user pauses typing or presses a view button. Enter submits a single-line input. In a multiline input, Enter starts a new line and Cmd+Enter (Ctrl+Enter on other platforms) sends `submit`.
 
 ### `code-input`
 
@@ -161,12 +168,13 @@ control or deceptive characters. Labels support up to 256 bytes and insertion te
 
 ### `checkbox`
 
-Properties: `label`, `checked` (optional), `disabled` (optional). Sends `change`.
+Properties: `label`, `checked` (optional), `disabled` (optional), `hint` (optional, a line of help text up to 300
+characters; needs API 1.4). Sends `change`.
 
 ### `select`
 
 Properties: `label`, `options` (a list of `{"key": …, "label": …}`, at most 256), `selected` (optional, an option's
-key), `disabled` (optional). Sends `change`.
+key), `disabled` (optional), `hint` (optional, a line of help text up to 300 characters; needs API 1.4). Sends `change`.
 
 ### `list`
 
@@ -197,8 +205,11 @@ leaf.
 
 ### `table`
 
-Properties: `label`, `columns` (headers, 1 to 32), `selection` (optional). Each child is a `row` with a key and one
-child per column. At most 10,000 rows; only the rows on screen are drawn.
+Properties: `label`, `columns` (headers, 1 to 32), `selection` (optional), `row-actions` (optional). Each child is a
+`row` with a key and one child per column. At most 10,000 rows; only the rows on screen are drawn.
+
+`row-actions` is a list of `{"key": …, "label": …}`, at most 20 with unique keys: actions on a row, offered in its
+menu. Choosing one sends `row-action` for that row, or for every selected row when the row is selected. Needs API 1.4.
 
 ```json view
 {
@@ -297,6 +308,19 @@ The `cursor` points to a UTF-8 byte boundary in the full `text` value. When a se
 ```json event
 {"link": {"path": ["help"]}}
 ```
+
+```json event
+{"row-action": {"path": ["grid"], "action": "inspect", "rows": ["7"]}}
+```
+
+`action` is the key of one of the table's `row-actions`; `rows` are the keys of the rows it applies to. Needs API 1.4.
+
+```json event
+{"cancel": {"path": []}}
+```
+
+Escape was pressed and nothing in the view took it. `path` is the focused control's path, or `[]` for the view itself
+when no control has focus. Needs API 1.4.
 
 ## Limits
 

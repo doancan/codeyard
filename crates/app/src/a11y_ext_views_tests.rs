@@ -30,6 +30,7 @@ fn extension_text_set_value_preserves_caret_and_debounces(cx: &mut TestAppContex
                 value: "localhost".into(),
                 multiline: false,
                 disabled: false,
+                hint: None,
             })
             .key("host"),
         ])
@@ -81,7 +82,7 @@ fn accessible_table_row_click_toggles_many_and_replaces_one(cx: &mut TestAppCont
     let (wb, cx) = setup(cx, "a11y-ext-row-selection", true);
     open(&wb, cx, VIEW);
     let table = |key, selection, rows: [(&str, &str); 2]| {
-        ext_ui::Node::new(Element::Table { label: format!("{key} table"), columns: vec!["Item".into()], selection })
+        ext_ui::Node::new(Element::Table { label: format!("{key} table"), columns: vec!["Item".into()], selection, row_actions: Vec::new() })
             .key(key)
             .children(rows.map(|(key, label)| ext_ui::Node::new(Element::Row { gap: ext_ui::Space(0), pad: ext_ui::Space(0) }).key(key).child(text(label))))
     };
