@@ -207,7 +207,9 @@ impl Workbench {
     pub(super) fn open_host_menu(&mut self, alias: &str, group: Group, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let connected = self.connected_to(alias);
         let mut items = vec![
-            MenuItem::new(if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect in Current Window") }),
+            // Connected: another folder of the host as a project of this list; else connect, as a project of this list (this
+            // window itself when it is empty). In place would end the project here and its terminals (⌘O never does that either).
+            MenuItem::new(if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect") }),
             MenuItem::new(crate::i18n::t("Connect in New Window")),
         ];
         let mut commands = vec![RemoteMenuCmd::Connect, RemoteMenuCmd::ConnectNewWindow];
@@ -416,7 +418,7 @@ impl Workbench {
                                 ui::icon_button(
                                     ("remote-connect", ix),
                                     if connected { "folder-open" } else { "plug" },
-                                    if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect in Current Window") },
+                                    if connected { crate::i18n::t("Open Folder…") } else { crate::i18n::t("Connect") },
                                     p,
                                 )
                                 .on_click(cx.listener(move |this, _, w, cx| {

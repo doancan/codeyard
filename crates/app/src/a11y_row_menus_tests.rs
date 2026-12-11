@@ -105,7 +105,7 @@ fn remote_hosts_and_ports_open_their_menu_without_a_pointer(cx: &mut gpui::TestA
     let (host, _) = find(&tree, Role::TreeItem, "fixture");
     act(&wb, &snap, more(&tree, host), Action::Click, cx);
     let labels = menu(&wb, cx).expect("the host's menu");
-    assert_eq!(labels[..2], ["Connect in Current Window", "Connect in New Window"]);
+    assert_eq!(labels[..2], ["Connect", "Connect in New Window"]);
     assert!(labels.contains(&"Edit Host…".to_string()));
     close(&wb, cx);
     wb.update(cx, |wb, _| wb.remote.ssh_hosts.clear());

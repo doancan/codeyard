@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: the keys for Next / Previous Project that need no backtick (Turkish Q and other layouts where it is a dead key) are now Ctrl+Cmd+Down / Up (Ctrl+Alt+Page Down / Up on Windows and Linux) and work in the editor and the terminal; Cmd+Alt+Down / Up were taken there by Add Cursor and the terminal's previous / next command.
 - ⌃R marks the recents that are open in a window (*open*); picking one shows it where it is instead of opening it twice.
 - SSH: a project whose connection was lost has *Reconnect* in its row menu, and its host's header *Reconnect All on <host>*; both come back to each project's own folder, as picking the lost host in ⌃R now does too (it used to ask for a folder again).
+- Remote Explorer: *Connect in Current Window* is now *Connect*, which is what it did: the host becomes a project of this window's list (this window itself when it is empty), never replacing the project here. *Connect in New Window* now really opens a separate window beside this one.
 
 ## [0.15.0] - 2026-12-10
 

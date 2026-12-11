@@ -143,7 +143,7 @@ fn the_remote_explorer_lists_hosts_with_their_state_and_ignores_an_outdated_conn
     assert_eq!(node.is_expanded(), Some(true));
     let (host, node) = find(&tree, Role::TreeItem, "fixture");
     assert_eq!((node.value(), node.description()), (Some("Not connected yet"), Some("me@example.invalid")));
-    let connect = child(&tree, host, "Connect in Current Window");
+    let connect = child(&tree, host, "Connect");
     child(&tree, host, "Connect in New Window");
     assert!(!tree.iter().any(|(_, n)| n.label() == Some("Disconnect")), "only a connected host offers Disconnect");
 

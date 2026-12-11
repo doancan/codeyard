@@ -745,7 +745,6 @@ Conflict at line {}
 Conflict {0} of {1}	
 Connect	
 Connect directly	
-Connect in Current Window	
 Connect in New Window	
 Connect over SSH	
 Connect over SSH and the files, terminal and language servers all run on the server.	
