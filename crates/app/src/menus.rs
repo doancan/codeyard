@@ -89,8 +89,8 @@ pub(crate) fn dock_items(windows: &[DockWindow], recent: &[state::RecentWorkspac
     use MenuItem as I;
     let mut items = vec![
         I::action(tr("New Window"), wb::NewWindow),
-        I::action(tr("Open Folder…"), wb::AddFolderInNewWindow),
-        I::action(tr("Connect to SSH Host…"), wb::ShowRemote),
+        I::action(tr("Open Folder in New Window…"), wb::AddFolderInNewWindow),
+        I::action(tr("Connect to SSH Host…"), wb::ConnectToSshHost),
     ];
     // A project open in a window is already in the list macOS shows above; its recent row would only repeat it.
     let closed: Vec<_> = recent_rows(recent)
@@ -157,10 +157,13 @@ fn open_recent(n: usize, cx: &mut App) {
     cx.defer(move |cx| {
         let key = Some((r.host.clone(), r.path.clone()));
         let workbenches: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<wb::Workbench>()).collect();
-        let open_already = workbenches.iter().copied().find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key));
+        // Open already: shown where its set of projects is, never over another set's window.
+        if let Some(open) = workbenches.iter().copied().find(|w| w.read(cx).is_ok_and(|wb| wb.workspace_key(cx) == key)) {
+            return wb::show_project(open.window_id(), cx);
+        }
         let front = cx.active_window().and_then(|w| w.downcast::<wb::Workbench>()).or_else(|| workbenches.first().copied());
         let empty = front.filter(|w| w.read(cx).is_ok_and(|wb| !wb.holds_workspace(cx)));
-        let Some(target) = open_already.or(empty).or_else(|| crate::open_workbench_window(cx)) else { return };
+        let Some(target) = empty.or_else(|| crate::open_workbench_window(cx)) else { return };
         target
             .update(cx, |wb, window, cx| {
                 window.activate_window();
@@ -269,7 +272,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Open Folder…"), wb::OpenFolder),
                 I::submenu(Menu { name: tr("Open Recent").into(), items: open_recent }),
                 I::action(tr("Go to File…"), wb::QuickOpen),
-                I::action(tr("Connect to SSH Host…"), wb::ShowRemote),
+                I::action(tr("Connect to SSH Host…"), wb::ConnectToSshHost),
                 sep(),
                 I::action(tr("Save"), ed::Save),
                 I::action(tr("Save As…"), wb::SaveAs),
@@ -278,6 +281,8 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Revert File"), ed::RevertFile),
                 I::action(tr("Reopen Closed Editor"), wb::ReopenClosedEditor),
                 I::action(tr("Close Editor"), wb::CloseEditor),
+                I::action(tr("Close Folder"), wb::CloseFolder),
+                I::action(tr("Close Project"), wb::CloseProject),
             ],
         },
         Menu {
@@ -432,7 +437,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Minimize"), MinimizeWindow),
                 I::action(tr("Zoom"), ZoomWindow),
                 sep(),
-                I::action(tr("Show Projects"), wb::ToggleProjectRail),
+                I::action(tr("Toggle Projects"), wb::ToggleProjectRail),
                 I::action(tr("Go to Project…"), wb::GoToProject),
                 I::action(tr("Next Project"), wb::NextProject),
                 I::action(tr("Previous Project"), wb::PreviousProject),
@@ -502,7 +507,7 @@ pub(crate) mod tests {
             _ => "---".into(),
         };
         let names: Vec<String> = items.iter().map(label).collect();
-        assert_eq!(names, ["New Window", "Open Folder…", "Connect to SSH Host…", "---", "Recent Projects ▸", "---", "Settings…"]);
+        assert_eq!(names, ["New Window", "Open Folder in New Window…", "Connect to SSH Host…", "---", "Recent Projects ▸", "---", "Settings…"]);
         let MenuItem::Submenu(recent_menu) = &items[4] else { panic!("the recent projects are a submenu") };
         let rows: Vec<(String, String)> = recent_menu
             .items

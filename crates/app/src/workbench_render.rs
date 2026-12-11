@@ -626,7 +626,9 @@ pub struct Tooltip(pub SharedString);
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
+        let tip = self.0.clone();
         div()
+            .debug_selector(move || format!("tooltip:{tip}"))
             .font_family(ui::UI_FONT)
             .text_size(px(text::XS.0))
             .px(px(theme::SPACE[4]))

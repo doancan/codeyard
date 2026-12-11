@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, WindowHandle};
 use serde_json::{Value, json};
 
+use crate::NewWindow;
 use crate::workbench::Workbench;
 
 #[path = "update_old_daemon.rs"]
@@ -61,11 +62,14 @@ pub fn terminal_keep_secs(minutes: u64, cx: &App) -> u64 {
     keep_secs(minutes, cx.try_global::<Restarting>().is_some_and(|r| r.0.elapsed() <= RESTART_WINDOW))
 }
 
-/// One window's folder: on this computer (`host` is `None`) or on an SSH host (its alias).
+/// One window's folder: on this computer (`host` is `None`) or on an SSH host (its alias), and the set of projects (window
+/// group, `rail_groups`) it was in: windows of one `group` come back as one projects list. Versions up to 0.15.0 wrote no group:
+/// all their windows were one set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub host: Option<String>,
     pub path: String,
+    pub group: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +123,7 @@ fn file(dir: &Path) -> PathBuf {
 /// Writes the file atomically: a half-written one is never seen by the new process.
 pub fn write(dir: &Path, h: &Handover, now: SystemTime) -> Result<(), HandoverError> {
     let ms = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let windows: Vec<Value> = h.windows.iter().map(|w| json!({ "host": w.host, "path": w.path })).collect();
+    let windows: Vec<Value> = h.windows.iter().map(|w| json!({ "host": w.host, "path": w.path, "group": w.group })).collect();
     let doc = json!({ "schema": SCHEMA, "to": h.to, "written_ms": ms, "focused": h.focused, "windows": windows, "old_daemon_pid": h.old_daemon_pid });
     crate::fsutil::write_private(&file(dir), doc.to_string())?;
     Ok(())
@@ -169,7 +173,8 @@ fn parse(bytes: &[u8], running: &str, now: SystemTime) -> Result<Handover, Hando
             Value::String(h) if !h.is_empty() && !h.starts_with('-') && !h.contains('\0') => Some(h.clone()),
             _ => return Err(Corrupt("bad host")),
         };
-        windows.push(Folder { host, path: path.into() });
+        let group = w["group"].as_u64().and_then(|g| usize::try_from(g).ok()).filter(|g| *g < MAX_WINDOWS).unwrap_or(0);
+        windows.push(Folder { host, path: path.into(), group });
     }
     if windows.is_empty() {
         return Err(Corrupt("no windows"));
@@ -179,33 +184,60 @@ fn parse(bytes: &[u8], running: &str, now: SystemTime) -> Result<Handover, Hando
     Ok(Handover { to: to.into(), windows, focused, old_daemon_pid })
 }
 
-/// Opens the folders of `h`: the first in `first` (the window the process started with), every other in a window of its own made by
-/// `new_window`. Projects are windows shown one at a time, so every other one is made hidden (`new_window(cx, false)`), and the
-/// one that was in front is then shown in the first one's place, which steps back as a project switch does.
+/// Opens the folders of `h`, each set of projects (`Folder::group`) as one list again: the set of the first folder in `first`
+/// (the window the process started with) and windows of its group, every other set in a window of its own beside it
+/// (`NewWindow::Apart`) and windows of that one's group. Projects are windows shown one at a time, so every other one of a set
+/// is made hidden (`NewWindow::Behind`), and the one that was in front is then shown in its set's first window's place, which
+/// steps back as a project switch does; its set is the one in front.
 pub fn reopen_windows(
     h: &Handover,
     first: WindowHandle<Workbench>,
-    new_window: &mut dyn FnMut(&mut App, bool) -> Option<WindowHandle<Workbench>>,
+    new_window: &mut dyn FnMut(&mut App, NewWindow) -> Option<WindowHandle<Workbench>>,
     cx: &mut App,
 ) {
     // Before any window restores its terminals: the old daemon is ended once all of this computer's have.
     old_daemon::arm(h.old_daemon_pid, h.windows.iter().filter(|w| w.host.is_none()).map(|w| w.path.clone()).collect(), cx);
-    let mut opened = Vec::new();
-    for (i, folder) in h.windows.iter().enumerate() {
-        let Some(window) = (if i == 0 { Some(first) } else { new_window(cx, false) }) else { continue };
-        let folder = folder.clone();
-        let done = window.update(cx, |wb, window, cx| {
-            wb.reopen(folder.host, folder.path, window, cx);
-            window.focus(&gpui::Focusable::focus_handle(wb, cx));
-        });
-        if done.is_ok() {
-            opened.push((i, window));
+    let mut groups: Vec<usize> = Vec::new();
+    for w in &h.windows {
+        if !groups.contains(&w.group) {
+            groups.push(w.group);
         }
     }
-    match opened.iter().find(|(i, _)| *i == h.focused) {
-        Some((_, window)) if *window != first => {
+    let mut front = None;
+    for (gi, group) in groups.into_iter().enumerate() {
+        let mut lead: Option<WindowHandle<Workbench>> = None;
+        let mut focused = None;
+        for (i, folder) in h.windows.iter().enumerate().filter(|(_, w)| w.group == group) {
+            let how = match lead {
+                Some(lead) => NewWindow::Behind(crate::workbench::group_of(lead.window_id(), cx)),
+                None => NewWindow::Apart,
+            };
+            let Some(window) = (if gi == 0 && lead.is_none() { Some(first) } else { new_window(cx, how) }) else { continue };
+            if let NewWindow::Behind(g) = how {
+                crate::workbench::join_group(window.window_id(), g, cx);
+            }
+            let folder = folder.clone();
+            let done = window.update(cx, |wb, window, cx| {
+                wb.reopen(folder.host, folder.path, window, cx);
+                window.focus(&gpui::Focusable::focus_handle(wb, cx));
+            });
+            if done.is_err() {
+                continue;
+            }
+            lead.get_or_insert(window);
+            if i == h.focused {
+                focused = Some(window);
+            }
+        }
+        let Some(lead) = lead else { continue };
+        if let Some(window) = focused {
+            front = Some((lead, window));
+        }
+    }
+    match front {
+        Some((lead, window)) if window != lead => {
             let id = window.window_id();
-            first.update(cx, |wb, window, cx| wb.switch_to_project(id, window, cx)).ok();
+            lead.update(cx, |wb, window, cx| wb.switch_to_project(id, window, cx)).ok();
         }
         Some((_, window)) => {
             window.update(cx, |_, window, _| window.activate_window()).ok();
@@ -224,27 +256,53 @@ pub fn split_last(mut last: Vec<ProjectKey>, here_empty: bool) -> (Option<Projec
     (here, last)
 }
 
-/// Opens each of `projects` in a project window of its own, made hidden: the person keeps looking at the one on screen. Called
-/// once the asking window's update is over, so no window is read or updated from inside its own update.
-pub fn reopen_hidden(projects: Vec<ProjectKey>, cx: &mut App) {
-    for (host, path) in projects {
-        let Some(window) = project_window(cx, false) else { continue };
+/// The last run's sets of projects, back (*Reopen Last Projects*, `window.restoreSession`): `here` (the rest of the asking
+/// window's set) each in a window of its own of that window's group, made hidden, so the person keeps looking at the one on
+/// screen; every other set in a window of its own beside it (`NewWindow::Apart`) with the rest of that set hidden behind it.
+/// `front`: the project that was on screen; its set's window comes forward last (else the asking window stays in front).
+/// Called once the asking window's update is over, so no window is read or updated from inside its own update.
+pub fn reopen_sets(asking: gpui::AnyWindowHandle, here: Vec<ProjectKey>, others: Vec<Vec<ProjectKey>>, front: Option<ProjectKey>, cx: &mut App) {
+    let mine = crate::workbench::group_of(asking.window_id(), cx);
+    for (host, path) in here {
+        let Some(window) = project_window(cx, NewWindow::Behind(mine)) else { continue };
         window.update(cx, |wb, window, cx| wb.reopen(host, path, window, cx)).ok();
     }
+    let mut forward: Option<gpui::AnyWindowHandle> = None;
+    for set in others {
+        let mut lead: Option<WindowHandle<Workbench>> = None;
+        for (host, path) in set {
+            let how = lead.map_or(NewWindow::Apart, |l| NewWindow::Behind(crate::workbench::group_of(l.window_id(), cx)));
+            let Some(window) = project_window(cx, how) else { continue };
+            if front.as_ref().is_some_and(|f| f.0 == host && f.1 == path) {
+                forward = Some(lead.unwrap_or(window).into());
+            }
+            window.update(cx, |wb, window, cx| wb.reopen(host, path, window, cx)).ok();
+            lead.get_or_insert(window);
+        }
+    }
+    // A set beside takes the keyboard as it opens: the one that was in front gets it back.
+    let forward = forward.unwrap_or(asking);
+    forward.update(cx, |_, window, _| window.activate_window()).ok();
 }
 
-/// A new project window (`crate::open_workbench_window_shown`; in tests, the test's own).
-fn project_window(cx: &mut App, show: bool) -> Option<WindowHandle<Workbench>> {
+/// A new project window made as `how` says (`crate::open_project_window`; in tests, the test's own, joined the same way).
+pub(crate) fn project_window(cx: &mut App, how: NewWindow) -> Option<WindowHandle<Workbench>> {
     #[cfg(test)]
     if let Some(make) = cx.try_global::<TestWindows>().map(|t| t.0.clone()) {
-        return make(cx, show);
+        let window = make(cx, how)?;
+        match how {
+            NewWindow::Behind(group) => crate::workbench::join_group(window.window_id(), group, cx),
+            NewWindow::Beside(opener) => crate::workbench::join_group_of(window.window_id(), opener.window_id(), cx),
+            NewWindow::Apart => {}
+        }
+        return Some(window);
     }
-    crate::open_workbench_window_shown(cx, show)
+    crate::open_project_window(cx, how)
 }
 
 /// How a test makes project windows (with in-memory state, never the user's).
 #[cfg(test)]
-pub struct TestWindows(pub std::rc::Rc<dyn Fn(&mut App, bool) -> Option<WindowHandle<Workbench>>>);
+pub struct TestWindows(pub std::rc::Rc<dyn Fn(&mut App, NewWindow) -> Option<WindowHandle<Workbench>>>);
 #[cfg(test)]
 impl gpui::Global for TestWindows {}
 

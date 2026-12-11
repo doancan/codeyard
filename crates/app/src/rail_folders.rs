@@ -76,7 +76,7 @@ impl Workbench {
     fn pick_folder(&mut self, make: fn(u64) -> FolderPick, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) {
         let folders = self.rail_folders(cx);
         if folders.is_empty() {
-            self.notify(NoticeSource::App, Notice::Info(t("There is no folder yet; Projects: New Folder… makes one.").into()));
+            self.notify(NoticeSource::App, Notice::Info(t("There is no group yet; Projects: New Group… makes one.").into()));
             return cx.notify();
         }
         let items = folders.iter().map(|(_, name)| PickItem { label: name.clone().into(), detail: None, keys: None }).collect();
@@ -84,19 +84,19 @@ impl Workbench {
         self.show_folder_picker(items, picks, placeholder, window, cx);
     }
 
-    /// "Projects: New Folder…": a folder of your own, above the host groups.
+    /// "Projects: New Group…": a folder of your own, above the host groups.
     pub(in crate::workbench) fn new_project_folder(&mut self, _: &NewProjectFolder, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_folder_name(None, None, window, cx);
     }
 
     pub(in crate::workbench) fn ask_folder_name(&mut self, rename: Option<u64>, put: Option<ProjectKey>, window: &mut Window, cx: &mut Context<Self>) {
         if rename.is_none() && self.rail_folders(cx).len() >= MAX_FOLDERS {
-            self.notify(NoticeSource::App, Notice::Info(tf("The list holds up to {} folders.", &[&MAX_FOLDERS]).into()));
+            self.notify(NoticeSource::App, Notice::Info(tf("The list holds up to {} groups.", &[&MAX_FOLDERS]).into()));
             return cx.notify();
         }
         let name = rename.and_then(|id| self.rail_folders(cx).into_iter().find(|(f, _)| *f == id)).map(|(_, n)| n).unwrap_or_default();
-        let verb = if rename.is_some() { t("Rename to") } else { t("Create folder") };
-        self.show_input(InputPurpose::ProjectFolder { rename, put }, verb, t("Name of the folder"), &name, window, cx);
+        let verb = if rename.is_some() { t("Rename to") } else { t("Create group") };
+        self.show_input(InputPurpose::ProjectFolder { rename, put }, verb, t("Name of the group"), &name, window, cx);
     }
 
     /// The name typed for a new folder (with `put` in it) or for folder `rename`.
@@ -109,7 +109,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(name) = clean_name(&name) else {
-            self.notify(NoticeSource::App, Notice::Error(t("A folder needs a name.").into()));
+            self.notify(NoticeSource::App, Notice::Error(t("A group needs a name.").into()));
             return cx.notify();
         };
         let open = self.open_keys(window, cx);
@@ -125,22 +125,22 @@ impl Workbench {
     }
 
     pub(in crate::workbench) fn rename_project_folder(&mut self, _: &RenameProjectFolder, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_folder(FolderPick::Rename, t("Rename which folder?"), window, cx);
+        self.pick_folder(FolderPick::Rename, t("Rename which group?"), window, cx);
     }
 
     pub(in crate::workbench) fn delete_project_folder(&mut self, _: &DeleteProjectFolder, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_folder(FolderPick::Delete, t("Delete which folder? Its projects go back to their hosts."), window, cx);
+        self.pick_folder(FolderPick::Delete, t("Delete which group? Its projects go back to their hosts."), window, cx);
     }
 
     pub(in crate::workbench) fn move_project_folder_up(&mut self, _: &MoveProjectFolderUp, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_folder(FolderPick::MoveUp, t("Move which folder up?"), window, cx);
+        self.pick_folder(FolderPick::MoveUp, t("Move which group up?"), window, cx);
     }
 
     pub(in crate::workbench) fn move_project_folder_down(&mut self, _: &MoveProjectFolderDown, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_folder(FolderPick::MoveDown, t("Move which folder down?"), window, cx);
+        self.pick_folder(FolderPick::MoveDown, t("Move which group down?"), window, cx);
     }
 
-    /// "Projects: Move to Folder…": this project into a folder, a new one, or back to its host's group.
+    /// "Projects: Move to Group…": this project into a folder, a new one, or back to its host's group.
     pub(in crate::workbench) fn move_project_to_folder(&mut self, _: &MoveProjectToFolder, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.key_or_notice(cx) else { return };
         let folders = self.rail_folders(cx);
@@ -152,10 +152,10 @@ impl Workbench {
             items.push(PickItem { label: name.into(), detail, keys: None });
             picks.push(FolderPick::PutIn(Some(id)));
         }
-        items.push(PickItem { label: t("New Folder…").into(), detail: None, keys: None });
+        items.push(PickItem { label: t("New Group…").into(), detail: None, keys: None });
         picks.push(FolderPick::NewWith);
         if here.is_some() {
-            items.push(PickItem { label: t("Remove from Folder").into(), detail: Some(t("Back to its host's group").into()), keys: None });
+            items.push(PickItem { label: t("Remove from Group").into(), detail: Some(t("Back to its host's group").into()), keys: None });
             picks.push(FolderPick::PutIn(None));
         }
         self.show_folder_picker(items, picks, t("Move this project to…"), window, cx);
@@ -253,7 +253,7 @@ impl Workbench {
     pub(in crate::workbench) fn start_folder_rename(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, name)) = self.rail_folders(cx).into_iter().find(|(f, _)| *f == id) else { return };
         let field = cx.new(|cx| {
-            let mut field = TextField::new(t("Name of the folder"), cx);
+            let mut field = TextField::new(t("Name of the group"), cx);
             field.set_text(&name, cx);
             field
         });

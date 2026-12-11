@@ -241,6 +241,12 @@ pub enum Element {
         tone: Tone,
         #[serde(default)]
         disabled: bool,
+        /// Help text for the control, up to 300 characters. Needs API 1.4.
+        #[serde(default)]
+        hint: Option<String>,
+        /// A pressed look, for a button that shows a state (a toggle). Needs API 1.4.
+        #[serde(default)]
+        selected: bool,
     },
     /// `value` is the starting value; after that the host keeps what the user types (see `State`).
     TextInput {
@@ -253,6 +259,9 @@ pub enum Element {
         multiline: bool,
         #[serde(default)]
         disabled: bool,
+        /// Needs API 1.4.
+        #[serde(default)]
+        hint: Option<String>,
     },
     Checkbox {
         label: String,
@@ -260,6 +269,9 @@ pub enum Element {
         checked: bool,
         #[serde(default)]
         disabled: bool,
+        /// Needs API 1.4.
+        #[serde(default)]
+        hint: Option<String>,
     },
     Select {
         label: String,
@@ -268,6 +280,9 @@ pub enum Element {
         selected: Option<Key>,
         #[serde(default)]
         disabled: bool,
+        /// Needs API 1.4.
+        #[serde(default)]
+        hint: Option<String>,
     },
     /// Each child is a row, with a key. Virtualised by the renderer.
     List {
@@ -295,6 +310,10 @@ pub enum Element {
         columns: Vec<String>,
         #[serde(default)]
         selection: Selection,
+        /// Actions on the selected rows, in a menu on each row; choosing one sends `Event::RowAction`. At most 20,
+        /// keys unique. Needs API 1.4.
+        #[serde(default, rename = "row-actions")]
+        row_actions: Vec<Choice>,
     },
     Badge {
         text: String,

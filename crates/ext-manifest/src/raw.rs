@@ -204,7 +204,7 @@ pub struct RawKeybinding {
     pub key: S<String>,
     /// The local id of one of your commands, a dependency's full id, or a `core:` command.
     pub command: S<String>,
-    /// A `when` expression; the binding applies only while it holds.
+    /// A `when` expression; the binding applies only while it holds ([which keys](#key-binding-conditions)).
     pub when: Option<S<String>>,
 }
 

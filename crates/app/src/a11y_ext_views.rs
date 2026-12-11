@@ -25,6 +25,8 @@ pub(crate) enum Act {
     Link(KeyPath),
     /// A row of the list, table or tree at the path.
     Row(KeyPath, Key),
+    /// The "More Actions…" button of a table row: the table's row actions for that row.
+    RowMenu(KeyPath, Key),
     /// The "Load more" row of a tree level.
     More(KeyPath, Option<Key>, PageToken),
 }
@@ -47,6 +49,17 @@ pub(crate) struct NodeSnap {
     pub disabled: bool,
     pub multiselectable: bool,
     pub focused: bool,
+    /// A table row with row actions: `ShowContextMenu` opens them.
+    pub menu: bool,
+    /// A success text: a polite live region.
+    pub polite: bool,
+    /// A table's row count (its header row included) and column count.
+    pub grid: Option<(usize, usize)>,
+    /// A row's or cell's index in its table (the header row is 0), and a cell's column index.
+    pub row_index: Option<usize>,
+    pub column_index: Option<usize>,
+    /// A cell of the header row: the column's name.
+    pub column_header: bool,
 }
 
 impl NodeSnap {
@@ -67,6 +80,12 @@ impl NodeSnap {
             disabled: false,
             multiselectable: false,
             focused: false,
+            menu: false,
+            polite: false,
+            grid: None,
+            row_index: None,
+            column_index: None,
+            column_header: false,
         }
     }
 }
@@ -86,7 +105,7 @@ impl ViewSnap {
     /// Add this view's nodes; returns the id of its group.
     pub(super) fn append(&self, slot: usize, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         for (i, n) in self.nodes.iter().enumerate() {
-            let mut node = Node::new(role(n.role));
+            let mut node = Node::new(if n.column_header { Role::ColumnHeader } else { role(n.role) });
             if !n.label.is_empty() {
                 node.set_label(n.label.clone());
             }
@@ -128,6 +147,25 @@ impl ViewSnap {
             }
             if n.role == UiRole::Alert {
                 node.set_live(Live::Assertive);
+            }
+            if n.polite {
+                node.set_live(Live::Polite);
+            }
+            if let Some((rows, columns)) = n.grid {
+                node.set_row_count(rows);
+                node.set_column_count(columns);
+            }
+            if let Some(i) = n.row_index {
+                node.set_row_index(i);
+            }
+            if let Some(i) = n.column_index {
+                node.set_column_index(i);
+            }
+            if n.menu {
+                node.add_action(Action::ShowContextMenu);
+            }
+            if matches!(n.act, Act::RowMenu(..)) || n.role == UiRole::ComboBox {
+                node.set_has_popup(accesskit::HasPopup::Menu);
             }
             match &n.act {
                 Act::None => {}
@@ -183,6 +221,8 @@ fn role(r: UiRole) -> Role {
 struct Build<'a> {
     h: &'a super::ext_views_glue::HostedView,
     window: &'a Window,
+    /// The select whose menu is open.
+    open_select: Option<&'a KeyPath>,
     nodes: Vec<NodeSnap>,
 }
 
@@ -210,16 +250,25 @@ impl Build<'_> {
         s.description = a.description;
         s.focused = self.focused(&path);
         let keyed = n.key.is_some();
+        // A hint is the control's description, whether or not it is disabled.
+        if let Element::Button { hint: Some(h), .. }
+        | Element::TextInput { hint: Some(h), .. }
+        | Element::Checkbox { hint: Some(h), .. }
+        | Element::Select { hint: Some(h), .. } = &n.element
+        {
+            s.description = Some(h.clone());
+        }
         match &n.element {
-            Element::Button { disabled, .. } if keyed => {
+            Element::Button { disabled, selected, .. } if keyed => {
                 s.act = Act::Click(path.clone());
                 s.disabled = *disabled;
+                s.selected = selected.then_some(true);
             }
+            // A disabled input that has the keyboard keeps it (it is read-only), so it is still reported focused.
             Element::TextInput { disabled, .. } | Element::CodeInput { disabled, .. } if keyed => {
                 s.value = st.map(|x| x.text.clone());
                 s.act = Act::TextInput(path.clone());
                 s.disabled = *disabled;
-                s.focused &= !disabled;
             }
             Element::Checkbox { disabled, .. } if keyed => {
                 s.checked = st.map(|x| x.checked);
@@ -231,9 +280,11 @@ impl Build<'_> {
                 s.value = chosen.and_then(|k| options.iter().find(|o| &o.key == k)).map(|o| o.label.clone());
                 s.act = Act::Focus(path.clone());
                 s.disabled = *disabled;
+                s.expanded = Some(self.open_select == Some(&path));
             }
             Element::Link { .. } if keyed => s.act = Act::Link(path.clone()),
             Element::Progress { percent, .. } => s.percent = *percent,
+            Element::Text { tone: ext_ui::Tone::Success, .. } => s.polite = true,
             Element::List { selection, .. } | Element::Table { selection, .. } | Element::Tree { selection, .. } => {
                 s.multiselectable = *selection == ext_ui::Selection::Many;
             }
@@ -244,6 +295,9 @@ impl Build<'_> {
             let Some(me) = self.push(s) else { return Vec::new() };
             let rows = self.rows(n, &path, st, ancestors);
             self.nodes[me].children = rows;
+            if let Element::Table { columns, .. } = &n.element {
+                self.nodes[me].grid = Some((n.children.len() + usize::from(!columns.is_empty()), columns.len()));
+            }
             return vec![me];
         }
         if a.role == UiRole::Hidden && n.children.is_empty() {
@@ -305,20 +359,57 @@ impl Build<'_> {
             }
         } else {
             let total = n.children.len();
+            let menu = matches!(&n.element, Element::Table { row_actions, .. } if !row_actions.is_empty());
+            // A table's first row names its columns; data rows and cells count from there.
+            let header_rows = if let Element::Table { columns, .. } = &n.element { usize::from(!columns.is_empty()) } else { 0 };
+            if let Element::Table { columns, .. } = &n.element
+                && !columns.is_empty()
+                && let Some(head) = self.push(NodeSnap::new(UiRole::Row, String::new()))
+            {
+                let mut cells = Vec::new();
+                for (j, name) in columns.iter().enumerate() {
+                    let mut c = NodeSnap::new(UiRole::Cell, name.clone());
+                    c.column_header = true;
+                    c.row_index = Some(0);
+                    c.column_index = Some(j);
+                    cells.extend(self.push(c));
+                }
+                self.nodes[head].row_index = Some(0);
+                self.nodes[head].children = cells;
+                out.push(head);
+            }
             let start = cursor.saturating_sub(MAX_OPTIONS / 2).min(total.saturating_sub(MAX_OPTIONS));
             for (i, row) in n.children.iter().enumerate().skip(start).take(MAX_OPTIONS) {
                 let a = row.access(ancestors);
                 let key = row.key.clone().unwrap_or_else(|| Key::new(""));
-                let mut s = NodeSnap::new(a.role, a.label);
+                let mut s = NodeSnap::new(a.role, a.label.clone());
                 s.selected = Some(st.is_some_and(|x| x.selected.contains(&key)));
                 s.position = Some((i + 1, total));
                 s.focused = i == cursor && self.focused(path);
                 s.act = Act::Row(path.clone(), key.clone());
+                s.menu = menu;
+                if n.kind() == Kind::Table {
+                    s.row_index = Some(i + header_rows);
+                }
                 let Some(me) = self.push(s) else { break };
                 if n.kind() == Kind::Table {
                     ancestors.push(Kind::Row);
-                    let cells: Vec<usize> = row.children.iter().filter_map(|c| self.push(NodeSnap::new(UiRole::Cell, c.access(ancestors).label))).collect();
+                    let mut cells = Vec::new();
+                    for (j, c) in row.children.iter().enumerate() {
+                        let mut cell = NodeSnap::new(UiRole::Cell, c.access(ancestors).label);
+                        cell.row_index = Some(i + header_rows);
+                        cell.column_index = Some(j);
+                        cells.extend(self.push(cell));
+                    }
                     ancestors.pop();
+                    // As on the rows of the app's own lists (`a11y_row_menus.rs`): the native adapters do not forward
+                    // `ShowContextMenu` yet, so the button is what a screen reader reaches.
+                    if menu {
+                        let mut more = NodeSnap::new(UiRole::Button, t("More Actions…").to_string());
+                        more.description = Some(a.label);
+                        more.act = Act::RowMenu(path.clone(), key.clone());
+                        cells.extend(self.push(more));
+                    }
                     self.nodes[me].children = cells;
                 }
                 out.push(me);
@@ -350,7 +441,7 @@ impl Workbench {
             .filter_map(|id| {
                 let h = self.ext_view(&id)?;
                 let d = &h.decl;
-                let mut b = Build { h, window, nodes: Vec::new() };
+                let mut b = Build { h, window, open_select: self.ext_view_open_select_path(&id), nodes: Vec::new() };
                 let title = if d.shows_identity_header() { tf("{0}, by {1}", &[&d.title, &d.publisher()]) } else { d.title.clone() };
                 b.push(NodeSnap::new(UiRole::Group, title));
                 let kids = match (&h.error, &h.tree) {
@@ -394,7 +485,7 @@ impl Workbench {
                     field.update(cx, |field, cx| field.set_accessible_value(text, cx));
                 }
             }
-            (Action::Focus, Act::Focus(p) | Act::Click(p) | Act::Toggle(p) | Act::Link(p)) => focus(self, &p, window),
+            (Action::Focus, Act::Focus(p) | Act::Click(p) | Act::Toggle(p) | Act::Link(p) | Act::RowMenu(p, _)) => focus(self, &p, window),
             (Action::Click, Act::Focus(p)) => focus(self, &p, window),
             (Action::Click, Act::Click(p)) => self.ext_view_click(&vid, p, window, cx),
             (Action::Click, Act::Toggle(p)) => self.ext_view_toggle(&vid, p, window, cx),
@@ -406,6 +497,12 @@ impl Workbench {
                 }
             }
             (Action::Click, Act::More(p, item, page)) => self.ext_view_load_more(&vid, p, item, page, window, cx),
+            (Action::ShowContextMenu, Act::Row(p, key)) | (Action::Click, Act::RowMenu(p, key)) if req.action == Action::Click || current.menu => {
+                let ix = self.ext_view(&vid).and_then(|h| h.find(&p)).and_then(|n| n.children.iter().position(|r| r.key.as_ref() == Some(&key)));
+                if let Some(ix) = ix {
+                    self.ext_table_row_menu(&vid, &p, ix, None, window, cx);
+                }
+            }
             _ => {}
         }
         true

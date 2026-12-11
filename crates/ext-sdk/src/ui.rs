@@ -205,6 +205,8 @@ setters!(Button {
     /// `Tone::Accent` marks the primary action.
     tone("tone", Tone) => |t| Value::from(tone(t));
     disabled("disabled", bool) => Value::from;
+    /// Draws the button pressed, for one that shows a state. Needs API 1.4.
+    selected("selected", bool) => Value::from;
 });
 setters!(TextInput {
     placeholder("placeholder", &str) => text_of;
@@ -259,6 +261,40 @@ setters!(Checkbox {
     checked("checked", bool) => Value::from;
     disabled("disabled", bool) => Value::from;
 });
+
+/// The key and label of a table's row action.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Choice {
+    pub key: String,
+    pub label: String,
+}
+
+impl Choice {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { key: key.into(), label: label.into() }
+    }
+}
+
+// An older Codeyard refuses a view that has a hint, `selected` or `row-actions`: check `ctx.env().api_version` first.
+macro_rules! hints {
+    ($($k:ty),*) => { $(impl El<$k> {
+        /// Help text for the control, at most 300 characters on one line. Needs API 1.4.
+        pub fn hint(self, hint: impl Into<String>) -> Self {
+            self.set("hint", Value::String(hint.into()))
+        }
+    })* };
+}
+hints!(Button, TextInput, Checkbox, Select);
+
+impl El<Table> {
+    /// Actions in each row's menu; choosing one sends a `row-action` event with the rows it applies to. At most 20, keys
+    /// unique. Needs API 1.4.
+    pub fn row_actions(mut self, actions: impl IntoIterator<Item = Choice>) -> Self {
+        let actions: Vec<Choice> = actions.into_iter().collect();
+        self.node.props.insert("row-actions".into(), json!(actions));
+        self
+    }
+}
 setters!(Select {
     /// The key of the chosen option.
     selected("selected", &str) => text_of;

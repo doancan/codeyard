@@ -111,6 +111,12 @@ pub(in crate::workbench) enum RailCmd {
     Fold,
     DeleteFolder,
     OpenFolder,
+    /// The folder picker on the SSH host of the project the menu is on (this one for the header's "+").
+    OpenFolderOnHost,
+    /// A project whose connection was lost connects again to the same folder.
+    Reconnect,
+    /// Every project of the host group whose connection was lost.
+    ReconnectAll,
     ConnectSsh,
     CloneRepo,
     /// Opens the three modes.
@@ -142,7 +148,9 @@ impl RailCmd {
             (Fold, _) => Box::new(FoldProjectGroup),
             (DeleteFolder, _) => Box::new(DeleteProjectFolder),
             (OpenFolder, _) => Box::new(super::super::OpenFolder),
-            (ConnectSsh, _) => Box::new(SwitchProject),
+            (OpenFolderOnHost, _) => Box::new(super::super::OpenFolderOnHost),
+            (Reconnect | ReconnectAll, _) => Box::new(super::super::ReconnectHost),
+            (ConnectSsh, _) => Box::new(super::super::ConnectToSshHost),
             (CloneRepo, _) => Box::new(CloneRepository),
             (Notifications | Mode(_), _) => Box::new(ProjectNotifications),
             (ReopenLast, _) => Box::new(ReopenLastProjects),
@@ -160,19 +168,31 @@ fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") { t("Reveal in Finder") } else { t("Reveal in File Manager") }
 }
 
-/// A project's menu. A window without a folder has nothing to move, copy or reveal; an SSH project nothing to reveal here.
+/// "Open Folder on <host>…".
+fn on_host_label(host: &str) -> String {
+    tf("Open Folder on {}…", &[&host])
+}
+
+/// A project's menu. A window without a folder has nothing to move, copy or reveal; an SSH project nothing to reveal here, and
+/// while it is connected, another folder of its host to open.
 pub(in crate::workbench) fn project_menu(project: &Project, _folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
     let keyed = project.key.is_some();
-    vec![
-        (MenuItem::new(t("Switch to Project")), RailCmd::Switch),
-        (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
-        (MenuItem::new(t("Copy Path")).enabled(keyed), RailCmd::CopyPath),
-        (submenu(t("Move to Folder")).enabled(keyed).separator(), RailCmd::MoveToFolder),
-        (MenuItem::new(t("Move Up")).enabled(keyed), RailCmd::MoveUp),
-        (MenuItem::new(t("Move Down")).enabled(keyed), RailCmd::MoveDown),
-        (submenu(t("Notify When Waiting")).enabled(keyed).separator(), RailCmd::NotifyWhenWaiting),
-        (MenuItem::new(t("Close Project")).separator(), RailCmd::Close),
-    ]
+    let on_host = project.host.as_deref().filter(|_| project.link.is_none());
+    let lost = matches!(project.link, Some(Link::Lost(_)));
+    vec![(MenuItem::new(t("Switch to Project")), RailCmd::Switch)]
+        .into_iter()
+        .chain(lost.then(|| (MenuItem::new(t("Reconnect")), RailCmd::Reconnect)))
+        .chain(on_host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost)))
+        .chain([
+            (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
+            (MenuItem::new(t("Copy Path")).enabled(keyed), RailCmd::CopyPath),
+            (submenu(t("Move to Group")).enabled(keyed).separator(), RailCmd::MoveToFolder),
+            (MenuItem::new(t("Move Up")).enabled(keyed), RailCmd::MoveUp),
+            (MenuItem::new(t("Move Down")).enabled(keyed), RailCmd::MoveDown),
+            (submenu(t("Notify When Waiting")).enabled(keyed).separator(), RailCmd::NotifyWhenWaiting),
+            (MenuItem::new(t("Close Project")).separator(), RailCmd::Close),
+        ])
+        .collect()
 }
 
 /// *Move to Folder ▸*: the folders (the project's own checked), a new one, back to its host's group.
@@ -180,9 +200,9 @@ pub(in crate::workbench) fn folder_choices(project: &Project, folders: &Folders)
     let here = project.key.as_ref().and_then(|k| folders.folder_of(k));
     let mut out: Vec<(MenuItem, RailCmd)> =
         folders.folders.iter().map(|f| (MenuItem::new(&f.name).checked(here == Some(f.id)), RailCmd::PutIn(Some(f.id)))).collect();
-    let new = MenuItem::new(t("New Folder…"));
+    let new = MenuItem::new(t("New Group…"));
     out.push((if out.is_empty() { new } else { new.separator() }, RailCmd::NewFolderWith));
-    out.push((MenuItem::new(t("Remove from Folder")).enabled(here.is_some()), RailCmd::PutIn(None)));
+    out.push((MenuItem::new(t("Remove from Group")).enabled(here.is_some()), RailCmd::PutIn(None)));
     out
 }
 
@@ -200,25 +220,31 @@ pub(in crate::workbench) fn folder_menu(folder: &Folder) -> Vec<(MenuItem, RailC
         (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp),
         (MenuItem::new(t("Move Down")), RailCmd::MoveDown),
         (MenuItem::new(if folder.folded { t("Unfold") } else { t("Fold") }).separator(), RailCmd::Fold),
-        (MenuItem::new(t("Delete Folder")).separator(), RailCmd::DeleteFolder),
+        (MenuItem::new(t("Delete Group")).separator(), RailCmd::DeleteFolder),
     ]
 }
 
-pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
-    vec![
-        (MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") }), RailCmd::Fold),
-        (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp),
-        (MenuItem::new(t("Move Down")), RailCmd::MoveDown),
-    ]
+/// A host group's menu; `lost`: how many of its projects lost their connection (*Reconnect All on <host>* then).
+pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, lost: usize) -> Vec<(MenuItem, RailCmd)> {
+    let reconnect = host.as_deref().filter(|_| lost > 0).map(|h| (MenuItem::new(&tf("Reconnect All on {}", &[&h])), RailCmd::ReconnectAll));
+    let fold = MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") });
+    let fold = if reconnect.is_some() { fold.separator() } else { fold };
+    reconnect
+        .into_iter()
+        .chain([(fold, RailCmd::Fold), (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp), (MenuItem::new(t("Move Down")), RailCmd::MoveDown)])
+        .collect()
 }
 
-/// The header's "+".
-pub(in crate::workbench) fn plus_menu() -> Vec<(MenuItem, RailCmd)> {
-    vec![
-        (MenuItem::new(t("Open Folder…")), RailCmd::OpenFolder),
-        (MenuItem::new(t("Connect to SSH Host…")), RailCmd::ConnectSsh),
-        (MenuItem::new(t("Clone Git Repository…")), RailCmd::CloneRepo),
-    ]
+/// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
+pub(in crate::workbench) fn plus_menu(host: Option<&str>) -> Vec<(MenuItem, RailCmd)> {
+    host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost))
+        .into_iter()
+        .chain([
+            (MenuItem::new(t("Open Folder…")), RailCmd::OpenFolder),
+            (MenuItem::new(t("Connect to SSH Host…")), RailCmd::ConnectSsh),
+            (MenuItem::new(t("Clone Git Repository…")), RailCmd::CloneRepo),
+        ])
+        .collect()
 }
 
 /// The header's "…".
@@ -262,7 +288,8 @@ impl Workbench {
     fn rail_walk(&self, window: &Window, cx: &mut App) -> (Vec<Project>, Vec<RailItem>, Option<usize>) {
         let projects = self.rail_projects(window, cx);
         let me = window.window_handle().window_id();
-        let items = walk_items(&shown_lines(&projects, &cx.global::<ProjectsOpen>().folders, me), &projects);
+        let folders = self.rail_folders_shown(&projects, window, cx);
+        let items = walk_items(&shown_lines(&projects, &folders, me), &projects);
         let named = self.chrome.rail.cursor.as_ref().and_then(|c| items.iter().position(|i| i == c));
         let at = named.or_else(|| items.iter().position(|i| *i == RailItem::Project(me))).or((!items.is_empty()).then_some(0));
         (projects, items, at)
@@ -294,7 +321,8 @@ impl Workbench {
         let Some(cursor) = self.chrome.rail.cursor.clone() else { return };
         let projects = self.rail_projects(window, cx);
         let me = window.window_handle().window_id();
-        let lines = shown_lines(&projects, &cx.global::<ProjectsOpen>().folders, me);
+        let folders = self.rail_folders_shown(&projects, window, cx);
+        let lines = shown_lines(&projects, &folders, me);
         let at = lines.iter().position(|line| match (line, &cursor) {
             (Drawn::Folder(id), RailItem::Folder(c)) => id == c,
             (Drawn::Host(host, _), RailItem::Host(c)) => host == c,
@@ -385,6 +413,7 @@ impl Workbench {
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
         cx.listener(move |this, _: &A, window, cx| {
             if this.rail_has_keys(window) {
+                this.chrome.rail.keyboard = true;
                 f(this, window, cx);
             } else {
                 cx.propagate();
@@ -392,9 +421,15 @@ impl Workbench {
         })
     }
 
+    /// Whether the list draws its focus ring on the cursor's item.
+    pub(super) fn rail_ring_shown(&self, window: &Window) -> bool {
+        self.chrome.rail.keyboard && self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
+    }
+
     /// `list` (the list's lines) as a keyboard list: it takes the focus, scrolls with the cursor and runs the keys.
     pub(super) fn rail_keys(&mut self, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         list.track_focus(&self.rail_focus(cx))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.chrome.rail.keyboard = false))
             .track_scroll(&self.chrome.rail.scroll)
             .key_context(format!("{ROW_LIST} {PROJECT_LIST}").as_str())
             .on_action(Self::on_list_key::<RowPrevious>(cx, |this, window, cx| this.rail_cursor_step(Step::By(-1), window, cx)))
@@ -425,7 +460,10 @@ impl Workbench {
         let entries = match &item {
             RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| project_menu(p, &folders)),
             RailItem::Folder(id) => folders.folder(*id).map(folder_menu),
-            RailItem::Host(host) => Some(host_menu(host, &folders)),
+            RailItem::Host(host) => {
+                let lost = projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).count();
+                Some(host_menu(host, &folders, lost))
+            }
             RailItem::Header => None,
         };
         if let Some(entries) = entries {
@@ -521,6 +559,30 @@ impl Workbench {
                 }
             }
             RailCmd::OpenFolder => self.rail_open_folder(window, cx),
+            RailCmd::Reconnect => {
+                if let Some(p) = project {
+                    self.rail_reconnect(&[p.id], window, cx);
+                }
+            }
+            RailCmd::ReconnectAll => {
+                if let RailItem::Host(host) = &on {
+                    let lost: Vec<_> = projects.iter().filter(|p| p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect();
+                    self.rail_reconnect(&lost, window, cx);
+                }
+            }
+            RailCmd::OpenFolderOnHost => match project {
+                // Another project's row: that project comes forward and its picker opens there.
+                Some(p) if p.id != window.window_handle().window_id() => {
+                    let id = p.id;
+                    self.switch_to_project(id, window, cx);
+                    cx.defer(move |cx| {
+                        if let Some(handle) = Self::rail_handle(id, cx) {
+                            handle.update(cx, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).ok();
+                        }
+                    });
+                }
+                _ => self.open_folder_on_host(&OpenFolderOnHost, window, cx),
+            },
             // The palette's own commands: the same thing, by the same path.
             RailCmd::ConnectSsh | RailCmd::CloneRepo | RailCmd::ReopenLast | RailCmd::FoldAll | RailCmd::UnfoldAll => {
                 window.dispatch_action(cmd.palette_action(&on), cx)
@@ -530,6 +592,21 @@ impl Workbench {
                 self.show_rail_menu(mode_choices(now), on, at, window, cx);
             }
             RailCmd::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
+        }
+    }
+
+    /// Projects `ids` whose connection was lost connect again, each to its own folder (no folder picker), where they are.
+    fn rail_reconnect(&mut self, ids: &[gpui::WindowId], window: &mut Window, cx: &mut Context<Self>) {
+        let me = window.window_handle().window_id();
+        if ids.contains(&me) {
+            self.reconnect_lost(window, cx);
+        }
+        for id in ids.iter().copied().filter(|id| *id != me) {
+            cx.defer(move |cx| {
+                if let Some(handle) = Self::rail_handle(id, cx) {
+                    handle.update(cx, |wb, window, cx| wb.reconnect_lost(window, cx)).ok();
+                }
+            });
         }
     }
 
@@ -552,6 +629,7 @@ impl Workbench {
             self.flip_projects(cx);
         }
         self.chrome.rail.cursor = Some(RailItem::Project(window.window_handle().window_id()));
+        self.chrome.rail.keyboard = true;
         let focus = self.rail_focus(cx);
         window.focus(&focus);
         cx.notify();
@@ -584,7 +662,7 @@ impl Workbench {
     /// The groups shown (the folders, then the host groups), each with its name.
     fn rail_groups(&self, window: &Window, cx: &mut App) -> Vec<(RailItem, String)> {
         let projects = self.rail_projects(window, cx);
-        let folders = &cx.global::<ProjectsOpen>().folders;
+        let folders = &self.rail_folders_shown(&projects, window, cx);
         super::arrange(&projects, folders)
             .into_iter()
             .filter_map(|line| match line {

@@ -224,7 +224,7 @@ impl ScmPanel {
             .flex_1()
             .min_h(px(layout::ROW_H * 3.))
             .border_1()
-            .border_color(if focused { c(p.focus_ring) } else { ui::ca(p.focus_ring, 0.) })
+            .border_color(if focused && ui::keyboard_focus(cx) { c(p.focus_ring) } else { ui::ca(p.focus_ring, 0.) })
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 let m = ev.keystroke.modifiers;
                 if m.control || m.alt || m.platform || m.shift || m.function {

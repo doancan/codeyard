@@ -78,6 +78,8 @@ Every size, count and time limit of the extension platform. `cyx check` and the 
 | `UI_IMAGE_URLS` | 64 | Different `image` URLs one open view fetches; the rest show their alt text. |
 | `UI_CHOICES` | 256 | Options of a `select`, pairs of a `key-value`. |
 | `UI_COLUMNS` | 32 | Columns of a `table`. |
+| `UI_HINT_LEN` | 300 characters | The `hint` of a button, text input, checkbox or select. |
+| `UI_ROW_ACTIONS` | 20 | Row actions of a `table`. |
 | `UI_URL_LEN` | 2,048 characters | An `https:` URL of an image or link. |
 
 ## Source control

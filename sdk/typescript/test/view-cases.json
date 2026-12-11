@@ -109,6 +109,34 @@
       "ok": true
     },
     {
+      "json": "{\"row-action\": {\"path\": [\"grid\"], \"action\": \"inspect\", \"rows\": [\"7\"]}}",
+      "ok": true
+    },
+    {
+      "json": "{\"row-action\": {\"path\": [\"grid\"], \"action\": \"inspect\", \"rows\": []}}",
+      "ok": true
+    },
+    {
+      "json": "{\"row-action\": {\"path\": [\"grid\"], \"action\": \"inspect\"}}",
+      "ok": false
+    },
+    {
+      "json": "{\"row-action\": {\"path\": [\"grid\"], \"rows\": [\"7\"]}}",
+      "ok": false
+    },
+    {
+      "json": "{\"cancel\": {\"path\": []}}",
+      "ok": true
+    },
+    {
+      "json": "{\"cancel\": {\"path\": [\"sql\"]}}",
+      "ok": true
+    },
+    {
+      "json": "{\"cancel\": {}}",
+      "ok": false
+    },
+    {
       "json": "{\"type\": \"click\", \"key\": \"add\"}",
       "ok": false
     },
@@ -800,7 +828,7 @@
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button with every property"
     },
     {
@@ -810,9 +838,9 @@
     },
     {
       "expect": {
-        "malformed": "unknown field `colour`, expected one of `label`, `icon`, `tone`, `disabled` at line 1 column 30"
+        "malformed": "unknown field `colour`, expected one of `label`, `icon`, `tone`, `disabled`, `hint`, `selected` at line 1 column 30"
       },
-      "json": "{\"element\":{\"button\":{\"colour\":\"red\",\"disabled\":true,\"icon\":\"refresh\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"colour\":\"red\",\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button with an unknown property"
     },
     {
@@ -821,7 +849,7 @@
           "button: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = \"\""
     },
     {
@@ -830,7 +858,7 @@
           "button: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"  \",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"  \",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = \"  \""
     },
     {
@@ -839,12 +867,12 @@
           "button: the label is longer than 256 characters"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (259 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = \"ééééééééééééééééééééééééééééééééééééééé… (514 bytes)"
     },
     {
@@ -853,7 +881,7 @@
           "button: the label contains the invisible or control character U+200B"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"a​b\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"a​b\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = \"a​b\""
     },
     {
@@ -862,28 +890,28 @@
           "button: the label contains the invisible or control character U+000A"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"a\\nb\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"a\\nb\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = \"a\\nb\""
     },
     {
       "expect": {
-        "malformed": "invalid type: integer `42`, expected a string at line 1 column 65"
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 76"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":42,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":42,\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = 42"
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a string at line 1 column 67"
+        "malformed": "invalid type: null, expected a string at line 1 column 78"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":null,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":null,\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = null"
     },
     {
       "expect": {
-        "malformed": "missing field `label` at line 1 column 71"
+        "malformed": "missing field `label` at line 1 column 98"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.label = left out"
     },
     {
@@ -892,7 +920,7 @@
           "button: the icon name 'Refresh' must start with a lowercase letter"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"Refresh\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"Refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"Refresh\""
     },
     {
@@ -901,7 +929,7 @@
           "button: the icon name '' is empty"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"\""
     },
     {
@@ -910,7 +938,7 @@
           "button: the icon name 'a--b' must not contain '--' or end with '-'"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"a--b\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"a--b\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"a--b\""
     },
     {
@@ -919,7 +947,7 @@
           "button: the icon name 'a-' must not contain '--' or end with '-'"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"a-\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"a-\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"a-\""
     },
     {
@@ -928,7 +956,7 @@
           "button: the icon name '1a' must start with a lowercase letter"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"1a\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"1a\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"1a\""
     },
     {
@@ -937,7 +965,7 @@
           "button: the icon name 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is longer than 40 characters"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
     },
     {
@@ -946,45 +974,121 @@
           "button: the icon name 'ré' contains 'é'; use lowercase a-z, 0-9 and -"
         ]
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"ré\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"ré\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = \"ré\""
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":null,\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":null,\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.icon = null"
     },
     {
       "expect": {
-        "malformed": "unknown variant `red`, expected one of `neutral`, `accent`, `success`, `warning`, `danger`, `muted` at line 1 column 79"
+        "malformed": "unknown variant `red`, expected one of `neutral`, `accent`, `success`, `warning`, `danger`, `muted` at line 1 column 106"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"x\",\"tone\":\"red\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"red\"}},\"key\":\"k\"}",
       "name": "button.tone = \"red\""
     },
     {
       "expect": {
-        "malformed": "expected value at line 1 column 75"
+        "malformed": "expected value at line 1 column 102"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":true,\"icon\":\"refresh\",\"label\":\"x\",\"tone\":null}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":null}},\"key\":\"k\"}",
       "name": "button.tone = null"
     },
     {
       "expect": {
         "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 38"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":\"yes\",\"icon\":\"refresh\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":\"yes\",\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.disabled = \"yes\""
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a boolean at line 1 column 37"
       },
-      "json": "{\"element\":{\"button\":{\"disabled\":null,\"icon\":\"refresh\",\"label\":\"x\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":null,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
       "name": "button.disabled = null"
     },
     {
+      "expect": {
+        "problems": [
+          "button: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = \"\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "button: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"  \",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = \"  \""
+    },
+    {
+      "expect": {
+        "problems": [
+          "button: the hint is longer than 300 characters"
+        ]
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (303 bytes)"
+    },
+    {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = \"ééééééééééééééééééééééééééééééééééééééé… (602 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "button: the hint contains the invisible or control character U+200B"
+        ]
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"a​b\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = \"a​b\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "button: the hint contains the invisible or control character U+000A"
+        ]
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"a\\nb\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = \"a\\nb\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 47"
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":42,\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = 42"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":null,\"icon\":\"refresh\",\"label\":\"x\",\"selected\":true,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.hint = null"
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 94"
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":\"yes\",\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.selected = \"yes\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a boolean at line 1 column 93"
+      },
+      "json": "{\"element\":{\"button\":{\"disabled\":true,\"hint\":\"x\",\"icon\":\"refresh\",\"label\":\"x\",\"selected\":null,\"tone\":\"accent\"}},\"key\":\"k\"}",
+      "name": "button.selected = null"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input with every property"
     },
     {
@@ -994,9 +1098,9 @@
     },
     {
       "expect": {
-        "malformed": "unknown field `colour`, expected one of `label`, `placeholder`, `value`, `multiline`, `disabled` at line 1 column 34"
+        "malformed": "unknown field `colour`, expected one of `label`, `placeholder`, `value`, `multiline`, `disabled`, `hint` at line 1 column 34"
       },
-      "json": "{\"element\":{\"text-input\":{\"colour\":\"red\",\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"colour\":\"red\",\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input with an unknown property"
     },
     {
@@ -1005,7 +1109,7 @@
           "text-input: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = \"\""
     },
     {
@@ -1014,7 +1118,7 @@
           "text-input: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"  \",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"  \",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = \"  \""
     },
     {
@@ -1023,12 +1127,12 @@
           "text-input: the label is longer than 256 characters"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (259 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = \"ééééééééééééééééééééééééééééééééééééééé… (514 bytes)"
     },
     {
@@ -1037,7 +1141,7 @@
           "text-input: the label contains the invisible or control character U+200B"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"a​b\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"a​b\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = \"a​b\""
     },
     {
@@ -1046,28 +1150,28 @@
           "text-input: the label contains the invisible or control character U+000A"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"a\\nb\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"a\\nb\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = \"a\\nb\""
     },
     {
       "expect": {
-        "malformed": "invalid type: integer `42`, expected a string at line 1 column 52"
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 63"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":42,\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":42,\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = 42"
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a string at line 1 column 54"
+        "malformed": "invalid type: null, expected a string at line 1 column 65"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":null,\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":null,\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = null"
     },
     {
       "expect": {
-        "malformed": "missing field `label` at line 1 column 89"
+        "malformed": "missing field `label` at line 1 column 100"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.label = left out"
     },
     {
@@ -1076,12 +1180,12 @@
           "text-input: the placeholder is longer than 4096 characters"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.placeholder = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (4099 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.placeholder = \"ééééééééééééééééééééééééééééééééééééééé… (8194 bytes)"
     },
     {
@@ -1090,24 +1194,24 @@
           "text-input: the placeholder contains the control character U+0007"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"a\\u0007b\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"a\\u0007b\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.placeholder = \"a\\u0007b\""
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"a\\n\\tb\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"a\\n\\tb\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.placeholder = \"a\\n\\tb\""
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"a​b\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"a​b\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.placeholder = \"a​b\""
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a string at line 1 column 89"
+        "malformed": "invalid type: null, expected a string at line 1 column 100"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":null,\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":null,\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.placeholder = null"
     },
     {
@@ -1116,12 +1220,12 @@
           "text-input: the value is longer than 4096 characters"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"key\":\"k\"}",
       "name": "text-input.value = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (4099 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}},\"key\":\"k\"}",
       "name": "text-input.value = \"ééééééééééééééééééééééééééééééééééééééé… (8194 bytes)"
     },
     {
@@ -1130,57 +1234,119 @@
           "text-input: the value contains the control character U+0007"
         ]
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"a\\u0007b\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"a\\u0007b\"}},\"key\":\"k\"}",
       "name": "text-input.value = \"a\\u0007b\""
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"a\\n\\tb\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"a\\n\\tb\"}},\"key\":\"k\"}",
       "name": "text-input.value = \"a\\n\\tb\""
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"a​b\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"a​b\"}},\"key\":\"k\"}",
       "name": "text-input.value = \"a​b\""
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a string at line 1 column 101"
+        "malformed": "invalid type: null, expected a string at line 1 column 112"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":null}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":null}},\"key\":\"k\"}",
       "name": "text-input.value = null"
     },
     {
       "expect": {
-        "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 71"
+        "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 82"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":\"yes\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":\"yes\",\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.multiline = \"yes\""
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a boolean at line 1 column 70"
+        "malformed": "invalid type: null, expected a boolean at line 1 column 81"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"label\":\"x\",\"multiline\":null,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"multiline\":null,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.multiline = null"
     },
     {
       "expect": {
         "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 42"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":\"yes\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":\"yes\",\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.disabled = \"yes\""
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a boolean at line 1 column 41"
       },
-      "json": "{\"element\":{\"text-input\":{\"disabled\":null,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":null,\"hint\":\"x\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
       "name": "text-input.disabled = null"
     },
     {
+      "expect": {
+        "problems": [
+          "text-input: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = \"\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "text-input: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"  \",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = \"  \""
+    },
+    {
+      "expect": {
+        "problems": [
+          "text-input: the hint is longer than 300 characters"
+        ]
+      },
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (303 bytes)"
+    },
+    {
       "expect": "ok",
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = \"ééééééééééééééééééééééééééééééééééééééé… (602 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "text-input: the hint contains the invisible or control character U+200B"
+        ]
+      },
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"a​b\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = \"a​b\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "text-input: the hint contains the invisible or control character U+000A"
+        ]
+      },
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":\"a\\nb\",\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = \"a\\nb\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 51"
+      },
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":42,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = 42"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"text-input\":{\"disabled\":true,\"hint\":null,\"label\":\"x\",\"multiline\":true,\"placeholder\":\"x\",\"value\":\"x\"}},\"key\":\"k\"}",
+      "name": "text-input.hint = null"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox with every property"
     },
     {
@@ -1190,9 +1356,9 @@
     },
     {
       "expect": {
-        "malformed": "unknown field `colour`, expected one of `label`, `checked`, `disabled` at line 1 column 47"
+        "malformed": "unknown field `colour`, expected one of `label`, `checked`, `disabled`, `hint` at line 1 column 47"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"colour\":\"red\",\"disabled\":true,\"label\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"colour\":\"red\",\"disabled\":true,\"hint\":\"x\",\"label\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox with an unknown property"
     },
     {
@@ -1201,7 +1367,7 @@
           "checkbox: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"\"}},\"key\":\"k\"}",
       "name": "checkbox.label = \"\""
     },
     {
@@ -1210,7 +1376,7 @@
           "checkbox: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"  \"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"  \"}},\"key\":\"k\"}",
       "name": "checkbox.label = \"  \""
     },
     {
@@ -1219,12 +1385,12 @@
           "checkbox: the label is longer than 256 characters"
         ]
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"key\":\"k\"}",
       "name": "checkbox.label = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (259 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}},\"key\":\"k\"}",
       "name": "checkbox.label = \"ééééééééééééééééééééééééééééééééééééééé… (514 bytes)"
     },
     {
@@ -1233,7 +1399,7 @@
           "checkbox: the label contains the invisible or control character U+200B"
         ]
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"a​b\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"a​b\"}},\"key\":\"k\"}",
       "name": "checkbox.label = \"a​b\""
     },
     {
@@ -1242,61 +1408,123 @@
           "checkbox: the label contains the invisible or control character U+000A"
         ]
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":\"a\\nb\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":\"a\\nb\"}},\"key\":\"k\"}",
       "name": "checkbox.label = \"a\\nb\""
     },
     {
       "expect": {
-        "malformed": "invalid type: integer `42`, expected a string at line 1 column 65"
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 76"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":42}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":42}},\"key\":\"k\"}",
       "name": "checkbox.label = 42"
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a string at line 1 column 67"
+        "malformed": "invalid type: null, expected a string at line 1 column 78"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"label\":null}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\",\"label\":null}},\"key\":\"k\"}",
       "name": "checkbox.label = null"
     },
     {
       "expect": {
-        "malformed": "missing field `label` at line 1 column 55"
+        "malformed": "missing field `label` at line 1 column 66"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox.label = left out"
     },
     {
       "expect": {
         "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 39"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":\"yes\",\"disabled\":true,\"label\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":\"yes\",\"disabled\":true,\"hint\":\"x\",\"label\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox.checked = \"yes\""
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a boolean at line 1 column 38"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":null,\"disabled\":true,\"label\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":null,\"disabled\":true,\"hint\":\"x\",\"label\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox.checked = null"
     },
     {
       "expect": {
         "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 55"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":\"yes\",\"label\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":\"yes\",\"hint\":\"x\",\"label\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox.disabled = \"yes\""
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a boolean at line 1 column 54"
       },
-      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":null,\"label\":\"x\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":null,\"hint\":\"x\",\"label\":\"x\"}},\"key\":\"k\"}",
       "name": "checkbox.disabled = null"
     },
     {
+      "expect": {
+        "problems": [
+          "checkbox: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"\",\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = \"\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "checkbox: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"  \",\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = \"  \""
+    },
+    {
+      "expect": {
+        "problems": [
+          "checkbox: the hint is longer than 300 characters"
+        ]
+      },
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (303 bytes)"
+    },
+    {
       "expect": "ok",
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = \"ééééééééééééééééééééééééééééééééééééééé… (602 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "checkbox: the hint contains the invisible or control character U+200B"
+        ]
+      },
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"a​b\",\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = \"a​b\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "checkbox: the hint contains the invisible or control character U+000A"
+        ]
+      },
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":\"a\\nb\",\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = \"a\\nb\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 64"
+      },
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":42,\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = 42"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"checkbox\":{\"checked\":true,\"disabled\":true,\"hint\":null,\"label\":\"x\"}},\"key\":\"k\"}",
+      "name": "checkbox.hint = null"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select with every property"
     },
     {
@@ -1306,9 +1534,9 @@
     },
     {
       "expect": {
-        "malformed": "unknown field `colour`, expected one of `label`, `options`, `selected`, `disabled` at line 1 column 30"
+        "malformed": "unknown field `colour`, expected one of `label`, `options`, `selected`, `disabled`, `hint` at line 1 column 30"
       },
-      "json": "{\"element\":{\"select\":{\"colour\":\"red\",\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"colour\":\"red\",\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select with an unknown property"
     },
     {
@@ -1317,7 +1545,7 @@
           "select: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = \"\""
     },
     {
@@ -1326,7 +1554,7 @@
           "select: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"  \",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"  \",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = \"  \""
     },
     {
@@ -1335,12 +1563,12 @@
           "select: the label is longer than 256 characters"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (259 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = \"ééééééééééééééééééééééééééééééééééééééé… (514 bytes)"
     },
     {
@@ -1349,7 +1577,7 @@
           "select: the label contains the invisible or control character U+200B"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"a​b\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"a​b\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = \"a​b\""
     },
     {
@@ -1358,28 +1586,28 @@
           "select: the label contains the invisible or control character U+000A"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"a\\nb\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"a\\nb\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = \"a\\nb\""
     },
     {
       "expect": {
-        "malformed": "invalid type: integer `42`, expected a string at line 1 column 48"
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 59"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":42,\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":42,\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = 42"
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a string at line 1 column 50"
+        "malformed": "invalid type: null, expected a string at line 1 column 61"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":null,\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":null,\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = null"
     },
     {
       "expect": {
-        "malformed": "missing field `label` at line 1 column 89"
+        "malformed": "missing field `label` at line 1 column 100"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.label = left out"
     },
     {
@@ -1388,7 +1616,7 @@
           "select: the selected option 'a' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = []"
     },
     {
@@ -1397,7 +1625,7 @@
           "select: the option key 'a' is used twice"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"},{\"key\":\"a\",\"label\":\"B\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"},{\"key\":\"a\",\"label\":\"B\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"key\":\"a\",\"label\":\"A\"},{\"key\":\"a\",\"label\":\"B\"}]"
     },
     {
@@ -1407,7 +1635,7 @@
           "select: the selected option 'a' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"key\":\"\",\"label\":\"A\"}]"
     },
     {
@@ -1417,7 +1645,7 @@
           "select: the selected option 'a' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\\u0001\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\\u0001\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"key\":\"a\\u0001\",\"label\":\"A\"}]"
     },
     {
@@ -1427,7 +1655,7 @@
           "select: the selected option 'a' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"key\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (153 bytes)"
     },
     {
@@ -1436,14 +1664,14 @@
           "select: an option label is empty"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"key\":\"a\",\"label\":\"\"}]"
     },
     {
       "expect": {
-        "malformed": "unknown field `icon`, expected `key` or `label` at line 1 column 68"
+        "malformed": "unknown field `icon`, expected `key` or `label` at line 1 column 79"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"icon\":\"x\",\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"icon\":\"x\",\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"icon\":\"x\",\"key\":\"a\",\"label\":\"A\"}]"
     },
     {
@@ -1453,21 +1681,21 @@
           "select: the selected option 'a' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"k0\",\"label\":\"L\"},{\"key\":\"k1\",\"label\":\"L\"},{\"key\":\"k2\",\"label\":\"L\"},{\"key\":\"k3\",\"label\":\"L\"},{\"key\":\"k4\",\"label\":\"L\"},{\"key\":\"k5\",\"label\":\"L\"},{\"key\":\"k6\",\"label\":\"L\"},{\"key\":\"k7\",\"label\":\"L\"},{\"key\":\"k8\",\"label\":\"L\"},{\"key\":\"k9\",\"label\":\"L\"},{\"key\":\"k10\",\"label\":\"L\"},{\"key\":\"k11\",\"label\":\"L\"},{\"key\":\"k12\",\"label\":\"L\"},{\"key\":\"k13\",\"label\":\"L\"},{\"key\":\"k14\",\"label\":\"L\"},{\"key\":\"k15\",\"label\":\"L\"},{\"key\":\"k16\",\"label\":\"L\"},{\"key\":\"k17\",\"label\":\"L\"},{\"key\":\"k18\",\"label\":\"L\"},{\"key\":\"k19\",\"label\":\"L\"},{\"key\":\"k20\",\"label\":\"L\"},{\"key\":\"k21\",\"label\":\"L\"},{\"key\":\"k22\",\"label\":\"L\"},{\"key\":\"k23\",\"label\":\"L\"},{\"key\":\"k24\",\"label\":\"L\"},{\"key\":\"k25\",\"label\":\"L\"},{\"key\":\"k26\",\"label\":\"L\"},{\"key\":\"k27\",\"label\":\"L\"},{\"key\":\"k28\",\"label\":\"L\"},{\"key\":\"k29\",\"label\":\"L\"},{\"key\":\"k30\",\"label\":\"L\"},{\"key\":\"k31\",\"label\":\"L\"},{\"key\":\"k32\",\"label\":\"L\"},{\"key\":\"k33\",\"label\":\"L\"},{\"key\":\"k34\",\"label\":\"L\"},{\"key\":\"k35\",\"label\":\"L\"},{\"key\":\"k36\",\"label\":\"L\"},{\"key\":\"k37\",\"label\":\"L\"},{\"key\":\"k38\",\"label\":\"L\"},{\"key\":\"k39\",\"label\":\"L\"},{\"key\":\"k40\",\"label\":\"L\"},{\"key\":\"k41\",\"label\":\"L\"},{\"key\":\"k42\",\"label\":\"L\"},{\"key\":\"k43\",\"label\":\"L\"},{\"key\":\"k44\",\"label\":\"L\"},{\"key\":\"k45\",\"label\":\"L\"},{\"key\":\"k46\",\"label\":\"L\"},{\"key\":\"k47\",\"label\":\"L\"},{\"key\":\"k48\",\"label\":\"L\"},{\"key\":\"k49\",\"label\":\"L\"},{\"key\":\"k50\",\"label\":\"L\"},{\"key\":\"k51\",\"label\":\"L\"},{\"key\":\"k52\",\"label\":\"L\"},{\"key\":\"k53\",\"label\":\"L\"},{\"key\":\"k54\",\"label\":\"L\"},{\"key\":\"k55\",\"label\":\"L\"},{\"key\":\"k56\",\"label\":\"L\"},{\"key\":\"k57\",\"label\":\"L\"},{\"key\":\"k58\",\"label\":\"L\"},{\"key\":\"k59\",\"label\":\"L\"},{\"key\":\"k60\",\"label\":\"L\"},{\"key\":\"k61\",\"label\":\"L\"},{\"key\":\"k62\",\"label\":\"L\"},{\"key\":\"k63\",\"label\":\"L\"},{\"key\":\"k64\",\"label\":\"L\"},{\"key\":\"k65\",\"label\":\"L\"},{\"key\":\"k66\",\"label\":\"L\"},{\"key\":\"k67\",\"label\":\"L\"},{\"key\":\"k68\",\"label\":\"L\"},{\"key\":\"k69\",\"label\":\"L\"},{\"key\":\"k70\",\"label\":\"L\"},{\"key\":\"k71\",\"label\":\"L\"},{\"key\":\"k72\",\"label\":\"L\"},{\"key\":\"k73\",\"label\":\"L\"},{\"key\":\"k74\",\"label\":\"L\"},{\"key\":\"k75\",\"label\":\"L\"},{\"key\":\"k76\",\"label\":\"L\"},{\"key\":\"k77\",\"label\":\"L\"},{\"key\":\"k78\",\"label\":\"L\"},{\"key\":\"k79\",\"label\":\"L\"},{\"key\":\"k80\",\"label\":\"L\"},{\"key\":\"k81\",\"label\":\"L\"},{\"key\":\"k82\",\"label\":\"L\"},{\"key\":\"k83\",\"label\":\"L\"},{\"key\":\"k84\",\"label\":\"L\"},{\"key\":\"k85\",\"label\":\"L\"},{\"key\":\"k86\",\"label\":\"L\"},{\"key\":\"k87\",\"label\":\"L\"},{\"key\":\"k88\",\"label\":\"L\"},{\"key\":\"k89\",\"label\":\"L\"},{\"key\":\"k90\",\"label\":\"L\"},{\"key\":\"k91\",\"label\":\"L\"},{\"key\":\"k92\",\"label\":\"L\"},{\"key\":\"k93\",\"label\":\"L\"},{\"key\":\"k94\",\"label\":\"L\"},{\"key\":\"k95\",\"label\":\"L\"},{\"key\":\"k96\",\"label\":\"L\"},{\"key\":\"k97\",\"label\":\"L\"},{\"key\":\"k98\",\"label\":\"L\"},{\"key\":\"k99\",\"label\":\"L\"},{\"key\":\"k100\",\"label\":\"L\"},{\"key\":\"k101\",\"label\":\"L\"},{\"key\":\"k102\",\"label\":\"L\"},{\"key\":\"k103\",\"label\":\"L\"},{\"key\":\"k104\",\"label\":\"L\"},{\"key\":\"k105\",\"label\":\"L\"},{\"key\":\"k106\",\"label\":\"L\"},{\"key\":\"k107\",\"label\":\"L\"},{\"key\":\"k108\",\"label\":\"L\"},{\"key\":\"k109\",\"label\":\"L\"},{\"key\":\"k110\",\"label\":\"L\"},{\"key\":\"k111\",\"label\":\"L\"},{\"key\":\"k112\",\"label\":\"L\"},{\"key\":\"k113\",\"label\":\"L\"},{\"key\":\"k114\",\"label\":\"L\"},{\"key\":\"k115\",\"label\":\"L\"},{\"key\":\"k116\",\"label\":\"L\"},{\"key\":\"k117\",\"label\":\"L\"},{\"key\":\"k118\",\"label\":\"L\"},{\"key\":\"k119\",\"label\":\"L\"},{\"key\":\"k120\",\"label\":\"L\"},{\"key\":\"k121\",\"label\":\"L\"},{\"key\":\"k122\",\"label\":\"L\"},{\"key\":\"k123\",\"label\":\"L\"},{\"key\":\"k124\",\"label\":\"L\"},{\"key\":\"k125\",\"label\":\"L\"},{\"key\":\"k126\",\"label\":\"L\"},{\"key\":\"k127\",\"label\":\"L\"},{\"key\":\"k128\",\"label\":\"L\"},{\"key\":\"k129\",\"label\":\"L\"},{\"key\":\"k130\",\"label\":\"L\"},{\"key\":\"k131\",\"label\":\"L\"},{\"key\":\"k132\",\"label\":\"L\"},{\"key\":\"k133\",\"label\":\"L\"},{\"key\":\"k134\",\"label\":\"L\"},{\"key\":\"k135\",\"label\":\"L\"},{\"key\":\"k136\",\"label\":\"L\"},{\"key\":\"k137\",\"label\":\"L\"},{\"key\":\"k138\",\"label\":\"L\"},{\"key\":\"k139\",\"label\":\"L\"},{\"key\":\"k140\",\"label\":\"L\"},{\"key\":\"k141\",\"label\":\"L\"},{\"key\":\"k142\",\"label\":\"L\"},{\"key\":\"k143\",\"label\":\"L\"},{\"key\":\"k144\",\"label\":\"L\"},{\"key\":\"k145\",\"label\":\"L\"},{\"key\":\"k146\",\"label\":\"L\"},{\"key\":\"k147\",\"label\":\"L\"},{\"key\":\"k148\",\"label\":\"L\"},{\"key\":\"k149\",\"label\":\"L\"},{\"key\":\"k150\",\"label\":\"L\"},{\"key\":\"k151\",\"label\":\"L\"},{\"key\":\"k152\",\"label\":\"L\"},{\"key\":\"k153\",\"label\":\"L\"},{\"key\":\"k154\",\"label\":\"L\"},{\"key\":\"k155\",\"label\":\"L\"},{\"key\":\"k156\",\"label\":\"L\"},{\"key\":\"k157\",\"label\":\"L\"},{\"key\":\"k158\",\"label\":\"L\"},{\"key\":\"k159\",\"label\":\"L\"},{\"key\":\"k160\",\"label\":\"L\"},{\"key\":\"k161\",\"label\":\"L\"},{\"key\":\"k162\",\"label\":\"L\"},{\"key\":\"k163\",\"label\":\"L\"},{\"key\":\"k164\",\"label\":\"L\"},{\"key\":\"k165\",\"label\":\"L\"},{\"key\":\"k166\",\"label\":\"L\"},{\"key\":\"k167\",\"label\":\"L\"},{\"key\":\"k168\",\"label\":\"L\"},{\"key\":\"k169\",\"label\":\"L\"},{\"key\":\"k170\",\"label\":\"L\"},{\"key\":\"k171\",\"label\":\"L\"},{\"key\":\"k172\",\"label\":\"L\"},{\"key\":\"k173\",\"label\":\"L\"},{\"key\":\"k174\",\"label\":\"L\"},{\"key\":\"k175\",\"label\":\"L\"},{\"key\":\"k176\",\"label\":\"L\"},{\"key\":\"k177\",\"label\":\"L\"},{\"key\":\"k178\",\"label\":\"L\"},{\"key\":\"k179\",\"label\":\"L\"},{\"key\":\"k180\",\"label\":\"L\"},{\"key\":\"k181\",\"label\":\"L\"},{\"key\":\"k182\",\"label\":\"L\"},{\"key\":\"k183\",\"label\":\"L\"},{\"key\":\"k184\",\"label\":\"L\"},{\"key\":\"k185\",\"label\":\"L\"},{\"key\":\"k186\",\"label\":\"L\"},{\"key\":\"k187\",\"label\":\"L\"},{\"key\":\"k188\",\"label\":\"L\"},{\"key\":\"k189\",\"label\":\"L\"},{\"key\":\"k190\",\"label\":\"L\"},{\"key\":\"k191\",\"label\":\"L\"},{\"key\":\"k192\",\"label\":\"L\"},{\"key\":\"k193\",\"label\":\"L\"},{\"key\":\"k194\",\"label\":\"L\"},{\"key\":\"k195\",\"label\":\"L\"},{\"key\":\"k196\",\"label\":\"L\"},{\"key\":\"k197\",\"label\":\"L\"},{\"key\":\"k198\",\"label\":\"L\"},{\"key\":\"k199\",\"label\":\"L\"},{\"key\":\"k200\",\"label\":\"L\"},{\"key\":\"k201\",\"label\":\"L\"},{\"key\":\"k202\",\"label\":\"L\"},{\"key\":\"k203\",\"label\":\"L\"},{\"key\":\"k204\",\"label\":\"L\"},{\"key\":\"k205\",\"label\":\"L\"},{\"key\":\"k206\",\"label\":\"L\"},{\"key\":\"k207\",\"label\":\"L\"},{\"key\":\"k208\",\"label\":\"L\"},{\"key\":\"k209\",\"label\":\"L\"},{\"key\":\"k210\",\"label\":\"L\"},{\"key\":\"k211\",\"label\":\"L\"},{\"key\":\"k212\",\"label\":\"L\"},{\"key\":\"k213\",\"label\":\"L\"},{\"key\":\"k214\",\"label\":\"L\"},{\"key\":\"k215\",\"label\":\"L\"},{\"key\":\"k216\",\"label\":\"L\"},{\"key\":\"k217\",\"label\":\"L\"},{\"key\":\"k218\",\"label\":\"L\"},{\"key\":\"k219\",\"label\":\"L\"},{\"key\":\"k220\",\"label\":\"L\"},{\"key\":\"k221\",\"label\":\"L\"},{\"key\":\"k222\",\"label\":\"L\"},{\"key\":\"k223\",\"label\":\"L\"},{\"key\":\"k224\",\"label\":\"L\"},{\"key\":\"k225\",\"label\":\"L\"},{\"key\":\"k226\",\"label\":\"L\"},{\"key\":\"k227\",\"label\":\"L\"},{\"key\":\"k228\",\"label\":\"L\"},{\"key\":\"k229\",\"label\":\"L\"},{\"key\":\"k230\",\"label\":\"L\"},{\"key\":\"k231\",\"label\":\"L\"},{\"key\":\"k232\",\"label\":\"L\"},{\"key\":\"k233\",\"label\":\"L\"},{\"key\":\"k234\",\"label\":\"L\"},{\"key\":\"k235\",\"label\":\"L\"},{\"key\":\"k236\",\"label\":\"L\"},{\"key\":\"k237\",\"label\":\"L\"},{\"key\":\"k238\",\"label\":\"L\"},{\"key\":\"k239\",\"label\":\"L\"},{\"key\":\"k240\",\"label\":\"L\"},{\"key\":\"k241\",\"label\":\"L\"},{\"key\":\"k242\",\"label\":\"L\"},{\"key\":\"k243\",\"label\":\"L\"},{\"key\":\"k244\",\"label\":\"L\"},{\"key\":\"k245\",\"label\":\"L\"},{\"key\":\"k246\",\"label\":\"L\"},{\"key\":\"k247\",\"label\":\"L\"},{\"key\":\"k248\",\"label\":\"L\"},{\"key\":\"k249\",\"label\":\"L\"},{\"key\":\"k250\",\"label\":\"L\"},{\"key\":\"k251\",\"label\":\"L\"},{\"key\":\"k252\",\"label\":\"L\"},{\"key\":\"k253\",\"label\":\"L\"},{\"key\":\"k254\",\"label\":\"L\"},{\"key\":\"k255\",\"label\":\"L\"},{\"key\":\"k256\",\"label\":\"L\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"k0\",\"label\":\"L\"},{\"key\":\"k1\",\"label\":\"L\"},{\"key\":\"k2\",\"label\":\"L\"},{\"key\":\"k3\",\"label\":\"L\"},{\"key\":\"k4\",\"label\":\"L\"},{\"key\":\"k5\",\"label\":\"L\"},{\"key\":\"k6\",\"label\":\"L\"},{\"key\":\"k7\",\"label\":\"L\"},{\"key\":\"k8\",\"label\":\"L\"},{\"key\":\"k9\",\"label\":\"L\"},{\"key\":\"k10\",\"label\":\"L\"},{\"key\":\"k11\",\"label\":\"L\"},{\"key\":\"k12\",\"label\":\"L\"},{\"key\":\"k13\",\"label\":\"L\"},{\"key\":\"k14\",\"label\":\"L\"},{\"key\":\"k15\",\"label\":\"L\"},{\"key\":\"k16\",\"label\":\"L\"},{\"key\":\"k17\",\"label\":\"L\"},{\"key\":\"k18\",\"label\":\"L\"},{\"key\":\"k19\",\"label\":\"L\"},{\"key\":\"k20\",\"label\":\"L\"},{\"key\":\"k21\",\"label\":\"L\"},{\"key\":\"k22\",\"label\":\"L\"},{\"key\":\"k23\",\"label\":\"L\"},{\"key\":\"k24\",\"label\":\"L\"},{\"key\":\"k25\",\"label\":\"L\"},{\"key\":\"k26\",\"label\":\"L\"},{\"key\":\"k27\",\"label\":\"L\"},{\"key\":\"k28\",\"label\":\"L\"},{\"key\":\"k29\",\"label\":\"L\"},{\"key\":\"k30\",\"label\":\"L\"},{\"key\":\"k31\",\"label\":\"L\"},{\"key\":\"k32\",\"label\":\"L\"},{\"key\":\"k33\",\"label\":\"L\"},{\"key\":\"k34\",\"label\":\"L\"},{\"key\":\"k35\",\"label\":\"L\"},{\"key\":\"k36\",\"label\":\"L\"},{\"key\":\"k37\",\"label\":\"L\"},{\"key\":\"k38\",\"label\":\"L\"},{\"key\":\"k39\",\"label\":\"L\"},{\"key\":\"k40\",\"label\":\"L\"},{\"key\":\"k41\",\"label\":\"L\"},{\"key\":\"k42\",\"label\":\"L\"},{\"key\":\"k43\",\"label\":\"L\"},{\"key\":\"k44\",\"label\":\"L\"},{\"key\":\"k45\",\"label\":\"L\"},{\"key\":\"k46\",\"label\":\"L\"},{\"key\":\"k47\",\"label\":\"L\"},{\"key\":\"k48\",\"label\":\"L\"},{\"key\":\"k49\",\"label\":\"L\"},{\"key\":\"k50\",\"label\":\"L\"},{\"key\":\"k51\",\"label\":\"L\"},{\"key\":\"k52\",\"label\":\"L\"},{\"key\":\"k53\",\"label\":\"L\"},{\"key\":\"k54\",\"label\":\"L\"},{\"key\":\"k55\",\"label\":\"L\"},{\"key\":\"k56\",\"label\":\"L\"},{\"key\":\"k57\",\"label\":\"L\"},{\"key\":\"k58\",\"label\":\"L\"},{\"key\":\"k59\",\"label\":\"L\"},{\"key\":\"k60\",\"label\":\"L\"},{\"key\":\"k61\",\"label\":\"L\"},{\"key\":\"k62\",\"label\":\"L\"},{\"key\":\"k63\",\"label\":\"L\"},{\"key\":\"k64\",\"label\":\"L\"},{\"key\":\"k65\",\"label\":\"L\"},{\"key\":\"k66\",\"label\":\"L\"},{\"key\":\"k67\",\"label\":\"L\"},{\"key\":\"k68\",\"label\":\"L\"},{\"key\":\"k69\",\"label\":\"L\"},{\"key\":\"k70\",\"label\":\"L\"},{\"key\":\"k71\",\"label\":\"L\"},{\"key\":\"k72\",\"label\":\"L\"},{\"key\":\"k73\",\"label\":\"L\"},{\"key\":\"k74\",\"label\":\"L\"},{\"key\":\"k75\",\"label\":\"L\"},{\"key\":\"k76\",\"label\":\"L\"},{\"key\":\"k77\",\"label\":\"L\"},{\"key\":\"k78\",\"label\":\"L\"},{\"key\":\"k79\",\"label\":\"L\"},{\"key\":\"k80\",\"label\":\"L\"},{\"key\":\"k81\",\"label\":\"L\"},{\"key\":\"k82\",\"label\":\"L\"},{\"key\":\"k83\",\"label\":\"L\"},{\"key\":\"k84\",\"label\":\"L\"},{\"key\":\"k85\",\"label\":\"L\"},{\"key\":\"k86\",\"label\":\"L\"},{\"key\":\"k87\",\"label\":\"L\"},{\"key\":\"k88\",\"label\":\"L\"},{\"key\":\"k89\",\"label\":\"L\"},{\"key\":\"k90\",\"label\":\"L\"},{\"key\":\"k91\",\"label\":\"L\"},{\"key\":\"k92\",\"label\":\"L\"},{\"key\":\"k93\",\"label\":\"L\"},{\"key\":\"k94\",\"label\":\"L\"},{\"key\":\"k95\",\"label\":\"L\"},{\"key\":\"k96\",\"label\":\"L\"},{\"key\":\"k97\",\"label\":\"L\"},{\"key\":\"k98\",\"label\":\"L\"},{\"key\":\"k99\",\"label\":\"L\"},{\"key\":\"k100\",\"label\":\"L\"},{\"key\":\"k101\",\"label\":\"L\"},{\"key\":\"k102\",\"label\":\"L\"},{\"key\":\"k103\",\"label\":\"L\"},{\"key\":\"k104\",\"label\":\"L\"},{\"key\":\"k105\",\"label\":\"L\"},{\"key\":\"k106\",\"label\":\"L\"},{\"key\":\"k107\",\"label\":\"L\"},{\"key\":\"k108\",\"label\":\"L\"},{\"key\":\"k109\",\"label\":\"L\"},{\"key\":\"k110\",\"label\":\"L\"},{\"key\":\"k111\",\"label\":\"L\"},{\"key\":\"k112\",\"label\":\"L\"},{\"key\":\"k113\",\"label\":\"L\"},{\"key\":\"k114\",\"label\":\"L\"},{\"key\":\"k115\",\"label\":\"L\"},{\"key\":\"k116\",\"label\":\"L\"},{\"key\":\"k117\",\"label\":\"L\"},{\"key\":\"k118\",\"label\":\"L\"},{\"key\":\"k119\",\"label\":\"L\"},{\"key\":\"k120\",\"label\":\"L\"},{\"key\":\"k121\",\"label\":\"L\"},{\"key\":\"k122\",\"label\":\"L\"},{\"key\":\"k123\",\"label\":\"L\"},{\"key\":\"k124\",\"label\":\"L\"},{\"key\":\"k125\",\"label\":\"L\"},{\"key\":\"k126\",\"label\":\"L\"},{\"key\":\"k127\",\"label\":\"L\"},{\"key\":\"k128\",\"label\":\"L\"},{\"key\":\"k129\",\"label\":\"L\"},{\"key\":\"k130\",\"label\":\"L\"},{\"key\":\"k131\",\"label\":\"L\"},{\"key\":\"k132\",\"label\":\"L\"},{\"key\":\"k133\",\"label\":\"L\"},{\"key\":\"k134\",\"label\":\"L\"},{\"key\":\"k135\",\"label\":\"L\"},{\"key\":\"k136\",\"label\":\"L\"},{\"key\":\"k137\",\"label\":\"L\"},{\"key\":\"k138\",\"label\":\"L\"},{\"key\":\"k139\",\"label\":\"L\"},{\"key\":\"k140\",\"label\":\"L\"},{\"key\":\"k141\",\"label\":\"L\"},{\"key\":\"k142\",\"label\":\"L\"},{\"key\":\"k143\",\"label\":\"L\"},{\"key\":\"k144\",\"label\":\"L\"},{\"key\":\"k145\",\"label\":\"L\"},{\"key\":\"k146\",\"label\":\"L\"},{\"key\":\"k147\",\"label\":\"L\"},{\"key\":\"k148\",\"label\":\"L\"},{\"key\":\"k149\",\"label\":\"L\"},{\"key\":\"k150\",\"label\":\"L\"},{\"key\":\"k151\",\"label\":\"L\"},{\"key\":\"k152\",\"label\":\"L\"},{\"key\":\"k153\",\"label\":\"L\"},{\"key\":\"k154\",\"label\":\"L\"},{\"key\":\"k155\",\"label\":\"L\"},{\"key\":\"k156\",\"label\":\"L\"},{\"key\":\"k157\",\"label\":\"L\"},{\"key\":\"k158\",\"label\":\"L\"},{\"key\":\"k159\",\"label\":\"L\"},{\"key\":\"k160\",\"label\":\"L\"},{\"key\":\"k161\",\"label\":\"L\"},{\"key\":\"k162\",\"label\":\"L\"},{\"key\":\"k163\",\"label\":\"L\"},{\"key\":\"k164\",\"label\":\"L\"},{\"key\":\"k165\",\"label\":\"L\"},{\"key\":\"k166\",\"label\":\"L\"},{\"key\":\"k167\",\"label\":\"L\"},{\"key\":\"k168\",\"label\":\"L\"},{\"key\":\"k169\",\"label\":\"L\"},{\"key\":\"k170\",\"label\":\"L\"},{\"key\":\"k171\",\"label\":\"L\"},{\"key\":\"k172\",\"label\":\"L\"},{\"key\":\"k173\",\"label\":\"L\"},{\"key\":\"k174\",\"label\":\"L\"},{\"key\":\"k175\",\"label\":\"L\"},{\"key\":\"k176\",\"label\":\"L\"},{\"key\":\"k177\",\"label\":\"L\"},{\"key\":\"k178\",\"label\":\"L\"},{\"key\":\"k179\",\"label\":\"L\"},{\"key\":\"k180\",\"label\":\"L\"},{\"key\":\"k181\",\"label\":\"L\"},{\"key\":\"k182\",\"label\":\"L\"},{\"key\":\"k183\",\"label\":\"L\"},{\"key\":\"k184\",\"label\":\"L\"},{\"key\":\"k185\",\"label\":\"L\"},{\"key\":\"k186\",\"label\":\"L\"},{\"key\":\"k187\",\"label\":\"L\"},{\"key\":\"k188\",\"label\":\"L\"},{\"key\":\"k189\",\"label\":\"L\"},{\"key\":\"k190\",\"label\":\"L\"},{\"key\":\"k191\",\"label\":\"L\"},{\"key\":\"k192\",\"label\":\"L\"},{\"key\":\"k193\",\"label\":\"L\"},{\"key\":\"k194\",\"label\":\"L\"},{\"key\":\"k195\",\"label\":\"L\"},{\"key\":\"k196\",\"label\":\"L\"},{\"key\":\"k197\",\"label\":\"L\"},{\"key\":\"k198\",\"label\":\"L\"},{\"key\":\"k199\",\"label\":\"L\"},{\"key\":\"k200\",\"label\":\"L\"},{\"key\":\"k201\",\"label\":\"L\"},{\"key\":\"k202\",\"label\":\"L\"},{\"key\":\"k203\",\"label\":\"L\"},{\"key\":\"k204\",\"label\":\"L\"},{\"key\":\"k205\",\"label\":\"L\"},{\"key\":\"k206\",\"label\":\"L\"},{\"key\":\"k207\",\"label\":\"L\"},{\"key\":\"k208\",\"label\":\"L\"},{\"key\":\"k209\",\"label\":\"L\"},{\"key\":\"k210\",\"label\":\"L\"},{\"key\":\"k211\",\"label\":\"L\"},{\"key\":\"k212\",\"label\":\"L\"},{\"key\":\"k213\",\"label\":\"L\"},{\"key\":\"k214\",\"label\":\"L\"},{\"key\":\"k215\",\"label\":\"L\"},{\"key\":\"k216\",\"label\":\"L\"},{\"key\":\"k217\",\"label\":\"L\"},{\"key\":\"k218\",\"label\":\"L\"},{\"key\":\"k219\",\"label\":\"L\"},{\"key\":\"k220\",\"label\":\"L\"},{\"key\":\"k221\",\"label\":\"L\"},{\"key\":\"k222\",\"label\":\"L\"},{\"key\":\"k223\",\"label\":\"L\"},{\"key\":\"k224\",\"label\":\"L\"},{\"key\":\"k225\",\"label\":\"L\"},{\"key\":\"k226\",\"label\":\"L\"},{\"key\":\"k227\",\"label\":\"L\"},{\"key\":\"k228\",\"label\":\"L\"},{\"key\":\"k229\",\"label\":\"L\"},{\"key\":\"k230\",\"label\":\"L\"},{\"key\":\"k231\",\"label\":\"L\"},{\"key\":\"k232\",\"label\":\"L\"},{\"key\":\"k233\",\"label\":\"L\"},{\"key\":\"k234\",\"label\":\"L\"},{\"key\":\"k235\",\"label\":\"L\"},{\"key\":\"k236\",\"label\":\"L\"},{\"key\":\"k237\",\"label\":\"L\"},{\"key\":\"k238\",\"label\":\"L\"},{\"key\":\"k239\",\"label\":\"L\"},{\"key\":\"k240\",\"label\":\"L\"},{\"key\":\"k241\",\"label\":\"L\"},{\"key\":\"k242\",\"label\":\"L\"},{\"key\":\"k243\",\"label\":\"L\"},{\"key\":\"k244\",\"label\":\"L\"},{\"key\":\"k245\",\"label\":\"L\"},{\"key\":\"k246\",\"label\":\"L\"},{\"key\":\"k247\",\"label\":\"L\"},{\"key\":\"k248\",\"label\":\"L\"},{\"key\":\"k249\",\"label\":\"L\"},{\"key\":\"k250\",\"label\":\"L\"},{\"key\":\"k251\",\"label\":\"L\"},{\"key\":\"k252\",\"label\":\"L\"},{\"key\":\"k253\",\"label\":\"L\"},{\"key\":\"k254\",\"label\":\"L\"},{\"key\":\"k255\",\"label\":\"L\"},{\"key\":\"k256\",\"label\":\"L\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = [{\"key\":\"k0\",\"label\":\"L\"},{\"key\":\"k1\",\"l… (6830 bytes)"
     },
     {
       "expect": {
-        "malformed": "invalid type: null, expected a sequence at line 1 column 64"
+        "malformed": "invalid type: null, expected a sequence at line 1 column 75"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":null,\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":null,\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = null"
     },
     {
       "expect": {
-        "malformed": "missing field `options` at line 1 column 65"
+        "malformed": "missing field `options` at line 1 column 76"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.options = left out"
     },
     {
@@ -1476,7 +1704,7 @@
           "select: the selected option 'zzz' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"zzz\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"zzz\"}},\"key\":\"k\"}",
       "name": "select.selected = \"zzz\""
     },
     {
@@ -1485,27 +1713,89 @@
           "select: the selected option '' is not one of the options"
         ]
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"\"}},\"key\":\"k\"}",
       "name": "select.selected = \"\""
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"select\":{\"disabled\":true,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":null}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":null}},\"key\":\"k\"}",
       "name": "select.selected = null"
     },
     {
       "expect": {
         "malformed": "invalid type: string \"yes\", expected a boolean at line 1 column 38"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":\"yes\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":\"yes\",\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.disabled = \"yes\""
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a boolean at line 1 column 37"
       },
-      "json": "{\"element\":{\"select\":{\"disabled\":null,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"select\":{\"disabled\":null,\"hint\":\"x\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
       "name": "select.disabled = null"
+    },
+    {
+      "expect": {
+        "problems": [
+          "select: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = \"\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "select: the hint is empty"
+        ]
+      },
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"  \",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = \"  \""
+    },
+    {
+      "expect": {
+        "problems": [
+          "select: the hint is longer than 300 characters"
+        ]
+      },
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (303 bytes)"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = \"ééééééééééééééééééééééééééééééééééééééé… (602 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "select: the hint contains the invisible or control character U+200B"
+        ]
+      },
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"a​b\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = \"a​b\""
+    },
+    {
+      "expect": {
+        "problems": [
+          "select: the hint contains the invisible or control character U+000A"
+        ]
+      },
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":\"a\\nb\",\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = \"a\\nb\""
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: integer `42`, expected a string at line 1 column 47"
+      },
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":42,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = 42"
+    },
+    {
+      "expect": "ok",
+      "json": "{\"element\":{\"select\":{\"disabled\":true,\"hint\":null,\"label\":\"x\",\"options\":[{\"key\":\"a\",\"label\":\"A\"}],\"selected\":\"a\"}},\"key\":\"k\"}",
+      "name": "select.hint = null"
     },
     {
       "expect": "ok",
@@ -1862,7 +2152,7 @@
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table with every property"
     },
     {
@@ -1872,9 +2162,9 @@
     },
     {
       "expect": {
-        "malformed": "unknown field `colour`, expected one of `label`, `columns`, `selection` at line 1 column 29"
+        "malformed": "unknown field `colour`, expected one of `label`, `columns`, `selection`, `row-actions` at line 1 column 29"
       },
-      "json": "{\"element\":{\"table\":{\"colour\":\"red\",\"columns\":[\"A\"],\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"colour\":\"red\",\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table with an unknown property"
     },
     {
@@ -1883,7 +2173,7 @@
           "table: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = \"\""
     },
     {
@@ -1892,7 +2182,7 @@
           "table: the label is empty"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"  \",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"  \",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = \"  \""
     },
     {
@@ -1901,12 +2191,12 @@
           "table: the label is longer than 256 characters"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (259 bytes)"
     },
     {
       "expect": "ok",
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = \"ééééééééééééééééééééééééééééééééééééééé… (514 bytes)"
     },
     {
@@ -1915,7 +2205,7 @@
           "table: the label contains the invisible or control character U+200B"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"a​b\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"a​b\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = \"a​b\""
     },
     {
@@ -1924,28 +2214,28 @@
           "table: the label contains the invisible or control character U+000A"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"a\\nb\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"a\\nb\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = \"a\\nb\""
     },
     {
       "expect": {
         "malformed": "invalid type: integer `42`, expected a string at line 1 column 47"
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":42,\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":42,\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = 42"
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a string at line 1 column 49"
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":null,\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":null,\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = null"
     },
     {
       "expect": {
-        "malformed": "missing field `label` at line 1 column 55"
+        "malformed": "missing field `label` at line 1 column 95"
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.label = left out"
     },
     {
@@ -1954,7 +2244,7 @@
           "table: has 0 columns; use 1 to 32"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[],\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.columns = []"
     },
     {
@@ -1963,7 +2253,7 @@
           "table: a column header is empty"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"\"],\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.columns = [\"\"]"
     },
     {
@@ -1972,36 +2262,111 @@
           "table: has 33 columns; use 1 to 32"
         ]
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"c0\",\"c1\",\"c2\",\"c3\",\"c4\",\"c5\",\"c6\",\"c7\",\"c8\",\"c9\",\"c10\",\"c11\",\"c12\",\"c13\",\"c14\",\"c15\",\"c16\",\"c17\",\"c18\",\"c19\",\"c20\",\"c21\",\"c22\",\"c23\",\"c24\",\"c25\",\"c26\",\"c27\",\"c28\",\"c29\",\"c30\",\"c31\",\"c32\"],\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"c0\",\"c1\",\"c2\",\"c3\",\"c4\",\"c5\",\"c6\",\"c7\",\"c8\",\"c9\",\"c10\",\"c11\",\"c12\",\"c13\",\"c14\",\"c15\",\"c16\",\"c17\",\"c18\",\"c19\",\"c20\",\"c21\",\"c22\",\"c23\",\"c24\",\"c25\",\"c26\",\"c27\",\"c28\",\"c29\",\"c30\",\"c31\",\"c32\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.columns = [\"c0\",\"c1\",\"c2\",\"c3\",\"c4\",\"c5\",\"c6\",\"c7\"… (189 bytes)"
     },
     {
       "expect": {
         "malformed": "invalid type: null, expected a sequence at line 1 column 35"
       },
-      "json": "{\"element\":{\"table\":{\"columns\":null,\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":null,\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.columns = null"
     },
     {
       "expect": {
-        "malformed": "missing field `columns` at line 1 column 51"
+        "malformed": "missing field `columns` at line 1 column 91"
       },
-      "json": "{\"element\":{\"table\":{\"label\":\"x\",\"selection\":\"one\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
       "name": "table.columns = left out"
     },
     {
       "expect": {
-        "malformed": "unknown variant `two`, expected one of `none`, `one`, `many` at line 1 column 66"
+        "malformed": "unknown variant `two`, expected one of `none`, `one`, `many` at line 1 column 106"
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"selection\":\"two\"}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"two\"}},\"key\":\"k\"}",
       "name": "table.selection = \"two\""
     },
     {
       "expect": {
-        "malformed": "expected value at line 1 column 62"
+        "malformed": "expected value at line 1 column 102"
       },
-      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"selection\":null}},\"key\":\"k\"}",
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"}],\"selection\":null}},\"key\":\"k\"}",
       "name": "table.selection = null"
+    },
+    {
+      "expect": {
+        "problems": [
+          "table: the row action key 'a' is used twice"
+        ]
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"A\"},{\"key\":\"a\",\"label\":\"B\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"key\":\"a\",\"label\":\"A\"},{\"key\":\"a\",\"label\":\"B\"}]"
+    },
+    {
+      "expect": {
+        "problems": [
+          "table: a row action key is empty"
+        ]
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"key\":\"\",\"label\":\"A\"}]"
+    },
+    {
+      "expect": {
+        "problems": [
+          "table: a row action key contains the control character U+0001"
+        ]
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\\u0001\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"key\":\"a\\u0001\",\"label\":\"A\"}]"
+    },
+    {
+      "expect": {
+        "problems": [
+          "table: a row action key is longer than 128 bytes"
+        ]
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"key\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (153 bytes)"
+    },
+    {
+      "expect": {
+        "problems": [
+          "table: a row action label is empty"
+        ]
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"a\",\"label\":\"\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"key\":\"a\",\"label\":\"\"}]"
+    },
+    {
+      "expect": {
+        "malformed": "unknown field `icon`, expected `key` or `label` at line 1 column 71"
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"icon\":\"x\",\"key\":\"a\",\"label\":\"A\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"icon\":\"x\",\"key\":\"a\",\"label\":\"A\"}]"
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: map, expected a sequence at line 1 column 63"
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":{\"key\":\"a\",\"label\":\"A\"},\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = {\"key\":\"a\",\"label\":\"A\"}"
+    },
+    {
+      "expect": {
+        "problems": [
+          "table: has 21 row actions; the limit is 20"
+        ]
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":[{\"key\":\"k0\",\"label\":\"L\"},{\"key\":\"k1\",\"label\":\"L\"},{\"key\":\"k2\",\"label\":\"L\"},{\"key\":\"k3\",\"label\":\"L\"},{\"key\":\"k4\",\"label\":\"L\"},{\"key\":\"k5\",\"label\":\"L\"},{\"key\":\"k6\",\"label\":\"L\"},{\"key\":\"k7\",\"label\":\"L\"},{\"key\":\"k8\",\"label\":\"L\"},{\"key\":\"k9\",\"label\":\"L\"},{\"key\":\"k10\",\"label\":\"L\"},{\"key\":\"k11\",\"label\":\"L\"},{\"key\":\"k12\",\"label\":\"L\"},{\"key\":\"k13\",\"label\":\"L\"},{\"key\":\"k14\",\"label\":\"L\"},{\"key\":\"k15\",\"label\":\"L\"},{\"key\":\"k16\",\"label\":\"L\"},{\"key\":\"k17\",\"label\":\"L\"},{\"key\":\"k18\",\"label\":\"L\"},{\"key\":\"k19\",\"label\":\"L\"},{\"key\":\"k20\",\"label\":\"L\"}],\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = [{\"key\":\"k0\",\"label\":\"L\"},{\"key\":\"k1\",\"l… (537 bytes)"
+    },
+    {
+      "expect": {
+        "malformed": "invalid type: null, expected a sequence at line 1 column 67"
+      },
+      "json": "{\"element\":{\"table\":{\"columns\":[\"A\"],\"label\":\"x\",\"row-actions\":null,\"selection\":\"one\"}},\"key\":\"k\"}",
+      "name": "table.row-actions = null"
     },
     {
       "expect": "ok",

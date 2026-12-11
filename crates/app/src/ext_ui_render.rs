@@ -4,15 +4,18 @@
 //! Everything stays inside the view's frame (no element floats or overlays), and the frame names the publisher.
 //! State and events are in `workbench_ext_views.rs`.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use ext_manifest::ViewLocation;
 use ext_ui::{Element, ImageSource, InputState, Key, KeyPath, Kind, Node, PageToken, Selection, Space, Tone};
-use gpui::{Bounds, DispatchPhase, ElementId, KeyDownEvent, MouseButton, Pixels, RenderOnce, ScrollHandle, relative, uniform_list};
+use gpui::{ElementId, KeyDownEvent, MouseButton, RenderOnce, relative, uniform_list};
 
 use super::ext_views_glue::{HostedView, content_hash};
 use super::*;
+
+#[path = "ext_ui_table.rs"]
+mod table;
+pub(super) use table::RowMenu;
+pub use table::ext_table_keys;
+use table::{TABLE_COLUMN_GAP, TableColumn, table_columns};
 
 /// A spacing step (0–4) on the theme's spacing scale.
 pub(super) fn space(s: Space) -> f32 {
@@ -88,7 +91,7 @@ pub(super) fn focus_order(tree: &Node) -> Vec<KeyPath> {
     out
 }
 
-fn disabled(e: &Element) -> bool {
+pub(super) fn disabled(e: &Element) -> bool {
     matches!(
         e,
         Element::Button { disabled: true, .. }
@@ -97,203 +100,6 @@ fn disabled(e: &Element) -> bool {
             | Element::Checkbox { disabled: true, .. }
             | Element::Select { disabled: true, .. }
     )
-}
-
-const TABLE_COLUMN_MIN: f32 = 116.;
-const TABLE_COLUMN_GAP: f32 = theme::SPACE[3];
-const TABLE_SIDE_PADDING: f32 = theme::SPACE[2];
-
-#[derive(Clone, Copy)]
-struct TableColumn {
-    basis: f32,
-    grow: f32,
-}
-
-fn table_columns(labels: &[String], rows: &[Node]) -> Rc<[TableColumn]> {
-    fn estimate(text: &str) -> f32 {
-        let length = text.chars().take(64).take_while(|&ch| ch != '\n').count();
-        TABLE_COLUMN_MIN.max(8. + 7.5 * length as f32)
-    }
-
-    let mut widths: Vec<_> = labels.iter().map(|label| estimate(label)).collect();
-    let samples = rows.len().min(24);
-    for sample in 0..samples {
-        let row = &rows[sample * (rows.len() - 1) / samples.saturating_sub(1).max(1)];
-        for (width, cell) in widths.iter_mut().zip(&row.children) {
-            let text = match &cell.element {
-                Element::Text { text, .. } | Element::Heading { text, .. } | Element::Badge { text, .. } => text,
-                Element::Button { label, .. } | Element::Link { label, .. } => label,
-                Element::Code { source, .. } => source,
-                _ => continue,
-            };
-            *width = width.max(estimate(text));
-        }
-    }
-    let evenly = widths.iter().all(|&width| width == TABLE_COLUMN_MIN);
-    widths.into_iter().map(|basis| TableColumn { basis, grow: if evenly { 1. } else { basis - TABLE_COLUMN_MIN } }).collect()
-}
-
-fn table_cell(column: TableColumn) -> gpui::Div {
-    let mut cell = div().min_w(px(TABLE_COLUMN_MIN)).truncate();
-    let style = cell.style();
-    style.flex_basis = Some(px(column.basis).into());
-    style.flex_grow = Some(column.grow);
-    cell
-}
-
-#[derive(Default)]
-struct TableScroll {
-    handle: ScrollHandle,
-    grab: Rc<Cell<Option<Pixels>>>,
-    overflow: bool,
-}
-
-struct HorizontalThumb {
-    viewport: Bounds<Pixels>,
-    range: Pixels,
-    width: Pixels,
-    left: Pixels,
-}
-
-impl HorizontalThumb {
-    fn measure(scroll: &ScrollHandle) -> Option<Self> {
-        let range = scroll.max_offset().width;
-        let viewport = scroll.bounds();
-        let track = viewport.size.width;
-        if range <= px(0.) || track <= px(1.) {
-            return None;
-        }
-        let width = (track * (track / (track + range))).max(px(24.).min(track / 2.));
-        let left = (track - width) * (-scroll.offset().x / range);
-        Some(Self { viewport, range, width, left })
-    }
-
-    fn scroll_to(&self, scroll: &ScrollHandle, mouse_x: Pixels, grab: Pixels) {
-        let progress = (mouse_x - self.viewport.left() - grab) / (self.viewport.size.width - self.width);
-        scroll.set_offset(gpui::point(-self.range * progress.clamp(0., 1.), px(0.)));
-    }
-}
-
-#[derive(IntoElement)]
-struct TableViewport {
-    id: String,
-    frame: gpui::Stateful<gpui::Div>,
-    content: AnyElement,
-    palette: Palette,
-    focus: Option<FocusHandle>,
-}
-
-impl RenderOnce for TableViewport {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(ElementId::Name(self.id.clone().into()), cx, |_, _| TableScroll::default());
-        let TableScroll { handle, grab, overflow } = state.read(cx);
-        let overflow = *overflow;
-        let (scroll, drag_grab) = (handle.clone(), grab.clone());
-        let (click_scroll, click_grab) = (handle.clone(), grab.clone());
-        let paint_scroll = handle.clone();
-        let (keyboard, release_grab) = (handle.clone(), grab.clone());
-        let track_id = self.id.clone();
-        let thumb_color = self.palette.text_muted;
-        let track = div()
-            .id(ElementId::Name(self.id.into()))
-            .debug_selector(move || track_id)
-            .flex_none()
-            .h(px(if overflow { 12. } else { 0. }))
-            .bg(c(self.palette.surface))
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                if let Some(thumb) = HorizontalThumb::measure(&click_scroll) {
-                    let at = event.position.x - thumb.viewport.left() - thumb.left;
-                    let grab = if at >= px(0.) && at <= thumb.width {
-                        at
-                    } else {
-                        let middle = thumb.width / 2.;
-                        thumb.scroll_to(&click_scroll, event.position.x, middle);
-                        middle
-                    };
-                    click_grab.set(Some(grab));
-                    window.refresh();
-                    cx.stop_propagation();
-                }
-            })
-            .child(
-                gpui::canvas(
-                    move |_, _, _| HorizontalThumb::measure(&paint_scroll),
-                    move |bounds, thumb, window, cx| {
-                        if overflow != thumb.is_some() {
-                            let overflow = thumb.is_some();
-                            cx.defer(move |cx| {
-                                state.update(cx, |state, cx| {
-                                    state.overflow = overflow;
-                                    cx.notify();
-                                })
-                            });
-                        }
-                        let Some(thumb) = thumb.filter(|_| overflow) else { return };
-                        let origin = bounds.origin + gpui::point(thumb.left, px(3.));
-                        let thumb_bounds = Bounds::new(origin, gpui::size(thumb.width, px(6.)));
-                        let mut fill = gpui::fill(thumb_bounds, ui::ca(thumb_color, if drag_grab.get().is_some() { 0.65 } else { 0.48 }));
-                        fill.corner_radii = px(3.).into();
-                        window.paint_quad(fill);
-                        // Keep dragging after the pointer leaves the track.
-                        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture
-                                && let Some(grab) = drag_grab.get()
-                            {
-                                if event.dragging() {
-                                    thumb.scroll_to(&scroll, event.position.x, grab);
-                                    cx.stop_propagation();
-                                } else {
-                                    drag_grab.set(None);
-                                }
-                                window.refresh();
-                            }
-                        });
-                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, _| {
-                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left && release_grab.take().is_some() {
-                                window.refresh();
-                            }
-                        });
-                    },
-                )
-                .size_full(),
-            );
-
-        self.frame
-            .on_key_down(move |event, window, cx| {
-                let key = &event.keystroke;
-                if key.modifiers != gpui::Modifiers::none() || !self.focus.as_ref().is_some_and(|focus| focus.is_focused(window)) {
-                    return;
-                }
-                let direction = match key.key.as_str() {
-                    "left" => 1.,
-                    "right" => -1.,
-                    _ => return,
-                };
-                let range = keyboard.max_offset().width;
-                if range > px(0.) {
-                    let offset = (keyboard.offset().x + px(TABLE_COLUMN_MIN * direction)).clamp(-range, px(0.));
-                    keyboard.set_offset(gpui::point(offset, px(0.)));
-                    window.refresh();
-                    cx.stop_propagation();
-                }
-            })
-            .child(
-                div()
-                    .id("horizontal-viewport")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_x_scroll()
-                    .track_scroll(handle)
-                    .map(|mut d| {
-                        d.style().restrict_scroll_to_axis = Some(true);
-                        d
-                    })
-                    .child(self.content),
-            )
-            .child(track)
-    }
 }
 
 /// Split panes and virtual row containers fill the available height and manage their own scrolling.
@@ -384,10 +190,95 @@ impl Draw<'_> {
     }
 }
 
-/// A focus ring that shows only while the element has the keyboard.
-fn focus_ring<E: Styled + InteractiveElement>(e: E, p: &Palette) -> E {
-    let ring = p.focus_ring;
-    e.border_1().border_color(ui::ca(ring, 0.)).focus(move |s| s.border_color(c(ring)))
+pub(super) const FOCUS_RING_WIDTH: f32 = 2.;
+/// Badge text: never below the 11 px floor.
+pub(super) const BADGE_TEXT: (f32, f32, u16) = text::XXS;
+
+/// A focus ring, drawn inside the control's own bounds so no clipping container can cut it. Without `outer` it is the
+/// control's 2 px border in `inner`. With `outer` it is doubled: the 2 px border in `outer`, then a 2 px band in
+/// `inner` (the control's own fill, showing in its `FOCUS_RING_WIDTH` padding around a content child that carries the
+/// visible fill).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Ring {
+    pub(super) inner: u32,
+    pub(super) outer: Option<u32>,
+}
+
+impl Ring {
+    pub(super) fn plain(p: &Palette) -> Self {
+        Ring { inner: p.focus_ring, outer: None }
+    }
+}
+
+/// How a button is drawn: fill, label, hover fill and focus ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ButtonLook {
+    pub(super) bg: u32,
+    pub(super) fg: u32,
+    pub(super) hover: u32,
+    pub(super) ring: Ring,
+}
+
+/// The accent pressed (selected or hovered): moved away from `on_accent`, so the label only gains contrast.
+fn pressed_accent(p: &Palette) -> u32 {
+    let light_label = theme::themes::contrast(p.on_accent, 0x000000) >= theme::themes::contrast(p.on_accent, 0xffffff);
+    ui::mix(p.accent, if light_label { 0x000000 } else { 0xffffff }, 0.25)
+}
+
+/// A button's look from its tone and `selected`. On an accent fill the theme's ring is often the accent itself, so the
+/// ring is doubled: `on_accent` inside (4.5:1 or more against the accent in every theme, `guard_contrast`) and
+/// `focus_ring` outside, against the page.
+pub(super) fn button_look(tone: Tone, selected: bool, p: &Palette) -> ButtonLook {
+    if tone == Tone::Accent {
+        let pressed = pressed_accent(p);
+        return ButtonLook {
+            bg: if selected { pressed } else { p.accent },
+            fg: p.on_accent,
+            hover: pressed,
+            ring: Ring { inner: p.on_accent, outer: Some(p.focus_ring) },
+        };
+    }
+    let fg = if tone == Tone::Neutral { p.text } else { tone_color(tone, p) };
+    ButtonLook { bg: if selected { p.surface_active } else { p.surface_hover }, fg, hover: p.surface_active, ring: Ring::plain(p) }
+}
+
+/// A focus ring that shows only while the element has the keyboard (see `Ring`).
+fn focus_ring<E: Styled + InteractiveElement>(keyboard: bool, e: E, ring: Ring) -> E {
+    let Ring { inner, outer } = ring;
+    let edge = outer.unwrap_or(inner);
+    let mut e = e.border_color(ui::ca(edge, 0.));
+    if keyboard {
+        e = e.focus(move |s| {
+            let s = s.border_color(c(edge));
+            if outer.is_some() { s.bg(c(inner)) } else { s }
+        });
+    }
+    e.style().border_widths = gpui::EdgesRefinement {
+        top: Some(px(FOCUS_RING_WIDTH).into()),
+        right: Some(px(FOCUS_RING_WIDTH).into()),
+        bottom: Some(px(FOCUS_RING_WIDTH).into()),
+        left: Some(px(FOCUS_RING_WIDTH).into()),
+    };
+    e
+}
+
+/// A control's hint, shown on hover whether or not the control is enabled.
+fn with_hint(e: gpui::Stateful<gpui::Div>, hint: &Option<String>) -> gpui::Stateful<gpui::Div> {
+    match hint.clone() {
+        Some(tip) => e.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into()),
+        None => e,
+    }
+}
+
+/// A disabled control: dimmed, and a click on it neither acts nor moves the keyboard to it (gpui focuses a tracked
+/// handle on mouse down unless the default is prevented).
+fn inert(e: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    e.opacity(0.5).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// The debug selector of an interactive element: `ext-view-<tag>:<kind>:<key path>`.
+fn control_selector(tag: usize, kind: &str, path: &KeyPath) -> String {
+    format!("ext-view-{tag}:{kind}:{}", path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/"))
 }
 
 impl Workbench {
@@ -447,7 +338,7 @@ impl Workbench {
                     .p(px(theme::SPACE[4]))
                     .child(banner(crate::i18n::tf("{0} could not draw this view: {1}", &[&d.extension, e]), Tone::Danger, p))
                     .child(
-                        super::ext_view_glue::action_button("ext-view-retry", crate::i18n::t("Try Again"), p)
+                        super::ext_view_glue::ring_button("ext-view-retry", crate::i18n::t("Try Again"), p, ui::keyboard_focus(cx))
                             .on_click(cx.listener(move |this, _, w, cx| this.request_ext_view_render(&view, w, cx))),
                     )
                     .into_any_element()
@@ -466,6 +357,7 @@ impl Workbench {
                 let grow = fills_height(tree);
                 div()
                     .id(draw.eid("body"))
+                    .debug_selector(move || format!("ext-view-{tag}:body"))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -479,9 +371,15 @@ impl Workbench {
         };
         #[cfg(test)]
         self.cfg.exts.views.drawn_with.set(p.bg);
+        let view = id.to_string();
+        let root = h.root.clone();
         div()
             .id(draw.eid("frame"))
             .debug_selector(move || format!("ext-view-{tag}"))
+            // Key bindings with `when = "view == '<id>'"` apply in here (`ext::gpui_when`).
+            .key_context(crate::ext::view_key_context(id))
+            // Where the keyboard goes when its control leaves the tree (`prepare_ext_view`); never a Tab stop.
+            .track_focus(&root)
             .size_full()
             .min_h_0()
             .flex()
@@ -492,7 +390,7 @@ impl Workbench {
             .tab_group()
             // `views.keystroke_frame_ms` (CODEYARD_PERF): a key that reaches the view, to the frame that shows its effect.
             .capture_key_down(|_, window, _| crate::perf::view_key(window))
-            .on_key_down(|event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let m = event.keystroke.modifiers;
                 if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform && !m.function {
                     if m.shift {
@@ -502,8 +400,15 @@ impl Workbench {
                     }
                     window.prevent_default();
                     cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && !m.modified() && !event.is_held {
+                    // Only an Escape nothing inside took gets here: a text field, its completion list and an open menu
+                    // handle theirs as key bindings, which run before this listener. A held Escape is one cancel.
+                    // An extension built for an API older than 1.4 never gets `cancel`; its Escape goes on.
+                    if this.ext_view_cancel(&view, window, cx) {
+                        cx.stop_propagation();
+                    }
                 }
-            })
+            }))
             .children(header)
             .child(body)
             .into_any_element()
@@ -594,50 +499,79 @@ impl Workbench {
                         .into_any_element(),
                 }
             }
-            Element::Button { label, icon: glyph, tone, disabled } => {
-                let primary = *tone == Tone::Accent;
-                let (bg, fg) =
-                    if primary { (p.accent, p.on_accent) } else { (p.surface_hover, if *tone == Tone::Neutral { p.text } else { tone_color(*tone, p) }) };
-                let b = focus_ring(
-                    div()
-                        .id(draw.eid(slot))
-                        .debug_selector(|| format!("ext-view-{}:button:{}", draw.tag, path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/")))
-                        .flex_none()
-                        .min_w_0()
-                        .max_w_full()
-                        .min_h(px(26.))
-                        .px(px(theme::SPACE[4]))
+            Element::Button { label, icon: glyph, tone, disabled, hint, selected } => {
+                let look = button_look(*tone, *selected, p);
+                #[cfg(test)]
+                self.cfg.exts.views.drawn_buttons.borrow_mut().insert(path.iter().map(ext_ui::Key::as_str).collect::<Vec<_>>().join("/"), look);
+                let ButtonLook { bg, fg, hover, ring } = look;
+                let group: SharedString = format!("xv{}:{slot}:button", draw.tag).into();
+                let parts = || {
+                    let glyph = glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg).into_any_element());
+                    glyph.into_iter().chain([div().min_w_0().truncate().child(label.clone()).into_any_element()]).collect::<Vec<_>>()
+                };
+                let b = div()
+                    .id(draw.eid(slot))
+                    .debug_selector(|| control_selector(draw.tag, "button", &path))
+                    .flex_none()
+                    .min_w_0()
+                    .max_w_full()
+                    .min_h(px(26.))
+                    .flex()
+                    .rounded(px(theme::radius::SM))
+                    .bg(c(bg))
+                    .text_color(c(fg));
+                // A doubled ring needs the fill on a child inset by the ring, so the band between them can turn `inner`.
+                let b = if ring.outer.is_some() {
+                    let fill = div()
+                        .debug_selector(|| control_selector(draw.tag, "button-fill", &path))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE[2]))
-                        .rounded(px(theme::radius::SM))
+                        .children(parts())
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(theme::SPACE[4] - 2. * FOCUS_RING_WIDTH))
+                        .line_height(px(26. - 4. * FOCUS_RING_WIDTH))
+                        .rounded(px(theme::radius::SM - FOCUS_RING_WIDTH))
                         .bg(c(bg))
-                        .text_color(c(fg))
-                        .children(glyph.as_ref().map(|g| ext_icon(&g.0, 14., fg)))
-                        .child(div().min_w_0().truncate().child(label.clone())),
-                    p,
-                );
+                        .when(!*disabled, |d| d.group_hover(group.clone(), move |s| s.bg(c(hover))));
+                    b.group(group).p(px(FOCUS_RING_WIDTH)).child(fill)
+                } else {
+                    b.px(px(theme::SPACE[4])).items_center().gap(px(theme::SPACE[2])).children(parts())
+                };
+                let b = focus_ring(ui::keyboard_focus(cx), b, ring);
+                // A disabled control keeps its focus handle, so it keeps the keyboard when it goes disabled; it takes
+                // no click and shows no hover. Its handle is not a tab stop (`prepare_ext_view`).
+                let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 if *disabled {
-                    return b.opacity(0.5).into_any_element();
+                    return inert(b).into_any_element();
                 }
-                let hover = if primary { ui::darken(p.accent) } else { p.surface_active };
                 b.cursor_pointer()
                     .hover(move |s| s.bg(c(hover)))
-                    .when_some(focus, |b, f| b.track_focus(&f))
                     .on_click(cx.listener(move |this, _, w, cx| this.ext_view_click(&view, path.clone(), w, cx)))
                     .into_any_element()
             }
             Element::TextInput { label, disabled, .. } | Element::CodeInput { label, disabled, .. } => {
                 let code = node.kind() == Kind::CodeInput;
                 let multiline = matches!(node.element, Element::TextInput { multiline: true, .. });
+                let hint = match &node.element {
+                    Element::TextInput { hint, .. } => hint,
+                    _ => &None,
+                };
                 let field = draw.h.fields.get(&path).map(|(f, _)| f.clone());
                 let input = match field {
-                    Some(f) if !*disabled => ui::input_box(draw.eid(slot), p, p.bg, false)
-                        .when(multiline, |d| d.h_auto().min_h(px(56.)).py(px(theme::SPACE[2])))
-                        .when(code, |d| d.h_auto().px_0())
-                        .child(f)
-                        .into_any_element(),
-                    _ => ui::input_box(draw.eid(slot), p, p.surface, false)
+                    // Disabled, it is the same field made read-only: caret, selection, scroll and focus stay.
+                    Some(f) => {
+                        // `focused: true` is the box without a hover; disabled, it keeps the plain border.
+                        let b = ui::input_box(draw.eid(slot), p, if *disabled { p.surface } else { p.bg }, *disabled)
+                            .debug_selector(|| control_selector(draw.tag, "text-input", &path))
+                            .when(multiline, |d| d.h_auto().min_h(px(56.)).py(px(theme::SPACE[2])))
+                            .when(code, |d| d.h_auto().px_0())
+                            .when(*disabled, |d| d.opacity(0.6).border_color(c(ui::input_border(p))))
+                            .child(f);
+                        with_hint(b, hint).into_any_element()
+                    }
+                    None => ui::input_box(draw.eid(slot), p, p.surface, false)
                         .opacity(0.6)
                         .when(code, |d| {
                             d.h(px(crate::input::CODE_VIEW_HEIGHT + 2.)).items_start().py(px(theme::SPACE[2])).overflow_hidden().font_family(ui::MONO_FONT)
@@ -654,11 +588,13 @@ impl Workbench {
                     .into_any_element()
             }
             Element::CodeSuggestions { .. } => div().into_any_element(),
-            Element::Checkbox { label, disabled, .. } => {
+            Element::Checkbox { label, disabled, hint, .. } => {
                 let checked = draw.h.state.get(&path).is_some_and(|s| s.checked);
                 let b = focus_ring(
+                    ui::keyboard_focus(cx),
                     div()
                         .id(draw.eid(slot))
+                        .debug_selector(|| control_selector(draw.tag, "checkbox", &path))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE[2]))
@@ -676,22 +612,22 @@ impl Workbench {
                                 .when(checked, |d| d.bg(c(p.accent)).child(icon("check", 12., p.on_accent))),
                         )
                         .child(label.clone()),
-                    p,
+                    Ring::plain(p),
                 );
+                let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 if *disabled {
-                    return b.opacity(0.5).into_any_element();
+                    return inert(b).into_any_element();
                 }
-                b.cursor_pointer()
-                    .when_some(focus, |b, f| b.track_focus(&f))
-                    .on_click(cx.listener(move |this, _, w, cx| this.ext_view_toggle(&view, path.clone(), w, cx)))
-                    .into_any_element()
+                b.cursor_pointer().on_click(cx.listener(move |this, _, w, cx| this.ext_view_toggle(&view, path.clone(), w, cx))).into_any_element()
             }
-            Element::Select { label, options, disabled, .. } => {
+            Element::Select { label, options, disabled, hint, .. } => {
                 let chosen = draw.h.state.get(&path).and_then(|s| s.choice.clone());
                 let shown = chosen.and_then(|k| options.iter().find(|o| o.key == k)).map_or_else(|| crate::i18n::t("Choose…").to_string(), |o| o.label.clone());
                 let b = focus_ring(
+                    ui::keyboard_focus(cx),
                     div()
                         .id(draw.eid(slot))
+                        .debug_selector(|| control_selector(draw.tag, "select", &path))
                         .h(px(28.))
                         .px(px(theme::SPACE[3]))
                         .flex()
@@ -699,27 +635,32 @@ impl Workbench {
                         .gap(px(theme::SPACE[2]))
                         .rounded(px(theme::radius::MD))
                         .bg(c(p.bg))
+                        .relative()
+                        .child(crate::painted::layout_probe(&self.cfg.exts.views.select_bounds, (view.clone(), path.clone())))
                         .child(div().flex_1().min_w_0().truncate().child(shown))
                         .child(icon("chevron-down", 14., p.text_muted)),
-                    p,
+                    Ring::plain(p),
                 );
+                let b = with_hint(b, hint).when_some(focus, |b, f| b.track_focus(&f));
                 let b = if *disabled {
-                    b.opacity(0.5)
+                    inert(b)
                 } else {
                     let (v1, v2, p1, p2) = (view.clone(), view, path.clone(), path);
                     b.cursor_pointer()
-                        .when_some(focus, |b, f| b.track_focus(&f))
+                        // The keyboard opens it on key down (below): the click gpui makes of the key's release would
+                        // open it again after Enter chose an option.
                         .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
-                            let at = ev.position();
-                            this.ext_view_open_select(&v1, p1.clone(), gpui::point(at.x, at.y + px(12.)), w, cx)
+                            if let Some(at) = ev.mouse_position() {
+                                this.ext_view_open_select(&v1, p1.clone(), gpui::point(at.x, at.y + px(12.)), w, cx)
+                            }
                         }))
                         .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, w, cx| {
-                            let step = match ev.keystroke.key.as_str() {
-                                "up" => -1,
-                                "down" => 1,
+                            match ev.keystroke.key.as_str() {
+                                "up" => this.ext_view_step_choice(&v2, p2.clone(), -1, w, cx),
+                                "down" => this.ext_view_step_choice(&v2, p2.clone(), 1, w, cx),
+                                "space" | "enter" if !ev.keystroke.modifiers.modified() => this.ext_view_open_select_from_keyboard(&v2, p2.clone(), w, cx),
                                 _ => return,
-                            };
-                            this.ext_view_step_choice(&v2, p2.clone(), step, w, cx);
+                            }
                             cx.stop_propagation();
                         }))
                 };
@@ -740,8 +681,8 @@ impl Workbench {
                     .rounded(px(theme::radius::LG))
                     .bg(c(ui::tinted_bg(p.surface, color, 0.18, p.text)))
                     .text_color(c(if *tone == Tone::Neutral { p.text } else { color }))
-                    .text_size(px(text::BADGE.0))
-                    .line_height(px(text::BADGE.1))
+                    .text_size(px(BADGE_TEXT.0))
+                    .line_height(px(BADGE_TEXT.1))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(t.clone())
                     .into_any_element()
@@ -810,7 +751,7 @@ impl Workbench {
             Element::Banner { text: t, tone } => banner(t.clone(), *tone, p).into_any_element(),
             Element::Link { label, url } => {
                 let tip = url.as_ref().map(|u| u.as_str().to_string());
-                focus_ring(div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), p)
+                focus_ring(ui::keyboard_focus(cx), div().id(draw.eid(slot)).rounded(px(theme::radius::SM)), Ring::plain(p))
                     .flex_none()
                     .cursor_pointer()
                     .text_color(c(p.accent))
@@ -881,8 +822,8 @@ impl Workbench {
         .when_some(draw.h.scroll.get(&path), |l, s| l.track_scroll(s.clone()))
         .flex_1()
         .min_h(px(layout::ROW_H * (count.clamp(1, 3) as f32)));
-        let (v1, p1) = (draw.id.to_string(), path);
-        let frame = focus_ring(div().id(draw.eid(&format!("{slot}:box"))), p)
+        let (v1, p1) = (draw.id.to_string(), path.clone());
+        let frame = focus_ring(ui::keyboard_focus(cx), div().id(draw.eid(&format!("{slot}:box"))), Ring::plain(p))
             .flex_1()
             .min_h_0()
             .flex()
@@ -897,51 +838,7 @@ impl Workbench {
         let (Element::Table { columns, .. }, Some(tracks)) = (&node.element, tracks) else {
             return frame.child(list).into_any_element();
         };
-
-        let width = px(columns.len() as f32 * TABLE_COLUMN_MIN + columns.len().saturating_sub(1) as f32 * TABLE_COLUMN_GAP + 2. * (TABLE_SIDE_PADDING + 1.));
-        let tag = draw.tag;
-        let header = div()
-            .flex()
-            .flex_none()
-            .h(px(layout::ROW_H))
-            .items_center()
-            .gap(px(TABLE_COLUMN_GAP))
-            .px(px(TABLE_SIDE_PADDING + 1.))
-            .border_b_1()
-            .border_color(c(p.border))
-            .bg(c(p.surface))
-            .text_size(px(text::XS.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(c(p.text_muted))
-            .children(
-                columns
-                    .iter()
-                    .zip(tracks.iter())
-                    .enumerate()
-                    .map(|(i, (label, track))| table_cell(*track).debug_selector(|| format!("ext-view-{tag}:{slot}:header:{i}")).child(label.clone())),
-            );
-        // One horizontal viewport keeps the stationary header and the virtual rows on the same column tracks.
-        // The list handles vertical scrolling within it.
-        TableViewport {
-            id: format!("ext-view-{tag}:{slot}:table-scrollbar"),
-            frame: frame.min_w_0(),
-            content: div()
-                .w_full()
-                .min_w(width)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(header)
-                .child(list.map(|mut l| {
-                    l.style().restrict_scroll_to_axis = Some(true);
-                    l
-                }))
-                .into_any_element(),
-            palette: *p,
-            focus,
-        }
-        .into_any_element()
+        self.ext_table(draw, &path, columns, tracks, frame, list, slot, focus, cx)
     }
 
     /// Rows `range` of the list, table or tree at `path`.
@@ -978,6 +875,7 @@ impl Workbench {
             let row_base = |selected: bool| {
                 div()
                     .id(ElementId::Name(format!("xv{tag}:{slot}:row{ix}").into()))
+                    .debug_selector(|| format!("ext-view-{tag}:{slot}:row{ix}"))
                     .h(px(layout::ROW_H))
                     .w_full()
                     .flex()
@@ -1000,24 +898,15 @@ impl Workbench {
                     let key = row.key.clone().unwrap_or_else(|| Key::new(""));
                     let selected = st.is_some_and(|s| s.selected.contains(&key));
                     let cells: Vec<AnyElement> = if let Some(tracks) = table_tracks {
-                        anc.push(Kind::Row);
-                        let mut rp = path.clone();
-                        rp.push(key.clone());
-                        row.children
-                            .iter()
-                            .zip(tracks)
-                            .enumerate()
-                            .map(|(i, (cell, track))| {
-                                table_cell(*track)
-                                    .debug_selector(|| format!("ext-view-{tag}:{slot}:cell:{ix}:{i}"))
-                                    .child(self.ext_node(&draw, cell, &rp, &format!("{slot}:{ix}.{i}"), &mut anc, cx))
-                                    .into_any_element()
-                            })
-                            .collect()
+                        self.ext_table_cells(&draw, row, path, &key, tracks, slot, ix, &mut anc, cx)
                     } else {
                         vec![self.ext_node(&draw, row, path, &format!("{slot}:{ix}"), &mut anc, cx)]
                     };
                     let (view, lp) = (id.to_string(), path.clone());
+                    if table_tracks.is_some() {
+                        out.push(self.ext_table_row(row_base(selected).gap(px(TABLE_COLUMN_GAP)).children(cells), node, id, path, key, cx));
+                        continue;
+                    }
                     row_base(selected)
                         .gap(px(TABLE_COLUMN_GAP))
                         .children(cells)

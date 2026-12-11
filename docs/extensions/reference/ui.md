@@ -62,6 +62,16 @@ marked *optional* may be left out.
 
 ## Elements
 
+Some properties and events are marked "Needs API 1.4": `hint` on `button`, `text-input`, `checkbox` and `select`,
+`selected` on `button`, `row-actions` on `table`, and the `row-action` and `cancel` events. An older Codeyard refuses a
+view that has any of these properties (it reads the view as malformed), so an extension that also supports older
+versions sets them only when `ctx.env().api_version` (Rust) or `ctx.env().apiVersion` (TypeScript) is 1.4.0 or newer.
+The events are never sent by an older Codeyard, and `cancel` goes only to an extension built for API 1.4 or later.
+TypeScript extensions do not receive `cancel` yet: the TypeScript toolchain builds against API 1.1.
+
+A `hint` is one line of help text for its control, shown as its help: 1 to 300 characters, not blank (leave the property
+out instead), with no control or invisible characters.
+
 ### `column`
 
 Children top to bottom. Properties: `gap` (optional), `pad` (optional).
@@ -114,15 +124,18 @@ fails, the `alt` text is shown; a refusal is listed in the Inspector.
 
 ### `button`
 
-Properties: `label`, `icon` (optional), `tone` (optional; `accent` marks the primary action), `disabled` (optional).
-Sends `click`.
+Properties: `label`, `icon` (optional), `tone` (optional; `accent` marks the primary action), `disabled` (optional),
+`hint` (optional), `selected` (optional). Sends `click`.
+
+`hint` is a line of help text for the control (see [Elements](#elements)). Needs API 1.4. `selected` draws the button
+pressed, for one that shows a state, such as a toggle. Needs API 1.4.
 
 ### `text-input`
 
-Properties: `label`, `placeholder` (optional), `value` (optional), `multiline` (optional), `disabled` (optional).
-`value` is the starting text; after that Codeyard keeps what the user types across renders. Send a different `value`
-to replace it. Sends `change` when the user pauses typing or presses a view button. Enter submits a single-line input.
-In a multiline input, Enter starts a new line and Cmd+Enter (Ctrl+Enter on other platforms) sends `submit`.
+Properties: `label`, `placeholder` (optional), `value` (optional), `multiline` (optional), `disabled` (optional),
+`hint` (optional, a line of help text, not blank; needs API 1.4). `value` is the starting text; after that
+Codeyard keeps what the user types across renders. Send a different `value` to replace it. Sends `change` when the
+user pauses typing or presses a view button. Enter submits a single-line input. In a multiline input, Enter starts a new line and Cmd+Enter (Ctrl+Enter on other platforms) sends `submit`.
 
 ### `code-input`
 
@@ -161,12 +174,13 @@ control or deceptive characters. Labels support up to 256 bytes and insertion te
 
 ### `checkbox`
 
-Properties: `label`, `checked` (optional), `disabled` (optional). Sends `change`.
+Properties: `label`, `checked` (optional), `disabled` (optional), `hint` (optional, a line of help text, not
+blank; needs API 1.4). Sends `change`.
 
 ### `select`
 
 Properties: `label`, `options` (a list of `{"key": …, "label": …}`, at most 256), `selected` (optional, an option's
-key), `disabled` (optional). Sends `change`.
+key), `disabled` (optional), `hint` (optional, a line of help text, not blank; needs API 1.4). Sends `change`.
 
 ### `list`
 
@@ -197,8 +211,21 @@ leaf.
 
 ### `table`
 
-Properties: `label`, `columns` (headers, 1 to 32), `selection` (optional). Each child is a `row` with a key and one
-child per column. At most 10,000 rows; only the rows on screen are drawn.
+Properties: `label`, `columns` (headers, 1 to 32), `selection` (optional), `row-actions` (optional). Each child is a
+`row` with a key and one child per column. At most 10,000 rows; only the rows on screen are drawn.
+
+`row-actions` is a list of `{"key": …, "label": …}`, at most 20 with unique keys: actions on a row, offered in its
+menu. Choosing one sends `row-action` for that row, or for every selected row when the row is selected. Needs API 1.4.
+
+The host makes every table behave like a desktop table. The menu opens on a right click, Shift+F10 or the Menu key. A
+right click first selects the row unless it is selected already. No menu opens when `row-actions` is empty. Cmd/Ctrl+C
+copies the selected rows, in the order shown, as text: a header row, then one line per row with cells separated by
+tabs. Each cell is copied as the text it shows: its texts one after another, with icons left out. A cell that holds a
+tab, a line break or `"` is put in quotes, and its own quotes are doubled. So what is copied is what the extension
+drew, not the value behind it: a value the extension shortened for display is copied shortened, and a placeholder it
+shows (`NULL`, `‹empty›`) is copied as that text. An extension whose cells can differ from their values offers a row
+action that copies the exact values. In a `many` table, Cmd/Ctrl+A selects every
+row and Shift+click selects from the row last clicked to the clicked one. Both send one `select`.
 
 ```json view
 {
@@ -298,6 +325,23 @@ The `cursor` points to a UTF-8 byte boundary in the full `text` value. When a se
 {"link": {"path": ["help"]}}
 ```
 
+```json event
+{"row-action": {"path": ["grid"], "action": "inspect", "rows": ["7"]}}
+```
+
+`action` is the key of one of the table's `row-actions`; `rows` are the keys of the rows it applies to. Needs API 1.4.
+
+```json event
+{"cancel": {"path": []}}
+```
+
+Escape was pressed and nothing in the view took it. `path` is the focused control's path, or `[]` for the view itself
+when no control has focus (also after the focused control left the tree: the keyboard stays in the view). Needs API
+1.4, and sent only to an extension built for API 1.4 or later; for an older one Escape goes on as before. TypeScript
+extensions do not receive it yet, because the TypeScript toolchain builds against API 1.1.
+
+Ignore an event you do not know: a later Codeyard may add events.
+
 ## Limits
 
 A view is refused, and the reason shown in place of the view and in your log, when it breaks a rule: at most 8 MB of
@@ -310,7 +354,12 @@ You write no accessibility code. Every element is announced with a role and labe
 `list` row as a list item labelled with its text, a `table` row as a row of cells, a `tree` item as a tree item, a
 `warning` or `danger` banner as an alert. Tab moves between interactive elements. In a list, table or tree the arrow
 keys move between rows, Space selects, Right and Left expand and collapse a tree item, and Enter presses a button or
-opens a link.
+opens a link. On a `select`, Space or Enter opens its options at the current one, Up and Down move, Enter chooses (you
+get `change`) and Escape closes them without a change; while it is closed, Up and Down step through the options.
+
+Escape goes first to what has the keyboard: an open menu closes, and a text input or code input closes its completion
+list if one is open. Otherwise Escape reaches your view as `cancel`, with the path of the control that has the keyboard,
+a text input included, also one that is disabled while your work runs. One Escape is never both.
 
 ## What extensions cannot draw over
 

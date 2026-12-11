@@ -84,6 +84,7 @@ mod ext_hosts_glue;
 mod ext_scm_glue;
 #[path = "ext_ui_render.rs"]
 mod ext_ui_glue;
+pub use ext_ui_glue::ext_table_keys;
 #[path = "workbench_ext_view.rs"]
 mod ext_view_glue;
 #[path = "workbench_ext_views.rs"]
@@ -165,8 +166,9 @@ mod project_status;
 pub(crate) mod rail_notify;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
+pub(crate) use project_rail::rail_groups::{group_of, join as join_group, join_window as join_group_of};
 pub use project_rail::rail_menu::*;
-pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, shown_project};
+pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, show_project, shown_project};
 pub(crate) use saved_commands::MAX_SAVED_COMMANDS;
 #[path = "workbench_window_title.rs"]
 mod window_title;
@@ -338,6 +340,8 @@ actions!(
         ToggleSidebar,
         ShowExplorer,
         ShowRemote,
+        ConnectToSshHost,
+        OpenFolderOnHost,
         CloseEditor,
         Quit,
         SelectTheme,
@@ -2270,9 +2274,14 @@ impl Workbench {
         }
     }
 
+    /// ⌘O: with a project here, the folder opens as a project of its own in this window's list (on this window's SSH host, or
+    /// on this computer), as the list's "+" does; an empty window takes it itself.
     fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote.host.is_remote() {
-            return self.open_remote_folder(window, cx);
+        match (self.remote.host.is_remote(), self.holds_workspace(cx)) {
+            (true, true) => return self.open_remote_folder_as_project(window, cx),
+            (true, false) => return self.open_remote_folder(window, cx),
+            (false, true) => return self.rail_open_folder(window, cx),
+            (false, false) => {}
         }
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
         cx.spawn(async move |this, cx| {
@@ -2371,9 +2380,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// "Connect to SSH Host…", the status bar indicator, the welcome screen: all open the workspace switcher.
+    /// The status bar's connection indicator and *Switch Workspace or Connect to Host…*: the whole workspace switcher.
     fn show_remote(&mut self, _: &ShowRemote, window: &mut Window, cx: &mut Context<Self>) {
         self.show_project_switcher(window, cx);
+    }
+
+    /// "Connect to SSH Host…" (the menu bar, the Dock, the projects list's "+", the Welcome page): the switcher's SSH hosts and
+    /// SSH actions alone.
+    fn connect_to_ssh_host(&mut self, _: &ConnectToSshHost, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_ssh_switcher(window, cx);
     }
 
     fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {

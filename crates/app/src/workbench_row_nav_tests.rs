@@ -233,3 +233,28 @@ fn data_breakpoint_rows_are_driven_by_the_keyboard(cx: &mut gpui::TestAppContext
     keys(cx, "down");
     assert_eq!(focused(&wb, cx), Some((RowFrame::DebugBreakpoint, 1)));
 }
+
+/// A click on a row puts the cursor there and gives the list the keyboard, but draws no focus ring (on the list or the row);
+/// a key moving in the list shows it, as `:focus-visible` does.
+#[gpui::test]
+fn a_click_on_a_row_draws_no_focus_ring_until_a_key_moves_in_the_list(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    wb.update(cx, |wb, cx| {
+        wb.chrome.panel = Some(Panel::Debug);
+        wb.push_paused_session_for_test("fixture", cx);
+    });
+    cx.run_until_parked();
+    let ring = |cx: &mut VisualTestContext, ix: usize| wb.update_in(cx, |wb, window, cx| wb.row_ring_shown(RowFrame::DebugStack, ix, window, cx));
+    let row = cx.update(|window, cx| wb.read(cx).chrome.a11y_bounds.row(window.window_handle().window_id(), RowFrame::DebugStack, 0)).expect("the painted row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(focused(&wb, cx), Some((RowFrame::DebugStack, 0)), "the click puts the cursor on the row");
+    assert!(!ring(cx, 0), "a pointer click draws no ring");
+    keys(cx, "down");
+    assert_eq!(focused(&wb, cx), Some((RowFrame::DebugStack, 1)));
+    assert!(ring(cx, 1), "a key in the list shows where its cursor is");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!ring(cx, 0), "the next click hides it again");
+}

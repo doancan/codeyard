@@ -45,16 +45,20 @@ fn every_builder_writes_the_form_codeyard_reads() {
         .child(ui::icon("refresh").tone(Tone::Accent).label("Refresh"))
         .child(ui::image_url("https://example.com/a.png", "A"))
         .child(ui::image_bytes(&[0x89, b'P', b'N', b'G'], ""))
-        .child(ui::button("go", "Go").icon("play").tone(Tone::Accent).disabled(true))
-        .child(ui::text_input("name", "Name").placeholder("web").value("api").multiline(true).disabled(false))
+        .child(ui::button("go", "Go").icon("play").tone(Tone::Accent).disabled(true).hint("Runs it").selected(true))
+        .child(ui::text_input("name", "Name").placeholder("web").value("api").multiline(true).disabled(false).hint("A name"))
         .child(ui::code_input("query", "SQL").placeholder("SELECT …").value("SELECT\n  1").disabled(false))
-        .child(ui::checkbox("ok", "OK").checked(true))
-        .child(ui::select("pick", "Pick", [("a", "A"), ("b", "B")]).selected("b"))
+        .child(ui::checkbox("ok", "OK").checked(true).hint("Sure?"))
+        .child(ui::select("pick", "Pick", [("a", "A"), ("b", "B")]).selected("b").hint("One of two"))
         .child(ui::list("files", "Files").selection(Selection::Many).child(ui::text("a.txt").key("a")))
         .child(
             ui::tree("projects", "Projects").selection(Selection::One).more("p2").child(ui::tree("web", "web").description("3 builds").icon("folder").more("")),
         )
-        .child(ui::table("builds", "Builds", ["Id", "State"]).child(ui::row().key("b1").child(ui::text("b1")).child(ui::badge("ok").tone(Tone::Success))))
+        .child(
+            ui::table("builds", "Builds", ["Id", "State"])
+                .row_actions([ui::Choice::new("logs", "Logs")])
+                .child(ui::row().key("b1").child(ui::text("b1")).child(ui::badge("ok").tone(Tone::Success))),
+        )
         .child(ui::progress("Loading").percent(40))
         .child(ui::progress("Waiting"))
         .child(ui::markdown("# Hi"))
@@ -73,16 +77,30 @@ fn every_builder_writes_the_form_codeyard_reads() {
         .child(N::new(E::Icon { icon: IconName("refresh".into()), tone: T::Accent, label: Some("Refresh".into()) }))
         .child(N::new(E::Image { source: ImageSource::Url(HttpsUrl::parse("https://example.com/a.png").unwrap()), alt: "A".into() }))
         .child(N::new(E::Image { source: ImageSource::Bytes(vec![0x89, b'P', b'N', b'G']), alt: String::new() }))
-        .child(N::new(E::Button { label: "Go".into(), icon: icon("play"), tone: T::Accent, disabled: true }).key("go"))
-        .child(N::new(E::TextInput { label: "Name".into(), placeholder: "web".into(), value: "api".into(), multiline: true, disabled: false }).key("name"))
+        .child(
+            N::new(E::Button { label: "Go".into(), icon: icon("play"), tone: T::Accent, disabled: true, hint: Some("Runs it".into()), selected: true })
+                .key("go"),
+        )
+        .child(
+            N::new(E::TextInput {
+                label: "Name".into(),
+                placeholder: "web".into(),
+                value: "api".into(),
+                multiline: true,
+                disabled: false,
+                hint: Some("A name".into()),
+            })
+            .key("name"),
+        )
         .child(N::new(E::CodeInput { label: "SQL".into(), placeholder: "SELECT …".into(), value: "SELECT\n  1".into(), disabled: false }).key("query"))
-        .child(N::new(E::Checkbox { label: "OK".into(), checked: true, disabled: false }).key("ok"))
+        .child(N::new(E::Checkbox { label: "OK".into(), checked: true, disabled: false, hint: Some("Sure?".into()) }).key("ok"))
         .child(
             N::new(E::Select {
                 label: "Pick".into(),
                 options: vec![Choice { key: "a".into(), label: "A".into() }, Choice { key: "b".into(), label: "B".into() }],
                 selected: Some("b".into()),
                 disabled: false,
+                hint: Some("One of two".into()),
             })
             .key("pick"),
         )
@@ -102,7 +120,14 @@ fn every_builder_writes_the_form_codeyard_reads() {
                 ),
         )
         .child(
-            N::new(E::Table { label: "Builds".into(), columns: vec!["Id".into(), "State".into()], selection: S::None }).key("builds").child(
+            N::new(E::Table {
+                label: "Builds".into(),
+                columns: vec!["Id".into(), "State".into()],
+                selection: S::None,
+                row_actions: vec![Choice { key: "logs".into(), label: "Logs".into() }],
+            })
+            .key("builds")
+            .child(
                 N::new(E::Row { gap: Space(0), pad: Space(0) })
                     .key("b1")
                     .child(text("b1", T::Neutral))
@@ -120,7 +145,7 @@ fn every_builder_writes_the_form_codeyard_reads() {
         .child(N::new(E::Divider))
         .child(
             N::new(E::EmptyState { title: "Nothing".into(), text: "Yet".into(), icon: icon("inbox") })
-                .child(N::new(E::Button { label: "Add".into(), icon: None, tone: T::Neutral, disabled: false }).key("add")),
+                .child(N::new(E::Button { label: "Add".into(), icon: None, tone: T::Neutral, disabled: false, hint: None, selected: false }).key("add")),
         );
     assert_eq!(decode(&built), want);
 }
@@ -151,4 +176,21 @@ fn image_bytes_are_padded_base64() {
         let E::Image { source: ImageSource::Bytes(b), .. } = node.element else { panic!("{text}") };
         assert_eq!(b, bytes, "{text}");
     }
+}
+
+#[test]
+fn new_properties_are_left_out_until_set() {
+    // Compared as JSON values: the key order of the text depends on serde_json's `preserve_order`, which a workspace build
+    // may turn on; what matters is which properties are there.
+    let json = |tree: &ui::Node| serde_json::to_value(tree).unwrap();
+    let want = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    assert_eq!(json(&ui::button("go", "Go").into()), want(r#"{"key":"go","element":{"button":{"label":"Go"}}}"#));
+    assert_eq!(
+        json(&ui::button("go", "Go").hint("Runs").selected(true).into()),
+        want(r#"{"key":"go","element":{"button":{"hint":"Runs","label":"Go","selected":true}}}"#)
+    );
+    assert_eq!(
+        json(&ui::table("t", "T", ["A"]).row_actions([ui::Choice::new("a", "A")]).into()),
+        want(r#"{"key":"t","element":{"table":{"columns":["A"],"label":"T","row-actions":[{"key":"a","label":"A"}]}}}"#)
+    );
 }

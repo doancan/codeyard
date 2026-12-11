@@ -11,13 +11,14 @@ use super::ext_glue::{ExtEntry, contribution_lines, high_risk_line, permission_l
 use super::*;
 use crate::ext_updates::Offer;
 
-/// A text button that takes keyboard focus.
-pub(super) fn action_button(id: &'static str, label: &'static str, p: &Palette) -> gpui::Stateful<gpui::Div> {
+/// A text button that takes keyboard focus; its ring shows only while the keyboard moves the focus (`keyboard`,
+/// `ui::keyboard_focus`), never after a click.
+pub(super) fn ring_button(id: &'static str, label: &'static str, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {
     super::container_monitor_glue::button(id, label, p)
         .tab_index(0)
         .border_1()
         .border_color(ui::ca(p.focus_ring, 0.))
-        .focus(|d| d.border_color(c(p.focus_ring)))
+        .when(keyboard, |d| d.focus(|d| d.border_color(c(p.focus_ring))))
 }
 
 pub(super) fn section_title(title: &str, p: &Palette) -> gpui::Div {
@@ -168,7 +169,7 @@ impl Workbench {
             .tab_index(0)
             .when(selected, |d| d.bg(c(p.surface_active)))
             .hover(|d| d.bg(c(p.surface_hover)))
-            .focus(|d| d.border_color(c(p.focus_ring)))
+            .when(ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
             .when(e.disabled, |d| d.opacity(0.7))
             .child(
                 div()
@@ -224,13 +225,13 @@ impl Workbench {
                 .gap(px(theme::SPACE[2]))
                 .pt(px(theme::SPACE[4]))
                 .child(
-                    action_button("ext-consent-install", crate::i18n::t("Install"), p)
+                    ring_button("ext-consent-install", crate::i18n::t("Install"), p, ui::keyboard_focus(cx))
                         .when(!ready, |b| b.opacity(0.5))
                         .track_focus(&install)
                         .on_click(cx.listener(|this, _, w, cx| this.confirm_consent(w, cx))),
                 )
                 .child(
-                    action_button("ext-consent-cancel", crate::i18n::t("Cancel"), p)
+                    ring_button("ext-consent-cancel", crate::i18n::t("Cancel"), p, ui::keyboard_focus(cx))
                         .track_focus(&cancel)
                         .on_click(cx.listener(|this, _, w, cx| this.cancel_consent(w, cx))),
                 );
@@ -275,12 +276,12 @@ impl Workbench {
                 .pt(px(theme::SPACE[2]))
                 .child({
                     let label = if enabled { crate::i18n::t("Disable") } else { crate::i18n::t("Enable") };
-                    self.pressable(action_button("ext-toggle", label, p), button("ext-toggle", label), cx, move |this, w, cx| {
+                    self.pressable(ring_button("ext-toggle", label, p, ui::keyboard_focus(cx)), button("ext-toggle", label), cx, move |this, w, cx| {
                         this.set_extension_enabled(on_id.clone(), !enabled, w, cx)
                     })
                 })
                 .child(self.pressable(
-                    action_button("ext-uninstall", crate::i18n::t("Uninstall…"), p),
+                    ring_button("ext-uninstall", crate::i18n::t("Uninstall…"), p, ui::keyboard_focus(cx)),
                     button("ext-uninstall", crate::i18n::t("Uninstall…")),
                     cx,
                     move |this, w, cx| this.uninstall_extension(un_id.clone(), w, cx),
@@ -289,7 +290,7 @@ impl Workbench {
                     let tip = crate::i18n::tf("Go back to version {}", &[&v]);
                     d.child(
                         self.pressable(
-                            action_button("ext-rollback", crate::i18n::t("Roll Back"), p)
+                            ring_button("ext-rollback", crate::i18n::t("Roll Back"), p, ui::keyboard_focus(cx))
                                 .tooltip(move |_, cx| cx.new(|_| Tooltip(crate::i18n::tf("Go back to version {}", &[&v]).into())).into()),
                             button("ext-rollback", crate::i18n::t("Roll Back")).description(tip),
                             cx,
@@ -298,7 +299,7 @@ impl Workbench {
                     )
                 })
                 .child(self.pressable(
-                    action_button("ext-verify", crate::i18n::t("Verify Files"), p),
+                    ring_button("ext-verify", crate::i18n::t("Verify Files"), p, ui::keyboard_focus(cx)),
                     button("ext-verify", crate::i18n::t("Verify Files")),
                     cx,
                     move |this, _, cx| this.verify_extension(&verify_id, cx),
@@ -312,7 +313,7 @@ impl Workbench {
                         crate::i18n::t("Also get its pre-releases, at once and before others get them")
                     };
                     d.child(self.pressable(
-                        action_button("ext-pre-release", label, p).tooltip(move |_, cx| cx.new(|_| Tooltip(tip.into())).into()),
+                        ring_button("ext-pre-release", label, p, ui::keyboard_focus(cx)).tooltip(move |_, cx| cx.new(|_| Tooltip(tip.into())).into()),
                         button("ext-pre-release", label).description(tip),
                         cx,
                         move |this, w, cx| this.set_extension_pre_release(pre_id.clone(), !on, w, cx),
@@ -396,7 +397,9 @@ impl Workbench {
         let mut button = |key: &'static str, label: &'static str, run: fn(&mut Workbench, ExtId, &mut Window, &mut Context<Workbench>)| {
             let id = id.clone();
             let control = crate::a11y_controls::Control::button(surface.clone(), key, label, |_, _| {});
-            self.pressable(action_button(key, label, p).when(busy, |b| b.opacity(0.5)), control, cx, move |this, w, cx| run(this, id.clone(), w, cx))
+            self.pressable(ring_button(key, label, p, ui::keyboard_focus(cx)).when(busy, |b| b.opacity(0.5)), control, cx, move |this, w, cx| {
+                run(this, id.clone(), w, cx)
+            })
         };
         let review = |this: &mut Workbench, id: ExtId, w: &mut Window, cx: &mut Context<Workbench>| {
             let Some(s) = this.cfg.exts.updates.status.get(&id) else { return };

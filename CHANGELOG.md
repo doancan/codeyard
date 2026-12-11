@@ -5,7 +5,53 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.15.0] - Unreleased
+## [0.15.1] - 2026-12-11
+
+### Added
+
+- Extensions: Extension API 1.4 (`codeyard:api@1.4.0`), additions only: a `hint` on `button`, `text-input`, `checkbox` and `select`, a `selected` button, `row-actions` on `table` with the `row-action` event, and the `cancel` event for Escape (sent only to extensions built for API 1.4 or later, so not yet to TypeScript extensions, whose toolchain builds against API 1.1). An extension that uses nothing new still needs only the API it needed before. A property is refused by an older Codeyard, so extensions that support both check `api_version` first; the test host's `api_version(…)` imitates an older one. The TypeScript `ViewEvent` type has `row-action` and `cancel`.
+- Extensions: a key binding can target one extension view with `when = "view == '<extension id>.<view id>'"`; it holds while the keyboard is anywhere in that view, text inputs and tables included. A manifest that uses it needs API 1.4.
+- Extension views: tables work like desktop tables. Cmd/Ctrl+C copies the selected rows as shown, with a header row, as tab-separated text; Cmd/Ctrl+A selects every row and Shift+click selects a range in a multi-select table; a right click, Shift+F10 or the Menu key opens a row's actions when the extension offers some.
+- Extension views: a control can carry a hint, shown as its tooltip and read as its help by screen readers.
+- Database Manager: discarding staged changes or a row draft asks first, so nothing typed is lost by one click.
+- Database Manager: with row edits on, the Data toolbar has **Add Row…**, **Edit Row…** and **Delete Row**, and right-clicking a row (or Shift+F10) offers **Inspect Row**, **Copy Row**, **Edit Row…** and **Delete Row** (with several rows selected, **Copy Rows**). Read-only, the toolbar says how to turn row edits on.
+- Database Manager: key bindings while the keyboard is in the view: *Cmd+Option+Shift+T* (Ctrl+Alt+Shift+T) opens a query tab, *…+W* closes it (a tab with SQL asks first), *…+R* refreshes the connection and *…+Enter* opens the review of staged changes and, in the review, applies them after the confirmation. *Esc* cancels the running query. Each is also a palette command.
+- Database Manager: an empty table, schema or result says so, and a failed load says why with **Retry**, which also works while changes are staged.
+
+### Changed
+
+- Extension views: the keyboard focus ring is 2 px everywhere, and an accent button gets a doubled ring that reads on its fill; a control that becomes disabled while it has the keyboard keeps it (Tab still skips it), and when the focused control goes away the keyboard stays in the view, so its key bindings and Escape keep working. Every control reserves the ring's 2 px.
+- Extension views: a select opens from the keyboard with Space or Enter, Up and Down move in its menu, Enter chooses and Escape closes it.
+- Extension views: badge text is at least 11 px; tables tell screen readers their row and column counts and each cell's header; a success message is announced.
+- Database Manager: while changes are staged, a banner says so and says why other actions wait (review, apply or discard first). The review of staged changes is a table of plain rows: the action, the row's key and each change from old to new value.
+- Database Manager: busy shows only while something runs, not while a picker waits for you; an error stays until **Dismiss** or the next request to the database and replaces an earlier success line, and a running query shows **Cancelling…** after Esc. In grids, SQL NULL shows as a muted `NULL` and an empty text as `‹empty›`, so the two never look alike.
+- Database Manager: one **Close Tab** button closes the active query tab, and a full tab bar says why no more tabs open. Past six saved connections, the landing shows **N more · Browse saved connections…**. Connection prompts show an example (`user@db.example.com:5432 sales`) and, when an answer is refused, the reason with the answer to fix (without its password). One name per thing: changes (never edits), connections, and one label per row action in the toolbar, the row menu and **Data Actions**.
+- Database Manager 0.94.0 needs Extension API 1.4 (Codeyard 0.15.1).
+
+### Fixed
+
+- Database Manager on Linux and Windows: Ctrl+R in a database tab refreshes it again instead of opening the project switcher (both use Ctrl+R there; on macOS they are ⌘R and ⌃R).
+- Projects: rows no longer show a running clock (`3:12`) at the right or in their tooltip; the stripe and icon already say a project runs or waits.
+- Focus rings show only after a key moved the focus, never after a click: in the keyboard lists of Run and Debug, Testing, Remote Explorer, Ports and Problems (an arrow key in such a list now counts as keyboard use too), the Extensions and marketplace views, the extension inspector, the workspace trust dialog, the update notes and Source Control's repository and change lists.
+- SSH: *Connect to SSH Host…* (the File menu, the Dock, the projects list's *+*, the Welcome page, the palette's new *Remote: Connect to SSH Host…*) lists only your SSH hosts with their state and the SSH actions, no longer this computer's folders and recents. ⌃R, the status bar's indicator and *Switch Workspace or Connect to Host…* keep the whole switcher.
+- Projects: each window has a list of its own. *New Window* (⇧⌘N), the Dock's *Open Folder…* and Remote Explorer's *Connect in New Window* open a window beside the one in front (which stays on screen) with an empty list; projects opened from a window join its list. Next/Previous Project, the title bar's bell, closing a project and *Go to Project…* stay within the list; a folder already open anywhere is shown where it is, never opened twice; a banner of another window's project brings that window forward. Quitting and an update restart bring back every window's list as it was.
+- Projects: with `window.restoreSession` on, a start brings back the projects that were open whatever their number (one project too), with the one you were in in front.
+- Projects: a new project whose SSH connection fails, or whose folder picker is closed before a folder is chosen, closes again and the project you came from is back, with the reason.
+- SSH: *Open Folder on <host>…* in the projects list's *+* (while the project in front is on a connected host), in an SSH project's row menu and as *Remote: Open Folder on This SSH Host…*: the folder picker on that host over the existing connection, at the open folder's parent; the folder chosen opens as a project of its own in this window's list on the same host, with a terminal.
+- SSH folder picker: Tab steps into the folder under the cursor; after a partial name Enter opens the first matching folder instead of failing on the partial path; it starts where you last opened a folder on that host, else at the open folder's parent.
+- ⌃R: *Disconnect from <host>* is the last row, no longer the first (⌃R and Enter no longer ended the connection and every terminal), and it asks first while a command or an agent runs in the project.
+- ⌘O (*File ▸ Open Folder…*) in a window that holds a project opens the folder as a project of its own in that window's list (on its SSH host for an SSH project), as the projects list's *+* does, instead of replacing the project in place.
+- Projects: the keys for Next / Previous Project that need no backtick (Turkish Q and other layouts where it is a dead key) are now Ctrl+Cmd+Down / Up (Ctrl+Alt+Page Down / Up on Windows and Linux) and work in the editor and the terminal; Cmd+Alt+Down / Up were taken there by Add Cursor and the terminal's previous / next command.
+- ⌃R marks the recents that are open in a window (*open*); picking one shows it where it is instead of opening it twice.
+- SSH: a project whose connection was lost has *Reconnect* in its row menu, and its host's header *Reconnect All on <host>*; both come back to each project's own folder, as picking the lost host in ⌃R now does too (it used to ask for a folder again).
+- Remote Explorer: *Connect in Current Window* is now *Connect*, which is what it did: the host becomes a project of this window's list (this window itself when it is empty), never replacing the project here. *Connect in New Window* now really opens a separate window beside this one.
+- Projects: the list's folders of your own are called groups (*New Group…*, *Move to Group*, *Remove from Group*, *Delete Group*, *Projects: New Group…* and the other palette commands), so the header's button no longer reads like *New Folder* on disk next to *Open Folder…*.
+- Smaller fixes: the Dock's *Open Folder…* is named *Open Folder in New Window…* (what it does); *Window ▸ Show Projects* is *Toggle Projects*; the File menu has *Close Folder* and *Close Project* (⇧⌘W on macOS, as the list's ×); a lost project's tooltip no longer reads "Not connected: Connection lost: …"; the docs no longer say there is no hosts panel (Remote Explorer is one).
+- The switcher's actions are written like every other command (*Add SSH Host…*, *Manage SSH Hosts…*, *Connect to a Running Container…*), and the one that asks for a host name is *Connect by Name…*, so it no longer repeats *Connect to SSH Host…*, the command that opens the list.
+- The switcher shows an SSH host as connected (●) while another project is connected to it, not as never connected; picking it opens a project of its own on that host, its folder picker where you last opened a folder there.
+- Projects: a project saved under a name of its own (★ in ⌃R, `projects.jsonc`) is called by that name in the list, *Go to Project…* and its notices too.
+
+## [0.15.0] - 2026-12-10
 
 ### Added
 
@@ -2299,7 +2345,8 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
-[0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...HEAD
+[0.15.1]: https://github.com/doancan/codeyard/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/doancan/codeyard/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/doancan/codeyard/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/doancan/codeyard/compare/v0.13.0...v0.13.1

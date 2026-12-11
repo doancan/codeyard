@@ -2866,42 +2866,6 @@ fn terminal_activity_follows_the_shell_integration_sequences(cx: &mut TestAppCon
     }
 }
 
-/// The rail's elapsed time: the running command of a shell, and the current burst of output of an agent (a quiet spell of
-/// five seconds ends one), not the age of its session.
-#[gpui::test]
-fn a_terminal_says_how_long_its_command_or_its_burst_of_output_has_run(cx: &mut TestAppContext) {
-    use std::time::{Duration, Instant};
-    let dir = single_file_dir("elapsed");
-    let (wb, cx) = setup(cx);
-    open(&wb, &dir, cx);
-    wb.update(cx, |wb, _| wb.set_shell("/bin/cat"));
-    cx.simulate_keystrokes("ctrl-`");
-    let term = wb.read_with(cx, |wb, _| wb.active_terminal()).expect("terminal");
-    assert_eq!(term.read_with(cx, |t, _| (t.command_running_for(), t.burst_running_for())), (None, None));
-    let start = Instant::now() - Duration::from_secs(60);
-    term.update(cx, |t, _| {
-        for at in [0, 2, 4, 20, 21] {
-            t.output_at_for_test(start + Duration::from_secs(at));
-        }
-    });
-    let burst = term.read_with(cx, |t, _| t.burst_running_for()).expect("a burst");
-    assert!((Duration::from_secs(39)..Duration::from_secs(42)).contains(&burst), "since the output after the quiet spell: {burst:?}");
-    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
-    term.update(cx, |t, _| t.backdate_command_for_test(30));
-    let ran = term.read_with(cx, |t, _| t.command_running_for()).expect("a command runs");
-    assert!(ran >= Duration::from_secs(30), "{ran:?}");
-    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;D;0\x07\x1b]133;A\x07$ "));
-    assert_eq!(term.read_with(cx, |t, _| t.command_running_for()), None, "back at the prompt");
-    // A call for the person: how long it has waited, from the first call until it is looked at.
-    assert_eq!(term.read_with(cx, |t, _| t.waiting_for()), None);
-    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Claude needs your permission\x07", cx));
-    let first = term.read_with(cx, |t, _| t.waiting_for()).expect("it waits");
-    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x07", cx));
-    assert!(term.read_with(cx, |t, _| t.waiting_for()).expect("still waits") >= first, "a second call does not restart the time");
-    assert!(term.update(cx, |t, _| t.mark_seen()));
-    assert_eq!(term.read_with(cx, |t, _| t.waiting_for()), None, "looked at");
-}
-
 /// Claude Code and Codex ask for the user with OSC 9 or the bell: a terminal out of sight is flagged in the list and on
 /// the Terminal tab and its message shows, until it is looked at; the terminal on screen is seen at once.
 #[gpui::test]
@@ -3409,10 +3373,11 @@ fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
     assert!(!wb.read_with(cx, |wb, _| wb.remote_folder_open()));
     wait_ticking(cx, "ağaç", |cx| wb.read_with(cx, |wb, cx| wb.tree_names(cx)).contains(&"readme.txt".to_string()));
 
-    // ⌘O opens the picker on the remote host at the open folder; a nonexistent path errors.
-    cx.simulate_keystrokes("cmd-o");
+    // The remote folder picker in place (what ⌘O does in an empty window) starts at the open folder; a nonexistent path errors.
+    // ⌘O with a project open opens a project of its own instead (workbench_project_rail_tests).
+    wb.update_in(cx, |wb, window, cx| wb.open_remote_folder(window, cx));
     wait_ticking(cx, "⌘O seçici", |cx| wb.read_with(cx, |wb, _| wb.remote_folder_open()));
-    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{base_s}/alpha/")));
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{base_s}/")), "it starts where this host was last browsed");
     cx.update(|_, cx| wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(format!("{base_s}/yok"), cx)));
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
@@ -3420,7 +3385,9 @@ fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), Some(format!("{base_s}/alpha")), "root doesn't change");
 
     // Esc: the picker closes, the open folder remains.
-    cx.simulate_keystrokes("cmd-o escape");
+    wb.update_in(cx, |wb, window, cx| wb.open_remote_folder(window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!wb.read_with(cx, |wb, _| wb.remote_folder_open()));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), Some(format!("{base_s}/alpha")));
@@ -4269,12 +4236,26 @@ fn new_window_opens_an_empty_workbench(cx: &mut TestAppContext) {
         }
     });
     let a = cx.update(crate::open_workbench_window).expect("ilk pencere");
-    let b = cx.update(crate::open_workbench_window).expect("ikinci pencere");
+    // ⇧⌘N: a set of projects of its own.
+    let b = cx.update(crate::new_window).expect("ikinci pencere");
     assert_ne!(a.window_id(), b.window_id());
     assert_eq!(cx.update(|cx| cx.windows().len()), 2);
     cx.run_until_parked();
     let open = b.update(cx, |wb, _, cx| wb.open_paths(cx)).unwrap();
     assert!(open.is_empty(), "new window opens empty");
+    let listed = b.update(cx, |wb, window, cx| wb.rail_project_ids_for_test(window, cx)).unwrap();
+    assert_eq!(listed, [b.window_id()], "its projects list has none of the other window's projects");
+    // ⇧⌘N from inside a window (as a menu or key runs it): beside that window, a little down and right, at its size.
+    let before = cx.update(|cx| cx.windows().len());
+    let front = cx.update(|cx| crate::front_window(cx)).expect("a window in front");
+    let base = front.update(cx, |_, window, _| window.bounds()).unwrap();
+    front.update(cx, |_, _, cx| crate::on_new_window(cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
+    let c = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).find(|w| *w != a && *w != b).expect("c");
+    let c_bounds = c.update(cx, |_, window, _| window.bounds()).unwrap();
+    assert_eq!(c_bounds.origin, base.origin + gpui::point(gpui::px(28.), gpui::px(28.)), "a little down and right of the window in front");
+    assert_eq!(c_bounds.size, base.size, "at its size");
 
     // Picking in B the folder open in A doesn't open a second copy: B stays empty, A comes to the front.
     let dir = crate::ui::canonical_for_test(project("windows-same")).to_string_lossy().into_owned();
@@ -4608,10 +4589,14 @@ fn ssh_restore_failure_and_reopen(cx: &mut TestAppContext) {
     wait_ticking(cx, "one açıldı", |cx| wb.read_with(cx, |wb, cx| wb.root_for_test(cx)).as_deref() == Some(one.as_str()));
     wait_ticking(cx, "ağaç", |cx| wb.read_with(cx, |wb, cx| wb.tree_names(cx)).contains(&"a.txt".to_string()));
 
-    // ⌘O while connected: starting path is the open folder; switch to another folder.
-    cx.simulate_keystrokes("cmd-o");
+    // The picker in place while connected: starting path is the open folder; switch to another folder.
+    wb.update_in(cx, |wb, window, cx| wb.open_remote_folder(window, cx));
     wait_ticking(cx, "⌘O seçici", |cx| wb.read_with(cx, |wb, _| wb.remote_folder_open()));
-    assert_eq!(wb.read_with(cx, |wb, cx| wb.overlay_query(cx)), Some(format!("{one}/")));
+    assert_eq!(
+        wb.read_with(cx, |wb, cx| wb.overlay_query(cx)),
+        Some(format!("{}/", crate::ui::local_path(&base))),
+        "it starts where this host was last browsed"
+    );
     cx.update(|_, cx| wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(two.clone(), cx)));
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");

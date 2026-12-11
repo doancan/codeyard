@@ -70,6 +70,7 @@ cmd-shift-g
 cmd-shift-left
 cmd-shift-right
 cmd-shift-up
+cmd-shift-w
 cmd-up
 cmd-v
 cmd-w
@@ -170,11 +171,9 @@ secondary-`
 secondary-a
 secondary-alt-a
 secondary-alt-b
-secondary-alt-down
 secondary-alt-p
 secondary-alt-r
 secondary-alt-shift-f
-secondary-alt-up
 secondary-b
 secondary-backspace
 secondary-c

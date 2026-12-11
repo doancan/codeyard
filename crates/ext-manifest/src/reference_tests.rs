@@ -182,6 +182,22 @@ fn manifest_and_contributions() -> (String, String) {
         crate::KEY_MODIFIERS.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
         crate::KEY_NAMES.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")
     ));
+    contrib.push_str(
+        "\n## Key binding conditions\n\nA key binding runs without your extension's code, so its `when` may use only \
+         `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '<language id>'` and \
+         `view == '<extension id>.<view id>'`, joined with `&&`, `||` and `!`. A name that is no `when` key at all (a typo \
+         such as `edtor`) makes the whole manifest invalid, as in any `when`. A `when` key that key bindings cannot use \
+         (`panel`, `workspace.trusted`, `ext.<your key>`) or any other comparison leaves only that binding out, with a \
+         warning.\n\n`view == 'you.ext.board'` holds while the keyboard is anywhere in that view: on one of its controls, \
+         in one of its text inputs or in one of its tables. The id may name any extension's view, though a binding is \
+         meant for your own. Use it for keys that act on the view, such as running or cancelling its work. Combine \
+         `view` with `!` and `||` (`view == 'you.ext.board' || view == 'you.ext.log'`), not with `&&` and another key that must hold: \
+         `view == 'you.ext.board' && editor` never holds, because the view and an editor are different places, even when \
+         the editor is inside the view. Needs API 1.4: `cyx` gives a package that uses `view` in any \
+         `when` a minimum of API 1.4, and an older Codeyard refuses the manifest. Codeyard writes the id with `_` for `.` in its own key \
+         context (`ExtView` with `view = you_ext_board`); you always write the id with dots.\n\n```toml\n[[commands]]\nid    = \"run\"\ntitle = \"Run\"\n\n[[keybindings]]\n\
+         key     = \"secondary-shift-alt-r\"\ncommand = \"run\"\nwhen    = \"view == 'you.ext.board'\"\n```\n",
+    );
     contrib.push_str(&format!(
         "\n## Language ids\n\nThe languages Codeyard gives files itself, for `language` and `languages` fields and \
          `editor.language`: {}. An extension's `[[languages]]` adds its own ids. `cyx check` warns about an id that is \
@@ -253,6 +269,8 @@ fn limit_values() -> Vec<(&'static str, u64)> {
         UI_IMAGE_URLS,
         UI_CHOICES,
         UI_COLUMNS,
+        UI_HINT_LEN,
+        UI_ROW_ACTIONS,
         UI_URL_LEN,
         SCM_MARKERS,
         SCM_RESOURCES,

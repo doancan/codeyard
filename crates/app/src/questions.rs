@@ -53,6 +53,21 @@ pub(crate) fn key_setup(alias: &str) -> Question {
     )
 }
 
+/// Disconnecting from an SSH host while `running` commands or agents of the project run there: they end with it.
+pub(crate) fn disconnect(alias: &str, running: usize) -> Question {
+    confirm(
+        PromptLevel::Warning,
+        tf("Disconnect from {}?", &[&alias]),
+        tn(
+            "{} command or agent still runs in this project; disconnecting ends it.",
+            "{} commands or agents still run in this project; disconnecting ends them.",
+            running,
+            &[&running],
+        ),
+        t("Disconnect"),
+    )
+}
+
 /// Quitting while an update installs: waiting is the safe answer, and the one Escape gives.
 pub(crate) fn quit_while_installing() -> Question {
     Question::new(PromptLevel::Warning, t("Codeyard is still installing an update"))
