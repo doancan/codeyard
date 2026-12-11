@@ -281,9 +281,9 @@ A `key` is one to four keystrokes separated by spaces (`ctrl-k ctrl-r`), each mo
 
 ## Key binding conditions
 
-A key binding runs without your extension's code, so its `when` may use only `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '<language id>'` and `view == '<extension id>.<view id>'`, joined with `&&`, `||` and `!`. Any other key or comparison is refused, and the binding is left out with a warning.
+A key binding runs without your extension's code, so its `when` may use only `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '<language id>'` and `view == '<extension id>.<view id>'`, joined with `&&`, `||` and `!`. A name that is no `when` key at all (a typo such as `edtor`) makes the whole manifest invalid, as in any `when`. A `when` key that key bindings cannot use (`panel`, `workspace.trusted`, `ext.<your key>`) or any other comparison leaves only that binding out, with a warning.
 
-`view == 'you.ext.board'` holds while the keyboard is anywhere in that view of yours: on one of its controls, in one of its text inputs or in one of its tables. Use it for keys that act on the view, such as running or cancelling its work. Needs API 1.4: `cyx` gives a package that uses `view` in any `when` a minimum of API 1.4, and an older Codeyard refuses the manifest. Codeyard writes the id with `_` for `.` in its own key context (`ExtView` with `view = you_ext_board`); you always write the id with dots.
+`view == 'you.ext.board'` holds while the keyboard is anywhere in that view: on one of its controls, in one of its text inputs or in one of its tables. The id may name any extension's view, though a binding is meant for your own. Use it for keys that act on the view, such as running or cancelling its work. Combine `view` with `!` and `||` (`view == 'you.ext.board' || view == 'you.ext.log'`), not with `&&` and another key that must hold: `view == 'you.ext.board' && editor` never holds, because the view and an editor are different places, even when the editor is inside the view. Needs API 1.4: `cyx` gives a package that uses `view` in any `when` a minimum of API 1.4, and an older Codeyard refuses the manifest. Codeyard writes the id with `_` for `.` in its own key context (`ExtView` with `view = you_ext_board`); you always write the id with dots.
 
 ```toml
 [[commands]]
