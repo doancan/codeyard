@@ -8884,3 +8884,125 @@ fn verified_sqlite_backup_is_unavailable_for_server_connections() {
     assert!(host.calls()[before..].iter().all(|call| !matches!(call, Call::QuickPick { .. } | Call::InputBox(_) | Call::Spawn(_))));
     assert!(!rendered(&host).contains("Verified SQLite backup saved"));
 }
+
+#[test]
+fn an_empty_database_shows_an_empty_state_not_a_blank_pane() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[]}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    let output = rendered(&host);
+    assert!(output.contains("No tables or views"), "{output}");
+    assert!(output.contains("Run SQL to create one, or open another database."), "{output}");
+}
+
+#[test]
+fn a_failed_data_load_shows_the_error_and_retry() {
+    let host = MockHost::new();
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"}]}));
+    host.process_once(PROGRAM, &["data"], ProcessFixture::ok(json!({"error":"Initial table is unavailable."}).to_string().into_bytes()));
+    driver_response(&host, "data", json!({"grid":grid("recovered")}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    let output = rendered(&host);
+    assert!(output.contains("Initial table is unavailable."), "{output}");
+    assert!(output.contains("Couldn't load data"), "{output}");
+    assert!(output.contains(r#""key":"refresh""#) && output.contains(r#""label":"Retry""#), "{output}");
+
+    click(&host, "refresh");
+    let output = rendered(&host);
+    assert!(output.contains("recovered") && !output.contains("Couldn't load data"), "{output}");
+}
+
+fn staged_update_fixture(api_version: Option<&str>) -> MockHost {
+    let host = MockHost::new();
+    if let Some(version) = api_version {
+        host.api_version(version);
+    }
+    host.file("orders.db", Vec::new()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":grid("42")}));
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "enable-edits");
+    let epoch = SESSION.with(|session| session.borrow().grid_epoch);
+    select_row(&host, &format!("grid-{epoch}"), "0");
+    driver_response(
+        &host,
+        "plan",
+        json!({"updates":[{"sql":"UPDATE orders SET amount = ? WHERE id = ?","args":["84","1"],"guard":amount_update_guard()}],"change_digest":ROW_CHANGE_RECEIPT}),
+    );
+    host.answer_pick(&[0]).answer_pick(&[0]).answer_input("84");
+    click(&host, "edit-row");
+    host
+}
+
+#[test]
+fn staged_changes_show_why_browsing_is_locked() {
+    let host = staged_update_fixture(None);
+    let output = rendered(&host);
+    assert!(output.contains("1 staged change. Apply or discard it to browse other tables."), "{output}");
+    assert!(output.contains(r#""tone":"warning""#), "{output}");
+    assert!(output.contains(r#""hint":"Apply or discard the staged changes first.""#), "{output}");
+}
+
+#[test]
+fn an_older_host_gets_the_lock_banner_without_hints() {
+    let host = staged_update_fixture(Some("1.3.0"));
+    let output = rendered(&host);
+    assert!(output.contains("1 staged change. Apply or discard it to browse other tables."), "{output}");
+    assert!(!output.contains(r#""hint""#), "{output}");
+}
+
+#[test]
+fn a_pending_import_says_how_to_continue() {
+    let host = MockHost::new();
+    host.file("archive.db", Vec::new()).file("orders.db", Vec::new()).file("incoming.csv", b"id,amount\n1,42\n".to_vec()).answer_pick(&[0]);
+    driver_response(&host, "objects", json!({"objects":[{"schema":"","name":"orders","kind":"table"}]}));
+    driver_response(&host, "data", json!({"grid":grid("42")}));
+    driver_response(
+        &host,
+        "preview-import-csv",
+        json!({"transfer":{"rows":1, "fields":["id","amount"], "digest":"fixture-reviewed-hash", "preview":grid("42")}}),
+    );
+    host.activate::<DatabaseManager>().unwrap();
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "open-file");
+    host.answer_pick(&[1]);
+    click(&host, "enable-edits");
+    host.answer_pick(&[0]);
+    click(&host, "preview-import-csv");
+    assert!(rendered(&host).contains("Finish or cancel the import to continue."));
+}
+
+#[test]
+fn change_review_rows_describe_each_change() {
+    use crate::change_review::{ReviewRow, rows};
+    let text = |text: &str| Cell { kind: CellKind::Text, text: text.into() };
+    let original: std::collections::BTreeMap<_, _> = [("id".to_owned(), text("7")), ("name".to_owned(), text("Ann"))].into();
+    let update = Change::Update { column: "name".into(), original: original.clone(), replacement: text("Anna") };
+    let row = |op, column: &str, old: &str, new: &str| ReviewRow { op, key: "id=7".into(), column: column.into(), old: old.into(), new: new.into() };
+    assert_eq!(rows(std::slice::from_ref(&update)), [row("Update", "name", "Ann", "Anna")]);
+    let two =
+        rows(&[update, Change::Update { column: "name".into(), original: original.clone(), replacement: Cell { kind: CellKind::Null, text: String::new() } }]);
+    assert_eq!(two[1].new, "NULL");
+    let deleted = rows(&[Change::Delete { original }]);
+    assert_eq!((deleted[0].op, deleted[0].key.as_str(), deleted[0].old.as_str()), ("Delete", "id=7", "id=7, name=Ann"));
+    let inserted = rows(&[Change::Insert { values: [("name".to_owned(), text("Bo"))].into() }]);
+    assert_eq!((inserted[0].op, inserted[0].column.as_str(), inserted[0].new.as_str()), ("Insert", "name", "Bo"));
+}
+
+#[test]
+fn the_review_shows_readable_rows_above_the_sql() {
+    let host = staged_update_fixture(None);
+    click(&host, "review-edits");
+    let output = rendered(&host);
+    let table = output.find("review-rows").expect("a change table");
+    let sql = output.find("UPDATE orders SET amount").expect("the SQL");
+    assert!(table < sql && output.contains(r#""Update""#) && output.contains("id=1") && output.contains("42") && output.contains("84"), "{output}");
+    assert!(output.contains(r#""SQL""#), "{output}");
+}

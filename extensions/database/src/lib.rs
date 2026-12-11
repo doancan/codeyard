@@ -1,4 +1,6 @@
 mod bulk_update;
+mod change_review;
+mod compat;
 mod connection_slots;
 mod connection_template;
 mod data_controls;

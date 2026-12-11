@@ -30,16 +30,31 @@ pub(crate) fn render(ctx: &Context, session: &Session, profiles: &[OrganizedProf
         Source::File { .. } => engine.to_owned(),
     };
     let (access, access_tone) = if workspace.edit_enabled { ("Row edits on", Tone::Warning) } else { ("Read-only", Tone::Muted) };
+    let lock_hint = (has_edits && crate::compat::supports_hints(ctx)).then_some(LOCK_HINT);
     let header = ui::row()
         .gap(2)
         .child(ui::heading(label(workspace.source.name()), 2))
         .child(ui::text(connection_detail).tone(Tone::Muted))
         .child(ui::button("connection-access", access).icon("chevron-down").tone(access_tone).disabled(busy))
-        .child(ui::button("connection-actions", "Connection…").icon("chevron-down").disabled(busy || has_edits))
-        .children(has_parked.then(|| ui::button("switch-connection", "Switch connection…").disabled(busy || has_edits)));
+        .child(hint_button(ui::button("connection-actions", "Connection…").icon("chevron-down").disabled(busy || has_edits), lock_hint))
+        .children(has_parked.then(|| hint_button(ui::button("switch-connection", "Switch connection…").disabled(busy || has_edits), lock_hint)));
     let root = feedback(root.child(header).child(ui::divider()), session);
-    let contents = work_area(workspace, busy, session.table_key);
+    let root = root.children(has_edits.then(|| {
+        let count = workspace.changes.len();
+        let (noun, them) = if count == 1 { ("change", "it") } else { ("changes", "them") };
+        ui::banner(format!("{count} staged {noun}. Apply or discard {them} to browse other tables.")).tone(Tone::Warning)
+    }));
+    let contents = work_area(workspace, busy, session.table_key, session.error.is_some());
     root.child(ui::split().child(navigator(ctx, workspace, busy)).child(contents)).into()
+}
+
+const LOCK_HINT: &str = "Apply or discard the staged changes first.";
+
+fn hint_button(button: ui::El<ui::kind::Button>, hint: Option<&str>) -> ui::El<ui::kind::Button> {
+    match hint {
+        Some(hint) => button.hint(hint),
+        None => button,
+    }
 }
 
 fn diagnostic_report(root: Column, session: &Session, report: &DiagnosticReport) -> Column {
@@ -173,21 +188,26 @@ fn navigator(ctx: &Context, workspace: &Workspace, busy: bool) -> Column {
         .filter(|(_, object)| page.is_some() || query.is_empty() || object.label().to_lowercase().contains(&query) || object.kind.contains(&query))
         .collect();
     let blocked = busy || !workspace.changes.is_empty();
+    let hint = (!workspace.changes.is_empty() && crate::compat::supports_hints(ctx)).then_some(LOCK_HINT);
     let mut nav = ui::column()
         .gap(1)
-        .child(
-            ui::text_input("object-search", "Filter objects")
-                .value(&clip(&workspace.object_search, 256))
-                .placeholder("Search tables and views")
-                .disabled(blocked),
-        )
+        .child({
+            let input = ui::text_input("object-search", "Filter objects").value(&clip(&workspace.object_search, 256)).placeholder("Search tables and views");
+            let input = if let Some(hint) = hint { input.hint(hint) } else { input };
+            input.disabled(blocked)
+        })
         .child(
             ui::row()
                 .gap(1)
-                .child(ui::button("search-objects", if query.is_empty() { "Browse all" } else { "Search" }).disabled(blocked))
-                .children(matches!(workspace.source, Source::Server(_)).then(|| ui::button("search-schema", "Schema filter…").disabled(blocked)))
-                .children(crate::object_favorites::available(ctx, &workspace.source).then(|| ui::button("object-favorites", "Favorites…").disabled(blocked)))
-                .children(page.is_some().then(|| ui::button("reset-object-search", "Reset").disabled(blocked))),
+                .child(hint_button(ui::button("search-objects", if query.is_empty() { "Browse all" } else { "Search" }).disabled(blocked), hint))
+                .children(
+                    matches!(workspace.source, Source::Server(_)).then(|| hint_button(ui::button("search-schema", "Schema filter…").disabled(blocked), hint)),
+                )
+                .children(
+                    crate::object_favorites::available(ctx, &workspace.source)
+                        .then(|| hint_button(ui::button("object-favorites", "Favorites…").disabled(blocked), hint)),
+                )
+                .children(page.is_some().then(|| hint_button(ui::button("reset-object-search", "Reset").disabled(blocked), hint))),
         );
     if let Some(page) = page {
         let applied_query = (!page.query.is_empty() && page.query != workspace.object_search.trim()).then_some(page.query.as_str());
@@ -219,8 +239,8 @@ fn navigator(ctx: &Context, workspace: &Workspace, busy: bool) -> Column {
             nav = nav.child(
                 ui::row()
                     .gap(1)
-                    .child(ui::button("search-previous", "Previous objects").disabled(blocked || !page.has_previous()))
-                    .child(ui::button("search-next", "Next objects").disabled(blocked || !page.more)),
+                    .child(hint_button(ui::button("search-previous", "Previous objects").disabled(blocked || !page.has_previous()), hint))
+                    .child(hint_button(ui::button("search-next", "Next objects").disabled(blocked || !page.more), hint)),
             );
         }
     } else if workspace.more_objects {
@@ -229,7 +249,7 @@ fn navigator(ctx: &Context, workspace: &Workspace, busy: bool) -> Column {
     nav
 }
 
-fn work_area(workspace: &Workspace, busy: bool, epoch: u64) -> Column {
+fn work_area(workspace: &Workspace, busy: bool, epoch: u64, failed: bool) -> Column {
     let object = workspace.object();
     let object_title = || object.map_or_else(|| "Database".into(), |object| label(&object.label()));
     let title = match workspace.pane {
@@ -325,7 +345,14 @@ fn work_area(workspace: &Workspace, busy: bool, epoch: u64) -> Column {
             }
             grid_view(root, grid, "Foreign keys", epoch, ui::Selection::None)
         }
-        Pane::Data => data_view(root, workspace, busy, epoch),
+        Pane::Data if object.is_none() && workspace.objects.is_empty() && workspace.object_catalog.is_none() => {
+            root.child(ui::empty_state("No tables or views", "Run SQL to create one, or open another database."))
+        }
+        Pane::Data if object.is_some() && workspace.grid.is_none() && failed => root.child(
+            ui::empty_state("Couldn't load data", "The error is shown above. Check the connection, then try again.")
+                .child(ui::button("refresh", "Retry").tone(Tone::Accent).disabled(busy)),
+        ),
+        Pane::Data if object.is_some() => data_view(root, workspace, busy, epoch),
         Pane::Indexes | Pane::Constraints | Pane::Triggers if let Some(grid) = &workspace.grid => object_definitions_view(root, workspace, grid, busy, epoch),
         Pane::Definition if !workspace.definition.is_empty() => root.child(ui::code(clip(&workspace.definition, 16000)).language("sql")),
         Pane::Columns if let Some(grid) = &workspace.grid => grid_view(root, grid, "Columns", epoch, ui::Selection::None),
@@ -714,6 +741,7 @@ fn import_review(root: Column, workspace: &Workspace, pending: &crate::transfer:
         crate::transfer::ImportFormat::JsonLines => "apply-import-jsonl",
     };
     let mut root = root
+        .child(ui::banner("Finish or cancel the import to continue.").tone(Tone::Warning))
         .child(ui::heading(format!("Review {kind} import"), 2))
         .child(ui::text(format!("{} → {}", clip(&pending.path, 240), clip(&destination, 240))))
         .child(ui::text(count_label(pending.result.rows, pending.result.fields.len())).tone(Tone::Muted))
@@ -754,6 +782,8 @@ pub(crate) fn review_sql(updates: &[crate::driver::Update]) -> String {
     source
 }
 
+const REVIEW_ROWS: usize = 200;
+
 fn review(root: Column, workspace: &Workspace, busy: bool) -> Column {
     let source = review_sql(&workspace.updates);
     let mut root = root.child(ui::heading(format!("Staged changes ({})", workspace.changes.len()), 3));
@@ -763,7 +793,17 @@ fn review(root: Column, workspace: &Workspace, busy: bool) -> Column {
     if workspace.apply_unconfirmed {
         root = root.child(ui::banner("Commit outcome unknown. Check the table before discarding this batch or staging new changes.").tone(Tone::Warning));
     }
-    root.child(ui::code(clip(&source, 24_000)).language("sql")).child(
+    let readable = crate::change_review::rows(&workspace.changes);
+    let shown = readable.len().min(REVIEW_ROWS);
+    root = root.child(ui::table("review-rows", "Staged changes", ["Change", "Row", "Column", "Was", "Now"]).selection(ui::Selection::None).children(
+        readable.iter().take(shown).enumerate().map(|(index, row)| {
+            ui::row().key(index.to_string()).children([row.op, &row.key, &row.column, &row.old, &row.new].map(|text| ui::text(clip(text, 120))))
+        }),
+    ));
+    if readable.len() > shown {
+        root = root.child(ui::text(format!("Showing the first {shown} of {} changed values. The SQL below lists them all.", readable.len())).tone(Tone::Muted));
+    }
+    root.child(ui::heading("SQL", 3)).child(ui::code(clip(&source, 24_000)).language("sql")).child(
         ui::row()
             .gap(1)
             .child(ui::button("apply", "Review and apply…").tone(Tone::Accent).disabled(busy || workspace.apply_unconfirmed))
