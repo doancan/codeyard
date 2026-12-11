@@ -74,20 +74,20 @@ fn actions(ctx: &Context, workspace: &Workspace) -> Vec<Action> {
         }
         if let Some(object) = workspace.object() {
             if object.kind == "table" && single_row_available {
-                view.push(("inspect-row", "Inspect row…"));
+                view.push(("inspect-row", "Inspect Row"));
             }
             view.push(("count-rows", "Count rows"));
             let has_draft = workspace.insert_drafts.contains_key(object);
             if workspace.editable_data_table().is_some() {
                 if single_row_available {
-                    rows.push(("edit-row", "Edit row…"));
+                    rows.push(("edit-row", "Edit Row…"));
                 }
-                rows.push(("insert-row", if has_draft { "Resume row draft…" } else { "Add row…" }));
+                rows.push(("insert-row", if has_draft { "Resume Row Draft…" } else { "Add Row…" }));
                 if single_row_available {
                     if !grid.columns.is_empty() && projection.as_ref().is_none_or(|columns| !columns.is_empty()) && !has_draft {
                         rows.push(("duplicate-row", "Duplicate row…"));
                     }
-                    destructive.insert(0, ("delete-row", "Rows: Delete row…"));
+                    destructive.insert(0, ("delete-row", "Rows: Delete Row"));
                 }
             }
             if has_draft {

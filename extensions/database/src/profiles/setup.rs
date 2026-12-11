@@ -113,21 +113,17 @@ pub(super) async fn ask_address(ctx: &Context, engine: Engine, value: Option<Str
 }
 
 /// `text` with any password taken out of its user part (`alice:secret@host` becomes `alice@host`), in the short form or a
-/// URL, so a refused address is never put back on screen with a password in it.
+/// URL, so a refused address is never put back on screen with a password in it. A password may hold anything, whitespace,
+/// `/`, `?`, `#`, `:` and `@` included, so everything from the first `:` of the user part (before the first `@`) up to the
+/// last `@` goes: what follows the last `@` is the host. Without a `:` before the first `@` there is no password.
 pub(crate) fn without_password(text: &str) -> String {
-    let (start, end) = match text.find("://") {
-        Some(scheme) => {
-            let authority = scheme + 3;
-            let end = text[authority..].find(['/', '?', '#']).map_or(text.len(), |at| authority + at);
-            (authority, end)
-        }
-        None => (0, text.find(char::is_whitespace).unwrap_or(text.len())),
-    };
-    let Some(at) = text[start..end].rfind('@').map(|at| start + at) else { return text.to_owned() };
-    match text[start..at].find(':') {
-        Some(colon) => format!("{}{}", &text[..start + colon], &text[at..]),
-        None => text.to_owned(),
+    let start = text.find("://").map_or(0, |scheme| scheme + 3);
+    let rest = &text[start..];
+    let (Some(colon), Some(first_at), Some(last_at)) = (rest.find(':'), rest.find('@'), rest.rfind('@')) else { return text.to_owned() };
+    if colon > first_at {
+        return text.to_owned();
     }
+    format!("{}{}", &text[..start + colon], &rest[last_at..])
 }
 
 /// Ask until `check` accepts the answer or the prompt is dismissed. A refused answer reopens the prompt with the answer to

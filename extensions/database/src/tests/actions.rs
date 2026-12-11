@@ -86,8 +86,8 @@ fn toolbar_shows_row_buttons_only_when_edits_are_on() {
     enable_edits(&host);
     let tree = host.render(VIEW).unwrap();
     assert!(!tree.to_string().contains("Turn on row edits from the access menu"));
-    let add = button(&tree, "insert-row").expect("Add Row");
-    assert_eq!(add["label"], "Add Row");
+    let add = button(&tree, "insert-row").expect("Add Row…");
+    assert_eq!(add["label"], "Add Row…", "it always asks for the row's values first");
     assert!(add.get("disabled").is_none_or(|disabled| disabled == false));
     let edit = button(&tree, "edit-row").expect("Edit Row…");
     assert_eq!(edit["label"], "Edit Row…");
@@ -118,6 +118,13 @@ fn row_actions_are_declared_on_the_data_table() {
     assert_eq!(labels, [json!("Inspect Row"), json!("Copy Row")]);
     enable_edits(&host);
     assert_eq!(row_action_keys(&host.render(VIEW).unwrap()), ["inspect", "copy-row", "edit-row", "delete-row"]);
+    // With more than one row selected, only what acts on every selected row is offered.
+    select_rows(&host, &rendered_table_key(&host), &["0", "1"]);
+    let tree = host.render(VIEW).unwrap();
+    assert_eq!(row_action_keys(&tree), ["copy-row"]);
+    assert_eq!(data_table(&tree)["row-actions"][0]["label"], "Copy Rows");
+    select_row(&host, &rendered_table_key(&host), "1");
+    assert_eq!(row_action_keys(&host.render(VIEW).unwrap()), ["inspect", "copy-row", "edit-row", "delete-row"]);
 
     driver_response(&host, "query", json!({"grid":grid("from sql")}));
     click(&host, "query");
@@ -144,6 +151,7 @@ fn a_row_action_acts_on_the_rows_it_names() {
     assert_eq!(host.calls().iter().filter(|call| matches!(call, Call::WriteClipboard(_))).count(), writes, "a stale table is ignored");
 
     enable_edits(&host);
+    // Delete is not offered on more than one row; one sent anyway (a menu from before the selection grew) stages nothing.
     let table = rendered_table_key(&host);
     row_action(&host, &table, "delete-row", &["0", "1"]);
     assert!(shown_error().is_some_and(|error| error.ends_with("Select one row to continue.")), "{:?}", shown_error());
@@ -303,6 +311,18 @@ fn connection_prompt_errors_name_the_wrong_part() {
     assert_eq!(profiles::without_password("alice:secret@db.example.com:5432 app"), "alice@db.example.com:5432 app");
     assert_eq!(profiles::without_password("postgresql://alice:secret@db.example.com:5432/app"), "postgresql://alice@db.example.com:5432/app");
     assert_eq!(profiles::without_password("alice@db.example.com:5432 app:x"), "alice@db.example.com:5432 app:x");
+    // A password may hold whitespace, `/`, `?`, `#`, `:` or `@`: everything from the user's `:` to the last `@` goes.
+    for (typed, want) in [
+        ("alice:pa ss@db.example.com:5432 app", "alice@db.example.com:5432 app"),
+        ("alice:a/b?c#d@db.example.com:5432 app", "alice@db.example.com:5432 app"),
+        ("postgresql://alice:a/b?c#d@db.example.com:5432/app", "postgresql://alice@db.example.com:5432/app"),
+        ("postgresql://alice:p@ss w:rd@db.example.com/app?sslmode=require", "postgresql://alice@db.example.com/app?sslmode=require"),
+        ("mysql://alice:@db.example.com/app", "mysql://alice@db.example.com/app"),
+        ("db.example.com:5432 app", "db.example.com:5432 app"),
+        ("postgresql://db.example.com:5432/app", "postgresql://db.example.com:5432/app"),
+    ] {
+        assert_eq!(profiles::without_password(typed), want, "{typed}");
+    }
     for typed in ["alice:secret@db.example.com:5432 app", "postgresql://alice:secret@db.example.com:5432/app"] {
         let host = MockHost::new();
         host.activate::<DatabaseManager>().unwrap();
@@ -456,10 +476,10 @@ fn data_actions_come_in_groups_with_destructive_items_last() {
     select_row(&host, &rendered_table_key(&host), "0");
     let labels = data_action_labels(&host);
     let position = |label: &str| labels.iter().position(|shown| shown == label).unwrap_or_else(|| panic!("{label} in {labels:?}"));
-    let groups = ["Choose columns…", "Copy displayed page as CSV", "Review CSV import…", "Edit row…", "Rows: Delete row…"];
+    let groups = ["Choose columns…", "Copy displayed page as CSV", "Review CSV import…", "Edit Row…", "Rows: Delete Row"];
     assert!(groups.windows(2).all(|pair| position(pair[0]) < position(pair[1])), "{labels:?}");
     assert!(position("Count rows") < position("Export entire object to CSV…"), "View before Copy and Export: {labels:?}");
-    assert!(position("Review JSON Lines import…") < position("Add row…"), "Import before Rows: {labels:?}");
+    assert!(position("Review JSON Lines import…") < position("Add Row…"), "Import before Rows: {labels:?}");
     let first_destructive = labels.iter().position(|label| label.starts_with("Rows: ")).unwrap();
     assert!(labels[first_destructive..].iter().all(|label| label.starts_with("Rows: ")), "{labels:?}");
 }

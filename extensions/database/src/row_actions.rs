@@ -10,7 +10,7 @@ use crate::{Pane, SESSION, Workspace};
 const READ_ONLY: &str = "Read-only. Turn on row edits from the access menu to change rows.";
 const SELECT_ONE: &str = "Select one row.";
 
-/// Add Row, Edit Row… and Delete Row while the table takes row edits; otherwise, where row edits can be turned on, how to do it.
+/// Add Row…, Edit Row… and Delete Row while the table takes row edits; otherwise, where row edits can be turned on, how to do it.
 pub(crate) fn toolbar(workspace: &Workspace, busy: bool, api14: bool) -> Option<ui::Node> {
     let object = workspace.object().filter(|object| object.kind == "table")?;
     if workspace.editable_data_table().is_none() {
@@ -25,16 +25,21 @@ pub(crate) fn toolbar(workspace: &Workspace, busy: bool, api14: bool) -> Option<
     Some(
         ui::row()
             .gap(1)
-            .child(ui::button("insert-row", if has_draft { "Resume Row Draft…" } else { "Add Row" }).icon("plus").disabled(busy))
+            .child(ui::button("insert-row", if has_draft { "Resume Row Draft…" } else { "Add Row…" }).icon("plus").disabled(busy))
             .child(needs_one(ui::button("edit-row", "Edit Row…")))
             .child(needs_one(ui::button("delete-row", "Delete Row").tone(Tone::Danger)))
             .into(),
     )
 }
 
-/// The actions in each row's menu of the data table. Send them only to a host with API 1.4.
+/// The actions in each row's menu of the data table. Send them only to a host with API 1.4. The host sends an action for
+/// every selected row, so while more than one row is selected only Copy Rows (which copies them all) is offered: Inspect,
+/// Edit and Delete act on one row.
 pub(crate) fn declared(workspace: &Workspace) -> Vec<ui::Choice> {
     let Some(object) = workspace.object() else { return Vec::new() };
+    if workspace.selected_data_rows.len() > 1 {
+        return vec![ui::Choice::new("copy-row", "Copy Rows")];
+    }
     let mut actions = Vec::new();
     if object.kind == "table" {
         actions.push(ui::Choice::new("inspect", "Inspect Row"));
