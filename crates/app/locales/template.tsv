@@ -28,9 +28,9 @@ A file or folder name cannot contain a slash.
 A file you opened names a schema that is hosted on {}. Downloading it sends a request to that server (your IP address and the schema's address). Only allow it if you trust the file and the host.	
 A folder cannot be moved into itself.	
 A folder named “{}” is already there; a file cannot replace it. Rename or remove it first.	
-A folder needs a name.	
 A foreign key can change other rows when a selected target row is deleted.	
 A git dependency: not looked up on crates.io.	
+A group needs a name.	
 A key that types text cannot be a shortcut on its own. Add Ctrl, Alt or Cmd, or press a function key.	
 A merge commit cannot be part of the run, or above it	
 A merge commit is created unless it can fast-forward. Conflicts are resolved in Source Control.	
@@ -1038,6 +1038,7 @@ Create branch
 Create database and restore	
 Create file	
 Create folder	
+Create group	
 Create profile	
 Create scratch file	
 Create tag	
@@ -1168,7 +1169,7 @@ Definition available
 Delay for afterDelay (ms)	
 Delete	
 Delete All Local History	
-Delete Folder	
+Delete Group	
 Delete History of “{}”	
 Delete Local History?	
 Delete Permanently	
@@ -1190,7 +1191,7 @@ Delete tag {}?
 Delete the profile “{}”?	
 Delete which branch on the remote?	
 Delete which branch?	
-Delete which folder? Its projects go back to their hosts.	
+Delete which group? Its projects go back to their hosts.	
 Delete which tag on the remote?	
 Delete which tag?	
 Delete {}	
@@ -1699,7 +1700,6 @@ Fold
 Fold All	
 Fold line {}	
 Fold or unfold which group?	
-Fold this folder	
 Fold this group	
 Folded {0} fixup commit|Folded {0} fixup commits	
 Folder for build output (empty: the project's own target folder)	
@@ -2319,11 +2319,11 @@ Move down
 Move earlier	
 Move later	
 Move this project to…	
-Move to Folder	
+Move to Group	
 Move to Trash	
 Move up	
-Move which folder down?	
-Move which folder up?	
+Move which group down?	
+Move which group up?	
 Move which host group down?	
 Move which host group up?	
 Move “{0}” into “{1}”?	
@@ -2334,7 +2334,7 @@ NOT NULL
 Name	
 Name imported connection	
 Name of the copy (it starts with the settings, keybindings and snippets in use)	
-Name of the folder	
+Name of the group	
 Name of the new branch (from the current one)	
 Name of the new branch (starts at this commit)	
 Name of the new branch (starts at {})	
@@ -2365,6 +2365,7 @@ New File
 New File…	
 New File… (⌘N)	
 New Folder…	
+New Group…	
 New MySQL / MariaDB connection…	
 New PostgreSQL connection…	
 New SQL Server connection…	
@@ -2970,27 +2971,27 @@ Projects
 Projects: Add Folder to Projects…	
 Projects: Close Project	
 Projects: Copy Project Path	
-Projects: Delete Folder…	
+Projects: Delete Group…	
 Projects: Edit Projects	
 Projects: Focus Project List	
 Projects: Fold All Groups	
 Projects: Fold or Unfold Group…	
 Projects: Go to Project…	
-Projects: Move Folder Down…	
-Projects: Move Folder Up…	
+Projects: Move Group Down…	
+Projects: Move Group Up…	
 Projects: Move Host Group Down…	
 Projects: Move Host Group Up…	
 Projects: Move Project Down	
 Projects: Move Project Up	
-Projects: Move to Folder…	
-Projects: New Folder…	
+Projects: Move to Group…	
+Projects: New Group…	
 Projects: Next Project	
 Projects: Next Project Needing Me	
 Projects: Notifications…	
 Projects: Notify When Waiting…	
 Projects: Previous Project	
 Projects: Remove from Recent…	
-Projects: Rename Folder…	
+Projects: Rename Group…	
 Projects: Reopen Last Projects	
 Projects: Reveal Project in File Manager	
 Projects: Reveal Project in Finder	
@@ -3217,7 +3218,7 @@ Remove dependency “{}”
 Remove filter {}	
 Remove folder from workspace	
 Remove from Favorites	
-Remove from Folder	
+Remove from Group	
 Remove from Recent	
 Remove from recent	
 Remove from the workspace file	
@@ -3274,7 +3275,7 @@ Rename the matching HTML/XML tag while you edit one
 Rename to	
 Rename to “{}”	
 Rename which branch?	
-Rename which folder?	
+Rename which group?	
 Rename which remote?	
 Rename {0} to {1}	
 Renamed	
@@ -3794,7 +3795,6 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
-Show the projects of this folder	
 Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	
@@ -4275,7 +4275,7 @@ The language server's refactoring is too large to review ({0} files, {1} changes
 The last background fetch failed: {}	
 The last command exited with code {}	
 The last session ended without closing normally, and no crash report explains why.	
-The list holds up to {} folders.	
+The list holds up to {} groups.	
 The local port is busy	
 The managed installation is incomplete or belongs to another catalogue. Reinstall the services to repair it.	
 The message of the commit cannot be empty.	
@@ -4467,7 +4467,7 @@ There is no commit above to swap with
 There is no commit below to swap with	
 There is no commit to undo	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
-There is no folder yet; Projects: New Folder… makes one.	
+There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
 There is no open file to run.	
 There is no profile named “{}”.	

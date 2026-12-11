@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ⌃R marks the recents that are open in a window (*open*); picking one shows it where it is instead of opening it twice.
 - SSH: a project whose connection was lost has *Reconnect* in its row menu, and its host's header *Reconnect All on <host>*; both come back to each project's own folder, as picking the lost host in ⌃R now does too (it used to ask for a folder again).
 - Remote Explorer: *Connect in Current Window* is now *Connect*, which is what it did: the host becomes a project of this window's list (this window itself when it is empty), never replacing the project here. *Connect in New Window* now really opens a separate window beside this one.
+- Projects: the list's folders of your own are called groups (*New Group…*, *Move to Group*, *Remove from Group*, *Delete Group*, *Projects: New Group…* and the other palette commands), so the header's button no longer reads like *New Folder* on disk next to *Open Folder…*.
 
 ## [0.15.0] - 2026-12-10
 

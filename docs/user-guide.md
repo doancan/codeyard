@@ -2426,7 +2426,7 @@ screen; the projects you open from it are its own. So two windows side by side n
 Previous Project walk only their own list, and a change in one list never shows up in the other. A folder that is already open
 in any window is shown where it is, never opened twice; a notice or banner about a project of another window brings that window
 forward. The title bar's bell counts the projects of its own list that wait (a click goes there); the Dock's count is every
-window's. Your folders, order, mutes and the list's width are the same everywhere, but a folder whose open projects are all in
+window's. Your groups, order, mutes and the list's width are the same everywhere, but a group whose open projects are all in
 another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
 a folder, closes again and the project you came from is back.
 
@@ -2450,20 +2450,20 @@ a folder, closes again and the project you came from is back.
   The Dock icon counts the projects that wait and bounces once when one more starts while Codeyard is in the background.
   `terminal.notificationSound` (off by default) gives banners a sound, or plays one when no banner shows.
 - Going to a project that waits opens its terminal panel on the terminal that asked.
-- Folders of your own come above the host groups: *Projects: New Folder…* makes one, *Projects: Move to Folder…* puts the
-  project in front in a folder (or a new one, or back in its host's group with *Remove from Folder*), *Projects: Rename
-  Folder…*, *Delete Folder…* and *Move Folder Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
-  front among the ones next to it. A click on a folder's header folds it, a double click renames it in place (Return keeps the
-  name, Escape the old one). A folder may hold projects of several hosts; two of the same name there show their host. Deleting a
-  folder loses nothing: its projects go back to their host's group. A folder remembers its projects when they are closed (they
+- Groups of your own come above the host groups: *Projects: New Group…* makes one, *Projects: Move to Group…* puts the
+  project in front in a group (or a new one, or back in its host's group with *Remove from Group*), *Projects: Rename
+  Group…*, *Delete Group…* and *Move Group Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
+  front among the ones next to it. A click on a group's header folds it, a double click renames it in place (Return keeps the
+  name, Escape the old one). A group may hold projects of several hosts; two of the same name there show their host. Deleting a
+  group loses nothing: its projects go back to their host's group. A group remembers its projects when they are closed (they
   show again when they open, also an SSH project whose connection is lost or still being made); one with none open shows a
-  dashed row. A folded folder or group still shows the project you are in, and a stripe in the colour of the project that needs
-  you most. *Next Project* and *Previous Project* follow the list as it is shown, folded folders included. Folders, order and
+  dashed row. A folded group still shows the project you are in, and a stripe in the colour of the project that needs
+  you most. *Next Project* and *Previous Project* follow the list as it is shown, folded groups included. Groups, order and
   folded groups are kept for the next start.
-- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group or folder,
-  or into the folder of the project it lands on. Dropped on a folder's header or its dashed row, it goes into that folder
-  (highlighted while you hover); dropped on its host's header, it leaves its folder. A project never goes into another host's
-  group: no line shows there and nothing moves. Drag a folder's header onto another folder to reorder the folders. A row is chosen
+- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group,
+  or into the group of the project it lands on. Dropped on a group's header or its dashed row, it goes into that group
+  (highlighted while you hover); dropped on its host's header, it leaves its group. A project never goes into another host's
+  group: no line shows there and nothing moves. Drag a group's header onto another group to reorder the groups. A row is chosen
   when you release the click, so dragging one never switches projects.
 - Drag the list's left edge to make it wider or narrower (160 to 360 pixels); the width is the same in every project window and
   kept for the next start.
@@ -2475,7 +2475,7 @@ a folder, closes again and the project you came from is back.
   previous project, *Cmd+Alt+A* to the next one that waits for you (with none waiting it does nothing and says nothing); all of
   them work in the terminal too. In a project, *Shift+Cmd+]* and *Shift+Cmd+[* move between its terminals. The *Window* menu has
   the same commands.
-- *Go to Project N* (`workbench.goToProjectAt`) shows the Nth project of the list, counted from 1 as the list shows them (folders
+- *Go to Project N* (`workbench.goToProjectAt`) shows the Nth project of the list, counted from 1 as the list shows them (groups
   first, folded ones included); past the last project it does nothing. It has no key by default (the number keys already go to editor
   tabs); bind the ones you want in `keybindings.jsonc` with the number in `args`:
 
@@ -2489,7 +2489,7 @@ a folder, closes again and the project you came from is back.
   Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
-- The list's header has *New Folder* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
+- The list's header has *New Group…* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
   `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row closes that project where
@@ -2499,20 +2499,20 @@ a folder, closes again and the project you came from is back.
   that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
   host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
   its own in this window's list, on the same host, with a terminal.
-- Right-click a row, a folder or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
+- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
-  Path*, *Move to Folder ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
-  the one in front. A folder's: *Rename…*, *Move Up / Down*, *Fold*, *Delete Folder*. A host group's: *Reconnect All on <host>* (while any of its
+  Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
+  the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of its
   projects lost its connection), *Fold*, *Move Up / Down*. A project whose connection was lost also has *Reconnect*, back to its own
   folder.
   Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
-  Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the folder
+  Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the group
   commands above), and screen readers find each row's menu under its "More Actions…" button.
 - From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring around the row under its
-  cursor (a click on a folder or group header also moves the keyboard to the list, onto that header; the row under the cursor
+  cursor (a click on a group header also moves the keyboard to the list, onto that header; the row under the cursor
   shows its `×` as under the pointer). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
   shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),
-  *F2* renames a folder in place, *Alt+Up* / *Alt+Down* move the row, folder or group, and *Shift+F10* (or the Menu key) opens
+  *F2* renames a group of your own in place, *Alt+Up* / *Alt+Down* move the row or group, and *Shift+F10* (or the Menu key) opens
   its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,
   `projectList.moveUp`, `projectList.moveDown`, and the `rows.*` commands of every list).
 - When you quit, the projects that were open (one or several) come back by themselves at the next start while

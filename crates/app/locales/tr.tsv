@@ -5932,44 +5932,25 @@ Notifications: off	Bildirimler: kapalı
 Notifications: whenever the project is out of sight	Bildirimler: proje görünmediği her an
 Notifications: while Codeyard is in the background	Bildirimler: Codeyard arka plandayken
 {}: next project that needs you	{}: sizi bekleyen sonraki proje
-A folder needs a name.	Klasörün bir adı olmalı.
 As Terminal: System Notifications says	Terminal: Sistem Bildirimleri ayarına göre
 Back to its host's group	Kendi sunucusunun grubuna döner
-Delete which folder? Its projects go back to their hosts.	Hangi klasör silinsin? Projeleri kendi sunucularına döner.
 Drag projects here	Projeleri buraya sürükleyin
-Fold this folder	Bu klasörü daralt
 Move this project to…	Bu projeyi taşı…
-Move which folder down?	Hangi klasör aşağı taşınsın?
-Move which folder up?	Hangi klasör yukarı taşınsın?
-Name of the folder	Klasörün adı
 Never; its colour in the list still shows	Hiçbir zaman; listedeki rengi yine görünür
 Notify when this project waits	Bu proje beklediğinde bildir
 Open a folder first: a window without one cannot be moved in the list.	Önce bir klasör açın: klasörü olmayan bir pencere listede taşınamaz.
-Projects: Delete Folder…	Projeler: Klasörü Sil…
-Projects: Move Folder Down…	Projeler: Klasörü Aşağı Taşı…
-Projects: Move Folder Up…	Projeler: Klasörü Yukarı Taşı…
 Projects: Move Project Down	Projeler: Projeyi Aşağı Taşı
 Projects: Move Project Up	Projeler: Projeyi Yukarı Taşı
-Projects: Move to Folder…	Projeler: Klasöre Taşı…
-Projects: New Folder…	Projeler: Yeni Klasör…
 Projects: Notify When Waiting…	Projeler: Beklediğinde Bildir…
-Projects: Rename Folder…	Projeler: Klasörü Yeniden Adlandır…
-Remove from Folder	Klasörden Çıkar
-Rename which folder?	Hangi klasör yeniden adlandırılsın?
-Show the projects of this folder	Bu klasörün projelerini göster
-The list holds up to {} folders.	Liste en fazla {} klasör tutar.
-There is no folder yet; Projects: New Folder… makes one.	Henüz klasör yok; Projeler: Yeni Klasör… bir tane oluşturur.
 This project is here	Bu proje burada
 Whenever the project is out of sight	Proje görünmediği her an
 double-click to rename	yeniden adlandırmak için çift tıklayın
 Add Project…	Proje Ekle…
 An SSH project has no folder on this computer to reveal.	SSH projesinin bu bilgisayarda gösterilecek bir klasörü yok.
 Banners of the system for the projects	Projeler için sistem bildirimleri
-Delete Folder	Klasörü Sil
 Fold or unfold which group?	Hangi grup katlansın ya da açılsın?
 Move Down	Aşağı Taşı
 Move Up	Yukarı Taşı
-Move to Folder	Klasöre Taşı
 Move which host group down?	Hangi sunucu grubu aşağı taşınsın?
 Move which host group up?	Hangi sunucu grubu yukarı taşınsın?
 Notify When Waiting	Beklerken Bildir
@@ -5994,3 +5975,22 @@ entry {0}: {1} must be a whole number such as 1	girdi {0}: {1} 1 gibi bir tam sa
 Disconnect from {}?	{} ile bağlantı kesilsin mi?
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	Bu projede {} komut veya araç hâlâ çalışıyor; bağlantıyı kesmek onları sonlandırır.
 Reconnect All on {}	{} Üzerindeki Tümünü Yeniden Bağla
+There is no group yet; Projects: New Group… makes one.	Henüz grup yok; Projeler: Yeni Grup… bir tane oluşturur.
+Projects: New Group…	Projeler: Yeni Grup…
+Projects: Rename Group…	Projeler: Grubu Yeniden Adlandır…
+Projects: Delete Group…	Projeler: Grubu Sil…
+Projects: Move Group Up…	Projeler: Grubu Yukarı Taşı…
+Projects: Move Group Down…	Projeler: Grubu Aşağı Taşı…
+Projects: Move to Group…	Projeler: Gruba Taşı…
+The list holds up to {} groups.	Liste en fazla {} grup tutar.
+Create group	Grup oluştur
+Name of the group	Grubun adı
+A group needs a name.	Bir grubun adı olmalı.
+Rename which group?	Hangi grup yeniden adlandırılsın?
+Delete which group? Its projects go back to their hosts.	Hangi grup silinsin? Projeleri sunucularına geri döner.
+Move which group up?	Hangi grup yukarı taşınsın?
+Move which group down?	Hangi grup aşağı taşınsın?
+New Group…	Yeni Grup…
+Remove from Group	Gruptan Çıkar
+Move to Group	Gruba Taşı
+Delete Group	Grubu Sil

@@ -746,7 +746,7 @@ fn folders_are_made_from_the_palette_and_kept(cx: &mut TestAppContext) {
     let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
     let key = (None, dir.clone());
     w.update(cx, |wb, window, cx| wb.move_project_to_folder(&MoveProjectToFolder, window, cx)).unwrap();
-    pick(cx, t("New Folder…"));
+    pick(cx, t("New Group…"));
     type_in(cx, "  Clients ");
     let f = folders(cx);
     assert_eq!((f.folders.len(), f.folders[0].name.as_str()), (1, "Clients"));
@@ -760,7 +760,7 @@ fn folders_are_made_from_the_palette_and_kept(cx: &mut TestAppContext) {
     pick(cx, "Archive");
     assert_eq!(folders(cx).folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Archive", "Clients"]);
     w.update(cx, |wb, window, cx| wb.move_project_to_folder(&MoveProjectToFolder, window, cx)).unwrap();
-    pick(cx, t("Remove from Folder"));
+    pick(cx, t("Remove from Group"));
     assert_eq!(folders(cx).folder_of(&key), None);
     w.update(cx, |wb, window, cx| wb.delete_project_folder(&DeleteProjectFolder, window, cx)).unwrap();
     pick(cx, "Clients");
@@ -1019,7 +1019,7 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     assert_eq!(visual.debug_bounds("project-rail-header").expect("a header").size.height, px(40.));
     assert!(visual.debug_bounds("project-rail-open").is_none() && visual.debug_bounds("project-rail-ssh").is_none(), "no buttons at the bottom");
     let controls = rail_controls(&mut visual);
-    for label in [t("New Folder…"), t("Add Project…")] {
+    for label in [t("New Group…"), t("Add Project…")] {
         assert!(controls.iter().any(|c| c.label == label && c.pressable), "{label} in {controls:#?}");
     }
     // The header's own, this computer's header and the two rows.
@@ -1080,7 +1080,7 @@ fn a_rows_menu_acts_on_its_project(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     w[0].update(cx, |wb, window, cx| wb.open_rail_menu(RailItem::Project(other), Some(gpui::point(px(10.), px(10.))), window, cx)).unwrap();
-    choose(cx, t("Move to Folder"));
+    choose(cx, t("Move to Group"));
     choose(cx, "Work");
     let key = w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == other).and_then(|p| p.key)).unwrap().unwrap();
     let folders = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());

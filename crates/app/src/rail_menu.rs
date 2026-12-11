@@ -186,7 +186,7 @@ pub(in crate::workbench) fn project_menu(project: &Project, _folders: &Folders) 
         .chain([
             (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
             (MenuItem::new(t("Copy Path")).enabled(keyed), RailCmd::CopyPath),
-            (submenu(t("Move to Folder")).enabled(keyed).separator(), RailCmd::MoveToFolder),
+            (submenu(t("Move to Group")).enabled(keyed).separator(), RailCmd::MoveToFolder),
             (MenuItem::new(t("Move Up")).enabled(keyed), RailCmd::MoveUp),
             (MenuItem::new(t("Move Down")).enabled(keyed), RailCmd::MoveDown),
             (submenu(t("Notify When Waiting")).enabled(keyed).separator(), RailCmd::NotifyWhenWaiting),
@@ -200,9 +200,9 @@ pub(in crate::workbench) fn folder_choices(project: &Project, folders: &Folders)
     let here = project.key.as_ref().and_then(|k| folders.folder_of(k));
     let mut out: Vec<(MenuItem, RailCmd)> =
         folders.folders.iter().map(|f| (MenuItem::new(&f.name).checked(here == Some(f.id)), RailCmd::PutIn(Some(f.id)))).collect();
-    let new = MenuItem::new(t("New Folder…"));
+    let new = MenuItem::new(t("New Group…"));
     out.push((if out.is_empty() { new } else { new.separator() }, RailCmd::NewFolderWith));
-    out.push((MenuItem::new(t("Remove from Folder")).enabled(here.is_some()), RailCmd::PutIn(None)));
+    out.push((MenuItem::new(t("Remove from Group")).enabled(here.is_some()), RailCmd::PutIn(None)));
     out
 }
 
@@ -220,7 +220,7 @@ pub(in crate::workbench) fn folder_menu(folder: &Folder) -> Vec<(MenuItem, RailC
         (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp),
         (MenuItem::new(t("Move Down")), RailCmd::MoveDown),
         (MenuItem::new(if folder.folded { t("Unfold") } else { t("Fold") }).separator(), RailCmd::Fold),
-        (MenuItem::new(t("Delete Folder")).separator(), RailCmd::DeleteFolder),
+        (MenuItem::new(t("Delete Group")).separator(), RailCmd::DeleteFolder),
     ]
 }
 

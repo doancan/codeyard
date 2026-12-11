@@ -301,8 +301,8 @@ impl Workbench {
                     .child(t("Projects")),
             )
             .child(
-                button("project-rail-new-folder", "folder-plus", t("New Folder…"))
-                    .child(button_on(cx, t(SURFACE), "new-folder".into(), t("New Folder…"), |this, window, cx| {
+                button("project-rail-new-folder", "folder-plus", t("New Group…"))
+                    .child(button_on(cx, t(SURFACE), "new-folder".into(), t("New Group…"), |this, window, cx| {
                         this.new_project_folder(&NewProjectFolder, window, cx)
                     }))
                     .on_click(cx.listener(|this, _, window, cx| this.new_project_folder(&NewProjectFolder, window, cx))),
@@ -417,7 +417,7 @@ impl Workbench {
         let id = folder.id;
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
         let tip: SharedString =
-            format!("{} · {}", if folder.folded { t("Show the projects of this folder") } else { t("Fold this folder") }, t("double-click to rename")).into();
+            format!("{} · {}", if folder.folded { t("Show the projects of this group") } else { t("Fold this group") }, t("double-click to rename")).into();
         let name = div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap();
         div()
             .id(gpui::ElementId::Name(format!("rail-folder-{id}").into()))
