@@ -995,6 +995,13 @@ pub fn new_window(cx: &mut App) -> Option<gpui::WindowHandle<Workbench>> {
     Some(w)
 }
 
+/// The *New Window* action: once the window it came from is no longer being updated (its place is read for the new one's).
+pub fn on_new_window(cx: &mut App) {
+    cx.defer(|cx| {
+        new_window(cx);
+    });
+}
+
 /// Open a workbench window as `how` says; on close, back up unsaved changes or ask.
 pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowHandle<Workbench>> {
     let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
@@ -1013,7 +1020,10 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
     let front_window = front_window.filter(|_| !first);
     let front_place = front_window.and_then(|w| w.update(cx, |_, window, _| (window.bounds(), window.platform_frame(), window.is_fullscreen())).ok());
     let front = front_place.map(|(b, _, _)| b).filter(|b| cx.displays().iter().any(|d| workbench::visible_enough(d.bounds(), *b)));
-    let front = if takes_place { front } else { front.map(|b| Bounds::new(b.origin + gpui::point(px(28.), px(28.)), b.size)) };
+    let front = match how {
+        NewWindow::Apart => front.map(|b| Bounds::new(b.origin + gpui::point(px(28.), px(28.)), b.size)),
+        _ => front,
+    };
     let replaces = takes_place && matches!(front_place, Some((_, Some(_), false)));
     let window = cx
         .open_window(
@@ -1223,9 +1233,7 @@ fn main() {
         #[cfg(unix)]
         install_askpass(cx);
         // ⇧⌘N (or menu): an empty window that starts a set of projects of its own.
-        cx.on_action(|_: &workbench::NewWindow, cx| {
-            new_window(cx);
-        });
+        cx.on_action(|_: &workbench::NewWindow, cx| on_new_window(cx));
         window
             .update(cx, |wb, window, cx| {
                 if let Some(id) = &args.theme {

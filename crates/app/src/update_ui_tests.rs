@@ -1644,9 +1644,10 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     let canon = |name: &str| ui::local_path(&std::fs::canonicalize(project(name)).unwrap());
     let (a, b, c) = (canon("restart-two-a"), canon("restart-two-b"), canon("restart-two-c"));
     let (first, second, third, _no_folder) = (open_test_window(cx), open_test_window(cx), open_test_window(cx), open_test_window(cx));
-    // One set of projects (each opened from the first one's list).
+    // The first two are one set of projects (the second opened from the first one's list); the third is a set of its own
+    // (New Window).
     cx.update(|app| {
-        for w in [second, third, _no_folder] {
+        for w in [second, _no_folder] {
             crate::workbench::join_group_of(w.window_id(), first.window_id(), app);
         }
     });
@@ -1693,7 +1694,7 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     let folders: Vec<_> = h.windows.iter().map(|f| f.path.clone()).collect();
     assert_eq!(folders, [a.clone(), b.clone(), c.clone()], "all three folders in window order; the empty window is not there");
     assert_eq!(h.focused, 1, "the window that was in front");
-    assert!(h.windows.iter().all(|w| w.group == 0), "one set of projects: {:?}", h.windows);
+    assert_eq!(h.windows.iter().map(|w| w.group).collect::<Vec<_>>(), [0, 0, 1], "each window's set of projects");
 
     // The new process: one window to start with, the others made for it, hidden.
     let fresh_first = open_test_window(cx);
@@ -1718,7 +1719,7 @@ fn every_window_with_a_folder_is_left_for_the_new_version_and_the_one_in_front_i
     cx.run_until_parked();
     let roots: Vec<_> = std::iter::once(fresh_first).chain(made.iter().copied()).map(|w| w.read_with(cx, |wb, cx| wb.root_for_test(cx)).unwrap()).collect();
     assert_eq!(roots, [Some(a), Some(b), Some(c)]);
-    assert_eq!(shown, [false, false], "the other projects open hidden, as they were");
+    assert_eq!(shown, [false, true], "the other project of the first set opens hidden; the second set beside it");
     let front = cx.update(|app| crate::workbench::shown_project(app));
     assert_eq!(front, Some(made[0].window_id()), "the project that was in front is the one shown");
 }

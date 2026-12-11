@@ -4242,6 +4242,17 @@ fn new_window_opens_an_empty_workbench(cx: &mut TestAppContext) {
     assert!(open.is_empty(), "new window opens empty");
     let listed = b.update(cx, |wb, window, cx| wb.rail_project_ids_for_test(window, cx)).unwrap();
     assert_eq!(listed, [b.window_id()], "its projects list has none of the other window's projects");
+    // ⇧⌘N from inside a window (as a menu or key runs it): beside that window, a little down and right, at its size.
+    let before = cx.update(|cx| cx.windows().len());
+    let front = cx.update(|cx| crate::front_window(cx)).expect("a window in front");
+    let base = front.update(cx, |_, window, _| window.bounds()).unwrap();
+    front.update(cx, |_, _, cx| crate::on_new_window(cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
+    let c = cx.update(|cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).find(|w| *w != a && *w != b).expect("c");
+    let c_bounds = c.update(cx, |_, window, _| window.bounds()).unwrap();
+    assert_eq!(c_bounds.origin, base.origin + gpui::point(gpui::px(28.), gpui::px(28.)), "a little down and right of the window in front");
+    assert_eq!(c_bounds.size, base.size, "at its size");
 
     // Picking in B the folder open in A doesn't open a second copy: B stays empty, A comes to the front.
     let dir = crate::ui::canonical_for_test(project("windows-same")).to_string_lossy().into_owned();

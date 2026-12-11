@@ -120,7 +120,7 @@ impl LastProjects {
 
 /// What to write for the projects open now (`None`: leave what is there). Nothing open (all closed, back to the welcome screen)
 /// leaves the last set to be reopened. One project alone replaces a saved set only once `may_shrink` (this run already wrote,
-/// or nothing is saved): a folder opened from the welcome screen before reopening the rest does not wipe out the last run's
+/// or what is saved is one project or none): a folder opened from the welcome screen before reopening the rest does not wipe out the last run's
 /// set. Any other count is kept as it is, one project too, so a start brings back whatever was open.
 pub(crate) fn set_to_keep(last: &LastProjects, may_shrink: bool) -> Option<String> {
     match last.all().count() {

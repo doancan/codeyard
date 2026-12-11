@@ -443,7 +443,8 @@ pub(crate) fn remember_open_projects(cx: &mut App) {
     last.front = front.and_then(|w| w.read_with(cx, |wb, cx| wb.workspace_key(cx)).ok().flatten());
     let Some(first) = windows.first() else { return };
     let saved = first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).ok().flatten();
-    let may_shrink = cx.try_global::<LastWritten>().is_some_and(|l| l.0.is_some()) || saved.is_none_or(|s| LastProjects::parse(&s).groups.is_empty());
+    // A saved set of several is kept until this run wrote one; a saved single project (or none) is simply replaced.
+    let may_shrink = cx.try_global::<LastWritten>().is_some_and(|l| l.0.is_some()) || saved.is_none_or(|s| LastProjects::parse(&s).all().count() <= 1);
     let Some(value) = rail_groups::set_to_keep(&last, may_shrink) else { return };
     if cx.try_global::<LastWritten>().and_then(|l| l.0.as_ref()) == Some(&value) {
         return;
@@ -916,6 +917,10 @@ impl Workbench {
                     .update(cx, |wb, window, cx| {
                         wb.chrome.rail.opened_by = Some(me.window_id());
                         open(wb, window, cx);
+                        // A folder of this computer is there at once: nothing to go back from.
+                        if wb.root(cx).is_some() {
+                            wb.chrome.rail.opened_by = None;
+                        }
                     })
                     .ok();
             }
