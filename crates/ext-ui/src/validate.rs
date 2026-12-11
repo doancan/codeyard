@@ -203,13 +203,20 @@ impl Validator {
                     ImageSource::Url(u) => self.url(u),
                 }
             }
-            Element::Button { label, icon, .. } => {
+            Element::Button { label, icon, hint, .. } => {
                 self.label("the label", label);
                 if let Some(i) = icon {
                     self.icon(i);
                 }
+                self.hint(hint);
             }
-            Element::TextInput { label, placeholder, value, .. } | Element::CodeInput { label, placeholder, value, .. } => {
+            Element::TextInput { label, placeholder, value, hint, .. } => {
+                self.label("the label", label);
+                self.body("the placeholder", placeholder);
+                self.body("the value", value);
+                self.hint(hint);
+            }
+            Element::CodeInput { label, placeholder, value, .. } => {
                 self.label("the label", label);
                 self.body("the placeholder", placeholder);
                 self.body("the value", value);
@@ -228,8 +235,12 @@ impl Validator {
                     self.problem(format!("uses {bytes} bytes for suggestions; the limit is {CODE_SUGGESTION_TOTAL_BYTES}"));
                 }
             }
-            Element::Checkbox { label, .. } | Element::List { label, .. } => self.label("the label", label),
-            Element::Select { label, options, selected, .. } => {
+            Element::List { label, .. } => self.label("the label", label),
+            Element::Checkbox { label, hint, .. } => {
+                self.label("the label", label);
+                self.hint(hint);
+            }
+            Element::Select { label, options, selected, hint, .. } => {
                 self.label("the label", label);
                 if options.len() > limits::UI_CHOICES {
                     self.problem(format!("has {} options; the limit is {}", options.len(), limits::UI_CHOICES));
@@ -247,6 +258,7 @@ impl Validator {
                 {
                     self.problem(format!("the selected option '{}' is not one of the options", s.as_str().escape_debug()));
                 }
+                self.hint(hint);
             }
             Element::Tree { label, description, icon, more, .. } => {
                 // The outermost tree's label names the tree for screen readers; an item's label is its text.
@@ -261,13 +273,24 @@ impl Validator {
                     self.token(t);
                 }
             }
-            Element::Table { label, columns, .. } => {
+            Element::Table { label, columns, row_actions, .. } => {
                 self.label("the label", label);
                 if columns.is_empty() || columns.len() > limits::UI_COLUMNS {
                     self.problem(format!("has {} columns; use 1 to {}", columns.len(), limits::UI_COLUMNS));
                 }
                 for c in columns.iter().take(limits::UI_COLUMNS) {
                     self.label("a column header", c);
+                }
+                if row_actions.len() > limits::UI_ROW_ACTIONS {
+                    self.problem(format!("has {} row actions; the limit is {}", row_actions.len(), limits::UI_ROW_ACTIONS));
+                }
+                let mut seen = HashSet::new();
+                for a in row_actions.iter().take(limits::UI_ROW_ACTIONS) {
+                    self.key("a row action key", &a.key);
+                    self.label("a row action label", &a.label);
+                    if !seen.insert(&a.key) {
+                        self.problem(format!("the row action key '{}' is used twice", a.key.as_str().escape_debug()));
+                    }
                 }
             }
             Element::Badge { text, .. } => self.label("the text", text),
@@ -321,6 +344,18 @@ impl Validator {
             self.problem(format!("{what} is longer than {} characters", limits::UI_LABEL_LEN));
         } else if let Some(c) = s.chars().find(|&c| is_deceptive(c)) {
             self.problem(format!("{what} contains the invisible or control character U+{:04X}", c as u32));
+        }
+    }
+
+    /// A control's help text: one line like a label, but it may be empty only by being left out, and it is longer.
+    fn hint(&mut self, hint: &Option<String>) {
+        let Some(h) = hint else { return };
+        if h.trim().is_empty() {
+            self.problem("the hint is empty");
+        } else if h.chars().count() > limits::UI_HINT_LEN {
+            self.problem(format!("the hint is longer than {} characters", limits::UI_HINT_LEN));
+        } else if let Some(c) = h.chars().find(|&c| is_deceptive(c)) {
+            self.problem(format!("the hint contains the invisible or control character U+{:04X}", c as u32));
         }
     }
 

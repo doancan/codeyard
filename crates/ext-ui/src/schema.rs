@@ -42,6 +42,10 @@ pub enum Type {
     OptionKey,
     /// A select's options: `[{"key", "label"}]`, at most `UI_CHOICES`, keys unique.
     Choices,
+    /// A control's help text: one line, not empty, at most `UI_HINT_LEN` characters, no invisible characters.
+    Hint,
+    /// A table's row actions: `[{"key", "label"}]`, at most `UI_ROW_ACTIONS`, keys unique.
+    RowActions,
     /// `[{"name", "value"}]`, at most `UI_CHOICES`.
     Pairs,
     /// Table headers, 1 to `UI_COLUMNS` labels.
@@ -70,6 +74,8 @@ impl Type {
             Type::Page => "page",
             Type::OptionKey => "option-key",
             Type::Choices => "choices",
+            Type::Hint => "hint",
+            Type::RowActions => "row-actions",
             Type::Pairs => "pairs",
             Type::Columns => "columns",
             Type::Image => "image",
@@ -113,7 +119,16 @@ pub fn properties(kind: Kind) -> &'static [Property] {
         Kind::Icon => const { &[req("icon", Icon, "the icon name"), opt("tone", Tone, "the tone"), null("label", Label, "the label")] },
         Kind::Image => const { &[req("alt", Alt, "the alt text"), req("source", Image, "the image")] },
         Kind::Button => {
-            const { &[req("label", Label, "the label"), null("icon", Icon, "the icon name"), opt("tone", Tone, "the tone"), opt("disabled", Bool, "disabled")] }
+            const {
+                &[
+                    req("label", Label, "the label"),
+                    null("icon", Icon, "the icon name"),
+                    opt("tone", Tone, "the tone"),
+                    opt("disabled", Bool, "disabled"),
+                    null("hint", Hint, "the hint"),
+                    opt("selected", Bool, "selected"),
+                ]
+            }
         }
         Kind::TextInput => {
             const {
@@ -123,6 +138,7 @@ pub fn properties(kind: Kind) -> &'static [Property] {
                     opt("value", Body, "the value"),
                     opt("multiline", Bool, "multiline"),
                     opt("disabled", Bool, "disabled"),
+                    null("hint", Hint, "the hint"),
                 ]
             }
         }
@@ -137,7 +153,9 @@ pub fn properties(kind: Kind) -> &'static [Property] {
             }
         }
         Kind::CodeSuggestions => const { &[req("items", CodeSuggestions, "the suggestions")] },
-        Kind::Checkbox => const { &[req("label", Label, "the label"), opt("checked", Bool, "checked"), opt("disabled", Bool, "disabled")] },
+        Kind::Checkbox => {
+            const { &[req("label", Label, "the label"), opt("checked", Bool, "checked"), opt("disabled", Bool, "disabled"), null("hint", Hint, "the hint")] }
+        }
         Kind::Select => {
             const {
                 &[
@@ -145,6 +163,7 @@ pub fn properties(kind: Kind) -> &'static [Property] {
                     req("options", Choices, "the options"),
                     null("selected", OptionKey, "the selected option"),
                     opt("disabled", Bool, "disabled"),
+                    null("hint", Hint, "the hint"),
                 ]
             }
         }
@@ -160,7 +179,16 @@ pub fn properties(kind: Kind) -> &'static [Property] {
                 ]
             }
         }
-        Kind::Table => const { &[req("label", Label, "the label"), req("columns", Columns, "a column header"), opt("selection", Selection, "the selection")] },
+        Kind::Table => {
+            const {
+                &[
+                    req("label", Label, "the label"),
+                    req("columns", Columns, "a column header"),
+                    opt("selection", Selection, "the selection"),
+                    opt("row-actions", RowActions, "a row action"),
+                ]
+            }
+        }
         Kind::Badge => const { &[req("text", Label, "the text"), opt("tone", Tone, "the tone")] },
         Kind::Progress => const { &[req("label", Label, "the label"), null("percent", Percent, "the percent")] },
         Kind::Markdown => const { &[req("source", Document, "the markdown")] },
@@ -174,7 +202,8 @@ pub fn properties(kind: Kind) -> &'static [Property] {
 
 /// The events Codeyard sends in `request.ui-event`, each with its fields: `path` (a key path), `value` (a change's
 /// `{"text"|"checked"|"choice": …}`), `text`, `selection` (an optional UTF-8 byte range in submit text),
-/// `cursor` (a UTF-8 byte offset), `rows` (keys), `item` (a key or `null`) and `page` (a token).
+/// `cursor` (a UTF-8 byte offset), `rows` (keys), `action` (a row action's key), `item` (a key or `null`) and `page`
+/// (a token).
 pub fn events() -> Value {
     json!({
         "click": ["path"],
@@ -184,6 +213,8 @@ pub fn events() -> Value {
         "select": ["path", "rows"],
         "expand": ["path", "item", "page"],
         "link": ["path"],
+        "row-action": ["path", "action", "rows"],
+        "cancel": ["path"],
     })
 }
 
@@ -222,6 +253,8 @@ pub fn schema() -> Value {
             "imageBytes": limits::UI_IMAGE_BYTES,
             "choices": limits::UI_CHOICES,
             "columns": limits::UI_COLUMNS,
+            "hintLen": limits::UI_HINT_LEN,
+            "rowActions": limits::UI_ROW_ACTIONS,
             "codeSuggestions": CODE_SUGGESTION_LIMIT,
             "codeSuggestionLabelBytes": CODE_SUGGESTION_LABEL_BYTES,
             "codeSuggestionInsertBytes": CODE_SUGGESTION_INSERT_BYTES,

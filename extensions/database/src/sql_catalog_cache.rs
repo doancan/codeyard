@@ -110,7 +110,7 @@ struct Load {
 
 impl Load {
     async fn complete(self, ctx: &Context, manual: bool) {
-        let request = Request::new("sql-catalog");
+        let request = Request::new("sql-catalog").background();
         let request = if let Some(priority) = &self.priority { request.object(priority) } else { request };
         let metadata = self.control.run(driver::run(ctx, &self.source, request)).await.ok().and_then(|response| response.sql_catalog);
         let finished = workspace(|active| {

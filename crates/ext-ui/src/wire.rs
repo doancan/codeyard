@@ -9,7 +9,7 @@ use serde::de::Error as _;
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{Element, Key, Node};
+use crate::{Choice, Element, IconName, Key, Node, Selection, Tone};
 
 #[derive(Serialize)]
 struct FlatRef<'a> {
@@ -30,9 +30,80 @@ struct Flat {
 struct NestedRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     key: &'a Option<Key>,
-    element: &'a Element,
+    element: JsonElement<'a>,
     #[serde(skip_serializing_if = "<[Node]>::is_empty")]
     children: &'a [Node],
+}
+
+/// An element in the JSON form. Properties added after API 1.0 (`hint`, `selected`, `row-actions`) are written only when
+/// set, so a view that does not use them is the JSON it was, and an older host that refuses unknown properties still
+/// reads it. Serde cannot skip them in `Element` itself: the binary form is positional and needs every field. So the
+/// five elements that have them are written here, in the order `Element` declares their fields.
+struct JsonElement<'a>(&'a Element);
+
+fn unset(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Late<'a> {
+    Button {
+        label: &'a String,
+        icon: &'a Option<IconName>,
+        tone: &'a Tone,
+        disabled: &'a bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: &'a Option<String>,
+        #[serde(skip_serializing_if = "unset")]
+        selected: &'a bool,
+    },
+    TextInput {
+        label: &'a String,
+        placeholder: &'a String,
+        value: &'a String,
+        multiline: &'a bool,
+        disabled: &'a bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: &'a Option<String>,
+    },
+    Checkbox {
+        label: &'a String,
+        checked: &'a bool,
+        disabled: &'a bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: &'a Option<String>,
+    },
+    Select {
+        label: &'a String,
+        options: &'a Vec<Choice>,
+        selected: &'a Option<Key>,
+        disabled: &'a bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: &'a Option<String>,
+    },
+    Table {
+        label: &'a String,
+        columns: &'a Vec<String>,
+        selection: &'a Selection,
+        #[serde(rename = "row-actions", skip_serializing_if = "<[Choice]>::is_empty")]
+        row_actions: &'a [Choice],
+    },
+}
+
+impl Serialize for JsonElement<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Element::Button { label, icon, tone, disabled, hint, selected } => Late::Button { label, icon, tone, disabled, hint, selected }.serialize(s),
+            Element::TextInput { label, placeholder, value, multiline, disabled, hint } => {
+                Late::TextInput { label, placeholder, value, multiline, disabled, hint }.serialize(s)
+            }
+            Element::Checkbox { label, checked, disabled, hint } => Late::Checkbox { label, checked, disabled, hint }.serialize(s),
+            Element::Select { label, options, selected, disabled, hint } => Late::Select { label, options, selected, disabled, hint }.serialize(s),
+            Element::Table { label, columns, selection, row_actions } => Late::Table { label, columns, selection, row_actions }.serialize(s),
+            other => other.serialize(s),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -48,7 +119,7 @@ struct Nested {
 impl Serialize for Node {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         if s.is_human_readable() {
-            return NestedRef { key: &self.key, element: &self.element, children: &self.children }.serialize(s);
+            return NestedRef { key: &self.key, element: JsonElement(&self.element), children: &self.children }.serialize(s);
         }
         let mut seq = s.serialize_seq(Some(self.count()))?;
         let mut stack = vec![self];

@@ -85,7 +85,7 @@ pub(crate) async fn choose(ctx: &Context, metadata: &Grid, grid: &Grid, rows: &[
     let options = PickOptions { title: Some("Choose a column for the selected rows".into()), ..Default::default() };
     let Some(choice) = ctx.quick_pick(items, options).await? else { return Ok(None) };
     let Some(&(target, name, column)) = targets.get(choice) else {
-        return Err(Error::Invalid("The selected bulk edit column is no longer available.".into()));
+        return Err(Error::Invalid("The column chosen for the change is no longer available.".into()));
     };
     let Some(replacement) = replacement_value(ctx, name, column.nullable).await? else { return Ok(None) };
     let changes = selected
@@ -179,9 +179,9 @@ fn complete_target(cell: &Cell) -> bool {
 }
 
 fn incomplete_metadata() -> Error {
-    Error::Invalid("Bulk edits require complete column metadata.".into())
+    Error::Invalid("Changing several rows needs complete column metadata.".into())
 }
 
 fn incomplete_primary_key() -> Error {
-    Error::Invalid("Bulk edits require a complete primary key for every selected row.".into())
+    Error::Invalid("Changing several rows needs a complete primary key for every selected row.".into())
 }

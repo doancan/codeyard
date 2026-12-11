@@ -120,6 +120,10 @@ pub const UI_IMAGE_URLS: usize = 64;
 pub const UI_CHOICES: usize = 256;
 /// Columns of a `table`.
 pub const UI_COLUMNS: usize = 32;
+/// The `hint` of a button, text input, checkbox or select.
+pub const UI_HINT_LEN: usize = 300;
+/// Row actions of a `table`.
+pub const UI_ROW_ACTIONS: usize = 20;
 /// An `https:` URL of an image or link.
 pub const UI_URL_LEN: usize = 2048;
 

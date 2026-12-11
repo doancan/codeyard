@@ -169,7 +169,7 @@ You don't have to write any activation code. The extension starts the first time
 | `[[oauth]]` | for an OAuth account | An OAuth 2 provider named in `auth` ([details](#call-an-api-with-the-users-github-login)) |
 | `activation` | rarely | Codeyard works it out from your contributions. The only form you ever write is `workspace-contains = ["vercel.json"]`: globs matched against the folder's files that `.gitignore` does not ignore |
 | `[[commands]]`, `[[views]]`, `[[status-bar]]`, … | — | Contributions. Ids are local: `refresh` becomes `you.ext.refresh` |
-| `when`, `enablement` | — | `editor.language == 'rust' && !terminal`. Keys: `editor`, `terminal`, `file-tree`, `scm`, `search`, `panel`, `workspace.trusted`, `editor.language`, `ext.<key>` |
+| `when`, `enablement` | — | `editor.language == 'rust' && !terminal`. Keys: `editor`, `terminal`, `file-tree`, `scm`, `search`, `panel`, `workspace.trusted`, `editor.language`, `ext.<key>`, and for key bindings `view` (needs API 1.4) |
 | `dependencies` | — | `{ "other.ext" = "1.2" }` is a minimum version. You can call that extension's commands by their full id. Core commands start with `core:` |
 | `untrusted` | — | `false` keeps your extension off in untrusted folders. By default it runs there, but it cannot send, write or run anything |
 | `l10n/<code>.tsv` | — | `English<TAB>Translation` per line. English is the fallback |

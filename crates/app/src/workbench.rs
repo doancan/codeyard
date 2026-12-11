@@ -84,6 +84,7 @@ mod ext_hosts_glue;
 mod ext_scm_glue;
 #[path = "ext_ui_render.rs"]
 mod ext_ui_glue;
+pub use ext_ui_glue::ext_table_keys;
 #[path = "workbench_ext_view.rs"]
 mod ext_view_glue;
 #[path = "workbench_ext_views.rs"]

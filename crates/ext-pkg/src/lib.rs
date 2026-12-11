@@ -29,7 +29,7 @@ use std::path::Path;
 use ext_manifest::{Diagnostic, Manifest, limits};
 use sha2::{Digest as _, Sha256};
 
-pub use component::{COMPONENT, Component, check_component};
+pub use component::{COMPONENT, Component, built_against, check_component};
 pub use rules::{EXCLUDED, EXCLUDED_AT_ROOT, IGNORE_FILE};
 pub use tar::Entry;
 

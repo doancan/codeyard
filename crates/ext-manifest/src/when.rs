@@ -7,7 +7,8 @@
 use crate::limits;
 
 /// Context keys an extension may test. They map to the app's own contexts inside the app, so internal names stay private.
-pub const PUBLIC_KEYS: &[&str] = &["editor", "terminal", "file-tree", "scm", "search", "panel", "workspace.trusted", "editor.language"];
+/// `view` (`view == '<extension id>.<view id>'`) is for key bindings: it holds while the keyboard is in that view.
+pub const PUBLIC_KEYS: &[&str] = &["editor", "terminal", "file-tree", "scm", "search", "panel", "workspace.trusted", "editor.language", "view"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {

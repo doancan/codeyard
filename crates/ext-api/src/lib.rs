@@ -18,7 +18,7 @@ use ext_manifest::Permissions;
 pub const PACKAGE: &str = "codeyard:api";
 /// The API version this build implements. From 1.0 a minor only adds (docs/plugin-architecture.md §5.2): a component
 /// that uses only items this version has runs here, whichever 1.x it was built against.
-pub const VERSION: Version = Version(1, 3, 0);
+pub const VERSION: Version = Version(1, 4, 0);
 
 /// 0.x versions whose components this host still runs, during the move to 1.0. Their WIT has the same shape as 1.0.0,
 /// so the exthost renames their imports and exports to 1.0.0 before it compiles them (`transition::upgrade`). `cyx`
@@ -27,8 +27,8 @@ pub const TRANSITION: [Version; 1] = [Version(0, 1, 0)];
 
 /// The first Codeyard release with each API version, oldest first: what `cyx` reports as the minimum Codeyard. A
 /// release that ships a new minor adds its line here.
-pub const RELEASES: [(Version, &str); 4] =
-    [(Version(1, 0, 0), "0.7.0"), (Version(1, 1, 0), "0.7.0"), (Version(1, 2, 0), "0.14.0"), (Version(1, 3, 0), "0.14.0")];
+pub const RELEASES: [(Version, &str); 5] =
+    [(Version(1, 0, 0), "0.7.0"), (Version(1, 1, 0), "0.7.0"), (Version(1, 2, 0), "0.14.0"), (Version(1, 3, 0), "0.14.0"), (Version(1, 4, 0), "0.15.1")];
 
 /// The first Codeyard release that has API `api`; none for a version newer than this build knows of.
 pub fn codeyard_for(api: Version) -> Option<&'static str> {

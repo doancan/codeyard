@@ -261,8 +261,9 @@ pub fn set_for_test(active: Vec<Active>) {
 }
 
 /// An extension's `when` in GPUI's key-context language. Key bindings run without extension code, so only what the
-/// app's key contexts carry is accepted: `editor`, `terminal`, `file-tree`, `scm`, `search`, and
-/// `editor.language == '…'`. Anything else (`ext.*`, `workspace.trusted`, `panel`) is refused with the reason.
+/// app's key contexts carry is accepted: `editor`, `terminal`, `file-tree`, `scm`, `search`, `editor.language == '…'`
+/// and `view == '<extension id>.<view id>'` (the view's root context, `view_key_context`). Anything else (`ext.*`,
+/// `workspace.trusted`, `panel`, other comparisons) is refused with the reason.
 pub fn gpui_when(src: &str) -> Result<String, String> {
     use ext_manifest::when::{Expr, Value};
     fn context(key: &str) -> Result<&'static str, String> {
@@ -285,18 +286,53 @@ pub fn gpui_when(src: &str) -> Result<String, String> {
             _ => Err(crate::i18n::t("in a key binding, == and != compare editor.language with a language id").into()),
         }
     }
+    /// `view` compared with a view id: its context value. `None` when `view` is not one side.
+    fn view(a: &Expr, b: &Expr) -> Option<Result<String, String>> {
+        let other = match (a, b) {
+            (Expr::Key(k), o) | (o, Expr::Key(k)) if k == "view" => o,
+            _ => return None,
+        };
+        Some(match other {
+            Expr::Lit(Value::Str(s)) => view_context_value(s).ok_or_else(|| crate::i18n::tf("“{}” is not a view id (<extension id>.<view id>)", &[s])),
+            _ => Err(crate::i18n::t("in a key binding, == and != compare view with a view id such as 'you.ext.view'").into()),
+        })
+    }
     fn go(e: &Expr) -> Result<String, String> {
         Ok(match e {
             Expr::Key(k) => context(k)?.to_string(),
             Expr::Not(x) => format!("!({})", go(x)?),
             Expr::And(a, b) => format!("({} && {})", go(a)?, go(b)?),
             Expr::Or(a, b) => format!("({} || {})", go(a)?, go(b)?),
-            Expr::Eq(a, b) => format!("language == {}", language(a, b)?),
-            Expr::Ne(a, b) => format!("language != {}", language(a, b)?),
+            Expr::Eq(a, b) => match view(a, b) {
+                Some(v) => format!("(ExtView && view == {})", v?),
+                None => format!("language == {}", language(a, b)?),
+            },
+            Expr::Ne(a, b) => match view(a, b) {
+                Some(v) => format!("!(ExtView && view == {})", v?),
+                None => format!("language != {}", language(a, b)?),
+            },
             Expr::Lit(_) => return Err(crate::i18n::t("a key binding condition needs a context, not a constant").into()),
         })
     }
     go(&ext_manifest::when::parse(src)?)
+}
+
+/// A view id (`<publisher>.<name>.<view>`) as a GPUI identifier: dots become `_`. GPUI identifiers have no dots, and
+/// no id part has `_` (lowercase `a-z 0-9 -`), so two views never share a value. `None` for anything else.
+pub fn view_context_value(view: &str) -> Option<String> {
+    let parts: Vec<&str> = view.split('.').collect();
+    (parts.len() == 3 && parts.iter().all(|p| ext_manifest::check_id_part(p).is_ok())).then(|| parts.join("_"))
+}
+
+/// The key context of an extension view's root: `ExtView` with `view` set to the view's id (`view_context_value`), so
+/// a key binding with `when = "view == '<id>'"` applies only while the keyboard is in that view.
+pub fn view_key_context(view: &str) -> gpui::KeyContext {
+    let mut ctx = gpui::KeyContext::default();
+    ctx.add("ExtView");
+    if let Some(v) = view_context_value(view) {
+        ctx.set("view", v);
+    }
+    ctx
 }
 
 /// The key context value an editor carries for `editor.language == '…'`: the language id when it is a plain identifier.

@@ -43,6 +43,8 @@ fn sample(ty: Type) -> Value {
         Type::Page => json!("p"),
         Type::OptionKey => json!("a"),
         Type::Choices => json!([{"key": "a", "label": "A"}]),
+        Type::Hint => json!("x"),
+        Type::RowActions => json!([{"key": "a", "label": "A"}]),
         Type::Pairs => json!([{"name": "n", "value": "v"}]),
         Type::Columns => json!(["A"]),
         Type::Image => json!({"url": "https://example.com/a.png"}),
@@ -133,6 +135,17 @@ fn bad(ty: Type) -> Vec<Value> {
             json!([{"key": "a", "label": ""}]),
             json!([{"key": "a", "label": "A", "icon": "x"}]),
             Value::Array((0..257).map(|i| json!({"key": format!("k{i}"), "label": "L"})).collect()),
+        ],
+        Type::Hint => vec![json!(""), json!("  "), json!(s(301)), json!("é".repeat(300)), json!("a\u{200B}b"), json!("a\nb"), json!(42)],
+        Type::RowActions => vec![
+            json!([{"key": "a", "label": "A"}, {"key": "a", "label": "B"}]),
+            json!([{"key": "", "label": "A"}]),
+            json!([{"key": "a\u{1}", "label": "A"}]),
+            json!([{"key": s(129), "label": "A"}]),
+            json!([{"key": "a", "label": ""}]),
+            json!([{"key": "a", "label": "A", "icon": "x"}]),
+            json!({"key": "a", "label": "A"}),
+            Value::Array((0..21).map(|i| json!({"key": format!("k{i}"), "label": "L"})).collect()),
         ],
         Type::Pairs => vec![
             json!([{"name": "", "value": ""}]),
@@ -347,6 +360,13 @@ fn cases() -> Value {
         r#"{"expand": {"path": ["p"], "item": null, "page": "2"}}"#,
         r#"{"expand": {"path": ["p"], "page": "2"}}"#,
         r#"{"link": {"path": ["help"]}}"#,
+        r#"{"row-action": {"path": ["grid"], "action": "inspect", "rows": ["7"]}}"#,
+        r#"{"row-action": {"path": ["grid"], "action": "inspect", "rows": []}}"#,
+        r#"{"row-action": {"path": ["grid"], "action": "inspect"}}"#,
+        r#"{"row-action": {"path": ["grid"], "rows": ["7"]}}"#,
+        r#"{"cancel": {"path": []}}"#,
+        r#"{"cancel": {"path": ["sql"]}}"#,
+        r#"{"cancel": {}}"#,
         r#"{"type": "click", "key": "add"}"#,
         r#"{"click": {"path": ["a"]}, "link": {"path": ["b"]}}"#,
         r#""click""#,
@@ -366,7 +386,8 @@ fn ts_type(ty: Type) -> &'static str {
         Type::Bool => "boolean",
         Type::Level => "1 | 2 | 3",
         Type::Percent => "number",
-        Type::Label | Type::Body | Type::Document | Type::Alt | Type::Icon | Type::Url | Type::Page | Type::OptionKey => "string",
+        Type::Label | Type::Body | Type::Document | Type::Alt | Type::Icon | Type::Url | Type::Page | Type::OptionKey | Type::Hint => "string",
+        Type::RowActions => "{ key: string; label: string }[]",
         Type::Choices => "{ key: string; label: string }[]",
         Type::Pairs => "{ name: string; value: string }[]",
         Type::Columns => "string[]",
@@ -401,7 +422,7 @@ fn typescript() -> String {
                 if p.nullable {
                     t = format!("{t} | null");
                 }
-                format!("{}{}: {t}", p.name, if p.required { "" } else { "?" })
+                format!("{}{}: {t}", if p.name.contains('-') { format!("\"{}\"", p.name) } else { p.name.to_string() }, if p.required { "" } else { "?" })
             })
             .collect();
         if props.is_empty() {

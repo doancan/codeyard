@@ -29,6 +29,12 @@ pub enum Event {
     Expand { path: KeyPath, item: Option<Key>, page: PageToken },
     /// A link without a URL was activated.
     Link { path: KeyPath },
+    /// A row action of a table was chosen, for the row it was chosen on or, when that row is selected, for every selected
+    /// row. `action` is the key of one of the table's `row-actions`. Needs API 1.4.
+    RowAction { path: KeyPath, action: Key, rows: Vec<Key> },
+    /// Escape was pressed and nothing in the view took it. `path` is the focused control's path, or the view's root
+    /// (`[]`) when nothing in the view has focus. Needs API 1.4.
+    Cancel { path: KeyPath },
     /// Cmd/Ctrl+Shift+Enter in a SQL code input.
     SubmitAtCursor {
         path: KeyPath,

@@ -440,6 +440,7 @@ impl Workbench {
             MenuCmd::AgentContinueIn(provider) => self.copy_agent_context(&target.path, Some(provider), window, cx),
             MenuCmd::AgentHandoff(profile) => self.request_agent_handoff(&target.path, profile, window, cx),
             MenuCmd::ExtViewChoice(ix) => self.ext_view_choice_from_menu(ix, window, cx),
+            MenuCmd::ExtViewRowAction(ix) => self.ext_table_row_action_from_menu(ix, window, cx),
             MenuCmd::SelectForCompare => {
                 self.notify(
                     NoticeSource::App,

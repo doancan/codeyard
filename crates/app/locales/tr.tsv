@@ -2852,6 +2852,8 @@ Extension not loaded: {}	Eklenti yüklenemedi: {}
 Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)	Kurulu bir eklentiden kısayol düzeni, yayıncı.ad/etiket biçiminde (boş: Codeyard'ın kendi kısayolları)
 “{}” cannot be used in a key binding	“{}” bir kısayol koşulunda kullanılamaz
 in a key binding, == and != compare editor.language with a language id	bir kısayol koşulunda == ve != yalnızca editor.language ile bir dil kimliğini karşılaştırır
+in a key binding, == and != compare view with a view id such as 'you.ext.view'	bir kısayol koşulunda == ve != view değerini 'you.ext.view' gibi bir görünüm kimliğiyle karşılaştırır
+“{}” is not a view id (<extension id>.<view id>)	“{}” bir görünüm kimliği değil (<eklenti kimliği>.<görünüm kimliği>)
 a key binding condition needs a context, not a constant	bir kısayol koşulu sabit değil, bir bağlam ister
 keymap preset “{}” is not installed	“{}” kısayol düzeni kurulu değil
 unknown command “{}”	bilinmeyen komut “{}”

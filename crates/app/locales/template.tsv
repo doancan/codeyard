@@ -5096,6 +5096,7 @@ goto
 heading	
 image default	
 in a key binding, == and != compare editor.language with a language id	
+in a key binding, == and != compare view with a view id such as 'you.ext.view'	
 in {} file|in {} files	
 install Xcode or a Swift toolchain (it contains sourcekit-lsp)	
 install clangd (Xcode tools, apt install clangd)	
@@ -5776,6 +5777,7 @@ your words
 “{}” is not a usable remote URL	
 “{}” is not a valid http(s) address	
 “{}” is not a valid variable name	
+“{}” is not a view id (<extension id>.<view id>)	
 “{}” is not in the SSH config (or shares a Host line with other names: edit the file).	
 “{}” is not in the dictionary. Quick Fix shows suggestions.	
 “{}” is not supported	

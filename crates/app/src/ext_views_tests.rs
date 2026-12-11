@@ -12,6 +12,8 @@ use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
 const PROBE: &[u8] = include_bytes!("../../ext-host/testdata/probe.wasm");
+/// A component built for this API (it imports nothing and is never run): a view of it gets the events of API 1.4.
+const API_1_4: &[u8] = include_bytes!("../../ext-pkg/testdata/guest.wasm");
 
 const MANIFEST: &str = r#"[extension]
 id = "you.probe"
@@ -48,7 +50,7 @@ location = "editor"
 
 pub(crate) const SIDE: &str = "you.probe.counter";
 const BOTTOM: &str = "you.probe.log";
-const EDITOR: &str = "you.probe.board";
+pub(crate) const EDITOR: &str = "you.probe.board";
 
 #[path = "ext_views_when_images_tests.rs"]
 mod when_images;
@@ -60,11 +62,16 @@ fn config_dir(name: &str) -> PathBuf {
     d
 }
 
-fn install(cfg: &Path, manifest: &str) {
+/// The folder `config_dir(name)` made, as it is.
+fn config_dir_kept(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("codeyard-extviews-{name}-{}", std::process::id()))
+}
+
+fn install(cfg: &Path, manifest: &str, wasm: &[u8]) {
     let entries = vec![
         ext_pkg::Entry { path: ext_manifest::FILE_NAME.into(), data: manifest.as_bytes().to_vec(), executable: false },
         ext_pkg::Entry { path: "Cargo.toml".into(), data: Vec::new(), executable: false },
-        ext_pkg::Entry { path: ext_pkg::COMPONENT.into(), data: PROBE.to_vec(), executable: false },
+        ext_pkg::Entry { path: ext_pkg::COMPONENT.into(), data: wasm.to_vec(), executable: false },
     ];
     let (bytes, _) = ext_pkg::write(entries).expect("the probe passes the import check");
     crate::ext::store(cfg).install(&bytes, ext_core::Source::File { path: "/downloads/probe.cyx".into() }).expect("installs");
@@ -75,6 +82,12 @@ pub(crate) fn setup<'a>(cx: &'a mut TestAppContext, name: &str, offline: bool) -
     setup_with(cx, name, offline, MANIFEST, None)
 }
 
+/// `setup`, offline, with the probe's manifest on a component built for API 1.4 (the probe itself was built for 1.1):
+/// its views get `cancel`.
+pub(crate) fn setup_api_1_4<'a>(cx: &'a mut TestAppContext, name: &str) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    setup_component(cx, name, true, MANIFEST, None, API_1_4)
+}
+
 /// `setup` with another manifest for the probe, and a `settings.jsonc`.
 fn setup_with<'a>(
     cx: &'a mut TestAppContext,
@@ -83,8 +96,19 @@ fn setup_with<'a>(
     manifest: &str,
     settings: Option<&str>,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    setup_component(cx, name, offline, manifest, settings, PROBE)
+}
+
+fn setup_component<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    offline: bool,
+    manifest: &str,
+    settings: Option<&str>,
+    wasm: &[u8],
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     let cfg = config_dir(name);
-    install(&cfg, manifest);
+    install(&cfg, manifest, wasm);
     if let Some(s) = settings {
         std::fs::write(cfg.join("settings.jsonc"), s).unwrap();
     }
@@ -138,11 +162,12 @@ pub(crate) fn column(children: impl IntoIterator<Item = Node>) -> Node {
 }
 
 pub(crate) fn button(key: &str, label: &str) -> Node {
-    Node::new(Element::Button { label: label.into(), icon: None, tone: Tone::Neutral, disabled: false }).key(key)
+    Node::new(Element::Button { label: label.into(), icon: None, tone: Tone::Neutral, disabled: false, hint: None, selected: false }).key(key)
 }
 
 fn input(key: &str, value: &str) -> Node {
-    Node::new(Element::TextInput { label: "Name".into(), placeholder: "your name".into(), value: value.into(), multiline: false, disabled: false }).key(key)
+    Node::new(Element::TextInput { label: "Name".into(), placeholder: "your name".into(), value: value.into(), multiline: false, disabled: false, hint: None })
+        .key(key)
 }
 
 fn item(key: &str, more: Option<&str>) -> Node {
@@ -165,21 +190,30 @@ fn every_element() -> Node {
             Node::new(Element::Badge { text: "ready".into(), tone: Tone::Success }),
         ]),
         Node::new(Element::Image { source: ImageSource::Bytes(png), alt: "Logo".into() }),
-        Node::new(Element::Button { label: "Deploy".into(), icon: Some(IconName("play".into())), tone: Tone::Accent, disabled: false }).key("deploy"),
+        Node::new(Element::Button {
+            label: "Deploy".into(),
+            icon: Some(IconName("play".into())),
+            tone: Tone::Accent,
+            disabled: false,
+            hint: None,
+            selected: false,
+        })
+        .key("deploy"),
         input("name", "web"),
-        Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false }).key("preview"),
+        Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false, hint: None }).key("preview"),
         Node::new(Element::Select {
             label: "Region".into(),
             options: vec![Choice { key: "fra".into(), label: "Frankfurt".into() }, Choice { key: "iad".into(), label: "Virginia".into() }],
             selected: Some("fra".into()),
             disabled: false,
+            hint: None,
         })
         .key("region"),
         Node::new(Element::List { label: "Recent".into(), selection: Selection::One }).key("recent").children([text("one").key("1"), text("two").key("2")]),
         Node::new(Element::Tree { label: "Projects".into(), description: None, icon: None, more: Some(PageToken("p2".into())), selection: Selection::One })
             .key("projects")
             .children([item("web", None).child(item("api", None)), item("docs", Some(""))]),
-        Node::new(Element::Table { label: "Builds".into(), columns: vec!["Id".into(), "State".into()], selection: Selection::None })
+        Node::new(Element::Table { label: "Builds".into(), columns: vec!["Id".into(), "State".into()], selection: Selection::None, row_actions: Vec::new() })
             .key("builds")
             .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("b1").children([text("b1"), text("ok")])),
         Node::new(Element::Progress { label: "Uploading".into(), percent: Some(40) }),
@@ -406,7 +440,7 @@ fn code_input_keeps_results_visible_and_reveals_the_caret(cx: &mut TestAppContex
     let original = format!("{}\n{}", (0..12).map(|i| format!("SELECT {i}")).collect::<Vec<_>>().join("\n"), "x".repeat(220));
     let view = column([
         Node::new(Element::CodeInput { label: "SQL statement".into(), placeholder: "SELECT …".into(), value: original.clone(), disabled: false }).key("query"),
-        Node::new(Element::Table { label: "Results".into(), columns: vec!["Value".into()], selection: Selection::None })
+        Node::new(Element::Table { label: "Results".into(), columns: vec!["Value".into()], selection: Selection::None, row_actions: Vec::new() })
             .key("results")
             .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("r1").child(text("1"))),
     ]);
@@ -462,10 +496,11 @@ fn hiding_sql_editor_preserves_result_scroll_and_keyboard_navigation(cx: &mut Te
     let (wb, cx) = setup(cx, "sql-editor-visibility", true);
     open(&wb, cx, EDITOR);
     let columns: Vec<_> = (0..14).map(|i| format!("Field {i}")).collect();
-    let results =
-        Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::Many }).key("grid-8").children((0..40).map(
-            |index| Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(index.to_string().as_str()).children(columns.iter().map(|label| text(label))),
-        ));
+    let results = Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::Many, row_actions: Vec::new() })
+        .key("grid-8")
+        .children((0..40).map(|index| {
+            Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(index.to_string().as_str()).children(columns.iter().map(|label| text(label)))
+        }));
     let view = |sql: Option<(&str, &str)>| {
         let editor = column(sql.map(|(key, value)| {
             Node::new(Element::CodeInput { label: "SQL statement".into(), placeholder: "SELECT …".into(), value: value.into(), disabled: false }).key(key)
@@ -1251,6 +1286,7 @@ fn table_gives_plan_details_more_width_than_short_identifiers(cx: &mut TestAppCo
         label: "Estimated query plan".into(),
         columns: ["id", "parent", "notused", "detail"].map(str::to_string).to_vec(),
         selection: Selection::None,
+        row_actions: Vec::new(),
     })
     .key("plan")
     .children(rows);
@@ -1284,7 +1320,9 @@ fn table_scrolls_wide_columns_together_with_a_sticky_header(cx: &mut TestAppCont
         &wb,
         cx,
         EDITOR,
-        &Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::One }).key("data").children(rows),
+        &Node::new(Element::Table { label: "Query results".into(), columns: columns.clone(), selection: Selection::One, row_actions: Vec::new() })
+            .key("data")
+            .children(rows),
     );
     assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_error_for_test(EDITOR)), None);
 
@@ -1365,12 +1403,17 @@ fn table_scrolls_wide_columns_together_with_a_sticky_header(cx: &mut TestAppCont
 
 #[gpui::test]
 fn table_many_select_sends_noncontiguous_rows_and_toggles_them_off(cx: &mut TestAppContext) {
-    let (wb, cx) = setup(cx, "table-many-selection", true);
+    let (wb, cx) = setup_api_1_4(cx, "table-many-selection");
     open(&wb, cx, EDITOR);
     let rows = ["r0", "r1", "r2", "r3"].map(|key| Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key(key).child(text(key)));
-    let table = Node::new(Element::Table { label: "Query results".into(), columns: vec!["Id".into()], selection: Selection::Many }).key("data").children(rows);
+    let table = Node::new(Element::Table { label: "Query results".into(), columns: vec!["Id".into()], selection: Selection::Many, row_actions: Vec::new() })
+        .key("data")
+        .children(rows);
     render(&wb, cx, EDITOR, &column([table, button("after-rows", "Next")]));
-    let events = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.ext_view_events_for_test());
+    // Escape on the table, with nothing in it to take Escape, is the view's `cancel` (counted apart).
+    let events = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).into_iter().filter(|e| !e.starts_with(r#"{"cancel""#)).collect::<Vec<_>>()
+    };
     let focused = |cx: &mut VisualTestContext| wb.update_in(cx, |wb, window, _| wb.ext_view_focused_for_test(EDITOR, window));
 
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
@@ -1391,6 +1434,7 @@ fn table_many_select_sends_noncontiguous_rows_and_toggles_them_off(cx: &mut Test
     cx.simulate_click(fourth, modifiers);
     cx.simulate_keystrokes("escape tab");
     assert_eq!(focused(cx).as_deref(), Some("after-rows"));
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["data"]}}"#]);
     assert_eq!(events(cx).last().map(String::as_str), Some(r#"{"select":{"path":["data"],"rows":["r0","r3"]}}"#));
 
     cx.simulate_keystrokes("shift-tab enter space");
@@ -1590,4 +1634,413 @@ fn a_real_extension_draws_its_view_and_hears_clicks(cx: &mut TestAppContext) {
     wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(SIDE, window, cx));
     press(cx, "enter");
     wait(cx, "counter: 1 clicks");
+}
+
+fn button_with(key: &str, label: &str, tone: Tone, disabled: bool) -> Node {
+    Node::new(Element::Button { label: label.into(), icon: None, tone, disabled, hint: None, selected: false }).key(key)
+}
+
+fn focused(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    let id = id.to_string();
+    wb.update_in(cx, |wb, window, _| wb.ext_view_focused_for_test(&id, window))
+}
+
+/// Busy disables Run while it has the keyboard: it keeps it, and keeps it when Run comes back. Tab and Shift+Tab
+/// still skip a disabled control.
+#[gpui::test]
+fn a_focused_button_keeps_focus_when_it_goes_disabled_and_after(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "disabled-focus", true);
+    open(&wb, cx, EDITOR);
+    let view = |run_disabled| column([button("first", "First"), button_with("run", "Run", Tone::Accent, run_disabled), button("stop", "Stop")]);
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"));
+    render(&wb, cx, EDITOR, &view(true));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"), "a control that goes disabled keeps the keyboard");
+    press(cx, "enter");
+    press(cx, "space");
+    assert!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).is_empty(), "a disabled button does nothing");
+    render(&wb, cx, EDITOR, &view(false));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"), "and still has it when it is enabled again");
+    render(&wb, cx, EDITOR, &view(true));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("stop"), "Tab moves on to the next enabled control");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"), "Shift+Tab skips the disabled one");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_focus_order_for_test(EDITOR)), ["first", "stop"]);
+    // A click on the disabled button neither acts nor takes the keyboard.
+    let run = (0..3).find_map(|tag| cx.debug_bounds(Box::leak(format!("ext-view-{tag}:button:run").into_boxed_str()))).expect("Run is drawn");
+    cx.simulate_click(run.center(), gpui::Modifiers::none());
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"));
+    assert!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).is_empty());
+}
+
+/// A disabled text input stays the same field: its text, caret and selection stay, it keeps the keyboard, and the text
+/// can be selected and copied but not changed.
+#[gpui::test]
+fn a_disabled_input_keeps_its_text_and_focus(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "disabled-input", true);
+    open(&wb, cx, EDITOR);
+    let view = |disabled| {
+        column([
+            Node::new(Element::TextInput { label: "Name".into(), placeholder: String::new(), value: "web".into(), multiline: false, disabled, hint: None })
+                .key("name"),
+            button("go", "Go"),
+        ])
+    };
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    let field = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("a field");
+    render(&wb, cx, EDITOR, &view(true));
+    let now = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("still a field");
+    assert_eq!(now.entity_id(), field.entity_id(), "the same field, not static text");
+    assert!(field.read_with(cx, |f, _| f.is_read_only()));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    cx.simulate_keystrokes("end x backspace backspace");
+    cx.simulate_input("typed");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "web", "a disabled field is read-only");
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("web"), "its text can be selected and copied");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_focus_order_for_test(EDITOR)), ["go"]);
+    render(&wb, cx, EDITOR, &view(false));
+    assert!(!field.read_with(cx, |f, _| f.is_read_only()));
+    cx.simulate_keystrokes("end s");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "webs", "enabled again, it edits");
+}
+
+/// A primary (accent) button, plain or selected, in every bundled theme: the label stays readable on the fill, and the
+/// focus ring is doubled, an inner edge that stands out from the fill and an outer one that stands out from the page.
+#[test]
+fn the_focus_ring_of_an_accent_button_differs_from_its_fill_in_every_theme() {
+    use theme::themes::contrast;
+    let themes = theme::themes::builtin();
+    assert!(themes.len() >= 20, "every bundled theme: {}", themes.len());
+    for t in themes {
+        let p = t.palette;
+        for selected in [false, true] {
+            let (fill, label, hover, inner, outer) = Workbench::ext_view_button_look_for_test(&p, Tone::Accent, selected);
+            let id = format!("{}, selected: {selected}", t.id);
+            for (name, bg) in [("fill", fill), ("hover", hover)] {
+                assert!(contrast(label, bg) >= 4.5, "{id}: label {label:06x} on {name} {bg:06x} is {:.2}:1", contrast(label, bg));
+            }
+            assert_ne!(inner, fill, "{id}");
+            assert!(contrast(inner, fill) >= 3., "{id}: inner ring {inner:06x} on fill {fill:06x} is {:.2}:1", contrast(inner, fill));
+            let outer = outer.unwrap_or_else(|| panic!("{id}: an accent button has an outer ring"));
+            for (name, page) in [("bg", p.bg), ("surface", p.surface), ("surface-raised", p.surface_raised)] {
+                assert!(contrast(outer, page) >= 3., "{id}: outer ring {outer:06x} on {name} {page:06x} is {:.2}:1", contrast(outer, page));
+            }
+        }
+    }
+    assert_eq!(Workbench::ext_view_focus_ring_width_for_test(), 2.);
+}
+
+/// The Button arm draws an accent button with that look: the doubled ring and the readable label, plain and selected.
+#[gpui::test]
+fn an_accent_button_is_drawn_with_the_doubled_ring(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "accent-ring", true);
+    open(&wb, cx, EDITOR);
+    let selected = Node::new(Element::Button { label: "On".into(), icon: None, tone: Tone::Accent, disabled: false, hint: None, selected: true }).key("on");
+    render(&wb, cx, EDITOR, &column([button_with("run", "Run", Tone::Accent, false), button("plain", "Plain"), selected]));
+    let p = cx.update(|_, cx| *crate::ui::palette(cx));
+    let drawn = |path: &str| wb.read_with(cx, |wb, _| wb.ext_view_drawn_button_for_test(path)).unwrap_or_else(|| panic!("{path} drawn"));
+    let (fill, label, inner, outer) = drawn("run");
+    assert_eq!((fill, label, inner, outer), (p.accent, p.on_accent, p.on_accent, Some(p.focus_ring)));
+    let (fill, label, inner, outer) = drawn("on");
+    assert_ne!(fill, p.accent, "a selected accent button is drawn pressed");
+    assert!(theme::themes::contrast(label, fill) >= 4.5);
+    assert_eq!((inner, outer), (p.on_accent, Some(p.focus_ring)));
+    let (_, _, inner, outer) = drawn("plain");
+    assert_eq!((inner, outer), (p.focus_ring, None), "a plain button keeps the single theme ring");
+}
+
+/// The doubled ring is drawn inside the button, so it is whole wherever the button is: first in the view body (which
+/// scrolls and clips, with no top padding), flush left in a split pane, and in a list row (which clips to its height).
+#[gpui::test]
+fn the_accent_ring_lies_inside_every_clipping_container(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "accent-ring-clip", true);
+    open(&wb, cx, EDITOR);
+    let accent = || button_with("run", "Run", Tone::Accent, false);
+    let find = |cx: &mut VisualTestContext, pattern: &str| {
+        (0..3).find_map(|tag| cx.debug_bounds(Box::leak(pattern.replace("{tag}", &tag.to_string()).into_boxed_str())))
+    };
+    let list = Node::new(Element::List { label: "Items".into(), selection: Selection::One }).key("items").child(accent());
+    for (tree, button, clip) in [
+        (column([accent(), text("below")]), "ext-view-{tag}:button:run", "ext-view-{tag}:body"),
+        (Node::new(Element::Split {}).children([text("navigator"), accent()]), "ext-view-{tag}:button:run", "ext-view-{tag}:r:split:content"),
+        (column([list]), "ext-view-{tag}:button:items/run", "ext-view-{tag}:r.0:row0"),
+    ] {
+        render(&wb, cx, EDITOR, &tree);
+        let b = find(cx, button).unwrap_or_else(|| panic!("{button} drawn"));
+        let c = find(cx, clip).unwrap_or_else(|| panic!("{clip} drawn"));
+        assert!(
+            b.left() >= c.left() && b.top() >= c.top() && b.right() <= c.right() && b.bottom() <= c.bottom(),
+            "the button (and the ring inside it) {b:?} lies within {clip} {c:?}"
+        );
+        // The two 2 px bands (the outer edge, then the inner band) are between the button's bounds and its fill.
+        let fill = find(cx, &button.replace(":button:", ":button-fill:")).expect("the fill is a child inset by the ring");
+        let ring = gpui::px(2. * Workbench::ext_view_focus_ring_width_for_test());
+        assert_eq!((fill.left() - b.left(), fill.top() - b.top(), b.right() - fill.right(), b.bottom() - fill.bottom()), (ring, ring, ring, ring));
+        let path = button.rsplit(':').next().unwrap();
+        let (_, _, inner, outer) = wb.read_with(cx, |wb, _| wb.ext_view_drawn_button_for_test(path)).expect("drawn");
+        assert!(outer.is_some() && inner != outer.unwrap(), "{path}: a doubled ring");
+    }
+}
+
+#[test]
+fn badge_text_is_at_least_11px() {
+    assert!(Workbench::ext_view_badge_text_size_for_test() >= 11.);
+}
+
+fn region_select() -> Node {
+    Node::new(Element::Select {
+        label: "Region".into(),
+        options: vec![
+            Choice { key: "fra".into(), label: "Frankfurt".into() },
+            Choice { key: "iad".into(), label: "Virginia".into() },
+            Choice { key: "sfo".into(), label: "San Francisco".into() },
+        ],
+        selected: Some("fra".into()),
+        disabled: false,
+        hint: None,
+    })
+    .key("region")
+}
+
+/// A key pressed, then released in a later event, as a person types: what the press did has taken effect.
+fn press_apart(cx: &mut VisualTestContext, key: &str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    let k = keystroke.clone();
+    cx.update(|window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: k, is_held: false }), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx));
+    cx.run_until_parked();
+}
+
+fn cancels(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).into_iter().filter(|e| e.starts_with(r#"{"cancel""#)).collect()
+}
+
+/// Escape that nothing in the view takes is `cancel`, with the path of the control that has the keyboard, a disabled
+/// one included (Run while busy is what the user wants to cancel).
+#[gpui::test]
+fn escape_in_a_view_sends_cancel_with_the_focused_path(cx: &mut TestAppContext) {
+    let (wb, cx) = setup_api_1_4(cx, "escape-cancel");
+    open(&wb, cx, EDITOR);
+    let view = |busy| column([button("first", "First"), button_with("run", "Run", Tone::Accent, busy)]);
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#]);
+    cx.simulate_keystrokes("tab");
+    render(&wb, cx, EDITOR, &view(true));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("run"));
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#, r#"{"cancel":{"path":["run"]}}"#]);
+    // Escape with a modifier is not Escape.
+    press(cx, "shift-escape");
+    assert_eq!(cancels(&wb, cx).len(), 2);
+}
+
+/// The control with the keyboard leaves the tree (a pane switch, a table re-keyed by a refresh): the keyboard stays in
+/// the view, on its frame, so a `view == '…'` key binding still applies and Escape is still `cancel` (with `[]`).
+/// Tab then goes on to the view's controls.
+#[gpui::test]
+fn the_keyboard_stays_in_the_view_when_its_control_leaves(cx: &mut TestAppContext) {
+    let (wb, cx) = setup_api_1_4(cx, "focus-leaves");
+    open(&wb, cx, EDITOR);
+    let grid = |key: &str| {
+        Node::new(Element::Table { label: "Rows".into(), columns: vec!["Id".into()], selection: Selection::One, row_actions: Vec::new() })
+            .key(key)
+            .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("r0").child(text("r0")))
+    };
+    render(&wb, cx, EDITOR, &column([grid("grid-1"), button("next", "Next")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("grid-1"));
+    let binding = gpui::KeyBindingContextPredicate::parse(&crate::ext::gpui_when(&format!("view == '{EDITOR}'")).unwrap()).unwrap();
+    let in_view = |cx: &mut VisualTestContext| cx.update(|window, _| binding.depth_of(&window.context_stack()).is_some());
+    assert!(in_view(cx));
+
+    render(&wb, cx, EDITOR, &column([grid("grid-2"), button("next", "Next")]));
+    assert!(in_view(cx), "a view key binding still applies after the table is re-keyed");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":[]}}"#], "Escape still reaches the view");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("grid-2"), "Tab goes on from the frame to the first control");
+
+    // A pane switch: nothing the keyboard was on is left.
+    render(&wb, cx, EDITOR, &column([text("Query"), button("run", "Run")]));
+    assert!(in_view(cx), "a view key binding still applies after a pane switch");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx).len(), 2);
+}
+
+/// An extension built for an API older than 1.4 (the probe, 1.1) never gets `cancel`: Escape goes on as before.
+#[gpui::test]
+fn escape_sends_no_cancel_to_an_extension_built_for_an_older_api(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "escape-old-api", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([button("first", "First"), name_input()]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("first"));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty());
+    // Nor from a text input, whose Escape the field hands on itself.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty(), "no cancel from a text input either");
+}
+
+fn name_input() -> Node {
+    Node::new(Element::TextInput { label: "Name".into(), placeholder: String::new(), value: "web".into(), multiline: false, disabled: false, hint: None })
+        .key("name")
+}
+
+/// The API is read from the extension as it is now, not as it was when the view opened: updated in place to a build for
+/// API 1.4, an open view gets `cancel` from then on.
+#[gpui::test]
+fn an_extension_updated_to_api_1_4_gets_cancel_in_a_view_already_open(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "escape-updated", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([button("first", "First")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    press(cx, "escape");
+    assert!(cancels(&wb, cx).is_empty(), "built for 1.1");
+
+    install(&config_dir_kept("escape-updated"), &MANIFEST.replace("version = \"1.0.0\"", "version = \"1.1.0\""), API_1_4);
+    wb.update_in(cx, |wb, window, cx| {
+        let _guard = crate::ext_runtime::load_without_exthost_for_test();
+        wb.reload_config_for_test(window, cx);
+    });
+    cx.run_until_parked();
+    render(&wb, cx, EDITOR, &column([button("first", "First"), name_input()]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#]);
+    cx.simulate_keystrokes("tab");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["first"]}}"#, r#"{"cancel":{"path":["name"]}}"#], "a text input sends it too");
+}
+
+/// In a text or code input, Escape first closes an open completion list (no `cancel`). With nothing to close it is the
+/// view's `cancel` with the field's path, also while the field is disabled (read-only while its query runs).
+#[gpui::test]
+fn escape_in_a_text_input_closes_its_completions_first_then_cancels(cx: &mut TestAppContext) {
+    let (wb, cx) = setup_api_1_4(cx, "escape-field");
+    open(&wb, cx, EDITOR);
+    let items = [("public.orders", "public.orders"), ("public.order_items", "public.order_items")]
+        .map(|(label, insert_text)| ext_ui::CodeSuggestion { label: label.into(), insert_text: insert_text.into() });
+    let view = |busy| {
+        let sql =
+            Node::new(Element::CodeInput { label: "SQL statement".into(), placeholder: String::new(), value: "SELECT public.orer".into(), disabled: busy })
+                .key("sql")
+                .child(Node::new(Element::CodeSuggestions { items: items.to_vec() }));
+        let name = Node::new(Element::TextInput {
+            label: "Name".into(),
+            placeholder: String::new(),
+            value: "web".into(),
+            multiline: false,
+            disabled: busy,
+            hint: None,
+        })
+        .key("name");
+        column([sql, name])
+    };
+    render(&wb, cx, EDITOR, &view(false));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("sql"));
+    cx.simulate_keystrokes("end left left d");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("code-completion-item-1").is_some(), "the completion list is open");
+    press(cx, "escape");
+    assert!(cx.debug_bounds("code-completion-item-1").is_none(), "Escape closed it");
+    assert!(cancels(&wb, cx).is_empty(), "closing the list is all that Escape did");
+    press(cx, "escape");
+    assert_eq!(cancels(&wb, cx), [r#"{"cancel":{"path":["sql"]}}"#], "with nothing to close, Escape cancels");
+    // A plain text input, and both fields once disabled while they keep the keyboard.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    press(cx, "escape");
+    render(&wb, cx, EDITOR, &view(true));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("name"));
+    press(cx, "escape");
+    let field = wb.read_with(cx, |wb, _| wb.ext_view_field_for_test(EDITOR, &["name"])).expect("a field");
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "web", "Escape does not clear the field");
+    assert_eq!(
+        cancels(&wb, cx),
+        [r#"{"cancel":{"path":["sql"]}}"#, r#"{"cancel":{"path":["name"]}}"#, r#"{"cancel":{"path":["name"]}}"#],
+        "one cancel per Escape, never two"
+    );
+}
+
+/// Space or Enter opens a focused select's menu at the current option; Up and Down move in it, Enter chooses (one
+/// `change`) and Escape closes it without a change and without `cancel`. Closed, Up and Down still step the choice.
+#[gpui::test]
+fn space_or_enter_opens_a_select_and_arrows_choose(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx, "select-keys", true);
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([region_select(), button("go", "Go")]));
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("region"));
+    let menu = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, cx| wb.menu_labels(cx));
+    let expanded = |cx: &mut VisualTestContext| wb.update_in(cx, |wb, window, _| wb.ext_view_expanded_for_test("Region", window));
+    assert_eq!(expanded(cx), Some(false));
+
+    press_apart(cx, "space");
+    assert_eq!(menu(cx), Some(vec!["Frankfurt".to_string(), "Virginia".into(), "San Francisco".into()]), "Space opens the menu");
+    assert_eq!(expanded(cx), Some(true), "a screen reader hears it open");
+    press_apart(cx, "down");
+    press_apart(cx, "enter");
+    assert_eq!(menu(cx), None, "Enter chooses and closes; its release does not open the menu again");
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("region"), "the keyboard is back on the select");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()), [r#"{"change":{"path":["region"],"value":{"choice":"iad"}}}"#]);
+
+    press_apart(cx, "enter");
+    assert!(menu(cx).is_some(), "Enter opens it too");
+    press_apart(cx, "down");
+    press_apart(cx, "escape");
+    assert_eq!(menu(cx), None);
+    assert_eq!(expanded(cx), Some(false));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("region"));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).len(), 1, "Escape neither changes the choice nor cancels");
+
+    press_apart(cx, "down");
+    assert_eq!(
+        wb.read_with(cx, |wb, _| wb.ext_view_events_for_test()).last().map(String::as_str),
+        Some(r#"{"change":{"path":["region"],"value":{"choice":"sfo"}}}"#)
+    );
+}
+
+/// `[[keybindings]]` with `when = "view == '…'"` goes through the manifest into the keymap and runs only while the
+/// keyboard is in that view: not outside any view, not in another view of the same extension. The key is the one the
+/// contributions reference shows, so the example is not refused as a built-in shortcut.
+#[gpui::test]
+fn a_keybinding_scoped_to_a_view_runs_only_while_that_view_has_focus(cx: &mut TestAppContext) {
+    let manifest =
+        format!("{MANIFEST}\n[[keybindings]]\nkey = \"secondary-shift-alt-r\"\ncommand = \"core:workbench.toggleZenMode\"\nwhen = \"view == '{EDITOR}'\"\n");
+    let (wb, cx) = setup_with(cx, "view-keys", true, &manifest, None);
+    let keys = |b: &gpui::KeyBinding| b.keystrokes().iter().map(|k| k.unparse()).collect::<Vec<_>>().join(" ");
+    let want = keys(&gpui::KeyBinding::load("secondary-shift-alt-r", Box::new(gpui::NoAction), None, false, None, &gpui::DummyKeyboardMapper).unwrap());
+    let bound = cx.update(|_, cx| {
+        cx.key_bindings().borrow().bindings().any(|b| keys(b) == want && b.predicate().is_some() && b.action().name().ends_with("ToggleZenMode"))
+    });
+    assert!(bound, "the extension's binding is in the keymap");
+    open(&wb, cx, SIDE);
+    render(&wb, cx, SIDE, &column([button("side", "Side")]));
+    open(&wb, cx, EDITOR);
+    render(&wb, cx, EDITOR, &column([button("board", "Board")]));
+    let zen = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.zen_for_test());
+
+    wb.update_in(cx, |wb, window, cx| window.focus(&gpui::Focusable::focus_handle(wb, cx)));
+    press(cx, "secondary-shift-alt-r");
+    assert!(!zen(cx), "outside any view");
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(SIDE, window, cx));
+    assert_eq!(focused(&wb, cx, SIDE).as_deref(), Some("side"));
+    press(cx, "secondary-shift-alt-r");
+    assert!(!zen(cx), "in another view");
+    wb.update_in(cx, |wb, window, cx| wb.focus_ext_view_for_test(EDITOR, window, cx));
+    assert_eq!(focused(&wb, cx, EDITOR).as_deref(), Some("board"));
+    press(cx, "secondary-shift-alt-r");
+    assert!(zen(cx), "in the view it names");
 }

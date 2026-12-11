@@ -552,6 +552,8 @@ pub(super) enum MenuCmd {
     Debug(debug::DebugMenuCmd),
     /// An option of an extension view's select (`ViewsState::choosing`).
     ExtViewChoice(usize),
+    /// A row action of an extension view's table (`ViewsState::row_menu`).
+    ExtViewRowAction(usize),
     /// An entry of a menu of the projects list (`RailState::menu_on` says on what).
     Rail(super::project_rail::rail_menu::RailCmd),
 }

@@ -7,7 +7,7 @@ fn text(t: &str) -> Node {
 }
 
 fn button(key: &str, label: &str) -> Node {
-    Node::new(Element::Button { label: label.into(), icon: None, tone: Tone::Neutral, disabled: false }).key(key)
+    Node::new(Element::Button { label: label.into(), icon: None, tone: Tone::Neutral, disabled: false, hint: None, selected: false }).key(key)
 }
 
 fn column(children: impl IntoIterator<Item = Node>) -> Node {
@@ -23,7 +23,8 @@ fn item(key: &str, more: Option<&str>) -> Node {
 }
 
 fn input(key: &str, value: &str) -> Node {
-    Node::new(Element::TextInput { label: "Name".into(), placeholder: String::new(), value: value.into(), multiline: false, disabled: false }).key(key)
+    Node::new(Element::TextInput { label: "Name".into(), placeholder: String::new(), value: value.into(), multiline: false, disabled: false, hint: None })
+        .key(key)
 }
 
 /// A valid view with every element kind.
@@ -39,26 +40,40 @@ pub(crate) fn every_element() -> Node {
         ]),
         Node::new(Element::Image { source: ImageSource::Bytes(vec![0x89, b'P', b'N', b'G']), alt: "Logo".into() }),
         Node::new(Element::Image { source: ImageSource::Url(HttpsUrl::parse("https://api.vercel.com/a.png").unwrap()), alt: String::new() }),
-        Node::new(Element::Button { label: "Deploy".into(), icon: Some(icon("play")), tone: Tone::Accent, disabled: false }).key("deploy"),
+        Node::new(Element::Button {
+            label: "Deploy".into(),
+            icon: Some(icon("play")),
+            tone: Tone::Accent,
+            disabled: false,
+            hint: Some("Starts a deployment".into()),
+            selected: true,
+        })
+        .key("deploy"),
         input("name", "web"),
         Node::new(Element::CodeInput { label: "SQL".into(), placeholder: "SELECT …".into(), value: "SELECT\n  1".into(), disabled: false })
             .key("sql")
             .child(Node::new(Element::CodeSuggestions { items: vec![CodeSuggestion { label: "Orders".into(), insert_text: "\"Orders\"".into() }] })),
-        Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false }).key("preview"),
+        Node::new(Element::Checkbox { label: "Preview only".into(), checked: true, disabled: false, hint: None }).key("preview"),
         Node::new(Element::Select {
             label: "Region".into(),
             options: vec![Choice { key: "fra".into(), label: "Frankfurt".into() }, Choice { key: "iad".into(), label: "Virginia".into() }],
             selected: Some("fra".into()),
             disabled: false,
+            hint: Some("Where it runs".into()),
         })
         .key("region"),
         list("deploys", [text("one").key("1"), text("two").key("2")]),
         Node::new(Element::Tree { label: "Projects".into(), description: None, icon: None, more: Some(PageToken("p2".into())), selection: Selection::One })
             .key("projects")
             .children([item("web", Some("")).child(item("api", None)), item("docs", None)]),
-        Node::new(Element::Table { label: "Builds".into(), columns: vec!["Id".into(), "State".into()], selection: Selection::None })
-            .key("builds")
-            .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("b1").children([text("b1"), text("ok")])),
+        Node::new(Element::Table {
+            label: "Builds".into(),
+            columns: vec!["Id".into(), "State".into()],
+            selection: Selection::None,
+            row_actions: vec![Choice { key: "logs".into(), label: "Logs".into() }],
+        })
+        .key("builds")
+        .child(Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("b1").children([text("b1"), text("ok")])),
         Node::new(Element::Progress { label: "Uploading".into(), percent: Some(40) }),
         Node::new(Element::Markdown { source: "# Notes\n\n- one\n".into() }),
         Node::new(Element::Code { source: "fn main() {}\n".into(), language: Some("rust".into()) }),
@@ -163,6 +178,8 @@ fn events_and_patches_round_trip() {
         Event::Select { path: vec!["deploys".into()], rows: vec!["1".into(), "2".into()] },
         Event::Expand { path: vec!["projects".into()], item: Some("web".into()), page: PageToken(String::new()) },
         Event::Link { path: vec!["dash".into()] },
+        Event::RowAction { path: vec!["grid".into()], action: "inspect".into(), rows: vec!["7".into()] },
+        Event::Cancel { path: Vec::new() },
     ];
     for event in events {
         assert_eq!(Event::from_json(&event.to_json()).unwrap(), event);
@@ -225,8 +242,9 @@ fn every_rule_is_refused_with_its_message() {
     refused(el(Element::KeyValue { pairs: vec![Pair { name: "n".into(), value: "v".into() }; limits::UI_CHOICES + 1] }), "pairs; the limit is 256");
     refused(el(Element::Link { label: "L".into(), url: None }), "a link needs a key");
 
-    let select =
-        |options: Vec<Choice>, selected: Option<&str>| el(Element::Select { label: "S".into(), options, selected: selected.map(Key::from), disabled: false });
+    let select = |options: Vec<Choice>, selected: Option<&str>| {
+        el(Element::Select { label: "S".into(), options, selected: selected.map(Key::from), disabled: false, hint: None })
+    };
     let choice = |k: &str| Choice { key: k.into(), label: k.into() };
     let keyed = |mut v: Node| {
         v.children[0].key = Some("s".into());
@@ -246,8 +264,9 @@ fn every_rule_is_refused_with_its_message() {
     refused(list("l", [text("row")]), "every row of a list needs a key");
     refused(list("l", (0..=limits::UI_ROWS_PER_PAGE).map(|i| text("r").key(i.to_string().as_str()))), "has 10001 rows; a list takes at most 10000: show fewer");
 
-    let table =
-        |columns: Vec<String>, rows: Vec<Node>| Node::new(Element::Table { label: "T".into(), columns, selection: Selection::None }).key("t").children(rows);
+    let table = |columns: Vec<String>, rows: Vec<Node>| {
+        Node::new(Element::Table { label: "T".into(), columns, selection: Selection::None, row_actions: Vec::new() }).key("t").children(rows)
+    };
     let row = |cells: usize| Node::new(Element::Row { gap: Space(0), pad: Space(0) }).key("r").children((0..cells).map(|_| text("c")));
     refused(table(vec!["A".into()], vec![row(2)]), "row 0 has 2 cells for 1 columns");
     refused(table(vec!["A".into()], vec![text("x").key("r")]), "row 0 is a text");
@@ -416,7 +435,7 @@ fn input_state_survives_renders_and_goes_with_its_element() {
     assert_eq!(state.get(&path("name")).unwrap().text, "api");
 
     // Gone, or a different kind under the same key: the entry is dropped.
-    let v4 = column([Node::new(Element::Checkbox { label: "C".into(), checked: true, disabled: false }).key("name")]);
+    let v4 = column([Node::new(Element::Checkbox { label: "C".into(), checked: true, disabled: false, hint: None }).key("name")]);
     state.sync(Some(&v3), &v4);
     assert_eq!(state.len(), 1);
     assert!(state.get(&path("l")).is_none());
@@ -444,7 +463,7 @@ fn tree_state_follows_its_items() {
     // The select's choice resets when its option disappears.
     let select = |opts: &[&str]| {
         let options = opts.iter().map(|k| Choice { key: (*k).into(), label: (*k).into() }).collect();
-        Node::new(Element::Select { label: "S".into(), options, selected: Some("x".into()), disabled: false }).key("s")
+        Node::new(Element::Select { label: "S".into(), options, selected: Some("x".into()), disabled: false, hint: None }).key("s")
     };
     let mut state = State::new();
     state.sync(None, &select(&["x", "y"]));
@@ -481,4 +500,42 @@ fn every_element_has_a_role_and_label() {
     assert_eq!(danger.access(&[]).role, Role::Alert);
     let long = text(&"é".repeat(400)).access(&[Kind::List]).label;
     assert_eq!(long.chars().count(), limits::UI_LABEL_LEN + 1);
+}
+
+#[test]
+fn validation_refuses_a_long_hint_and_duplicate_row_action_keys() {
+    let hint = |h: &str| {
+        column([
+            Node::new(Element::Button { label: "B".into(), icon: None, tone: Tone::Neutral, disabled: false, hint: Some(h.into()), selected: false }).key("b")
+        ])
+    };
+    validate(&hint(&"h".repeat(limits::UI_HINT_LEN))).unwrap();
+    refused(hint(&"h".repeat(limits::UI_HINT_LEN + 1)), "the hint is longer than 300 characters");
+    refused(hint("a\u{200b}b"), "the hint contains the invisible or control character U+200B");
+    let on = |e: Element| column([Node::new(e).key("k")]);
+    let long = "h".repeat(limits::UI_HINT_LEN + 1);
+    refused(
+        on(Element::TextInput {
+            label: "T".into(),
+            placeholder: String::new(),
+            value: String::new(),
+            multiline: false,
+            disabled: false,
+            hint: Some(long.clone()),
+        }),
+        "the hint is longer",
+    );
+    refused(on(Element::Checkbox { label: "C".into(), checked: false, disabled: false, hint: Some(long.clone()) }), "the hint is longer");
+    refused(on(Element::Select { label: "S".into(), options: Vec::new(), selected: None, disabled: false, hint: Some(long) }), "the hint is longer");
+
+    let choice = |k: &str| Choice { key: k.into(), label: k.into() };
+    let table = |actions: Vec<Choice>| {
+        column([Node::new(Element::Table { label: "T".into(), columns: vec!["A".into()], selection: Selection::None, row_actions: actions }).key("t")])
+    };
+    validate(&table(vec![choice("a"), choice("b")])).unwrap();
+    refused(table(vec![choice("a"), choice("a")]), "the row action key 'a' is used twice");
+    refused(table(vec![choice("")]), "a row action key is empty");
+    refused(table(vec![Choice { key: "a".into(), label: " ".into() }]), "a row action label is empty");
+    let many: Vec<Choice> = (0..=limits::UI_ROW_ACTIONS).map(|i| choice(&format!("k{i}"))).collect();
+    refused(table(many), "has 21 row actions; the limit is 20");
 }

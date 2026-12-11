@@ -5,7 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.15.1] - Unreleased
+## [0.15.1] - 2026-12-11
+
+### Added
+
+- Extensions: Extension API 1.4 (`codeyard:api@1.4.0`), additions only: a `hint` on `button`, `text-input`, `checkbox` and `select`, a `selected` button, `row-actions` on `table` with the `row-action` event, and the `cancel` event for Escape (sent only to extensions built for API 1.4 or later, so not yet to TypeScript extensions, whose toolchain builds against API 1.1). An extension that uses nothing new still needs only the API it needed before. A property is refused by an older Codeyard, so extensions that support both check `api_version` first; the test host's `api_version(…)` imitates an older one. The TypeScript `ViewEvent` type has `row-action` and `cancel`.
+- Extensions: a key binding can target one extension view with `when = "view == '<extension id>.<view id>'"`; it holds while the keyboard is anywhere in that view, text inputs and tables included. A manifest that uses it needs API 1.4.
+- Extension views: tables work like desktop tables. Cmd/Ctrl+C copies the selected rows as shown, with a header row, as tab-separated text; Cmd/Ctrl+A selects every row and Shift+click selects a range in a multi-select table; a right click, Shift+F10 or the Menu key opens a row's actions when the extension offers some.
+- Extension views: a control can carry a hint, shown as its tooltip and read as its help by screen readers.
+- Database Manager: discarding staged changes or a row draft asks first, so nothing typed is lost by one click.
+- Database Manager: with row edits on, the Data toolbar has **Add Row…**, **Edit Row…** and **Delete Row**, and right-clicking a row (or Shift+F10) offers **Inspect Row**, **Copy Row**, **Edit Row…** and **Delete Row** (with several rows selected, **Copy Rows**). Read-only, the toolbar says how to turn row edits on.
+- Database Manager: key bindings while the keyboard is in the view: *Cmd+Option+Shift+T* (Ctrl+Alt+Shift+T) opens a query tab, *…+W* closes it (a tab with SQL asks first), *…+R* refreshes the connection and *…+Enter* opens the review of staged changes and, in the review, applies them after the confirmation. *Esc* cancels the running query. Each is also a palette command.
+- Database Manager: an empty table, schema or result says so, and a failed load says why with **Retry**, which also works while changes are staged.
+
+### Changed
+
+- Extension views: the keyboard focus ring is 2 px everywhere, and an accent button gets a doubled ring that reads on its fill; a control that becomes disabled while it has the keyboard keeps it (Tab still skips it), and when the focused control goes away the keyboard stays in the view, so its key bindings and Escape keep working. Every control reserves the ring's 2 px.
+- Extension views: a select opens from the keyboard with Space or Enter, Up and Down move in its menu, Enter chooses and Escape closes it.
+- Extension views: badge text is at least 11 px; tables tell screen readers their row and column counts and each cell's header; a success message is announced.
+- Database Manager: while changes are staged, a banner says so and says why other actions wait (review, apply or discard first). The review of staged changes is a table of plain rows: the action, the row's key and each change from old to new value.
+- Database Manager: busy shows only while something runs, not while a picker waits for you; an error stays until **Dismiss** or the next request to the database and replaces an earlier success line, and a running query shows **Cancelling…** after Esc. In grids, SQL NULL shows as a muted `NULL` and an empty text as `‹empty›`, so the two never look alike.
+- Database Manager: one **Close Tab** button closes the active query tab, and a full tab bar says why no more tabs open. Past six saved connections, the landing shows **N more · Browse saved connections…**. Connection prompts show an example (`user@db.example.com:5432 sales`) and, when an answer is refused, the reason with the answer to fix (without its password). One name per thing: changes (never edits), connections, and one label per row action in the toolbar, the row menu and **Data Actions**.
+- Database Manager 0.94.0 needs Extension API 1.4 (Codeyard 0.15.1).
+
+### Fixed
+
+- Database Manager on Linux and Windows: Ctrl+R in a database tab refreshes it again instead of opening the project switcher (both use Ctrl+R there; on macOS they are ⌘R and ⌃R).
 
 ### Fixed
 

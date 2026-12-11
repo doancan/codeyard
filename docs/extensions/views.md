@@ -48,7 +48,7 @@ open view closes when it turns false. The keys describe what the window shows:
 | `panel` | the bottom panel is open |
 | `workspace.trusted` | every folder of the window is trusted |
 
-`ext.<key>` is always false in this version. A sidebar view replaces the view that was in the side bar, so
+`ext.<key>` is always false in this version, and so is `view`, which only key bindings use ([keybindings](reference/contributions.md#keybindings)). A sidebar view replaces the view that was in the side bar, so
 `when = "file-tree"` on a sidebar view closes it as soon as it opens.
 
 ## Draw it
