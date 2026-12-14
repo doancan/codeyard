@@ -30,6 +30,8 @@ pub(crate) mod rail_groups;
 pub(super) use rail_folders::FolderPick;
 #[path = "rail_menu.rs"]
 pub(super) mod rail_menu;
+#[path = "rail_recent.rs"]
+pub(in crate::workbench) mod rail_recent;
 #[path = "rail_view.rs"]
 mod rail_view;
 #[cfg(test)]
@@ -171,6 +173,8 @@ pub(super) struct RailState {
     scroll: gpui::ScrollHandle,
     /// What the open menu of the list acts on, and where it opened (its submenus open there too).
     menu_on: Option<(rail_menu::RailItem, gpui::Point<gpui::Pixels>)>,
+    /// The folders the *Recent Projects ▸* submenu offered when it opened (`RailCmd::OpenRecent` picks one of them).
+    recent_offered: Vec<state::RecentWorkspace>,
     /// The list's left edge is being dragged (`rail_drag`).
     resizing: bool,
     /// The project window this one was opened from as a new project of its group, until it holds a folder: a connection that

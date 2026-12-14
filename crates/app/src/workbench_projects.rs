@@ -104,7 +104,7 @@ fn write_projects(projects: &[Project]) -> String {
 }
 
 /// Short relative time: "now", "5m", "3h", "4d", "2mo" (same format as Timeline and the graph).
-fn ago(now_ms: i64, ms: i64) -> String {
+pub(super) fn ago(now_ms: i64, ms: i64) -> String {
     let secs = ((now_ms - ms) / 1000).max(0);
     crate::git::short_ago(&crate::git::relative_time(secs))
 }

@@ -643,6 +643,15 @@ impl Snapshot {
                 input.set_active_descendant(o);
             }
             let mut list = list_nodes(&pk.list, &pk.label, PICK_OPTION, pk.checked.as_deref(), &mut nodes);
+            // A section's heading is read as a label over the rows it names, never as an option to choose.
+            for (_, node) in nodes.iter_mut().filter(|(id, _)| pk.headings.iter().any(|h| id.0 == PICK_OPTION + *h as u64)) {
+                let mut heading = Node::new(Role::Label);
+                heading.set_label(node.label().unwrap_or_default().to_string());
+                if let Some(b) = node.bounds() {
+                    heading.set_bounds(b);
+                }
+                *node = heading;
+            }
             if let Some(empty) = &pk.empty {
                 list.set_description(empty.clone());
             }

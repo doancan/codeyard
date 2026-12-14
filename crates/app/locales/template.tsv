@@ -155,6 +155,7 @@ Agents: Resume Session…
 Agents: Session Actions…	
 All	
 All Branches	
+All Recent Projects…	
 All conflicts are resolved	
 All data in these volumes will be permanently deleted.	
 All differences	
@@ -1972,6 +1973,7 @@ Import…
 In Privacy & Security, press + and add Codeyard, then turn it on.	
 In the file tree, type to jump to a name; ⇧→ opens everything inside a folder, ⇧← closes it.	
 In the secondary side bar: {}	
+In {}	
 Inbound foreign key	
 Incoming	
 Incomplete metadata	
@@ -3122,6 +3124,7 @@ Recent
 Recent Projects	
 Recent denials	
 Recent messages copied.	
+Recent on {}	
 Reconnect	
 Reconnect All on {}	
 Reconnect to {}	
@@ -5484,6 +5487,7 @@ your words
 {} (exited)	
 {} (managed)	
 {} (modified)	
+{} (not connected)	
 {} (not verified by a registry)	
 {} (previous settings kept)	
 {} (saved {}) ↔ editor	

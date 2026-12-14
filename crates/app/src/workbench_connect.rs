@@ -42,20 +42,21 @@ impl Workbench {
             }
             return;
         }
+        let workspace_file = r.host.is_none() && crate::workspace_file::is_workspace_file(&r.path);
+        // A folder (or workspace file) of this computer that was deleted or moved is not opened: this window asks whether to
+        // remove it from the list, before any window is opened for it.
+        if r.host.is_none() && workspace_file && !std::path::Path::new(&r.path).is_file() {
+            return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
+        }
+        if r.host.is_none() && !workspace_file && !std::path::Path::new(&r.path).is_dir() {
+            return self.ask_forget_unreachable(r, crate::i18n::t("The folder no longer exists on this computer.").into(), window, cx);
+        }
         let again = r.clone();
         if self.open_as_new_project(window, cx, move |wb, window, cx| wb.open_recent(again, window, cx)) {
             return;
         }
         match r.host.clone() {
             None => {
-                let workspace_file = crate::workspace_file::is_workspace_file(&r.path);
-                // If the folder (or workspace file) was deleted or moved, don't open it; ask whether to remove it from the list.
-                if workspace_file && !std::path::Path::new(&r.path).is_file() {
-                    return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
-                }
-                if !workspace_file && !std::path::Path::new(&r.path).is_dir() {
-                    return self.ask_forget_unreachable(r, crate::i18n::t("The folder no longer exists on this computer.").into(), window, cx);
-                }
                 if self.remote.host.is_remote() {
                     self.disconnect(cx);
                     if self.remote.host.is_remote() {

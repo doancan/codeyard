@@ -119,6 +119,12 @@ pub(in crate::workbench) enum RailCmd {
     ReconnectAll,
     ConnectSsh,
     CloneRepo,
+    /// Opens the folders opened before that are not open now (`rail_recent`).
+    RecentProjects,
+    /// The `n`th folder the *Recent Projects ▸* submenu offered when it opened.
+    OpenRecent(usize),
+    /// The project switcher, with every recent folder.
+    AllRecent,
     /// Opens the three modes.
     Notifications,
     Mode(NotifyMode),
@@ -152,6 +158,7 @@ impl RailCmd {
             (Reconnect | ReconnectAll, _) => Box::new(super::super::ReconnectHost),
             (ConnectSsh, _) => Box::new(super::super::ConnectToSshHost),
             (CloneRepo, _) => Box::new(CloneRepository),
+            (RecentProjects | OpenRecent(_) | AllRecent, _) => Box::new(super::super::SwitchProject),
             (Notifications | Mode(_), _) => Box::new(ProjectNotifications),
             (ReopenLast, _) => Box::new(ReopenLastProjects),
             (FoldAll, _) => Box::new(FoldAllProjectGroups),
@@ -235,13 +242,15 @@ pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, 
         .collect()
 }
 
-/// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
-pub(in crate::workbench) fn plus_menu(host: Option<&str>) -> Vec<(MenuItem, RailCmd)> {
+/// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first; then the
+/// folders opened before (*Recent Projects ▸*, dimmed when `recents` is false: every one of them is open now).
+pub(in crate::workbench) fn plus_menu(host: Option<&str>, recents: bool) -> Vec<(MenuItem, RailCmd)> {
     host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost))
         .into_iter()
         .chain([
             (MenuItem::new(t("Open Folder…")), RailCmd::OpenFolder),
-            (MenuItem::new(t("Connect to SSH Host…")), RailCmd::ConnectSsh),
+            (submenu(t("Recent Projects")).enabled(recents), RailCmd::RecentProjects),
+            (MenuItem::new(t("Connect to SSH Host…")).separator(), RailCmd::ConnectSsh),
             (MenuItem::new(t("Clone Git Repository…")), RailCmd::CloneRepo),
         ])
         .collect()
@@ -591,6 +600,17 @@ impl Workbench {
                 let now = cx.global::<crate::settings::Settings>().terminal_system_notifications;
                 self.show_rail_menu(mode_choices(now), on, at, window, cx);
             }
+            RailCmd::RecentProjects => {
+                let (entries, offered) = self.recent_submenu(window, cx);
+                self.show_rail_menu(entries, on, at, window, cx);
+                self.chrome.rail.recent_offered = offered;
+            }
+            RailCmd::OpenRecent(i) => {
+                if let Some(recent) = self.chrome.rail.recent_offered.get(i).cloned() {
+                    self.open_recent(recent, window, cx);
+                }
+            }
+            RailCmd::AllRecent => self.show_project_switcher(window, cx),
             RailCmd::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
         }
     }

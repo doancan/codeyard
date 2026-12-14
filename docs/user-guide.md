@@ -2490,7 +2490,7 @@ a folder, closes again and the project you came from is back.
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
 - The list's header has *New Group…* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
-  SSH host, then *Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
+  SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
   `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row (or *File ▸ Close Project*, *Shift+Cmd+W*)
   closes that project where it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
@@ -2498,7 +2498,16 @@ a folder, closes again and the project you came from is back.
   Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
   that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
   host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
-  its own in this window's list, on the same host, with a terminal.
+  its own in this window's list, on the same host, with a terminal. Before you type, the picker lists that host's recent folders
+  first (*Recent on mess-d*, at most five, with how long ago each was opened; one marked *open* is shown where it is), the
+  cursor on the first: Enter opens it. Typing anything hides them.
+- **A folder you opened before.** *+ ▸ Recent Projects ▸* lists up to twelve recent folders that are not open in any window:
+  this computer's first, then one group per SSH host (in the order of its newest folder, *box (not connected)* when no
+  project is connected to it), pinned folders first in each group. Each row shows the folder's name and, dimmed, where it is.
+  Picking one opens it as a project of its own in this list, connecting to its host first if needed; a folder that no longer
+  exists asks whether to remove it from Recent. *All Recent Projects…* (*Ctrl+R*) opens the project switcher with every
+  recent folder. When every recent folder is open, *Recent Projects* is dimmed. From the palette, *Projects: Switch
+  Project… (Open Recent)* does the same.
 - Right-click a row or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not

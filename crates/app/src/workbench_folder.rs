@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
 
+use super::project_rail::rail_recent::parent_shown;
 use super::{Notice, NoticeSource, Overlay, OverlayKind, Workbench};
-use crate::picker::{Pick, PickItem, Picker, Source as PickSource};
+use crate::picker::{DirRecents, Pick, PickItem, Picker, RecentDir, Source as PickSource};
 use crate::ui;
 use host::Host;
 
@@ -101,18 +102,54 @@ impl Workbench {
         let last = self.conn_alias().and_then(|alias| cx.try_global::<LastBrowsed>().and_then(|l| l.0.get(&alias).cloned()));
         let start = picker_start(last.as_deref(), self.root(cx).as_deref(), &self.remote.host.info().home);
         let message = crate::i18n::tf("Open a folder on {}", &[&self.remote.host.label()]);
+        // A folder for a project of its own (*Open Folder on <host>…*): the host's recent folders come first.
+        let recents = match self.conn_alias().filter(|_| new_project) {
+            Some(alias) => self.host_recent_folders(&alias, window, cx),
+            None => Vec::new(),
+        };
+        let offered = Self::recent_dirs(&recents, &start);
         let picker = cx.new(|cx| {
-            Picker::new(
+            let picker = Picker::new(
                 vec![PickSource::Dirs { items: Vec::new(), status: crate::i18n::t("Loading…").into() }],
                 crate::i18n::t("Path of the folder (~ is your home folder)"),
                 &start,
                 None,
                 cx,
             )
-            .with_message(message)
+            .with_message(message);
+            match offered {
+                Some(offered) => picker.with_dir_recents(offered),
+                None => picker,
+            }
         });
-        self.show_overlay(picker, OverlayKind::RemoteFolder { dir: String::new(), names: Vec::new(), new_project }, window, cx);
+        let recents = recents.into_iter().map(|(r, _)| r).collect();
+        self.show_overlay(picker, OverlayKind::RemoteFolder { dir: String::new(), names: Vec::new(), new_project, recents }, window, cx);
         self.list_remote_dirs(start, cx);
+    }
+
+    /// The picker's *Recent on <host>* rows (none when the host has no recent folder): the name, its parent and how long ago it
+    /// was opened, and whether it is open now.
+    fn recent_dirs(recents: &[(state::RecentWorkspace, bool)], start: &str) -> Option<DirRecents> {
+        let (first, _) = recents.first()?;
+        let alias = first.host.clone().unwrap_or_default();
+        let now = state::now_ms();
+        let items = recents
+            .iter()
+            .map(|(r, open)| RecentDir {
+                item: PickItem {
+                    label: ui::file_name(&r.path).to_string().into(),
+                    detail: Some(format!("{} · {}", parent_shown(&r.path, &str::to_string), super::projects::ago(now, r.last_opened_at)).into()),
+                    keys: None,
+                },
+                tag: open.then(|| crate::i18n::t("open").into()),
+            })
+            .collect();
+        Some(DirRecents {
+            query: start.to_string(),
+            title: crate::i18n::tf("Recent on {}", &[&alias]).into(),
+            list_title: crate::i18n::tf("In {}", &[&start]).into(),
+            items,
+        })
     }
 
     /// List the typed path's subfolders after a 100 ms pause, not per keystroke;
@@ -146,7 +183,7 @@ impl Workbench {
     /// Picker events. `true`: handled.
     pub(super) fn on_folder_event(&mut self, event: &crate::picker::PickerEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         use crate::picker::PickerEvent;
-        let Some(Overlay { kind: OverlayKind::RemoteFolder { dir, names, new_project }, picker, .. }) = &self.overlay else { return false };
+        let Some(Overlay { kind: OverlayKind::RemoteFolder { dir, names, new_project, recents }, picker, .. }) = &self.overlay else { return false };
         match event {
             PickerEvent::Query(q) => {
                 let q = q.clone();
@@ -171,6 +208,14 @@ impl Workbench {
                     self.open_picked(format!("{dir}{name}"), new_project, window, cx);
                 }
             }
+            // A recent folder: the way the switcher opens one (shown where it is if open, else a project of its own).
+            PickerEvent::Confirm(Pick::Recent(index)) => {
+                let Some(recent) = recents.get(*index).cloned() else { return true };
+                self.remember_browsed(&recent.path, cx);
+                self.chrome.rail.opened_by = None;
+                self.close_overlay(window, cx);
+                self.open_recent(recent, window, cx);
+            }
             PickerEvent::Confirm(Pick::Input) => {
                 let (typed, new_project) = (picker.read(cx).query().to_string(), *new_project);
                 self.open_picked(typed, new_project, window, cx);
@@ -188,13 +233,18 @@ impl Workbench {
     /// Open `path` from the picker: the next picker on this host starts at its parent (its siblings one step away).
     fn open_picked(&mut self, path: String, new_project: bool, window: &mut Window, cx: &mut Context<Self>) {
         let full = normalize(&path, &self.remote.host.info().home);
+        self.remember_browsed(&full, cx);
+        self.chrome.rail.opened_by = None;
+        self.close_overlay(window, cx);
+        self.open_remote_path(path, new_project, window, cx);
+    }
+
+    /// The next folder picker on this host starts at the parent of `full`, the folder opened (its siblings one step away).
+    fn remember_browsed(&mut self, full: &str, cx: &mut Context<Self>) {
         let parent = full.rsplit_once('/').map(|(up, _)| if up.is_empty() { "/".to_string() } else { up.to_string() });
         if let (Some(alias), Some(parent)) = (self.conn_alias(), parent) {
             cx.default_global::<LastBrowsed>().0.insert(alias, parent);
         }
-        self.chrome.rail.opened_by = None;
-        self.close_overlay(window, cx);
-        self.open_remote_path(path, new_project, window, cx);
     }
 
     /// Validate the typed path (is it a folder, is it readable) and make it the root.

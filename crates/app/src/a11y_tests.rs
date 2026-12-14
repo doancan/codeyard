@@ -159,6 +159,7 @@ fn picker_is_a_combo_box_whose_active_descendant_is_the_selected_row() {
         message: None,
         query: ">sav".into(),
         list: list(&["File: Save", "File: Save As…"], 1),
+        headings: Vec::new(),
         checked: None,
         empty: None,
         bounds: None,

@@ -991,8 +991,9 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Host(None), host_menu(&None, &folders, 0)),
         (RailItem::Host(Some("box".into())), host_menu(&Some("box".into()), &folders, 2)),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), link: Some(Link::Lost("x".into())), ..p.clone() }, &folders)),
-        (RailItem::Header, plus_menu(None)),
-        (RailItem::Header, plus_menu(Some("box"))),
+        (RailItem::Header, plus_menu(None, true)),
+        (RailItem::Header, plus_menu(Some("box"), false)),
+        (RailItem::Header, recent_submenu_for_test()),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), ..p.clone() }, &folders)),
         (RailItem::Header, more_menu()),
         (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
@@ -1008,7 +1009,7 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
             checked += 1;
         }
     }
-    assert!(checked >= 30, "{checked}");
+    assert!(checked >= 34, "{checked}");
 }
 
 /// The header (40 px) has New Folder, the "+" menu (Open Folder…, Connect to SSH Host…, Clone Git Repository…) and More
@@ -1031,7 +1032,7 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     let plus = visual.debug_bounds("project-rail-add").expect("drawn").center();
     visual.simulate_click(plus, gpui::Modifiers::none());
     visual.run_until_parked();
-    assert_eq!(menu_labels(w[0], cx), [t("Open Folder…"), t("Connect to SSH Host…"), t("Clone Git Repository…")]);
+    assert_eq!(menu_labels(w[0], cx), [t("Open Folder…"), t("Recent Projects"), t("Connect to SSH Host…"), t("Clone Git Repository…")]);
     visual.simulate_keystrokes("escape");
     let more = visual.debug_bounds("project-rail-more").expect("drawn").center();
     visual.simulate_click(more, gpui::Modifiers::none());
@@ -1314,6 +1315,17 @@ fn connect_to_ssh_host_lists_only_ssh(cx: &mut TestAppContext) {
     assert!(l.iter().any(|l| l == t("Open Folder…")), "⌃R keeps everything: {l:?}");
 }
 
+/// The *Recent Projects ▸* submenu with a folder of this computer and one of a host that is not connected.
+fn recent_submenu_for_test() -> Vec<(crate::menu::MenuItem, RailCmd)> {
+    use super::rail_recent::{Offer, recent_entries, recent_menu};
+    let recent = [
+        state::RecentWorkspace { host: None, path: "/a/b".into(), last_opened_at: 2 },
+        state::RecentWorkspace { host: Some("box".into()), path: "/srv/c".into(), last_opened_at: 1 },
+    ];
+    let lines = recent_menu(&Offer { recent: &recent, pinned: &[], open: &[], live: &[], docker_enabled: true });
+    recent_entries(&lines, &|p: &str| p.to_string(), None).0
+}
+
 fn ids(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> Vec<gpui::WindowId> {
     w.update(cx, |wb, window, cx| wb.rail_project_ids_for_test(window, cx)).unwrap()
 }
@@ -1546,8 +1558,8 @@ fn open_folder_on_host_opens_a_sibling_on_the_same_host_in_this_list(cx: &mut Te
         std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
     }
     cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
-    assert!(!plus_menu(None).iter().any(|(_, cmd)| *cmd == RailCmd::OpenFolderOnHost), "a local project's + has no host entry");
-    assert_eq!(plus_menu(Some(alias))[0].0.label, tf("Open Folder on {}…", &[&alias]));
+    assert!(!plus_menu(None, true).iter().any(|(_, cmd)| *cmd == RailCmd::OpenFolderOnHost), "a local project's + has no host entry");
+    assert_eq!(plus_menu(Some(alias), true)[0].0.label, tf("Open Folder on {}…", &[&alias]));
     let first = window_on(cx, alias, &format!("{base}/mess"));
     let mut visual = VisualTestContext::from_window(first.into(), cx);
     let query = |cx: &mut VisualTestContext| first.read_with(cx, |wb, cx| wb.overlay_query(cx)).unwrap();
@@ -1771,4 +1783,150 @@ fn a_saved_project_is_listed_by_its_saved_name(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
     assert_eq!(name, "ERP");
+}
+
+/// The "+" menu: the two ways to open a folder, then *Recent Projects ▸*, a line, then the ways to get one from elsewhere.
+/// With nothing left to offer (every recent folder is open) *Recent Projects* is dimmed.
+#[test]
+fn plus_menu_offers_recent_projects_and_dims_it_when_nothing_is_left() {
+    let labels = |menu: &[(crate::menu::MenuItem, RailCmd)]| menu.iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>();
+    let menu = plus_menu(Some("mess-d"), true);
+    assert_eq!(
+        labels(&menu),
+        [
+            tf("Open Folder on {}…", &[&"mess-d"]),
+            t("Open Folder…").into(),
+            t("Recent Projects").into(),
+            t("Connect to SSH Host…").into(),
+            t("Clone Git Repository…").into()
+        ]
+    );
+    let recent = &menu[2].0;
+    assert!(recent.submenu && recent.enabled);
+    assert_eq!(menu[2].1, RailCmd::RecentProjects);
+    assert_eq!(menu.iter().map(|(i, _)| i.separator).collect::<Vec<_>>(), [false, false, false, true, false]);
+    let none_left = plus_menu(None, false);
+    assert!(!none_left.iter().find(|(_, cmd)| *cmd == RailCmd::RecentProjects).expect("still listed").0.enabled, "dimmed");
+}
+
+/// The folders opened before, from the "+" menu: *Recent Projects ▸* opens at the same place with the ones not open now
+/// (this window's own folder left out), grouped under this computer; one picked opens as a project of its own in this list
+/// through the switcher's way (`open_recent`), and is not offered again. A folder that is gone asks to remove it from Recent
+/// here, opening no window; *All Recent Projects…* opens the switcher.
+#[gpui::test]
+fn recent_projects_open_a_closed_folder_as_a_project_of_this_list(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["recent-here"]);
+    let w = w[0];
+    let here = w.read_with(cx, |wb, cx| wb.root(cx)).unwrap().expect("a folder");
+    let other = ui::local_path(&crate::qa_workbench_tests::project("recent-other"));
+    let gone = ui::local_path(&crate::qa_workbench_tests::fresh("recent-gone")) + "/gone";
+    w.update(cx, |wb, _, _| {
+        let state = wb.persist.state.as_ref().expect("a store");
+        state.record_workspace(None, &gone).unwrap();
+        state.record_workspace(None, &other).unwrap();
+    })
+    .unwrap();
+    let open_submenu = |cx: &mut TestAppContext| {
+        w.update(cx, |wb, window, cx| {
+            wb.chrome.rail.menu_on = Some((RailItem::Header, gpui::point(px(10.), px(10.))));
+            wb.run_rail_menu(RailCmd::RecentProjects, window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let choose = |cx: &mut TestAppContext, label: &str| {
+        w.update(cx, |wb, _, cx| {
+            let menu = wb.menu.as_ref().expect("the submenu").menu.clone();
+            let ix = menu.read(cx).labels().iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", menu.read(cx).labels()));
+            menu.update(cx, |m, cx| m.activate(ix, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    open_submenu(cx);
+    let name = |p: &str| ui::file_name(p).to_string();
+    assert_eq!(menu_labels(w, cx), [t("This computer").to_string(), name(&other), name(&gone), t("All Recent Projects…").to_string()]);
+    assert!(!menu_labels(w, cx).contains(&name(&here)), "this window's own folder is not offered");
+
+    choose(cx, &name(&gone));
+    assert!(cx.has_pending_prompt(), "asks whether to remove it from Recent");
+    let windows = |cx: &mut TestAppContext| cx.update(|cx| cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect::<Vec<_>>());
+    assert_eq!(windows(cx).len(), 1, "no window is opened for a folder that is gone");
+    cx.simulate_prompt_answer("Keep");
+    cx.run_until_parked();
+
+    open_submenu(cx);
+    choose(cx, &name(&other));
+    let all = windows(cx);
+    assert_eq!(all.len(), 2, "a project of its own");
+    let opened = all.into_iter().find(|v| *v != w).unwrap();
+    assert_eq!(opened.read_with(cx, |wb, cx| wb.root(cx)).unwrap(), Some(other.clone()));
+    assert_eq!(ids(w, cx), [w.window_id(), opened.window_id()], "in this window's list");
+
+    // Picked again from the first window: it is open now, so it is no longer offered.
+    open_submenu(cx);
+    assert!(!menu_labels(w, cx).contains(&name(&other)), "{:?}", menu_labels(w, cx));
+    choose(cx, t("All Recent Projects…"));
+    assert!(w.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().is_some(), "the switcher opens");
+}
+
+/// *Open Folder on mess-d…* with the path untouched lists mess-d's recent folders first (the open one marked), the cursor on
+/// the newest that is not open: Enter opens it as a project of its own in this list, over the same host, through
+/// `open_recent`. Picking the open one shows that project; typing a path hides them.
+#[gpui::test]
+fn open_folder_on_host_offers_that_hosts_recent_folders_first(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    // A host of this run alone: a new project window's store is shared with other tests and runs.
+    let alias = &*format!("mess-{}", std::process::id());
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-recents"));
+    for d in ["mess", "erp", "hr"] {
+        std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
+    }
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    let first = window_on(cx, alias, &format!("{base}/mess"));
+    first
+        .update(cx, |wb, _, _| {
+            let state = wb.persist.state.as_ref().expect("a store");
+            state.record_workspace(Some(alias), &format!("{base}/hr")).unwrap();
+            state.record_workspace(Some(alias), &format!("{base}/erp")).unwrap();
+            state.record_workspace(None, &format!("{base}/hr")).unwrap();
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    first.update(&mut visual, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).unwrap();
+    visual.run_until_parked();
+    let labels = first.read_with(&visual, |wb, cx| wb.overlay_labels(cx)).unwrap().expect("the picker");
+    let start = format!("{base}/");
+    assert_eq!(labels[..5], [tf("Recent on {}", &[&alias]), "erp".into(), "hr".into(), "mess".into(), tf("In {}", &[&start])], "{labels:?}");
+    let read = first.update(&mut visual, |wb, window, cx| wb.overlay.as_ref().unwrap().picker.read(cx).a11y_view(8, window)).unwrap();
+    assert!(read.rows[3].1.as_deref().is_some_and(|d| d.ends_with(&format!(" · {}", t("open")))), "the open one says so: {:?}", read.rows);
+    assert_eq!(read.selected, Some(1), "the cursor is on the newest that is not open");
+
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let windows: Vec<_> = visual.update(|_, cx| cx.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    assert_eq!(windows.len(), 2, "a project of its own");
+    let erp = windows.into_iter().find(|w| *w != first).unwrap();
+    assert_eq!(erp.read_with(&visual, |wb, cx| wb.workspace_key(cx)).unwrap(), Some((Some(alias.to_string()), format!("{base}/erp"))));
+    assert_eq!(ids(first, &mut visual), [first.window_id(), erp.window_id()], "in this window's list");
+    assert!(first.read_with(&visual, |wb, _| wb.overlay.is_none()).unwrap(), "the picker closed");
+
+    // From erp, mess is open: picking it shows that project, opening nothing. (Each test window has a store of its own; the
+    // app's windows share one.)
+    erp.update(&mut visual, |wb, window, cx| {
+        wb.persist.state.as_ref().expect("a store").record_workspace(Some(alias), &format!("{base}/mess")).unwrap();
+        wb.open_folder_on_host(&OpenFolderOnHost, window, cx);
+    })
+    .unwrap();
+    let mut on_erp = VisualTestContext::from_window(erp.into(), &visual);
+    on_erp.run_until_parked();
+    let read = erp.update(&mut on_erp, |wb, window, cx| wb.overlay.as_ref().unwrap().picker.read(cx).a11y_view(12, window)).unwrap();
+    let open = format!(" · {}", t("open"));
+    let mess = read.rows.iter().position(|(l, d)| l == "mess" && d.as_deref().is_some_and(|d| d.ends_with(&open)));
+    let mess = mess.unwrap_or_else(|| panic!("the open mess offered: {:?}", read.rows));
+    erp.update(&mut on_erp, |wb, _, cx| wb.overlay.as_ref().unwrap().picker.update(cx, |p, cx| p.a11y_choose(mess, true, cx))).unwrap();
+    on_erp.run_until_parked();
+    let count = on_erp.update(|_, cx| cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).count());
+    assert_eq!(count, 2, "nothing new opens");
+    assert_eq!(front(cx), Some(first.window_id()), "mess comes forward");
 }
