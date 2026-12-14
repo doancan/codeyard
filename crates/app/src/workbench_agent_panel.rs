@@ -1085,6 +1085,25 @@ impl Workbench {
         Some((term, agent))
     }
 
+    /// When this window's agent conversation was last written, its subagents' included (`Project::last_written`): what says
+    /// it works while its screen is still. `None` without a conversation of a CLI whose history is read here, or over SSH.
+    pub(super) fn agent_last_written(&self) -> Option<std::time::SystemTime> {
+        let state = &self.chrome.agents;
+        state.running.as_ref().filter(|run| run.conversation)?;
+        if self.remote.host.is_remote() {
+            return None;
+        }
+        state.project.as_ref()?.last_written(state.profile, state.mode, state.selected.as_deref()?)
+    }
+
+    /// The running agent conversation's transcript (tests).
+    #[cfg(test)]
+    pub(super) fn agent_transcript_for_test(&self) -> Option<std::path::PathBuf> {
+        let state = &self.chrome.agents;
+        let id = state.selected.as_deref()?;
+        Some(state.project.as_ref()?.watch_paths(state.profile, state.mode, Some(id))[1].1.clone())
+    }
+
     /// The ids of the sessions the Agents panel lists (tests).
     #[cfg(test)]
     pub(super) fn agent_session_ids_for_test(&self) -> Vec<String> {

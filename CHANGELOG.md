@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: saved groups that cannot be read are kept aside instead of being written over by the next change.
 - Projects: *Reconnect All* on a host reconnects the projects its menu counted (not those in groups of your own).
 - Projects: a row's or header's tooltip no longer shows over the list's open menu; an empty group's hint stays inside a narrow list.
+- Projects: a project counts as running only while something happens: a command that printed in the last 5 s (not one that is only alive, such as `sleep` or a waiting prompt), or the Agents panel's agent whose screen or conversation changed in the last 5 s, Claude Code subagents' conversations included.
 - Projects: *Go to Project* says a project is connecting or lost its connection instead of calling it idle or failed.
 - Projects: nothing in a row moves on hover or while a row is dragged over it; the name keeps its room on a narrow list; the `×` is a 22 px target.
 - Projects: a project saved with `~` or a trailing `/` in projects.jsonc keeps its saved name; the SSH folder picker matches the Turkish İ and ı; a lost connection's tooltip is not prefixed twice after a language change; the list's notices show at once.

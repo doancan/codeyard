@@ -366,6 +366,20 @@ impl Project {
         serde_json::json!({"autoMemoryDirectory": self.history(profile, mode).join("memory").to_string_lossy()})
     }
 
+    /// When Claude conversation `id` was last written: its transcript, or one of its subagents' (`<id>/subagents/*.jsonl`),
+    /// whichever is later. Subagents and background work can keep the screen still while these grow. `None` for another
+    /// CLI (its layout is not read here) or nothing written yet.
+    pub(super) fn last_written(&self, profile: u32, mode: HistoryMode, id: &str) -> Option<std::time::SystemTime> {
+        if self.provider != Provider::Claude || !valid_session_id(id) {
+            return None;
+        }
+        let history = self.history(profile, mode);
+        let modified = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok();
+        let subagents = fs::read_dir(history.join(id).join("subagents")).into_iter().flatten().flatten().map(|entry| entry.path());
+        let transcripts = subagents.filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"));
+        std::iter::once(history.join(format!("{id}.jsonl"))).chain(transcripts).filter_map(|path| modified(&path)).max()
+    }
+
     pub(super) fn has_session(&self, profile: u32, mode: HistoryMode, id: &str) -> bool {
         self.session_path(profile, mode, id).is_some()
     }
@@ -458,6 +472,35 @@ pub(super) fn short_title(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Claude conversation was last written when its own transcript or one of its subagents' (`<id>/subagents/*.jsonl`)
+    /// was; other files and other conversations do not count, and another CLI has none to read.
+    #[test]
+    fn a_claude_conversation_was_written_when_it_or_a_subagent_was() {
+        use std::time::{Duration, SystemTime};
+        let data = crate::qa_workbench_tests::fresh("claude-last-written");
+        let project = Project::new(&data, &data, Provider::Claude).expect("project");
+        project.prepare(0, HistoryMode::Private).expect("history");
+        let id = new_session_id().expect("id");
+        let history = project.history(0, HistoryMode::Private);
+        let old = SystemTime::now() - Duration::from_secs(600);
+        let write = |path: &Path, at: SystemTime| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "{}").unwrap();
+            fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        assert_eq!(project.last_written(0, HistoryMode::Private, &id), None, "nothing written yet");
+        write(&history.join(format!("{id}.jsonl")), old);
+        assert_eq!(project.last_written(0, HistoryMode::Private, &id), Some(old));
+        let recent = SystemTime::now() - Duration::from_secs(1);
+        write(&history.join(&id).join("subagents").join("agent-a1.jsonl"), recent);
+        write(&history.join(&id).join("subagents").join("agent-a1.meta.json"), SystemTime::now());
+        write(&history.join("other-session").join("subagents").join("agent-b.jsonl"), SystemTime::now());
+        assert_eq!(project.last_written(0, HistoryMode::Private, &id), Some(recent), "its subagent's transcript, nothing else");
+        assert_eq!(project.last_written(0, HistoryMode::Private, "../x"), None, "not a conversation id");
+        let codex = Project::new(&data, &data, Provider::Codex).expect("project");
+        assert_eq!(codex.last_written(0, HistoryMode::Private, &id), None);
+    }
 
     #[test]
     fn codex_handoff_copies_the_rollout_into_the_target_profile_only() {

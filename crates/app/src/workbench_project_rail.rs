@@ -124,6 +124,12 @@ impl gpui::Global for RailModel {}
 struct ScreenLimits(std::collections::HashMap<gpui::WindowId, agent_limits::Limit>);
 impl gpui::Global for ScreenLimits {}
 
+/// When each window's agent conversation was last written, its subagents' included, as the last look read it (a stat each
+/// second, never at a frame).
+#[derive(Default)]
+struct AgentWrites(std::collections::HashMap<gpui::WindowId, std::time::SystemTime>);
+impl gpui::Global for AgentWrites {}
+
 /// The project window on screen: the one in front, or the one that was last while the app is in the background. A new project
 /// takes its place; set when a window comes forward, so it is right even before the first tick.
 /// The projects shown, most recent first (*Go to Project…* offers the one before first, so Enter goes back).
@@ -300,8 +306,9 @@ impl Status {
     }
 }
 
-/// What the status reads from `term`. `launcher`: it is the agent launcher's session.
-fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
+/// What the status reads from `term`. `launcher`: it is the agent launcher's session; `written`: when its conversation was
+/// last written.
+fn snapshot(term: &TerminalView, launcher: bool, written: Option<std::time::SystemTime>) -> TermSnapshot {
     TermSnapshot {
         exited: term.has_exited(),
         exit_code: term.exit_code(),
@@ -309,6 +316,8 @@ fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
         unseen: term.unseen_finish(),
         activity: term.activity(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
+        // A clock set back reads as just now.
+        transcript_quiet_for: written.map(|at| at.elapsed().unwrap_or_default()),
     }
 }
 
@@ -658,6 +667,8 @@ impl Workbench {
     fn rail_project(&self, id: gpui::WindowId, cx: &App) -> Project {
         let launcher = self.agent_terminal();
         let summary = launcher.as_ref().and_then(|_| self.agent_summary());
+        // As the last look read it (`look_at_projects`).
+        let written = cx.try_global::<AgentWrites>().and_then(|w| w.0.get(&id).copied());
         let main = launcher.clone().or_else(|| self.terminals.first().cloned());
         let (limited, limit) = match &main {
             None => (false, None),
@@ -691,9 +702,9 @@ impl Workbench {
         let terms: Vec<TermSnapshot> = self
             .terminals
             .iter()
-            .map(|t| snapshot(t.read(cx), false))
-            .chain(moved.map(|t| snapshot(t.read(cx), false)))
-            .chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true)))
+            .map(|t| snapshot(t.read(cx), false, None))
+            .chain(moved.map(|t| snapshot(t.read(cx), false, None)))
+            .chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true, written)))
             .collect();
         let (status, urgent) = project_status(&terms, link.as_ref(), limited);
         let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
@@ -776,13 +787,17 @@ impl Workbench {
         self.load_projects_state(cx);
         let me = window.window_handle().window_id();
         let mut limits: std::collections::HashMap<gpui::WindowId, agent_limits::Limit> = std::collections::HashMap::new();
+        let mut writes: std::collections::HashMap<gpui::WindowId, std::time::SystemTime> = std::collections::HashMap::new();
         limits.extend(self.scan_limit(cx).map(|l| (me, l)));
+        writes.extend(self.agent_last_written().map(|at| (me, at)));
         for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).filter(|h| h.window_id() != me) {
-            if let Ok(Some(limit)) = handle.update(cx, |wb, _, cx| wb.scan_limit(cx)) {
-                limits.insert(handle.window_id(), limit);
+            if let Ok((limit, written)) = handle.update(cx, |wb, _, cx| (wb.scan_limit(cx), wb.agent_last_written())) {
+                limits.extend(limit.map(|limit| (handle.window_id(), limit)));
+                writes.extend(written.map(|at| (handle.window_id(), at)));
             }
         }
         cx.set_global(ScreenLimits(limits));
+        cx.set_global(AgentWrites(writes));
         saved_names(self.projects_path(), true, cx);
         let projects = self.read_windows(window, cx);
         keep_model(projects.clone(), cx);

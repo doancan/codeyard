@@ -390,6 +390,13 @@ impl TerminalView {
         self.feed(data);
     }
 
+    /// Like `feed_for_test`, and the program counts as having printed it now (as the output pump notes).
+    #[cfg(test)]
+    pub fn print_for_test(&mut self, data: &[u8]) {
+        self.feed(data);
+        self.note_output();
+    }
+
     /// Like `feed_for_test`, then tells the app what the output asked for (bell, notifications), as the output pump does.
     #[cfg(test)]
     pub fn feed_and_report_for_test(&mut self, data: &[u8], cx: &mut gpui::Context<Self>) {

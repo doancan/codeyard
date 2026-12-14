@@ -449,7 +449,15 @@ fn the_shown_project_is_remembered_most_recent_first(cx: &mut gpui::TestAppConte
 #[test]
 fn a_waiting_terminal_outranks_a_running_one() {
     use crate::terminal::{Activity, Finished};
-    let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None };
+    let term = |unseen, activity| TermSnapshot {
+        exited: false,
+        exit_code: None,
+        launcher: false,
+        unseen,
+        activity,
+        quiet_for: Some(Duration::from_secs(1)),
+        transcript_quiet_for: None,
+    };
     let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
     assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
     assert!(Status::Attention < Status::Running);
@@ -2010,7 +2018,7 @@ fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Wo
     .unwrap();
     cx.run_until_parked();
     let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
-    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    term.update(cx, |t, _| t.print_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
     w
 }
 
@@ -2635,4 +2643,43 @@ fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
     let turning = sign(&mut visual, busy).expect("the running row's sign");
     assert_eq!(turning.size, gpui::size(px(12.), px(12.)), "12 px in the 14 px slot");
     assert_eq!(sign(&mut visual, idle), None, "nothing turns in an idle row");
+}
+
+/// The window's agent with a still screen works while one of its subagents writes its conversation, and stops working once
+/// nothing was written for the quiet gap.
+#[cfg(unix)]
+#[gpui::test]
+fn an_agent_with_a_still_screen_works_while_a_subagent_writes(cx: &mut TestAppContext) {
+    use std::time::{Duration as Span, SystemTime};
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("rail-subagent-data");
+    let dir = crate::qa_workbench_tests::project("rail-subagent");
+    let cli = data.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_agents(cx);
+        wb.use_test_cli(cli.clone());
+        wb.launch_test_agent(cli.clone(), window, cx);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs", |cx| {
+        wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some()))
+    });
+    let status = |cx: &mut gpui::VisualTestContext| {
+        wb.update_in(cx, |wb, window, cx| {
+            wb.rail_tick(window, cx);
+            let me = window.window_handle().window_id();
+            wb.rail_projects(window, cx).into_iter().find(|p| p.id == me).unwrap().status
+        })
+    };
+    assert_eq!(status(cx), Status::Idle, "a still screen and nothing written");
+    let transcript = wb.read_with(cx, |wb, _| wb.agent_transcript_for_test()).expect("its conversation");
+    let subagent = transcript.with_extension("").join("subagents").join("agent-a1.jsonl");
+    std::fs::create_dir_all(subagent.parent().unwrap()).unwrap();
+    std::fs::write(&subagent, "{}").unwrap();
+    assert_eq!(status(cx), Status::Running, "a subagent wrote a moment ago");
+    std::fs::File::options().write(true).open(&subagent).unwrap().set_modified(SystemTime::now() - Span::from_secs(60)).unwrap();
+    assert_eq!(status(cx), Status::Idle, "and then nothing for a minute");
 }
