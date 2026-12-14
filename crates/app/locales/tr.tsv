@@ -5837,7 +5837,7 @@ Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.
 Close Project	Projeyi Kapat
 The list holds up to {} projects; close one first.	Liste en fazla {} proje tutar; önce birini kapatın.
 Close {}?	{} kapatılsın mı?
-{} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	Bu projede {} komut ya da araç hâlâ çalışıyor; kapatmak onu sonlandırır.
+{} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	Bu projede {} komut ya da araç hâlâ çalışıyor; projeyi kapatırsanız sonlanır.
 this project	bu proje
 Connection lost	Bağlantı koptu
 current project	geçerli proje
