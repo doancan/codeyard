@@ -370,7 +370,7 @@ impl Workbench {
                     let (loaded, missing) = match (loaded, &blob) {
                         (Ok(l), _) => (l, false),
                         // File deleted but a backup exists: keep the content.
-                        (Err(_), Some(_)) => (
+                        (Err(editor::OpenError::Host(host::HostError::Op(proto::Error::NotFound(_)))), Some(_)) => (
                             editor::Loaded {
                                 buffer: buffer::Buffer::empty(),
                                 hash: 0,
@@ -380,6 +380,17 @@ impl Workbench {
                             },
                             true,
                         ),
+                        // The file is there but cannot be opened (binary, too large, unreadable): an editor would save the
+                        // backup over it, so none opens and the backup is kept for when the file can be opened again.
+                        (Err(e), Some(_)) => {
+                            let name = tilde(&path);
+                            let message = crate::i18n::tf(
+                                "{0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.",
+                                &[&name, &e],
+                            );
+                            this.notify(NoticeSource::App, Notice::Error(message.into()));
+                            continue;
+                        }
                         (Err(_), None) => continue,
                     };
                     let ed = this.add_editor(this.remote.host.clone(), path.clone(), loaded, window, cx);

@@ -80,3 +80,50 @@ fn the_unreadable_layout_is_announced_once_per_session_and_one_copy_is_kept(cx: 
     }
     assert_eq!(warnings, 1, "told once for this workspace in this session");
 }
+
+/// Type into the active editor and let the 1 s backup timer write the backup.
+fn type_and_back_up(cx: &mut gpui::VisualTestContext, text: &str) {
+    cx.simulate_input(text);
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+}
+
+/// A file with a backup that exists but cannot be opened as text (here: it became binary) is not taken for a deleted one:
+/// no editor that would write the backup over it opens, the backup stays and the reason is shown.
+#[gpui::test]
+fn a_backed_up_file_that_cannot_be_read_is_not_restored_as_deleted(cx: &mut TestAppContext) {
+    let home = fresh("home-backup-unreadable");
+    let dir = project("backup-unreadable");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    type_and_back_up(cx, "// unsaved\n");
+    assert!(wb.update(cx, |wb, cx| wb.prepare_quit(cx)));
+    let ws = wb.read_with(cx, |wb, _| wb.persist.workspace_id).expect("a workspace");
+    let binary: &[u8] = b"\x00\x01binary now\x00";
+    std::fs::write(dir.join("src/main.rs"), binary).unwrap();
+    let wb = restart_after_kill(wb, cx, &home);
+    let open_paths = wb.read_with(cx, |w, cx| w.open_paths(cx));
+    assert!(!open_paths.iter().any(|p| p.ends_with("main.rs")), "no editor for the unreadable file: {open_paths:?}");
+    let backups = state::State::open(&home.join("state.db")).unwrap().backups(ws).unwrap();
+    assert!(backups.iter().any(|b| b.rel_path == "src/main.rs"), "the backup is kept: {backups:?}");
+    let told = wb.read_with(cx, |w, _| w.notice_history().iter().any(|(severity, m)| *severity == Severity::Error && m.contains("main.rs")));
+    assert!(told, "the reason is shown: {:?}", wb.read_with(cx, |w, _| w.notice_history()));
+    assert_eq!(std::fs::read(dir.join("src/main.rs")).unwrap(), binary);
+}
+
+/// A file with a backup that was deleted comes back with its unsaved text, marked deleted so saving creates it again.
+#[gpui::test]
+fn a_backed_up_file_that_was_deleted_comes_back_with_its_text(cx: &mut TestAppContext) {
+    let home = fresh("home-backup-deleted");
+    let dir = project("backup-deleted");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    type_and_back_up(cx, "// unsaved\n");
+    assert!(wb.update(cx, |wb, cx| wb.prepare_quit(cx)));
+    std::fs::remove_file(dir.join("src/main.rs")).unwrap();
+    let wb = restart_after_kill(wb, cx, &home);
+    let ed = wb.read_with(cx, |w, cx| w.all_editors().into_iter().find(|e| e.read(cx).path.ends_with("main.rs"))).expect("the editor comes back");
+    assert_eq!(ed.read_with(cx, |e, _| e.text()), "// unsaved\nfn main() {}\n");
+}

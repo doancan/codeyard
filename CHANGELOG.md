@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Settings: changing a setting (from the Settings editor, the theme picker, the Rust setup or the VS Code import) no longer replaces a `settings.jsonc` that starts with a byte order mark with a file holding only that setting; the mark, comments and other settings stay. A settings file that is not a JSON object is left as it is and the change is refused with the reason.
 - *Import Settings and Shortcuts from Another Editor*: when your `settings.jsonc` or `keybindings.jsonc` cannot be read as text (not UTF-8, no permission), the import stops with the reason instead of overwriting the file with only the imported entries.
+- Hot exit: a file with unsaved changes from the last run that is still there but cannot be opened at the next start (it became binary, too large or unreadable) is no longer opened as deleted, where saving would have written the old changes over it. It stays closed, the reason is shown, and its unsaved changes are kept for the next start (opening and closing the file before then discards them).
 
 ## [0.15.1] - 2026-12-11
 
