@@ -270,17 +270,16 @@ fn ends_of<T: PartialEq>(among: &[T], at: &T) -> Ends {
     Ends { first: among.first() == Some(at), last: among.last() == Some(at) }
 }
 
-/// The items whose first letters are `typed` (folded as `tree_match` folds them, so the Turkish İ and ı are i), each with its
-/// name, the first one from `from` on (wrapping): one letter typed again steps to the next item with it.
+/// The item to jump to for `typed` (folded as `tree::matching` folds names, so the Turkish İ and ı are i), among `names` with
+/// the cursor at `from`: the first from the cursor on whose name starts with it. One letter, typed once or again and again,
+/// steps to the next name with that letter (wrapping), as Finder does.
 pub(super) fn jump_to(names: &[(RailItem, String)], from: usize, typed: &str) -> Option<RailItem> {
     let typed = crate::tree::matching::folded(typed);
+    let mut letters = typed.chars();
+    let first = letters.next()?;
+    let (prefix, step) = if letters.all(|c| c == first) { (first.to_string(), 1) } else { (typed, 0) };
     let n = names.len();
-    let again = typed.chars().count() == 1;
-    (0..n)
-        .map(|k| (from + k + usize::from(again)) % n)
-        .map(|i| &names[i])
-        .find(|(_, name)| crate::tree::matching::folded(name).starts_with(&typed))
-        .map(|(item, _)| item.clone())
+    (0..n).map(|k| &names[(from + k + step) % n]).find(|(_, name)| crate::tree::matching::folded(name).starts_with(&prefix)).map(|(item, _)| item.clone())
 }
 
 /// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.

@@ -2390,3 +2390,17 @@ fn a_lost_connection_is_not_prefixed_twice() {
     let tip = tooltip_text(&p, "", None);
     assert_eq!(tip.lines().nth(1), Some(why.as_str()), "{tip}");
 }
+
+/// The same letter typed again steps to the next name with it, wrapping; a longer prefix stays on a name that has it.
+#[test]
+fn the_same_letter_again_steps_to_the_next_name() {
+    use super::rail_menu::jump_to;
+    let names: Vec<(RailItem, String)> =
+        ["alpha", "apex", "beta", "Ayvalık"].iter().enumerate().map(|(i, n)| (RailItem::Folder(i as u64), n.to_string())).collect();
+    assert_eq!(jump_to(&names, 2, "a"), Some(RailItem::Folder(3)), "the next a-name after the cursor");
+    assert_eq!(jump_to(&names, 0, "aa"), Some(RailItem::Folder(1)), "a typed twice: the next a-name");
+    assert_eq!(jump_to(&names, 1, "aaa"), Some(RailItem::Folder(3)));
+    assert_eq!(jump_to(&names, 3, "aa"), Some(RailItem::Folder(0)), "wrapping");
+    assert_eq!(jump_to(&names, 0, "al"), Some(RailItem::Folder(0)), "a longer prefix stays on the name that has it");
+    assert_eq!(jump_to(&names, 0, "z"), None);
+}
