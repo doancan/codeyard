@@ -951,35 +951,34 @@ impl Workbench {
         });
     }
 
-    /// Close project `id` the way closing its window does (unsaved changes are backed up or asked about in that window). A
-    /// project out of sight closes where it is, and the person stays where they are; it is shown only when it has to ask.
+    /// Close project `id` the way closing its window does (unsaved changes are backed up or asked about in that window), asking
+    /// first while a command or an agent runs in it, since closing it ends them. A project out of sight closes where it is, and
+    /// the person stays where they are; it is shown only when it has to ask.
     fn rail_close(&mut self, id: gpui::WindowId, window: &mut Window, cx: &mut Context<Self>) {
         let here = window.window_handle();
         let Some(handle) = Self::rail_handle(id, cx) else { return };
         let shown = id == here.window_id();
         // Deferred: this window is being updated, and the one to close may have to be read.
         cx.defer(move |cx| {
-            // `None`: an update is being installed and holds the window; `Some(false)`: it has to ask first.
-            let closed = handle
+            // `None`: an update is being installed and holds the window, or it closed; else whether it has to ask first.
+            let ask = handle
                 .update(cx, |wb, window, cx| {
                     if wb.hold_close_for_install(window, cx) {
                         return None;
                     }
-                    if !wb.prepare_quit(cx) {
-                        return Some(false);
+                    let running = wb.running_work(cx);
+                    if running > 0 || !wb.prepare_quit(cx) {
+                        return Some(true);
                     }
-                    if shown {
-                        wb.rail_hand_over(window, cx);
-                    }
-                    window.remove_window();
-                    Some(true)
+                    wb.remove_closed_project(shown, window, cx);
+                    Some(false)
                 })
                 .ok()
                 .flatten();
-            if closed != Some(false) {
+            if ask != Some(true) {
                 return;
             }
-            // It asks about unsaved changes: in front, so the question is seen.
+            // It asks: in front, so the question is seen.
             if !shown {
                 here.update(cx, |_, window, cx| {
                     if let Some(wb) = window.root::<Workbench>().flatten() {
@@ -989,9 +988,43 @@ impl Workbench {
                 .ok();
             }
             cx.defer(move |cx| {
-                handle.update(cx, |wb, window, cx| wb.confirm_close(window, cx)).ok();
+                handle.update(cx, |wb, window, cx| wb.close_asking(window, cx)).ok();
             });
         });
+    }
+
+    /// Close this project once the person said so: first whether to end what runs in it, then (unless its changes are backed
+    /// up) whether to leave its unsaved changes.
+    fn close_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let running = self.running_work(cx);
+        if running == 0 {
+            return self.close_unless_unsaved(window, cx);
+        }
+        let name = self.root(cx).map(|root| ui::file_name(&root).to_string()).unwrap_or_else(|| t("this project").to_string());
+        let answer = crate::questions::close_project(&name, running).ask(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Some(0) {
+                this.update_in(cx, |this, window, cx| this.close_unless_unsaved(window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Close this project (on screen: the next one takes its place), or ask about its unsaved changes first.
+    fn close_unless_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prepare_quit(cx) {
+            self.remove_closed_project(true, window, cx);
+        } else {
+            self.confirm_close(window, cx);
+        }
+    }
+
+    /// This project's window goes; on screen (`shown`), the next project of the list takes its place first.
+    fn remove_closed_project(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if shown {
+            self.rail_hand_over(window, cx);
+        }
+        window.remove_window();
     }
 
     /// Once a second, from the window that speaks for all: note limit messages, and look at every

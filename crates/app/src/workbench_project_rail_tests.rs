@@ -1928,3 +1928,60 @@ impl Drop for Stopped {
         }
     }
 }
+
+/// A project window with a folder and a terminal whose command is running (OSC 133 C, as a shell with integration says).
+fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
+    let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
+    let w = open_window(cx);
+    w.update(cx, |wb, window, cx| {
+        wb.open_path(&dir, window, cx);
+        wb.set_shell("/bin/cat");
+        wb.new_terminal(&NewTerminal, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    w
+}
+
+fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| cx.windows().iter().any(|h| h.window_id() == w.window_id()))
+}
+
+/// Close Project (the row's ×, the menu, ⇧⌘W) asks first while a command or an agent runs in the project, since closing it
+/// ends them; Cancel keeps it, Close Project closes it. A project with nothing running closes without a word.
+#[gpui::test]
+fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let busy = running_project(cx, "rail-close-busy");
+    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asks before ending the command");
+    cx.simulate_prompt_answer(t("Cancel"));
+    cx.run_until_parked();
+    assert!(is_open(busy, cx), "Cancel keeps the project");
+    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    cx.simulate_prompt_answer(t("Close Project"));
+    cx.run_until_parked();
+    assert!(!is_open(busy, cx), "closed once the person said so");
+
+    let idle = open_window(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-close-idle"));
+    idle.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    idle.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "nothing runs: nothing to ask");
+    assert!(!is_open(idle, cx));
+}
+
+/// The question names the project and how many commands or agents end with it.
+#[test]
+fn the_close_question_says_what_ends() {
+    let q = crate::questions::close_project("erp", 2);
+    assert_eq!(q.title, tf("Close {}?", &[&"erp"]));
+    assert!(q.detail.as_deref().is_some_and(|d| d.contains('2')), "{:?}", q.detail);
+    assert_eq!(q.buttons.first().map(String::as_str), Some(t("Close Project")));
+}
