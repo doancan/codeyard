@@ -996,3 +996,23 @@ fn the_heartbeat_drops_a_connection_that_stays_silent() {
     }
     drop(stop);
 }
+
+/// What a remote shell prints before the `--attach` bridge is skipped up to the bridge's marker; a shell that prints too much,
+/// or a connection that ends before the marker, is an error that shows what was printed.
+#[test]
+fn the_bridge_marker_is_found_after_what_the_shell_printed() {
+    let mut noisy = b"Welcome!\nnvm: using node 20\n".to_vec();
+    noisy.extend_from_slice(proto::ATTACH_SYNC);
+    noisy.extend_from_slice(b"FRAME");
+    let mut r = &noisy[..];
+    skip_to_attach_sync(&mut r).unwrap();
+    assert_eq!(r, b"FRAME", "the frames start right after the marker");
+
+    let mut ended = &b"Welcome!\n"[..];
+    let error = skip_to_attach_sync(&mut ended).unwrap_err();
+    assert!(error.to_string().contains("Welcome!"), "{error}");
+
+    let flood = vec![b'x'; SHELL_NOISE_LIMIT + proto::ATTACH_SYNC.len() + 10];
+    let error = skip_to_attach_sync(&mut &flood[..]).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
