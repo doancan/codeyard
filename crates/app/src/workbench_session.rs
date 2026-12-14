@@ -185,7 +185,7 @@ impl Workbench {
             let writes = plan.writes;
             let removals = plan.removals;
             let written = cx.background_executor().spawn(async move { write_blobs(&dir, writes) }).await;
-            this.update(cx, |this, _| this.finish_backups(ws, written, removals)).ok();
+            this.update(cx, |this, cx| this.finish_backups(ws, written, removals, cx)).ok();
         }));
     }
 
@@ -194,7 +194,7 @@ impl Workbench {
     pub(super) fn flush_backups(&mut self, cx: &App) {
         let Some(plan) = self.plan_backups(cx) else { return };
         let written = write_blobs(&plan.dir, plan.writes);
-        self.finish_backups(plan.ws, written, plan.removals);
+        self.finish_backups(plan.ws, written, plan.removals, cx);
     }
 
     /// Collect what to write and delete (so the map doesn't change while editors are read); doesn't touch files.
@@ -225,10 +225,15 @@ impl Workbench {
         Some(BackupPlan { ws, dir, writes, removals })
     }
 
-    /// Commit the written blobs to the database, delete the backups of cleaned ones.
-    fn finish_backups(&mut self, ws: i64, written: Vec<(BackupWrite, bool)>, removals: Vec<(String, String)>) {
+    /// Commit the written blobs to the database, delete the backups of cleaned ones. A blob whose editor was closed or
+    /// saved while it was written (Don't Save dropped its backup meanwhile) is deleted instead, so it does not come back.
+    fn finish_backups(&mut self, ws: i64, written: Vec<(BackupWrite, bool)>, removals: Vec<(String, String)>, cx: &App) {
         let Some(s) = &self.persist.state else { return };
         for (w, ok) in written {
+            if !self.still_dirty(&w.path, cx) {
+                let _ = std::fs::remove_file(&w.blob);
+                continue;
+            }
             let backup = state::Backup { rel_path: w.rel, blob_path: w.blob.to_string_lossy().into_owned(), base_hash: w.base_hash };
             if ok && s.save_backup(ws, &backup).is_ok() {
                 self.persist.backed_up.insert(w.path, w.version);
@@ -240,6 +245,14 @@ impl Workbench {
             }
             self.persist.backed_up.remove(&path);
         }
+    }
+
+    /// An editor of this host still has unsaved changes to `path`.
+    fn still_dirty(&self, path: &str, cx: &App) -> bool {
+        self.all_editors().iter().any(|ed| {
+            let e = ed.read(cx);
+            e.path == path && e.uses_host(&self.remote.host) && e.is_dirty()
+        })
     }
 
     /// A tab was closed on purpose: its backup should go too.

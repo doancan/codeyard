@@ -127,3 +127,26 @@ fn a_backed_up_file_that_was_deleted_comes_back_with_its_text(cx: &mut TestAppCo
     let ed = wb.read_with(cx, |w, cx| w.all_editors().into_iter().find(|e| e.read(cx).path.ends_with("main.rs"))).expect("the editor comes back");
     assert_eq!(ed.read_with(cx, |e, _| e.text()), "// unsaved\nfn main() {}\n");
 }
+
+/// The backup timer's write can still be under way when the tab is closed with Don't Save: when it ends it must not
+/// record the backup again, or the discarded changes come back at the next start.
+#[gpui::test]
+fn a_backup_that_finishes_after_its_tab_was_closed_without_saving_is_not_kept(cx: &mut TestAppContext) {
+    let home = fresh("home-backup-discarded");
+    let dir = project("backup-discarded");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    cx.simulate_input("// discard me\n");
+    let plan = wb.read_with(cx, |wb, cx| wb.plan_backups(cx)).expect("a backup to write");
+    let written = super::write_blobs(&plan.dir, plan.writes);
+    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |w, cx| w.open_paths(cx)).is_empty(), "the tab is closed");
+    wb.update(cx, |wb, cx| wb.finish_backups(plan.ws, written, plan.removals, cx));
+    let backups = state::State::open(&home.join("state.db")).unwrap().backups(plan.ws).unwrap();
+    assert!(backups.is_empty(), "no backup is recorded: {backups:?}");
+    let blobs: Vec<_> = std::fs::read_dir(&plan.dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    assert!(blobs.is_empty(), "no backup file is left: {blobs:?}");
+}
