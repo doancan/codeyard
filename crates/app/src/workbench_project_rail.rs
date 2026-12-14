@@ -100,8 +100,10 @@ pub(crate) fn set_shown(id: gpui::WindowId, cx: &mut App) {
     crate::system_notifications::clear_project(id.as_u64());
 }
 
+/// The project shown last that is still open (a window that closed is never it, or the look at every project would stop).
 pub(crate) fn shown_project(cx: &App) -> Option<gpui::WindowId> {
-    cx.try_global::<Shown>().and_then(|s| s.0.first().copied())
+    let open = cx.windows();
+    cx.try_global::<Shown>()?.0.iter().copied().find(|id| open.iter().any(|w| w.window_id() == *id))
 }
 
 /// The project on screen in `group`: the one of its windows shown last (the window a switch inside the group starts from).

@@ -434,13 +434,14 @@ fn a_workspace_file_project_is_named_after_its_folder(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_shown_project_is_remembered_most_recent_first(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w: Vec<gpui::WindowId> = (0..3).map(|_| open_window(cx).window_id()).collect();
     cx.update(|cx| {
-        let id = |n| gpui::WindowId::from(n);
-        for n in [1, 2, 1, 3] {
-            set_shown(id(n), cx);
+        for n in [0, 1, 0, 2] {
+            set_shown(w[n], cx);
         }
-        assert_eq!(shown_project(cx), Some(id(3)));
-        assert_eq!(cx.global::<Shown>().0, vec![id(3), id(1), id(2)]);
+        assert_eq!(shown_project(cx), Some(w[2]));
+        assert_eq!(cx.global::<Shown>().0, vec![w[2], w[0], w[1]]);
     });
 }
 
@@ -2001,4 +2002,18 @@ fn a_window_opened_later_is_listed_later_even_in_a_reused_place(cx: &mut TestApp
     let order = ids(c, cx);
     let at = |w: gpui::WindowHandle<Workbench>| order.iter().position(|id| *id == w.window_id()).expect("listed");
     assert!(at(c) < at(d), "c was opened before d: {order:?} (c {:?}, d {:?})", c.window_id(), d.window_id());
+}
+
+/// The project shown is always an open one: a window that closed is not it any more.
+#[gpui::test]
+fn a_closed_window_is_never_the_project_shown(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (a, b) = (open_window(cx), open_window(cx));
+    cx.update(|cx| {
+        set_shown(a.window_id(), cx);
+        set_shown(b.window_id(), cx);
+    });
+    b.update(cx, |_, window, _| window.remove_window()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shown_project(cx)), Some(a.window_id()));
 }
