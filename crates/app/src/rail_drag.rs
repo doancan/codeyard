@@ -69,6 +69,16 @@ impl DropCtx {
     }
 }
 
+/// The name of the group a drop target's marks show with (one per target drawn).
+fn drop_group(target: &Row, hint: bool) -> SharedString {
+    let name = match target {
+        Row::Folder(id) => format!("rail-drop-folder-{id}"),
+        Row::Host(host) => format!("rail-drop-host-{}", host.as_deref().unwrap_or("")),
+        Row::Project((host, path)) => format!("rail-drop-project-{}-{path}", host.as_deref().unwrap_or("")),
+    };
+    if hint { format!("{name}-hint").into() } else { name.into() }
+}
+
 /// `e` dragged as `drag`.
 pub(super) fn drag_source(e: gpui::Stateful<gpui::Div>, drag: RailDrag) -> gpui::Stateful<gpui::Div> {
     e.on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -76,18 +86,40 @@ pub(super) fn drag_source(e: gpui::Stateful<gpui::Div>, drag: RailDrag) -> gpui:
 
 impl Workbench {
     /// `e` as the place a header or row dropped on `target` lands (`hint`: a folder's hint row, which only takes projects).
-    pub(super) fn drop_target<E: InteractiveElement>(e: E, target: Row, hint: bool, ctx: &DropCtx, p: &Palette, cx: &mut Context<Self>) -> E {
+    /// What shows where it lands is drawn over it (a line at its top or bottom, a border around it), so nothing in it moves.
+    pub(super) fn drop_target<E: InteractiveElement + ParentElement + Styled>(
+        e: E,
+        target: Row,
+        hint: bool,
+        ctx: &DropCtx,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> E {
         let (accent, selection) = (c(p.accent), c(p.selection));
+        let group = drop_group(&target, hint);
+        // Shown while a drag that lands at `spot` is over the target (each mark tests its own spot).
+        let mark = |spot: Spot, d: gpui::Div| {
+            let (ctx, target) = (ctx.clone(), target.clone());
+            d.absolute().can_drop(move |d, _, _| d.downcast_ref::<RailDrag>().is_some_and(|d| ctx.spot(d, &target, hint) == Some(spot)))
+        };
+        let line = |spot: Spot| {
+            mark(spot, div().left_0().right_0().h(px(2.)).map(|d| if spot == Spot::Before { d.top_0() } else { d.bottom_0() }))
+                .group_drag_over::<RailDrag>(group.clone(), move |s| s.bg(accent))
+        };
+        let border = mark(Spot::Into, div().top_0().left_0().size_full().rounded(px(theme::radius::MD)).border_1().border_color(gpui::transparent_black()))
+            .group_drag_over::<RailDrag>(group.clone(), move |s| s.border_color(accent));
         let (style_ctx, style_target) = (ctx.clone(), target.clone());
         let (test_ctx, test_target) = (ctx.clone(), target.clone());
-        e.drag_over::<RailDrag>(move |s, d, _, _| match style_ctx.spot(d, &style_target, hint) {
-            Some(Spot::Before) => s.border_t_2().border_color(accent),
-            Some(Spot::After) => s.border_b_2().border_color(accent),
-            Some(Spot::Into) => s.bg(selection).border_1().border_color(accent),
-            None => s,
-        })
-        .can_drop(move |d, _, _| d.downcast_ref::<RailDrag>().is_some_and(|d| test_ctx.spot(d, &test_target, hint).is_some()))
-        .on_drop(cx.listener(move |this, d: &RailDrag, window, cx| this.rail_drop(d, &target, window, cx)))
+        e.group(group.clone())
+            .child(line(Spot::Before))
+            .child(line(Spot::After))
+            .child(border)
+            .drag_over::<RailDrag>(move |s, d, _, _| match style_ctx.spot(d, &style_target, hint) {
+                Some(Spot::Into) => s.bg(selection),
+                _ => s,
+            })
+            .can_drop(move |d, _, _| d.downcast_ref::<RailDrag>().is_some_and(|d| test_ctx.spot(d, &test_target, hint).is_some()))
+            .on_drop(cx.listener(move |this, d: &RailDrag, window, cx| this.rail_drop(d, &target, window, cx)))
     }
 
     /// `drag` let go on `target`: it moves there, and the list's cursor goes with it.

@@ -292,6 +292,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "x",
     "file-plus",
     "folder-plus",
+    "list-plus",
     "star",
     "bookmark",
     "chevrons-down-up",

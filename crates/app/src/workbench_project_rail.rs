@@ -221,8 +221,10 @@ pub(super) struct RailState {
     /// The list's keyboard: its focus and the header or row under its cursor.
     focus: Option<gpui::FocusHandle>,
     cursor: Option<rail_menu::RailItem>,
-    /// The ring shows once a key moved in the list and hides at the next click in it, as `:focus-visible` does.
-    keyboard: bool,
+    /// What was typed in the list to jump to a name (`rail_menu::jump_to`), and when the last letter came.
+    typed: Option<(String, std::time::Instant)>,
+    /// A click on a folder's header that folds it once no second click made it a double click (which renames it).
+    fold_later: Option<(u64, gpui::Task<()>)>,
     /// The list's scroll position: a cursor move brings its item into view.
     scroll: gpui::ScrollHandle,
     /// What the open menu of the list acts on, and where it opened (its submenus open there too).

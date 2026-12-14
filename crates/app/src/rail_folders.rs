@@ -29,6 +29,9 @@ pub(in crate::workbench) enum FolderPick {
     Mode(super::rail_notify::NotifyMode),
 }
 
+/// How long a click on a folder's header waits for a second one before it folds.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// The palette command that brings the last deleted group back (the label `run_notice_action` finds it by).
 const UNDO_DELETE: &str = "Projects: Undo Delete Group";
 
@@ -279,6 +282,24 @@ impl Workbench {
             FolderPick::HostDown(host) => self.move_host_by(&host, 1, window, cx),
             FolderPick::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
         }
+    }
+
+    /// A click on folder `id`'s header folds or unfolds it once it is sure to be no double click (which renames it instead).
+    pub(in crate::workbench) fn fold_folder_later(&mut self, id: u64, cx: &mut Context<Self>) {
+        // Another folder's click that was waiting folds now.
+        if let Some((other, _)) = self.chrome.rail.fold_later.take().filter(|(other, _)| *other != id) {
+            self.edit_folders(cx, |f| f.toggle_folder(other));
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DOUBLE_CLICK).await;
+            this.update(cx, |this, cx| {
+                if this.chrome.rail.fold_later.take().is_some_and(|(at, _)| at == id) {
+                    this.edit_folders(cx, |f| f.toggle_folder(id));
+                }
+            })
+            .ok();
+        });
+        self.chrome.rail.fold_later = Some((id, task));
     }
 
     /// A double click on folder `id`'s header: its name becomes a field there. Return, or leaving the field, keeps the new name

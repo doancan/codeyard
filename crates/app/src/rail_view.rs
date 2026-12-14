@@ -15,6 +15,18 @@ pub(super) const RAIL_W: f32 = 200.;
 const ROW_H: f32 = 28.;
 /// A group header's height.
 const GROUP_H: f32 = 24.;
+/// The room at the list's left edge for the status stripes, and at its right as much: a row and a header start this far in,
+/// so the focus ring has its place outside them.
+const GUTTER: f32 = theme::SPACE[4];
+/// The narrowest a project's name gets: what tells it apart shrinks first.
+const NAME_MIN: f32 = 64.;
+/// The close button's target, a square (its icon is 12 px).
+const CLOSE_HIT: f32 = 22.;
+/// The focus ring: a line this wide, this far outside the item it is on.
+const RING_W: f32 = 2.;
+const RING_GAP: f32 = 2.;
+/// What the ring reads at against the list and the rows it may touch (a part of the interface, WCAG 1.4.11).
+const RING_CONTRAST: f64 = 3.;
 /// The list's header: as high as the tab bar beside it.
 const HEADER_H: f32 = 40.;
 /// The surface of the list's controls for assistive technology.
@@ -40,7 +52,7 @@ pub(super) fn stripe_color(status: Status, link: Option<&Link>, p: &Palette) -> 
 /// runs, and an animation would redraw the window at every frame for as long as an agent works.
 pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<&'static str> {
     match link {
-        Some(Link::Connecting) => Some("loader"),
+        Some(Link::Connecting) => Some("circle-dashed"),
         Some(Link::Lost(_)) => Some("plug"),
         None => status.glyph(),
     }
@@ -75,8 +87,11 @@ pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) 
     let mut lines: Vec<String> = vec![project.name.clone()];
     lines.push(match &project.link {
         Some(Link::Connecting) => t("Connecting…").to_string(),
-        // "Connection lost: …" says it already; anything else (a connection that never came up) gets the prefix.
-        Some(Link::Lost(why)) if why.starts_with(tf("Connection lost: {}", &[&""]).as_str()) => why.clone(),
+        // "Connection lost: …" says it already (in the language it was said in); anything else (a connection that never came up)
+        // gets the prefix.
+        Some(Link::Lost(why)) if [tf("Connection lost: {}", &[&""]), "Connection lost: ".to_string()].iter().any(|said| why.starts_with(said.as_str())) => {
+            why.clone()
+        }
         Some(Link::Lost(why)) => tf("Not connected: {}", &[why]),
         None => project.status.label().to_string(),
     });
@@ -96,6 +111,74 @@ pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) 
     lines.push(notify.to_string());
     lines.extend(hint.map(str::to_string));
     lines.join("\n")
+}
+
+/// What a screen reader says of a row: its name, what tells it apart (`hint`), the state of its connection while it is not up
+/// (else its status), and whether it is the project on screen.
+pub(super) fn row_label(project: &Project, hint: Option<&str>, current: bool) -> String {
+    let state: String = match &project.link {
+        Some(Link::Connecting) => t("Connecting…").to_string(),
+        Some(Link::Lost(_)) => t("Connection lost").to_string(),
+        None => project.status.label().to_string(),
+    };
+    let mut parts = vec![project.name.clone()];
+    parts.extend(hint.map(str::to_string));
+    parts.push(state);
+    if current {
+        parts.push(t("current project").to_string());
+    }
+    parts.join(", ")
+}
+
+/// What follows the name of a row: the host of a name another group has too, or (for one of two of a group with that name,
+/// told apart by the right slot's twin hint) nothing more, so the parent folder is not said twice.
+fn row_detail_shown(project: &Project, all: &[Project]) -> Option<String> {
+    if project.twin.is_some() { host_detail(project, all) } else { row_detail(project, all) }
+}
+
+/// A group header's tooltip: its whole name (cut short in the list when it is long), then what a click does.
+pub(super) fn header_tip(name: &str, folded: bool, renames: bool) -> String {
+    let fold = if folded { t("Show the projects of this group") } else { t("Fold this group") };
+    if renames { format!("{name}\n{fold} · {}", t("double-click to rename")) } else { format!("{name}\n{fold}") }
+}
+
+/// The focus ring's colour: the theme's own where it reads at `RING_CONTRAST` against the list and its hovered and current
+/// rows, else that colour moved toward the text colour until it does.
+pub(super) fn ring_color(p: &Palette) -> u32 {
+    let reads = |ring: u32| [p.surface, p.surface_hover, p.surface_active].iter().all(|back| theme::themes::contrast(ring, *back) >= RING_CONTRAST);
+    (0..=10).map(|step| ui::mix(p.focus_ring, p.text, step as f32 / 10.)).find(|ring| reads(*ring)).unwrap_or(p.text)
+}
+
+/// Where line `at` of `lines` is drawn in the list, as the list lays them out: its top (from the list's top) and its height.
+fn line_box(lines: &[Drawn], at: usize) -> (f32, f32) {
+    let mut top = theme::SPACE[2];
+    for (ix, line) in lines.iter().enumerate() {
+        let (margin, height) = match line {
+            Drawn::Folder(_) | Drawn::Host(..) => (if ix == 0 { 0. } else { theme::SPACE[4] }, GROUP_H),
+            Drawn::Hint(_) => (theme::SPACE[1], ROW_H - 4.),
+            Drawn::Row(_) => (0., ROW_H),
+        };
+        if ix == at {
+            return (top + margin, height);
+        }
+        top += margin + height;
+    }
+    (top, 0.)
+}
+
+/// The focus ring around the line drawn at `top` with `height`: a 2 px line 2 px outside it, over the lines next to it.
+fn focus_ring(top: f32, height: f32, p: &Palette) -> gpui::Div {
+    let out = RING_W + RING_GAP;
+    div()
+        .debug_selector(|| "project-rail-ring".into())
+        .absolute()
+        .top(px(top - out))
+        .h(px(height + 2. * out))
+        .left(px(GUTTER - out))
+        .right(px(GUTTER - out))
+        .rounded(px(theme::radius::MD + out))
+        .border_2()
+        .border_color(c(ring_color(p)))
 }
 
 /// What the project's calls for the person do out of sight: its own *Notify When Waiting*, else the setting.
@@ -176,7 +259,7 @@ fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, is_folded: bool, memb
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(c(p.text_muted))
         .when_some(urgent.filter(|_| is_folded), |d, q| {
-            d.child(div().absolute().left(px(-theme::SPACE[2])).top_0().bottom_0().w(px(3.)).bg(c(stripe_color(q.status, q.link.as_ref(), p))))
+            d.child(div().absolute().left(px(-GUTTER)).top_0().bottom_0().w(px(3.)).bg(c(stripe_color(q.status, q.link.as_ref(), p))))
         })
         .child(ui::icon(if is_folded { "chevron-right" } else { "chevron-down" }, 11., p.text_muted))
 }
@@ -217,8 +300,15 @@ impl Workbench {
         // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).
         let items = walk_items(&lines, &projects);
         let cursor = self.chrome.rail.cursor.clone().filter(|c| items.contains(c)).unwrap_or(RailItem::Project(me));
-        let ring = self.rail_ring_shown(window).then_some(cursor);
-        let mut rows = Vec::with_capacity(projects.len() + 4);
+        // The screen reader's focus is on the cursor's item while the list has the keyboard; the ring only when keys were used.
+        let focus = self.rail_has_keys(window).then(|| self.rail_focus(cx));
+        let ring = self.rail_ring_shown(window, cx).then(|| cursor.clone());
+        let ring_at = ring.as_ref().and_then(|item| items.iter().position(|i| i == item)).and_then(|walked| {
+            // Its place among the lines drawn (the hints are not walked).
+            lines.iter().enumerate().filter(|(_, l)| !matches!(l, Drawn::Hint(_))).nth(walked).map(|(at, _)| at)
+        });
+        let ring_box = ring_at.map(|at| line_box(&lines, at));
+        let mut rows = Vec::with_capacity(projects.len() + 5);
         for (at, line) in lines.into_iter().enumerate() {
             let (element, item, label, expanded) = match line {
                 Drawn::Folder(id) => {
@@ -235,30 +325,32 @@ impl Workbench {
                     rows.push(Self::drop_target(Self::rail_folder_hint(id, p), Row::Folder(id), true, &drops, p, cx).into_any_element());
                     continue;
                 }
-                Drawn::Host(host, ix) => {
+                Drawn::Host(host, _) => {
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
                     let folded = folders.host_folded(&host);
                     let label = host.clone().unwrap_or_else(|| t("This computer").to_string());
-                    let header =
-                        Self::drop_target(Self::rail_group(ix, &host, &members, folded, at == 0, p, cx), Row::Host(host.clone()), false, &drops, p, cx);
+                    let header = Self::drop_target(Self::rail_group(&host, &members, folded, at == 0, p, cx), Row::Host(host.clone()), false, &drops, p, cx);
                     (header, RailItem::Host(host), label, Some(!folded))
                 }
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
                     let mut row = self.rail_row(&projects, ix, q.id == me, ringed, p, cx);
+                    let hints: Vec<String> = row_detail_shown(q, &projects).into_iter().chain(q.twin.clone()).collect();
+                    let label = row_label(q, (!hints.is_empty()).then(|| hints.join(", ")).as_deref(), q.id == me);
                     // A window without a folder has no place of its own to move to.
                     if let Some(key) = &q.key {
                         row = Self::drop_target(row, Row::Project(key.clone()), false, &drops, p, cx);
                         row = drag_source(row, RailDrag::new(Row::Project(key.clone()), RailItem::Project(q.id), q.name.clone()));
                     }
-                    (row, RailItem::Project(q.id), format!("{}, {}", q.name, q.status.label()), None)
+                    (row, RailItem::Project(q.id), label, None)
                 }
             };
-            let ringed = ring.as_ref() == Some(&item);
-            rows.push(self.rail_line(element, item, label, ringed, expanded, cx));
+            let current = item == RailItem::Project(me);
+            let focus = focus.clone().filter(|_| item == cursor);
+            rows.push(self.rail_line(element, item, label, current, focus, expanded, cx));
         }
-        list = list.children(rows);
+        list = list.relative().children(rows).children(ring_box.map(|(top, height)| focus_ring(top, height, p)));
         let header = self.rail_header(p, cx);
         let sash = self.rail_sash(p, cx);
         Some(
@@ -308,7 +400,7 @@ impl Workbench {
                     .child(t("Projects")),
             )
             .child(
-                button("project-rail-new-folder", "folder-plus", t("New Group…"))
+                button("project-rail-new-folder", "list-plus", t("New Group…"))
                     .child(button_on(cx, t(SURFACE), "new-folder".into(), t("New Group…"), |this, window, cx| {
                         this.new_project_folder(&NewProjectFolder, window, cx)
                     }))
@@ -334,24 +426,26 @@ impl Workbench {
         self.show_rail_menu(menu, RailItem::Header, at, window, cx);
     }
 
-    /// What every header and row of the list shares: the focus ring while the cursor is on it, a right click that opens its
-    /// menu, and what assistive technology reads (`label`; a group `expanded` or not) with its "More Actions…".
+    /// What every header and row of the list shares: a right click that opens its menu, and what assistive technology reads
+    /// (`label`; the project on screen `current`, a group `expanded` or not; `focus` on the cursor's item while the list has the
+    /// keyboard) with its "More Actions…".
+    #[allow(clippy::too_many_arguments)]
     fn rail_line(
         &mut self,
         element: gpui::Stateful<gpui::Div>,
         item: RailItem,
         label: String,
-        ring: bool,
+        current: bool,
+        focus: Option<gpui::FocusHandle>,
         expanded: Option<bool>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = *palette(cx);
         let key = item.control_key();
         let weak = cx.entity().downgrade();
         let (press, menu, right) = (item.clone(), item.clone(), item);
         let mut row =
             Control::new(t(SURFACE), key.clone(), if expanded.is_some() { accesskit::Role::Button } else { accesskit::Role::ListItem }, label.clone())
-                .selected(ring)
+                .selected(current)
                 .on_entity(weak.clone(), move |this, window, cx| match &press {
                     RailItem::Project(id) => this.switch_to_project(*id, window, cx),
                     RailItem::Folder(id) => this.edit_folders(cx, |f| f.toggle_folder(*id)),
@@ -361,12 +455,14 @@ impl Workbench {
         if let Some(open) = expanded {
             row = row.expanded(open);
         }
+        if let Some(focus) = focus {
+            row = row.focus(focus);
+        }
         let more = Control::button(t(SURFACE), format!("{key}-more"), t("More Actions…"), |_, _| {})
             .description(label)
             .child_of(&key)
             .on_entity(weak, move |this, window, cx| this.open_rail_menu(menu.clone(), None, window, cx));
         element
-            .when(ring, |d| d.child(div().absolute().top_0().left_0().size_full().rounded(px(theme::radius::MD)).border_2().border_color(c(p.focus_ring))))
             .child(control(row))
             .child(control(more))
             .on_mouse_down(
@@ -380,31 +476,28 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// The header of the group of `host` (this computer or an SSH host) that starts at `projects[ix]`, folded or not, with
-    /// how many of its projects (`members`) wait for you (shown folded too), else how many it has.
-    fn rail_group(
-        ix: usize,
-        host: &Option<String>,
-        members: &[&Project],
-        is_folded: bool,
-        first: bool,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    /// The header of the group of `host` (this computer or an SSH host), folded or not, with how many of its projects
+    /// (`members`) wait for you (shown folded too), else how many it has.
+    fn rail_group(host: &Option<String>, members: &[&Project], is_folded: bool, first: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let label: SharedString = match host {
             None => t("This computer").into(),
             Some(h) => h.clone().into(),
         };
         let key = host.clone();
-        let tip: SharedString = if is_folded { t("Show the projects of this group") } else { t("Fold this group") }.into();
+        let tip: SharedString = header_tip(&label, is_folded, false).into();
+        // By its host, so it keeps its place in the element tree (and its hover) when the groups are reordered.
+        let id = match host {
+            None => "rail-group-host".to_string(),
+            Some(alias) => format!("rail-group-host-{alias}"),
+        };
         div()
-            .id(gpui::ElementId::Name(format!("rail-group-{ix}").into()))
-            .debug_selector(|| format!("rail-group-{ix}"))
+            .id(gpui::ElementId::Name(id.clone().into()))
+            .debug_selector(move || id.clone())
             .flex()
             .flex_none()
             .items_center()
             .gap(px(theme::SPACE[2]))
-            .mx(px(theme::SPACE[2]))
+            .mx(px(GUTTER))
             .px(px(theme::SPACE[2]))
             .map(|d| header_frame(d, first, is_folded, members, p))
             .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, 11., p.text_muted))
@@ -423,8 +516,7 @@ impl Workbench {
     fn rail_folder(&self, folder: &Folder, members: &[&Project], first: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let id = folder.id;
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
-        let tip: SharedString =
-            format!("{} · {}", if folder.folded { t("Show the projects of this group") } else { t("Fold this group") }, t("double-click to rename")).into();
+        let tip: SharedString = header_tip(&folder.name, folder.folded, true).into();
         let name = div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap();
         div()
             .id(gpui::ElementId::Name(format!("rail-folder-{id}").into()))
@@ -433,10 +525,10 @@ impl Workbench {
             .flex_none()
             .items_center()
             .gap(px(theme::SPACE[2]))
-            .mx(px(theme::SPACE[2]))
+            .mx(px(GUTTER))
             .px(px(theme::SPACE[2]))
             .map(|d| header_frame(d, first, folder.folded, members, p))
-            .child(ui::icon("folder", 11., p.text_muted))
+            .child(ui::icon("list", 11., p.text_muted))
             .child(match renaming {
                 Some(field) => name.text_size(px(text::XS.0)).font_weight(gpui::FontWeight::NORMAL).text_color(c(p.text)).child(field),
                 None => name.child(folder.name.clone()),
@@ -450,10 +542,15 @@ impl Workbench {
                 }
                 this.chrome.rail.cursor = Some(RailItem::Folder(id));
                 window.focus(&this.rail_focus(cx));
-                // The first click of a double click has folded it already: a double click leaves the fold as it was.
-                this.edit_folders(cx, |f| f.toggle_folder(id));
-                if event.click_count() == 2 {
+                if event.click_count() >= 2 {
+                    // A double click renames it, folded or not as it was: the first click's fold is called off (or, a slow
+                    // double click, undone).
+                    if this.chrome.rail.fold_later.take().is_none() {
+                        this.edit_folders(cx, |f| f.toggle_folder(id));
+                    }
                     this.start_folder_rename(id, window, cx);
+                } else {
+                    this.fold_folder_later(id, cx);
                 }
             }))
     }
@@ -462,10 +559,11 @@ impl Workbench {
     fn rail_folder_hint(id: u64, p: &Palette) -> gpui::Div {
         div()
             .debug_selector(move || format!("rail-folder-hint-{id}"))
+            .relative()
             .flex()
             .flex_none()
             .items_center()
-            .mx(px(theme::SPACE[2]))
+            .mx(px(GUTTER))
             .mt(px(theme::SPACE[1]))
             .px(px(theme::SPACE[3]))
             .h(px(ROW_H - 4.))
@@ -481,7 +579,8 @@ impl Workbench {
             .child(t("Drag projects here"))
     }
 
-    /// One project: the stripe at the rail's edge, its glyph, its name and the right slot.
+    /// One project: the stripe at the rail's edge, its glyph, its name and the right slot. Under the pointer or the keyboard's
+    /// cursor the close button comes over the right slot, which keeps its room, so nothing in the row moves.
     fn rail_row(&self, projects: &Rc<[Project]>, ix: usize, current: bool, ring: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let project = &projects[ix];
         let id = project.id;
@@ -489,34 +588,12 @@ impl Workbench {
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|g| ui::icon(g, 12., color));
         let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
-        // Under the pointer, or under the keyboard's cursor.
-        let slot = match right_slot(project, ring || self.chrome.rail.hovered == Some(id)) {
-            RightSlot::Close => Some(
-                div()
-                    .id(gpui::ElementId::Name(format!("rail-close-{}", id.as_u64()).into()))
-                    .relative()
-                    .child(control(
-                        Control::button(t(SURFACE), format!("row-{}-close", id.as_u64()), t("Close Project"), |_, _| {})
-                            .description(project.name.clone())
-                            .on_entity(cx.entity().downgrade(), move |this, window, cx| this.rail_close(id, window, cx)),
-                    ))
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(theme::radius::SM))
-                    .hover(|d| d.bg(c(p.surface_active)))
-                    .child(ui::icon("x", 12., p.text_muted))
-                    .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(t("Close Project").into())).into())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.rail_close(id, window, cx);
-                    }))
-                    .into_any_element(),
-            ),
+        let closing = right_slot(project, ring || self.chrome.rail.hovered == Some(id)) == RightSlot::Close;
+        let slot = match right_slot(project, false) {
             RightSlot::Muted => Some(ui::icon("bell-off", 12., p.text_muted).into_any_element()),
             RightSlot::Twin(twin) => Some(
                 div()
+                    .min_w_0()
                     .max_w(px(56.))
                     .overflow_hidden()
                     .text_ellipsis()
@@ -526,11 +603,34 @@ impl Workbench {
                     .child(twin)
                     .into_any_element(),
             ),
-            RightSlot::None => None,
+            RightSlot::Close | RightSlot::None => None,
         };
-        // After the name: the host of a name another group has too. Two of one group are told apart by the right slot's twin hint
-        // (branch or parent folder), so the parent folder is not said twice.
-        let detail = if project.twin.is_some() { host_detail(project, projects) } else { row_detail(project, projects) };
+        let close = closing.then(|| {
+            div()
+                .id(gpui::ElementId::Name(format!("rail-close-{}", id.as_u64()).into()))
+                .debug_selector(move || format!("rail-close-{}", id.as_u64()))
+                .absolute()
+                .right(px(theme::SPACE[3] - (CLOSE_HIT - 16.) / 2.))
+                .top(px((ROW_H - CLOSE_HIT) / 2.))
+                .size(px(CLOSE_HIT))
+                .child(control(
+                    Control::button(t(SURFACE), format!("row-{}-close", id.as_u64()), t("Close Project"), |_, _| {})
+                        .description(project.name.clone())
+                        .on_entity(cx.entity().downgrade(), move |this, window, cx| this.rail_close(id, window, cx)),
+                ))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::radius::SM))
+                .hover(|d| d.bg(c(p.surface_active)))
+                .child(ui::icon("x", 12., p.text_muted))
+                .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(t("Close Project").into())).into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.rail_close(id, window, cx);
+                }))
+        });
+        let detail = row_detail_shown(project, projects);
         let tip_rows = projects.clone();
         div()
             .id(gpui::ElementId::Name(format!("rail-row-{}", id.as_u64()).into()))
@@ -540,7 +640,7 @@ impl Workbench {
             .flex_none()
             .items_center()
             .gap(px(theme::SPACE[3]))
-            .mx(px(theme::SPACE[2]))
+            .mx(px(GUTTER))
             .px(px(theme::SPACE[3]))
             .h(px(ROW_H))
             .rounded(px(theme::radius::MD))
@@ -552,10 +652,19 @@ impl Workbench {
             .when(!current, |d| d.hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text))))
             // The status stripe at the rail's edge, the full height of the row; wider for the current project, so it is not
             // told by the background alone.
-            .child(div().absolute().left(px(-theme::SPACE[2])).top_0().bottom_0().w(px(if current { 5. } else { 3. })).bg(c(color)))
+            .child(div().absolute().left(px(-GUTTER)).top_0().bottom_0().w(px(if current { 4. } else { 3. })).bg(c(color)))
             .child(badge)
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(project.name.clone()))
-            // Shrinks before the name and the right slot do, so the twin hint and the close button never lose their place.
+            .child(
+                div()
+                    .debug_selector(move || format!("rail-name-{}", id.as_u64()))
+                    .flex_1()
+                    .min_w(px(NAME_MIN))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(project.name.clone()),
+            )
+            // Shrinks before the name does, down to nothing on a narrow list (the tooltip says it too).
             .when_some(detail, |d, detail| {
                 d.child(
                     div()
@@ -570,7 +679,20 @@ impl Workbench {
                         .child(detail),
                 )
             })
-            .child(div().flex_none().min_w(px(16.)).h(px(16.)).flex().items_center().justify_end().children(slot))
+            // The right slot keeps its room whatever it shows, and the close button's under it.
+            .child(
+                div()
+                    .flex_shrink()
+                    .min_w(px(CLOSE_HIT - (CLOSE_HIT - 16.) / 2.))
+                    .h(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .overflow_hidden()
+                    .when(closing, |d| d.invisible())
+                    .children(slot),
+            )
+            .children(close)
             // Built when it shows, not at every frame.
             .tooltip(move |_, cx| {
                 let project = &tip_rows[ix];

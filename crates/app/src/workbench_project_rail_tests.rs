@@ -190,7 +190,7 @@ fn every_status_has_its_palette_role() {
 #[test]
 fn a_running_project_has_a_still_glyph() {
     assert_eq!(row_glyph(Status::Running, None), Some("loader"));
-    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some("loader"));
+    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some("circle-dashed"));
     assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some("plug"));
     assert_eq!(row_glyph(Status::Attention, None), Some("bell"));
     assert_eq!(row_glyph(Status::Idle, None), None);
@@ -463,7 +463,7 @@ fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppCont
     first.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
     let mut visual = VisualTestContext::from_window(first.into(), cx);
     visual.run_until_parked();
-    let header = visual.debug_bounds("rail-group-0").expect("this computer's header is drawn").center();
+    let header = visual.debug_bounds("rail-group-host").expect("this computer's header is drawn").center();
     visual.simulate_click(header, gpui::Modifiers::none());
     visual.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
@@ -691,9 +691,10 @@ fn closed_members_are_hidden_and_an_empty_folder_shows_a_hint_row(cx: &mut TestA
     let header = visual.debug_bounds(format!("rail-folder-{full}").leak()).expect("its folder's header").center();
     assert!(row.origin.y > header.y, "under its folder");
     assert!(visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).is_some(), "the other project in its host group");
-    // A click folds the folder and switches to nothing.
+    // A click folds the folder (once no second click comes) and switches to nothing.
     let other = visual.debug_bounds(format!("rail-folder-{empty}").leak()).expect("drawn").center();
     visual.simulate_click(other, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
     visual.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
     assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(empty).unwrap().folded), "it folds");
@@ -880,11 +881,14 @@ fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(cx.update(|cx| Workbench::projects_open(cx)), "the list opens to take the keyboard");
     assert_eq!(list_state(first, cx), (Some(RailItem::Project(first.window_id())), true), "on this project");
-    let ring = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.selected == Some(true)).map(|c| c.label).collect::<Vec<_>>();
-    assert_eq!(ring(&mut visual).len(), 1, "one ring");
+    // The screen reader's focus is on the cursor's item; *selected* stays on the project on screen.
+    let ring = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.focused).map(|c| c.label).collect::<Vec<_>>();
+    let current = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.selected == Some(true)).map(|c| c.label).collect::<Vec<_>>();
+    assert_eq!(ring(&mut visual).len(), 1, "one focus");
     visual.simulate_keystrokes("down");
     assert_eq!(list_state(first, cx).0, Some(RailItem::Project(second.window_id())));
-    assert!(ring(&mut visual)[0].starts_with("rail-keys-b"), "the ring follows: {:?}", ring(&mut visual));
+    assert!(ring(&mut visual)[0].starts_with("rail-keys-b"), "the focus follows: {:?}", ring(&mut visual));
+    assert_eq!(current(&mut visual), ["rail-keys-a, Idle, current project"], "the project on screen is still the one selected");
     visual.simulate_keystrokes("down up up up");
     assert_eq!(list_state(first, cx).0, Some(RailItem::Host(None)), "this computer's header, and no further");
     visual.simulate_keystrokes("left");
@@ -1263,7 +1267,7 @@ fn width_is_clamped_and_remembered(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it(cx: &mut TestAppContext) {
     let (w, mut visual) = rail_open_on(cx, &["rail-ring-a", "rail-ring-b"]);
-    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, _| wb.rail_ring_shown(window)).unwrap();
+    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_ring_shown(window, cx)).unwrap();
     let at = row_at(&mut visual, w[0]);
     visual.simulate_click(at, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -1272,7 +1276,7 @@ fn a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it(cx: &mut Test
     visual.simulate_keystrokes("down");
     visual.run_until_parked();
     assert!(ring(cx), "a key in the list shows where its cursor is");
-    let header = visual.debug_bounds("rail-group-0").expect("the group header is drawn").center();
+    let header = visual.debug_bounds("rail-group-host").expect("the group header is drawn").center();
     visual.simulate_click(header, gpui::Modifiers::none());
     visual.run_until_parked();
     assert!(!ring(cx), "the next click hides it again");
@@ -2181,23 +2185,112 @@ fn a_later_switch_of_the_group_supersedes_an_earlier_one(cx: &mut TestAppContext
     });
 }
 
-/// A saved project written with `~` or a trailing `/` in projects.jsonc is still called by its saved name.
+/// The list's focus ring reads at 3:1 or more in every built-in theme against the list and the rows it may touch (the theme's
+/// own ring colour where it does).
+#[test]
+fn the_focus_ring_reads_in_every_theme() {
+    use super::rail_view::ring_color;
+    for th in theme::themes::builtin() {
+        let p = th.palette;
+        let ring = ring_color(&p);
+        for (what, back) in [("surface", p.surface), ("surface_hover", p.surface_hover), ("surface_active", p.surface_active)] {
+            let ratio = theme::themes::contrast(ring, back);
+            assert!(ratio >= 3., "{}: ring {ring:06x} on {what} {back:06x} is {ratio:.2}:1", th.id);
+        }
+        let own = [p.surface, p.surface_hover, p.surface_active].iter().all(|b| theme::themes::contrast(p.focus_ring, *b) >= 3.);
+        if own {
+            assert_eq!(ring, p.focus_ring, "{}: the theme's own ring where it reads", th.id);
+        }
+    }
+}
+
+/// From the keyboard the ring is a 2px line 2px outside the item under the cursor (a row or a header), never inside it (a
+/// click hides it: `a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it`).
 #[gpui::test]
-fn a_saved_path_with_tilde_or_slash_still_names_its_project(cx: &mut TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let config = crate::qa_workbench_tests::fresh("rail-saved-slash-config");
-    let dir = ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project("crm")).unwrap());
-    std::fs::write(config.join("projects.jsonc"), format!(r#"[{{ "name": "CRM", "path": "{dir}/", "host": null }}]"#)).unwrap();
-    let w = cx.update(|app| {
-        app.open_window(gpui::WindowOptions::default(), |window, cx| {
-            cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config.clone()), window, cx))
-        })
-        .expect("a window")
-    });
-    w.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
-    cx.run_until_parked();
-    let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
-    assert_eq!(name, "CRM");
+fn the_focus_ring_is_outside_the_item_under_the_cursor(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-outline-a", "rail-outline-b"]);
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    let around = |b: gpui::Bounds<gpui::Pixels>| gpui::Bounds::new(b.origin - gpui::point(px(4.), px(4.)), b.size + gpui::size(px(8.), px(8.)));
+    let row = visual.debug_bounds(format!("rail-row-{}", w[1].window_id().as_u64()).leak()).expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(row)), "around the second row");
+    visual.simulate_keystrokes("home");
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(header)), "around the header");
+}
+
+/// What a screen reader says of a row: its name, what tells it apart, the state of its connection or its status, and whether
+/// it is the project on screen.
+#[test]
+fn a_rows_label_says_its_link_its_hint_and_whether_it_is_current() {
+    use super::rail_view::row_label;
+    let p = project(1, Some("box"), Status::Idle);
+    assert_eq!(row_label(&p, None, false), format!("p1, {}", t("Idle")));
+    let connecting = Project { link: Some(Link::Connecting), ..p.clone() };
+    assert_eq!(row_label(&connecting, None, false), format!("p1, {}", t("Connecting…")));
+    let lost = Project { link: Some(Link::Lost("reset".into())), status: Status::Failed, ..p.clone() };
+    assert_eq!(row_label(&lost, None, false), format!("p1, {}", t("Connection lost")));
+    assert_eq!(row_label(&p, Some("main"), true), format!("p1, main, {}, {}", t("Idle"), t("current project")));
+}
+
+/// A connection being made has a glyph of its own, not the one of a project at work.
+#[test]
+fn connecting_has_its_own_glyph() {
+    let connecting = row_glyph(Status::Idle, Some(&Link::Connecting));
+    assert!(connecting.is_some());
+    assert_ne!(connecting, row_glyph(Status::Running, None));
+}
+
+/// The name keeps room on the narrowest list, and nothing in a row moves when the pointer comes over it or a row is dragged
+/// over it; its close button is a target of 20 to 22 px.
+#[gpui::test]
+fn a_rows_name_keeps_its_place_and_room(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-steady", "rail-steady", "rail-steady-other"]);
+    cx.update(|cx| cx.global_mut::<ProjectsOpen>().width = rail_drag::MIN_W);
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let name = |visual: &mut VisualTestContext, w: gpui::WindowHandle<Workbench>| {
+        visual.debug_bounds(format!("rail-name-{}", w.window_id().as_u64()).leak()).expect("the name is drawn")
+    };
+    let before = name(&mut visual, w[1]);
+    assert!(before.size.width >= px(56.), "room for the name at the narrowest: {before:?}");
+    let row = row_at(&mut visual, w[1]);
+    visual.simulate_mouse_move(row, None, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(name(&mut visual, w[1]), before, "the pointer over the row moves nothing");
+    let close = visual.debug_bounds(format!("rail-close-{}", w[1].window_id().as_u64()).leak()).expect("its close button");
+    assert!((px(20.)..=px(22.)).contains(&close.size.width) && (px(20.)..=px(22.)).contains(&close.size.height), "{close:?}");
+    let target = name(&mut visual, w[2]);
+    let from = row_at(&mut visual, w[0]);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    let over = row_at(&mut visual, w[2]);
+    visual.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(name(&mut visual, w[2]), target, "a row dragged over it moves nothing");
+    let to = row_at(&mut visual, w[2]);
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+}
+
+/// Letters typed in the focused list move its cursor to the first item whose name starts with them (the Turkish İ too).
+#[gpui::test]
+fn typing_in_the_list_jumps_to_a_name(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["apple", "İstanbul", "berry"]);
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("b e");
+    visual.run_until_parked();
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[2].window_id())));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.simulate_keystrokes("i s");
+    visual.run_until_parked();
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[1].window_id())), "a fresh start after a pause, İ as i");
 }
 
 /// A double click on the list's edge sets its width back to the default.
@@ -2219,6 +2312,33 @@ fn a_double_click_on_the_edge_resets_the_width(cx: &mut TestAppContext) {
     assert_eq!(saved.as_deref(), Some("0"), "kept as never dragged");
 }
 
+/// A double click on a group's header renames it and leaves its fold as it was (no fold and unfold on the way).
+#[gpui::test]
+fn a_double_click_on_a_groups_header_renames_it_without_folding(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let (w, mut visual) = rail_open_on(cx, &["rail-dbl-a"]);
+    let id = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Clients"))).unwrap();
+    visual.run_until_parked();
+    let header = visual.debug_bounds(format!("rail-folder-{id}").leak()).expect("drawn").center();
+    let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(id).is_some_and(|f| f.folded));
+    for click_count in [1, 2] {
+        visual.simulate_event(MouseDownEvent { button: MouseButton::Left, position: header, modifiers: Modifiers::none(), click_count, first_mouse: false });
+        visual.simulate_event(MouseUpEvent { button: MouseButton::Left, position: header, modifiers: Modifiers::none(), click_count });
+        visual.run_until_parked();
+        assert!(!folded(cx), "never folded on the way (click {click_count})");
+    }
+    assert!(w[0].read_with(cx, |wb, _| wb.chrome.rail.renaming.is_some()).unwrap(), "renaming");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(!folded(cx), "and not folded later");
+    // One click folds it.
+    visual.simulate_keystrokes("escape");
+    visual.simulate_click(header, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(folded(cx), "a single click folds it");
+}
+
 /// A menu's entries that would do nothing are off: *Switch to Project* on the project on screen, *Move Up* at the top of its
 /// group and *Move Down* at the bottom.
 #[test]
@@ -2233,4 +2353,40 @@ fn entries_that_would_do_nothing_are_off() {
     let menu = with_place(host_menu(&None, &Folders::default(), 0), false, Ends { first: false, last: true });
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(true));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(false));
+}
+
+/// A header's tooltip says its whole name (a long one is cut short in the list).
+#[test]
+fn a_headers_tooltip_says_its_whole_name() {
+    let tip = super::rail_view::header_tip("a-very-long-host-name.example.com", false, false);
+    assert!(tip.starts_with("a-very-long-host-name.example.com\n"), "{tip}");
+}
+
+/// A saved project written with `~` or a trailing `/` in projects.jsonc is still called by its saved name.
+#[gpui::test]
+fn a_saved_path_with_tilde_or_slash_still_names_its_project(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let config = crate::qa_workbench_tests::fresh("rail-saved-slash-config");
+    let dir = ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project("crm")).unwrap());
+    std::fs::write(config.join("projects.jsonc"), format!(r#"[{{ "name": "CRM", "path": "{dir}/", "host": null }}]"#)).unwrap();
+    let w = cx.update(|app| {
+        app.open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config.clone()), window, cx))
+        })
+        .expect("a window")
+    });
+    w.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
+    assert_eq!(name, "CRM");
+}
+
+/// A connection lost with words in another language than the list's (said before the language changed) is not prefixed twice.
+#[test]
+fn a_lost_connection_is_not_prefixed_twice() {
+    let why = tf("Connection lost: {}", &[&"broken pipe"]);
+    let _tr = crate::i18n::LangGuard::set("tr");
+    let p = Project { link: Some(Link::Lost(why.clone())), ..project(1, Some("box"), Status::Failed) };
+    let tip = tooltip_text(&p, "", None);
+    assert_eq!(tip.lines().nth(1), Some(why.as_str()), "{tip}");
 }

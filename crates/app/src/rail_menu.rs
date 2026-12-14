@@ -318,6 +318,9 @@ fn mode_labels() -> [(NotifyMode, &'static str); 3] {
     ]
 }
 
+/// Letters typed further apart than this start a new name.
+const JUMP_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Where a cursor move goes.
 #[derive(Clone, Copy)]
 enum Step {
@@ -449,7 +452,7 @@ impl Workbench {
     }
 
     /// Whether the list itself has the keyboard (not the field of a folder being renamed in it).
-    fn rail_has_keys(&self, window: &Window) -> bool {
+    pub(super) fn rail_has_keys(&self, window: &Window) -> bool {
         self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
     }
 
@@ -461,7 +464,8 @@ impl Workbench {
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
         cx.listener(move |this, _: &A, window, cx| {
             if this.rail_has_keys(window) {
-                this.chrome.rail.keyboard = true;
+                // A bound key is an action, not a key event: say the keyboard is in use here (the ring shows).
+                ui::set_keyboard_focus(true, cx);
                 f(this, window, cx);
             } else {
                 cx.propagate();
@@ -469,15 +473,55 @@ impl Workbench {
         })
     }
 
-    /// Whether the list draws its focus ring on the cursor's item.
-    pub(super) fn rail_ring_shown(&self, window: &Window) -> bool {
-        self.chrome.rail.keyboard && self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
+    /// Whether the list draws its focus ring on the cursor's item: while it has the keyboard and the keyboard was used last (a
+    /// click hides it, as `:focus-visible` does).
+    pub(super) fn rail_ring_shown(&self, window: &Window, cx: &App) -> bool {
+        ui::keyboard_focus(cx) && self.rail_has_keys(window)
+    }
+
+    /// A letter typed in the list: the cursor goes to the first item whose name starts with what was typed in the last second.
+    fn rail_type(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mods = &event.keystroke.modifiers;
+        if !self.rail_has_keys(window) || mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        let Some(letter) = event.keystroke.key_char.clone().filter(|c| !c.is_empty() && !c.chars().any(char::is_control)) else { return };
+        let now = cx.background_executor().now();
+        let typed = match self.chrome.rail.typed.take() {
+            Some((typed, at)) if now.duration_since(at) < JUMP_PAUSE => typed + &letter,
+            // A space starts nothing: it is the list's own key.
+            _ if letter == " " => return,
+            _ => letter,
+        };
+        cx.stop_propagation();
+        let (projects, items, at) = self.rail_walk(window, cx);
+        let folders = self.rail_folders_shown(&projects, window, cx);
+        let names: Vec<(RailItem, String)> = items
+            .into_iter()
+            .map(|item| {
+                let name = match &item {
+                    RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_default(),
+                    RailItem::Folder(id) => folders.folder(*id).map(|f| f.name.clone()).unwrap_or_default(),
+                    RailItem::Host(host) => host.clone().unwrap_or_else(|| t("This computer").to_string()),
+                    RailItem::Header => String::new(),
+                };
+                (item, name)
+            })
+            .collect();
+        if let Some(item) = jump_to(&names, at.unwrap_or(0), &typed) {
+            self.chrome.rail.cursor = Some(item);
+            self.rail_scroll_to_cursor(window, cx);
+        }
+        self.chrome.rail.typed = Some((typed, now));
+        cx.notify();
     }
 
     /// `list` (the list's lines) as a keyboard list: it takes the focus, scrolls with the cursor and runs the keys.
     pub(super) fn rail_keys(&mut self, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         list.track_focus(&self.rail_focus(cx))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.chrome.rail.keyboard = false))
+            .on_key_down(cx.listener(Self::rail_type))
+            // A click hides the ring (the workbench says the pointer is in use): draw the list without it.
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| cx.notify()))
             .track_scroll(&self.chrome.rail.scroll)
             .key_context(format!("{ROW_LIST} {PROJECT_LIST}").as_str())
             .on_action(Self::on_list_key::<RowPrevious>(cx, |this, window, cx| this.rail_cursor_step(Step::By(-1), window, cx)))
@@ -686,7 +730,8 @@ impl Workbench {
             self.flip_projects(cx);
         }
         self.chrome.rail.cursor = Some(RailItem::Project(window.window_handle().window_id()));
-        self.chrome.rail.keyboard = true;
+        // A command to use the list from the keyboard: its ring shows where the cursor is.
+        ui::set_keyboard_focus(true, cx);
         let focus = self.rail_focus(cx);
         window.focus(&focus);
         cx.notify();
