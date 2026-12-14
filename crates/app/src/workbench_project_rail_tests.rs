@@ -2442,14 +2442,14 @@ fn a_rows_menu_turns_off_what_its_place_makes_a_no_op(cx: &mut TestAppContext) {
     };
     let enabled = |items: &[(String, bool)], label: &str| items.iter().find(|(l, _)| l == label).map(|(_, on)| *on);
     let first = entries(cx, w[0]);
-    assert_eq!(enabled(&first, &t("Switch to Project")), Some(false), "the project on screen");
-    assert_eq!(enabled(&first, &t("Move Up")), Some(false), "the first row");
-    assert_eq!(enabled(&first, &t("Move Down")), Some(true));
+    assert_eq!(enabled(&first, t("Switch to Project")), Some(false), "the project on screen");
+    assert_eq!(enabled(&first, t("Move Up")), Some(false), "the first row");
+    assert_eq!(enabled(&first, t("Move Down")), Some(true));
     let last = entries(cx, w[2]);
-    assert_eq!(enabled(&last, &t("Switch to Project")), Some(true));
-    assert_eq!(enabled(&last, &t("Move Down")), Some(false), "the last row");
+    assert_eq!(enabled(&last, t("Switch to Project")), Some(true));
+    assert_eq!(enabled(&last, t("Move Down")), Some(false), "the last row");
     let middle = entries(cx, w[1]);
-    assert_eq!(enabled(&middle, &t("Move Up")), Some(true));
+    assert_eq!(enabled(&middle, t("Move Up")), Some(true));
     w[0].update(cx, |wb, _, cx| {
         let menu = wb.menu.as_ref().expect("a menu").menu.clone();
         let ix = menu.read(cx).labels().iter().position(|l| *l == t("Move Up")).unwrap();
