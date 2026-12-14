@@ -3721,6 +3721,26 @@ fn import_vscode_settings_and_shortcuts(cx: &mut TestAppContext) {
     assert_eq!(keys.matches("editor.toggleComment").count(), 1, "{keys}");
 }
 
+/// Our settings or shortcuts file that cannot be read as text is not taken for an empty one and overwritten.
+#[gpui::test]
+fn import_vscode_leaves_an_unreadable_settings_or_keybindings_file_alone(cx: &mut TestAppContext) {
+    let cfg = config_dir("vsimport-unreadable");
+    let vs = cfg.join("vscode-user");
+    std::fs::create_dir_all(&vs).unwrap();
+    std::fs::write(vs.join("settings.json"), r#"{ "editor.fontSize": 16 }"#).unwrap();
+    std::fs::write(vs.join("keybindings.json"), r#"[ { "key": "f5", "command": "workbench.action.debug.start" } ]"#).unwrap();
+    let not_utf8: &[u8] = b"{\n  // caf\xe9\n  \"editor.tabSize\": 2\n}\n";
+    let (wb, cx) = setup_with_config(cx, &cfg);
+    std::fs::write(cfg.join("settings.jsonc"), not_utf8).unwrap();
+    assert!(wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).is_err(), "the import stops");
+    assert_eq!(std::fs::read(cfg.join("settings.jsonc")).unwrap(), not_utf8, "settings.jsonc is untouched");
+    std::fs::write(cfg.join("settings.jsonc"), "{}\n").unwrap();
+    std::fs::write(cfg.join("keybindings.jsonc"), not_utf8).unwrap();
+    assert!(wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).is_err(), "the import stops");
+    assert_eq!(std::fs::read(cfg.join("keybindings.jsonc")).unwrap(), not_utf8, "keybindings.jsonc is untouched");
+    assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "{}\n", "nothing is imported when either file cannot be read");
+}
+
 #[gpui::test]
 fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("codeyard-e2e-large-{}", std::process::id()));
