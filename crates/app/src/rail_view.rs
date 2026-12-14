@@ -329,7 +329,14 @@ impl Workbench {
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
                     let folded = folders.host_folded(&host);
                     let label = host.clone().unwrap_or_else(|| t("This computer").to_string());
-                    let header = Self::drop_target(Self::rail_group(&host, &members, folded, at == 0, p, cx), Row::Host(host.clone()), false, &drops, p, cx);
+                    let header = Self::drop_target(
+                        Self::rail_group(&host, &members, folded, at == 0, self.menu.is_none(), p, cx),
+                        Row::Host(host.clone()),
+                        false,
+                        &drops,
+                        p,
+                        cx,
+                    );
                     (header, RailItem::Host(host), label, Some(!folded))
                 }
                 Drawn::Row(ix) => {
@@ -479,7 +486,16 @@ impl Workbench {
 
     /// The header of the group of `host` (this computer or an SSH host), folded or not, with how many of its projects
     /// (`members`) wait for you (shown folded too), else how many it has.
-    fn rail_group(host: &Option<String>, members: &[&Project], is_folded: bool, first: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    #[allow(clippy::too_many_arguments)]
+    fn rail_group(
+        host: &Option<String>,
+        members: &[&Project],
+        is_folded: bool,
+        first: bool,
+        tips: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let label: SharedString = match host {
             None => t("This computer").into(),
             Some(h) => h.clone().into(),
@@ -535,7 +551,8 @@ impl Workbench {
                 None => name.child(folder.name.clone()),
             })
             .child(header_count(members, p))
-            .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
+            // None over an open menu (it opens from here).
+            .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // A click in its name being edited is the field's.
                 if this.chrome.rail.renaming.as_ref().is_some_and(|r| r.id == id) {
@@ -703,11 +720,13 @@ impl Workbench {
                     .children(slot),
             )
             .children(close)
-            // Built when it shows, not at every frame.
-            .tooltip(move |_, cx| {
-                let project = &tip_rows[ix];
-                let text = tooltip_text(project, &notify_state(project.mute, cx), shortcut_hint(cx).as_deref());
-                cx.new(|_| crate::workbench::Tooltip(text.into())).into()
+            // Built when it shows, not at every frame; none over an open menu (the row's own opens from it).
+            .when(self.menu.is_none(), |d| {
+                d.tooltip(move |_, cx| {
+                    let project = &tip_rows[ix];
+                    let text = tooltip_text(project, &notify_state(project.mute, cx), shortcut_hint(cx).as_deref());
+                    cx.new(|_| crate::workbench::Tooltip(text.into())).into()
+                })
             })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let rail = &mut this.chrome.rail;
@@ -728,4 +747,9 @@ impl Workbench {
                 }
             }))
     }
+}
+
+#[cfg(test)]
+pub(super) fn row_tip_for_test(project: &Project, cx: &App) -> String {
+    tooltip_text(project, &notify_state(project.mute, cx), shortcut_hint(cx).as_deref())
 }

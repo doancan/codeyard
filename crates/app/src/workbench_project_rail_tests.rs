@@ -2490,3 +2490,37 @@ fn go_to_projects_detail_says_the_link_state() {
     assert_eq!(go_to_detail(&lost), format!("box · {}", t("Connection lost")));
     assert_eq!(go_to_detail(&project(2, None, Status::Attention)), format!("{} · {}", t("This computer"), Status::Attention.label()));
 }
+
+/// A row's tooltip does not show over the list's menu: while a menu of the list is open, the rows give none (and without a
+/// menu, one does).
+#[gpui::test]
+fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let (w, mut visual) = rail_open_on(cx, &["rail-tip-menu-a", "rail-tip-menu-b", "rail-tip-menu-c"]);
+    let tip = |row: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| -> &'static str {
+        let id = row.window_id();
+        w[0].update(cx, |wb, window, cx| {
+            let project = wb.rail_projects(window, cx).into_iter().find(|p| p.id == id).expect("listed");
+            format!("tooltip:{}", super::rail_view::row_tip_for_test(&project, cx)).leak() as &'static str
+        })
+        .unwrap()
+    };
+    let row = row_at(&mut visual, w[1]);
+    visual.simulate_mouse_move(row, None, Modifiers::none());
+    visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert!(w[0].read_with(cx, |wb, _| wb.menu.is_some()).unwrap(), "the menu is open");
+    cx.executor().advance_clock(Duration::from_secs(3));
+    visual.run_until_parked();
+    let over_menu = tip(w[1], cx);
+    assert_eq!(visual.debug_bounds(over_menu), None, "no tooltip over the menu");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    let other = row_at(&mut visual, w[2]);
+    visual.simulate_mouse_move(other, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(3));
+    visual.run_until_parked();
+    let shown = tip(w[2], cx);
+    assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
+}
