@@ -2037,3 +2037,12 @@ fn unreadable_saved_groups_are_kept_aside_before_a_change(cx: &mut TestAppContex
     w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.toggle_host(None))).unwrap();
     assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"));
 }
+
+/// *Reconnect All on <host>* reconnects what its menu counted: the host group's lost projects, not those in a group of yours.
+#[test]
+fn reconnect_all_reconnects_the_lost_projects_of_the_host_group_only() {
+    let lost = |id, folder| Project { link: Some(Link::Lost("gone".into())), folder, ..project(id, Some("box"), Status::Failed) };
+    let projects = [lost(1, None), lost(2, Some(9)), project(3, Some("box"), Status::Idle), lost(4, None)];
+    let host = Some("box".to_string());
+    assert_eq!(super::rail_menu::lost_in_host_group(&projects, &host), vec![gpui::WindowId::from(1), gpui::WindowId::from(4)]);
+}

@@ -235,6 +235,11 @@ pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, 
         .collect()
 }
 
+/// The projects of `host`'s group (not those in a group of the person's) whose connection was lost.
+pub(super) fn lost_in_host_group(projects: &[Project], host: &Option<String>) -> Vec<gpui::WindowId> {
+    projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect()
+}
+
 /// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
 pub(in crate::workbench) fn plus_menu(host: Option<&str>) -> Vec<(MenuItem, RailCmd)> {
     host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost))
@@ -461,8 +466,7 @@ impl Workbench {
             RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| project_menu(p, &folders)),
             RailItem::Folder(id) => folders.folder(*id).map(folder_menu),
             RailItem::Host(host) => {
-                let lost = projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).count();
-                Some(host_menu(host, &folders, lost))
+                Some(host_menu(host, &folders, lost_in_host_group(&projects, host).len()))
             }
             RailItem::Header => None,
         };
@@ -566,8 +570,7 @@ impl Workbench {
             }
             RailCmd::ReconnectAll => {
                 if let RailItem::Host(host) = &on {
-                    let lost: Vec<_> = projects.iter().filter(|p| p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect();
-                    self.rail_reconnect(&lost, window, cx);
+                    self.rail_reconnect(&lost_in_host_group(&projects, host), window, cx);
                 }
             }
             RailCmd::OpenFolderOnHost => match project {
