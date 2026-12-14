@@ -2404,3 +2404,16 @@ fn the_same_letter_again_steps_to_the_next_name() {
     assert_eq!(jump_to(&names, 0, "al"), Some(RailItem::Folder(0)), "a longer prefix stays on the name that has it");
     assert_eq!(jump_to(&names, 0, "z"), None);
 }
+
+/// A saved path as the list's keys have it: `~` is the home folder on this computer only, a trailing `/` goes, `/` stays.
+#[test]
+fn saved_paths_read_as_the_lists_keys() {
+    use super::saved_path;
+    let home = dirs::home_dir().unwrap().to_string_lossy().trim_end_matches('/').to_string();
+    assert_eq!(saved_path("~/code/crm/", true), format!("{home}/code/crm"));
+    assert_eq!(saved_path("~", true), home);
+    assert_eq!(saved_path("~/code", false), "~/code", "on an SSH host `~` is the server's, left as written");
+    assert_eq!(saved_path("~other/x", true), "~other/x", "another user's home is not guessed");
+    assert_eq!(saved_path("/srv/app//", false), "/srv/app");
+    assert_eq!(saved_path("/", true), "/");
+}
