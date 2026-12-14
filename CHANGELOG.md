@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - SSH projects: a project whose connection went dead while its terminal was printing (an agent at work, a build) no longer stays stuck in "reconnecting" and then "lost" while the other projects on the same host keep working. The server's agent used to hold that project's session behind the dead connection and refuse every new one, so Reconnect, switching to the project and opening its folder again after closing it all waited in vain; now the dead connection is ended after 15 s without progress and the project reconnects to its session with its terminals still running (output that had already gone into the dead connection is lost).
+- SSH: a server whose shell prints something at startup (an `echo` in `~/.zshenv` or `~/.bashrc`, a welcome line, an `nvm` notice) no longer fails to connect with "frame too large".
+- SSH: a big download or upload on a slow connection no longer makes Codeyard think the server stopped answering and drop the connection in the middle of the transfer.
+- Terminals: keys typed into a terminal while its program is busy are no longer partly lost when many arrive in quick succession; they reach the program in order once it reads. If a program does not read its input for 10 seconds, the terminal says so, and input typed until it reads again is not delivered (instead of being dropped silently and holding up the connection).
+- SSH: a save, rename, delete or new file or folder that the server did not confirm in time (or whose answer was lost with the connection) is no longer reported as failed: Codeyard says the change may have been made and to check the files before retrying, and a batch stops there.
+- Starting a task, and any request to a server or to the terminal daemon that stopped reading, no longer waits for ever: a task start gives up like any other request, and a connection that sends nothing for a minute is given up on (an SSH connection then reconnects).
+- Terminals: with a long data folder path, reaching the terminal daemon no longer briefly changes Codeyard's working folder, so a program started at the same moment no longer starts in the wrong folder.
+- Terminals: when the terminal daemon takes a connection but does not answer, Codeyard now closes that connection after giving up instead of leaving it open.
+- SSH: quitting closes the shared connections to all hosts at once and gives up on one that does not answer after 15 seconds, so a hung host can no longer keep Codeyard from quitting.
 
 ## [0.15.1] - 2026-12-11
 

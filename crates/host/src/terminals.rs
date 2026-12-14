@@ -69,7 +69,15 @@ impl RemoteHost {
     /// or process may have taken the session over. `close` ends the connection when the host is dropped, so the daemon
     /// sees it go at once. The session is kept for the next start unless `end_session` is called.
     pub fn attach_session(t: Transport, close: Box<dyn FnOnce() + Send>, session: &str, label: impl Into<String>) -> Result<(Self, bool)> {
-        let (info, reader, writer, child, stderr) = handshake(t, Some(session))?;
+        // A handshake that fails (one that timed out still has a thread reading the socket) ends the connection here: no
+        // one else will, and the daemon and that thread would otherwise keep it open for ever.
+        let (info, reader, writer, child, stderr) = match handshake(t, Some(session)) {
+            Ok(handshaken) => handshaken,
+            Err(e) => {
+                close();
+                return Err(e);
+            }
+        };
         let shared = Arc::new(Shared { next_id: AtomicU32::new(2), ..Default::default() });
         shared.keep_session.store(true, Ordering::Relaxed);
         *shared.closer.locked() = Some(close);
@@ -105,6 +113,34 @@ mod tests {
         };
         let closer = stream.try_clone().unwrap();
         (Transport::pipes(Box::new(stream.try_clone().unwrap()), Box::new(stream)), Box::new(move || drop(closer.shutdown(std::net::Shutdown::Both))))
+    }
+
+    /// A daemon that takes the connection but never answers the handshake: the attempt gives up and the connection is
+    /// ended, so neither side keeps it (and a thread blocked reading it) for ever.
+    #[test]
+    fn a_handshake_that_times_out_ends_the_connection() {
+        use std::io::Read as _;
+        let dir = std::env::temp_dir().join(format!("codeyard-mute-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("mute.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (ended_tx, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            // Reads the hello and whatever follows, answering nothing, until the client lets go.
+            while stream.read(&mut buf).is_ok_and(|n| n > 0) {}
+            let _ = ended_tx.send(());
+        });
+        let (t, close) = transport(&sock);
+        // SAFETY: read by the handshake below; another test's handshake meanwhile only gets a shorter limit.
+        unsafe { std::env::set_var("CODEYARD_HANDSHAKE_TIMEOUT_SECS", "1") };
+        let result = RemoteHost::attach_session(t, close, "x-mute", "Local");
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("CODEYARD_HANDSHAKE_TIMEOUT_SECS") };
+        assert!(matches!(result, Err(HostError::Disconnected(ref why)) if why.contains("did not answer")), "{:?}", result.err());
+        ended.recv_timeout(Duration::from_secs(5)).expect("the connection must be ended when the handshake gives up");
     }
 
     fn read_until(pty: &Pty, want: &str) {

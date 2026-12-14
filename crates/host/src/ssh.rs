@@ -946,7 +946,7 @@ pub fn connect_session(alias: &str, bundle: &AgentBundle, session: Option<String
     let alias_owned = alias.to_string();
     let connector: Connector = Arc::new(move || {
         let cmd = script_command(&alias_owned, &format!("{} --attach {}", sh_quote(&remote), sh_quote(&socket)))?;
-        spawn_transport(cmd)
+        Ok(spawn_transport(cmd)?.bridged())
     });
     let label = match target_of(alias) {
         Target::Ssh(a) => format!("ssh://{a}"),
@@ -985,17 +985,41 @@ pub fn close_master(alias: &str) {
     if !matches!(target_of(alias), Target::Ssh(_)) {
         return;
     }
-    let _ = ssh_base(alias).args(["-o", "BatchMode=yes", "-O", "exit", "--"]).arg(alias).stdin(Stdio::null()).output();
+    let mut command = ssh_base(alias);
+    command.args(["-o", "BatchMode=yes", "-O", "exit", "--"]).arg(alias).stdin(Stdio::null());
+    close_with(command, crate::forward::MUX_TIMEOUT);
+}
+
+/// Run `command` (an `ssh -O exit`), giving up after `limit`: a master whose process stopped answering must not hold the
+/// caller (the quit) for ever.
+fn close_with(mut command: Command, limit: std::time::Duration) {
+    let _ = crate::forward::output_within(&mut command, limit);
 }
 
 /// On exit: close every ControlMaster this process opened. `ControlPersist`
 /// would keep them alive after quit, and macOS shows that as "running in the background".
+/// All at once, so the quit waits at most one close's limit however many hosts there are.
 pub fn close_all_masters() {
     #[cfg(windows)]
     crate::forward::close_all_windows_forwards();
     let aliases = std::mem::take(&mut *MASTERS.lock().unwrap_or_else(|e| e.into_inner()));
-    for alias in aliases {
-        close_master(&alias);
+    let closing: Vec<_> = aliases
+        .into_iter()
+        .filter_map(|alias| {
+            match std::thread::Builder::new().name("ssh-close".into()).spawn({
+                let alias = alias.clone();
+                move || close_master(&alias)
+            }) {
+                Ok(thread) => Some(thread),
+                Err(_) => {
+                    close_master(&alias);
+                    None
+                }
+            }
+        })
+        .collect();
+    for thread in closing {
+        let _ = thread.join();
     }
 }
 
@@ -1023,13 +1047,46 @@ pub fn spawn_local_agent(bundle: &AgentBundle) -> Result<RemoteHost> {
     let connector: Connector = Arc::new(move || {
         let mut cmd = Command::new(&bin);
         cmd.arg("--attach").arg(&socket);
-        spawn_transport(cmd)
+        Ok(spawn_transport(cmd)?.bridged())
     });
     RemoteHost::connect(connector, new_session_id("dev"), "agent (stdio)")
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// Quitting closes every shared connection: one whose ssh does not answer must not hold the others up, nor the quit.
+    #[cfg(unix)]
+    #[test]
+    fn closing_shared_connections_at_quit_does_not_wait_for_each_in_turn() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("codeyard-slow-ssh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ssh = dir.join("ssh");
+        std::fs::write(&ssh, "#!/bin/sh\nsleep 2\n").unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        // SAFETY: no other test of this crate runs `ssh`; the directory holds nothing else, so other programs are found as before.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path))).unwrap()) };
+        super::MASTERS.lock().unwrap().extend((0..5).map(|i| format!("slow-{i}")));
+        let started = std::time::Instant::now();
+        super::close_all_masters();
+        let took = started.elapsed();
+        // SAFETY: as above.
+        unsafe { std::env::set_var("PATH", path) };
+        assert!(took < std::time::Duration::from_secs(6), "five closes of 2 s each took {took:?}");
+    }
+
+    /// A shared connection whose ssh does not answer is given up on after the limit.
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_shared_connection_is_bounded() {
+        let started = std::time::Instant::now();
+        let mut command = std::process::Command::new("sleep");
+        command.arg("30");
+        super::close_with(command, std::time::Duration::from_millis(200));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+    }
 
     #[test]
     fn output_between_marks_ignores_what_a_remote_shell_prints_around_it() {

@@ -169,19 +169,67 @@ mod unix {
 
     use super::*;
 
-    /// Unix socket paths are limited to ~104 bytes (macOS 104, Linux 108). For a long path,
-    /// chdir into the socket's directory, bind/listen by relative name, then chdir back
-    /// (terminals start in the working directory). Only call while single-threaded.
+    /// Unix socket paths are limited to ~104 bytes (macOS 104, Linux 108). A long path is reached through a short link to
+    /// its folder, in a folder of this user's own under `/tmp`; the socket itself stays where it is (a daemon of an older
+    /// version may be listening there). Never changes the working directory, which is the whole process's.
     fn short<T>(socket: &Path, f: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
         if socket.as_os_str().len() < 100 {
             return f(socket);
         }
         let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else { return f(socket) };
-        let back = std::env::current_dir()?;
-        std::env::set_current_dir(dir)?;
-        let result = f(Path::new(name));
-        std::env::set_current_dir(back)?;
-        result
+        f(&short_link(dir, name.len())?.join(name))
+    }
+
+    /// A symbolic link to `dir` with a short path, in the first of the user's runtime folder, its temporary folder (macOS
+    /// gives each user one) and `/tmp` that can hold a private folder of this user's.
+    fn short_link(dir: &Path, name_len: usize) -> io::Result<std::path::PathBuf> {
+        let bases: Vec<std::path::PathBuf> =
+            ["XDG_RUNTIME_DIR", "TMPDIR"].iter().filter_map(std::env::var_os).map(std::path::PathBuf::from).chain([std::path::PathBuf::from("/tmp")]).collect();
+        short_link_in(&bases, dir, name_len)
+    }
+
+    /// `<base>/cy-sock-<uid>/<hash of dir>` for the first base where that works and a name of `name_len` bytes in it stays
+    /// short enough for a socket.
+    pub(super) fn short_link_in(bases: &[std::path::PathBuf], dir: &Path, name_len: usize) -> io::Result<std::path::PathBuf> {
+        // `/cy-sock-<uid>` (at most 10 digits), `/<16 hex>`, `/<name>`.
+        let fits = |base: &std::path::PathBuf| base.as_os_str().len() + 19 + 17 + 1 + name_len < 100;
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "no folder for short socket links");
+        for base in bases.iter().filter(|b| b.is_absolute() && fits(b)) {
+            match link_in(base, dir) {
+                Ok(link) => return Ok(link),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    fn link_in(base: &Path, dir: &Path) -> io::Result<std::path::PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        static FRESH: AtomicU64 = AtomicU64::new(0);
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        let links = base.join(format!("cy-sock-{uid}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&links) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        // The base may be everyone's (`/tmp`): use the folder only if it is a real folder of ours that nobody else can write to.
+        let meta = std::fs::symlink_metadata(&links)?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", links.display())));
+        }
+        let hash = proto::content_hash(dir.as_os_str().as_bytes());
+        let link = links.join(format!("{hash:016x}"));
+        if std::fs::read_link(&link).is_ok_and(|target| target == dir) {
+            return Ok(link);
+        }
+        // Made beside it and renamed over it, so a link that is there is always whole.
+        let fresh = links.join(format!("{hash:016x}.{}.{}", std::process::id(), FRESH.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_file(&fresh);
+        std::os::unix::fs::symlink(dir, &fresh)?;
+        std::fs::rename(&fresh, &link)?;
+        Ok(link)
     }
 
     /// A connection to the daemon on `socket`, if one answers; never starts one.
@@ -332,6 +380,12 @@ mod unix {
     pub fn attach(socket: &Path) -> io::Result<()> {
         let stream = connect_or_start(socket)?;
         let mut from_daemon = stream.try_clone()?;
+        // Whatever the login shell printed before this process started is on stdout ahead of us: the client skips up to here.
+        {
+            let mut out = io::stdout().lock();
+            out.write_all(proto::ATTACH_SYNC)?;
+            out.flush()?;
+        }
         std::thread::spawn(move || {
             // stdout is line-buffered: flush after every chunk for binary frames.
             let mut out = io::stdout().lock();
@@ -493,6 +547,63 @@ mod tests {
         assert!(!second.is_finished(), "the second starter must wait for the first");
         drop(first);
         assert!(second.join().unwrap() >= Duration::from_millis(250));
+    }
+
+    /// Reaching a socket whose path is too long for `sun_path` never changes the process's working directory: the app
+    /// does it from background threads while other threads start programs, which would inherit the wrong folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_socket_path_is_reached_without_changing_the_working_directory() {
+        let mut dir = std::env::temp_dir().join(format!("codeyard-long-{}", std::process::id()));
+        while dir.as_os_str().len() < 120 {
+            dir.push("a-folder-with-a-long-name");
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("d.sock");
+        let before = std::env::current_dir().unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watch = stop.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut seen = None;
+            while !watch.load(Ordering::Relaxed) && seen.is_none() {
+                seen = std::env::current_dir().ok().filter(|now| *now != before);
+            }
+            seen
+        });
+        for _ in 0..2000 {
+            assert!(unix::connect(&sock).is_err(), "no daemon listens there");
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(watcher.join().unwrap(), None, "the working directory changed while connecting");
+        // And the long path works: a daemon binds it and a client reaches it.
+        let s2 = sock.clone();
+        std::thread::spawn(move || run(&s2));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unix::connect(&sock).is_err() {
+            assert!(Instant::now() < deadline, "the daemon must listen on the long path");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A folder for the short links that someone else made first (or that is not a folder) is passed over for the next
+    /// place, so reaching a long socket path does not depend on one guessable name in a shared folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_place_for_short_links_is_passed_over() {
+        let root = Path::new("/tmp").join(format!("cy-test-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (taken, free) = (root.join("taken"), root.join("free"));
+        std::fs::create_dir_all(&taken).unwrap();
+        std::fs::create_dir_all(&free).unwrap();
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        std::fs::write(taken.join(format!("cy-sock-{uid}")), b"not a folder").unwrap();
+        let target = root.join("far-away");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = unix::short_link_in(&[taken, free.clone()], &target, 9).unwrap();
+        assert!(link.starts_with(&free), "{}", link.display());
+        assert_eq!(std::fs::canonicalize(&link).unwrap(), std::fs::canonicalize(&target).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
