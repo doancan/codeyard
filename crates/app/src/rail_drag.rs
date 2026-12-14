@@ -1,6 +1,6 @@
 //! The projects list by the pointer: a project or a folder dragged to a new place (`project_folders::Folders::drop_spot` says
 //! where it may land: a 2px `accent` line where it goes between rows, a `selection` fill with an `accent` border on a folder or
-//! group it goes into, nothing where it may not go), and the list's left edge dragged to its width.
+//! group it goes into, nothing where it may not go), and the list's left edge dragged to its width (a double click sets it back).
 
 use std::rc::Rc;
 
@@ -115,11 +115,26 @@ impl Workbench {
             .child(crate::ui_sash::highlight(p.accent, self.chrome.rail.resizing))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    // A double click sets the width back to the default.
+                    if event.click_count >= 2 {
+                        return this.reset_rail_width(cx);
+                    }
                     this.chrome.rail.resizing = true;
                     cx.notify();
                 }),
             )
+    }
+
+    /// The list's width back to the default, in every window and for the next start.
+    fn reset_rail_width(&mut self, cx: &mut Context<Self>) {
+        self.chrome.rail.resizing = false;
+        self.load_projects_state(cx);
+        cx.global_mut::<ProjectsOpen>().width = 0.;
+        if let Some(s) = &self.persist.state {
+            let _ = s.set(WIDTH_KEY, "0");
+        }
+        cx.refresh_windows();
     }
 
     /// The pointer at `x` while the list's edge is dragged: the list reaches from there to the window's right edge (`total`).

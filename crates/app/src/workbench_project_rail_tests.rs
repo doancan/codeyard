@@ -2199,3 +2199,22 @@ fn a_saved_path_with_tilde_or_slash_still_names_its_project(cx: &mut TestAppCont
     let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
     assert_eq!(name, "CRM");
 }
+
+/// A double click on the list's edge sets its width back to the default.
+#[gpui::test]
+fn a_double_click_on_the_edge_resets_the_width(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let (w, mut visual) = rail_open_on(cx, &["rail-reset-width"]);
+    cx.update(|cx| cx.global_mut::<ProjectsOpen>().width = 300.);
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let sash = visual.debug_bounds("project-rail-sash").expect("the edge").center();
+    for click_count in [1, 2] {
+        visual.simulate_event(MouseDownEvent { button: MouseButton::Left, position: sash, modifiers: Modifiers::none(), click_count, first_mouse: false });
+        visual.simulate_event(MouseUpEvent { button: MouseButton::Left, position: sash, modifiers: Modifiers::none(), click_count });
+    }
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().width()), RAIL_W);
+    let saved = w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get("projects_width"))).unwrap();
+    assert_eq!(saved.as_deref(), Some("0"), "kept as never dragged");
+}
