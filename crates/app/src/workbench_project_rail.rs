@@ -316,8 +316,8 @@ fn snapshot(term: &TerminalView, launcher: bool, written: Option<std::time::Syst
         unseen: term.unseen_finish(),
         activity: term.activity(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
-        // A clock set back reads as just now.
-        transcript_quiet_for: written.map(|at| at.elapsed().unwrap_or_default()),
+        // A time ahead of the clock (it was set back) says nothing.
+        transcript_quiet_for: written.and_then(|at| at.elapsed().ok()),
     }
 }
 

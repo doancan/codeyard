@@ -2054,6 +2054,25 @@ fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
     assert!(!is_open(idle, cx));
 }
 
+/// A command that is alive but quiet (`sleep`, a REPL waiting for input) is not shown as running, yet closing still ends it,
+/// so the question is still asked.
+#[gpui::test]
+fn closing_asks_while_a_quiet_command_is_alive(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let quiet = running_project(cx, "rail-close-quiet");
+    let term = quiet.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.set_quiet_for_test(std::time::Duration::from_secs(60)));
+    let status = quiet.update(cx, |wb, window, cx| {
+        let me = window.window_handle().window_id();
+        wb.rail_projects(window, cx).into_iter().find(|p| p.id == me).unwrap().status
+    });
+    assert_eq!(status.unwrap(), Status::Idle, "quiet for a minute: nothing happens");
+    quiet.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "it still runs, and closing ends it");
+    cx.simulate_prompt_answer(t("Cancel"));
+}
+
 /// The question names the project and how many commands or agents end with it.
 #[test]
 fn the_close_question_says_what_ends() {
@@ -2682,4 +2701,6 @@ fn an_agent_with_a_still_screen_works_while_a_subagent_writes(cx: &mut TestAppCo
     assert_eq!(status(cx), Status::Running, "a subagent wrote a moment ago");
     std::fs::File::options().write(true).open(&subagent).unwrap().set_modified(SystemTime::now() - Span::from_secs(60)).unwrap();
     assert_eq!(status(cx), Status::Idle, "and then nothing for a minute");
+    std::fs::File::options().write(true).open(&subagent).unwrap().set_modified(SystemTime::now() + Span::from_secs(3600)).unwrap();
+    assert_eq!(status(cx), Status::Idle, "a time ahead of the clock (the clock was set back) says nothing");
 }

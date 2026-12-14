@@ -390,6 +390,12 @@ impl TerminalView {
         self.feed(data);
     }
 
+    /// The program last printed `quiet` ago (tests).
+    #[cfg(test)]
+    pub fn set_quiet_for_test(&mut self, quiet: std::time::Duration) {
+        self.marks.last_output = self.marks.last_output.map(|at| at - quiet);
+    }
+
     /// Like `feed_for_test`, and the program counts as having printed it now (as the output pump notes).
     #[cfg(test)]
     pub fn print_for_test(&mut self, data: &[u8]) {

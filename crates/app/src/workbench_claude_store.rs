@@ -498,6 +498,10 @@ mod tests {
         write(&history.join("other-session").join("subagents").join("agent-b.jsonl"), SystemTime::now());
         assert_eq!(project.last_written(0, HistoryMode::Private, &id), Some(recent), "its subagent's transcript, nothing else");
         assert_eq!(project.last_written(0, HistoryMode::Private, "../x"), None, "not a conversation id");
+        assert_eq!(project.last_written(0, HistoryMode::Shared, &id), None, "the shared history is another place");
+        let shared = project.history(0, HistoryMode::Shared);
+        write(&shared.join(&id).join("subagents").join("agent-s.jsonl"), recent);
+        assert_eq!(project.last_written(0, HistoryMode::Shared, &id), Some(recent));
         let codex = Project::new(&data, &data, Provider::Codex).expect("project");
         assert_eq!(codex.last_written(0, HistoryMode::Private, &id), None);
     }

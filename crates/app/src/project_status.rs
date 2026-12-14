@@ -14,7 +14,7 @@ pub enum Status {
     Limit,
     /// A command failed out of sight, the launcher's session ended with an error, or the SSH connection was lost.
     Failed,
-    /// A command runs, or the agent printed something in the last few seconds.
+    /// Something happens: a running command printed, or the agent's screen or conversation changed, in the last few seconds.
     Running,
     /// A long command finished out of sight, or the launcher's session ended.
     Done,
