@@ -1323,7 +1323,8 @@ impl Render for Picker {
                                     if action_menu {
                                         item.child(label.min_w_0().flex_1().truncate()).children(detail.map(|detail| detail.max_w(px(92.)).truncate()))
                                     } else {
-                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6))).children(detail.map(gpui::Div::flex_1))
+                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6)).truncate())
+                                            .children(detail.map(|detail| detail.min_w_0().flex_1().truncate()))
                                     }
                                 };
                                 let item = item.when_some(row.tag.clone(), |d, tag| {
