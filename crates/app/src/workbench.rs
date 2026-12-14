@@ -1469,6 +1469,7 @@ impl Workbench {
                 pending_restore: None,
                 pending_restore_workspace: None,
                 backup_task: None,
+                backup_order: Default::default(),
                 backed_up: Default::default(),
                 history_asking: Default::default(),
                 state,

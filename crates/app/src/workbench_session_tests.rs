@@ -139,14 +139,56 @@ fn a_backup_that_finishes_after_its_tab_was_closed_without_saving_is_not_kept(cx
     open_in(&wb, &dir.join("src/main.rs"), cx);
     cx.simulate_input("// discard me\n");
     let plan = wb.read_with(cx, |wb, cx| wb.plan_backups(cx)).expect("a backup to write");
-    let written = super::write_blobs(&plan.dir, plan.writes);
+    let written = super::write_blobs(&plan.dir, plan.writes, &plan.order, plan.generation);
     cx.simulate_keystrokes("cmd-w");
     cx.simulate_prompt_answer("Don't Save");
     cx.run_until_parked();
     assert!(wb.read_with(cx, |w, cx| w.open_paths(cx)).is_empty(), "the tab is closed");
-    wb.update(cx, |wb, cx| wb.finish_backups(plan.ws, written, plan.removals, cx));
+    wb.update(cx, |wb, cx| wb.finish_backups(plan.ws, written, plan.removals, plan.generation, cx));
     let backups = state::State::open(&home.join("state.db")).unwrap().backups(plan.ws).unwrap();
     assert!(backups.is_empty(), "no backup is recorded: {backups:?}");
     let blobs: Vec<_> = std::fs::read_dir(&plan.dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     assert!(blobs.is_empty(), "no backup file is left: {blobs:?}");
+}
+
+/// Quitting or closing the folder writes the backups at once while the timer's write of older text may still be running:
+/// whichever ends last, the backup holds the newer text.
+#[gpui::test]
+fn an_older_backup_write_that_ends_last_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    let home = fresh("home-backup-order");
+    let dir = project("backup-order");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    cx.simulate_input("// older\n");
+    let older = wb.read_with(cx, |wb, cx| wb.plan_backups(cx)).expect("a backup to write");
+    cx.simulate_input("// newer\n");
+    wb.update(cx, |wb, cx| wb.flush_backups(cx));
+    let blob = older.writes[0].blob.clone();
+    let _ = super::write_blobs(&older.dir, older.writes, &older.order, older.generation);
+    let text = wb.read_with(cx, |w, cx| w.active_editor_entity().map(|e| e.read(cx).text())).expect("the editor");
+    assert_eq!(std::fs::read_to_string(&blob).unwrap(), text, "the backup holds the newer text");
+}
+
+/// The timer's write can end after the folder was switched (the switch writes its own, newer backup first): it must not
+/// delete that backup because no editor of the new folder has the file.
+#[gpui::test]
+fn a_late_backup_from_the_previous_folder_keeps_its_newer_backup(cx: &mut TestAppContext) {
+    use crate::test_paths::AppPath;
+    let home = fresh("home-backup-switch");
+    let (dir, other) = (project("backup-switch"), project("backup-switch-other"));
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    cx.simulate_input("// older\n");
+    let older = wb.read_with(cx, |wb, cx| wb.plan_backups(cx)).expect("a backup to write");
+    let written = super::write_blobs(&older.dir, older.writes, &older.order, older.generation);
+    cx.simulate_input("// newer\n");
+    wb.update(cx, |wb, cx| wb.set_root(other.app(), cx));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)).as_deref(), Some(other.app().as_str()), "the folder switched");
+    wb.update(cx, |wb, cx| wb.finish_backups(older.ws, written, older.removals, older.generation, cx));
+    let backups = state::State::open(&home.join("state.db")).unwrap().backups(older.ws).unwrap();
+    let backup = backups.iter().find(|b| b.rel_path == "src/main.rs").expect("the newer backup is still recorded");
+    assert_eq!(std::fs::read_to_string(&backup.blob_path).unwrap(), "// older\n// newer\nfn main() {}\n");
 }

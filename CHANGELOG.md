@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *Import Settings and Shortcuts from Another Editor*: when your `settings.jsonc` or `keybindings.jsonc` cannot be read as text (not UTF-8, no permission), the import stops with the reason instead of overwriting the file with only the imported entries.
 - Hot exit: a file with unsaved changes from the last run that is still there but cannot be opened at the next start (it became binary, too large or unreadable) is no longer opened as deleted, where saving would have written the old changes over it. It stays closed, the reason is shown, and its unsaved changes are kept for the next start (opening and closing the file before then discards them).
 - Hot exit: changes you closed with *Don't Save* no longer come back at the next start when the tab was closed while their backup was still being written.
+- Hot exit: quitting or closing the folder while a backup of older text was still being written no longer lets that older backup replace the newer one, so the last changes before quitting come back.
 
 ## [0.15.1] - 2026-12-11
 
