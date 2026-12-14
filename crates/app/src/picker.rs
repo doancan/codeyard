@@ -111,6 +111,24 @@ pub enum Pick {
     Line(usize, Option<usize>),
     /// Input confirmed; read the text with `Picker::query`.
     Input,
+    /// The `n`th of the folder input's recent folders (`DirRecents`).
+    Recent(usize),
+}
+
+/// A folder input's recent folders (*Recent on <host>*), shown above the folders of the path while the path is still `query`,
+/// the one the picker started with: typing anything hides them.
+pub struct DirRecents {
+    pub query: String,
+    /// The heading over them, and the one over the folders of the path under them.
+    pub title: SharedString,
+    pub list_title: SharedString,
+    pub items: Vec<RecentDir>,
+}
+
+pub struct RecentDir {
+    pub item: PickItem,
+    /// Dim word at the right ("open": picking it shows the project that has it).
+    pub tag: Option<SharedString>,
 }
 
 pub enum PickerEvent {
@@ -147,6 +165,8 @@ pub struct PickerA11y {
     pub list: Option<accesskit::Rect>,
     pub frames: Vec<Option<accesskit::Rect>>,
     pub apply: Option<accesskit::Rect>,
+    /// Which of `rows` are section headings (read as labels, not choices).
+    pub headings: Vec<usize>,
 }
 
 /// A part of the picker whose painted bounds the accessibility tree reports.
@@ -168,6 +188,16 @@ struct Row {
     /// File row: file icon before the name.
     file: bool,
     keys: Option<SharedString>,
+    /// A section's title (`DirRecents`): dim, never under the cursor, skipped by the arrows.
+    heading: bool,
+    /// Dim word at the right of the row ("open").
+    tag: Option<SharedString>,
+}
+
+impl Row {
+    fn heading(label: SharedString) -> Self {
+        Row { pick: None, label, detail: None, hits: Vec::new(), file: false, keys: None, heading: true, tag: None }
+    }
 }
 
 struct PinnedItems {
@@ -186,6 +216,7 @@ pub struct Picker {
     aliases: std::collections::HashMap<usize, Vec<SharedString>>,
     /// Leading actions in one list source that stay available while searching.
     pinned_items: Option<PinnedItems>,
+    dir_recents: Option<DirRecents>,
     placeholder: SharedString,
     query: String,
     /// UTF-8 boundaries. `anchor` stays fixed while Shift extends the query selection.
@@ -232,6 +263,7 @@ impl Picker {
             action_groups: None,
             aliases: std::collections::HashMap::new(),
             pinned_items: None,
+            dir_recents: None,
             placeholder: placeholder.to_string().into(),
             query: query.to_string(),
             cursor: query.len(),
@@ -266,6 +298,13 @@ impl Picker {
     pub fn set_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.message = Some(message.into());
         cx.notify();
+    }
+
+    /// Recent folders above a folder input's list, the cursor on the first of them (`DirRecents`).
+    pub fn with_dir_recents(mut self, recents: DirRecents) -> Self {
+        self.dir_recents = Some(recents);
+        self.refilter();
+        self
     }
 
     /// Present related actions as a compact menu with keyboard typeahead.
@@ -365,6 +404,7 @@ impl Picker {
             *status = new_status.into();
             self.refilter();
             self.selected = if partial { 1.min(self.rows.len().saturating_sub(1)) } else { keep.min(self.rows.len().saturating_sub(1)) };
+            self.skip_heading(true);
             cx.notify();
         }
     }
@@ -381,7 +421,8 @@ impl Picker {
         if event.keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform || modifiers.function || modifiers.shift {
             return;
         }
-        if let Some(pick) = self.rows.get(self.selected).and_then(|r| r.pick) {
+        // A recent folder is not completed into the path: Tab is for the folders of the path.
+        if let Some(pick) = self.rows.get(self.selected).and_then(|r| r.pick).filter(|pick| !matches!(pick, Pick::Recent(_))) {
             cx.emit(PickerEvent::Complete(pick));
         }
         window.prevent_default();
@@ -458,7 +499,8 @@ impl Picker {
                 (message, false) => message.as_ref().map(ToString::to_string),
             },
             query: self.shown_query(),
-            rows: self.rows.iter().take(limit).map(|r| (r.label.to_string(), r.detail.as_ref().map(|d| d.to_string()))).collect(),
+            rows: self.rows.iter().take(limit).map(|r| (r.label.to_string(), Self::detail_read(r))).collect(),
+            headings: self.rows.iter().take(limit).enumerate().filter(|(_, r)| r.heading).map(|(i, _)| i).collect(),
             checked: self.checked.as_ref().map(|_| self.rows.iter().take(limit).map(|row| self.is_checked(row.pick).unwrap_or(false)).collect()),
             rows_total: self.rows.len(),
             selected: (!self.rows.is_empty()).then_some(self.selected),
@@ -466,9 +508,17 @@ impl Picker {
         }
     }
 
+    /// A row's detail as assistive technology reads it: with its tag.
+    fn detail_read(row: &Row) -> Option<String> {
+        match (&row.detail, &row.tag) {
+            (Some(detail), Some(tag)) => Some(format!("{detail} · {tag}")),
+            (detail, tag) => detail.as_ref().or(tag.as_ref()).map(ToString::to_string),
+        }
+    }
+
     /// Accessibility action: select row `ix`, and pick it if `confirm`.
     pub fn a11y_choose(&mut self, ix: usize, confirm: bool, cx: &mut Context<Self>) {
-        if ix >= self.rows.len() {
+        if ix >= self.rows.len() || self.rows[ix].heading {
             return;
         }
         self.select(ix, cx);
@@ -496,6 +546,22 @@ impl Picker {
     }
 
     fn refilter(&mut self) {
+        self.refilter_rows();
+        self.skip_heading(true);
+    }
+
+    /// Off a heading: to the next row that is not one (`forward`), else the one before.
+    fn skip_heading(&mut self, forward: bool) {
+        let n = self.rows.len();
+        for _ in 0..n {
+            if !self.rows.get(self.selected).is_some_and(|r| r.heading) {
+                return;
+            }
+            self.selected = if forward { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
+        }
+    }
+
+    fn refilter_rows(&mut self) {
         self.rows.clear();
         self.selected = 0;
         let Some(si) = self.active_source() else { return };
@@ -527,6 +593,8 @@ impl Picker {
                         hits,
                         file: false,
                         keys: items[i].keys.clone(),
+                        heading: false,
+                        tag: None,
                     })
                     .collect();
                 if !q.is_empty()
@@ -534,7 +602,16 @@ impl Picker {
                 {
                     self.selected = pinned;
                     if self.rows.len() == pinned {
-                        self.rows.push(Row { pick: None, label: pin.no_matches.clone(), detail: None, hits: Vec::new(), file: false, keys: None });
+                        self.rows.push(Row {
+                            pick: None,
+                            label: pin.no_matches.clone(),
+                            detail: None,
+                            hits: Vec::new(),
+                            file: false,
+                            keys: None,
+                            heading: false,
+                            tag: None,
+                        });
                     }
                 }
             }
@@ -588,6 +665,8 @@ impl Picker {
                             hits: hits.into_iter().filter(|&h| h >= name_start).map(|h| h - name_start).collect(),
                             file: true,
                             keys: None,
+                            heading: false,
+                            tag: None,
                         }
                     })
                     .collect();
@@ -605,15 +684,41 @@ impl Picker {
                             hits,
                             file: false,
                             keys: None,
+                            heading: false,
+                            tag: None,
                         })
                     })
                     .collect();
                 if self.rows.is_empty() {
-                    self.rows.push(Row { pick: None, label: status.clone(), detail: None, hits: Vec::new(), file: false, keys: None });
+                    self.rows.push(Row {
+                        pick: None,
+                        label: status.clone(),
+                        detail: None,
+                        hits: Vec::new(),
+                        file: false,
+                        keys: None,
+                        heading: false,
+                        tag: None,
+                    });
                 }
             }
             Source::Dirs { items, status } => {
                 let path = self.query.trim();
+                let recents = self.dir_recents.as_ref().filter(|r| r.query == self.query && !r.items.is_empty());
+                if let Some(recents) = recents {
+                    self.rows.push(Row::heading(recents.title.clone()));
+                    self.rows.extend(recents.items.iter().enumerate().map(|(i, r)| Row {
+                        pick: Some(Pick::Recent(i)),
+                        label: r.item.label.clone(),
+                        detail: r.item.detail.clone(),
+                        hits: Vec::new(),
+                        file: false,
+                        keys: None,
+                        heading: false,
+                        tag: r.tag.clone(),
+                    }));
+                    self.rows.push(Row::heading(recents.list_title.clone()));
+                }
                 if !path.is_empty() {
                     self.rows.push(Row {
                         pick: Some(Pick::Input),
@@ -622,6 +727,8 @@ impl Picker {
                         hits: Vec::new(),
                         file: false,
                         keys: None,
+                        heading: false,
+                        tag: None,
                     });
                 }
                 for (i, it) in items.iter().enumerate() {
@@ -632,25 +739,54 @@ impl Picker {
                         hits: Vec::new(),
                         file: false,
                         keys: None,
+                        heading: false,
+                        tag: None,
                     });
                 }
                 if items.is_empty() {
-                    self.rows.push(Row { pick: None, label: status.clone(), detail: None, hits: Vec::new(), file: false, keys: None });
+                    self.rows.push(Row {
+                        pick: None,
+                        label: status.clone(),
+                        detail: None,
+                        hits: Vec::new(),
+                        file: false,
+                        keys: None,
+                        heading: false,
+                        tag: None,
+                    });
                 }
             }
             Source::Secret { verb } => {
-                self.rows.push(Row { pick: Some(Pick::Input), label: (*verb).into(), detail: None, hits: Vec::new(), file: false, keys: None });
+                self.rows.push(Row {
+                    pick: Some(Pick::Input),
+                    label: (*verb).into(),
+                    detail: None,
+                    hits: Vec::new(),
+                    file: false,
+                    keys: None,
+                    heading: false,
+                    tag: None,
+                });
             }
             Source::Input { verb, kind: InputKind::Text } => {
                 let label = if self.query.is_empty() { (*verb).into() } else { format!("{verb} “{}”", self.query).into() };
-                self.rows.push(Row { pick: Some(Pick::Input), label, detail: None, hits: Vec::new(), file: false, keys: None });
+                self.rows.push(Row { pick: Some(Pick::Input), label, detail: None, hits: Vec::new(), file: false, keys: None, heading: false, tag: None });
             }
             Source::Input { verb, kind } => {
                 let path = *kind == InputKind::Path;
                 let name = self.query.trim();
                 let bad_path = path && (name.ends_with('/') || name.split('/').any(|p| p == "." || p == ".."));
                 self.rows.push(if name.is_empty() {
-                    Row { pick: None, label: crate::i18n::t("Type a name").into(), detail: None, hits: Vec::new(), file: false, keys: None }
+                    Row {
+                        pick: None,
+                        label: crate::i18n::t("Type a name").into(),
+                        detail: None,
+                        hits: Vec::new(),
+                        file: false,
+                        keys: None,
+                        heading: false,
+                        tag: None,
+                    }
                 } else if bad_path {
                     Row {
                         pick: None,
@@ -659,6 +795,8 @@ impl Picker {
                         hits: Vec::new(),
                         file: false,
                         keys: None,
+                        heading: false,
+                        tag: None,
                     }
                 } else if !path && (name.contains('/') || name == "." || name == "..") {
                     Row {
@@ -668,16 +806,36 @@ impl Picker {
                         hits: Vec::new(),
                         file: false,
                         keys: None,
+                        heading: false,
+                        tag: None,
                     }
                 } else {
-                    Row { pick: Some(Pick::Input), label: format!("{verb} “{name}”").into(), detail: None, hits: Vec::new(), file: false, keys: None }
+                    Row {
+                        pick: Some(Pick::Input),
+                        label: format!("{verb} “{name}”").into(),
+                        detail: None,
+                        hits: Vec::new(),
+                        file: false,
+                        keys: None,
+                        heading: false,
+                        tag: None,
+                    }
                 });
             }
             Source::Line { max, .. } => {
                 let max = *max;
                 let (line, col) = parse_position(&q);
                 self.rows.push(match (max, line) {
-                    (0, _) => Row { pick: None, label: crate::i18n::t("Open a file first").into(), detail: None, hits: Vec::new(), file: false, keys: None },
+                    (0, _) => Row {
+                        pick: None,
+                        label: crate::i18n::t("Open a file first").into(),
+                        detail: None,
+                        hits: Vec::new(),
+                        file: false,
+                        keys: None,
+                        heading: false,
+                        tag: None,
+                    },
                     (_, Some(n)) if n >= 1 => Row {
                         pick: Some(Pick::Line(n.min(max), col)),
                         label: match col {
@@ -689,6 +847,8 @@ impl Picker {
                         hits: Vec::new(),
                         file: false,
                         keys: None,
+                        heading: false,
+                        tag: None,
                     },
                     _ => Row {
                         pick: None,
@@ -697,6 +857,8 @@ impl Picker {
                         hits: Vec::new(),
                         file: false,
                         keys: None,
+                        heading: false,
+                        tag: None,
                     },
                 });
             }
@@ -708,7 +870,9 @@ impl Picker {
             return;
         }
         self.selected = ix.min(self.rows.len() - 1);
-        self.scroll.scroll_to_item(self.selected, ScrollStrategy::Top);
+        // The heading right above the row stays in sight with it.
+        let above = self.selected.checked_sub(1).filter(|&i| self.rows[i].heading).unwrap_or(self.selected);
+        self.scroll.scroll_to_item(above, ScrollStrategy::Top);
         if let Some(pick) = self.rows[self.selected].pick {
             cx.emit(PickerEvent::Preview(pick));
         }
@@ -727,13 +891,19 @@ impl Picker {
     }
 
     fn prev(&mut self, _: &PickPrev, _: &mut Window, cx: &mut Context<Self>) {
-        let n = self.rows.len().max(1);
-        self.select((self.selected + n - 1) % n, cx);
+        self.step(false, cx);
     }
 
     fn next(&mut self, _: &PickNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(true, cx);
+    }
+
+    /// The next or previous row, past the headings.
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let n = self.rows.len().max(1);
-        self.select((self.selected + 1) % n, cx);
+        self.selected = if forward { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
+        self.skip_heading(forward);
+        self.select(self.selected, cx);
     }
 
     fn confirm(&mut self, _: &PickConfirm, _: &mut Window, cx: &mut Context<Self>) {
@@ -1104,6 +1274,9 @@ impl Render for Picker {
                         range
                             .map(|ix| {
                                 let row = &this.rows[ix];
+                                if row.heading {
+                                    return Self::heading_row(ix, row, row_height, &this.painted, &p).into_any_element();
+                                }
                                 let highlights = fuzzy::hit_ranges(&row.label, &row.hits).into_iter().map(|r| {
                                     (r, HighlightStyle { color: Some(c(p.accent).into()), font_weight: Some(FontWeight::BOLD), ..Default::default() })
                                 });
@@ -1142,16 +1315,21 @@ impl Render for Picker {
                                                 .when(checked, |d| d.bg(c(p.accent)).child(crate::ui::icon("check", 11., p.on_accent))),
                                         )
                                     })
-                                    .when(row.file, |d| d.child(crate::icon_theme::file_icon_el(&row.label, 14., &p)));
+                                    .when(row.file, |d| d.child(crate::icon_theme::file_icon_el(&row.label, 14., &p)))
+                                    .when(matches!(row.pick, Some(Pick::Recent(_))), |d| d.child(crate::ui::icon("history", 14., p.text_muted)));
                                 let item = if stacked {
                                     item.child(div().min_w_0().flex_1().flex().flex_col().child(label.truncate()).children(detail.map(gpui::Div::truncate)))
                                 } else {
                                     if action_menu {
                                         item.child(label.min_w_0().flex_1().truncate()).children(detail.map(|detail| detail.max_w(px(92.)).truncate()))
                                     } else {
-                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6))).children(detail.map(gpui::Div::flex_1))
+                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6)).truncate())
+                                            .children(detail.map(|detail| detail.min_w_0().flex_1().truncate()))
                                     }
                                 };
+                                let item = item.when_some(row.tag.clone(), |d, tag| {
+                                    d.child(div().flex_1()).child(div().flex_none().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(tag))
+                                });
                                 item.when_some(row.keys.clone(), |d, keys| {
                                     // A chord ("⌘K ⌘T") is split on spaces: one chip per keypress.
                                     d.child(div().flex_1()).child(div().flex_none().flex().gap(px(theme::SPACE[1])).children(keys.split(' ').map(|k| {
@@ -1173,6 +1351,7 @@ impl Render for Picker {
                                         this.activate_row(ix, cx);
                                     }),
                                 )
+                                .into_any_element()
                             })
                             .collect::<Vec<_>>()
                     }),
@@ -1211,6 +1390,25 @@ impl Render for Picker {
                         ),
                 )
             })
+    }
+}
+
+impl Picker {
+    /// A section's title: small, dim and semibold, at the foot of its row's height so it sits on the rows it names.
+    fn heading_row(ix: usize, row: &Row, height: f32, painted: &crate::painted::WindowBounds<PickFrame>, p: &theme::Palette) -> gpui::Div {
+        div()
+            .relative()
+            .child(painted.probe(PickFrame::Row(ix)))
+            .w_full()
+            .h(px(height))
+            .flex()
+            .items_end()
+            .pb(px(theme::SPACE[1]))
+            .px(px(theme::SPACE[4]))
+            .text_size(px(text::XS.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c(p.text_muted))
+            .child(div().min_w_0().truncate().child(row.label.clone()))
     }
 }
 

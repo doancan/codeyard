@@ -119,6 +119,12 @@ pub(in crate::workbench) enum RailCmd {
     ReconnectAll,
     ConnectSsh,
     CloneRepo,
+    /// Opens the folders opened before that are not open now (`rail_recent`).
+    RecentProjects,
+    /// The `n`th folder the *Recent Projects ▸* submenu offered when it opened.
+    OpenRecent(usize),
+    /// The project switcher, with every recent folder.
+    AllRecent,
     /// Opens the three modes.
     Notifications,
     Mode(NotifyMode),
@@ -152,6 +158,7 @@ impl RailCmd {
             (Reconnect | ReconnectAll, _) => Box::new(super::super::ReconnectHost),
             (ConnectSsh, _) => Box::new(super::super::ConnectToSshHost),
             (CloneRepo, _) => Box::new(CloneRepository),
+            (RecentProjects | OpenRecent(_) | AllRecent, _) => Box::new(super::super::SwitchProject),
             (Notifications | Mode(_), _) => Box::new(ProjectNotifications),
             (ReopenLast, _) => Box::new(ReopenLastProjects),
             (FoldAll, _) => Box::new(FoldAllProjectGroups),
@@ -235,13 +242,62 @@ pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, 
         .collect()
 }
 
-/// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
-pub(in crate::workbench) fn plus_menu(host: Option<&str>) -> Vec<(MenuItem, RailCmd)> {
+/// The projects of `host`'s group (not those in a group of the person's) whose connection was lost.
+pub(super) fn lost_in_host_group(projects: &[Project], host: &Option<String>) -> Vec<gpui::WindowId> {
+    projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect()
+}
+
+/// Where an item is among the ones it moves between (`Move Up` / `Move Down`): at the top, at the bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::workbench) struct Ends {
+    pub first: bool,
+    pub last: bool,
+}
+
+/// `entries` of an item's menu with what would do nothing turned off: *Switch to Project* on the project on screen
+/// (`current`), *Move Up* at the top and *Move Down* at the bottom of what it moves between.
+pub(in crate::workbench) fn with_place(entries: Vec<(MenuItem, RailCmd)>, current: bool, ends: Ends) -> Vec<(MenuItem, RailCmd)> {
+    entries
+        .into_iter()
+        .map(|(item, cmd)| {
+            let off = match cmd {
+                RailCmd::Switch => current,
+                RailCmd::MoveUp => ends.first,
+                RailCmd::MoveDown => ends.last,
+                _ => false,
+            };
+            let enabled = item.enabled && !off;
+            (item.enabled(enabled), cmd)
+        })
+        .collect()
+}
+
+/// Where `at` is in `among` (in their order).
+fn ends_of<T: PartialEq>(among: &[T], at: &T) -> Ends {
+    Ends { first: among.first() == Some(at), last: among.last() == Some(at) }
+}
+
+/// The item to jump to for `typed` (folded as `tree::matching` folds names, so the Turkish İ and ı are i), among `names` with
+/// the cursor at `from`: the first from the cursor on whose name starts with it. One letter, typed once or again and again,
+/// steps to the next name with that letter (wrapping), as Finder does.
+pub(super) fn jump_to(names: &[(RailItem, String)], from: usize, typed: &str) -> Option<RailItem> {
+    let typed = crate::tree::matching::folded(typed);
+    let mut letters = typed.chars();
+    let first = letters.next()?;
+    let (prefix, step) = if letters.all(|c| c == first) { (first.to_string(), 1) } else { (typed, 0) };
+    let n = names.len();
+    (0..n).map(|k| &names[(from + k + step) % n]).find(|(_, name)| crate::tree::matching::folded(name).starts_with(&prefix)).map(|(item, _)| item.clone())
+}
+
+/// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first; then the
+/// folders opened before (*Recent Projects ▸*, dimmed when `recents` is false: every one of them is open now).
+pub(in crate::workbench) fn plus_menu(host: Option<&str>, recents: bool) -> Vec<(MenuItem, RailCmd)> {
     host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost))
         .into_iter()
         .chain([
             (MenuItem::new(t("Open Folder…")), RailCmd::OpenFolder),
-            (MenuItem::new(t("Connect to SSH Host…")), RailCmd::ConnectSsh),
+            (submenu(t("Recent Projects")).enabled(recents), RailCmd::RecentProjects),
+            (MenuItem::new(t("Connect to SSH Host…")).separator(), RailCmd::ConnectSsh),
             (MenuItem::new(t("Clone Git Repository…")), RailCmd::CloneRepo),
         ])
         .collect()
@@ -269,6 +325,9 @@ fn mode_labels() -> [(NotifyMode, &'static str); 3] {
         (NotifyMode::Always, t("Whenever a Project Is out of Sight")),
     ]
 }
+
+/// Letters typed further apart than this start a new name.
+const JUMP_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Where a cursor move goes.
 #[derive(Clone, Copy)]
@@ -401,7 +460,7 @@ impl Workbench {
     }
 
     /// Whether the list itself has the keyboard (not the field of a folder being renamed in it).
-    fn rail_has_keys(&self, window: &Window) -> bool {
+    pub(super) fn rail_has_keys(&self, window: &Window) -> bool {
         self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
     }
 
@@ -413,7 +472,8 @@ impl Workbench {
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
         cx.listener(move |this, _: &A, window, cx| {
             if this.rail_has_keys(window) {
-                this.chrome.rail.keyboard = true;
+                // A bound key is an action, not a key event: say the keyboard is in use here (the ring shows).
+                ui::set_keyboard_focus(true, cx);
                 f(this, window, cx);
             } else {
                 cx.propagate();
@@ -421,15 +481,55 @@ impl Workbench {
         })
     }
 
-    /// Whether the list draws its focus ring on the cursor's item.
-    pub(super) fn rail_ring_shown(&self, window: &Window) -> bool {
-        self.chrome.rail.keyboard && self.chrome.rail.focus.as_ref().is_some_and(|f| f.is_focused(window))
+    /// Whether the list draws its focus ring on the cursor's item: while it has the keyboard and the keyboard was used last (a
+    /// click hides it, as `:focus-visible` does).
+    pub(super) fn rail_ring_shown(&self, window: &Window, cx: &App) -> bool {
+        ui::keyboard_focus(cx) && self.rail_has_keys(window)
+    }
+
+    /// A letter typed in the list: the cursor goes to the first item whose name starts with what was typed in the last second.
+    fn rail_type(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mods = &event.keystroke.modifiers;
+        if !self.rail_has_keys(window) || mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        let Some(letter) = event.keystroke.key_char.clone().filter(|c| !c.is_empty() && !c.chars().any(char::is_control)) else { return };
+        let now = cx.background_executor().now();
+        let typed = match self.chrome.rail.typed.take() {
+            Some((typed, at)) if now.duration_since(at) < JUMP_PAUSE => typed + &letter,
+            // A space starts nothing: it is the list's own key.
+            _ if letter == " " => return,
+            _ => letter,
+        };
+        cx.stop_propagation();
+        let (projects, items, at) = self.rail_walk(window, cx);
+        let folders = self.rail_folders_shown(&projects, window, cx);
+        let names: Vec<(RailItem, String)> = items
+            .into_iter()
+            .map(|item| {
+                let name = match &item {
+                    RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_default(),
+                    RailItem::Folder(id) => folders.folder(*id).map(|f| f.name.clone()).unwrap_or_default(),
+                    RailItem::Host(host) => host.clone().unwrap_or_else(|| t("This computer").to_string()),
+                    RailItem::Header => String::new(),
+                };
+                (item, name)
+            })
+            .collect();
+        if let Some(item) = jump_to(&names, at.unwrap_or(0), &typed) {
+            self.chrome.rail.cursor = Some(item);
+            self.rail_scroll_to_cursor(window, cx);
+        }
+        self.chrome.rail.typed = Some((typed, now));
+        cx.notify();
     }
 
     /// `list` (the list's lines) as a keyboard list: it takes the focus, scrolls with the cursor and runs the keys.
     pub(super) fn rail_keys(&mut self, list: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         list.track_focus(&self.rail_focus(cx))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.chrome.rail.keyboard = false))
+            .on_key_down(cx.listener(Self::rail_type))
+            // A click hides the ring (the workbench says the pointer is in use): draw the list without it.
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| cx.notify()))
             .track_scroll(&self.chrome.rail.scroll)
             .key_context(format!("{ROW_LIST} {PROJECT_LIST}").as_str())
             .on_action(Self::on_list_key::<RowPrevious>(cx, |this, window, cx| this.rail_cursor_step(Step::By(-1), window, cx)))
@@ -457,12 +557,22 @@ impl Workbench {
         });
         let projects = self.rail_projects(window, cx);
         let folders = cx.global::<ProjectsOpen>().folders.clone();
+        let me = window.window_handle().window_id();
         let entries = match &item {
-            RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| project_menu(p, &folders)),
-            RailItem::Folder(id) => folders.folder(*id).map(folder_menu),
+            RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| {
+                // It moves among the projects of its group of the person's, else of its host's group.
+                let among: Vec<gpui::WindowId> =
+                    projects.iter().filter(|q| q.folder == p.folder && (p.folder.is_some() || q.host == p.host)).map(|q| q.id).collect();
+                with_place(project_menu(p, &folders), p.id == me, ends_of(&among, &p.id))
+            }),
+            RailItem::Folder(id) => folders.folder(*id).map(|f| {
+                let among: Vec<u64> = self.rail_folders_shown(&projects, window, cx).folders.iter().map(|f| f.id).collect();
+                with_place(folder_menu(f), false, ends_of(&among, id))
+            }),
             RailItem::Host(host) => {
-                let lost = projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).count();
-                Some(host_menu(host, &folders, lost))
+                let among: Vec<Option<String>> =
+                    self.rail_groups(window, cx).into_iter().filter_map(|(item, _)| if let RailItem::Host(h) = item { Some(h) } else { None }).collect();
+                Some(with_place(host_menu(host, &folders, lost_in_host_group(&projects, host).len()), false, ends_of(&among, host)))
             }
             RailItem::Header => None,
         };
@@ -555,7 +665,7 @@ impl Workbench {
             },
             RailCmd::DeleteFolder => {
                 if let RailItem::Folder(id) = on {
-                    self.edit_folders(cx, |f| f.delete(id));
+                    self.delete_group(id, cx);
                 }
             }
             RailCmd::OpenFolder => self.rail_open_folder(window, cx),
@@ -566,8 +676,7 @@ impl Workbench {
             }
             RailCmd::ReconnectAll => {
                 if let RailItem::Host(host) = &on {
-                    let lost: Vec<_> = projects.iter().filter(|p| p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect();
-                    self.rail_reconnect(&lost, window, cx);
+                    self.rail_reconnect(&lost_in_host_group(&projects, host), window, cx);
                 }
             }
             RailCmd::OpenFolderOnHost => match project {
@@ -591,6 +700,17 @@ impl Workbench {
                 let now = cx.global::<crate::settings::Settings>().terminal_system_notifications;
                 self.show_rail_menu(mode_choices(now), on, at, window, cx);
             }
+            RailCmd::RecentProjects => {
+                let (entries, offered) = self.recent_submenu(window, cx);
+                self.show_rail_menu(entries, on, at, window, cx);
+                self.chrome.rail.recent_offered = offered;
+            }
+            RailCmd::OpenRecent(i) => {
+                if let Some(recent) = self.chrome.rail.recent_offered.get(i).cloned() {
+                    self.open_recent(recent, window, cx);
+                }
+            }
+            RailCmd::AllRecent => self.show_project_switcher(window, cx),
             RailCmd::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
         }
     }
@@ -629,7 +749,8 @@ impl Workbench {
             self.flip_projects(cx);
         }
         self.chrome.rail.cursor = Some(RailItem::Project(window.window_handle().window_id()));
-        self.chrome.rail.keyboard = true;
+        // A command to use the list from the keyboard: its ring shows where the cursor is.
+        ui::set_keyboard_focus(true, cx);
         let focus = self.rail_focus(cx);
         window.focus(&focus);
         cx.notify();

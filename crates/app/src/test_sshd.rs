@@ -158,6 +158,38 @@ impl Sshd {
         }
     }
 
+    /// Second alias to the same server where a greeting comes on stdout before every command, as from a `~/.zshenv` or
+    /// `~/.bashrc` with an `echo`. The alias has a key of its own whose `authorized_keys` line forces a command that prints
+    /// the greeting and then runs the one asked for with the user's shell: unlike pointing the shell at startup files of
+    /// the fixture's (`ZDOTDIR`, `BASH_ENV`), this does not depend on that shell. Debian's bash, run by sshd with a
+    /// command, reads `~/.bashrc` and skips `BASH_ENV`. The user's own startup files are left alone.
+    pub fn add_noisy_alias(&self, alias: &str, greeting: &str) {
+        use std::io::Write;
+        let key = self.dir.join(format!("{alias}_key"));
+        assert!(keygen(&key), "ssh-keygen for {alias}");
+        let public = std::fs::read_to_string(key.with_file_name(format!("{alias}_key.pub"))).expect("the alias's public key");
+        // In `command="…"` only `\"` is an escape; sshd runs it with the user's shell, `$SSH_ORIGINAL_COMMAND` holding the command.
+        let forced = format!(r#"command="printf '%s\n' '{greeting}'; exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {public}"#);
+        let mut keys = std::fs::OpenOptions::new().append(true).open(self.dir.join("authorized_keys")).expect("authorized_keys");
+        writeln!(keys, "{}", forced.trim_end()).expect("authorized_keys");
+        let user = std::env::var("USER").unwrap_or_default();
+        let d = self.dir.display();
+        let mut f = std::fs::OpenOptions::new().append(true).open(self.dir.join("ssh_config")).expect("ssh_config");
+        let _ = write!(
+            f,
+            "\nHost {alias}\n  HostName 127.0.0.1\n  Port {}\n  User {user}\n  IdentityFile {}\n  IdentitiesOnly yes\n  \
+             IdentityAgent none\n  UserKnownHostsFile {d}/known_hosts\n  StrictHostKeyChecking accept-new\n",
+            self.port,
+            key.display()
+        );
+    }
+
+    /// Runs `command` through `alias` of this server; stdout on success.
+    pub fn run_as(&self, alias: &str, command: &str) -> Option<String> {
+        let out = Command::new("ssh").arg("-F").arg(self.dir.join("ssh_config")).arg(alias).arg(command).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
     /// Second alias to the same server without the key (to provoke an auth failure).
     pub fn add_alias_without_key(&self, alias: &str) {
         use std::io::Write;

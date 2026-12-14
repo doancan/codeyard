@@ -19,6 +19,10 @@ use serde::{Deserialize, Serialize};
 /// newest connection (an SSH reconnect while the old connection is still half-open).
 pub const EXCLUSIVE_SESSION: &str = "x-";
 
+/// What the `--attach` bridge prints on stdout before the daemon's first frame. The remote user's startup files
+/// (`~/.zshenv`, `~/.bashrc`) run before the bridge and may print to stdout; the client skips everything up to this.
+pub const ATTACH_SYNC: &[u8] = b"\0codeyard-attach\0";
+
 /// Compared in the handshake; on mismatch the agent is reinstalled.
 pub const VERSION: u32 = 19;
 

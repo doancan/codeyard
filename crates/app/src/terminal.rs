@@ -86,7 +86,7 @@ mod redraw_tests;
 
 pub enum TerminalEvent {
     TitleChanged,
-    /// A command started or finished (shell integration): the terminal list shows it.
+    /// A command started or finished (shell integration): its terminal tab shows it.
     ActivityChanged,
     /// The program rang the bell or sent a notification (OSC 9/777), with its message if it had one.
     Attention(Option<String>),
@@ -273,9 +273,9 @@ pub struct TerminalView {
     /// Scrollback lines in effect.
     scrollback: usize,
     wheel: scroll::WheelScroll,
-    /// Mark colour in the terminal list (a theme role from `terminal_profiles::COLORS`).
+    /// Mark colour on the terminal tab (a theme role from `terminal_profiles::COLORS`).
     pub color: Option<String>,
-    /// Glyph in the terminal list (a name from `terminal_profiles::ICONS`); `None` is the plain terminal glyph.
+    /// Glyph on the terminal tab (a name from `terminal_profiles::ICONS`); `None` is the plain terminal glyph.
     pub icon: Option<String>,
     /// Shell integration: sequences in the output and the commands they mark.
     osc: crate::terminal_osc::Scanner,

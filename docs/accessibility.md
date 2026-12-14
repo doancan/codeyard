@@ -30,9 +30,9 @@ The tree, in the order a screen reader walks it:
   show the folder or file in the Explorer, then a `Button` per symbol around the cursor, with its kind as description, that
   opens a picker of the symbols at its level); the menu bar the app draws on Windows and Linux (`MenuItem`s that open
   their menu under them); the panel's buttons (New Terminal, Launch Profile…, Split Terminal, Kill Terminal, Move
-  Panel, Maximize or Restore, Hide Panel) and its list of terminals ("Terminals": a `Tab` each, selected while in
-  front, with Kill Terminal; Move Terminal Up and Down reorder them from the palette and the menu, as dragging does for the
-  pointer); the status bar's "Restricted Mode" item (a button that opens Manage Workspace Trust, listed with the other
+  Panel, Maximize or Restore, Hide Panel) and its strip of terminal tabs ("Terminals": a `Tab` each, selected while in
+  front, with Kill Terminal, and the "N more terminals" button that lists every terminal when some are out of sight; Move
+  Terminal Left and Right reorder them from the palette and the menu, as dragging does for the pointer); the status bar's "Restricted Mode" item (a button that opens Manage Workspace Trust, listed with the other
   status items while the folder is not trusted); the editor tabs' buttons ("Tab actions": Close, Unpin, Read, Preview HTML, with the
   tab's name as description); the large-file, diff and page tabs (Settings, Welcome, Merge, Compare, Markdown,
   Containers, the Inspector, Language Services…) as tabs of the "Editor tabs" list with their Close buttons; and

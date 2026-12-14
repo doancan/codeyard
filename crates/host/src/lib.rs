@@ -8,7 +8,9 @@ pub mod askpass;
 mod clock;
 pub use clock::use_skipping_clock;
 pub mod forward;
+mod handshake;
 mod outbox;
+mod programs;
 pub mod ssh;
 pub mod ssh_config;
 pub mod ssh_hosts;
@@ -18,66 +20,10 @@ pub mod ssh_problem;
 mod terminals;
 pub mod transfer;
 
-#[cfg(target_os = "linux")]
-const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
-
-/// Runtime helpers ship alongside the editor on macOS and in a separate package on Linux.
-pub fn codeyard_runtime_helper(name: &str) -> std::path::PathBuf {
-    let beside = std::env::current_exe().map(|path| path.with_file_name(name));
-    #[cfg(target_os = "linux")]
-    if !beside.as_ref().is_ok_and(|path| path.is_file()) {
-        return std::path::Path::new(LINUX_RUNTIME_DIR).join(name);
-    }
-    beside.unwrap_or_else(|_| name.into())
-}
-
-/// Resolve tools without requiring a terminal launch of the editor. Container tools
-/// commonly install outside the GUI process's PATH.
-pub fn find_program(program: &str) -> Option<std::path::PathBuf> {
-    use std::path::PathBuf;
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    #[cfg(windows)]
-    {
-        if let Some(p) = std::env::var_os("ProgramFiles") {
-            let root = PathBuf::from(p);
-            dirs.extend([root.join("Docker/Docker/resources/bin"), root.join("RedHat/Podman"), root.join("WSL")]);
-        }
-        if let Some(p) = std::env::var_os("SystemRoot") {
-            dirs.push(PathBuf::from(p).join("System32"));
-        }
-        if let Some(p) = std::env::var_os("APPDATA") {
-            dirs.push(PathBuf::from(p).join("npm"));
-        }
-    }
-    #[cfg(unix)]
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/Applications/Docker.app/Contents/Resources/bin"].map(PathBuf::from));
-    let extensions: &[&str] = if cfg!(windows) { &["", "exe", "com", "cmd", "bat"] } else { &[""] };
-    dirs.into_iter()
-        .flat_map(|dir| {
-            extensions.iter().map(move |ext| {
-                let path = dir.join(program);
-                if ext.is_empty() || path.extension().is_some() { path } else { path.with_extension(ext) }
-            })
-        })
-        .find(|p| p.is_file() && is_executable(p))
-}
-
-#[cfg(unix)]
-fn is_executable(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable(_: &std::path::Path) -> bool {
-    true
-}
-
-/// Platform-aware construction (login PATH, npm launchers, hidden Windows consoles).
-pub fn process_command(program: &str, args: &[String], cwd: Option<&str>) -> std::io::Result<std::process::Command> {
-    let path = find_program(program);
-    agent::proc::command(path.as_ref().and_then(|p| p.to_str()).unwrap_or(program), args, cwd)
-}
+use handshake::handshake;
+#[cfg(test)]
+use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
+pub use programs::{codeyard_runtime_helper, find_program, process_command};
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -527,11 +473,19 @@ pub struct Transport {
     pub w: Box<dyn Write + Send>,
     pub child: Option<Child>,
     pub stderr: Arc<Mutex<String>>,
+    /// The other end is the agent's `--attach` bridge started by a remote shell: what the shell printed comes first, then
+    /// [`proto::ATTACH_SYNC`], then the frames.
+    pub attach_sync: bool,
 }
 
 impl Transport {
     pub fn pipes(r: Box<dyn Read + Send>, w: Box<dyn Write + Send>) -> Self {
-        Transport { r, w, child: None, stderr: Arc::default() }
+        Transport { r, w, child: None, stderr: Arc::default(), attach_sync: false }
+    }
+
+    /// This transport's reader starts with what a remote shell printed and [`proto::ATTACH_SYNC`] (the `--attach` bridge).
+    pub fn bridged(self) -> Self {
+        Transport { attach_sync: true, ..self }
     }
 }
 
@@ -574,13 +528,61 @@ struct Shared {
     call_limit_millis: AtomicU64,
     /// How long the last `Ping` took to be answered, in microseconds (0: not measured yet).
     round_trip_micros: AtomicU64,
+    /// Bytes read from and written to the connection so far: a link that moves bytes is alive even while a `Ping` reply
+    /// waits behind a big frame.
+    received: Arc<AtomicU64>,
+    sent: Arc<AtomicU64>,
+    /// The outbox mark of the last `Ping`: once it is written, only bytes coming back show the agent is alive.
+    ping_mark: AtomicU64,
+}
+
+/// A stream that counts the bytes it moves into `count`.
+struct Counted<S> {
+    inner: S,
+    count: Arc<AtomicU64>,
+}
+
+impl<S: Read> Read for Counted<S> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
 }
 
 /// Heartbeat interval and how long a single probe waits.
 const HEARTBEAT_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 const HEARTBEAT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// The heartbeat's interval and probe deadline: tests shorten them with `CODEYARD_HEARTBEAT_MILLIS` (the interval; the deadline
+/// keeps its ratio to it).
+fn heartbeat_timing() -> (std::time::Duration, std::time::Duration) {
+    match std::env::var("CODEYARD_HEARTBEAT_MILLIS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|m| *m > 0) {
+        Some(every) => (std::time::Duration::from_millis(every), std::time::Duration::from_millis(every * 4 / 3)),
+        None => (HEARTBEAT_EVERY, HEARTBEAT_DEADLINE),
+    }
+}
+
 impl Shared {
+    /// Bytes received and sent so far, to tell later whether the link moved anything since.
+    fn traffic(&self) -> (u64, u64) {
+        (self.received.load(Ordering::Relaxed), self.sent.load(Ordering::Relaxed))
+    }
+
+    /// The link is busy, not dead, since `before`: bytes came back, or the frames queued ahead of the last `Ping` are still
+    /// going out (it waits behind them). What is written after the `Ping` went out proves nothing: a frozen agent's ssh
+    /// takes it in all the same.
+    fn moved_since(&self, before: (u64, u64)) -> bool {
+        let (received, sent) = self.traffic();
+        let ping_out = self.writer().is_ok_and(|w| w.written_through(self.ping_mark.load(Ordering::Relaxed)));
+        received > before.0 || (sent > before.1 && !ping_out)
+    }
+
+    /// The reader of a new connection, counting what it reads.
+    fn counted_reader(&self, r: BufReader<Box<dyn Read + Send>>) -> BufReader<Box<dyn Read + Send>> {
+        BufReader::new(Box::new(Counted { inner: r, count: self.received.clone() }))
+    }
+
     /// Send `Ping` to the agent; `false` if `Done` doesn't arrive within `limit`.
     fn ping(&self, limit: std::time::Duration) -> bool {
         let id = loop {
@@ -592,9 +594,12 @@ impl Shared {
         let (tx, rx) = mpsc::channel();
         self.waiters.locked().insert(id, Waiter::Once(tx));
         // Queued, not awaited: a write stuck behind a dead link is what the missed reply below reports.
-        if self.post(id, &Request::Ping).is_err() {
-            self.waiters.locked().remove(&id);
-            return false;
+        match self.writer().and_then(|w| w.post_marked(Self::encode(id, &Request::Ping)?)) {
+            Ok(mark) => self.ping_mark.store(mark, Ordering::Relaxed),
+            Err(_) => {
+                self.waiters.locked().remove(&id);
+                return false;
+            }
         }
         let sent = std::time::Instant::now();
         let ok = rx.recv_timeout(limit).is_ok();
@@ -736,7 +741,7 @@ impl Shared {
     }
 
     fn set_writer(&self, w: BufWriter<Box<dyn Write + Send>>) -> std::io::Result<()> {
-        let old = self.writer.locked().replace(Arc::new(outbox::Writer::start(w)?));
+        let old = self.writer.locked().replace(Arc::new(outbox::Writer::start(w, self.sent.clone())?));
         old.inspect(|o| o.close());
         Ok(())
     }
@@ -791,8 +796,9 @@ impl Shared {
     }
 
     /// Write a frame and wait until it is out. Only for callers that need the outcome and are not the UI thread.
-    fn send(&self, id: u32, req: &Request) -> std::io::Result<()> {
-        self.writer()?.send(Self::encode(id, req)?)
+    fn send(&self, id: u32, req: &Request) -> std::result::Result<(), outbox::SendError> {
+        let bytes = Self::encode(id, req).map_err(outbox::SendError::NotSent)?;
+        self.writer().map_err(outbox::SendError::NotSent)?.send(bytes)
     }
 
     /// Queue a frame and return; never waits for the socket.
@@ -806,56 +812,6 @@ impl Shared {
         self.clear_writer();
         if !self.drop_unresponsive() {
             self.fail("the connection stopped accepting data".into());
-        }
-    }
-}
-
-/// Handshake result: info, reader, writer, child process and stderr log.
-type Handshake = (HostInfo, BufReader<Box<dyn Read + Send>>, BufWriter<Box<dyn Write + Send>>, Option<Child>, Arc<Mutex<String>>);
-
-/// Longest wait for the handshake reply, so a reconnect loop can't hang forever when ssh connects but the agent
-/// never answers.
-const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Handshake on a new connection: (info, reader, writer). On failure the child is killed and reaped so failed
-/// attempts don't leave zombie ssh processes.
-fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
-    let Transport { r, w, mut child, stderr } = t;
-    let disconnected = |m: String| {
-        let tail = stderr.locked().trim().to_string();
-        HostError::Disconnected(if tail.is_empty() { m } else { format!("{m}\n{tail}") })
-    };
-    let mut w = BufWriter::new(w);
-    let hello = Request::Hello { client_version: proto::VERSION, session: session.map(str::to_string) };
-    let outcome = (|| {
-        proto::write_frame(&mut w, &Frame { id: 1, body: hello }).map_err(|e| disconnected(e.to_string()))?;
-        // Read on its own thread: on timeout the child is killed and the read ends with EOF.
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut r = BufReader::new(r);
-            let frame = proto::read_frame::<Response>(&mut r);
-            let _ = tx.send((r, frame));
-        });
-        let (r, frame) = match rx.recv_timeout(HANDSHAKE_TIMEOUT) {
-            Ok(v) => v,
-            Err(_) => return Err(disconnected(format!("the agent did not answer within {} seconds", HANDSHAKE_TIMEOUT.as_secs()))),
-        };
-        match frame {
-            Ok(Some(Frame { body: Response::Hello(info), .. })) => Ok((info, r)),
-            Ok(Some(Frame { body: Response::Error(e), .. })) => Err(HostError::Op(e)),
-            Ok(Some(other)) => Err(disconnected(format!("unexpected response: {:?}", other.body))),
-            Ok(None) => Err(disconnected("the agent closed the connection".into())),
-            Err(e) => Err(disconnected(e.to_string())),
-        }
-    })();
-    match outcome {
-        Ok((info, r)) => Ok((info, r, w, child, stderr)),
-        Err(e) => {
-            if let Some(c) = child.as_mut() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-            Err(e)
         }
     }
 }
@@ -940,15 +896,21 @@ pub fn spawn_transport(mut cmd: Command) -> Result<Transport> {
             }
         });
     }
-    Ok(Transport { r: Box::new(stdout), w: Box::new(stdin), child: Some(child), stderr })
+    Ok(Transport { r: Box::new(stdout), w: Box::new(stdin), child: Some(child), stderr, attach_sync: false })
 }
 
 impl RemoteHost {
     fn request_reply(&self, req: Request, waiter: Waiter, rx: mpsc::Receiver<Response>) -> Result<Response> {
         let limit = call_timeout(&req, self.shared.call_limit_millis.load(Ordering::Relaxed));
+        let changes = changes_files(&req);
         let id = self.start(req, waiter)?;
+        // From here the request is out: a change may be made whether or not its answer arrives.
         match rx.recv_timeout(limit) {
             Ok(response) => Ok(response),
+            Err(mpsc::RecvTimeoutError::Disconnected) if changes => Err(HostError::Uncertain(format!(
+                "the connection was lost before the change was confirmed; check the files before retrying ({})",
+                self.disconnected()
+            ))),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.disconnected()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Serialize abandonment with route(): either remove the waiter
@@ -958,7 +920,12 @@ impl RemoteHost {
                 if let Ok(response) = rx.try_recv() {
                     return Ok(response);
                 }
-                Err(HostError::Op(proto::Error::Other(format!("the agent did not answer within {} seconds", limit.as_secs()))))
+                let late = format!("the agent did not answer within {}", wait_text(limit));
+                Err(if changes {
+                    HostError::Uncertain(format!("{late}; the change may still be made, check the files before retrying"))
+                } else {
+                    HostError::Op(proto::Error::Other(late))
+                })
             }
         }
     }
@@ -1023,12 +990,20 @@ impl RemoteHost {
         let reader_shared = shared.clone();
         std::thread::Builder::new()
             .name("host-reader".into())
-            .spawn(move || reader_loop(reader_shared, reader, connector.map(|connector| Reconnect { connector, ssh_identity }), session))
+            .spawn(move || {
+                reader_loop(
+                    reader_shared.clone(),
+                    reader_shared.counted_reader(reader),
+                    connector.map(|connector| Reconnect { connector, ssh_identity }),
+                    session,
+                )
+            })
             .map_err(|e| HostError::Disconnected(e.to_string()))?;
         // Liveness probe on reconnectable (i.e. real, remote) connections: two misses in a row drop it
         // and reconnecting starts. Skipped while already down or reconnecting.
         if reconnects {
             let weak = Arc::downgrade(&shared);
+            let (every, deadline) = heartbeat_timing();
             std::thread::Builder::new()
                 .name("host-heartbeat".into())
                 .spawn(move || {
@@ -1037,7 +1012,7 @@ impl RemoteHost {
                     loop {
                         // The first probe is at once: it is what the first round trip is measured by.
                         if !std::mem::take(&mut first) {
-                            std::thread::sleep(HEARTBEAT_EVERY);
+                            std::thread::sleep(every);
                         }
                         let Some(shared) = weak.upgrade() else { return };
                         if shared.closing.load(Ordering::Relaxed) {
@@ -1047,7 +1022,9 @@ impl RemoteHost {
                             misses = 0;
                             continue;
                         }
-                        if shared.ping(HEARTBEAT_DEADLINE) {
+                        let before = shared.traffic();
+                        // Not answered in time, but the link moved data meanwhile: the reply waits behind a big frame.
+                        if shared.ping(deadline) || shared.moved_since(before) {
                             misses = 0;
                         } else {
                             misses += 1;
@@ -1064,7 +1041,12 @@ impl RemoteHost {
     }
 
     fn disconnected(&self) -> HostError {
-        let why = self.shared.broken().unwrap_or_else(|| "connection lost".into());
+        self.disconnected_by(None)
+    }
+
+    /// [`Self::disconnected`], with the write error that showed it when the connection was not known to be down.
+    fn disconnected_by(&self, cause: Option<&std::io::Error>) -> HostError {
+        let why = self.shared.broken().unwrap_or_else(|| cause.map_or_else(|| "connection lost".into(), |e| format!("connection lost ({e})")));
         let tail = self.shared.stderr_tail();
         HostError::Disconnected(if tail.is_empty() { why } else { format!("{why}\n{tail}") })
     }
@@ -1073,7 +1055,21 @@ impl RemoteHost {
         if self.shared.broken().is_some() {
             return Err(self.disconnected());
         }
-        self.shared.send(id, &req).map_err(|_| self.disconnected())
+        match self.shared.send(id, &req) {
+            Ok(()) => Ok(()),
+            Err(outbox::SendError::NotSent(e)) => Err(self.disconnected_by(Some(&e))),
+            // The connection stopped writing: give it up (a reconnectable one comes back). The frame may still have gone out.
+            Err(outbox::SendError::Stalled) => {
+                self.shared.stalled();
+                Err(if changes_files(&req) {
+                    HostError::Uncertain(
+                        "the connection stopped sending while the change was on its way; it may still reach the server, check the files before retrying".into(),
+                    )
+                } else {
+                    self.disconnected()
+                })
+            }
+        }
     }
 
     /// Send without waiting for a reply (id 0). Only queues, so it is safe on the UI thread; the writer thread does the
@@ -1202,7 +1198,7 @@ fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>,
                         let _ = shared.post(0, &Request::Watch { paths });
                     }
                     shared.emit(ConnStatus::Connected { resumed: info.resumed });
-                    reader = r;
+                    reader = shared.counted_reader(r);
                     break;
                 }
                 Err(e) => {
@@ -1320,8 +1316,7 @@ impl Host for RemoteHost {
     fn task_spawn(&self, command: proto::TaskCommand, cwd: Option<String>, env: Vec<(String, Option<String>)>) -> Result<Proc> {
         let (tx, rx) = mpsc::channel();
         let (ev_tx, ev_rx) = mpsc::channel();
-        self.start(Request::TaskSpawn { command, cwd, env }, Waiter::ProcSpawn(tx, ev_tx))?;
-        match rx.recv().map_err(|_| self.disconnected())? {
+        match self.request_reply(Request::TaskSpawn { command, cwd, env }, Waiter::ProcSpawn(tx, ev_tx), rx)? {
             Response::ProcSpawned { proc } => Ok(Proc { id: proc, events: ev_rx }),
             other => Err(unexpected(other)),
         }
@@ -1349,6 +1344,24 @@ impl Host for RemoteHost {
     fn status_events(&self) -> mpsc::Receiver<ConnStatus> {
         RemoteHost::status_events(self)
     }
+}
+
+/// A request that changes files: once sent, an unanswered one may still have been carried out.
+fn changes_files(req: &Request) -> bool {
+    matches!(
+        req,
+        Request::Write { .. }
+            | Request::WriteNew { .. }
+            | Request::CreateFile { .. }
+            | Request::CreateDir { .. }
+            | Request::Rename { .. }
+            | Request::Delete { .. }
+    )
+}
+
+/// A wait as people say it: whole seconds, or milliseconds below one.
+fn wait_text(limit: std::time::Duration) -> String {
+    if limit >= std::time::Duration::from_secs(1) { format!("{} seconds", limit.as_secs()) } else { format!("{} ms", limit.as_millis()) }
 }
 
 /// Longest wait per request: ordinary file ops get 2 minutes; large-output or long jobs (commands,

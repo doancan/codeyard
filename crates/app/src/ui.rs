@@ -203,6 +203,55 @@ pub fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: u32) -> gpui::A
         .into_any_element()
 }
 
+/// One turn of `activity_spinner`.
+const SPINNER_TURN: std::time::Duration = std::time::Duration::from_millis(900);
+/// Its steps a turn: it is drawn again at each, not at every frame of the display, since a redraw draws the whole window.
+const SPINNER_STEPS: u32 = 24;
+/// The time between two steps of a turning `activity_spinner`.
+const SPINNER_STEP: std::time::Duration = SPINNER_TURN.checked_div(SPINNER_STEPS).expect("steps");
+
+/// How long since the first spinner was drawn, by the app's clock: every spinner turns in step with the others.
+fn spinner_clock(cx: &gpui::App) -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = cx.background_executor().now();
+    now.saturating_duration_since(*START.get_or_init(|| now))
+}
+
+/// How long until the spinners' next step, when a view showing a turning one must be drawn again (`cx.notify()`).
+pub fn until_next_spinner_step(cx: &gpui::App) -> std::time::Duration {
+    until_next_step(spinner_clock(cx))
+}
+
+fn until_next_step(elapsed: std::time::Duration) -> std::time::Duration {
+    let into = elapsed.as_nanos() % SPINNER_STEP.as_nanos();
+    SPINNER_STEP - std::time::Duration::from_nanos(into as u64)
+}
+
+/// How far round the spinner is, `elapsed` after its clock started: whole steps of `SPINNER_STEP`, in turns (0 to 1).
+fn spinner_turn(elapsed: std::time::Duration) -> f32 {
+    let step = (elapsed.as_nanos() / SPINNER_STEP.as_nanos()) % u128::from(SPINNER_STEPS);
+    step as f32 / SPINNER_STEPS as f32
+}
+
+/// "Something runs here", as the system's small activity spinner draws it: a thin ring in `color` at a quarter strength with a
+/// quarter of it in full `color`, turning once in 0.9 s, `size` wide. The same ring standing still with reduced motion. It is
+/// where the clock says when drawn: the view showing it draws again at the next step (`until_next_spinner_step`) while it
+/// turns.
+pub fn activity_spinner(size: f32, color: u32, cx: &gpui::App) -> gpui::AnyElement {
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, Transformation, div, percentage};
+    /// The track's strength against the arc.
+    const TRACK_OPACITY: f32 = 0.25;
+    let turn = if crate::system_prefs::reduce_motion(cx) { 0. } else { spinner_turn(spinner_clock(cx)) };
+    let arc = icon("spinner-arc", size, color).with_transformation(Transformation::rotate(percentage(turn)));
+    div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .child(div().absolute().top_0().left_0().opacity(TRACK_OPACITY).child(icon("spinner-track", size, color)))
+        .child(div().absolute().top_0().left_0().child(arc))
+        .into_any_element()
+}
+
 /// "Something runs here": three bars rising and falling out of step, `size` wide and high. Still bars with reduced motion.
 /// `id` must be unique among siblings.
 pub fn activity_bars(id: impl Into<gpui::ElementId>, size: f32, color: u32) -> gpui::AnyElement {
@@ -292,6 +341,9 @@ const ICONS: &[(&str, &[u8])] = icons![
     "x",
     "file-plus",
     "folder-plus",
+    "list-plus",
+    "spinner-arc",
+    "spinner-track",
     "star",
     "bookmark",
     "chevrons-down-up",
@@ -630,6 +682,22 @@ pub fn commit_lines(subject: SharedString, when: SharedString, meta: impl gpui::
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    /// The spinner moves in whole steps, 24 a turn of 0.9 s, and comes round again.
+    #[test]
+    fn the_spinner_turns_in_whole_steps() {
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(SPINNER_STEP, std::time::Duration::from_micros(37_500));
+        assert_eq!(spinner_turn(ms(0)), 0.);
+        assert_eq!(spinner_turn(ms(37)), 0., "within the first step");
+        assert_eq!(spinner_turn(ms(38)), 1. / 24.);
+        assert_eq!(spinner_turn(ms(450)), 0.5);
+        assert_eq!(spinner_turn(ms(900)), 0., "a whole turn");
+        let us = std::time::Duration::from_micros;
+        assert_eq!(until_next_step(us(0)), us(37_500));
+        assert_eq!(until_next_step(us(30_000)), us(7_500), "to the step's end, not a whole step on");
+        assert_eq!(until_next_step(us(37_500)), us(37_500));
+    }
 
     #[test]
     fn windows_absolute_paths_are_not_joined_to_the_workspace() {

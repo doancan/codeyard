@@ -2834,7 +2834,7 @@ fn command_marks_follow_the_shell_integration_sequences(cx: &mut TestAppContext)
     assert_eq!(term.read_with(cx, |t, _| t.command_count_for_test()), 2);
 }
 
-/// The terminal list's activity comes from the same sequences: a running command, a failed one, and a long command that
+/// The terminal tabs' activity comes from the same sequences: a running command, a failed one, and a long command that
 /// finished out of sight until the terminal is looked at.
 #[gpui::test]
 fn terminal_activity_follows_the_shell_integration_sequences(cx: &mut TestAppContext) {
@@ -3719,6 +3719,42 @@ fn import_vscode_settings_and_shortcuts(cx: &mut TestAppContext) {
     wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).unwrap();
     let keys = std::fs::read_to_string(cfg.join("keybindings.jsonc")).unwrap();
     assert_eq!(keys.matches("editor.toggleComment").count(), 1, "{keys}");
+}
+
+/// Our settings or shortcuts file that cannot be read as text is not taken for an empty one and overwritten.
+#[gpui::test]
+fn import_vscode_leaves_an_unreadable_settings_or_keybindings_file_alone(cx: &mut TestAppContext) {
+    let cfg = config_dir("vsimport-unreadable");
+    let vs = cfg.join("vscode-user");
+    std::fs::create_dir_all(&vs).unwrap();
+    std::fs::write(vs.join("settings.json"), r#"{ "editor.fontSize": 16 }"#).unwrap();
+    std::fs::write(vs.join("keybindings.json"), r#"[ { "key": "f5", "command": "workbench.action.debug.start" } ]"#).unwrap();
+    let not_utf8: &[u8] = b"{\n  // caf\xe9\n  \"editor.tabSize\": 2\n}\n";
+    let (wb, cx) = setup_with_config(cx, &cfg);
+    std::fs::write(cfg.join("settings.jsonc"), not_utf8).unwrap();
+    assert!(wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).is_err(), "the import stops");
+    assert_eq!(std::fs::read(cfg.join("settings.jsonc")).unwrap(), not_utf8, "settings.jsonc is untouched");
+    std::fs::write(cfg.join("settings.jsonc"), "{}\n").unwrap();
+    std::fs::write(cfg.join("keybindings.jsonc"), not_utf8).unwrap();
+    assert!(wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).is_err(), "the import stops");
+    assert_eq!(std::fs::read(cfg.join("keybindings.jsonc")).unwrap(), not_utf8, "keybindings.jsonc is untouched");
+    assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "{}\n", "nothing is imported when either file cannot be read");
+}
+
+/// A keybindings file that is not an array stops the import before anything is written, settings included.
+#[gpui::test]
+fn import_vscode_writes_nothing_when_the_keybindings_file_is_refused(cx: &mut TestAppContext) {
+    let cfg = config_dir("vsimport-refused");
+    let vs = cfg.join("vscode-user");
+    std::fs::create_dir_all(&vs).unwrap();
+    std::fs::write(vs.join("settings.json"), r#"{ "editor.fontSize": 16 }"#).unwrap();
+    std::fs::write(vs.join("keybindings.json"), r#"[ { "key": "f5", "command": "workbench.action.debug.start" } ]"#).unwrap();
+    let (wb, cx) = setup_with_config(cx, &cfg);
+    std::fs::write(cfg.join("settings.jsonc"), "{}\n").unwrap();
+    std::fs::write(cfg.join("keybindings.jsonc"), "{ \"mine\": true }\n").unwrap();
+    assert!(wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).is_err(), "the import stops");
+    assert_eq!(std::fs::read_to_string(cfg.join("keybindings.jsonc")).unwrap(), "{ \"mine\": true }\n");
+    assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "{}\n", "settings are not imported either");
 }
 
 #[gpui::test]

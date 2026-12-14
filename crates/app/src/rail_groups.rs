@@ -34,6 +34,15 @@ pub(crate) fn join_window(id: WindowId, opener: WindowId, cx: &mut App) {
     join(id, group, cx);
 }
 
+/// Forget the groups of the windows that are not `open` any more.
+pub(crate) fn forget_closed(open: &[WindowId], cx: &mut App) {
+    if let Some(groups) = cx.try_global::<Groups>()
+        && groups.of.keys().any(|id| !open.contains(id))
+    {
+        cx.global_mut::<Groups>().of.retain(|id, _| open.contains(id));
+    }
+}
+
 /// Whether windows `a` and `b` are of one group.
 pub(crate) fn same_group(a: WindowId, b: WindowId, cx: &App) -> bool {
     group_of(a, cx) == group_of(b, cx)

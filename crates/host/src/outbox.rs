@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufWriter, Write};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +20,37 @@ const QUEUE_LIMIT: usize = proto::MAX_FRAME;
 const POST_SLACK: usize = 8 * 1024 * 1024;
 /// How long a caller that waits for room in the queue keeps waiting.
 const ROOM_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a caller waits for its frame to go out while the connection writes nothing at all. A big frame on a slow link
+/// takes as long as it takes; a connection that stopped (a frozen peer, a dead link nothing else notices) is given up on.
+const SEND_STALL: Duration = Duration::from_secs(60);
+/// Largest piece written at once, so a big frame on a slow link shows its progress.
+const PIECE: usize = 64 * 1024;
+
+/// Why a frame a caller waited for did not go out.
+#[derive(Debug)]
+pub(crate) enum SendError {
+    /// Not queued, or the connection failed before it was written whole: the peer cannot act on it.
+    NotSent(io::Error),
+    /// Queued, but the connection wrote nothing for a long time: it may still reach the peer.
+    Stalled,
+}
+
+/// The connection's write end, counting what goes out into `progress`.
+struct Progress {
+    inner: Box<dyn Write + Send>,
+    written: Arc<AtomicU64>,
+}
+
+impl Write for Progress {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(&buf[..buf.len().min(PIECE)])?;
+        self.written.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
 
 type Done = mpsc::Sender<io::Result<()>>;
 type Then = Box<dyn FnOnce() + Send>;
@@ -33,6 +65,10 @@ struct State {
     queue: VecDeque<Item>,
     /// Queued bytes plus the frame the thread is writing right now.
     bytes: usize,
+    /// Bytes of all frames ever queued, and of those written whole: a frame is out once `written` reaches the `enqueued`
+    /// it was given (`post_marked`).
+    enqueued: u64,
+    written: u64,
     closed: bool,
     /// The first write error: everything queued behind it is failed with it and nothing new is accepted.
     failed: Option<io::ErrorKind>,
@@ -51,26 +87,49 @@ struct Shared {
 
 pub(crate) struct Writer {
     shared: Arc<Shared>,
+    /// Bytes this connection has written (the caller's counter, which outlives a reconnect).
+    written: Arc<AtomicU64>,
+    stall: Duration,
 }
 
 impl Writer {
-    pub(crate) fn start(w: BufWriter<Box<dyn Write + Send>>) -> io::Result<Writer> {
+    /// Write to `w` on a thread of its own, adding what goes out to `written`.
+    pub(crate) fn start(w: BufWriter<Box<dyn Write + Send>>, written: Arc<AtomicU64>) -> io::Result<Writer> {
+        Self::start_with(w, written, SEND_STALL)
+    }
+
+    pub(crate) fn start_with(w: BufWriter<Box<dyn Write + Send>>, written: Arc<AtomicU64>, stall: Duration) -> io::Result<Writer> {
+        let inner = w.into_inner().map_err(io::IntoInnerError::into_error)?;
+        let w = BufWriter::new(Box::new(Progress { inner, written: written.clone() }) as Box<dyn Write + Send>);
         let shared = Arc::new(Shared::default());
         let thread_shared = shared.clone();
         std::thread::Builder::new().name("host-writer".into()).spawn(move || run(&thread_shared, w))?;
-        Ok(Writer { shared })
+        Ok(Writer { shared, written, stall })
     }
 
-    /// Queue `bytes` and wait until they were written (and flushed). A write error comes back as the error.
-    pub(crate) fn send(&self, bytes: Vec<u8>) -> io::Result<()> {
-        let rx = self.enqueue(bytes, Some(Instant::now() + ROOM_TIMEOUT))?;
-        rx.recv().unwrap_or_else(|_| Err(io::ErrorKind::NotConnected.into()))
+    /// Queue `bytes` and wait until they were written (and flushed), for as long as the connection keeps writing.
+    pub(crate) fn send(&self, bytes: Vec<u8>) -> Result<(), SendError> {
+        let (rx, _) = self.enqueue(bytes, Some(Instant::now() + ROOM_TIMEOUT)).map_err(SendError::NotSent)?;
+        let mut seen = self.written.load(Ordering::Relaxed);
+        loop {
+            match rx.recv_timeout(self.stall) {
+                Ok(written) => return written.map_err(SendError::NotSent),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(SendError::NotSent(io::ErrorKind::NotConnected.into())),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let now = self.written.load(Ordering::Relaxed);
+                    if now == seen {
+                        return Err(SendError::Stalled);
+                    }
+                    seen = now;
+                }
+            }
+        }
     }
 
     /// Wait at most `limit` for queue room and the write together. A frame already queued stays queued.
     pub(crate) fn send_within(&self, bytes: Vec<u8>, limit: Duration) -> io::Result<()> {
         let deadline = Instant::now() + limit;
-        let rx = self.enqueue(bytes, Some(deadline))?;
+        let (rx, _) = self.enqueue(bytes, Some(deadline))?;
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
     }
 
@@ -78,6 +137,16 @@ impl Writer {
     /// full even with the slack: the caller has to treat the connection as lost, the frame is not queued.
     pub(crate) fn post(&self, bytes: Vec<u8>) -> io::Result<()> {
         self.enqueue(bytes, None).map(drop)
+    }
+
+    /// [`Self::post`], returning a mark for [`Self::written_through`].
+    pub(crate) fn post_marked(&self, bytes: Vec<u8>) -> io::Result<u64> {
+        self.enqueue(bytes, None).map(|(_, mark)| mark)
+    }
+
+    /// Everything queued up to `mark` has been written.
+    pub(crate) fn written_through(&self, mark: u64) -> bool {
+        self.shared.state.locked().written >= mark
     }
 
     /// Stop accepting frames; the thread writes what is queued and exits.
@@ -102,7 +171,8 @@ impl Writer {
         self.shared.changed.notify_all();
     }
 
-    fn enqueue(&self, bytes: Vec<u8>, deadline: Option<Instant>) -> io::Result<mpsc::Receiver<io::Result<()>>> {
+    /// The frame's done channel and its mark (see `post_marked`).
+    fn enqueue(&self, bytes: Vec<u8>, deadline: Option<Instant>) -> io::Result<(mpsc::Receiver<io::Result<()>>, u64)> {
         let len = bytes.len();
         let mut st = self.shared.state.locked();
         loop {
@@ -127,10 +197,12 @@ impl Writer {
         }
         let (tx, rx) = mpsc::channel();
         st.bytes += len;
+        st.enqueued += len as u64;
+        let mark = st.enqueued;
         st.queue.push_back(Item { bytes, done: deadline.map(|_| tx) });
         drop(st);
         self.shared.changed.notify_all();
-        Ok(rx)
+        Ok((rx, mark))
     }
 }
 
@@ -172,6 +244,7 @@ fn write_queue(shared: &Shared, mut w: BufWriter<Box<dyn Write + Send>>) {
         st.bytes -= item.bytes.len();
         match written {
             Ok(()) => {
+                st.written += item.bytes.len() as u64;
                 if let Some(done) = item.done {
                     let _ = done.send(Ok(()));
                 }
@@ -216,7 +289,7 @@ mod tests {
         }
         let (entered, ready) = mpsc::channel();
         let (release, gate) = mpsc::channel();
-        let writer = Writer::start(BufWriter::new(Box::new(Stalled { entered, release: gate }))).unwrap();
+        let writer = Writer::start(BufWriter::new(Box::new(Stalled { entered, release: gate })), Arc::default()).unwrap();
         writer.post(vec![0; QUEUE_LIMIT]).unwrap();
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         let start = Instant::now();
@@ -225,6 +298,48 @@ mod tests {
         drop(release);
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert!(elapsed < Duration::from_secs(1), "30 ms queue timeout took {elapsed:?}");
+    }
+
+    /// Writes nothing ever again (a peer that stopped reading, a frozen daemon).
+    struct Stuck;
+    impl Write for Stuck {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(3600));
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Writes slowly, a byte at a time, but keeps going.
+    struct Trickle;
+    impl Write for Trickle {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(bytes.len().min(1))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_frame_the_connection_stops_writing_is_given_up_on() {
+        let writer = Writer::start_with(BufWriter::with_capacity(0, Box::new(Stuck)), Arc::default(), Duration::from_millis(100)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(writer.send(vec![1, 2, 3]));
+        });
+        let result = rx.recv_timeout(Duration::from_secs(5)).expect("send must not wait for ever on a connection that writes nothing");
+        assert!(matches!(result, Err(SendError::Stalled)));
+    }
+
+    #[test]
+    fn a_frame_written_slowly_is_waited_for() {
+        let writer = Writer::start_with(BufWriter::with_capacity(0, Box::new(Trickle)), Arc::default(), Duration::from_millis(200)).unwrap();
+        // 30 bytes at 20 ms each: three times the stall limit in all, but never 200 ms without progress.
+        assert!(writer.send(vec![7; 30]).is_ok());
     }
 
     #[test]
@@ -241,7 +356,7 @@ mod tests {
             }
         }
         let written = Arc::new(Mutex::new(Vec::new()));
-        let writer = Writer::start(BufWriter::with_capacity(0, Box::new(Slow(written.clone())))).unwrap();
+        let writer = Writer::start(BufWriter::with_capacity(0, Box::new(Slow(written.clone()))), Arc::default()).unwrap();
         for b in 0..5u8 {
             writer.post(vec![b]).unwrap();
         }

@@ -5,6 +5,11 @@ use gpui::{App, BoxShadow, Context, Corner, EventEmitter, FocusHandle, Focusable
 
 use crate::ui::{c, ca, palette};
 
+/// The widest a menu grows: a longer label or detail is cut short with an ellipsis.
+const MAX_W: f32 = 480.;
+/// How much shorter a heading is than a row.
+const HEADING_SHRINK: f32 = 4.;
+
 actions!(menu, [MenuPrev, MenuNext, MenuConfirm, MenuDismiss, MenuLeft, MenuRight, ShowContextMenu]);
 
 /// Which platform's menu look is used.
@@ -132,10 +137,16 @@ impl Flavor {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
     pub label: SharedString,
     pub shortcut: Option<SharedString>,
+    /// Dim text at the right of the label (where a shortcut would be), cut short with an ellipsis when the menu is too narrow.
+    pub detail: Option<SharedString>,
+    /// What assistive technology says after the label, when that is more than the shortcut (a folder's full path and host).
+    pub description: Option<SharedString>,
+    /// A group's title: small and dim, never selected, skipped by the keyboard, read as a label rather than a choice.
+    pub heading: bool,
     pub enabled: bool,
     /// Separator line before this item.
     pub separator: bool,
@@ -146,7 +157,32 @@ pub struct MenuItem {
 
 impl MenuItem {
     pub fn new(label: &str) -> Self {
-        MenuItem { label: label.to_string().into(), shortcut: None, enabled: true, separator: false, submenu: false, checked: None }
+        MenuItem {
+            label: label.to_string().into(),
+            shortcut: None,
+            detail: None,
+            description: None,
+            heading: false,
+            enabled: true,
+            separator: false,
+            submenu: false,
+            checked: None,
+        }
+    }
+
+    /// The title of the group of items under it (see `heading`).
+    pub fn heading(label: &str) -> Self {
+        MenuItem { heading: true, enabled: false, ..MenuItem::new(label) }
+    }
+
+    pub fn detail(mut self, text: impl Into<SharedString>) -> Self {
+        self.detail = Some(text.into());
+        self
+    }
+
+    pub fn description(mut self, text: impl Into<SharedString>) -> Self {
+        self.description = Some(text.into());
+        self
     }
 
     pub fn shortcut(mut self, k: Option<String>) -> Self {
@@ -357,6 +393,7 @@ impl Render for ContextMenu {
             .on_action(cx.listener(Self::right))
             .occlude()
             .min_w(px(m.min_w))
+            .max_w(px(MAX_W))
             .max_h(self.max_height(window.viewport_size().height))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -375,6 +412,12 @@ impl Render for ContextMenu {
             }])
             .text_size(px(m.font))
             .children(self.items.iter().enumerate().map(|(i, item)| {
+                let separator = item.separator && i > 0;
+                let line = div().h(px(1.)).mx(px(m.sep_inset)).my(px(m.sep_my)).bg(c(p.border));
+                let wrap = div().flex().flex_none().flex_col().when(separator, |d| d.child(line));
+                if item.heading {
+                    return wrap.child(Self::heading_row(i, item, &bounds, &m, &p));
+                }
                 let active = selected == Some(i) && item.enabled;
                 // macOS: the highlighted row is filled with the accent color, text and shortcut stay readable on top; others use a neutral background.
                 let on_accent = active && m.accent_highlight;
@@ -386,59 +429,93 @@ impl Render for ContextMenu {
                     p.text
                 };
                 let shortcut_color = if on_accent { p.on_accent } else { p.text_muted };
-                div()
-                    .flex()
-                    .flex_none()
-                    .flex_col()
-                    .when(item.separator && i > 0, |d| d.child(div().h(px(1.)).mx(px(m.sep_inset)).my(px(m.sep_my)).bg(c(p.border))))
-                    .child(
-                        div()
-                            .id(("menu-item", i))
-                            .debug_selector(move || format!("menu-item-{i}"))
-                            .relative()
-                            .child(crate::painted::probe(&bounds, i))
-                            .h(px(m.row_h))
-                            .flex_none()
-                            .px(px(m.row_px))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(m.gap))
-                            .rounded(px(m.row_radius))
-                            .text_color(c(label_color))
-                            .when(active, |d| d.bg(c(if m.accent_highlight { p.accent } else { p.surface_hover })))
-                            .when(item.enabled, |d| {
-                                d.cursor_pointer().on_mouse_move(cx.listener(move |this, _, _, cx| {
-                                    if this.selected != Some(i) {
-                                        this.selected = Some(i);
-                                        cx.notify();
-                                    }
-                                }))
-                            })
-                            .child(
+                wrap.child(
+                    div()
+                        .id(("menu-item", i))
+                        .debug_selector(move || format!("menu-item-{i}"))
+                        .relative()
+                        .child(crate::painted::probe(&bounds, i))
+                        .h(px(m.row_h))
+                        .flex_none()
+                        .px(px(m.row_px))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(m.gap))
+                        .rounded(px(m.row_radius))
+                        .text_color(c(label_color))
+                        .when(active, |d| d.bg(c(if m.accent_highlight { p.accent } else { p.surface_hover })))
+                        .when(item.enabled, |d| {
+                            d.cursor_pointer().on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                if this.selected != Some(i) {
+                                    this.selected = Some(i);
+                                    cx.notify();
+                                }
+                            }))
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                // A long label is cut short rather than widening the menu past its limit.
+                                .min_w_0()
+                                .when(item.detail.is_some(), |d| d.flex_shrink_0().max_w(px(MAX_W * 0.5)))
+                                .when(checks, |d| {
+                                    d.child(
+                                        div().w(px(14.)).flex_none().when(item.checked == Some(true), |d| d.child(crate::ui::icon("check", 14., label_color))),
+                                    )
+                                })
+                                .child(div().min_w_0().truncate().child(item.label.clone())),
+                        )
+                        .when_some(item.detail.clone(), |d, detail| {
+                            // Dim, at the right; cut short with an ellipsis when there is no room.
+                            d.child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .when(checks, |d| {
-                                        d.child(
-                                            div()
-                                                .w(px(14.))
-                                                .flex_none()
-                                                .when(item.checked == Some(true), |d| d.child(crate::ui::icon("check", 14., label_color))),
-                                        )
-                                    })
-                                    .child(item.label.clone()),
+                                    .min_w_0()
+                                    .flex_1()
+                                    .text_right()
+                                    .truncate()
+                                    .text_size(px(m.shortcut_font))
+                                    .text_color(c(shortcut_color))
+                                    .opacity(if item.enabled { 0.85 } else { 0.6 })
+                                    .child(detail),
                             )
-                            .when_some(item.shortcut.clone(), |d, k| {
-                                d.child(
-                                    div().text_size(px(m.shortcut_font)).text_color(c(shortcut_color)).opacity(if item.enabled { 0.85 } else { 0.6 }).child(k),
-                                )
-                            })
-                            .when(item.submenu, |d| d.child(crate::ui::icon("chevron-right", 12., shortcut_color)))
-                            .when(item.enabled, |d| d.on_mouse_up(MouseButton::Left, cx.listener(move |_, _, _, cx| cx.emit(MenuEvent::Select(i))))),
-                    )
+                        })
+                        .when_some(item.shortcut.clone(), |d, k| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(m.shortcut_font))
+                                    .text_color(c(shortcut_color))
+                                    .opacity(if item.enabled { 0.85 } else { 0.6 })
+                                    .child(k),
+                            )
+                        })
+                        .when(item.submenu, |d| d.child(crate::ui::icon("chevron-right", 12., shortcut_color)))
+                        .when(item.enabled, |d| d.on_mouse_up(MouseButton::Left, cx.listener(move |_, _, _, cx| cx.emit(MenuEvent::Select(i))))),
+                )
             }))
+    }
+}
+
+impl ContextMenu {
+    /// A group's title: smaller, dim and semibold, shorter than a row; no highlight, no pointer, no click.
+    fn heading_row(i: usize, item: &MenuItem, bounds: &crate::painted::RowBounds<usize>, m: &Metrics, p: &crate::ui::Palette) -> gpui::Div {
+        div()
+            .debug_selector(move || format!("menu-item-{i}"))
+            .relative()
+            .child(crate::painted::probe(bounds, i))
+            .h(px(m.row_h - HEADING_SHRINK))
+            .flex_none()
+            .px(px(m.row_px))
+            .flex()
+            .items_end()
+            .pb(px(2.))
+            .text_size(px(m.font - 2.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(c(p.text_muted))
+            .child(div().min_w_0().truncate().child(item.label.clone()))
     }
 }
 
@@ -464,6 +541,45 @@ mod tests {
         let bounds = cx.debug_bounds("context-menu").unwrap();
         assert_eq!(last.size.height, px(height));
         assert!(last.bottom() <= bounds.bottom() && last.top() >= bounds.top(), "selected item must be visible: {last:?} inside {bounds:?}");
+    }
+
+    /// A heading is skipped by the keyboard and cannot be chosen; a row's long detail is cut short instead of widening the menu
+    /// past its limit, and the label keeps its place next to it.
+    #[gpui::test]
+    fn headings_are_skipped_and_long_details_do_not_widen_the_menu(cx: &mut gpui::TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let long = format!("~/{}", "çok-uzun-bir-klasör/".repeat(30));
+        let items = vec![
+            MenuItem::heading("This computer"),
+            MenuItem::new("notes").detail(long),
+            MenuItem::heading("box (not connected)").separator(),
+            MenuItem::new("api").detail("/srv"),
+        ];
+        let (menu, cx) = cx.add_window_view(|_, cx| ContextMenu::new(items, cx));
+        cx.simulate_resize(gpui::size(px(1200.), px(600.)));
+        cx.run_until_parked();
+        menu.update(cx, |menu, cx| menu.step(true, cx));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected), Some(1), "past the heading");
+        menu.update(cx, |menu, cx| menu.step(true, cx));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected), Some(3), "past the second heading");
+        let chosen = std::rc::Rc::new(std::cell::Cell::new(None));
+        let sink = chosen.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&menu, move |_, event: &MenuEvent, _| {
+                if let MenuEvent::Select(i) = event {
+                    sink.set(Some(*i));
+                }
+            })
+        });
+        menu.update(cx, |menu, cx| menu.activate(0, cx));
+        assert_eq!(chosen.get(), None, "a heading is never chosen");
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("context-menu").expect("drawn");
+        assert!(bounds.size.width <= px(MAX_W), "{:?}", bounds.size);
+        let row = cx.debug_bounds("menu-item-1").expect("drawn");
+        let heading = cx.debug_bounds("menu-item-0").expect("drawn");
+        assert!(heading.size.height < row.size.height, "a heading is shorter than a row");
+        assert!(row.right() <= bounds.right(), "the row stays inside the menu");
     }
 
     #[test]

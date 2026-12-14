@@ -64,7 +64,7 @@ struct TestingSnap {
 #[derive(Clone, PartialEq, Debug)]
 struct MenuSnap {
     entity: gpui::EntityId,
-    items: Vec<(String, Option<String>, bool, Option<bool>, bool)>,
+    items: Vec<crate::menu::MenuItem>,
     /// Each item's painted, visible bounds (none while scrolled out of view).
     bounds: Vec<Option<accesskit::Rect>>,
     selected: Option<usize>,
@@ -292,28 +292,47 @@ fn remote_tree(rows: &[RemoteRow], nodes: &mut Vec<(NodeId, Node)>, geometry: &G
     REMOTE
 }
 
+/// A menu's heading: a label, never a choice.
+fn label_node(text: &str, bounds: Option<accesskit::Rect>) -> Node {
+    let mut n = Node::new(Role::Label);
+    n.set_label(text.to_string());
+    if let Some(b) = bounds {
+        n.set_bounds(b);
+    }
+    n
+}
+
 impl MenuSnap {
     fn append_tree(&self, nodes: &mut Vec<(NodeId, Node)>) -> NodeId {
         let mut ids = Vec::new();
-        for (i, (label, shortcut, enabled, checked, submenu)) in self.items.iter().enumerate() {
+        // A heading is read as the title of the items under it, not counted among the choices.
+        let choices = self.items.iter().filter(|i| !i.heading).count();
+        let mut position = 0;
+        for (i, item) in self.items.iter().enumerate() {
             let id = NodeId(MENU_ITEM + i as u64);
-            let mut n = Node::new(if checked.is_some() { Role::MenuItemCheckBox } else { Role::MenuItem });
-            n.set_label(label.clone());
-            if let Some(k) = shortcut {
-                n.set_description(k.clone());
+            if item.heading {
+                nodes.push((id, label_node(&item.label, self.bounds.get(i).copied().flatten())));
+                ids.push(id);
+                continue;
             }
-            if let Some(on) = checked {
-                n.set_toggled(Toggled::from(*on));
+            position += 1;
+            let mut n = Node::new(if item.checked.is_some() { Role::MenuItemCheckBox } else { Role::MenuItem });
+            n.set_label(item.label.to_string());
+            if let Some(text) = item.description.as_ref().or(item.shortcut.as_ref()) {
+                n.set_description(text.to_string());
             }
-            if *submenu {
+            if let Some(on) = item.checked {
+                n.set_toggled(Toggled::from(on));
+            }
+            if item.submenu {
                 n.set_has_popup(accesskit::HasPopup::Menu);
             }
-            n.set_position_in_set(i + 1);
-            n.set_size_of_set(self.items.len());
+            n.set_position_in_set(position);
+            n.set_size_of_set(choices);
             if let Some(b) = self.bounds.get(i).copied().flatten() {
                 n.set_bounds(b);
             }
-            if *enabled {
+            if item.enabled {
                 n.add_action(Action::Click);
             } else {
                 n.set_disabled();
@@ -366,12 +385,7 @@ impl Workbench {
     fn a11y_menu(&self, window: &Window, cx: &App) -> Option<MenuSnap> {
         let state = self.menu.as_ref()?;
         let menu = state.menu.read(cx);
-        let items = menu
-            .items()
-            .iter()
-            .take(MAX_MENU)
-            .map(|i| (i.label.to_string(), i.shortcut.as_ref().map(|s| s.to_string()), i.enabled, i.checked, i.submenu))
-            .collect();
+        let items = menu.items().iter().take(MAX_MENU).cloned().collect();
         let bounds = menu.item_bounds(menu.items().len().min(MAX_MENU), window);
         Some(MenuSnap { entity: state.menu.entity_id(), items, bounds, selected: menu.selected() })
     }
@@ -578,9 +592,7 @@ impl Workbench {
         }
         let i = (req.target_node.0 - MENU_ITEM) as usize;
         let Some(item) = old.items.get(i) else { return };
-        let now =
-            menu.read(cx).items().get(i).map(|it| (it.label.to_string(), it.shortcut.as_ref().map(|s| s.to_string()), it.enabled, it.checked, it.submenu));
-        let same = now.as_ref() == Some(item);
+        let same = menu.read(cx).items().get(i) == Some(item);
         if same {
             menu.update(cx, |m, cx| m.activate(i, cx));
         }

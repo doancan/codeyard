@@ -29,6 +29,17 @@ pub(in crate::workbench) enum FolderPick {
     Mode(super::rail_notify::NotifyMode),
 }
 
+/// How long a click on a folder's header waits for a second one before it folds.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The palette command that brings the last deleted group back (the label `run_notice_action` finds it by).
+const UNDO_DELETE: &str = "Projects: Undo Delete Group";
+
+/// The group deleted last and its place, for Undo.
+#[derive(Default)]
+struct DeletedGroup(Option<(usize, super::project_folders::Folder)>);
+impl gpui::Global for DeletedGroup {}
+
 /// A folder's name being edited in its header.
 pub(in crate::workbench) struct Renaming {
     pub(super) id: u64,
@@ -196,7 +207,7 @@ impl Workbench {
     /// The keys of the open projects, in the order they were opened.
     pub(in crate::workbench) fn open_keys(&self, window: &Window, cx: &mut App) -> Vec<ProjectKey> {
         let mut projects = self.rail_projects(window, cx);
-        projects.sort_by_key(|p| p.id.as_u64());
+        projects.sort_by_key(|p| p.opened);
         projects.into_iter().filter_map(|p| p.key).collect()
     }
 
@@ -222,11 +233,36 @@ impl Workbench {
     }
 
     /// A row of a folder picker was chosen.
+    /// Delete group `id`: its projects go back to their hosts' groups, and a notice says so with Undo.
+    pub(in crate::workbench) fn delete_group(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some((at, folder)) = self.edit_folders(cx, |f| f.delete(id)) else { return };
+        let message = tf("Deleted the group “{}”; its projects are back in their hosts' groups.", &[&folder.name]);
+        cx.set_global(DeletedGroup(Some((at, folder))));
+        self.notify_with(
+            Notification::new(Severity::Info, NoticeSource::App, message)
+                .action(NoticeAction::Command(notifications_glue::model::Action { label: crate::i18n::tr("Undo"), command: UNDO_DELETE }))
+                .id("projects-deleted-group"),
+        );
+        cx.notify();
+    }
+
+    /// "Projects: Undo Delete Group": the group deleted last is back where it was, with its projects.
+    pub(in crate::workbench) fn undo_delete_project_folder(&mut self, _: &UndoDeleteProjectFolder, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((at, folder)) = cx.try_global::<DeletedGroup>().and_then(|d| d.0.clone()) else {
+            self.notify(NoticeSource::App, Notice::Info(t("No deleted group to bring back.").into()));
+            return cx.notify();
+        };
+        cx.set_global(DeletedGroup(None));
+        self.edit_folders(cx, |f| f.restore(at, folder));
+        self.dismiss_notice_id("projects-deleted-group");
+        cx.notify();
+    }
+
     pub(in crate::workbench) fn rail_folder_pick(&mut self, pick: FolderPick, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.rail_key_here(cx);
         match pick {
             FolderPick::Rename(id) => self.ask_folder_name(Some(id), None, window, cx),
-            FolderPick::Delete(id) => self.edit_folders(cx, |f| f.delete(id)),
+            FolderPick::Delete(id) => self.delete_group(id, cx),
             FolderPick::MoveUp(id) => drop(self.edit_folders(cx, |f| f.move_folder(id, -1))),
             FolderPick::MoveDown(id) => drop(self.edit_folders(cx, |f| f.move_folder(id, 1))),
             FolderPick::NewWith => self.ask_folder_name(None, key, window, cx),
@@ -246,6 +282,24 @@ impl Workbench {
             FolderPick::HostDown(host) => self.move_host_by(&host, 1, window, cx),
             FolderPick::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
         }
+    }
+
+    /// A click on folder `id`'s header folds or unfolds it once it is sure to be no double click (which renames it instead).
+    pub(in crate::workbench) fn fold_folder_later(&mut self, id: u64, cx: &mut Context<Self>) {
+        // Another folder's click that was waiting folds now.
+        if let Some((other, _)) = self.chrome.rail.fold_later.take().filter(|(other, _)| *other != id) {
+            self.edit_folders(cx, |f| f.toggle_folder(other));
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DOUBLE_CLICK).await;
+            this.update(cx, |this, cx| {
+                if this.chrome.rail.fold_later.take().is_some_and(|(at, _)| at == id) {
+                    this.edit_folders(cx, |f| f.toggle_folder(id));
+                }
+            })
+            .ok();
+        });
+        self.chrome.rail.fold_later = Some((id, task));
     }
 
     /// A double click on folder `id`'s header: its name becomes a field there. Return, or leaving the field, keeps the new name

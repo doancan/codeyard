@@ -241,3 +241,71 @@ fn a_partial_secret_selection_stays_masked_and_cannot_be_copied_or_cut(cx: &mut 
     assert_eq!(p.read_with(cx, |p, _| p.query.clone()), "xsecret");
     assert_eq!(p.read_with(cx, |p, _| p.shown_query()), "•••••••");
 }
+
+fn recents_picker(cx: &mut gpui::TestAppContext) -> (gpui::Entity<Picker>, &mut gpui::VisualTestContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (picker, cx) = cx.add_window_view(|_, cx| {
+        let row = |label: &str, detail: &str, tag: Option<&str>| RecentDir {
+            item: PickItem { label: label.to_string().into(), detail: Some(detail.to_string().into()), keys: None },
+            tag: tag.map(|t| t.to_string().into()),
+        };
+        Picker::new(vec![Source::Dirs { items: Vec::new(), status: "Loading…".into() }], "", "/mess-apps/", None, cx).with_dir_recents(DirRecents {
+            query: "/mess-apps/".into(),
+            title: "Recent on mess-d".into(),
+            list_title: "In /mess-apps/".into(),
+            items: vec![row("erp", "/mess-apps · 2h", None), row("billing", "/srv/apps · 3d", None), row("mess", "/ · 5m", Some("open"))],
+        })
+    });
+    picker.update_in(cx, |p, window, cx| window.focus(&p.focus_handle(cx)));
+    (picker, cx)
+}
+
+/// The folder picker of *Open Folder on <host>…*, its path untouched: the host's recent folders under a heading come first, the
+/// cursor on the first of them, then a heading over the folders of the path; the arrows skip the headings, and Enter picks the
+/// recent (`Pick::Recent`). The list of folders arriving later keeps the cursor where it is.
+#[gpui::test]
+fn untouched_folder_picker_offers_the_hosts_recents_first(cx: &mut gpui::TestAppContext) {
+    let (p, cx) = recents_picker(cx);
+    let labels = |cx: &mut gpui::VisualTestContext| p.read_with(cx, |p, _| p.labels());
+    assert_eq!(labels(cx), ["Recent on mess-d", "erp", "billing", "mess", "In /mess-apps/", "Open “/mess-apps/”", "Loading…"]);
+    assert_eq!(p.read_with(cx, |p, _| p.selected_for_test()), 1, "on the first recent");
+    p.update(cx, |p, cx| p.set_dirs(vec![PickItem { label: "erp/".into(), detail: None, keys: None }], "", false, cx));
+    assert_eq!(labels(cx), ["Recent on mess-d", "erp", "billing", "mess", "In /mess-apps/", "Open “/mess-apps/”", "erp/"]);
+    assert_eq!(p.read_with(cx, |p, _| p.selected_for_test()), 1, "still on the first recent once the folders are listed");
+    cx.simulate_keystrokes("up");
+    assert_eq!(p.read_with(cx, |p, _| p.selected_for_test()), 6, "up from the first recent wraps to the last row, past the heading");
+    cx.simulate_keystrokes("down down down down");
+    assert_eq!(p.read_with(cx, |p, _| p.selected_for_test()), 5, "down from the last recent skips the heading over the folders");
+    cx.simulate_keystrokes("up");
+    assert_eq!(p.read_with(cx, |p, _| p.selected_for_test()), 3);
+
+    let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = picked.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&p, move |_, event, _| match event {
+            PickerEvent::Confirm(pick) | PickerEvent::Complete(pick) => sink.borrow_mut().push(*pick),
+            _ => {}
+        })
+    });
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(picked.borrow().as_slice(), [Pick::Recent(2)], "Tab does nothing on a recent; Enter picks it");
+}
+
+/// Typing anything hides the recents: the list is the folders again, as before.
+#[gpui::test]
+fn typing_hides_the_recents(cx: &mut gpui::TestAppContext) {
+    let (p, cx) = recents_picker(cx);
+    cx.simulate_input("e");
+    assert_eq!(p.read_with(cx, |p, _| p.labels()), ["Open “/mess-apps/e”", "Loading…"]);
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(p.read_with(cx, |p, _| p.labels()).first().map(String::as_str), Some("Recent on mess-d"), "back at the start path they show again");
+}
+
+/// Assistive technology reads the headings as headings, not as choices.
+#[gpui::test]
+fn recents_headings_are_not_choices_for_assistive_technology(cx: &mut gpui::TestAppContext) {
+    let (p, cx) = recents_picker(cx);
+    let view = p.update_in(cx, |p, window, _| p.a11y_view(10, window));
+    assert_eq!(view.headings, [0, 4]);
+    assert_eq!(view.rows[3].1.as_deref(), Some("/ · 5m · open"), "the open tag is read with the detail");
+}

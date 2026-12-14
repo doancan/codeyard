@@ -90,6 +90,8 @@ pub struct PickerSnap {
     pub message: Option<String>,
     pub query: String,
     pub list: ListSnap,
+    /// Which rows of `list` are section headings: read as labels, not choices.
+    pub headings: Vec<usize>,
     pub checked: Option<Vec<bool>>,
     pub empty: Option<String>,
     /// Where the picker and its query box were painted in this window.
@@ -107,6 +109,7 @@ impl PickerSnap {
             message: v.message,
             query: v.query,
             list: ListSnap { rows: v.rows, rows_total: v.rows_total, selected: v.selected, frames: v.frames, bounds: v.list },
+            headings: v.headings,
             checked: v.checked,
             empty: v.empty,
             bounds: v.bounds,

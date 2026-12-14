@@ -14,7 +14,7 @@ pub enum Status {
     Limit,
     /// A command failed out of sight, the launcher's session ended with an error, or the SSH connection was lost.
     Failed,
-    /// A command runs, or the agent printed something in the last few seconds.
+    /// Something happens: a running command printed, or the agent's screen or conversation changed, in the last few seconds.
     Running,
     /// A long command finished out of sight, or the launcher's session ended.
     Done,
@@ -50,6 +50,9 @@ pub struct TermSnapshot {
     pub activity: Activity,
     /// How long since the program last printed something; `None` before it ever did.
     pub quiet_for: Option<Duration>,
+    /// The launcher's session: how long since its conversation or one of its subagents' was last written; `None` when not
+    /// known.
+    pub transcript_quiet_for: Option<Duration>,
 }
 
 impl TermSnapshot {
@@ -73,11 +76,15 @@ impl TermSnapshot {
         finished.min(if self.working() { Status::Running } else { Status::Idle })
     }
 
-    /// An agent runs as the terminal's program, so its output says whether it works; a shell says with OSC 133.
+    /// Whether something really happens here, not only runs: the program printed within `QUIET_GAP`. For the launcher's
+    /// agent, also its conversation or a subagent's written within it (subagents and background work can keep the screen
+    /// still); for a shell, only while a command runs (OSC 133), so a command that is merely alive (`sleep`, a REPL waiting
+    /// for input, `tail -f` with nothing new) does not count.
     fn working(&self) -> bool {
+        let recent = |quiet: Option<Duration>| quiet.is_some_and(|quiet| quiet < QUIET_GAP);
         match self.launcher {
-            true => self.quiet_for.is_some_and(|quiet| quiet < QUIET_GAP),
-            false => matches!(self.activity, Activity::Running(_)),
+            true => recent(self.quiet_for) || recent(self.transcript_quiet_for),
+            false => matches!(self.activity, Activity::Running(_)) && recent(self.quiet_for),
         }
     }
 }
@@ -102,11 +109,12 @@ mod tests {
     use super::*;
 
     fn shell() -> TermSnapshot {
-        TermSnapshot { exited: false, exit_code: None, launcher: false, unseen: None, activity: Activity::Idle, quiet_for: None }
+        TermSnapshot { exited: false, exit_code: None, launcher: false, unseen: None, activity: Activity::Idle, quiet_for: None, transcript_quiet_for: None }
     }
 
+    /// A command at work: it printed a moment ago.
     fn running() -> TermSnapshot {
-        TermSnapshot { activity: Activity::Running("cargo build".into()), ..shell() }
+        TermSnapshot { activity: Activity::Running("cargo build".into()), quiet_for: Some(Duration::from_secs(1)), ..shell() }
     }
 
     fn unseen(finished: Finished) -> TermSnapshot {
@@ -162,6 +170,30 @@ mod tests {
         assert_eq!(project_status(&[agent(1)], None, false).0, Status::Running);
         let silent = TermSnapshot { quiet_for: None, ..agent(0) };
         assert_eq!(project_status(&[silent], None, false).0, Status::Idle, "an agent that never printed does not work");
+    }
+
+    /// A command that is only alive (`sleep 900`, a REPL or `tail -f` with nothing to say) does not work; one that prints does.
+    #[test]
+    fn a_shell_command_works_only_while_it_prints() {
+        let quiet = TermSnapshot { quiet_for: Some(Duration::from_secs(60)), ..running() };
+        assert_eq!(project_status(&[quiet], None, false).0, Status::Idle);
+        assert_eq!(project_status(&[running()], None, false).0, Status::Running);
+        let never = TermSnapshot { quiet_for: None, ..running() };
+        assert_eq!(project_status(&[never], None, false).0, Status::Idle, "a command that never printed");
+    }
+
+    /// An agent whose screen is quiet still works while its conversation, or one of its subagents' conversations, was written
+    /// a moment ago; waiting for the person outranks that.
+    #[test]
+    fn an_agent_works_while_its_conversation_or_a_subagent_is_written() {
+        let subagents = TermSnapshot { transcript_quiet_for: Some(Duration::from_secs(2)), ..agent(60) };
+        assert_eq!(project_status(&[subagents], None, false).0, Status::Running);
+        let still = TermSnapshot { transcript_quiet_for: Some(Duration::from_secs(60)), ..agent(60) };
+        assert_eq!(project_status(&[still], None, false).0, Status::Idle);
+        let asking = TermSnapshot { unseen: Some(Finished::Attention), transcript_quiet_for: Some(Duration::from_secs(1)), ..agent(0) };
+        assert_eq!(project_status(&[asking], None, false).0, Status::Attention);
+        let shell = TermSnapshot { transcript_quiet_for: Some(Duration::from_secs(1)), ..shell() };
+        assert_eq!(project_status(&[shell], None, false).0, Status::Idle, "a shell has no conversation of its own");
     }
 
     #[test]

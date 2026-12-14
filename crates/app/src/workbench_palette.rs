@@ -5,10 +5,17 @@ use super::*;
 /// The Pull Requests view's command: forge-neutral, since extensions add GitLab, Gitea and others next to GitHub.
 pub(super) const PULL_REQUESTS_COMMAND: &str = "Pull Requests: Show…";
 
+/// Reorder the terminal tabs. The action ids keep their names from when the terminals were a list (`terminal.moveUp`,
+/// `terminal.moveDown`), so key bindings still work.
+pub(super) const MOVE_TERMINAL_LEFT_COMMAND: &str = "Terminal: Move Terminal Left";
+pub(super) const MOVE_TERMINAL_RIGHT_COMMAND: &str = "Terminal: Move Terminal Right";
+
 /// Extra words the palette finds a command by: a former name, or another forge's word for the same thing.
 pub(super) fn search_keywords(label: &str) -> &'static str {
     match label {
         PULL_REQUESTS_COMMAND => "GitHub: Pull Requests… Merge Requests", // i18n-keep: search words, not shown
+        MOVE_TERMINAL_LEFT_COMMAND => "Terminal: Move Terminal Up",       // i18n-keep: former name, not shown
+        MOVE_TERMINAL_RIGHT_COMMAND => "Terminal: Move Terminal Down",    // i18n-keep: former name, not shown
         _ => "",
     }
 }
@@ -88,6 +95,7 @@ impl Workbench {
             Command::action("Projects: New Group…", NewProjectFolder),
             Command::action("Projects: Rename Group…", RenameProjectFolder),
             Command::action("Projects: Delete Group…", DeleteProjectFolder),
+            Command::action("Projects: Undo Delete Group", UndoDeleteProjectFolder),
             Command::action("Projects: Move Group Up…", MoveProjectFolderUp),
             Command::action("Projects: Move Group Down…", MoveProjectFolderDown),
             Command::action("Projects: Move to Group…", MoveProjectToFolder),
@@ -482,8 +490,8 @@ impl Workbench {
             Command::action("Terminal: Kill Other Terminals", KillOtherTerminals),
             Command::action("Terminal: Focus Next Terminal", FocusNextTerminal),
             Command::action("Terminal: Focus Previous Terminal", FocusPreviousTerminal),
-            Command::action("Terminal: Move Terminal Up", MoveTerminalUp),
-            Command::action("Terminal: Move Terminal Down", MoveTerminalDown),
+            Command::action(MOVE_TERMINAL_LEFT_COMMAND, MoveTerminalUp),
+            Command::action(MOVE_TERMINAL_RIGHT_COMMAND, MoveTerminalDown),
             Command::action("Terminal: Configure Terminal Settings", ConfigureTerminalSettings),
             Command::action("Terminal: Go to Previous Command", crate::terminal::TermPrevCommand),
             Command::action("Terminal: Go to Next Command", crate::terminal::TermNextCommand),

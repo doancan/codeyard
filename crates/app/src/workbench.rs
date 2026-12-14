@@ -244,6 +244,15 @@ mod actions_glue;
 mod docks_glue;
 #[path = "workbench_editor_windows.rs"]
 mod editor_windows_glue;
+#[path = "workbench_path_labels.rs"]
+mod path_labels;
+pub(crate) use path_labels::{crumb_paths, twin_hints};
+#[path = "workbench_state_dirs.rs"]
+mod state_dirs;
+pub use state_dirs::migrate_legacy_dirs;
+#[cfg(test)]
+pub(crate) use state_dirs::move_legacy_dir;
+pub(crate) use state_dirs::{crash_dir, state_path};
 #[path = "workbench_state.rs"]
 mod state_glue;
 #[path = "workbench_structural.rs"]
@@ -583,6 +592,7 @@ actions!(
         NewProjectFolder,
         RenameProjectFolder,
         DeleteProjectFolder,
+        UndoDeleteProjectFolder,
         MoveProjectFolderUp,
         MoveProjectFolderDown,
         MoveProjectToFolder,
@@ -665,17 +675,6 @@ const SYMBOL_HINT: &str = "Type to search symbols in the workspace";
 
 /// Minimum height of the bottom panel.
 const PANEL_MIN: f32 = 120.;
-
-/// Terminal list: default, narrowest and widest width, and the room always left to the terminals beside it.
-const TERM_LIST_W: f32 = 220.;
-const TERM_LIST_MIN: f32 = 120.;
-const TERM_LIST_MAX: f32 = 480.;
-const TERM_LIST_ROOM: f32 = 200.;
-
-/// Width of the terminal list for a drag that asks for `want` in a panel `panel` wide.
-fn term_list_width(want: f32, panel: f32) -> f32 {
-    want.clamp(TERM_LIST_MIN, TERM_LIST_MAX.min(panel - TERM_LIST_ROOM).max(TERM_LIST_MIN))
-}
 
 /// Quick open lists at most this many files.
 const FILE_LIMIT: u32 = 100_000;
@@ -994,34 +993,6 @@ impl Focusable for Workbench {
 /// A refresh is abandoned if `git status` doesn't finish in this time (the next one retries).
 const GIT_STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Can be redirected with `CODEYARD_STATE_DIR` (so measurement scripts and
-/// experiments don't pollute the user's recents list).
-/// The app's old name: config and state folders are moved to the new name on first launch.
-const LEGACY_APP_DIR: &str = "codeapp";
-
-/// Move config and state folders left under the old name (`codeapp`) to the new name. Only if the new
-/// folder doesn't exist and the path wasn't overridden by an env var; `rename` within the same parent.
-pub fn migrate_legacy_dirs() {
-    let dirs = [settings::config_dir(), state_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))];
-    for new in dirs.into_iter().flatten() {
-        if new.file_name().and_then(|n| n.to_str()) != Some(host::ssh::APP_DIR) {
-            continue; // CODEYARD_CONFIG_DIR / CODEYARD_STATE_DIR
-        }
-        if let Err(e) = move_legacy_dir(&new) {
-            crate::diagnostics::log::warn("files", format_args!("could not move the old {LEGACY_APP_DIR} folder to {}: {e}", new.display()));
-        }
-    }
-}
-
-/// Move the old-named folder next to `new` into `new` (if `new` is absent). Returns `true` if moved.
-pub(crate) fn move_legacy_dir(new: &std::path::Path) -> std::io::Result<bool> {
-    let old = new.with_file_name(LEGACY_APP_DIR);
-    if !old.is_dir() || new.exists() {
-        return Ok(false);
-    }
-    std::fs::rename(&old, new).map(|_| true)
-}
-
 /// Path typed for "Save a Copy to This Computer" -> absolute local path. `~` is the home dir, relative paths are relative to it.
 pub(crate) fn local_copy_target(name: &str, home: Option<&std::path::Path>) -> Result<String, String> {
     let name = name.trim();
@@ -1040,18 +1011,6 @@ pub(crate) fn local_copy_target(name: &str, home: Option<&std::path::Path>) -> R
         return Err("Type a file name, not a folder.".into());
     }
     Ok(expanded)
-}
-
-/// Crash report folder: `crashes/` under the state folder.
-pub(crate) fn crash_dir() -> Option<std::path::PathBuf> {
-    state_path()?.parent().map(|d| d.join("crashes"))
-}
-
-pub(crate) fn state_path() -> Option<std::path::PathBuf> {
-    if let Some(dir) = std::env::var_os("CODEYARD_STATE_DIR") {
-        return Some(std::path::PathBuf::from(dir).join("state.db"));
-    }
-    dirs::state_dir().or_else(dirs::data_local_dir).map(|d| d.join(host::ssh::APP_DIR).join("state.db"))
 }
 
 /// Shorten the home dir to `~`. The macOS filesystem is case-insensitive:
@@ -1085,52 +1044,6 @@ impl Render for DraggedTab {
             .text_color(c(p.text))
             .child(self.name.clone())
     }
-}
-
-/// Folder hint for same-named tabs: the shortest folder suffix that tells them apart
-/// (`server/src/main.rs` and `client/src/main.rs` -> "server/src", "client/src"). `None` for a unique name.
-pub(crate) fn twin_hints(paths: &[String]) -> Vec<Option<String>> {
-    let split = |p: &str| -> (String, Vec<String>) {
-        let mut parts: Vec<String> = p.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
-        let name = parts.pop().unwrap_or_default();
-        (name, parts)
-    };
-    let all: Vec<(String, Vec<String>)> = paths.iter().map(|p| split(p)).collect();
-    all.iter()
-        .enumerate()
-        .map(|(i, (name, dirs))| {
-            let twins: Vec<&Vec<String>> = all.iter().enumerate().filter(|(j, (n, _))| *j != i && n == name).map(|(_, (_, d))| d).collect();
-            if twins.is_empty() {
-                return None;
-            }
-            let suffix = |d: &[String], n: usize| d[d.len().saturating_sub(n)..].join("/");
-            // Shortest distinguishing suffix; the whole path if none separates them (e.g. one is the tail of the other).
-            let n = (1..=dirs.len()).find(|&n| twins.iter().all(|t| suffix(t, n) != suffix(dirs, n))).unwrap_or(dirs.len());
-            let hint = suffix(dirs, n);
-            Some(if hint.is_empty() {
-                "/".to_string()
-            } else if n < dirs.len() && n > 1 {
-                format!("…/{hint}")
-            } else {
-                hint
-            })
-        })
-        .collect()
-}
-
-/// Breadcrumb items: (name, absolute path). The root is only cut at a folder boundary:
-/// with root `/a/b`, `/a/bc/x` is not under the root and the full path is shown.
-pub(crate) fn crumb_paths(root: Option<&str>, path: &str) -> Vec<(String, String)> {
-    let root = root.map(|r| r.trim_end_matches('/')).filter(|r| path.strip_prefix(r).is_some_and(|rest| rest.starts_with('/')));
-    let mut abs = root.unwrap_or("").to_string();
-    let rel = root.map_or(path, |r| &path[r.len()..]);
-    rel.split('/')
-        .filter(|s| !s.is_empty())
-        .map(|part| {
-            abs = format!("{abs}/{part}");
-            (part.to_string(), abs.clone())
-        })
-        .collect()
 }
 
 impl Workbench {
@@ -1321,12 +1234,6 @@ impl Workbench {
             .and_then(|v| views_glue::parse_secondary(&v).first().copied())
             .filter(|v| in_secondary.contains(v));
         let panel_w = state.as_ref().and_then(|s| s.get("panel_w")).and_then(|v| v.parse::<f32>().ok()).unwrap_or(480.).max(PANEL_MIN * 2.);
-        let term_list_w = state
-            .as_ref()
-            .and_then(|s| s.get("terminal_list_w"))
-            .and_then(|v| v.parse::<f32>().ok())
-            .unwrap_or(TERM_LIST_W)
-            .clamp(TERM_LIST_MIN, TERM_LIST_MAX);
         let mut wb = Workbench {
             watched: Vec::new(),
             fs_task: None,
@@ -1444,8 +1351,9 @@ impl Workbench {
                 panel_anim: None,
                 panel_area: None,
                 resizing_panel: false,
-                term_list_w,
-                resizing_term_list: false,
+                term_strip: gpui::ScrollHandle::new(),
+                term_strip_revealed: None,
+                term_strip_reveal: Default::default(),
                 resizing_split: false,
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
@@ -1469,6 +1377,7 @@ impl Workbench {
                 pending_restore: None,
                 pending_restore_workspace: None,
                 backup_task: None,
+                backup_order: Default::default(),
                 backed_up: Default::default(),
                 history_asking: Default::default(),
                 state,
@@ -1582,10 +1491,35 @@ impl Workbench {
     pub fn import_vscode_from(&mut self, dir: &std::path::Path) -> Result<String, String> {
         let (spath, kpath) = self.config_paths().ok_or(crate::i18n::t("no configuration directory"))?;
         let read = |p: &std::path::Path| std::fs::read_to_string(p).ok();
+        // Our own file is rewritten from what is read, so one that cannot be read as text stops the import (missing is empty).
+        let read_ours = |p: &std::path::PathBuf, template: &str| {
+            settings::ensure_file(p, template).map_err(|e| e.to_string())?;
+            match std::fs::read_to_string(p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                other => other.map_err(|e| format!("{}: {e}", p.display())),
+            }
+        };
+        let (vs_settings, vs_keys) = (read(&dir.join("settings.json")), read(&dir.join("keybindings.json")));
+        // Both are read before either is written, so the import stops with nothing changed.
+        let our_settings = vs_settings.is_some().then(|| read_ours(&spath, settings::TEMPLATE)).transpose()?;
+        let our_keys = vs_keys.is_some().then(|| read_ours(&kpath, settings::KEYBINDINGS_TEMPLATE)).transpose()?;
+        // Both are checked before anything is written (the theme included): a refused file leaves nothing half-imported.
+        let keys = match (vs_keys, our_keys) {
+            (Some(vs), Some(ours)) => {
+                let (entries, skipped) = crate::vscode::convert_keybindings(&vs);
+                let merged = crate::vscode::merge_keybindings(&ours, &entries).map_err(|e| format!("{}: {e}", kpath.display()))?;
+                Some((merged, entries.len(), skipped))
+            }
+            _ => None,
+        };
+        if let Some(text) = &our_settings {
+            // The theme decides the values written below; whether the file takes values at all is known now (the result is dropped).
+            settings::set_value_in(text, "workbench.colorTheme", &serde_json::Value::Null).map_err(|e| format!("{}: {e}", spath.display()))?;
+        }
         let mut notes = Vec::new();
         let mut n_settings = 0;
         let mut skipped_settings = 0;
-        if let Some(vs) = read(&dir.join("settings.json")) {
+        if let (Some(vs), Some(mut text)) = (vs_settings, our_settings) {
             let mut themes: Vec<(String, String)> = self.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
             // Fetch the VS Code theme if it isn't here yet.
             let wanted =
@@ -1601,10 +1535,8 @@ impl Workbench {
                 }
             }
             let converted = crate::vscode::convert_settings(&vs, &themes);
-            settings::ensure_file(&spath, settings::TEMPLATE).map_err(|e| e.to_string())?;
-            let mut text = read(&spath).unwrap_or_default();
             for (k, v) in &converted.settings {
-                text = settings::set_value_in(&text, k, v);
+                text = settings::set_value_in(&text, k, v).map_err(|e| format!("{}: {e}", spath.display()))?;
             }
             crate::fsutil::write_atomic(&spath, text).map_err(|e| format!("{}: {e}", spath.display()))?;
             n_settings = converted.settings.len();
@@ -1613,12 +1545,9 @@ impl Workbench {
         }
         let mut n_keys = 0;
         let mut skipped_keys = 0;
-        if let Some(vs) = read(&dir.join("keybindings.json")) {
-            let (entries, skipped) = crate::vscode::convert_keybindings(&vs);
-            settings::ensure_file(&kpath, settings::KEYBINDINGS_TEMPLATE).map_err(|e| e.to_string())?;
-            let ours = read(&kpath).unwrap_or_default();
-            crate::fsutil::write_atomic(&kpath, crate::vscode::merge_keybindings(&ours, &entries)).map_err(|e| format!("{}: {e}", kpath.display()))?;
-            n_keys = entries.len();
+        if let Some((merged, n, skipped)) = keys {
+            crate::fsutil::write_atomic(&kpath, merged).map_err(|e| format!("{}: {e}", kpath.display()))?;
+            n_keys = n;
             skipped_keys = skipped;
         }
         let mut msg = crate::i18n::tf(
@@ -1851,23 +1780,24 @@ impl Workbench {
                     Bottom::Ports => d.child(self.ports_view(p, cx)),
                     Bottom::ExtView => d.child(self.ext_view_in(ext_manifest::ViewLocation::Bottom, p, cx)),
                     Bottom::Terminal => {
-                        // Several terminals: their list on the right.
-                        let list = self.terminal_list(p, cx);
+                        // Several terminals: their tabs in a strip over them (over both halves of a split).
+                        let strip = self.terminal_strip(p, cx);
                         let panes = match (self.shown_split(), self.terminals.get(self.active_terminal).cloned()) {
                             (Some((left, right)), _) => vec![left, right],
                             (None, active) => active.into_iter().collect(),
                         };
-                        d.child(div().flex_1().min_w_0().min_h_0().flex().children(panes.into_iter().enumerate().map(|(i, t)| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .when(i > 0, |d| d.child(div().w(px(1.)).h_full().flex_none().bg(c(p.border))))
-                                // A little room around the text, so it does not sit on the panel's edges.
-                                .child(div().flex_1().min_w_0().min_h_0().pt(px(theme::SPACE[2])).pl(px(theme::SPACE[4])).child(t))
-                        })))
-                        .children(list)
+                        d.child(div().flex_1().min_w_0().min_h_0().flex().flex_col().children(strip).child(div().flex_1().min_w_0().min_h_0().flex().children(
+                            panes.into_iter().enumerate().map(|(i, t)| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .flex()
+                                    .when(i > 0, |d| d.child(div().w(px(1.)).h_full().flex_none().bg(c(p.border))))
+                                    // A little room around the text, so it does not sit on the panel's edges.
+                                    .child(div().flex_1().min_w_0().min_h_0().pt(px(theme::SPACE[2])).pl(px(theme::SPACE[4])).child(t))
+                            }),
+                        )))
                     }
                 }
             }))
@@ -2016,6 +1946,8 @@ impl Workbench {
         self.search.update(cx, |s, cx| s.set_context(h, r, cx));
         let host = self.remote.host.clone();
         self.roots.primary.update(cx, |t, cx| t.set_root(host, Some(path.clone()), cx));
+        // The lists show the project by its folder.
+        project_rail::projects_changed(cx);
         self.discover_repos(cx);
         let alias = match &self.remote.conn {
             Conn::Connected { alias } => Some(alias.as_str()),

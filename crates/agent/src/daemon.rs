@@ -20,6 +20,8 @@ use crate::{Locked, Session, hello};
 pub const GRACE: Duration = Duration::from_secs(300);
 /// The daemon exits this long after the last session is gone.
 pub const IDLE_EXIT: Duration = Duration::from_secs(600);
+/// A write to a connection that makes no progress for this long ends that connection.
+const WRITE_STALL: Duration = Duration::from_secs(15);
 
 /// The terminal daemon's socket for protocol `proto_version` (in the app's `terminals` folder): an app that speaks another
 /// protocol starts a daemon of its own beside the old one instead of finding one it cannot talk to.
@@ -33,11 +35,22 @@ pub const LEGACY_SOCKET: &str = "d.sock";
 struct Entry {
     session: Arc<Session>,
     detached_since: Option<Instant>,
+    /// Connections serving the session now. A connection that took the session counts from then on, even while it waits
+    /// for the session's writer; one that ends detaches the session only if it was the last.
+    connections: usize,
 }
 
-#[derive(Default)]
 pub struct Registry {
     sessions: Mutex<HashMap<String, Entry>>,
+    /// How long a write to a connection may make no progress before that connection is ended (`WRITE_STALL`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    write_stall: Duration,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL }
+    }
 }
 
 fn new_session_id() -> String {
@@ -67,37 +80,39 @@ impl Registry {
             let mut map = self.sessions.locked();
             match map.get_mut(&key) {
                 // An exclusive session is not taken from a connection that is still there.
-                Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.session.out.is_attached() => {
+                Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.connections > 0 => {
                     let refused = Response::Error(Error::PermissionDenied("the session is in use by another connection".into()));
                     return proto::write_frame(&mut output, &Frame { id, body: &refused });
                 }
                 Some(e) => {
                     e.detached_since = None;
+                    e.connections += 1;
                     (e.session.clone(), true)
                 }
                 None => {
                     let s = Arc::new(Session::default());
-                    map.insert(key.clone(), Entry { session: s.clone(), detached_since: None });
+                    map.insert(key.clone(), Entry { session: s.clone(), detached_since: None, connections: 1 });
                     (s, false)
                 }
             }
         };
         info.resumed = resumed;
         let result = sess.run(&mut input, Box::new(output), Some(Frame { id, body: Response::Hello(info) }), None);
+        let mut map = self.sessions.locked();
+        let Some(e) = map.get_mut(&key).filter(|e| Arc::ptr_eq(&e.session, &sess)) else { return result };
+        e.connections = e.connections.saturating_sub(1);
         // A session closed with `Bye` is removed without waiting for grace (the shells are already closed).
         if sess.is_stopped() {
-            self.sessions.locked().remove(&key);
+            map.remove(&key);
             return result;
         }
-        // Connection ended: if no other connection took over, the session is disconnected (or ends now, if its client
-        // asked not to keep it).
-        if !sess.out.is_attached() {
-            let mut map = self.sessions.locked();
+        // The last connection ended: the session is disconnected (or ends now, if its client asked not to keep it).
+        if e.connections == 0 {
             if sess.keep_for.load(Ordering::Relaxed) == 0 {
                 if let Some(e) = map.remove(&key) {
                     e.session.shutdown();
                 }
-            } else if let Some(e) = map.get_mut(&key) {
+            } else {
                 e.detached_since.get_or_insert_with(Instant::now);
             }
         }
@@ -154,19 +169,67 @@ mod unix {
 
     use super::*;
 
-    /// Unix socket paths are limited to ~104 bytes (macOS 104, Linux 108). For a long path,
-    /// chdir into the socket's directory, bind/listen by relative name, then chdir back
-    /// (terminals start in the working directory). Only call while single-threaded.
+    /// Unix socket paths are limited to ~104 bytes (macOS 104, Linux 108). A long path is reached through a short link to
+    /// its folder, in a folder of this user's own under `/tmp`; the socket itself stays where it is (a daemon of an older
+    /// version may be listening there). Never changes the working directory, which is the whole process's.
     fn short<T>(socket: &Path, f: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
         if socket.as_os_str().len() < 100 {
             return f(socket);
         }
         let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else { return f(socket) };
-        let back = std::env::current_dir()?;
-        std::env::set_current_dir(dir)?;
-        let result = f(Path::new(name));
-        std::env::set_current_dir(back)?;
-        result
+        f(&short_link(dir, name.len())?.join(name))
+    }
+
+    /// A symbolic link to `dir` with a short path, in the first of the user's runtime folder, its temporary folder (macOS
+    /// gives each user one) and `/tmp` that can hold a private folder of this user's.
+    fn short_link(dir: &Path, name_len: usize) -> io::Result<std::path::PathBuf> {
+        let bases: Vec<std::path::PathBuf> =
+            ["XDG_RUNTIME_DIR", "TMPDIR"].iter().filter_map(std::env::var_os).map(std::path::PathBuf::from).chain([std::path::PathBuf::from("/tmp")]).collect();
+        short_link_in(&bases, dir, name_len)
+    }
+
+    /// `<base>/cy-sock-<uid>/<hash of dir>` for the first base where that works and a name of `name_len` bytes in it stays
+    /// short enough for a socket.
+    pub(super) fn short_link_in(bases: &[std::path::PathBuf], dir: &Path, name_len: usize) -> io::Result<std::path::PathBuf> {
+        // `/cy-sock-<uid>` (at most 10 digits), `/<16 hex>`, `/<name>`.
+        let fits = |base: &std::path::PathBuf| base.as_os_str().len() + 19 + 17 + 1 + name_len < 100;
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "no folder for short socket links");
+        for base in bases.iter().filter(|b| b.is_absolute() && fits(b)) {
+            match link_in(base, dir) {
+                Ok(link) => return Ok(link),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    fn link_in(base: &Path, dir: &Path) -> io::Result<std::path::PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        static FRESH: AtomicU64 = AtomicU64::new(0);
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        let links = base.join(format!("cy-sock-{uid}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&links) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        // The base may be everyone's (`/tmp`): use the folder only if it is a real folder of ours that nobody else can write to.
+        let meta = std::fs::symlink_metadata(&links)?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", links.display())));
+        }
+        let hash = proto::content_hash(dir.as_os_str().as_bytes());
+        let link = links.join(format!("{hash:016x}"));
+        if std::fs::read_link(&link).is_ok_and(|target| target == dir) {
+            return Ok(link);
+        }
+        // Made beside it and renamed over it, so a link that is there is always whole.
+        let fresh = links.join(format!("{hash:016x}.{}.{}", std::process::id(), FRESH.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_file(&fresh);
+        std::os::unix::fs::symlink(dir, &fresh)?;
+        std::fs::rename(&fresh, &link)?;
+        Ok(link)
     }
 
     /// A connection to the daemon on `socket`, if one answers; never starts one.
@@ -231,12 +294,38 @@ mod unix {
             let Ok(stream) = stream else { continue };
             let registry = registry.clone();
             std::thread::spawn(move || {
-                if let Ok(reader) = stream.try_clone() {
-                    let _ = registry.serve_connection(reader, stream);
+                if let Ok(reader) = stream.try_clone()
+                    && stream.set_write_timeout(Some(registry.write_stall)).is_ok()
+                {
+                    let _ = registry.serve_connection(reader, Peer(stream));
                 }
             });
         }
         Ok(())
+    }
+
+    /// The daemon's end of a connection. A write that makes no progress for the registry's `write_stall` (the far end stopped
+    /// reading: a bridge stuck behind a dead ssh channel) fails and closes the socket. The session's writer is held under its
+    /// lock, so a write that blocked for good would hold every terminal of the session and refuse the client's next
+    /// connection to it; failing lets the session keep its output for that connection, and the old one sees its end.
+    struct Peer(UnixStream);
+
+    impl Write for Peer {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf).inspect_err(|e| self.end(e))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush().inspect_err(|e| self.end(e))
+        }
+    }
+
+    impl Peer {
+        fn end(&self, error: &io::Error) {
+            if error.kind() != io::ErrorKind::Interrupted {
+                let _ = self.0.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
 
     /// `flock` on `<socket>.lock` (the OS releases it when the process dies).
@@ -291,6 +380,12 @@ mod unix {
     pub fn attach(socket: &Path) -> io::Result<()> {
         let stream = connect_or_start(socket)?;
         let mut from_daemon = stream.try_clone()?;
+        // Whatever the login shell printed before this process started is on stdout ahead of us: the client skips up to here.
+        {
+            let mut out = io::stdout().lock();
+            out.write_all(proto::ATTACH_SYNC)?;
+            out.flush()?;
+        }
         std::thread::spawn(move || {
             // stdout is line-buffered: flush after every chunk for binary frames.
             let mut out = io::stdout().lock();
@@ -454,6 +549,63 @@ mod tests {
         assert!(second.join().unwrap() >= Duration::from_millis(250));
     }
 
+    /// Reaching a socket whose path is too long for `sun_path` never changes the process's working directory: the app
+    /// does it from background threads while other threads start programs, which would inherit the wrong folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_socket_path_is_reached_without_changing_the_working_directory() {
+        let mut dir = std::env::temp_dir().join(format!("codeyard-long-{}", std::process::id()));
+        while dir.as_os_str().len() < 120 {
+            dir.push("a-folder-with-a-long-name");
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("d.sock");
+        let before = std::env::current_dir().unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watch = stop.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut seen = None;
+            while !watch.load(Ordering::Relaxed) && seen.is_none() {
+                seen = std::env::current_dir().ok().filter(|now| *now != before);
+            }
+            seen
+        });
+        for _ in 0..2000 {
+            assert!(unix::connect(&sock).is_err(), "no daemon listens there");
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(watcher.join().unwrap(), None, "the working directory changed while connecting");
+        // And the long path works: a daemon binds it and a client reaches it.
+        let s2 = sock.clone();
+        std::thread::spawn(move || run(&s2));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unix::connect(&sock).is_err() {
+            assert!(Instant::now() < deadline, "the daemon must listen on the long path");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A folder for the short links that someone else made first (or that is not a folder) is passed over for the next
+    /// place, so reaching a long socket path does not depend on one guessable name in a shared folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_place_for_short_links_is_passed_over() {
+        let root = Path::new("/tmp").join(format!("cy-test-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (taken, free) = (root.join("taken"), root.join("free"));
+        std::fs::create_dir_all(&taken).unwrap();
+        std::fs::create_dir_all(&free).unwrap();
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        std::fs::write(taken.join(format!("cy-sock-{uid}")), b"not a folder").unwrap();
+        let target = root.join("far-away");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = unix::short_link_in(&[taken, free.clone()], &target, 9).unwrap();
+        assert!(link.starts_with(&free), "{}", link.display());
+        assert_eq!(std::fs::canonicalize(&link).unwrap(), std::fs::canonicalize(&target).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn expired_sessions_are_reaped() {
         let reg = Arc::new(Registry::default());
@@ -493,6 +645,154 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(peer_pid(&stream), Some(std::process::id()));
+    }
+
+    /// A daemon on a socket of its own whose writes give up after `stall` without progress.
+    #[cfg(unix)]
+    struct StallDaemon {
+        dir: std::path::PathBuf,
+        sock: std::path::PathBuf,
+        reg: Arc<Registry>,
+    }
+
+    #[cfg(unix)]
+    impl StallDaemon {
+        fn start(name: &str, stall: Duration) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!("codeyard-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let _ = std::fs::remove_dir_all(&dir);
+            let sock = dir.join("s.sock");
+            let reg = Arc::new(Registry { write_stall: stall, ..Registry::default() });
+            let (s2, r2) = (sock.clone(), reg.clone());
+            std::thread::spawn(move || run_with(&s2, r2));
+            StallDaemon { dir, sock, reg }
+        }
+
+        /// A connection that has sent its `Hello` for `session`.
+        fn open(&self, session: &str) -> std::os::unix::net::UnixStream {
+            let mut stream = None;
+            for _ in 0..100 {
+                if let Ok(s) = std::os::unix::net::UnixStream::connect(&self.sock) {
+                    stream = Some(s);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut stream = stream.expect("daemon must listen");
+            let hello = Request::Hello { client_version: proto::VERSION, session: Some(session.into()) };
+            proto::write_frame(&mut stream, &Frame { id: 1, body: hello }).unwrap();
+            stream
+        }
+
+        fn has_live(&self, session: &str) -> bool {
+            self.sessions_have(session, |e| !e.session.is_stopped())
+        }
+
+        fn sessions_have(&self, session: &str, f: impl Fn(&Entry) -> bool) -> bool {
+            self.reg.sessions.lock().unwrap().get(session).is_some_and(f)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for StallDaemon {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The `Hello` answered within `limit`, or `None`: read on a thread, so a session that never answers fails the test
+    /// instead of hanging it.
+    #[cfg(unix)]
+    fn hello_within(stream: &std::os::unix::net::UnixStream, limit: Duration) -> Option<proto::HostInfo> {
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(proto::read_frame::<Response>(&mut r).ok().flatten().map(|f| f.body));
+        });
+        match rx.recv_timeout(limit) {
+            Ok(Some(Response::Hello(info))) => Some(info),
+            _ => None,
+        }
+    }
+
+    /// Opens a terminal on `stream`'s session that prints a bounded flood, and stops reading: the socket buffers fill and
+    /// the daemon's write blocks. `keep_for` is sent first when given.
+    #[cfg(unix)]
+    fn flood_and_stop_reading(stream: &mut std::os::unix::net::UnixStream, keep_for: Option<u64>) {
+        if let Some(secs) = keep_for {
+            proto::write_frame(stream, &Frame { id: 0, body: Request::KeepFor { secs } }).unwrap();
+        }
+        proto::write_frame(stream, &Frame { id: 2, body: Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) } }).unwrap();
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        let pty = loop {
+            if let Response::PtySpawned { pty } = proto::read_frame::<Response>(&mut r).unwrap().unwrap().body {
+                break pty;
+            }
+        };
+        let flood = b"yes flood | head -c 2000000\n".to_vec();
+        proto::write_frame(stream, &Frame { id: 0, body: Request::PtyInput { pty, data: flood } }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// Reads and drops everything `stream` gets, so its writes never stall.
+    #[cfg(unix)]
+    fn drain(stream: &std::os::unix::net::UnixStream) {
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Response>(&mut r) {});
+    }
+
+    /// Closes the session on purpose: its terminal ends now.
+    #[cfg(unix)]
+    fn bye(stream: &mut std::os::unix::net::UnixStream) {
+        let _ = proto::write_frame(stream, &Frame { id: 0, body: Request::Bye });
+    }
+
+    /// A connection whose far end stopped reading (a bridge stuck behind a dead ssh channel) while its terminal kept writing
+    /// must not hold the session: the client's next connection to it is answered and resumes it, and other sessions of the
+    /// daemon are answered meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn a_connection_that_stopped_reading_does_not_hold_its_session() {
+        let daemon = StallDaemon::start("stall", Duration::from_millis(500));
+        let mut stuck = daemon.open("stuck");
+        assert!(hello_within(&stuck, Duration::from_secs(5)).is_some());
+        flood_and_stop_reading(&mut stuck, None);
+
+        let other = daemon.open("other");
+        assert!(hello_within(&other, Duration::from_secs(5)).is_some(), "another session is answered");
+        let mut again = daemon.open("stuck");
+        let info = hello_within(&again, Duration::from_secs(5)).expect("the stuck session is answered to its next connection");
+        assert!(info.resumed, "and resumed, its terminal kept");
+        drain(&again);
+        bye(&mut again);
+    }
+
+    /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
+    /// when its write gives up): the session stays the new connection's. It is not marked detached, so reaping leaves it and
+    /// its terminal alone; with `KeepFor 0` (end with the connection) it is not ended either. The two connections race for the
+    /// session when the write gives up, so it is tried a few times.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_resumed_after_a_stall_outlives_its_old_connection() {
+        for keep_for in [None, Some(0)] {
+            for round in 0..8 {
+                let daemon = StallDaemon::start("stall-resume", Duration::from_millis(300));
+                let mut old = daemon.open("s");
+                assert!(hello_within(&old, Duration::from_secs(5)).is_some());
+                flood_and_stop_reading(&mut old, keep_for);
+                let mut new = daemon.open("s");
+                let info = hello_within(&new, Duration::from_secs(5)).expect("the new connection is answered");
+                assert!(info.resumed);
+                drain(&new);
+                // The old connection has seen its end by now.
+                std::thread::sleep(Duration::from_millis(300));
+                daemon.reg.reap(Duration::ZERO);
+                assert!(daemon.has_live("s"), "keep_for {keep_for:?}, round {round}: the session lives on with its new connection");
+                assert!(daemon.sessions_have("s", |e| e.detached_since.is_none()), "keep_for {keep_for:?}, round {round}: not detached");
+                bye(&mut new);
+                drop(old);
+            }
+        }
     }
 
     #[cfg(unix)]

@@ -62,7 +62,8 @@ impl Workbench {
             Some((spath, _)) => {
                 let result = settings::ensure_file(&spath, settings::TEMPLATE)
                     .and_then(|_| std::fs::read_to_string(&spath))
-                    .and_then(|text| crate::fsutil::write_atomic(&spath, settings::set_string_in(&text, "theme", id)));
+                    .and_then(|text| settings::set_string_in(&text, "theme", id))
+                    .and_then(|new| crate::fsutil::write_atomic(&spath, new));
                 if let Err(e) = result {
                     self.notify(NoticeSource::Settings, Notice::Error(crate::i18n::tf("Could not save the theme: {}", &[&e]).into()));
                 }

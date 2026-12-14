@@ -205,12 +205,6 @@ impl Workbench {
             self.persist_session(cx);
             cx.notify();
         }
-        if std::mem::take(&mut self.chrome.resizing_term_list) {
-            if let Some(s) = &self.persist.state {
-                let _ = s.set("terminal_list_w", &format!("{:.0}", self.chrome.term_list_w));
-            }
-            cx.notify();
-        }
         if std::mem::take(&mut self.chrome.resizing_panel) {
             if let Some(s) = &self.persist.state {
                 let _ = s.set("panel_h", &format!("{:.0}", self.chrome.panel_h));
@@ -308,6 +302,7 @@ impl Render for Workbench {
         crate::a11y_controls::Controls::retain(cx, &all);
         self.step_panel_anim(window);
         self.sync_agent_project(cx);
+        self.reveal_active_terminal_tab();
         self.open_clicked_banner(window, cx);
         self.ask_trust_on_open(window, cx);
         // The repository search waits until Source Control is on screen (connecting opens a home folder: no scan unasked).
@@ -442,13 +437,6 @@ impl Render for Workbench {
                 }
                 // Docked left, the panel starts at the editor area's left edge and is resized from its right edge.
                 let left_dock = (this.chrome.panel_dock == docks_glue::PanelDock::Left).then(|| this.chrome.panel_area.map_or(0., |a| a.origin.x / px(1.)));
-                if this.chrome.resizing_term_list {
-                    // The list sits at the right edge of the panel: the right edge of the window, or of a panel docked left.
-                    let total = window.viewport_size().width / px(1.);
-                    let right = left_dock.map_or(total, |x| x + this.chrome.panel_w);
-                    this.chrome.term_list_w = term_list_width(right - ev.position.x / px(1.), this.panel_width(total));
-                    cx.notify();
-                }
                 if this.chrome.resizing_panel && this.chrome.panel_dock.beside() {
                     let total = window.viewport_size().width / px(1.);
                     let w = match left_dock {
@@ -965,29 +953,5 @@ mod resize_tests {
         cx.run_until_parked();
         assert!(wb.read_with(cx, |wb, _| wb.chrome.panel_anim.is_none()), "an animation the state no longer wants is dropped");
         assert!(cx.debug_bounds("editor-area").is_some());
-    }
-
-    // The terminal list's left edge drags like the other sashes, keeps room for the terminals and is remembered.
-    #[gpui::test]
-    fn the_terminal_list_resizes_by_its_edge(cx: &mut TestAppContext) {
-        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
-        let total = cx.update(|window, _| window.viewport_size().width / px(1.));
-        wb.update(cx, |wb, cx| {
-            wb.chrome.resizing_term_list = true;
-            cx.notify();
-        });
-        cx.simulate_mouse_move(point(px(total - 300.), px(300.)), Some(MouseButton::Left), Modifiers::none());
-        assert_eq!(wb.read_with(cx, |wb, _| wb.chrome.term_list_w), 300.);
-        // Far to the left: as wide as allowed, never wider.
-        cx.simulate_mouse_move(point(px(10.), px(300.)), Some(MouseButton::Left), Modifiers::none());
-        assert_eq!(wb.read_with(cx, |wb, _| wb.chrome.term_list_w), TERM_LIST_MAX);
-        // Close to the right edge: the narrowest.
-        cx.simulate_mouse_move(point(px(total - 50.), px(300.)), Some(MouseButton::Left), Modifiers::none());
-        assert_eq!(wb.read_with(cx, |wb, _| wb.chrome.term_list_w), TERM_LIST_MIN);
-        cx.simulate_mouse_up(point(px(total - 50.), px(300.)), MouseButton::Left, Modifiers::none());
-        assert!(!wb.read_with(cx, |wb, _| wb.chrome.resizing_term_list));
-        // A narrow panel keeps room for the terminals beside the list.
-        assert_eq!(term_list_width(400., 500.), 300.);
-        assert_eq!(term_list_width(400., 250.), TERM_LIST_MIN, "never narrower than the minimum");
     }
 }

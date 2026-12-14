@@ -247,16 +247,30 @@ impl EditorSnap {
     }
 }
 
-/// A list box with one option per row (ids from `base`); options can be focused and clicked.
-fn list_nodes(list: &ListSnap, label: &str, base: u64, checked: Option<&[bool]>, nodes: &mut Vec<(NodeId, Node)>) -> Node {
+/// A list box with one option per row (ids from `base`); options can be focused and clicked. The rows in `headings` are section
+/// titles: read as labels, never chosen, and not counted among the options.
+fn list_nodes(list: &ListSnap, label: &str, base: u64, checked: Option<&[bool]>, headings: &[usize], nodes: &mut Vec<(NodeId, Node)>) -> Node {
     let mut node = Node::new(Role::ListBox);
     node.set_label(label.to_string());
     if checked.is_some() {
         node.set_multiselectable();
     }
     let mut ids = Vec::new();
+    let options = list.rows_total.saturating_sub(headings.len());
+    let mut position = 0;
     for (i, (name, detail)) in list.rows.iter().enumerate() {
         let oid = NodeId(base + i as u64);
+        if headings.contains(&i) {
+            let mut heading = Node::new(Role::Label);
+            heading.set_label(name.clone());
+            if let Some(b) = list.frames.get(i).copied().flatten() {
+                heading.set_bounds(b);
+            }
+            ids.push(oid);
+            nodes.push((oid, heading));
+            continue;
+        }
+        position += 1;
         let mut o = Node::new(Role::ListBoxOption);
         o.set_label(name.clone());
         if let Some(d) = detail.as_ref().filter(|d| !d.is_empty()) {
@@ -266,8 +280,8 @@ fn list_nodes(list: &ListSnap, label: &str, base: u64, checked: Option<&[bool]>,
         if let Some(b) = list.frames.get(i).copied().flatten() {
             o.set_bounds(b);
         }
-        o.set_position_in_set(i + 1);
-        o.set_size_of_set(list.rows_total);
+        o.set_position_in_set(position);
+        o.set_size_of_set(options);
         o.add_action(Action::Click);
         o.add_action(Action::Focus);
         ids.push(oid);
@@ -506,7 +520,7 @@ impl Snapshot {
             }
             // Suggestions: the editor keeps the keyboard focus, the selected suggestion is its active descendant.
             if let Some(list) = &self.completion {
-                let node = list_nodes(list, t("Suggestions"), COMPLETION_OPTION, None, &mut nodes);
+                let node = list_nodes(list, t("Suggestions"), COMPLETION_OPTION, None, &[], &mut nodes);
                 nodes.push((COMPLETION, node));
                 children.push(COMPLETION);
                 ed.set_controls(vec![COMPLETION]);
@@ -642,7 +656,7 @@ impl Snapshot {
             if let Some(o) = selected_option(&pk.list, PICK_OPTION) {
                 input.set_active_descendant(o);
             }
-            let mut list = list_nodes(&pk.list, &pk.label, PICK_OPTION, pk.checked.as_deref(), &mut nodes);
+            let mut list = list_nodes(&pk.list, &pk.label, PICK_OPTION, pk.checked.as_deref(), &pk.headings, &mut nodes);
             if let Some(empty) = &pk.empty {
                 list.set_description(empty.clone());
             }
