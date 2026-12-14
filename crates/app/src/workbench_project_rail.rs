@@ -151,9 +151,23 @@ impl gpui::Global for Seen {}
 struct ReviewDue(bool);
 impl gpui::Global for ReviewDue {}
 
+/// When a project window was opened, counted up across the run: the list's order of opening. A window id is no such
+/// count, since a new window may take the place of one that closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Opened(u64);
+
+impl Default for Opened {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// The rail's state in one window.
 #[derive(Default)]
 pub(super) struct RailState {
+    /// When this window was opened (`Opened`).
+    pub(super) opened: Opened,
     /// The once-a-second refresh.
     pub(super) tick: Option<gpui::Task<()>>,
     /// What a program out of sight said when it called for the person (OSC 9/777), for the banner: never the terminal's text.
@@ -253,6 +267,8 @@ pub(super) struct Project {
     pub(super) name: String,
     /// The SSH host, `None` for this computer.
     pub(super) host: Option<String>,
+    /// When its window was opened: the order of the projects no group of the person's orders.
+    pub(super) opened: Opened,
     branch: Option<String>,
     changes: usize,
     pub(super) status: Status,
@@ -326,7 +342,7 @@ fn rail_key(project: &Project) -> ProjectKey {
 /// own order, else the order the projects were opened. Attention never moves a row (the keys and the eye stay on the same place).
 pub(super) fn arrange(projects: &[Project], folders: &Folders) -> Vec<Line> {
     let mut by_opening: Vec<usize> = (0..projects.len()).collect();
-    by_opening.sort_by_key(|&i| projects[i].id.as_u64());
+    by_opening.sort_by_key(|&i| projects[i].opened);
     let open: Vec<ProjectKey> = by_opening.iter().map(|&i| rail_key(&projects[i])).collect();
     let mut lines = Vec::with_capacity(projects.len() + 4);
     for row in folders.display_order(&open) {
@@ -420,7 +436,7 @@ impl gpui::Global for LastWritten {}
 /// as the app quits, before any window goes.
 pub(crate) fn remember_open_projects(cx: &mut App) {
     let mut windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
-    windows.sort_by_key(|w| w.window_id().as_u64());
+    windows.sort_by_cached_key(|w| w.read_with(cx, |wb, _| wb.chrome.rail.opened).ok());
     let ids: Vec<gpui::WindowId> = windows.iter().map(|w| w.window_id()).collect();
     let mut seen: Vec<rail_groups::Key> = Vec::new();
     let mut last = rail_groups::LastProjects::default();
@@ -562,6 +578,7 @@ impl Workbench {
             }),
             // The SSH alias (its group), also while it connects or after it failed.
             host: self.conn_alias(),
+            opened: self.chrome.rail.opened,
             mute: Mute::Default,
             folder: None,
             branch: self.vcs.branch.as_ref().map(ToString::to_string),

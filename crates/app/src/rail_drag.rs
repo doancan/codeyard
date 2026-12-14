@@ -59,7 +59,7 @@ pub(super) struct DropCtx {
 impl DropCtx {
     pub(super) fn new(folders: Folders, projects: &[Project]) -> Self {
         let mut by_opening: Vec<&Project> = projects.iter().collect();
-        by_opening.sort_by_key(|p| p.id.as_u64());
+        by_opening.sort_by_key(|p| p.opened);
         Self { folders: Rc::new(folders), open: by_opening.into_iter().filter_map(|p| p.key.clone()).collect() }
     }
 

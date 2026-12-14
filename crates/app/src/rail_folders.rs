@@ -196,7 +196,7 @@ impl Workbench {
     /// The keys of the open projects, in the order they were opened.
     pub(in crate::workbench) fn open_keys(&self, window: &Window, cx: &mut App) -> Vec<ProjectKey> {
         let mut projects = self.rail_projects(window, cx);
-        projects.sort_by_key(|p| p.id.as_u64());
+        projects.sort_by_key(|p| p.opened);
         projects.into_iter().filter_map(|p| p.key).collect()
     }
 

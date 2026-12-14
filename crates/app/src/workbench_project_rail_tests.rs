@@ -150,6 +150,7 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         id: gpui::WindowId::from(id),
         name: format!("p{id}"),
         host: host.map(str::to_string),
+        opened: Opened(id),
         branch: None,
         changes: 0,
         status,
@@ -1984,4 +1985,20 @@ fn the_close_question_says_what_ends() {
     assert_eq!(q.title, tf("Close {}?", &[&"erp"]));
     assert!(q.detail.as_deref().is_some_and(|d| d.contains('2')), "{:?}", q.detail);
     assert_eq!(q.buttons.first().map(String::as_str), Some(t("Close Project")));
+}
+
+/// Windows reuse the places of closed ones: the list still lists them in the order they were opened.
+#[gpui::test]
+fn a_window_opened_later_is_listed_later_even_in_a_reused_place(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let first: Vec<_> = (0..3).map(|_| open_window(cx)).collect();
+    for w in &first[..2] {
+        w.update(cx, |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+    }
+    let (c, d) = (open_window(cx), open_window(cx));
+    cx.run_until_parked();
+    let order = ids(c, cx);
+    let at = |w: gpui::WindowHandle<Workbench>| order.iter().position(|id| *id == w.window_id()).expect("listed");
+    assert!(at(c) < at(d), "c was opened before d: {order:?} (c {:?}, d {:?})", c.window_id(), d.window_id());
 }
