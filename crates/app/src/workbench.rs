@@ -1604,7 +1604,7 @@ impl Workbench {
             settings::ensure_file(&spath, settings::TEMPLATE).map_err(|e| e.to_string())?;
             let mut text = read(&spath).unwrap_or_default();
             for (k, v) in &converted.settings {
-                text = settings::set_value_in(&text, k, v);
+                text = settings::set_value_in(&text, k, v).map_err(|e| format!("{}: {e}", spath.display()))?;
             }
             crate::fsutil::write_atomic(&spath, text).map_err(|e| format!("{}: {e}", spath.display()))?;
             n_settings = converted.settings.len();

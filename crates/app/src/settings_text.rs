@@ -3,18 +3,18 @@
 use serde_json::Value;
 
 /// Change a text setting in the file; comments and other lines are preserved.
-/// If the key is missing it is inserted after the `{`.
-pub fn set_string_in(text: &str, key: &str, value: &str) -> String {
+/// If the key is missing it is inserted after the `{`. Text that is not an object is refused (`InvalidData`), never replaced.
+pub fn set_string_in(text: &str, key: &str, value: &str) -> std::io::Result<String> {
     set_value_in(text, key, &Value::String(value.to_string()))
 }
 
 /// Any JSON value (number, array, object). Even if the existing value spans several
 /// lines (an array), the whole of it is replaced by tracking brackets and strings.
-pub fn set_value_in(text: &str, key: &str, value: &Value) -> String {
+pub fn set_value_in(text: &str, key: &str, value: &Value) -> std::io::Result<String> {
     let quoted_key = serde_json::to_string(key).unwrap();
     let new_value = serde_json::to_string(value).unwrap_or_default();
     let bytes = text.as_bytes();
-    let root = skip_trivia(bytes, 0);
+    let root = skip_trivia(bytes, bom_len(text));
     let mut ranges = Vec::new();
     if bytes.get(root) == Some(&b'{') {
         let mut i = skip_trivia(bytes, root + 1);
@@ -42,13 +42,25 @@ pub fn set_value_in(text: &str, key: &str, value: &Value) -> String {
         for range in ranges.into_iter().rev() {
             out.replace_range(range, &new_value);
         }
-        return out;
+        return Ok(out);
     }
     if bytes.get(root) == Some(&b'{') {
-        format!("{}\n  {quoted_key}: {new_value},{}", &text[..=root], &text[root + 1..])
+        Ok(format!("{}\n  {quoted_key}: {new_value},{}", &text[..=root], &text[root + 1..]))
+    } else if root >= bytes.len() {
+        // Only whitespace and comments: a new object, after the byte order mark if there is one.
+        Ok(format!("{}{{\n  {quoted_key}: {new_value}\n}}\n", &text[..bom_len(text)]))
     } else {
-        format!("{{\n  {quoted_key}: {new_value}\n}}\n")
+        Err(not_an_object())
     }
+}
+
+fn not_an_object() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, crate::i18n::t("the file is not a JSON object, so it was left unchanged"))
+}
+
+/// Bytes of the byte order mark some editors put at the start of a file; it is not part of the JSON.
+fn bom_len(text: &str) -> usize {
+    if text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 }
 }
 
 /// Skip JSONC whitespace and comments without interpreting their contents as syntax.
@@ -137,8 +149,7 @@ pub enum Seg<'a> {
 /// trailing commas and a byte order mark are skipped. `None` when the path does not lead to a value.
 pub fn value_range(text: &str, path: &[Seg]) -> Option<std::ops::Range<usize>> {
     let bytes = text.as_bytes();
-    let first = if text.starts_with('\u{feff}') { 3 } else { 0 };
-    let start = skip_trivia(bytes, first);
+    let start = skip_trivia(bytes, bom_len(text));
     if start >= bytes.len() {
         return None;
     }
@@ -186,13 +197,15 @@ fn member_spans(text: &str, range: std::ops::Range<usize>) -> Option<Vec<(String
 
 /// Set the value at an object path (e.g. `["lsp.servers", "rust", "settings", "rust-analyzer.check.command"]`), creating
 /// the objects that are missing; `None` removes it and the objects that are left empty. Comments and other members stay.
-pub fn set_path_in(text: &str, path: &[&str], value: Option<&Value>) -> String {
-    let Some((last, parents)) = path.split_last() else { return text.to_string() };
+pub fn set_path_in(text: &str, path: &[&str], value: Option<&Value>) -> std::io::Result<String> {
+    let Some((last, parents)) = path.split_last() else { return Ok(text.to_string()) };
     let segs: Vec<Seg> = path.iter().map(|k| Seg::Key(k)).collect();
     let is_object = |r: &std::ops::Range<usize>| text.as_bytes().get(r.start) == Some(&b'{');
     let Some(value) = value else {
-        let Some(parent) = value_range(text, &segs[..parents.len()]) else { return text.to_string() };
-        let Some((_, key, val)) = member_spans(text, parent).and_then(|m| m.into_iter().rev().find(|(k, ..)| k == last)) else { return text.to_string() };
+        let Some(parent) = value_range(text, &segs[..parents.len()]) else { return Ok(text.to_string()) };
+        let Some((_, key, val)) = member_spans(text, parent).and_then(|m| m.into_iter().rev().find(|(k, ..)| k == last)) else {
+            return Ok(text.to_string());
+        };
         // The whole member: its own line(s) and its comma, when nothing else shares them.
         let line_start = text[..key].rfind('\n').map_or(0, |i| i + 1);
         let start = if text[line_start..key].trim().is_empty() { line_start } else { key };
@@ -206,7 +219,7 @@ pub fn set_path_in(text: &str, path: &[&str], value: Option<&Value>) -> String {
         }
         let out = format!("{}{}", &text[..start], &text[end..]);
         let emptied = !parents.is_empty() && value_range(&out, &segs[..parents.len()]).is_some_and(|r| out[r].split_whitespace().collect::<String>() == "{}");
-        return if emptied { set_path_in(&out, parents, None) } else { out };
+        return if emptied { set_path_in(&out, parents, None) } else { Ok(out) };
     };
     // `path[..depth]` are objects; `path[depth]` is missing, not an object, or the value itself.
     let mut depth = 0;
@@ -216,14 +229,14 @@ pub fn set_path_in(text: &str, path: &[&str], value: Option<&Value>) -> String {
     let nested = path[depth + 1..].iter().rev().fold(value.clone(), |inner, key| serde_json::json!({ *key: inner }));
     let json = serde_json::to_string(&nested).unwrap_or_default();
     if let Some(r) = value_range(text, &segs[..=depth]) {
-        format!("{}{json}{}", &text[..r.start], &text[r.end..])
+        Ok(format!("{}{json}{}", &text[..r.start], &text[r.end..]))
     } else if depth == 0 {
         set_value_in(text, path[0], &nested)
     } else {
-        let Some(obj) = value_range(text, &segs[..depth]) else { return text.to_string() };
+        let Some(obj) = value_range(text, &segs[..depth]) else { return Ok(text.to_string()) };
         let indent = "  ".repeat(depth + 1);
         let key = serde_json::to_string(path[depth]).unwrap_or_default();
-        format!("{}\n{indent}{key}: {json},{}", &text[..=obj.start], &text[obj.start + 1..])
+        Ok(format!("{}\n{indent}{key}: {json},{}", &text[..=obj.start], &text[obj.start + 1..]))
     }
 }
 

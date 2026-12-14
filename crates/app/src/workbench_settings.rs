@@ -669,7 +669,8 @@ impl Workbench {
         let Some((spath, _)) = self.config_paths() else { return };
         let result = settings::ensure_file(&spath, settings::TEMPLATE)
             .and_then(|_| std::fs::read_to_string(&spath))
-            .and_then(|text| crate::fsutil::write_atomic(&spath, settings::set_value_in(&text, key, &value)));
+            .and_then(|text| settings::set_value_in(&text, key, &value))
+            .and_then(|new| crate::fsutil::write_atomic(&spath, new));
         match result {
             Ok(()) => {
                 self.settings_file_written(&spath);
@@ -751,7 +752,13 @@ impl Workbench {
                 return cx.notify();
             }
         };
-        let (new, diff) = rust_setup_change(&text, cx.global::<Settings>(), reset);
+        let (new, diff) = match rust_setup_change(&text, cx.global::<Settings>(), reset) {
+            Ok(change) => change,
+            Err(e) => {
+                self.report_settings_file_failed(&spath, &e, Verb::Write, None);
+                return cx.notify();
+            }
+        };
         if diff.is_empty() {
             let done =
                 if reset { crate::i18n::t("settings.jsonc has no Rust setup to reset.") } else { crate::i18n::t("settings.jsonc already has the Rust setup.") };
@@ -803,16 +810,20 @@ pub fn write_default_settings(path: &std::path::Path) -> std::io::Result<Option<
 }
 
 /// `text` with the Rust setup written (`reset`: removed), and the unified diff of that change (empty: no change).
-pub fn rust_setup_change(text: &str, s: &Settings, reset: bool) -> (String, String) {
-    let mut new = settings::rust_setup(s).iter().fold(text.to_string(), |t, (path, v)| settings::set_path_in(&t, path, (!reset).then_some(v)));
+/// Text that is not an object is refused, as by `set_path_in`.
+pub fn rust_setup_change(text: &str, s: &Settings, reset: bool) -> std::io::Result<(String, String)> {
+    let mut new = text.to_string();
+    for (path, v) in settings::rust_setup(s).iter() {
+        new = settings::set_path_in(&new, path, (!reset).then_some(v))?;
+    }
     if reset {
-        new = settings::set_path_in(&new, &settings::RUST_ANALYZER_TARGET, None);
+        new = settings::set_path_in(&new, &settings::RUST_ANALYZER_TARGET, None)?;
     }
     if new == text {
-        return (new, String::new());
+        return Ok((new, String::new()));
     }
     let diff = similar::TextDiff::from_lines(text, &new).unified_diff().context_radius(1).to_string();
-    (new, diff)
+    Ok((new, diff))
 }
 
 #[cfg(test)]
@@ -827,7 +838,7 @@ mod tests {
             assert!(!v.is_null() || matches!(e.kind, Kind::Number { .. }), "{} yields no value", e.key);
             // The settings file must read this value and produce the same setting.
             if !v.is_null() {
-                let text = settings::set_value_in("{}", e.key, &v);
+                let text = settings::set_value_in("{}", e.key, &v).unwrap();
                 let (parsed, warnings) = settings::parse_layers(&text, &[]).unwrap();
                 assert!(warnings.is_empty(), "{}: {warnings:?}", e.key);
                 assert_eq!(current(&parsed, e.key), v, "{}", e.key);

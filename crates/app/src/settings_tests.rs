@@ -215,19 +215,19 @@ fn auto_save_with_delay() {
 #[test]
 fn set_string_keeps_comments_and_other_lines() {
     let text = "{\n  // \"theme\": \"eski yorum\"\n  \"theme\": \"auto\", // seçim\n  \"x\": 1,\n}\n";
-    let out = set_string_in(text, "theme", "nord");
+    let out = set_string_in(text, "theme", "nord").unwrap();
     assert_eq!(out, "{\n  // \"theme\": \"eski yorum\"\n  \"theme\": \"nord\", // seçim\n  \"x\": 1,\n}\n");
-    let added = set_string_in("{\n  \"x\": 1\n}\n", "theme", "solarized-light");
+    let added = set_string_in("{\n  \"x\": 1\n}\n", "theme", "solarized-light").unwrap();
     assert_eq!(parse(&added).0.theme, "solarized-light");
 }
 
 #[test]
 fn set_value_updates_inline_root_keys_without_shadowing_or_touching_nested_keys() {
     let text = "/* { \"theme\": \"comment\" } */\n{\"other\": {\"theme\": \"nested\"}, \"theme\": \"codeyard-light\", \"editor.fontSize\": 13}";
-    let out = set_string_in(text, "theme", "codeyard-dark");
+    let out = set_string_in(text, "theme", "codeyard-dark").unwrap();
     assert_eq!(out, text.replace("codeyard-light", "codeyard-dark"));
     assert_eq!(parse(&out).0.theme, "codeyard-dark");
-    let out = set_value_in(&out, "editor.fontSize", &serde_json::json!(15));
+    let out = set_value_in(&out, "editor.fontSize", &serde_json::json!(15)).unwrap();
     assert_eq!(parse(&out).0.editor_font_size, 15.);
     assert!(out.contains("\"other\": {\"theme\": \"nested\"}"));
 }
@@ -235,11 +235,35 @@ fn set_value_updates_inline_root_keys_without_shadowing_or_touching_nested_keys(
 #[test]
 fn set_value_preserves_nested_comments_and_updates_duplicate_or_escaped_keys() {
     let text = "{\"files.exclude\": [\n // } ] must not end the value\n \"target\" /* [ */\n], \"theme\": \"old\", \"th\\u0065me\": \"last\"}";
-    let out = set_value_in(text, "files.exclude", &serde_json::json!([".git"]));
+    let out = set_value_in(text, "files.exclude", &serde_json::json!([".git"])).unwrap();
     assert_eq!(out, "{\"files.exclude\": [\".git\"], \"theme\": \"old\", \"th\\u0065me\": \"last\"}");
-    let out = set_string_in(&out, "theme", "nord");
+    let out = set_string_in(&out, "theme", "nord").unwrap();
     assert_eq!(parse(&out).0.theme, "nord");
     assert_eq!(out.matches("\"nord\"").count(), 2);
+}
+
+/// A file saved with a byte order mark (Windows editors do this) used to be replaced by a one-key object.
+#[test]
+fn set_value_keeps_a_file_that_starts_with_a_byte_order_mark() {
+    let text = "\u{feff}// mine\n{\n  \"editor.tabSize\": 2\n}\n";
+    let out = set_value_in(text, "theme", &json!("nord")).unwrap();
+    assert_eq!(out, "\u{feff}// mine\n{\n  \"theme\": \"nord\",\n  \"editor.tabSize\": 2\n}\n");
+    let out = set_path_in(text, &["lsp.servers", "rust"], Some(&json!(null))).unwrap();
+    assert_eq!(out, "\u{feff}// mine\n{\n  \"lsp.servers\": {\"rust\":null},\n  \"editor.tabSize\": 2\n}\n");
+}
+
+/// A file that is not an object is left alone: rewriting it as a new object would drop everything in it.
+#[test]
+fn set_value_refuses_a_file_that_is_not_an_object() {
+    for text in ["[1, 2]\n", "not json", "\u{feff}// mine\n42", "\"theme\""] {
+        let err = set_value_in(text, "theme", &json!("nord")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{text:?}");
+        assert!(set_path_in(text, &["lsp.servers", "rust"], Some(&json!(null))).is_err(), "{text:?}");
+    }
+    // Nothing but whitespace, comments or a byte order mark: a new object (the mark kept).
+    assert_eq!(set_value_in("", "x", &json!(1)).unwrap(), "{\n  \"x\": 1\n}\n");
+    assert_eq!(set_value_in(" // c\n", "x", &json!(1)).unwrap(), "{\n  \"x\": 1\n}\n");
+    assert_eq!(set_path_in("\u{feff}", &["x"], Some(&json!(1))).unwrap(), "\u{feff}{\n  \"x\": 1\n}\n");
 }
 
 #[test]
@@ -278,15 +302,15 @@ fn excludes() {
 #[test]
 fn set_value_replaces_multiline_values() {
     let text = "{\n  // yorum: \"files.exclude\": []\n  \"files.exclude\": [\n    \".git\",\n    \"target\"\n  ],\n  \"editor.fontSize\": 13,\n}\n";
-    let out = set_value_in(text, "files.exclude", &serde_json::json!(["**/.git"]));
+    let out = set_value_in(text, "files.exclude", &serde_json::json!(["**/.git"])).unwrap();
     assert!(out.contains("\"files.exclude\": [\"**/.git\"],\n  \"editor.fontSize\": 13"), "{out}");
     assert!(out.contains("// yorum: \"files.exclude\": []"), "comment is preserved");
-    let out = set_value_in(&out, "editor.fontSize", &serde_json::json!(15));
+    let out = set_value_in(&out, "editor.fontSize", &serde_json::json!(15)).unwrap();
     let (s, w) = parse(&out);
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(s.editor_font_size, 15.);
     assert_eq!(s.files_exclude, vec!["**/.git".to_string()]);
-    let out = set_value_in(&out, "editor.formatOnSave", &serde_json::json!(true));
+    let out = set_value_in(&out, "editor.formatOnSave", &serde_json::json!(true)).unwrap();
     assert!(parse(&out).0.format_on_save, "added when missing");
 }
 

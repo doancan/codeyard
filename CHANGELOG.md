@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.2] - Unreleased
 
+### Fixed
+
+- Settings: changing a setting (from the Settings editor, the theme picker, the Rust setup or the VS Code import) no longer replaces a `settings.jsonc` that starts with a byte order mark with a file holding only that setting; the mark, comments and other settings stay. A settings file that is not a JSON object is left as it is and the change is refused with the reason.
+
 ## [0.15.1] - 2026-12-11
 
 ### Added
