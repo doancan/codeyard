@@ -2417,3 +2417,63 @@ fn saved_paths_read_as_the_lists_keys() {
     assert_eq!(saved_path("/srv/app//", false), "/srv/app");
     assert_eq!(saved_path("/", true), "/");
 }
+
+/// A row's menu turns off what would do nothing where the row is: on the first row *Move Up*, on the project on screen
+/// *Switch to Project*; a middle row's *Move Up* is on and moves it.
+#[gpui::test]
+fn a_rows_menu_turns_off_what_its_place_makes_a_no_op(cx: &mut TestAppContext) {
+    let (w, _visual) = rail_open_on(cx, &["rail-place-a", "rail-place-b", "rail-place-c"]);
+    let entries = |cx: &mut TestAppContext, row: gpui::WindowHandle<Workbench>| {
+        w[0].update(cx, |wb, window, cx| {
+            wb.open_rail_menu(RailItem::Project(row.window_id()), None, window, cx);
+            let menu = wb.menu.as_ref().expect("a menu").menu.clone();
+            menu.read(cx).items().iter().map(|i| (i.label.to_string(), i.enabled)).collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let enabled = |items: &[(String, bool)], label: &str| items.iter().find(|(l, _)| l == label).map(|(_, on)| *on);
+    let first = entries(cx, w[0]);
+    assert_eq!(enabled(&first, &t("Switch to Project")), Some(false), "the project on screen");
+    assert_eq!(enabled(&first, &t("Move Up")), Some(false), "the first row");
+    assert_eq!(enabled(&first, &t("Move Down")), Some(true));
+    let last = entries(cx, w[2]);
+    assert_eq!(enabled(&last, &t("Switch to Project")), Some(true));
+    assert_eq!(enabled(&last, &t("Move Down")), Some(false), "the last row");
+    let middle = entries(cx, w[1]);
+    assert_eq!(enabled(&middle, &t("Move Up")), Some(true));
+    w[0].update(cx, |wb, _, cx| {
+        let menu = wb.menu.as_ref().expect("a menu").menu.clone();
+        let ix = menu.read(cx).labels().iter().position(|l| *l == t("Move Up")).unwrap();
+        menu.update(cx, |m, cx| m.activate(ix, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(ids(w[0], cx), [w[1].window_id(), w[0].window_id(), w[2].window_id()], "it moved up");
+}
+
+/// The ring is outside its item wherever the item is: after a group of your own, an empty group's hint row and a second
+/// header, on the last row and on the header above it.
+#[gpui::test]
+fn the_focus_ring_is_outside_its_item_after_groups_and_hint_rows(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-ring-far-a", "rail-ring-far-b"]);
+    let key = key_of(w[1], cx);
+    w[0].update(cx, |wb, _, cx| {
+        wb.edit_folders(cx, |f| {
+            let (clients, empty) = (f.create("Clients"), f.create("Empty"));
+            f.put(key, Some(clients), &[]);
+            f.put((None, "/closed/project".into()), Some(empty), &[]);
+        })
+    })
+    .unwrap();
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    visual.run_until_parked();
+    let around = |b: gpui::Bounds<gpui::Pixels>| gpui::Bounds::new(b.origin - gpui::point(px(4.), px(4.)), b.size + gpui::size(px(8.), px(8.)));
+    visual.simulate_keystrokes("end");
+    visual.run_until_parked();
+    let last = visual.debug_bounds(format!("rail-row-{}", w[0].window_id().as_u64()).leak()).expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(last)), "around the last row");
+    visual.simulate_keystrokes("up");
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(header)), "around the host's header");
+}
