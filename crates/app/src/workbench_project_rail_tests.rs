@@ -2614,3 +2614,25 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     let shown = tip(w[2], cx);
     assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
 }
+
+/// Only a running project's row has the turning sign; an idle one draws nothing that moves (no frame is asked for).
+#[gpui::test]
+fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let busy = running_project(cx, "rail-spin-busy");
+    let idle = open_window(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-spin-idle"));
+    idle.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    busy.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    busy.update(cx, |_, window, _| window.activate_window()).unwrap();
+    let mut visual = VisualTestContext::from_window(busy.into(), cx);
+    visual.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    let sign =
+        |visual: &mut VisualTestContext, w: gpui::WindowHandle<Workbench>| visual.debug_bounds(format!("rail-running-{}", w.window_id().as_u64()).leak());
+    let turning = sign(&mut visual, busy).expect("the running row's sign");
+    assert_eq!(turning.size, gpui::size(px(12.), px(12.)), "12 px in the 14 px slot");
+    assert_eq!(sign(&mut visual, idle), None, "nothing turns in an idle row");
+}

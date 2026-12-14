@@ -203,6 +203,31 @@ pub fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: u32) -> gpui::A
         .into_any_element()
 }
 
+/// "Something runs here", as the system's small activity spinner draws it: a thin ring in `color` at a quarter strength with a
+/// quarter of it in full `color`, turning once in 0.9 s, `size` wide. The same ring standing still with reduced motion. Only
+/// what shows it is redrawn while it turns, so draw it only while something runs. `id` must be unique among siblings.
+pub fn activity_spinner(id: impl Into<gpui::ElementId>, size: f32, color: u32, cx: &gpui::App) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt as _, IntoElement as _, ParentElement as _, Styled as _, Transformation, div, percentage};
+    /// The track's strength against the arc.
+    const TRACK_OPACITY: f32 = 0.25;
+    /// One turn.
+    const TURN: std::time::Duration = std::time::Duration::from_millis(900);
+    let arc = icon("spinner-arc", size, color);
+    let arc = if crate::system_prefs::reduce_motion(cx) {
+        arc.into_any_element()
+    } else {
+        arc.with_animation(id, Animation::new(TURN).repeat(), |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))))
+            .into_any_element()
+    };
+    div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .child(div().absolute().top_0().left_0().opacity(TRACK_OPACITY).child(icon("spinner-track", size, color)))
+        .child(div().absolute().top_0().left_0().child(arc))
+        .into_any_element()
+}
+
 /// "Something runs here": three bars rising and falling out of step, `size` wide and high. Still bars with reduced motion.
 /// `id` must be unique among siblings.
 pub fn activity_bars(id: impl Into<gpui::ElementId>, size: f32, color: u32) -> gpui::AnyElement {
@@ -293,6 +318,8 @@ const ICONS: &[(&str, &[u8])] = icons![
     "file-plus",
     "folder-plus",
     "list-plus",
+    "spinner-arc",
+    "spinner-track",
     "star",
     "bookmark",
     "chevrons-down-up",

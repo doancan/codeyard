@@ -59,17 +59,14 @@ pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<RowSign> 
     }
 }
 
-/// What a row shows before its name: an icon, or while it runs a dot.
+/// The running sign's size, in the 14 px slot of a row's sign.
+const RUNNING_SIZE: f32 = 12.;
+
+/// What a row shows before its name: an icon, or while it runs the turning activity sign (`ui::activity_spinner`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowSign {
     Icon(&'static str),
     Running,
-}
-
-/// The running sign: a still dot in `color`. Still on purpose: several agents may run for hours, and anything that moves
-/// would pull the eye from the one that waits (and redraw the window at every frame all that time).
-fn running_dot(color: u32) -> AnyElement {
-    div().size(px(7.)).rounded_full().bg(c(color)).into_any_element()
 }
 
 /// What the one slot at the right of a row shows.
@@ -207,11 +204,13 @@ pub(super) fn status_pill(status: Status, link: Option<&Link>, p: &Palette) -> O
 /// The width and height of a status pill, inside a line `line_h` high (centred, short of its top and bottom).
 const PILL_W: f32 = 3.;
 const PILL_H: f32 = 14.;
+/// How far a pill is inside its line's left edge.
+const PILL_LEFT: f32 = 3.;
 
 /// A status pill in `color`, at the left of a line `line_h` high, inside it.
 fn pill(line_h: f32, color: u32) -> gpui::Div {
     let h = PILL_H.min(line_h - 2. * theme::SPACE[3]);
-    div().absolute().left(px(theme::SPACE[1])).top(px((line_h - h) / 2.)).w(px(PILL_W)).h(px(h)).rounded_full().bg(c(color))
+    div().absolute().left(px(PILL_LEFT)).top(px((line_h - h) / 2.)).w(px(PILL_W)).h(px(h)).rounded(px(theme::radius::SM / 2.)).bg(c(color))
 }
 
 /// What the project's calls for the person do out of sight: its own *Notify When Waiting*, else the setting.
@@ -546,7 +545,7 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[2]))
             .mx(px(GUTTER))
-            .pl(px(theme::SPACE[4]))
+            .pl(px(theme::SPACE[5]))
             .pr(px(theme::SPACE[2]))
             .map(|d| header_frame(d, first, is_folded, members, p))
             .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, 11., p.text_muted))
@@ -576,7 +575,7 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[2]))
             .mx(px(GUTTER))
-            .pl(px(theme::SPACE[4]))
+            .pl(px(theme::SPACE[5]))
             .pr(px(theme::SPACE[2]))
             .map(|d| header_frame(d, first, folder.folded, members, p))
             .child(ui::icon("list", 11., p.text_muted))
@@ -650,7 +649,10 @@ impl Workbench {
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|sign| match sign {
             RowSign::Icon(g) => ui::icon(g, 12., color).into_any_element(),
-            RowSign::Running => running_dot(color),
+            RowSign::Running => div()
+                .debug_selector(move || format!("rail-running-{}", id.as_u64()))
+                .child(ui::activity_spinner(("rail-running", id.as_u64()), RUNNING_SIZE, color, cx))
+                .into_any_element(),
         });
         let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
         let closing = right_slot(project, ring || self.chrome.rail.hovered == Some(id)) == RightSlot::Close;
@@ -705,7 +707,7 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[3]))
             .mx(px(GUTTER))
-            .pl(px(theme::SPACE[4]))
+            .pl(px(theme::SPACE[5]))
             .pr(px(theme::SPACE[3]))
             .h(px(ROW_H))
             .rounded(px(theme::radius::MD))
@@ -714,9 +716,9 @@ impl Workbench {
             .text_color(c(if current || status.needs_you() { p.text } else { p.text_muted }))
             // The project on screen: its highlight and a heavier name (bold is for one that waits for you).
             .font_weight(if status.needs_you() {
-                gpui::FontWeight::SEMIBOLD
+                gpui::FontWeight::BOLD
             } else if current {
-                gpui::FontWeight::MEDIUM
+                gpui::FontWeight::SEMIBOLD
             } else {
                 gpui::FontWeight::NORMAL
             })
