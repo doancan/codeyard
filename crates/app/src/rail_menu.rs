@@ -240,6 +240,49 @@ pub(super) fn lost_in_host_group(projects: &[Project], host: &Option<String>) ->
     projects.iter().filter(|p| p.folder.is_none() && p.host == *host && matches!(p.link, Some(Link::Lost(_)))).map(|p| p.id).collect()
 }
 
+/// Where an item is among the ones it moves between (`Move Up` / `Move Down`): at the top, at the bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::workbench) struct Ends {
+    pub first: bool,
+    pub last: bool,
+}
+
+/// `entries` of an item's menu with what would do nothing turned off: *Switch to Project* on the project on screen
+/// (`current`), *Move Up* at the top and *Move Down* at the bottom of what it moves between.
+pub(in crate::workbench) fn with_place(entries: Vec<(MenuItem, RailCmd)>, current: bool, ends: Ends) -> Vec<(MenuItem, RailCmd)> {
+    entries
+        .into_iter()
+        .map(|(item, cmd)| {
+            let off = match cmd {
+                RailCmd::Switch => current,
+                RailCmd::MoveUp => ends.first,
+                RailCmd::MoveDown => ends.last,
+                _ => false,
+            };
+            let enabled = item.enabled && !off;
+            (item.enabled(enabled), cmd)
+        })
+        .collect()
+}
+
+/// Where `at` is in `among` (in their order).
+fn ends_of<T: PartialEq>(among: &[T], at: &T) -> Ends {
+    Ends { first: among.first() == Some(at), last: among.last() == Some(at) }
+}
+
+/// The items whose first letters are `typed` (folded as `tree_match` folds them, so the Turkish İ and ı are i), each with its
+/// name, the first one from `from` on (wrapping): one letter typed again steps to the next item with it.
+pub(super) fn jump_to(names: &[(RailItem, String)], from: usize, typed: &str) -> Option<RailItem> {
+    let typed = crate::tree::matching::folded(typed);
+    let n = names.len();
+    let again = typed.chars().count() == 1;
+    (0..n)
+        .map(|k| (from + k + usize::from(again)) % n)
+        .map(|i| &names[i])
+        .find(|(_, name)| crate::tree::matching::folded(name).starts_with(&typed))
+        .map(|(item, _)| item.clone())
+}
+
 /// The header's "+": with this window's project on a connected SSH host (`host`), another folder of that host first.
 pub(in crate::workbench) fn plus_menu(host: Option<&str>) -> Vec<(MenuItem, RailCmd)> {
     host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost))
@@ -462,11 +505,22 @@ impl Workbench {
         });
         let projects = self.rail_projects(window, cx);
         let folders = cx.global::<ProjectsOpen>().folders.clone();
+        let me = window.window_handle().window_id();
         let entries = match &item {
-            RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| project_menu(p, &folders)),
-            RailItem::Folder(id) => folders.folder(*id).map(folder_menu),
+            RailItem::Project(id) => projects.iter().find(|p| p.id == *id).map(|p| {
+                // It moves among the projects of its group of the person's, else of its host's group.
+                let among: Vec<gpui::WindowId> =
+                    projects.iter().filter(|q| q.folder == p.folder && (p.folder.is_some() || q.host == p.host)).map(|q| q.id).collect();
+                with_place(project_menu(p, &folders), p.id == me, ends_of(&among, &p.id))
+            }),
+            RailItem::Folder(id) => folders.folder(*id).map(|f| {
+                let among: Vec<u64> = self.rail_folders_shown(&projects, window, cx).folders.iter().map(|f| f.id).collect();
+                with_place(folder_menu(f), false, ends_of(&among, id))
+            }),
             RailItem::Host(host) => {
-                Some(host_menu(host, &folders, lost_in_host_group(&projects, host).len()))
+                let among: Vec<Option<String>> =
+                    self.rail_groups(window, cx).into_iter().filter_map(|(item, _)| if let RailItem::Host(h) = item { Some(h) } else { None }).collect();
+                Some(with_place(host_menu(host, &folders, lost_in_host_group(&projects, host).len()), false, ends_of(&among, host)))
             }
             RailItem::Header => None,
         };

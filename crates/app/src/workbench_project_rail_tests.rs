@@ -2218,3 +2218,19 @@ fn a_double_click_on_the_edge_resets_the_width(cx: &mut TestAppContext) {
     let saved = w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get("projects_width"))).unwrap();
     assert_eq!(saved.as_deref(), Some("0"), "kept as never dragged");
 }
+
+/// A menu's entries that would do nothing are off: *Switch to Project* on the project on screen, *Move Up* at the top of its
+/// group and *Move Down* at the bottom.
+#[test]
+fn entries_that_would_do_nothing_are_off() {
+    use super::rail_menu::{Ends, with_place};
+    let enabled = |entries: &[(crate::menu::MenuItem, RailCmd)], cmd: RailCmd| entries.iter().find(|(_, c)| *c == cmd).map(|(i, _)| i.enabled);
+    let p = keyed(1, None, "/a");
+    let menu = with_place(project_menu(&p, &Folders::default()), true, Ends { first: true, last: false });
+    assert_eq!(enabled(&menu, RailCmd::Switch), Some(false));
+    assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(false));
+    assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(true));
+    let menu = with_place(host_menu(&None, &Folders::default(), 0), false, Ends { first: false, last: true });
+    assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(true));
+    assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(false));
+}
