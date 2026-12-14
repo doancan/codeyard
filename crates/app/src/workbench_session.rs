@@ -526,37 +526,45 @@ struct BackupPlan {
 /// Keeps backup writes in order: each plan takes the next generation, and a blob is never replaced by an older
 /// generation's text (the timer's write in the background can end after the one quitting or closing the folder makes at once).
 #[derive(Clone, Default)]
-pub(super) struct BlobOrder(Arc<std::sync::Mutex<BlobGenerations>>);
+pub(super) struct BlobOrder(Arc<BlobGenerations>);
 
 #[derive(Default)]
 struct BlobGenerations {
-    last: u64,
-    written: std::collections::HashMap<std::path::PathBuf, u64>,
+    last: std::sync::atomic::AtomicU64,
+    /// Blob -> the generation whose text it holds. Locked only around a rename (never while data is written and synced), so
+    /// the UI thread waits at most for one rename.
+    written: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, u64>>,
 }
 
 impl BlobOrder {
     fn next_generation(&self) -> u64 {
-        let mut generations = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        generations.last += 1;
-        generations.last
+        self.0.last.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
     }
 
-    /// Write `bytes` to `blob` unless a newer generation already has (`Ok(false)`). Locked across the write, so the check
-    /// and the rename are one step.
+    fn written(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<std::path::PathBuf, u64>> {
+        self.0.written.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Write `bytes` to `blob` unless a newer generation already has (`Ok(false)`). The data is written and synced to a
+    /// temporary file first; the check and the rename are one locked step.
     fn write(&self, blob: &std::path::Path, bytes: &[u8], generation: u64) -> std::io::Result<bool> {
-        let mut generations = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if generations.written.get(blob).is_some_and(|&newest| newest > generation) {
+        use std::io::Write;
+        let dir = blob.parent().unwrap_or(std::path::Path::new("."));
+        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        let mut written = self.written();
+        if written.get(blob).is_some_and(|&newest| newest > generation) {
             return Ok(false);
         }
-        crate::fsutil::write_atomic(blob, bytes)?;
-        generations.written.insert(blob.to_path_buf(), generation);
+        staged.persist(blob).map_err(|e| e.error)?;
+        written.insert(blob.to_path_buf(), generation);
         Ok(true)
     }
 
     /// Delete `blob` if `generation` wrote the text it holds now.
     fn remove_if_newest(&self, blob: &std::path::Path, generation: u64) {
-        let generations = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if generations.written.get(blob) == Some(&generation) {
+        if self.written().get(blob) == Some(&generation) {
             let _ = std::fs::remove_file(blob);
         }
     }

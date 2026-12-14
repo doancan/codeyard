@@ -192,3 +192,16 @@ fn a_late_backup_from_the_previous_folder_keeps_its_newer_backup(cx: &mut TestAp
     let backup = backups.iter().find(|b| b.rel_path == "src/main.rs").expect("the newer backup is still recorded");
     assert_eq!(std::fs::read_to_string(&backup.blob_path).unwrap(), "// older\n// newer\nfn main() {}\n");
 }
+
+/// The UI thread takes a generation for every backup plan: that must not wait while a background write holds the
+/// lock that orders the renames.
+#[test]
+fn taking_a_backup_generation_does_not_wait_for_a_write_in_progress() {
+    let order = super::BlobOrder::default();
+    let held = order.0.written.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let taker = order.clone();
+    std::thread::spawn(move || tx.send(taker.next_generation()).unwrap());
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(1), "a generation while a write holds the lock");
+    drop(held);
+}
