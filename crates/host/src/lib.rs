@@ -1051,9 +1051,15 @@ pub fn spawn_transport(mut cmd: Command) -> Result<Transport> {
 impl RemoteHost {
     fn request_reply(&self, req: Request, waiter: Waiter, rx: mpsc::Receiver<Response>) -> Result<Response> {
         let limit = call_timeout(&req, self.shared.call_limit_millis.load(Ordering::Relaxed));
+        let changes = changes_files(&req);
         let id = self.start(req, waiter)?;
+        // From here the request is out: a change may be made whether or not its answer arrives.
         match rx.recv_timeout(limit) {
             Ok(response) => Ok(response),
+            Err(mpsc::RecvTimeoutError::Disconnected) if changes => Err(HostError::Uncertain(format!(
+                "the connection was lost before the change was confirmed; check the files before retrying ({})",
+                self.disconnected()
+            ))),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.disconnected()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Serialize abandonment with route(): either remove the waiter
@@ -1063,7 +1069,12 @@ impl RemoteHost {
                 if let Ok(response) = rx.try_recv() {
                     return Ok(response);
                 }
-                Err(HostError::Op(proto::Error::Other(format!("the agent did not answer within {} seconds", limit.as_secs()))))
+                let late = format!("the agent did not answer within {}", wait_text(limit));
+                Err(if changes {
+                    HostError::Uncertain(format!("{late}; the change may still be made, check the files before retrying"))
+                } else {
+                    HostError::Op(proto::Error::Other(late))
+                })
             }
         }
     }
@@ -1464,6 +1475,24 @@ impl Host for RemoteHost {
     fn status_events(&self) -> mpsc::Receiver<ConnStatus> {
         RemoteHost::status_events(self)
     }
+}
+
+/// A request that changes files: once sent, an unanswered one may still have been carried out.
+fn changes_files(req: &Request) -> bool {
+    matches!(
+        req,
+        Request::Write { .. }
+            | Request::WriteNew { .. }
+            | Request::CreateFile { .. }
+            | Request::CreateDir { .. }
+            | Request::Rename { .. }
+            | Request::Delete { .. }
+    )
+}
+
+/// A wait as people say it: whole seconds, or milliseconds below one.
+fn wait_text(limit: std::time::Duration) -> String {
+    if limit >= std::time::Duration::from_secs(1) { format!("{} seconds", limit.as_secs()) } else { format!("{} ms", limit.as_millis()) }
 }
 
 /// Longest wait per request: ordinary file ops get 2 minutes; large-output or long jobs (commands,

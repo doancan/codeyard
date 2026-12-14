@@ -80,3 +80,32 @@ fn copy_cancelled_before_start_never_sends_a_mutating_request() {
     assert!(matches!(host.copy_path_cancellable("/source", "/target", &cancel), Err(HostError::Op(proto::Error::Cancelled))));
     assert!(!mutated.load(Ordering::Acquire));
 }
+
+/// A change that the agent was sent but did not confirm in time may still happen (or have happened): the caller is told
+/// the outcome is unknown, never that it failed. A read that times out is an ordinary failure.
+#[test]
+fn an_unconfirmed_change_is_uncertain_not_failed() {
+    let host = scripted_agent(|_, request, _| !matches!(request, Request::Bye));
+    host.set_call_timeout(std::time::Duration::from_millis(100));
+    let changes: [(&str, Result<()>); 6] = [
+        ("write", host.write("/f", b"x".to_vec(), None).map(drop)),
+        ("write_new", host.write_new("/g", b"x".to_vec()).map(drop)),
+        ("create_file", host.create_file("/h")),
+        ("create_dir", host.create_dir("/d")),
+        ("rename", host.rename("/a", "/b")),
+        ("delete", host.delete("/c")),
+    ];
+    for (what, result) in changes {
+        assert!(matches!(result, Err(HostError::Uncertain(_))), "{what}: {result:?}");
+    }
+    assert!(matches!(host.stat("/"), Err(HostError::Op(_))), "a read that timed out failed");
+    assert!(host.shared.waiters.locked().is_empty());
+}
+
+/// The connection drops after a change was sent and before its answer: the change may have been made.
+#[test]
+fn a_change_whose_answer_was_lost_with_the_connection_is_uncertain() {
+    let host = scripted_agent(|_, request, _| !matches!(request, Request::Delete { .. }));
+    let result = host.delete("/c");
+    assert!(matches!(result, Err(HostError::Uncertain(_))), "{result:?}");
+}
