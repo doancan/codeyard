@@ -1207,7 +1207,9 @@ impl RemoteHost {
             Err(outbox::SendError::Stalled) => {
                 self.shared.stalled();
                 Err(if changes_files(&req) {
-                    HostError::Uncertain("the connection stopped sending before the change went out; check the files before retrying".into())
+                    HostError::Uncertain(
+                        "the connection stopped sending while the change was on its way; it may still reach the server, check the files before retrying".into(),
+                    )
                 } else {
                     self.disconnected()
                 })
