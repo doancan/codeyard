@@ -1824,6 +1824,13 @@ fn connected(w: gpui::WindowHandle<Workbench>, path: &str, cx: &mut TestAppConte
     w.read_with(cx, |wb, cx| wb.conn_for_test() == "connected" && wb.root(cx).as_deref() == Some(path)).unwrap_or(false)
 }
 
+/// Whether `a`'s first terminal shows what its flood prints when it is done. Not always on a line of its own: what had gone
+/// into the dead connection is lost, so the line before it may be cut.
+#[cfg(unix)]
+fn flood_done(wb: &Workbench, cx: &gpui::App) -> bool {
+    wb.terminals.first().is_some_and(|t| t.read(cx).screen_text().contains("flood-2"))
+}
+
 #[cfg(unix)]
 fn stalled_pair(cx: &mut TestAppContext, name: &str) -> Option<StalledPair> {
     let sshd = crate::test_sshd::start(name)?;
@@ -1863,13 +1870,16 @@ fn stalled_pair(cx: &mut TestAppContext, name: &str) -> Option<StalledPair> {
     // The flood is bounded, so the test clock can settle once it is shown.
     a.update(cx, |wb, window, cx| wb.new_terminal_launch(None, crate::terminal::Launch::default(), window, cx)).unwrap();
     wait_real(cx, 30, "a's terminal", |cx| a.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())).unwrap());
-    a.update(cx, |wb, _, cx| wb.terminals[0].update(cx, |t, _| t.send("sleep 2; yes stall-flood | head -c 2000000; echo flood-done\n"))).unwrap();
-    wait_real(cx, 10, "the command echoed", |cx| a.read_with(cx, |wb, cx| wb.terminals[0].read(cx).screen_text().contains("flood-done")).unwrap());
+    // It prints `flood-2` when done: computed by the shell, so the command line it echoes never shows it.
+    a.update(cx, |wb, _, cx| wb.terminals[0].update(cx, |t, _| t.send("sleep 2; yes stall-flood | head -c 2000000; echo flood-$((1+1))\n"))).unwrap();
+    wait_real(cx, 10, "the command echoed", |cx| a.read_with(cx, |wb, cx| wb.terminals[0].read(cx).screen_text().contains("flood-$((1+1))")).unwrap());
     let stopped = Stopped(a_bridge.iter().filter(|(_, ssh)| !ssh).map(|(pid, _)| pid.clone()).collect());
     for pid in &stopped.0 {
         std::process::Command::new("kill").args(["-STOP", pid]).status().unwrap();
     }
     std::thread::sleep(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    assert!(!a.read_with(cx, flood_done).unwrap(), "the flood was still running when the bridge stopped");
     for (pid, _) in a_bridge.iter().filter(|(_, ssh)| *ssh) {
         std::process::Command::new("kill").arg(pid).status().unwrap();
     }
@@ -1890,6 +1900,8 @@ fn a_stalled_ssh_project_comes_back_and_its_neighbour_on_the_host_keeps_working(
     wait_real(cx, 60, "a back on its own session", |cx| {
         connected(*a, a_path, cx) && bridges(sshd).iter().any(|(pid, ssh)| !ssh && !known.iter().any(|(k, _)| k == pid))
     });
+    // The same terminal, whose shell ran on through the stall, finishes its flood: the session was resumed, not replaced.
+    wait_real(cx, 60, "a's terminal finishes its flood", |cx| a.read_with(cx, flood_done).unwrap());
     assert!(connected(*b, b_path, cx), "b stayed connected");
 }
 
