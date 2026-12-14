@@ -1941,6 +1941,11 @@ fn a_stalled_ssh_project_closed_and_opened_again_connects(cx: &mut TestAppContex
     let StalledPair { a, b, a_path, b_path, .. } = &pair;
     let (a, b) = (*a, *b);
     b.update(cx, |wb, window, cx| wb.rail_close(a.window_id(), window, cx)).unwrap();
+    cx.run_until_parked();
+    // Its terminal is still printing, so closing it asks first.
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer(t("Close Project"));
+    }
     wait_real(cx, 10, "a closed", |cx| !cx.update(|app| app.windows().iter().any(|w| w.window_id() == a.window_id())));
     b.update(cx, |wb, window, cx| {
         wb.open_folder_on_host(&OpenFolderOnHost, window, cx);
