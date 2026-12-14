@@ -244,6 +244,15 @@ mod actions_glue;
 mod docks_glue;
 #[path = "workbench_editor_windows.rs"]
 mod editor_windows_glue;
+#[path = "workbench_path_labels.rs"]
+mod path_labels;
+pub(crate) use path_labels::{crumb_paths, twin_hints};
+#[path = "workbench_state_dirs.rs"]
+mod state_dirs;
+pub use state_dirs::migrate_legacy_dirs;
+#[cfg(test)]
+pub(crate) use state_dirs::move_legacy_dir;
+pub(crate) use state_dirs::{crash_dir, state_path};
 #[path = "workbench_state.rs"]
 mod state_glue;
 #[path = "workbench_structural.rs"]
@@ -984,34 +993,6 @@ impl Focusable for Workbench {
 /// A refresh is abandoned if `git status` doesn't finish in this time (the next one retries).
 const GIT_STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Can be redirected with `CODEYARD_STATE_DIR` (so measurement scripts and
-/// experiments don't pollute the user's recents list).
-/// The app's old name: config and state folders are moved to the new name on first launch.
-const LEGACY_APP_DIR: &str = "codeapp";
-
-/// Move config and state folders left under the old name (`codeapp`) to the new name. Only if the new
-/// folder doesn't exist and the path wasn't overridden by an env var; `rename` within the same parent.
-pub fn migrate_legacy_dirs() {
-    let dirs = [settings::config_dir(), state_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))];
-    for new in dirs.into_iter().flatten() {
-        if new.file_name().and_then(|n| n.to_str()) != Some(host::ssh::APP_DIR) {
-            continue; // CODEYARD_CONFIG_DIR / CODEYARD_STATE_DIR
-        }
-        if let Err(e) = move_legacy_dir(&new) {
-            crate::diagnostics::log::warn("files", format_args!("could not move the old {LEGACY_APP_DIR} folder to {}: {e}", new.display()));
-        }
-    }
-}
-
-/// Move the old-named folder next to `new` into `new` (if `new` is absent). Returns `true` if moved.
-pub(crate) fn move_legacy_dir(new: &std::path::Path) -> std::io::Result<bool> {
-    let old = new.with_file_name(LEGACY_APP_DIR);
-    if !old.is_dir() || new.exists() {
-        return Ok(false);
-    }
-    std::fs::rename(&old, new).map(|_| true)
-}
-
 /// Path typed for "Save a Copy to This Computer" -> absolute local path. `~` is the home dir, relative paths are relative to it.
 pub(crate) fn local_copy_target(name: &str, home: Option<&std::path::Path>) -> Result<String, String> {
     let name = name.trim();
@@ -1030,18 +1011,6 @@ pub(crate) fn local_copy_target(name: &str, home: Option<&std::path::Path>) -> R
         return Err("Type a file name, not a folder.".into());
     }
     Ok(expanded)
-}
-
-/// Crash report folder: `crashes/` under the state folder.
-pub(crate) fn crash_dir() -> Option<std::path::PathBuf> {
-    state_path()?.parent().map(|d| d.join("crashes"))
-}
-
-pub(crate) fn state_path() -> Option<std::path::PathBuf> {
-    if let Some(dir) = std::env::var_os("CODEYARD_STATE_DIR") {
-        return Some(std::path::PathBuf::from(dir).join("state.db"));
-    }
-    dirs::state_dir().or_else(dirs::data_local_dir).map(|d| d.join(host::ssh::APP_DIR).join("state.db"))
 }
 
 /// Shorten the home dir to `~`. The macOS filesystem is case-insensitive:
@@ -1075,52 +1044,6 @@ impl Render for DraggedTab {
             .text_color(c(p.text))
             .child(self.name.clone())
     }
-}
-
-/// Folder hint for same-named tabs: the shortest folder suffix that tells them apart
-/// (`server/src/main.rs` and `client/src/main.rs` -> "server/src", "client/src"). `None` for a unique name.
-pub(crate) fn twin_hints(paths: &[String]) -> Vec<Option<String>> {
-    let split = |p: &str| -> (String, Vec<String>) {
-        let mut parts: Vec<String> = p.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
-        let name = parts.pop().unwrap_or_default();
-        (name, parts)
-    };
-    let all: Vec<(String, Vec<String>)> = paths.iter().map(|p| split(p)).collect();
-    all.iter()
-        .enumerate()
-        .map(|(i, (name, dirs))| {
-            let twins: Vec<&Vec<String>> = all.iter().enumerate().filter(|(j, (n, _))| *j != i && n == name).map(|(_, (_, d))| d).collect();
-            if twins.is_empty() {
-                return None;
-            }
-            let suffix = |d: &[String], n: usize| d[d.len().saturating_sub(n)..].join("/");
-            // Shortest distinguishing suffix; the whole path if none separates them (e.g. one is the tail of the other).
-            let n = (1..=dirs.len()).find(|&n| twins.iter().all(|t| suffix(t, n) != suffix(dirs, n))).unwrap_or(dirs.len());
-            let hint = suffix(dirs, n);
-            Some(if hint.is_empty() {
-                "/".to_string()
-            } else if n < dirs.len() && n > 1 {
-                format!("…/{hint}")
-            } else {
-                hint
-            })
-        })
-        .collect()
-}
-
-/// Breadcrumb items: (name, absolute path). The root is only cut at a folder boundary:
-/// with root `/a/b`, `/a/bc/x` is not under the root and the full path is shown.
-pub(crate) fn crumb_paths(root: Option<&str>, path: &str) -> Vec<(String, String)> {
-    let root = root.map(|r| r.trim_end_matches('/')).filter(|r| path.strip_prefix(r).is_some_and(|rest| rest.starts_with('/')));
-    let mut abs = root.unwrap_or("").to_string();
-    let rel = root.map_or(path, |r| &path[r.len()..]);
-    rel.split('/')
-        .filter(|s| !s.is_empty())
-        .map(|part| {
-            abs = format!("{abs}/{part}");
-            (part.to_string(), abs.clone())
-        })
-        .collect()
 }
 
 impl Workbench {
