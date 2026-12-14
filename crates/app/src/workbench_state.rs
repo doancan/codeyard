@@ -187,9 +187,12 @@ pub(super) struct ChromeLayout {
     /// The editor-and-panel area at the last draw: a maximizing panel grows to it.
     pub(super) panel_area: Option<gpui::Bounds<gpui::Pixels>>,
     pub(super) resizing_panel: bool,
-    /// Width of the terminal list beside the terminals (when there are several), and whether its edge is being dragged.
-    pub(super) term_list_w: f32,
-    pub(super) resizing_term_list: bool,
+    /// Scroll position of the strip of terminal tabs, and the terminal (with its place) last scrolled into view in it.
+    pub(super) term_strip: gpui::ScrollHandle,
+    pub(super) term_strip_revealed: Option<(gpui::EntityId, usize)>,
+    /// A tab to scroll into view once the strip is laid out, with the frames it may still take (shared with the strip's
+    /// draw, which applies it).
+    pub(super) term_strip_reveal: std::rc::Rc<std::cell::Cell<Option<(usize, u8)>>>,
     pub(super) resizing_split: bool,
     /// Scroll position of the activity bar's view buttons (they scroll when the window is too short for all of them).
     pub(super) activity_scroll: gpui::ScrollHandle,

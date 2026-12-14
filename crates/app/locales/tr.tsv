@@ -3058,7 +3058,7 @@ the {} registry is no longer in your settings	{} kaydı artık ayarlarınızda y
 {} has no newer version	{} için daha yeni bir sürüm yok
 {} is not in the registry	{} kayıtta yok
 {} was not installed from a registry	{} bir kayıttan kurulmadı
-# ---- Terminal panel toolbar, launch menu and terminal list ----
+# ---- Terminal panel toolbar, launch menu and terminal tabs ----
 Launch Profile…	Profil Başlat…
 Split Terminal	Terminali Böl
 Run Task…	Görev Çalıştır…
@@ -3486,6 +3486,11 @@ Panel	Panel Alanı
 Show in the Explorer	Gezginde göster
 Tab actions	Sekme eylemleri
 Terminals	Terminaller
+{} (running)	{} (çalışıyor)
+{} (finished)	{} (bitti)
+{} (failed)	{} (başarısız)
+{} (asks for you)	{} (sizi bekliyor)
+{} more terminal|{} more terminals	{} terminal daha
 Views	Görünümler
 Nothing was installed. Run the command again with --accept-permissions to grant these, or install it from the Extensions view.	Hiçbir şey kurulmadı. Bu izinleri vermek için komutu --accept-permissions ile yeniden çalıştırın ya da eklentiyi Eklentiler görünümünden kurun.
 Why: {}	Neden: {}
@@ -3535,11 +3540,11 @@ Reset all settings to the defaults?	Tüm ayarlar varsayılana sıfırlansın mı
 Settings reset. The old file is kept as {}	Ayarlar sıfırlandı. Eski dosya {} olarak saklandı
 {} is replaced by the default settings of this version. The current file is kept next to it as a backup.	{} bu sürümün varsayılan ayarlarıyla değiştirilir. Mevcut dosya yanında yedek olarak saklanır.
 Reset All Settings…	Tüm Ayarları Sıfırla…
-Move Terminal Up	Terminali Yukarı Taşı
-Move Terminal Down	Terminali Aşağı Taşı
+Move Terminal Left	Terminali Sola Taşı
+Move Terminal Right	Terminali Sağa Taşı
 Move Terminal into Editor Area	Terminali Düzenleyici Alanına Taşı
-Terminal: Move Terminal Up	Terminal: Terminali Yukarı Taşı
-Terminal: Move Terminal Down	Terminal: Terminali Aşağı Taşı
+Terminal: Move Terminal Left	Terminal: Terminali Sola Taşı
+Terminal: Move Terminal Right	Terminal: Terminali Sağa Taşı
 Ask whether to trust a folder when it opens: once, every time, or never	Bir klasör açıldığında güvenip güvenmediğini sor: bir kez, her seferinde ya da hiç
 Don't Trust This Folder	Bu Klasöre Güvenme
 No longer trusting “{}”	“{}” artık güvenilmiyor
@@ -5871,7 +5876,7 @@ Save a Command…	Komut Kaydet…
 Show the projects of this group	Bu grubun projelerini göster
 This command is already saved.	Bu komut zaten kayıtlı.
 Type the command to keep, e.g. claude	Kaydedilecek komutu yazın, ör. claude
-{} already runs in this project; it is in the terminal list.	{} bu projede zaten çalışıyor; terminal listesinde.
+{} already runs in this project; it is among the terminal tabs.	{} bu projede zaten çalışıyor; terminal sekmeleri arasında.
 {} project waits for you|{} projects wait for you	{} proje sizi bekliyor
 Projects: Reopen Last Projects	Projeler: Son Projeleri Yeniden Aç
 Projects: Go to Project…	Projeler: Projeye Git…

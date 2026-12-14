@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.2] - Unreleased
 
+### Changed
+
+- Terminal: with two or more terminals their tabs run in a strip across the top of the terminal area (one strip over both
+  halves of a split) instead of a list beside it; the tab in front is joined to the terminal below it. A tab keeps
+  everything a row had: the glyph (the split glyph for the pair), the activity dot, *(exited)*, the tooltip, close on the
+  active and hovered tab, middle-click to close, double-click to rename, the right-click menu and drag to reorder (a line
+  on the tab's edge shows where it lands). Tabs never shrink below a readable width: the strip scrolls sideways, keeps
+  the tab you switch to in view, and a **+N** button lists every terminal, its dot the most urgent among the tabs out of
+  sight (waiting, failed, finished, running). The list's remembered width is gone with the list.
+- Terminal: a tab's dot shows the most urgent of what its terminal reports, so a program that asks for you (Claude Code,
+  Codex waiting for an answer) shows the yellow dot even while it runs; before, the running dot hid it.
+- Terminal: *Move Terminal Up / Down* are now **Move Terminal Left / Right** (same command ids `terminal.moveUp` /
+  `terminal.moveDown`, so key bindings keep working; the palette still finds them by the old names).
+
 ## [0.15.1] - 2026-12-11
 
 ### Added

@@ -29,7 +29,7 @@ pub struct SavedTerminal {
     pub shell: Option<String>,
     pub args: Option<Vec<String>>,
     pub color: Option<String>,
-    /// A glyph the user chose for it in the terminal list.
+    /// A glyph the user chose for its terminal tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     /// A title the user gave it (`None`: the shell sets it).

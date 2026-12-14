@@ -2834,7 +2834,7 @@ fn command_marks_follow_the_shell_integration_sequences(cx: &mut TestAppContext)
     assert_eq!(term.read_with(cx, |t, _| t.command_count_for_test()), 2);
 }
 
-/// The terminal list's activity comes from the same sequences: a running command, a failed one, and a long command that
+/// The terminal tabs' activity comes from the same sequences: a running command, a failed one, and a long command that
 /// finished out of sight until the terminal is looked at.
 #[gpui::test]
 fn terminal_activity_follows_the_shell_integration_sequences(cx: &mut TestAppContext) {

@@ -150,3 +150,45 @@ fn buttons_with_nothing_to_act_on_are_off_and_come_on_with_something_to_do(cx: &
     wb.update(cx, |wb, _| wb.terminals.clear());
     assert_eq!(on(cx, Bottom::Terminal), [("terminal-clear", false)], "no terminal, nothing to clear");
 }
+
+/// The terminals sit side by side in a strip, so the reorder commands say Left and Right; the palette still finds them by
+/// their former Up / Down names.
+#[gpui::test]
+fn the_reorder_commands_are_found_by_their_former_names(cx: &mut gpui::TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    for (query, label) in [(">move terminal up", "Terminal: Move Terminal Left"), (">move terminal down", "Terminal: Move Terminal Right")] {
+        wb.update_in(cx, |wb, window, cx| wb.open_palette(query, window, cx));
+        cx.run_until_parked();
+        let labels = wb.read_with(cx, |wb, cx| wb.overlay_labels(cx).unwrap_or_default());
+        assert!(labels.iter().any(|l| l == label), "{query}: {labels:?}");
+        cx.simulate_keystrokes("escape");
+    }
+}
+
+/// A tab dropped anywhere over another tab, up to the strip's top edge, lands in that tab's place (not at the end).
+#[gpui::test]
+fn a_terminal_tab_dropped_over_another_takes_its_place(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    wb.update_in(cx, |wb, window, cx| {
+        for _ in 0..4 {
+            wb.new_terminal(&NewTerminal, window, cx);
+        }
+    });
+    cx.run_until_parked();
+    let [a, b, c, d] = wb.read_with(cx, |wb, _| wb.terminals_for_test()).try_into().expect("four terminals");
+    let from = cx.debug_bounds("term-tab-0").expect("the first tab").center();
+    let strip = cx.debug_bounds("terminal-strip").expect("the strip");
+    let onto = cx.debug_bounds("term-tab-2").expect("the third tab");
+    // In the strip's top band, above the tab itself.
+    let to = point(onto.center().x, strip.top() + px(1.));
+    assert!(to.y < onto.top(), "above the tab");
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(point(from.x + px(20.), from.y), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.terminals_for_test()), [b, c, a, d]);
+}
