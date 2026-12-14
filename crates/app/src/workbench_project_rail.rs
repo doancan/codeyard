@@ -89,10 +89,22 @@ fn saved_names(path: Option<std::path::PathBuf>, check: bool, cx: &mut App) -> s
     let stamp = Some((path.clone(), modified));
     if cache.stamp != stamp {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
-        cache.names = super::projects::parse_projects(&text).into_iter().map(|p| ((p.host, p.path), p.name)).collect();
+        cache.names = super::projects::parse_projects(&text).into_iter().map(|p| ((p.host.clone(), saved_path(&p.path, p.host.is_none())), p.name)).collect();
         cache.stamp = stamp;
     }
     cache.names.clone()
+}
+
+/// A path of projects.jsonc as the list's keys have it: no trailing `/`, and on this computer (`local`) `~` is the home folder.
+fn saved_path(path: &str, local: bool) -> String {
+    let expanded = match (local, path.strip_prefix('~')) {
+        (true, Some(rest)) if rest.is_empty() || rest.starts_with('/') => {
+            dirs::home_dir().map_or_else(|| path.to_string(), |home| format!("{}{rest}", home.to_string_lossy().trim_end_matches('/')))
+        }
+        _ => path.to_string(),
+    };
+    let trimmed = expanded.trim_end_matches('/');
+    if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
 }
 
 /// What the lists draw from, so that a frame reads no window but its own: every project window as last read (by a look at

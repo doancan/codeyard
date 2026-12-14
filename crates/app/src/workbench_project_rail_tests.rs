@@ -2180,3 +2180,22 @@ fn a_later_switch_of_the_group_supersedes_an_earlier_one(cx: &mut TestAppContext
         assert!(switch_is_current(2, elsewhere, cx), "another group's switch stands");
     });
 }
+
+/// A saved project written with `~` or a trailing `/` in projects.jsonc is still called by its saved name.
+#[gpui::test]
+fn a_saved_path_with_tilde_or_slash_still_names_its_project(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let config = crate::qa_workbench_tests::fresh("rail-saved-slash-config");
+    let dir = ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project("crm")).unwrap());
+    std::fs::write(config.join("projects.jsonc"), format!(r#"[{{ "name": "CRM", "path": "{dir}/", "host": null }}]"#)).unwrap();
+    let w = cx.update(|app| {
+        app.open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config.clone()), window, cx))
+        })
+        .expect("a window")
+    });
+    w.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
+    assert_eq!(name, "CRM");
+}
