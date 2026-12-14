@@ -260,10 +260,14 @@ fn set_value_refuses_a_file_that_is_not_an_object() {
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{text:?}");
         assert!(set_path_in(text, &["lsp.servers", "rust"], Some(&json!(null))).is_err(), "{text:?}");
     }
-    // Nothing but whitespace, comments or a byte order mark: a new object (the mark kept).
+    // Nothing but whitespace, comments or a byte order mark: a new object after them (the comments and the mark kept).
     assert_eq!(set_value_in("", "x", &json!(1)).unwrap(), "{\n  \"x\": 1\n}\n");
-    assert_eq!(set_value_in(" // c\n", "x", &json!(1)).unwrap(), "{\n  \"x\": 1\n}\n");
+    assert_eq!(set_value_in(" // c\n", "x", &json!(1)).unwrap(), " // c\n{\n  \"x\": 1\n}\n");
+    assert_eq!(set_value_in("// c", "x", &json!(1)).unwrap(), "// c\n{\n  \"x\": 1\n}\n");
+    assert_eq!(set_value_in("/* { \"a\": 1 } */", "x", &json!(1)).unwrap(), "/* { \"a\": 1 } */\n{\n  \"x\": 1\n}\n");
     assert_eq!(set_path_in("\u{feff}", &["x"], Some(&json!(1))).unwrap(), "\u{feff}{\n  \"x\": 1\n}\n");
+    // A comment that is never closed would swallow the new object.
+    assert_eq!(set_value_in("/* open", "x", &json!(1)).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
 }
 
 #[test]

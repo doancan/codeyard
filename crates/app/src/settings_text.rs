@@ -47,11 +47,20 @@ pub fn set_value_in(text: &str, key: &str, value: &Value) -> std::io::Result<Str
     if bytes.get(root) == Some(&b'{') {
         Ok(format!("{}\n  {quoted_key}: {new_value},{}", &text[..=root], &text[root + 1..]))
     } else if root >= bytes.len() {
-        // Only whitespace and comments: a new object, after the byte order mark if there is one.
-        Ok(format!("{}{{\n  {quoted_key}: {new_value}\n}}\n", &text[..bom_len(text)]))
+        // Only whitespace and comments: a new object after them; a comment left open would swallow it.
+        let out = format!("{}{{\n  {quoted_key}: {new_value}\n}}\n", after_trivia(text));
+        if value_range(&out, &[Seg::Key(key)]).is_none() {
+            return Err(not_an_object());
+        }
+        Ok(out)
     } else {
         Err(not_an_object())
     }
+}
+
+/// `text` (only whitespace and comments) ready for a value after it: on a line of its own when there is something before it.
+pub fn after_trivia(text: &str) -> String {
+    if text.len() == bom_len(text) || text.ends_with('\n') { text.to_string() } else { format!("{text}\n") }
 }
 
 fn not_an_object() -> std::io::Error {
