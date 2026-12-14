@@ -1772,3 +1772,159 @@ fn a_saved_project_is_listed_by_its_saved_name(cx: &mut TestAppContext) {
     let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
     assert_eq!(name, "ERP");
 }
+
+/// The processes of the test server's `agent --attach` bridges, as (pid, whether it is this computer's `ssh` end).
+#[cfg(unix)]
+fn bridges(sshd: &crate::test_sshd::Sshd) -> Vec<(String, bool)> {
+    let marker = format!("{}/remote/agent", sshd.dir.display());
+    let out = std::process::Command::new("ps").args(["-Ao", "pid=,comm=,args="]).output().map(|o| o.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .lines()
+        .filter(|l| l.contains(&marker) && l.contains("--attach"))
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            Some((words.next()?.to_string(), words.next()?.ends_with("ssh")))
+        })
+        .collect()
+}
+
+/// Runs `cx` until `done`, for at most `secs` seconds of real time (the connection's threads run outside the test clock).
+#[cfg(unix)]
+fn wait_real(cx: &mut TestAppContext, secs: u64, what: &str, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    let limit = std::time::Duration::from_secs(secs * crate::test_sshd::timeout_scale());
+    let start = std::time::Instant::now();
+    loop {
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(start.elapsed() < limit, "timeout: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Two projects, `a` and `b`, on the test's SSH host, in one list and one state (as the app has: a folder's session is kept
+/// there under the folder). `a`'s terminal floods just after its bridge on the host stops reading (stuck behind an ssh channel
+/// that went dead), and then its connection drops, as its heartbeat drops it.
+#[cfg(unix)]
+struct StalledPair {
+    sshd: crate::test_sshd::Sshd,
+    a: gpui::WindowHandle<Workbench>,
+    b: gpui::WindowHandle<Workbench>,
+    a_path: String,
+    b_path: String,
+    /// The bridges on the host before the stall: a new one of `a` is not among them.
+    known: Vec<(String, bool)>,
+    _stopped: Stopped,
+}
+
+#[cfg(unix)]
+fn connected(w: gpui::WindowHandle<Workbench>, path: &str, cx: &mut TestAppContext) -> bool {
+    w.read_with(cx, |wb, cx| wb.conn_for_test() == "connected" && wb.root(cx).as_deref() == Some(path)).unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn stalled_pair(cx: &mut TestAppContext, name: &str) -> Option<StalledPair> {
+    let sshd = crate::test_sshd::start(name)?;
+    crate::qa_workbench_tests::globals(cx);
+    let state_file = sshd.dir.join("state.db");
+    let make = move |app: &mut gpui::App| {
+        app.open_window(gpui::WindowOptions { show: false, ..Default::default() }, |window, cx| {
+            cx.new(|cx| Workbench::with_state(state::State::open(&state_file).ok(), None, window, cx))
+        })
+        .expect("a window")
+    };
+    let made = make.clone();
+    cx.update(|app| app.set_global(crate::update_restart::TestWindows(std::rc::Rc::new(move |app, _| Some(made(app))))));
+    let (a_dir, b_dir) = (sshd.dir.join("a"), sshd.dir.join("b"));
+    for dir in [&a_dir, &b_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let (a_path, b_path) = (a_dir.to_string_lossy().into_owned(), b_dir.to_string_lossy().into_owned());
+    let connect = |path: &str, cx: &mut TestAppContext| {
+        let w = cx.update(|app| make(app));
+        cx.update(|app| rail_groups::join(w.window_id(), SET, app));
+        let path = path.to_string();
+        w.update(cx, |wb, window, cx| {
+            wb.remote.pending_path = Some(path);
+            wb.connect(crate::test_sshd::ALIAS.into(), window, cx);
+        })
+        .unwrap();
+        w
+    };
+    let a = connect(&a_path, cx);
+    wait_real(cx, 30, "a connected", |cx| connected(a, &a_path, cx));
+    let a_bridge = bridges(&sshd);
+    let b = connect(&b_path, cx);
+    wait_real(cx, 30, "b connected", |cx| connected(b, &b_path, cx));
+    let known = bridges(&sshd);
+
+    // The flood is bounded, so the test clock can settle once it is shown.
+    a.update(cx, |wb, window, cx| wb.new_terminal_launch(None, crate::terminal::Launch::default(), window, cx)).unwrap();
+    wait_real(cx, 30, "a's terminal", |cx| a.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).token().is_some())).unwrap());
+    a.update(cx, |wb, _, cx| wb.terminals[0].update(cx, |t, _| t.send("sleep 2; yes stall-flood | head -c 2000000; echo flood-done\n"))).unwrap();
+    wait_real(cx, 10, "the command echoed", |cx| a.read_with(cx, |wb, cx| wb.terminals[0].read(cx).screen_text().contains("flood-done")).unwrap());
+    let stopped = Stopped(a_bridge.iter().filter(|(_, ssh)| !ssh).map(|(pid, _)| pid.clone()).collect());
+    for pid in &stopped.0 {
+        std::process::Command::new("kill").args(["-STOP", pid]).status().unwrap();
+    }
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    for (pid, _) in a_bridge.iter().filter(|(_, ssh)| *ssh) {
+        std::process::Command::new("kill").arg(pid).status().unwrap();
+    }
+    // Meanwhile the other project on that host works.
+    let host = b.read_with(cx, |wb, _| wb.remote.host.clone()).unwrap();
+    let path = b_path.clone();
+    assert!(std::thread::spawn(move || host.read_dir(&path).is_ok()).join().unwrap(), "the other project on the host reads its folder");
+    assert_eq!(b.read_with(cx, |wb, _| wb.conn_for_test()).unwrap(), "connected");
+    Some(StalledPair { sshd, a, b, a_path, b_path, known, _stopped: stopped })
+}
+
+/// The stalled project gets its own session back through a new bridge, and the other project on the host works throughout.
+#[cfg(unix)]
+#[gpui::test]
+fn a_stalled_ssh_project_comes_back_and_its_neighbour_on_the_host_keeps_working(cx: &mut TestAppContext) {
+    let Some(pair) = stalled_pair(cx, "rail-stall") else { return };
+    let StalledPair { sshd, a, b, a_path, b_path, known, .. } = &pair;
+    wait_real(cx, 60, "a back on its own session", |cx| {
+        connected(*a, a_path, cx) && bridges(sshd).iter().any(|(pid, ssh)| !ssh && !known.iter().any(|(k, _)| k == pid))
+    });
+    assert!(connected(*b, b_path, cx), "b stayed connected");
+}
+
+/// The stalled project closed from the list (its row's ×) and its folder opened again from the other project's *Open Folder
+/// on <host>…*: it opens as a project of its own, connected (the session kept under the folder is the stalled one).
+#[cfg(unix)]
+#[gpui::test]
+fn a_stalled_ssh_project_closed_and_opened_again_connects(cx: &mut TestAppContext) {
+    let Some(pair) = stalled_pair(cx, "rail-stall-reopen") else { return };
+    let StalledPair { a, b, a_path, b_path, .. } = &pair;
+    let (a, b) = (*a, *b);
+    b.update(cx, |wb, window, cx| wb.rail_close(a.window_id(), window, cx)).unwrap();
+    wait_real(cx, 10, "a closed", |cx| !cx.update(|app| app.windows().iter().any(|w| w.window_id() == a.window_id())));
+    b.update(cx, |wb, window, cx| {
+        wb.open_folder_on_host(&OpenFolderOnHost, window, cx);
+        wb.overlay.as_ref().expect("the folder picker").picker.update(cx, |p, cx| p.set_query(a_path.clone(), cx));
+        wb.on_folder_event(&PickerEvent::Confirm(Pick::Input), window, cx);
+    })
+    .unwrap();
+    let again = |cx: &mut TestAppContext| {
+        cx.update(|app| app.windows()).into_iter().filter_map(|w| w.downcast::<Workbench>()).find(|w| *w != b && w.window_id() != a.window_id())
+    };
+    wait_real(cx, 60, "the folder open again, connected", |cx| again(cx).is_some_and(|w| connected(w, a_path, cx)));
+    assert!(connected(b, b_path, cx), "b stayed connected");
+}
+
+/// Processes stopped by a test: continued when it ends, failed or not, so the server's cleanup can end them.
+#[cfg(unix)]
+struct Stopped(Vec<String>);
+
+#[cfg(unix)]
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        for pid in &self.0 {
+            let _ = std::process::Command::new("kill").args(["-CONT", pid]).status();
+        }
+    }
+}

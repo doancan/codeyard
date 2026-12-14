@@ -20,6 +20,8 @@ use crate::{Locked, Session, hello};
 pub const GRACE: Duration = Duration::from_secs(300);
 /// The daemon exits this long after the last session is gone.
 pub const IDLE_EXIT: Duration = Duration::from_secs(600);
+/// A write to a connection that makes no progress for this long ends that connection.
+const WRITE_STALL: Duration = Duration::from_secs(15);
 
 /// The terminal daemon's socket for protocol `proto_version` (in the app's `terminals` folder): an app that speaks another
 /// protocol starts a daemon of its own beside the old one instead of finding one it cannot talk to.
@@ -35,9 +37,17 @@ struct Entry {
     detached_since: Option<Instant>,
 }
 
-#[derive(Default)]
 pub struct Registry {
     sessions: Mutex<HashMap<String, Entry>>,
+    /// How long a write to a connection may make no progress before that connection is ended (`WRITE_STALL`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    write_stall: Duration,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL }
+    }
 }
 
 fn new_session_id() -> String {
@@ -231,12 +241,38 @@ mod unix {
             let Ok(stream) = stream else { continue };
             let registry = registry.clone();
             std::thread::spawn(move || {
-                if let Ok(reader) = stream.try_clone() {
-                    let _ = registry.serve_connection(reader, stream);
+                if let Ok(reader) = stream.try_clone()
+                    && stream.set_write_timeout(Some(registry.write_stall)).is_ok()
+                {
+                    let _ = registry.serve_connection(reader, Peer(stream));
                 }
             });
         }
         Ok(())
+    }
+
+    /// The daemon's end of a connection. A write that makes no progress for the registry's `write_stall` (the far end stopped
+    /// reading: a bridge stuck behind a dead ssh channel) fails and closes the socket. The session's writer is held under its
+    /// lock, so a write that blocked for good would hold every terminal of the session and refuse the client's next
+    /// connection to it; failing lets the session keep its output for that connection, and the old one sees its end.
+    struct Peer(UnixStream);
+
+    impl Write for Peer {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf).inspect_err(|e| self.end(e))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush().inspect_err(|e| self.end(e))
+        }
+    }
+
+    impl Peer {
+        fn end(&self, error: &io::Error) {
+            if error.kind() != io::ErrorKind::Interrupted {
+                let _ = self.0.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
 
     /// `flock` on `<socket>.lock` (the OS releases it when the process dies).
@@ -493,6 +529,68 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(peer_pid(&stream), Some(std::process::id()));
+    }
+
+    /// A connection whose far end stopped reading (a bridge stuck behind a dead ssh channel) while its terminal kept writing
+    /// must not hold the session: the client's next connection to it is answered and resumes it, and other sessions of the
+    /// daemon are answered meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn a_connection_that_stopped_reading_does_not_hold_its_session() {
+        use std::os::unix::net::UnixStream;
+        let dir = std::env::temp_dir().join(format!("codeyard-stall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sock = dir.join("s.sock");
+        let reg = Arc::new(Registry { write_stall: Duration::from_millis(500), ..Registry::default() });
+        let (s2, r2) = (sock.clone(), reg.clone());
+        std::thread::spawn(move || run_with(&s2, r2));
+        let open = |session: &str| {
+            let mut stream = None;
+            for _ in 0..100 {
+                if let Ok(s) = UnixStream::connect(&sock) {
+                    stream = Some(s);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut stream = stream.expect("daemon must listen");
+            let hello = Request::Hello { client_version: proto::VERSION, session: Some(session.into()) };
+            proto::write_frame(&mut stream, &Frame { id: 1, body: hello }).unwrap();
+            stream
+        };
+        // Answered within `limit`, or `None`: read on a thread, so a session that never answers fails the test instead of hanging it.
+        let hello_within = |stream: &UnixStream, limit: Duration| {
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(proto::read_frame::<Response>(&mut r).ok().flatten().map(|f| f.body));
+            });
+            match rx.recv_timeout(limit) {
+                Ok(Some(Response::Hello(info))) => Some(info),
+                _ => None,
+            }
+        };
+
+        let mut stuck = open("stuck");
+        assert!(hello_within(&stuck, Duration::from_secs(5)).is_some());
+        proto::write_frame(&mut stuck, &Frame { id: 2, body: Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) } }).unwrap();
+        let mut r = BufReader::new(stuck.try_clone().unwrap());
+        let pty = loop {
+            if let Response::PtySpawned { pty } = proto::read_frame::<Response>(&mut r).unwrap().unwrap().body {
+                break pty;
+            }
+        };
+        // The terminal floods; this end never reads again (the socket buffers fill and the daemon's write blocks).
+        proto::write_frame(&mut stuck, &Frame { id: 0, body: Request::PtyInput { pty, data: b"yes flood\n".to_vec() } }).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+
+        let other = open("other");
+        assert!(hello_within(&other, Duration::from_secs(5)).is_some(), "another session is answered");
+        let again = open("stuck");
+        let info = hello_within(&again, Duration::from_secs(5)).expect("the stuck session is answered to its next connection");
+        assert!(info.resumed, "and resumed, its terminal kept");
+        drop(stuck);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
