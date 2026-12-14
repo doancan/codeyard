@@ -479,14 +479,41 @@ pub(super) fn step_from(list: &[Project], from: gpui::WindowId, step: isize, urg
     (1..n).map(|k| &list[(at as isize + step * k).rem_euclid(n) as usize]).find(|p| !urgent || p.status.needs_you()).map(|p| p.id)
 }
 
+/// The last switch begun in each group (`begin_switch`).
+#[derive(Default)]
+struct Switches(std::collections::HashMap<u64, u64>);
+impl gpui::Global for Switches {}
+
+/// A switch begins in `group`: the earlier ones of the group no longer bring their window forward. Its number.
+fn begin_switch(group: u64, cx: &mut App) -> u64 {
+    let last = cx.default_global::<Switches>().0.entry(group).or_default();
+    *last += 1;
+    *last
+}
+
+/// Whether switch `number` is still the last one begun in `group`.
+fn switch_is_current(group: u64, number: u64, cx: &App) -> bool {
+    cx.try_global::<Switches>().and_then(|s| s.0.get(&group)) == Some(&number)
+}
+
 /// Bring `target` forward once it has drawn where it was put (behind the window in front), and hide `previous` then; a window
-/// that does not draw within a moment comes forward anyway.
+/// that does not draw within a moment comes forward anyway. A switch of its group begun since wins: this one's window, which
+/// one that drew sooner or came forward late, steps back instead.
 pub(crate) fn bring_forward_when_drawn(target: &mut Window, previous: Option<gpui::AnyWindowHandle>, cx: &mut App) {
+    let group = rail_groups::group_of(target.window_handle().window_id(), cx);
+    let number = begin_switch(group, cx);
     let done = std::rc::Rc::new(std::cell::Cell::new(false));
     let finish = {
         let done = done.clone();
         move |target: &mut Window, cx: &mut App| {
             if done.replace(true) {
+                return;
+            }
+            if !switch_is_current(group, number, cx) {
+                let id = target.window_handle().window_id();
+                if shown_in_group(group, cx) != Some(id) {
+                    target.hide_window();
+                }
                 return;
             }
             target.activate_window();

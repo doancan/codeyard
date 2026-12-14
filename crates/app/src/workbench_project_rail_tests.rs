@@ -2150,3 +2150,33 @@ fn a_folder_opened_in_another_project_shows_in_the_list_drawn(cx: &mut TestAppCo
     let labels: Vec<String> = rail_controls(&mut visual).into_iter().map(|c| c.label).collect();
     assert!(labels.iter().any(|l| l.starts_with("rail-fresh-b")), "{labels:?}");
 }
+
+/// Two switches in quick succession (B, then C before B came forward): the second one wins, whichever window draws first
+/// or comes forward late; the project skipped steps back.
+#[gpui::test]
+fn the_last_of_two_quick_switches_wins(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-quick-a", "rail-quick-b", "rail-quick-c"]);
+    let (a, b, c) = (w[0], w[1], w[2]);
+    a.update(cx, |wb, window, cx| wb.switch_to_project(b.window_id(), window, cx)).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    a.update(cx, |wb, window, cx| wb.switch_to_project(c.window_id(), window, cx)).unwrap();
+    // C draws and comes forward; B, which never drew, comes forward late.
+    VisualTestContext::from_window(c.into(), cx).run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(c.window_id()), "the last switch wins");
+    assert_eq!(cx.update(|cx| shown_project(cx)), Some(c.window_id()));
+}
+
+/// Only the last switch of a group may bring its window forward; a switch in another group's list cancels nothing.
+#[gpui::test]
+fn a_later_switch_of_the_group_supersedes_an_earlier_one(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let first = begin_switch(1, cx);
+        let second = begin_switch(1, cx);
+        let elsewhere = begin_switch(2, cx);
+        assert!(!switch_is_current(1, first, cx), "superseded");
+        assert!(switch_is_current(1, second, cx));
+        assert!(switch_is_current(2, elsewhere, cx), "another group's switch stands");
+    });
+}
