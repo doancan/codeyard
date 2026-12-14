@@ -109,3 +109,18 @@ fn a_change_whose_answer_was_lost_with_the_connection_is_uncertain() {
     let result = host.delete("/c");
     assert!(matches!(result, Err(HostError::Uncertain(_))), "{result:?}");
 }
+
+/// Starting a task waits for the agent's answer no longer than any other call.
+#[test]
+fn starting_a_task_on_an_agent_that_does_not_answer_gives_up() {
+    let host = Arc::new(scripted_agent(|_, request, _| !matches!(request, Request::Bye)));
+    host.set_call_timeout(std::time::Duration::from_millis(100));
+    let (tx, rx) = mpsc::channel();
+    let caller = host.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(caller.task_spawn(proto::TaskCommand::Process { program: "true".into(), args: Vec::new() }, None, Vec::new()).map(|p| p.id));
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("task_spawn must not wait for ever");
+    assert!(matches!(result, Err(HostError::Op(_))), "{result:?}");
+    assert!(host.shared.waiters.locked().is_empty());
+}

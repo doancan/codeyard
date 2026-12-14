@@ -900,7 +900,7 @@ fn the_writer_thread_ends_with_the_host() {
         }
     }
     let (released, stream_dropped) = mpsc::channel();
-    let w = outbox::Writer::start(BufWriter::new(Box::new(Sink(released)))).unwrap();
+    let w = outbox::Writer::start(BufWriter::new(Box::new(Sink(released))), Arc::default()).unwrap();
     w.send(vec![1, 2, 3]).unwrap();
     assert!(stream_dropped.try_recv().is_err());
     drop(w);

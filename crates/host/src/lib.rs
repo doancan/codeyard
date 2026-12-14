@@ -594,25 +594,11 @@ struct Counted<S> {
     count: Arc<AtomicU64>,
 }
 
-/// Largest piece written at once, so a big frame on a slow link shows its progress.
-const COUNTED_WRITE: usize = 64 * 1024;
-
 impl<S: Read> Read for Counted<S> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(buf)?;
         self.count.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
-    }
-}
-
-impl<S: Write> Write for Counted<S> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let n = self.inner.write(&buf[..buf.len().min(COUNTED_WRITE)])?;
-        self.count.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
     }
 }
 
@@ -804,9 +790,7 @@ impl Shared {
     }
 
     fn set_writer(&self, w: BufWriter<Box<dyn Write + Send>>) -> std::io::Result<()> {
-        let inner = w.into_inner().map_err(std::io::IntoInnerError::into_error)?;
-        let w: BufWriter<Box<dyn Write + Send>> = BufWriter::new(Box::new(Counted { inner, count: self.sent.clone() }));
-        let old = self.writer.locked().replace(Arc::new(outbox::Writer::start(w)?));
+        let old = self.writer.locked().replace(Arc::new(outbox::Writer::start(w, self.sent.clone())?));
         old.inspect(|o| o.close());
         Ok(())
     }
@@ -861,8 +845,9 @@ impl Shared {
     }
 
     /// Write a frame and wait until it is out. Only for callers that need the outcome and are not the UI thread.
-    fn send(&self, id: u32, req: &Request) -> std::io::Result<()> {
-        self.writer()?.send(Self::encode(id, req)?)
+    fn send(&self, id: u32, req: &Request) -> std::result::Result<(), outbox::SendError> {
+        let bytes = Self::encode(id, req).map_err(outbox::SendError::NotSent)?;
+        self.writer().map_err(outbox::SendError::NotSent)?.send(bytes)
     }
 
     /// Queue a frame and return; never waits for the socket.
@@ -1190,7 +1175,12 @@ impl RemoteHost {
     }
 
     fn disconnected(&self) -> HostError {
-        let why = self.shared.broken().unwrap_or_else(|| "connection lost".into());
+        self.disconnected_by(None)
+    }
+
+    /// [`Self::disconnected`], with the write error that showed it when the connection was not known to be down.
+    fn disconnected_by(&self, cause: Option<&std::io::Error>) -> HostError {
+        let why = self.shared.broken().unwrap_or_else(|| cause.map_or_else(|| "connection lost".into(), |e| format!("connection lost ({e})")));
         let tail = self.shared.stderr_tail();
         HostError::Disconnected(if tail.is_empty() { why } else { format!("{why}\n{tail}") })
     }
@@ -1199,7 +1189,19 @@ impl RemoteHost {
         if self.shared.broken().is_some() {
             return Err(self.disconnected());
         }
-        self.shared.send(id, &req).map_err(|_| self.disconnected())
+        match self.shared.send(id, &req) {
+            Ok(()) => Ok(()),
+            Err(outbox::SendError::NotSent(e)) => Err(self.disconnected_by(Some(&e))),
+            // The connection stopped writing: give it up (a reconnectable one comes back). The frame may still have gone out.
+            Err(outbox::SendError::Stalled) => {
+                self.shared.stalled();
+                Err(if changes_files(&req) {
+                    HostError::Uncertain("the connection stopped sending before the change went out; check the files before retrying".into())
+                } else {
+                    self.disconnected()
+                })
+            }
+        }
     }
 
     /// Send without waiting for a reply (id 0). Only queues, so it is safe on the UI thread; the writer thread does the
@@ -1446,8 +1448,7 @@ impl Host for RemoteHost {
     fn task_spawn(&self, command: proto::TaskCommand, cwd: Option<String>, env: Vec<(String, Option<String>)>) -> Result<Proc> {
         let (tx, rx) = mpsc::channel();
         let (ev_tx, ev_rx) = mpsc::channel();
-        self.start(Request::TaskSpawn { command, cwd, env }, Waiter::ProcSpawn(tx, ev_tx))?;
-        match rx.recv().map_err(|_| self.disconnected())? {
+        match self.request_reply(Request::TaskSpawn { command, cwd, env }, Waiter::ProcSpawn(tx, ev_tx), rx)? {
             Response::ProcSpawned { proc } => Ok(Proc { id: proc, events: ev_rx }),
             other => Err(unexpected(other)),
         }
