@@ -145,6 +145,8 @@ pub(super) enum OverlayKind {
         names: Vec<String>,
         /// The folder opens as a project of its own when this window holds one (the host was chosen again to connect to).
         new_project: bool,
+        /// The host's recent folders listed above (`Pick::Recent(i)` is the `i`th), only while the path is untouched.
+        recents: Vec<state::RecentWorkspace>,
     },
     // --- compare ---
     /// "Compare: Folders…": the folders to choose from, and the left one once it is chosen.

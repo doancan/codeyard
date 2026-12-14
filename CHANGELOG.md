@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.2] - Unreleased
 
+### Added
+
+- Projects: the list's *+* menu has *Recent Projects ▸*, the folders opened before that are not open now (up to twelve), grouped under this computer and each SSH host, pinned ones first; one picked opens as a project of the list, connecting to its host if needed. *All Recent Projects…* opens the project switcher. The item is dimmed when every recent folder is open.
+- Projects: *Open Folder on <host>…* lists that host's recent folders above the folders of the path until you type, the newest first with how long ago each was opened, and Enter opens the one under the cursor; a folder that is open already is marked and brings that project forward.
+
 ### Changed
 
 - Terminal: with two or more terminals their tabs run in a strip across the top of the terminal area (one strip over both
@@ -20,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Codex waiting for an answer) shows the yellow dot even while it runs; before, the running dot hid it.
 - Terminal: *Move Terminal Up / Down* are now **Move Terminal Left / Right** (same command ids `terminal.moveUp` /
   `terminal.moveDown`, so key bindings keep working; the palette still finds them by the old names).
+- Context menus are at most 480 px wide; a longer label is cut short with an ellipsis instead of widening the menu.
 
 ### Fixed
 
@@ -38,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hot exit: a file with unsaved changes from the last run that is still there but cannot be opened at the next start (it became binary, too large or unreadable) is no longer opened as deleted, where saving would have written the old changes over it. It stays closed, the reason is shown, and its unsaved changes are kept for the next start (opening and closing the file before then discards them).
 - Hot exit: changes you closed with *Don't Save* no longer come back at the next start when the tab was closed while their backup was still being written.
 - Hot exit: quitting or closing the folder while a backup of older text was still being written no longer lets that older backup replace the newer one, so the last changes before quitting come back.
+- Opening a recent folder of this computer that no longer exists asks whether to remove it from Recent in the window you are in, instead of opening an empty project window first.
+
 
 ## [0.15.1] - 2026-12-11
 
