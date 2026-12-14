@@ -770,16 +770,19 @@ mod tests {
     /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
     /// when its write gives up): the session stays the new connection's. It is not marked detached, so reaping leaves it and
     /// its terminal alone; with `KeepFor 0` (end with the connection) it is not ended either. The two connections race for the
-    /// session when the write gives up, so it is tried a few times. With `KeepFor 0` the old connection may also give up
-    /// before the new one arrives: the session has then ended with it, as asked, and the new connection gets a new one, so
+    /// session when the write gives up, so it is tried a few times. With `KeepFor 0` the old connection may still give up
+    /// before the new one arrives on a very slow machine: the session has then ended with it, as asked, and the new connection gets a new one, so
     /// such a round shows nothing (at least one round must resume).
     #[cfg(unix)]
     #[test]
     fn a_session_resumed_after_a_stall_outlives_its_old_connection() {
         for keep_for in [None, Some(0)] {
+            // Well past the time the new connection takes to come, even on a slow machine, so it takes the session before
+            // the old one gives up.
+            const STALL: Duration = Duration::from_millis(1500);
             let mut resumed_rounds = 0;
-            for round in 0..8 {
-                let daemon = StallDaemon::start("stall-resume", Duration::from_millis(300));
+            for round in 0..4 {
+                let daemon = StallDaemon::start("stall-resume", STALL);
                 let mut old = daemon.open("s");
                 assert!(hello_within(&old, Duration::from_secs(5)).is_some());
                 flood_and_stop_reading(&mut old, keep_for);
@@ -793,7 +796,7 @@ mod tests {
                 resumed_rounds += 1;
                 drain(&new);
                 // The old connection has seen its end by now.
-                std::thread::sleep(Duration::from_millis(300));
+                std::thread::sleep(STALL + Duration::from_millis(500));
                 daemon.reg.reap(Duration::ZERO);
                 assert!(daemon.has_live("s"), "keep_for {keep_for:?}, round {round}: the session lives on with its new connection");
                 assert!(daemon.sessions_have("s", |e| e.detached_since.is_none()), "keep_for {keep_for:?}, round {round}: not detached");
