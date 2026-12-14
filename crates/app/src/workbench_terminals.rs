@@ -1,4 +1,4 @@
-//! Workbench: opening, splitting and closing terminals; profiles, names and colours; the list of terminals.
+//! Workbench: opening, splitting and closing terminals; profiles, names and colours; the strip of terminal tabs.
 
 use super::*;
 use crate::terminal::Launch;
@@ -26,19 +26,133 @@ gpui::actions!(
     ]
 );
 
-/// Height of a row in the terminal list.
-const TERM_ROW_H: f32 = 28.;
+/// Height of the terminal strip: a row with a little air above and below its tabs.
+const STRIP_H: f32 = layout::ROW_H + 2. * theme::SPACE[1];
+/// A terminal tab: its height (standing on the strip's bottom edge) and the widths it keeps between (never narrower: the
+/// strip scrolls instead).
+const TAB_H: f32 = layout::ROW_H;
+const TAB_MIN_W: f32 = 100.;
+const TAB_MAX_W: f32 = 200.;
+/// Width of the fade over the strip's right edge while tabs continue past it.
+const STRIP_FADE_W: f32 = 24.;
+/// Height of the line between two flat tabs.
+const DIVIDER_H: f32 = 14.;
+/// Height of the +N button at the strip's end.
+const STRIP_MORE_H: f32 = 24.;
 
-/// A row of the terminal list being dragged to a new place in the list.
+/// Which tabs of the strip are out of sight, from where they were laid out.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StripOverflow {
+    /// Tabs not wholly in view (a tab cut in half may have its dot in the cut half).
+    hidden: Vec<usize>,
+    /// Tabs continue past the right edge: the edge fades.
+    more_right: bool,
+}
+
+/// Sub-pixel layout: a tab flush with an edge is in view.
+const LAYOUT_SLACK: f32 = 0.5;
+
+/// `viewport`: the strip's left and right edge; `offset`: how far it is scrolled (0 or less); `tabs`: each tab's left and
+/// right edge as laid out, unscrolled; `fade`: the width of the fade over the right edge, drawn while tabs continue past
+/// it (a tab under it counts as out of sight).
+fn strip_overflow(viewport: (f32, f32), offset: f32, tabs: &[(f32, f32)], fade: f32) -> StripOverflow {
+    let on_screen: Vec<(f32, f32)> = tabs.iter().map(|(left, right)| (left + offset, right + offset)).collect();
+    let more_right = on_screen.iter().any(|(_, right)| *right > viewport.1 + LAYOUT_SLACK);
+    let right_edge = if more_right { viewport.1 - fade } else { viewport.1 };
+    let hidden = on_screen
+        .iter()
+        .enumerate()
+        .filter(|(_, (left, right))| *left < viewport.0 - LAYOUT_SLACK || *right > right_edge + LAYOUT_SLACK)
+        .map(|(i, _)| i)
+        .collect();
+    StripOverflow { hidden, more_right }
+}
+
+/// The scroll offset that brings `tab` (unscrolled left and right edge) wholly into the strip `view`, keeping the strip's
+/// left padding and clear of a `fade` at the right; `max` is how far the strip can scroll. Unchanged when it is in view.
+fn reveal_offset(view: (f32, f32), offset: f32, tab: (f32, f32), fade: f32, max: f32) -> f32 {
+    let (left, right) = (tab.0 + offset, tab.1 + offset);
+    let (start, end) = (view.0 + theme::SPACE[4], view.1 - fade);
+    let wanted = if left < start - LAYOUT_SLACK {
+        offset + (start - left)
+    } else if right > end + LAYOUT_SLACK {
+        offset - (right - end)
+    } else {
+        offset
+    };
+    wanted.clamp(-max, 0.)
+}
+
+/// `strip_overflow` of the strip as `scroll` last laid it out (`count` tabs; any not laid out yet are left out).
+fn measured_strip_overflow(scroll: &gpui::ScrollHandle, count: usize) -> StripOverflow {
+    let x = |p: gpui::Pixels| p / px(1.);
+    let tabs: Vec<(f32, f32)> = (0..count).map_while(|i| scroll.bounds_for_item(i)).map(|b| (x(b.left()), x(b.right()))).collect();
+    let view = scroll.bounds();
+    strip_overflow((x(view.left()), x(view.right())), x(scroll.offset().x), &tabs, STRIP_FADE_W)
+}
+
+/// Frames a reveal may take to settle (the +N button appearing narrows the strip after the first one) before it gives up.
+const REVEAL_FRAMES: u8 = 4;
+
+/// Scroll tab `ix` of the laid-out strip into view (see `reveal_offset`): whether it moved (`None` while the tab is not
+/// laid out yet).
+fn reveal_strip_tab(scroll: &gpui::ScrollHandle, ix: usize, count: usize) -> Option<bool> {
+    let x = |p: gpui::Pixels| p / px(1.);
+    let tab = scroll.bounds_for_item(ix)?;
+    let view = scroll.bounds();
+    // The last tab goes to the very end, where no fade is drawn.
+    let fade = if ix + 1 < count { STRIP_FADE_W } else { 0. };
+    let mut offset = scroll.offset();
+    let wanted = px(reveal_offset((x(view.left()), x(view.right())), x(offset.x), (x(tab.left()), x(tab.right())), fade, x(scroll.max_offset().width)));
+    if wanted == offset.x {
+        return Some(false);
+    }
+    offset.x = wanted;
+    scroll.set_offset(offset);
+    Some(true)
+}
+
+/// The edge the tab in front shares with the strip's bottom line: a little firmer than a plain border, since the tab's
+/// fill is close to the strip's and the shape is drawn by this line (about 2:1 against the strip in the default themes).
+fn strip_edge(p: &Palette) -> u32 {
+    ui::mix(p.border, p.border_input, 0.35)
+}
+
+/// What a terminal's dot says, least urgent first: the +N button shows the most urgent among the tabs out of sight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Urgency {
+    Running,
+    Done,
+    Failed,
+    Waiting,
+}
+
+impl Urgency {
+    fn color(self, p: &Palette) -> u32 {
+        match self {
+            Urgency::Running => p.accent,
+            Urgency::Done => p.success,
+            Urgency::Failed => p.danger,
+            Urgency::Waiting => p.warning,
+        }
+    }
+}
+
+/// The most urgent of `rows`.
+fn most_urgent<'a>(rows: impl IntoIterator<Item = &'a TermRow>) -> Option<Urgency> {
+    rows.into_iter().filter_map(TermRow::urgency).max()
+}
+
+/// A terminal tab being dragged to a new place in the strip.
 #[derive(Clone)]
-struct DraggedTerminalRow {
+struct DraggedStripTab {
     term: Entity<TerminalView>,
     /// Its place in the list when the drag began.
     from: usize,
     title: SharedString,
 }
 
-impl Render for DraggedTerminalRow {
+impl Render for DraggedStripTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
         div()
@@ -93,7 +207,7 @@ fn launch_menu_entries(profiles: &[Profile], shells: &[String], default: Option<
     (items, launches)
 }
 
-/// What a row of the terminal list shows for one terminal.
+/// What a terminal's tab shows.
 struct TermRow {
     label: String,
     mark: Option<String>,
@@ -121,17 +235,39 @@ impl TermRow {
         }
     }
 
-    /// Beside the glyph: bars while a command runs, a dot for a finish not yet seen or a failed last command.
+    /// Beside the glyph: a dot while a command runs, for a finish not yet seen, a failed last command or a program asking
+    /// for the user, the most urgent one (`urgency`).
     fn indicator(&self, p: &Palette) -> Option<AnyElement> {
+        self.urgency().map(|u| div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p))).into_any_element())
+    }
+
+    /// What its dot says, from what the terminal reports rather than from the dot shown: an agent asking for the user is
+    /// still the running command, and must not pass for merely running.
+    fn urgency(&self) -> Option<Urgency> {
         use crate::terminal::{Activity, Finished};
-        let dot = |color: u32| div().size(px(7.)).flex_none().rounded_full().bg(c(color)).into_any_element();
-        match (&self.activity, self.unseen) {
-            (Activity::Running(_), _) => Some(dot(p.accent)),
-            (_, Some(Finished::Attention)) => Some(dot(p.warning)),
-            (_, Some(Finished::Failed)) => Some(dot(p.danger)),
-            (_, Some(Finished::Succeeded)) => Some(dot(p.success)),
-            (Activity::Failed(_), None) => Some(dot(p.danger)),
-            (Activity::Idle, None) => None,
+        let unseen = self.unseen.map(|f| match f {
+            Finished::Succeeded => Urgency::Done,
+            Finished::Failed => Urgency::Failed,
+            Finished::Attention => Urgency::Waiting,
+        });
+        let activity = match self.activity {
+            Activity::Running(_) => Some(Urgency::Running),
+            Activity::Failed(_) => Some(Urgency::Failed),
+            Activity::Idle => None,
+        };
+        unseen.max(activity)
+    }
+
+    /// Its entry in the +N menu, which has no dots: the dot said in words.
+    fn menu_label(&self) -> String {
+        use crate::i18n::tf;
+        let label = &self.label;
+        match self.urgency() {
+            None => label.clone(),
+            Some(Urgency::Running) => tf("{} (running)", &[label]),
+            Some(Urgency::Done) => tf("{} (finished)", &[label]),
+            Some(Urgency::Failed) => tf("{} (failed)", &[label]),
+            Some(Urgency::Waiting) => tf("{} (asks for you)", &[label]),
         }
     }
 
@@ -155,7 +291,7 @@ impl TermRow {
 }
 
 /// The window is in the background: flash its taskbar button until it is brought forward (Windows). Elsewhere GPUI has
-/// no way to ask yet; the terminal list and the Terminal tab still show it. Test windows have no platform window.
+/// no way to ask yet; the terminal tabs and the panel's Terminal tab still show it. Test windows have no platform window.
 fn request_attention(window: &Window) {
     #[cfg(all(windows, not(test)))]
     {
@@ -574,169 +710,318 @@ impl Workbench {
         }
     }
 
-    /// The list of terminals beside the active one (when there are several): mark, activity, name and close. Its left edge
-    /// drags to resize it; a double click renames a terminal and a middle click closes it.
-    pub(super) fn terminal_list(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Each terminal's tab content, with whether it is one of the split pair (its glyph is then the split glyph). A terminal
+    /// on screen (the active one or beside it) has been seen.
+    fn strip_rows(&self, cx: &App) -> Vec<(TermRow, bool)> {
+        let shown = self.shown_split();
+        let pair = self.term_split.clone().filter(|(l, r)| self.terminals.contains(l) && self.terminals.contains(r));
+        self.terminals
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let paired = pair.as_ref().is_some_and(|(l, r)| l == t || r == t);
+                let on_screen = i == self.active_terminal || shown.as_ref().is_some_and(|(l, r)| l == t || r == t);
+                (TermRow::of(t.read(cx), on_screen), paired)
+            })
+            .collect()
+    }
+
+    /// The strip of terminal tabs over the terminals (when there are several), one strip over both halves of a split.
+    /// Tabs keep a readable width: the strip scrolls sideways instead, its right edge fades while tabs continue past it,
+    /// and a +N button lists every terminal while some are out of sight.
+    pub(super) fn terminal_strip(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.terminals.len() < 2 {
             return None;
         }
-        let resizing = self.chrome.resizing_term_list;
-        let shown = self.shown_split();
-        let pair = self.term_split.clone().filter(|(l, r)| self.terminals.contains(l) && self.terminals.contains(r));
-        let rows = self.terminals.iter().enumerate().map(|(i, t)| {
-            let active = i == self.active_terminal;
-            // The two split terminals carry the split glyph; they are on screen together when one of them is active.
-            let paired = pair.as_ref().is_some_and(|(l, r)| l == t || r == t);
-            let on_screen = active || shown.as_ref().is_some_and(|(l, r)| l == t || r == t);
-            let row = TermRow::of(t.read(cx), on_screen);
-            let term = t.clone();
-            let group: SharedString = format!("term-row-{i}").into();
-            let (fg, glyph_color) = match (row.exited, active) {
-                (true, _) => (p.text_muted, p.text_muted),
-                (false, true) => (p.text, row.mark.as_deref().map_or(p.text, |m| mark_color(Some(m), p))),
-                (false, false) => (p.text_muted, row.mark.as_deref().map_or(p.text_muted, |m| mark_color(Some(m), p))),
-            };
-            let tip: SharedString = row.tooltip().into();
-            let accent = p.accent;
-            let dragged = DraggedTerminalRow { term: term.clone(), from: i, title: row.label.clone().into() };
-            div()
-                .id(("term-tab", i))
-                .group(group.clone())
-                .relative()
-                .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
-                // The dragged row lands in the target's place: below it when it comes from above, otherwise above it.
-                .drag_over::<DraggedTerminalRow>(move |s, d, _, _| match d.from.cmp(&i) {
-                    std::cmp::Ordering::Less => s.border_b_2().border_color(c(accent)),
-                    std::cmp::Ordering::Greater => s.border_t_2().border_color(c(accent)),
-                    std::cmp::Ordering::Equal => s,
-                })
-                .on_drop(cx.listener(move |this, d: &DraggedTerminalRow, _, cx| this.move_terminal(&d.term, i, cx)))
-                .child(crate::a11y_controls::control(
-                    crate::a11y_controls::Control::new(
-                        crate::i18n::t("Terminals"),
-                        format!("term:{}", term.entity_id()),
-                        accesskit::Role::Tab,
-                        row.label.to_string(),
-                    )
-                    .description(tip.to_string())
-                    .selected(active)
-                    .on_entity(cx.entity().downgrade(), move |this, window, cx| this.select_terminal(i, window, cx)),
-                ))
-                .w_full()
-                .h(px(TERM_ROW_H))
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE[2]))
-                .pl(px(theme::SPACE[4]))
-                .pr(px(theme::SPACE[2]))
-                .cursor_pointer()
-                .text_size(px(text::SM.0))
-                .when(active, |d| d.bg(c(p.surface_active)))
-                .hover(|d| d.bg(c(p.surface_hover)))
-                .text_color(c(fg))
-                // The active row carries the accent on its left edge, like the active editor tab.
-                .when(active, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(c(p.accent))))
-                .child(icon(if paired { "tb-split" } else { row.icon.as_deref().unwrap_or("terminal") }, layout::ICON, glyph_color))
-                .children(row.indicator(p))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(row.exited, |d| d.italic()).child(row.label.clone()))
-                .child(
-                    div()
-                        .id(("term-close", i))
-                        .relative()
-                        .child(crate::a11y_controls::control(
-                            crate::a11y_controls::Control::button(
-                                crate::i18n::t("Terminals"),
-                                format!("kill:{}", term.entity_id()),
-                                crate::i18n::t("Kill Terminal"),
-                                |_, _| {},
-                            )
-                            .description(row.label.to_string())
-                            .on_entity(cx.entity().downgrade(), {
-                                let term = term.clone();
-                                move |this, window, cx| this.request_close(vec![term.clone()], window, cx)
-                            }),
-                        ))
-                        .size(px(20.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(theme::radius::SM))
-                        .opacity(0.)
-                        .when(active, |d| d.opacity(1.))
-                        .group_hover(group, |s| s.opacity(1.))
-                        .hover(|d| d.bg(c(p.surface_hover)))
-                        .child(icon("tb-close", 14., p.text_muted))
-                        .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Kill Terminal").into())).into())
-                        .on_click(cx.listener({
-                            let term = term.clone();
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.request_close(vec![term.clone()], window, cx);
+        let rows = self.strip_rows(cx);
+        let scroll = self.chrome.term_strip.clone();
+        // Where the tabs were laid out last frame; the probe below redraws when this frame's layout says otherwise.
+        let overflow = measured_strip_overflow(&scroll, rows.len());
+        let urgent = most_urgent(overflow.hidden.iter().filter_map(|&i| rows.get(i).map(|(row, _)| row)));
+        let last = rows.len() - 1;
+        let tabs: Vec<AnyElement> = rows.iter().enumerate().map(|(i, (row, paired))| self.terminal_tab(i, row, *paired, p, cx)).collect();
+        let probe = {
+            let (scroll, drawn, count, me) = (scroll.clone(), overflow.clone(), rows.len(), cx.entity().downgrade());
+            let reveal = self.chrome.term_strip_reveal.clone();
+            gpui::canvas(
+                move |_, _, cx| {
+                    // After the tabs are laid out (GPUI's own reveal would leave the tab under the fade); the tabs were
+                    // placed with the old offset, so the next frame shows the new one. The reveal stays pending until a
+                    // frame needs nothing more: the +N button it brings narrows the strip a frame later.
+                    let changed = measured_strip_overflow(&scroll, count) != drawn;
+                    let moved = match reveal.get() {
+                        Some((ix, frames)) => match reveal_strip_tab(&scroll, ix, count) {
+                            None => false,
+                            Some(moved) => {
+                                let settled = !moved && !changed;
+                                reveal.set((!settled && frames > 1).then_some((ix, frames - 1)));
+                                moved
                             }
-                        })),
-                )
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into())
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                        this.select_terminal(i, window, cx);
-                        this.open_terminal_menu(ev.position, window, cx);
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener({
-                        let term = term.clone();
-                        move |this, _, window, cx| this.request_close(vec![term.clone()], window, cx)
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                        if ev.click_count == 2 {
-                            this.select_terminal(i, window, cx);
-                            this.rename_terminal(&RenameTerminal, window, cx);
-                        }
-                    }),
-                )
-                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                    if ev.click_count() < 2 {
-                        this.select_terminal(i, window, cx);
+                        },
+                        None => false,
+                    };
+                    if moved || changed {
+                        cx.defer(move |cx| {
+                            me.update(cx, |_, cx| cx.notify()).ok();
+                        });
                     }
-                }))
-                .into_any_element()
-        });
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full()
+        };
+        let surface = p.surface;
         Some(
             div()
+                .debug_selector(|| "terminal-strip".into())
                 .relative()
-                .w(px(self.chrome.term_list_w))
+                .h(px(STRIP_H))
                 .flex_none()
-                .h_full()
-                .border_l_1()
-                .border_color(c(p.border))
-                .child(div().id("terminal-list").size_full().overflow_y_scroll().children(rows))
+                .flex()
+                .items_end()
+                .bg(c(p.surface))
+                // The strip's bottom edge, drawn first: the tab in front covers it and joins the terminal below.
+                .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(c(strip_edge(p))))
                 .child(
                     div()
-                        .id("terminal-list-sash")
-                        .absolute()
-                        .occlude()
-                        .left(px(-layout::SASH / 2.))
-                        .top_0()
-                        .bottom_0()
-                        .w(px(layout::SASH))
-                        .cursor(gpui::CursorStyle::ResizeLeftRight)
-                        .child(crate::ui_sash::highlight(p.accent, resizing))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.chrome.resizing_term_list = true;
-                                cx.notify();
-                            }),
-                        ),
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(
+                            // Only the tabs are children here: the scroll handle's items are the terminals, in order.
+                            div()
+                                .id("terminal-strip")
+                                .size_full()
+                                .flex()
+                                .items_end()
+                                .gap(px(theme::SPACE[1]))
+                                .pl(px(theme::SPACE[4]))
+                                .pr(px(theme::SPACE[2]))
+                                .overflow_x_scroll()
+                                .track_scroll(&scroll)
+                                // Dropped past the last tab: to the end.
+                                .on_drop(cx.listener(move |this, d: &DraggedStripTab, _, cx| this.move_terminal(&d.term, last, cx)))
+                                .children(tabs),
+                        )
+                        // The fade stops above the strip's bottom edge, which runs on under it.
+                        .when(overflow.more_right, |d| {
+                            d.child(div().absolute().top_0().bottom(px(1.)).right_0().w(px(STRIP_FADE_W)).bg(gpui::linear_gradient(
+                                90.,
+                                gpui::linear_color_stop(ui::ca(surface, 0.), 0.),
+                                gpui::linear_color_stop(c(surface), 1.),
+                            )))
+                        }),
                 )
+                .when(!overflow.hidden.is_empty(), |d| d.child(self.strip_more_button(overflow.hidden.len(), urgent, p, cx)))
+                .child(probe)
                 .into_any_element(),
         )
+    }
+
+    /// One tab of the strip: glyph, dot, name and close. It drags to a new place (the line on its edge shows where it
+    /// lands); a double click renames it, a middle click closes it and a right click opens the terminal menu.
+    fn terminal_tab(&self, i: usize, row: &TermRow, paired: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let active = i == self.active_terminal;
+        // A thin line between two flat tabs; none beside the tab in front, whose own border separates it.
+        let divider = !active && i + 1 < self.terminals.len() && i + 1 != self.active_terminal;
+        let term = self.terminals[i].clone();
+        let group: SharedString = format!("term-tab-{i}").into();
+        let (fg, glyph_color) = match (row.exited, active) {
+            (true, _) => (p.text_muted, p.text_muted),
+            (false, true) => (p.text, row.mark.as_deref().map_or(p.text, |m| mark_color(Some(m), p))),
+            (false, false) => (p.text_muted, row.mark.as_deref().map_or(p.text_muted, |m| mark_color(Some(m), p))),
+        };
+        let tip: SharedString = row.tooltip().into();
+        let accent = p.accent;
+        let dragged = DraggedStripTab { term: term.clone(), from: i, title: row.label.clone().into() };
+        // Where a dragged tab lands: the tab, half the gap on each side and the strip's band above it (the first tab also
+        // the strip's left padding), so a drop near a tab never falls through to the strip, which sends it to the end. Its
+        // line sits between two tabs (where the divider is) and takes no room; the insets count from inside the tab's
+        // 1 px border.
+        let edge = -(1. + theme::SPACE[1] / 2.);
+        let drop_target = div()
+            .id(("term-drop", i))
+            .absolute()
+            .top(px(-(STRIP_H - TAB_H) - 1.))
+            .bottom_0()
+            .left(px(if i == 0 { edge - theme::SPACE[4] } else { edge }))
+            .right(px(edge))
+            // From the left it lands after this tab, from the right before it.
+            .drag_over::<DraggedStripTab>(move |s, d, _, _| match d.from.cmp(&i) {
+                std::cmp::Ordering::Less => s.border_r_2().border_color(c(accent)),
+                std::cmp::Ordering::Greater => s.border_l_2().border_color(c(accent)),
+                std::cmp::Ordering::Equal => s,
+            })
+            .on_drop(cx.listener(move |this, d: &DraggedStripTab, _, cx| this.move_terminal(&d.term, i, cx)));
+        div()
+            .id(("term-tab", i))
+            .debug_selector(move || format!("term-tab-{i}"))
+            .group(group.clone())
+            .relative()
+            .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
+            .child(crate::a11y_controls::control(
+                crate::a11y_controls::Control::new(
+                    crate::i18n::t("Terminals"),
+                    format!("term:{}", term.entity_id()),
+                    accesskit::Role::Tab,
+                    row.label.to_string(),
+                )
+                .description(tip.to_string())
+                .selected(active)
+                .on_entity(cx.entity().downgrade(), move |this, window, cx| this.select_terminal(i, window, cx)),
+            ))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::SPACE[3]))
+            .h(px(TAB_H))
+            .min_w(px(TAB_MIN_W))
+            .max_w(px(TAB_MAX_W))
+            .pl(px(theme::SPACE[4]))
+            .pr(px(theme::SPACE[2]))
+            // A folder tab: the one in front takes the terminal's background with a border on three sides and none at the
+            // bottom, so tab and terminal read as one surface; the others stay flat on the strip. Same border widths on
+            // every tab, so bringing one to the front moves nothing.
+            .rounded_t(px(theme::radius::MD))
+            .border_t_1()
+            .border_l_1()
+            .border_r_1()
+            .border_color(ui::ca(strip_edge(p), if active { 1. } else { 0. }))
+            .cursor_pointer()
+            .text_size(px(text::SM.0))
+            .text_color(c(fg))
+            .when(!active, |d| d.hover(|d| d.bg(c(p.surface_hover))))
+            .when(active, |d| d.bg(c(p.bg)).font_weight(gpui::FontWeight::MEDIUM))
+            .when(divider, |d| d.child(div().absolute().right(px(edge)).top(px((TAB_H - DIVIDER_H) / 2. - 1.)).h(px(DIVIDER_H)).w(px(1.)).bg(c(p.border))))
+            .child(icon(if paired { "tb-split" } else { row.icon.as_deref().unwrap_or("terminal") }, layout::ICON, glyph_color))
+            .children(row.indicator(p))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(row.exited, |d| d.italic()).child(row.label.clone()))
+            .child(
+                // Always laid out, shown on the tab in front and the one under the pointer: showing it moves nothing.
+                div()
+                    .id(("term-close", i))
+                    .relative()
+                    .child(crate::a11y_controls::control(
+                        crate::a11y_controls::Control::button(
+                            crate::i18n::t("Terminals"),
+                            format!("kill:{}", term.entity_id()),
+                            crate::i18n::t("Kill Terminal"),
+                            |_, _| {},
+                        )
+                        .description(row.label.to_string())
+                        .on_entity(cx.entity().downgrade(), {
+                            let term = term.clone();
+                            move |this, window, cx| this.request_close(vec![term.clone()], window, cx)
+                        }),
+                    ))
+                    .size(px(20.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::radius::SM))
+                    .opacity(0.)
+                    .when(active, |d| d.opacity(1.))
+                    .group_hover(group, |s| s.opacity(1.))
+                    .hover(|d| d.bg(c(p.surface_hover)))
+                    .child(icon("tb-close", 14., p.text_muted))
+                    .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Kill Terminal").into())).into())
+                    .on_click(cx.listener({
+                        let term = term.clone();
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.request_close(vec![term.clone()], window, cx);
+                        }
+                    })),
+            )
+            .child(drop_target)
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                    this.select_terminal(i, window, cx);
+                    this.open_terminal_menu(ev.position, window, cx);
+                }),
+            )
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.request_close(vec![term.clone()], window, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                    if ev.click_count == 2 {
+                        this.select_terminal(i, window, cx);
+                        this.rename_terminal(&RenameTerminal, window, cx);
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                if ev.click_count() < 2 {
+                    this.select_terminal(i, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// "+N" at the end of the strip while `hidden` tabs are out of sight; its dot is the most urgent of theirs.
+    fn strip_more_button(&self, hidden: usize, urgent: Option<Urgency>, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = crate::i18n::tn("{} more terminal", "{} more terminals", hidden, &[]);
+        let tip: SharedString = name.clone().into();
+        div()
+            .id("term-more")
+            .debug_selector(|| "term-more".into())
+            .relative()
+            .flex_none()
+            .h(px(STRIP_MORE_H))
+            // Centred on the tabs' text, which stand on the strip's bottom edge.
+            .mb(px((TAB_H - STRIP_MORE_H) / 2.))
+            .mr(px(theme::SPACE[3]))
+            .px(px(theme::SPACE[3]))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE[2]))
+            .rounded(px(theme::radius::SM))
+            .cursor_pointer()
+            .text_size(px(text::XS.0))
+            .text_color(c(p.text_muted))
+            .hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text)))
+            .active(|d| d.bg(c(p.surface_active)))
+            .child(self.ctl(crate::i18n::t("Terminals"), "term-more", name, cx, |this, window, cx| this.open_terminal_strip_menu(window, cx)))
+            .children(urgent.map(|u| div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p)))))
+            .child(format!("+{hidden}"))
+            // Not over its own menu.
+            .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()))
+            .on_click(cx.listener(|this, _, window, cx| this.open_terminal_strip_menu(window, cx)))
+    }
+
+    /// The +N button's menu: every terminal in strip order, the one in front ticked, each one's dot said in words.
+    pub(super) fn open_terminal_strip_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::menu::MenuItem;
+        let at = crate::a11y_controls::bounds_of(cx, window, "Terminals", "term-more").map(|b| b.bottom_right());
+        let items = self.strip_rows(cx).iter().enumerate().map(|(i, (row, _))| MenuItem::new(&row.menu_label()).checked(i == self.active_terminal)).collect();
+        let commands = self.terminals.iter().map(|t| MenuCmd::SelectTerminal(t.entity_id())).collect();
+        let target = MenuTarget { path: String::new(), is_dir: false, tab: None };
+        self.show_menu(items, commands, Vec::new(), target, at.unwrap_or_default(), window, cx);
+        if let Some(state) = &self.menu {
+            state.menu.update(cx, |menu, _| menu.set_anchor(gpui::Corner::TopRight));
+        }
+    }
+
+    /// A terminal chosen from the +N menu (by identity: the list may have changed while the menu was open).
+    pub(super) fn select_terminal_by_id(&mut self, id: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.terminals.iter().position(|t| t.entity_id() == id) {
+            self.select_terminal(ix, window, cx);
+        }
+    }
+
+    /// Scroll the tab in front into view when another terminal comes to the front or it moves; otherwise the strip stays
+    /// where the user scrolled it. Called on every draw, since many paths change the terminal in front.
+    pub(super) fn reveal_active_terminal_tab(&mut self) {
+        let now = self.terminals.get(self.active_terminal).map(|t| (t.entity_id(), self.active_terminal));
+        if now != self.chrome.term_strip_revealed {
+            self.chrome.term_strip_revealed = now;
+            self.chrome.term_strip_reveal.set(now.map(|(_, ix)| (ix, REVEAL_FRAMES)));
+        }
     }
 
     /// Make terminal `ix` the active one and focus it. What was on screen before, and what is now, counts as seen.
@@ -1020,6 +1305,12 @@ impl Workbench {
         self.shell = Some(shell.to_string());
     }
 
+    /// The strip's tabs out of sight, as last laid out.
+    #[cfg(test)]
+    pub fn strip_hidden_for_test(&self) -> Vec<usize> {
+        measured_strip_overflow(&self.chrome.term_strip, self.terminals.len()).hidden
+    }
+
     #[cfg(test)]
     pub fn terminal_count(&self) -> usize {
         self.terminals.len()
@@ -1075,8 +1366,8 @@ impl Workbench {
             (crate::i18n::t("New Terminal"), Box::new(NewTerminal), true),
             (crate::i18n::t("Split Terminal"), Box::new(SplitTerminal), false),
             (crate::i18n::t("Move Terminal into Editor Area"), Box::new(MoveTerminalIntoEditorArea), false),
-            (crate::i18n::t("Move Terminal Up"), Box::new(MoveTerminalUp), false),
-            (crate::i18n::t("Move Terminal Down"), Box::new(MoveTerminalDown), false),
+            (crate::i18n::t("Move Terminal Left"), Box::new(MoveTerminalUp), false),
+            (crate::i18n::t("Move Terminal Right"), Box::new(MoveTerminalDown), false),
             (crate::i18n::t("Rename…"), Box::new(RenameTerminal), true),
             (crate::i18n::t("Change Color…"), Box::new(ChangeTerminalColor), false),
             (crate::i18n::t("Change Icon…"), Box::new(ChangeTerminalIcon), false),
@@ -1093,64 +1384,8 @@ impl Workbench {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn profile(name: &str, path: &str) -> Profile {
-        Profile { name: name.into(), path: path.into(), args: None, env: Vec::new(), color: None }
-    }
-
-    #[test]
-    fn the_launch_menu_lists_profiles_then_the_other_shells() {
-        let profiles = [profile("Work", "/bin/zsh"), profile("Plain", "/bin/sh")];
-        let shells = ["/bin/bash".to_string(), "/bin/zsh".to_string(), "/opt/homebrew/bin/fish".to_string()];
-        let (items, launches) = launch_menu_entries(&profiles, &shells, Some("Plain"));
-        let labels: Vec<(&str, Option<bool>)> = items.iter().map(|i| (i.label.as_ref(), i.checked)).collect();
-        assert_eq!(labels, [("Work", Some(false)), ("Plain", Some(true)), ("bash", None), ("fish", None)], "zsh already has a profile");
-        assert_eq!(launches.len(), labels.len());
-        assert_eq!(launches[2].shell.as_deref(), Some("/bin/bash"));
-        assert_eq!(launches[0], launch_of(&profiles[0]));
-    }
-
-    #[test]
-    fn the_active_terminal_keeps_its_identity_when_the_list_is_reordered() {
-        // (active, from, to) -> the index of the same terminal afterwards, checked against a real reorder.
-        for len in 1..6 {
-            for (from, to) in (0..len).flat_map(|f| (0..len).map(move |t| (f, t))) {
-                for active in 0..len {
-                    let mut ids: Vec<usize> = (0..len).collect();
-                    let moved = ids.remove(from);
-                    ids.insert(to, moved);
-                    assert_eq!(ids[index_after_move(active, from, to)], active, "len {len}: {from}->{to}, active {active}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_long_profile_name_is_cut_for_the_menu() {
-        assert_eq!(menu_name("zsh"), "zsh");
-        let long = "x".repeat(100);
-        let cut = menu_name(&long);
-        assert_eq!(cut.chars().count(), MENU_NAME_MAX);
-        assert!(cut.ends_with('…'));
-    }
-
-    #[test]
-    fn a_row_shows_what_its_terminal_is_doing() {
-        use crate::terminal::{Activity, Finished};
-        let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: Some("/srv/app".into()) };
-        let p = theme::DARK;
-        assert!(row(Activity::Idle, None).indicator(&p).is_none(), "nothing to say");
-        assert!(row(Activity::Running("$ make".into()), None).indicator(&p).is_some());
-        assert!(row(Activity::Idle, Some(Finished::Succeeded)).indicator(&p).is_some());
-        assert!(row(Activity::Failed(2), None).indicator(&p).is_some());
-        assert_eq!(row(Activity::Running("$ make".into()), None).tooltip(), "zsh\n/srv/app\nRunning: $ make");
-        assert_eq!(row(Activity::Failed(2), None).tooltip(), "zsh\n/srv/app\nThe last command exited with code 2");
-        let gone = TermRow { exited: true, ..row(Activity::Idle, None) };
-        assert_eq!(gone.tooltip(), "zsh\n/srv/app\nThe shell has exited", "a closed shell says so, not only by its colour");
-    }
-}
+#[path = "workbench_terminal_tests.rs"]
+mod tests;
 
 #[cfg(all(test, unix))]
 use super::term_daemon_glue::saved_terminals_key;

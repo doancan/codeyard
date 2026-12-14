@@ -68,6 +68,21 @@ pub(crate) fn disconnect(alias: &str, running: usize) -> Question {
     )
 }
 
+/// Closing project `name` while `running` commands or agents of it run: closing it ends them.
+pub(crate) fn close_project(name: &str, running: usize) -> Question {
+    confirm(
+        PromptLevel::Warning,
+        tf("Close {}?", &[&name]),
+        tn(
+            "{} command or agent still runs in this project; closing it ends it.",
+            "{} commands or agents still run in this project; closing it ends them.",
+            running,
+            &[&running],
+        ),
+        t("Close Project"),
+    )
+}
+
 /// Quitting while an update installs: waiting is the safe answer, and the one Escape gives.
 pub(crate) fn quit_while_installing() -> Question {
     Question::new(PromptLevel::Warning, t("Codeyard is still installing an update"))

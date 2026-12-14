@@ -1057,6 +1057,12 @@ fn the_old_daemon_ends_only_after_revive(cx: &mut gpui::TestAppContext) {
     let transcript = Project::new(&home, &dir, Provider::Claude).unwrap().watch_paths(0, HistoryMode::Private, Some(&id))[1].1.clone();
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(&transcript, "").unwrap();
+    // The agent is a process of the old daemon: its saved token says the session exists, not that its shell has written its pid yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while started() == 0 {
+        assert!(std::time::Instant::now() < deadline, "the agent never wrote its pid");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!(started(), 1);
     let first = std::fs::read_to_string(&pids).unwrap().lines().next().unwrap().to_string();
     assert!(alive(&first), "quitting leaves the agent running on the old daemon");

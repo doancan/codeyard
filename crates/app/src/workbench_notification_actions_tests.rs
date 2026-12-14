@@ -337,6 +337,20 @@ fn a_failed_settings_write_offers_retry_and_the_retry_clears_it(cx: &mut TestApp
     assert!(failures(&wb, cx).is_empty(), "the failure is out of date once the setting is written");
 }
 
+/// A settings file that is not an object is refused as it is, so trying again cannot help: it offers to show the file.
+#[gpui::test]
+fn a_refused_settings_file_offers_to_show_it_not_to_retry(cx: &mut TestAppContext) {
+    let cfg = fresh("action-settings-refused");
+    let (wb, cx) = crate::qa_workbench_tests::setup_with_config(cx, &cfg);
+    std::fs::write(cfg.join("settings.jsonc"), "[1, 2]\n").unwrap();
+    wb.update_in(cx, |wb, window, cx| wb.write_setting("editor.fontSize", serde_json::json!(17), window, cx));
+    cx.run_until_parked();
+    let failed = failures(&wb, cx);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].action, Some(NoticeAction::Reveal(cfg.join("settings.jsonc"))));
+    assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "[1, 2]\n");
+}
+
 fn failures(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<model::Entry> {
     wb.read_with(cx, |wb, _| wb.notices.log.newest_first().filter(|e| e.id.starts_with("settings-file-failed:")).cloned().collect())
 }

@@ -151,7 +151,7 @@ fn a_workspace_settings_file_cannot_set_the_interface_scale() {
 fn ui_scale_is_written_as_whole_percent_and_reads_back_unchanged() {
     for step in settings::UI_SCALE_STEPS {
         let value = settings::ui_scale_value(*step);
-        let text = settings::set_value_in("{\n  // mine\n  \"theme\": \"paper\"\n}\n", "ui.scale", &value);
+        let text = settings::set_value_in("{\n  // mine\n  \"theme\": \"paper\"\n}\n", "ui.scale", &value).unwrap();
         assert!(text.contains("// mine") && text.contains("\"theme\": \"paper\""), "{text}");
         assert_eq!(parsed(&text), (*step, vec![]), "{text}");
     }
@@ -159,8 +159,8 @@ fn ui_scale_is_written_as_whole_percent_and_reads_back_unchanged() {
     assert_eq!(settings::ui_scale_value(0.75).to_string(), "0.75");
     assert_eq!(settings::ui_scale_value(2.).to_string(), "2.0");
     // A second write replaces the value instead of adding another key.
-    let once = settings::set_value_in("{}", "ui.scale", &settings::ui_scale_value(1.1));
-    let twice = settings::set_value_in(&once, "ui.scale", &settings::ui_scale_value(1.2));
+    let once = settings::set_value_in("{}", "ui.scale", &settings::ui_scale_value(1.1)).unwrap();
+    let twice = settings::set_value_in(&once, "ui.scale", &settings::ui_scale_value(1.2)).unwrap();
     assert_eq!(twice.matches("ui.scale").count(), 1, "{twice}");
 }
 

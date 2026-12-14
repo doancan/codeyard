@@ -577,6 +577,42 @@ fn session_runs_a_shell_in_a_pty() {
     assert_eq!(code, Some(3));
 }
 
+/// Typing into a terminal whose program is busy (not reading yet) queues the keystrokes; when more of them arrive than the
+/// queue has chunks for, none is lost: the program reads all of it, in order, once it gets to it. (The total stays under
+/// the 1 KB the macOS kernel itself keeps for a program that is not reading.)
+#[cfg(unix)]
+#[test]
+fn input_to_a_busy_terminal_is_kept_whole_however_many_chunks_it_comes_in() {
+    let d = tmpdir("pty-busy-input");
+    let file = d.join("typed.txt");
+    let mut c = Client::new();
+    c.send(1, Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) });
+    let Response::PtySpawned { pty } = c.recv().body else { panic!("spawn") };
+    let Client { w, mut r } = c;
+    std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Response>(&mut r) {});
+    let mut c = Client { w, r: BufReader::new(io::pipe().unwrap().0) };
+    c.send(0, Request::PtyInput { pty, data: format!("sleep 2; cat > '{}'\n", file.display()).into_bytes() });
+    // 400 lines of one letter each, typed key by key: 800 chunks, 800 bytes.
+    let lines: Vec<String> = (0..400u32).map(|i| format!("{}\n", char::from(b'a' + (i % 26) as u8))).collect();
+    for line in &lines {
+        for key in line.bytes() {
+            c.send(0, Request::PtyInput { pty, data: vec![key] });
+        }
+    }
+    c.send(0, Request::PtyInput { pty, data: b"\x04".to_vec() });
+    let expected = lines.concat();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let got = fs::read_to_string(&file).unwrap_or_default();
+        if got == expected {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the program read {} of {} lines", got.lines().count(), lines.len());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    c.send(0, Request::PtyKill { pty });
+}
+
 /// Output of a task until its `ProcExit`: (text, exit code).
 #[cfg(unix)]
 fn task_output(c: &mut Client, proc: u32) -> (String, Option<i32>) {

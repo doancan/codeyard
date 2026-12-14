@@ -79,7 +79,7 @@ pub enum MarkState {
     Failed,
 }
 
-/// Commands that ran at least this long tell the terminal list when they finish out of sight.
+/// Commands that ran at least this long tell the terminal tabs when they finish out of sight.
 const NOTABLE_RUN: std::time::Duration = std::time::Duration::from_secs(3);
 /// Commands that ran at least this long also say so in a notice and on the taskbar when nobody watched them end.
 const NOTIFY_RUN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -89,7 +89,7 @@ pub const QUIET_GAP: std::time::Duration = std::time::Duration::from_secs(5);
 /// Exit codes of a command the person stopped (Ctrl+C, a kill): neither a failure nor a finish to report.
 const INTERRUPTED: [i32; 2] = [130, 143];
 
-/// What a terminal is doing, for its row in the terminal list.
+/// What a terminal is doing, for its terminal tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Activity {
     /// At the prompt (or without shell integration).
@@ -317,7 +317,7 @@ impl TerminalView {
         self.marks.last_output
     }
 
-    /// A program asked for the user: the terminal list flags it until it is looked at. A later finish does not hide it.
+    /// A program asked for the user: its terminal tab flags it until it is looked at. A later finish does not hide it.
     pub(super) fn ask_attention(&mut self, message: Option<String>) {
         self.marks.unseen = Some(Finished::Attention);
         // A bell after a notification keeps the notification's message.
@@ -388,6 +388,19 @@ impl TerminalView {
     #[cfg(test)]
     pub fn feed_for_test(&mut self, data: &[u8]) {
         self.feed(data);
+    }
+
+    /// The program last printed `quiet` ago (tests).
+    #[cfg(test)]
+    pub fn set_quiet_for_test(&mut self, quiet: std::time::Duration) {
+        self.marks.last_output = self.marks.last_output.map(|at| at - quiet);
+    }
+
+    /// Like `feed_for_test`, and the program counts as having printed it now (as the output pump notes).
+    #[cfg(test)]
+    pub fn print_for_test(&mut self, data: &[u8]) {
+        self.feed(data);
+        self.note_output();
     }
 
     /// Like `feed_for_test`, then tells the app what the output asked for (bell, notifications), as the output pump does.

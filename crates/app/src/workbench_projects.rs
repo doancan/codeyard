@@ -104,7 +104,7 @@ fn write_projects(projects: &[Project]) -> String {
 }
 
 /// Short relative time: "now", "5m", "3h", "4d", "2mo" (same format as Timeline and the graph).
-fn ago(now_ms: i64, ms: i64) -> String {
+pub(super) fn ago(now_ms: i64, ms: i64) -> String {
     let secs = ((now_ms - ms) / 1000).max(0);
     crate::git::short_ago(&crate::git::relative_time(secs))
 }
@@ -317,11 +317,17 @@ impl Workbench {
         }
     }
 
+    /// How many commands (a panel terminal whose command runs) and agents (the launcher's session) run in this project: what
+    /// disconnecting or closing it ends.
+    pub(super) fn running_work(&self, cx: &gpui::App) -> usize {
+        use crate::terminal::Activity;
+        self.terminals.iter().filter(|t| matches!(t.read(cx).activity(), Activity::Running(_)) && !t.read(cx).has_exited()).count()
+            + self.agent_terminal().filter(|t| !t.read(cx).has_exited()).map_or(0, |_| 1)
+    }
+
     /// Disconnect from the host, asking first while commands or an agent run in this project (they end with the connection).
     fn disconnect_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::terminal::Activity;
-        let running = self.terminals.iter().filter(|t| matches!(t.read(cx).activity(), Activity::Running(_)) && !t.read(cx).has_exited()).count()
-            + self.agent_terminal().filter(|t| !t.read(cx).has_exited()).map_or(0, |_| 1);
+        let running = self.running_work(cx);
         let Some(alias) = self.host_alias().filter(|_| running > 0) else { return self.disconnect(cx) };
         let answer = crate::questions::disconnect(&alias, running).ask(window, cx);
         cx.spawn_in(window, async move |this, cx| {

@@ -900,9 +900,119 @@ fn the_writer_thread_ends_with_the_host() {
         }
     }
     let (released, stream_dropped) = mpsc::channel();
-    let w = outbox::Writer::start(BufWriter::new(Box::new(Sink(released)))).unwrap();
+    let w = outbox::Writer::start(BufWriter::new(Box::new(Sink(released))), Arc::default()).unwrap();
     w.send(vec![1, 2, 3]).unwrap();
     assert!(stream_dropped.try_recv().is_err());
     drop(w);
     stream_dropped.recv_timeout(std::time::Duration::from_secs(5)).expect("writer thread still alive");
+}
+
+/// A slow link: every write goes out in small pieces with a pause between them.
+struct Throttled<W> {
+    inner: W,
+}
+
+impl<W: Write> Write for Throttled<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        self.inner.write(&b[..b.len().min(16 * 1024)])
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// A reconnectable connection to a local agent over a throttled link (both directions), with a stand-in process as its
+/// ssh: the heartbeat drops a connection by killing that process.
+#[cfg(unix)]
+fn throttled_host(name: &str) -> RemoteHost {
+    let connector: Connector = Arc::new(|| {
+        let (req_r, req_w) = std::io::pipe().unwrap();
+        let (resp_r, resp_w) = std::io::pipe().unwrap();
+        std::thread::spawn(move || agent::serve(req_r, Throttled { inner: resp_w }));
+        let ssh = Command::new("sleep").arg("60").spawn().unwrap();
+        Ok(Transport { child: Some(ssh), ..Transport::pipes(Box::new(resp_r), Box::new(Throttled { inner: req_w })) })
+    });
+    // SAFETY: read once by the heartbeat thread `connect` starts; a test that opens a host meanwhile only probes more often.
+    unsafe { std::env::set_var("CODEYARD_HEARTBEAT_MILLIS", "300") };
+    let host = RemoteHost::connect(connector, name.into(), "ssh://throttled").unwrap();
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("CODEYARD_HEARTBEAT_MILLIS") };
+    host
+}
+
+/// A big transfer on a slow link keeps the heartbeat's reply waiting behind it, in both directions: the link is busy,
+/// not dead, so the connection is kept.
+#[cfg(unix)]
+#[test]
+fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
+    let dir = tmp("heartbeat-busy");
+    let file = dir.join("big.bin").to_string_lossy().into_owned();
+    let data: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&file, &data).unwrap();
+    let host = throttled_host("heartbeat-busy");
+    let started = std::time::Instant::now();
+    assert_eq!(host.read(&file).unwrap().0, data, "the download arrives whole");
+    host.write(&file, data.iter().rev().copied().collect(), None).unwrap();
+    assert!(started.elapsed() > std::time::Duration::from_secs(3), "the transfers took longer than two missed probes");
+    assert!(host.shared.child.locked().is_some(), "the busy connection was dropped as unresponsive");
+}
+
+/// An agent that stops answering (no byte comes back) is still dropped by the heartbeat, also while the user keeps typing:
+/// what this side writes into the connection says nothing about whether the agent is alive.
+#[cfg(unix)]
+#[test]
+fn the_heartbeat_drops_a_connection_that_stays_silent() {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let stopped = Arc::new(Mutex::new(stopped));
+    let connector: Connector = Arc::new(move || {
+        let (req_r, req_w) = std::io::pipe().unwrap();
+        let (resp_r, mut resp_w) = std::io::pipe().unwrap();
+        let stopped = stopped.clone();
+        std::thread::spawn(move || {
+            let mut req = BufReader::new(req_r);
+            let hello: Frame<Request> = proto::read_frame(&mut req).unwrap().unwrap();
+            let info =
+                HostInfo { version: proto::VERSION, os: "test".into(), arch: "test".into(), home: "/".into(), hostname: "frozen".into(), resumed: false };
+            proto::write_frame(&mut resp_w, &Frame { id: hello.id, body: Response::Hello(info) }).unwrap();
+            // Frozen: answers nothing more. What arrives is taken in (as ssh's buffers would) but never acted on.
+            std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Request>(&mut req) {});
+            let _ = stopped.lock().unwrap().recv();
+            drop(resp_w);
+        });
+        let ssh = Command::new("sleep").arg("60").spawn().unwrap();
+        Ok(Transport { child: Some(ssh), ..Transport::pipes(Box::new(resp_r), Box::new(req_w)) })
+    });
+    // SAFETY: see `throttled_host`.
+    unsafe { std::env::set_var("CODEYARD_HEARTBEAT_MILLIS", "300") };
+    let host = RemoteHost::connect(connector, "heartbeat-silent".into(), "ssh://frozen").unwrap();
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("CODEYARD_HEARTBEAT_MILLIS") };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while host.shared.child.locked().is_some() {
+        assert!(std::time::Instant::now() < deadline, "a silent agent must be dropped");
+        host.pty_input(1, b"typing".to_vec());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(stop);
+}
+
+/// What a remote shell prints before the `--attach` bridge is skipped up to the bridge's marker; a shell that prints too much,
+/// or a connection that ends before the marker, is an error that shows what was printed.
+#[test]
+fn the_bridge_marker_is_found_after_what_the_shell_printed() {
+    let mut noisy = b"Welcome!\nnvm: using node 20\n".to_vec();
+    noisy.extend_from_slice(proto::ATTACH_SYNC);
+    noisy.extend_from_slice(b"FRAME");
+    let mut r = &noisy[..];
+    skip_to_attach_sync(&mut r).unwrap();
+    assert_eq!(r, b"FRAME", "the frames start right after the marker");
+
+    let mut ended = &b"Welcome!\n"[..];
+    let error = skip_to_attach_sync(&mut ended).unwrap_err();
+    assert!(error.to_string().contains("Welcome!"), "{error}");
+
+    let flood = vec![b'x'; SHELL_NOISE_LIMIT + proto::ATTACH_SYNC.len() + 10];
+    let error = skip_to_attach_sync(&mut &flood[..]).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }

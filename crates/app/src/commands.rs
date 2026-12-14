@@ -153,6 +153,7 @@ registry! {
     "workbench.revealProject" => wb::RevealProject,
     "workbench.copyProjectPath" => wb::CopyProjectPath,
     "workbench.closeProject" => wb::CloseProject,
+    "workbench.undoDeleteProjectFolder" => wb::UndoDeleteProjectFolder,
     "workbench.foldProjectGroup" => wb::FoldProjectGroup,
     "workbench.foldAllProjectGroups" => wb::FoldAllProjectGroups,
     "workbench.unfoldAllProjectGroups" => wb::UnfoldAllProjectGroups,

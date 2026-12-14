@@ -517,7 +517,8 @@ pub use templates::{KEYBINDINGS_TEMPLATE, RUST_ANALYZER_TARGET, TEMPLATE, rust_s
 pub use templates::{config_dir, ensure_file};
 #[path = "settings_text.rs"]
 mod text;
-pub use text::{Seg, array_items, members, set_path_in, set_string_in, set_value_in, value_range};
+pub(crate) use text::skip_trivia;
+pub use text::{Seg, after_trivia, array_items, members, set_path_in, set_string_in, set_value_in, value_range};
 #[path = "settings_scope.rs"]
 mod scope;
 pub use scope::RESTRICTED_KEYS;

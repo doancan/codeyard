@@ -150,9 +150,22 @@ impl Folders {
         }
     }
 
-    /// The folder goes; its members return to their host groups (nothing else is lost).
-    pub fn delete(&mut self, id: u64) {
-        self.folders.retain(|f| f.id != id);
+    /// The folder goes; its members return to their host groups (nothing else is lost). It and its place, for `restore`.
+    pub fn delete(&mut self, id: u64) -> Option<(usize, Folder)> {
+        let at = self.folders.iter().position(|f| f.id == id)?;
+        Some((at, self.folders.remove(at)))
+    }
+
+    /// A deleted folder back at its place `at`, without the members put in another folder since (and under a new id if a
+    /// new folder took its id); its id.
+    pub fn restore(&mut self, at: usize, mut folder: Folder) -> u64 {
+        if self.folder(folder.id).is_some() {
+            folder.id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        }
+        folder.members.retain(|k| self.folder_of(k).is_none());
+        let id = folder.id;
+        self.folders.insert(at.min(self.folders.len()), folder);
+        id
     }
 
     pub fn move_folder(&mut self, id: u64, delta: isize) -> bool {

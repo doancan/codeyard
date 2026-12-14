@@ -5,6 +5,65 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-14
+
+### Added
+
+- Projects: the list's *+* menu has *Recent Projects ▸*, the folders opened before that are not open now (up to twelve), grouped under this computer and each SSH host, pinned ones first; one picked opens as a project of the list, connecting to its host if needed. *All Recent Projects…* opens the project switcher. The item is dimmed when every recent folder is open.
+- Projects: *Open Folder on <host>…* lists that host's recent folders above the folders of the path until you type, the newest first with how long ago each was opened, and Enter opens the one under the cursor; a folder that is open already is marked and brings that project forward.
+- Projects: Undo for Delete Group, from the notice or *Projects: Undo Delete Group*.
+- Projects: type the first letters of a name in the focused list to move its cursor there.
+- Projects: a double click on the list's left edge sets its default width back.
+
+### Changed
+
+- Terminal: with two or more terminals their tabs run in a strip across the top of the terminal area (one strip over both
+  halves of a split) instead of a list beside it; the tab in front is joined to the terminal below it. A tab keeps
+  everything a row had: the glyph (the split glyph for the pair), the activity dot, *(exited)*, the tooltip, close on the
+  active and hovered tab, middle-click to close, double-click to rename, the right-click menu and drag to reorder (a line
+  on the tab's edge shows where it lands). Tabs never shrink below a readable width: the strip scrolls sideways, keeps
+  the tab you switch to in view, and a **+N** button lists every terminal, its dot the most urgent among the tabs out of
+  sight (waiting, failed, finished, running). The list's remembered width is gone with the list.
+- Terminal: a tab's dot shows the most urgent of what its terminal reports, so a program that asks for you (Claude Code,
+  Codex waiting for an answer) shows the yellow dot even while it runs; before, the running dot hid it.
+- Terminal: *Move Terminal Up / Down* are now **Move Terminal Left / Right** (same command ids `terminal.moveUp` /
+  `terminal.moveDown`, so key bindings keep working; the palette still finds them by the old names).
+- Context menus are at most 480 px wide; a longer label is cut short with an ellipsis instead of widening the menu.
+- Projects: closing a project (its `×`, *Close Project*, *Shift+Cmd+W*) while a command or an agent runs in it asks first.
+- Projects: the list's focus ring shows only while the keyboard is in use, 2 px just outside the row or header, and reads at 3:1 or more in every built-in theme; screen readers hear a row's connection state, what tells it apart and whether it is the current project.
+- Projects: a running project shows a thin turning activity ring (still with reduced motion) instead of a half-circle; a connection being made has its own dashed-circle icon; the New Group button and group headers use a list icon.
+- Projects: the full-height status stripes at the list's edge are gone: a row that needs a look has a short status pill inside it (none while idle), and the current project is shown by its highlight and a heavier name.
+- Projects: menu entries that would do nothing are off (*Switch to Project* on the current project, *Move Up* at the top, *Move Down* at the bottom); a single click on a group's header folds it once no second click makes it a rename.
+- Projects: drawing the list reads what the last look found instead of every window at every frame (32 projects: 12.9 ms to 1.2 ms a frame in a debug build).
+
+### Fixed
+
+- SSH projects: a project whose connection went dead while its terminal was printing (an agent at work, a build) no longer stays stuck in "reconnecting" and then "lost" while the other projects on the same host keep working. The server's agent used to hold that project's session behind the dead connection and refuse every new one, so Reconnect, switching to the project and opening its folder again after closing it all waited in vain; now the dead connection is ended after 15 s without progress and the project reconnects to its session with its terminals still running (output that had already gone into the dead connection is lost).
+- SSH: a server whose shell prints something at startup (an `echo` in `~/.zshenv` or `~/.bashrc`, a welcome line, an `nvm` notice) no longer fails to connect with "frame too large".
+- SSH: a big download or upload on a slow connection no longer makes Codeyard think the server stopped answering and drop the connection in the middle of the transfer.
+- Terminals: keys typed into a terminal while its program is busy are no longer partly lost when many arrive in quick succession; they reach the program in order once it reads. If a program does not read its input for 10 seconds, the terminal says so, and input typed until it reads again is not delivered (instead of being dropped silently and holding up the connection).
+- SSH: a save, rename, delete or new file or folder that the server did not confirm in time (or whose answer was lost with the connection) is no longer reported as failed: Codeyard says the change may have been made and to check the files before retrying, and a batch stops there.
+- Starting a task, and any request to a server or to the terminal daemon that stopped reading, no longer waits for ever: a task start gives up like any other request, and a connection that sends nothing for a minute is given up on (an SSH connection then reconnects).
+- Terminals: with a long data folder path, reaching the terminal daemon no longer briefly changes Codeyard's working folder, so a program started at the same moment no longer starts in the wrong folder.
+- Terminals: when the terminal daemon takes a connection but does not answer, Codeyard now closes that connection after giving up instead of leaving it open.
+- SSH: quitting closes the shared connections to all hosts at once and gives up on one that does not answer after 15 seconds, so a hung host can no longer keep Codeyard from quitting.
+- Settings: changing a setting (from the Settings editor, the theme picker, the Rust setup or the VS Code import) no longer replaces a `settings.jsonc` that starts with a byte order mark with a file holding only that setting; the mark, comments and other settings stay. A file with only comments keeps them, the setting going after them. A settings file that is not a JSON object is left as it is and the change is refused with the reason. The notice offers to show the file rather than a **Retry** that could not help.
+- *Import Settings and Shortcuts from Another Editor*: when your `settings.jsonc` or `keybindings.jsonc` cannot be read as text (not UTF-8, no permission), the import stops with the reason instead of overwriting the file with only the imported entries.
+- *Import Settings and Shortcuts from Another Editor*: imported shortcuts go inside the array of `keybindings.jsonc` even when a comment after it holds a `]`, and a `keybindings.jsonc` that is not an array is left as it is; either file being refused stops the import before anything is written.
+- Hot exit: a file with unsaved changes from the last run that is still there but cannot be opened at the next start (it became binary, too large or unreadable) is no longer opened as deleted, where saving would have written the old changes over it. It stays closed, the reason is shown, and its unsaved changes are kept for the next start (opening and closing the file before then discards them).
+- Hot exit: changes you closed with *Don't Save* no longer come back at the next start when the tab was closed while their backup was still being written.
+- Hot exit: quitting or closing the folder while a backup of older text was still being written no longer lets that older backup replace the newer one, so the last changes before quitting come back.
+- Opening a recent folder of this computer that no longer exists asks whether to remove it from Recent in the window you are in, instead of opening an empty project window first.
+- Projects: projects are listed in the order their windows opened, also when a new window reuses a closed one's place; two quick switches end on the second project; the project shown is always one still open.
+- Projects: saved groups that cannot be read are kept aside instead of being written over by the next change.
+- Projects: *Reconnect All* on a host reconnects the projects its menu counted (not those in groups of your own).
+- Projects: a row's or header's tooltip no longer shows over the list's open menu; an empty group's hint stays inside a narrow list.
+- Projects: a project counts as running only while something happens: a command that printed in the last 5 s (not one that is only alive, such as `sleep` or a waiting prompt), or the Agents panel's agent whose screen changed in the last 5 s; for Claude Code on this computer, also when its conversation or a subagent's was written.
+- Projects: *Go to Project* says a project is connecting or lost its connection instead of calling it idle or failed.
+- Projects: nothing in a row moves on hover or while a row is dragged over it; the name keeps its room on a narrow list; the `×` is a 22 px target.
+- Projects: a project saved with `~` or a trailing `/` in projects.jsonc keeps its saved name; the SSH folder picker matches the Turkish İ and ı; a lost connection's tooltip is not prefixed twice after a language change; the list's notices show at once.
+
+
 ## [0.15.1] - 2026-12-11
 
 ### Added
@@ -2345,7 +2404,8 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
-[0.15.1]: https://github.com/doancan/codeyard/compare/v0.15.0...HEAD
+[0.16.0]: https://github.com/doancan/codeyard/compare/v0.15.1...v0.16.0
+[0.15.1]: https://github.com/doancan/codeyard/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/doancan/codeyard/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/doancan/codeyard/compare/v0.13.1...v0.13.2

@@ -145,6 +145,8 @@ pub(super) enum OverlayKind {
         names: Vec<String>,
         /// The folder opens as a project of its own when this window holds one (the host was chosen again to connect to).
         new_project: bool,
+        /// The host's recent folders listed above (`Pick::Recent(i)` is the `i`th), only while the path is untouched.
+        recents: Vec<state::RecentWorkspace>,
     },
     // --- compare ---
     /// "Compare: Folders…": the folders to choose from, and the left one once it is chosen.
@@ -453,6 +455,8 @@ pub(super) enum InputPurpose {
 
 #[derive(Clone, Copy)]
 pub(super) enum MenuCmd {
+    /// The terminal strip's +N menu: bring this terminal to the front.
+    SelectTerminal(gpui::EntityId),
     AgentProvider(super::claude_store::Provider),
     /// The New Terminal menu: a new session of this agent.
     AgentNew(super::claude_store::Provider),

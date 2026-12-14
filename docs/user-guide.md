@@ -2330,10 +2330,14 @@ Terminal, Run Task…, Configure Tasks…, Select Default Profile… and *Config
 filtered to the terminal. The corner-arrows button on the right maximizes the panel (or restores its size) and stays highlighted while the panel is maximized; moving a maximized panel to
 the bottom or the right restores its size.
 
-**Terminal list.** With two or more terminals a list appears beside them:
+**Terminal tabs.** With two or more terminals a strip of tabs runs across the top of the terminal area, one strip over
+both halves of a split:
 
-- Drag its left edge to resize it; the width is remembered.
-- Bars beside a terminal's glyph move while a command runs in it. A red dot means its last command failed (one you stopped with Ctrl+C is not a failure).
+- The tab in front is joined to the terminal below it, like a folder tab; the others sit flat on the strip. The close
+  button shows on the tab in front and on the tab under the pointer.
+- A dot beside a tab's glyph shows while a command runs in it (accent). A red dot means its last command failed (one you
+  stopped with Ctrl+C is not a failure). When several apply, the dot shows the most urgent: waiting for you, then
+  failed, then finished, then running.
 - A command that ran for three seconds or more and finished while its terminal was out of sight leaves a green (success)
   or red (failure) dot until you open that terminal. One that ran for ten seconds or more also shows a notice with the
   command and its result, and flashes the taskbar button when the window is in the background.
@@ -2341,7 +2345,12 @@ the bottom or the right restores its size.
   answer) leaves a yellow dot, and the Terminal tab counts such terminals while they are out of sight. A message it sent
   shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn the notice
   and the flashing off with `terminal.notifications`; the yellow dot and the project's bell still show.
-- Hover a row for its folder and what it runs. Double-click renames it, middle-click closes it.
+- Hover a tab for its folder and what it runs. Double-click renames it, middle-click closes it, right-click opens the
+  terminal menu (Split, Move into Editor Area, Rename, Change Color, Kill and the rest).
+- Drag a tab to reorder the strip (a line shows where it lands), or use **Terminal: Move Terminal Left / Right**.
+- Tabs never shrink below a readable width. When they do not fit, the strip scrolls sideways (wheel or trackpad), the tab
+  you switch to scrolls into view, and a **+N** button at the end lists every terminal. Its dot is the most urgent one
+  among the tabs out of sight: waiting for you, then failed, then finished, then running.
 - Split terminals stay together: picking either one shows both, and picking another terminal and coming back brings the
   pair back. ⇧⌘] / ⇧⌘[ (Ctrl+Shift+] / [) go to the next / previous terminal.
 
@@ -2361,9 +2370,8 @@ the bottom or the right restores its size.
   `workbench.panel.openFromMaximized` decides: `half` (default) shrinks the panel to half of the space, `restore` gives it
   the size it had before it was maximized, and `tab` moves the terminal into a tab of the editor area, with the new tab
   beside it.
-- With several terminals the list on the right reorders by dragging a row (the line shows where it lands) or with
-  **Terminal: Move Terminal Up / Down**; right-clicking a row opens the terminal menu (Split, Move into Editor Area, Rename,
-  Change Color, Kill and the rest). The running indicator is a still dot.
+- With several terminals the tab strip reorders by dragging a tab or with **Terminal: Move Terminal Left / Right**; see
+  *Terminal tabs* above. The running indicator is a still dot.
 
 ## Agents
 
@@ -2430,12 +2438,17 @@ window's. Your groups, order, mutes and the list's width are the same everywhere
 another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
 a folder, closes again and the project you came from is back.
 
-- Each row has a status stripe at the list's left edge, the full height of the row (rows touch, so the stripes make one
-  gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
-  sign: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
+- A row that needs a look has a short status pill inside its left edge and an icon in the same colour, so the colour is never
+  the only sign; an idle row has neither. The project you are in has its row highlighted and its name a little heavier. The
+  signs: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
-  a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, grey while idle or connecting. The colours come from the theme. A waiting project is in bold. Rows
-  keep their place.
+  a tick (green) when a long command or the agent session finished, a thin turning ring (blue) while something really happens (still with reduced motion): a command that printed in
+  the last 5 seconds, or the Agents panel's agent when its screen changed in the last 5 seconds (for Claude Code on this
+  computer, also when its conversation or one of its subagents' was written; other agents and SSH projects count only by
+  their screen); a command that is only alive, such as `sleep` or a prompt waiting for input, is idle, a dashed circle (grey)
+  while its SSH connection is being made, nothing while idle. The colours come from the theme. A waiting project is in bold.
+  Rows keep their place: the projects are listed in the order their windows opened, and nothing in a row moves when the pointer
+  comes over it or a row is dragged over it. On a narrow list the name keeps its room and what follows it is cut first.
 - At the right of a row: the `×` that closes the project under the pointer; a crossed-out bell for a project whose calls are
   muted; for two projects of a group with the same name, their branch when the branches differ, else their parent folder.
 - The tooltip has the name, the status, the branch and the number of changes, the path and host, what the program
@@ -2454,19 +2467,22 @@ a folder, closes again and the project you came from is back.
   project in front in a group (or a new one, or back in its host's group with *Remove from Group*), *Projects: Rename
   Group…*, *Delete Group…* and *Move Group Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
   front among the ones next to it. A click on a group's header folds it, a double click renames it in place (Return keeps the
-  name, Escape the old one). A group may hold projects of several hosts; two of the same name there show their host. Deleting a
-  group loses nothing: its projects go back to their host's group. A group remembers its projects when they are closed (they
+  name, Escape the old one) and leaves it folded or not as it was. A group may hold projects of several hosts; two of the same name there show their host. Deleting a
+  group loses nothing: its projects go back to their host's group, and the notice's *Undo* (or *Projects: Undo Delete Group*)
+  brings the group back. Saved groups that cannot be read (a hand edit gone wrong) are kept aside under
+  `projects_folders_unreadable` in the state database before the first change writes new ones. A group remembers its projects when they are closed (they
   show again when they open, also an SSH project whose connection is lost or still being made); one with none open shows a
-  dashed row. A folded group still shows the project you are in, and a stripe in the colour of the project that needs
+  dashed row. A folded group still shows the project you are in, and a pill in the colour of the project that needs
   you most. *Next Project* and *Previous Project* follow the list as it is shown, folded groups included. Groups, order and
   folded groups are kept for the next start.
 - Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group,
   or into the group of the project it lands on. Dropped on a group's header or its dashed row, it goes into that group
   (highlighted while you hover); dropped on its host's header, it leaves its group. A project never goes into another host's
-  group: no line shows there and nothing moves. Drag a group's header onto another group to reorder the groups. A row is chosen
-  when you release the click, so dragging one never switches projects.
-- Drag the list's left edge to make it wider or narrower (160 to 360 pixels); the width is the same in every project window and
-  kept for the next start.
+  group: no line shows there and nothing moves. Drag a group of your own by its header onto another group to reorder the groups
+  (a host group's header is not dragged; its menu's *Move Up / Down* moves it). A row is chosen when you release the click, so
+  dragging one never switches projects. Two quick switches in a row end on the second project.
+- Drag the list's left edge to make it wider or narrower (160 to 360 pixels); a double click on it sets the default width back.
+  The width is the same in every project window and kept for the next start.
 - *Projects: Notify When Waiting…* sets, for the project in front, whether its calls for you post a banner, the sound and the
   Dock bounce: *Default* (as `terminal.systemNotifications` says), *On* (whenever the project is out of sight) or *Off* (never;
   its colour in the list still shows, and the row shows a crossed-out bell).
@@ -2489,28 +2505,43 @@ a folder, closes again and the project you came from is back.
   Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
-- The list's header has *New Group…* (folder icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
-  SSH host, then *Open Folder…*, *Connect to SSH Host…*, *Clone Git Repository…*) and
+- The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
+  SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
   `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row (or *File ▸ Close Project*, *Shift+Cmd+W*)
-  closes that project where it is (unsaved changes are backed up, or it comes forward to ask). Closing the project in front shows the next one in its place.
+  closes that project where it is (unsaved changes are backed up, or it comes forward to ask). While a command or an agent still
+  runs in it, the project comes forward and asks first, since closing it ends them. Closing the project in front shows the next
+  one in its place.
 - **Another folder on the same server.** Working in `/mess` on `mess-d` and want `erp` next to it (`/mess-apps/erp`)? *+ ▸ Open
   Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
   that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
   host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
-  its own in this window's list, on the same host, with a terminal.
+  its own in this window's list, on the same host, with a terminal. Before you type, the picker lists that host's recent folders
+  first (*Recent on mess-d*, at most five, with how long ago each was opened; one marked *open* is shown where it is), the
+  cursor on the first: Enter opens it. Typing anything hides them.
+- **A folder you opened before.** *+ ▸ Recent Projects ▸* lists up to twelve recent folders that are not open in any window:
+  this computer's first, then one group per SSH host (in the order of its newest folder, *box (not connected)* when no
+  project is connected to it), pinned folders first in each group. Each row shows the folder's name and, dimmed, where it is.
+  Picking one opens it as a project of its own in this list, connecting to its host first if needed; a folder that no longer
+  exists asks whether to remove it from Recent. *All Recent Projects…* (*Ctrl+R*) opens the project switcher with every
+  recent folder. When every recent folder is open, *Recent Projects* is dimmed. From the palette, *Projects: Switch
+  Project… (Open Recent)* does the same.
 - Right-click a row or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
-  the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of its
-  projects lost its connection), *Fold*, *Move Up / Down*. A project whose connection was lost also has *Reconnect*, back to its own
+  the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of the
+  projects in it lost its connection; a project in a group of your own reconnects from its own row), *Fold*, *Move Up / Down*.
+  An entry that would do nothing is off: *Switch to Project* on the project you are in, *Move Up* at the top, *Move Down* at the
+  bottom. A project whose connection was lost also has *Reconnect*, back to its own
   folder.
   Every entry is also a palette command (*Projects: Reveal Project in Finder*, *Copy Project Path*, *Close Project*, *Fold or
   Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the group
   commands above), and screen readers find each row's menu under its "More Actions…" button.
-- From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring around the row under its
-  cursor (a click on a group header also moves the keyboard to the list, onto that header; the row under the cursor
-  shows its `×` as under the pointer). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
+- From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring just outside the row or header
+  under its cursor. The ring shows only once a key moved or used the cursor: a click, right click or drag in the list never
+  shows it (a click moves the keyboard there, onto the header or row clicked, without a ring), and the next click hides it again. The row under the cursor shows its `×` as under the
+  pointer. Type the first letters of a name to move the cursor there (letters typed within a second add up; the same letter
+  again goes to the next name with it). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
   shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),
   *F2* renames a group of your own in place, *Alt+Up* / *Alt+Down* move the row or group, and *Shift+F10* (or the Menu key) opens
   its menu. Each of these keys can be changed (`projectList.fold`, `projectList.unfold`, `projectList.rename`,
