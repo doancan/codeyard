@@ -47,6 +47,8 @@ pub(super) struct ProjectsOpen {
     pub(super) folders: Folders,
     /// The list's width as dragged (`rail_drag::clamp_width`; 0: never dragged), the same in every window.
     width: f32,
+    /// Saved folders that could not be read, until the first change keeps them aside (`UNREADABLE_FOLDERS_KEY`).
+    unreadable: Option<String>,
 }
 impl gpui::Global for ProjectsOpen {}
 
@@ -62,6 +64,8 @@ const OPEN_KEY: &str = "projects_open";
 const FOLDED_KEY: &str = "projects_folded";
 const FOLDERS_KEY: &str = "projects_folders";
 const WIDTH_KEY: &str = "projects_width";
+/// Saved folders that could not be read, kept aside before the first change writes new ones over them.
+const UNREADABLE_FOLDERS_KEY: &str = "projects_folders_unreadable";
 
 /// The names of the saved projects (`projects.jsonc`) by their key, read again only when the file changed.
 #[derive(Default)]
@@ -759,21 +763,31 @@ impl Workbench {
         }
         let state = self.persist.state.as_ref();
         let open = state.and_then(|s| s.get(OPEN_KEY)).is_some_and(|v| v == "1");
-        let folders = match state.and_then(|s| s.get(FOLDERS_KEY)) {
-            Some(saved) => Folders::parse(&saved).unwrap_or_default(),
-            None => state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(),
+        let (folders, unreadable) = match state.and_then(|s| s.get(FOLDERS_KEY)) {
+            Some(saved) => match Folders::parse(&saved) {
+                Some(folders) => (folders, None),
+                None => (Folders::default(), Some(saved)),
+            },
+            None => (state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(), None),
         };
         let width = state.and_then(|s| s.get(WIDTH_KEY)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.);
-        cx.set_global(ProjectsOpen { open, folders, width });
+        cx.set_global(ProjectsOpen { open, folders, width, unreadable });
     }
 
-    /// Change the folders (`edit`), keep them for the next start and redraw every window's list.
+    /// Change the folders (`edit`), keep them for the next start and redraw every window's list. Saved folders that could not
+    /// be read are kept aside first, never written over.
     pub(super) fn edit_folders<R>(&self, cx: &mut App, edit: impl FnOnce(&mut Folders) -> R) -> R {
         self.load_projects_state(cx);
-        let folders = &mut cx.global_mut::<ProjectsOpen>().folders;
-        let out = edit(folders);
-        if let (Some(s), Some(v)) = (&self.persist.state, folders.to_json()) {
-            let _ = s.set(FOLDERS_KEY, &v);
+        let state = cx.global_mut::<ProjectsOpen>();
+        let out = edit(&mut state.folders);
+        if let Some(s) = &self.persist.state {
+            let kept = state.unreadable.as_ref().is_none_or(|raw| s.set(UNREADABLE_FOLDERS_KEY, raw).is_ok());
+            if kept {
+                state.unreadable = None;
+                if let Some(v) = state.folders.to_json() {
+                    let _ = s.set(FOLDERS_KEY, &v);
+                }
+            }
         }
         cx.refresh_windows();
         out

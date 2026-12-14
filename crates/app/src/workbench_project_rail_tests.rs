@@ -2017,3 +2017,23 @@ fn a_closed_window_is_never_the_project_shown(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| shown_project(cx)), Some(a.window_id()));
 }
+
+/// Saved groups that cannot be read are never written over: the first change keeps them aside, under a key of their own.
+#[gpui::test]
+fn unreadable_saved_groups_are_kept_aside_before_a_change(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let saved = |cx: &mut TestAppContext, key: &'static str| w.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(key))).unwrap();
+    w.update(cx, |wb, _, cx| {
+        wb.persist.state.as_ref().expect("state").set(FOLDERS_KEY, "{oops").expect("saved");
+        cx.remove_global::<ProjectsOpen>();
+        wb.load_projects_state(cx);
+        wb.edit_folders(cx, |f| f.toggle_host(None));
+    })
+    .unwrap();
+    assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"), "the damaged value is kept");
+    assert!(saved(cx, FOLDERS_KEY).is_some_and(|v| Folders::parse(&v).is_some()), "and the change is saved");
+    // A later change does not replace what was kept aside with a readable value.
+    w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.toggle_host(None))).unwrap();
+    assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"));
+}
