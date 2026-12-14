@@ -109,7 +109,7 @@ impl Writer {
 
     /// Queue `bytes` and wait until they were written (and flushed), for as long as the connection keeps writing.
     pub(crate) fn send(&self, bytes: Vec<u8>) -> Result<(), SendError> {
-        let rx = self.enqueue(bytes, Some(Instant::now() + ROOM_TIMEOUT)).map_err(SendError::NotSent)?;
+        let (rx, _) = self.enqueue(bytes, Some(Instant::now() + ROOM_TIMEOUT)).map_err(SendError::NotSent)?;
         let mut seen = self.written.load(Ordering::Relaxed);
         loop {
             match rx.recv_timeout(self.stall) {
@@ -129,7 +129,7 @@ impl Writer {
     /// Wait at most `limit` for queue room and the write together. A frame already queued stays queued.
     pub(crate) fn send_within(&self, bytes: Vec<u8>, limit: Duration) -> io::Result<()> {
         let deadline = Instant::now() + limit;
-        let rx = self.enqueue(bytes, Some(deadline))?;
+        let (rx, _) = self.enqueue(bytes, Some(deadline))?;
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
     }
 
@@ -141,8 +141,7 @@ impl Writer {
 
     /// [`Self::post`], returning a mark for [`Self::written_through`].
     pub(crate) fn post_marked(&self, bytes: Vec<u8>) -> io::Result<u64> {
-        self.enqueue(bytes, None)?;
-        Ok(self.shared.state.locked().enqueued)
+        self.enqueue(bytes, None).map(|(_, mark)| mark)
     }
 
     /// Everything queued up to `mark` has been written.
@@ -172,7 +171,8 @@ impl Writer {
         self.shared.changed.notify_all();
     }
 
-    fn enqueue(&self, bytes: Vec<u8>, deadline: Option<Instant>) -> io::Result<mpsc::Receiver<io::Result<()>>> {
+    /// The frame's done channel and its mark (see `post_marked`).
+    fn enqueue(&self, bytes: Vec<u8>, deadline: Option<Instant>) -> io::Result<(mpsc::Receiver<io::Result<()>>, u64)> {
         let len = bytes.len();
         let mut st = self.shared.state.locked();
         loop {
@@ -198,10 +198,11 @@ impl Writer {
         let (tx, rx) = mpsc::channel();
         st.bytes += len;
         st.enqueued += len as u64;
+        let mark = st.enqueued;
         st.queue.push_back(Item { bytes, done: deadline.map(|_| tx) });
         drop(st);
         self.shared.changed.notify_all();
-        Ok(rx)
+        Ok((rx, mark))
     }
 }
 
