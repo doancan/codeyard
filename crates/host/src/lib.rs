@@ -582,13 +582,73 @@ struct Shared {
     call_limit_millis: AtomicU64,
     /// How long the last `Ping` took to be answered, in microseconds (0: not measured yet).
     round_trip_micros: AtomicU64,
+    /// Bytes read from and written to the connection so far: a link that moves bytes is alive even while a `Ping` reply
+    /// waits behind a big frame.
+    received: Arc<AtomicU64>,
+    sent: Arc<AtomicU64>,
 }
+
+/// A stream that counts the bytes it moves into `count`.
+struct Counted<S> {
+    inner: S,
+    count: Arc<AtomicU64>,
+}
+
+/// Largest piece written at once, so a big frame on a slow link shows its progress.
+const COUNTED_WRITE: usize = 64 * 1024;
+
+impl<S: Read> Read for Counted<S> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+impl<S: Write> Write for Counted<S> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(&buf[..buf.len().min(COUNTED_WRITE)])?;
+        self.count.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// What a `Ping` frame itself adds to the bytes written: a few bytes. More written during a probe means other frames went out.
+const PING_BYTES: u64 = 16;
 
 /// Heartbeat interval and how long a single probe waits.
 const HEARTBEAT_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 const HEARTBEAT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// The heartbeat's interval and probe deadline: tests shorten them with `CODEYARD_HEARTBEAT_MILLIS` (the interval; the deadline
+/// keeps its ratio to it).
+fn heartbeat_timing() -> (std::time::Duration, std::time::Duration) {
+    match std::env::var("CODEYARD_HEARTBEAT_MILLIS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|m| *m > 0) {
+        Some(every) => (std::time::Duration::from_millis(every), std::time::Duration::from_millis(every * 4 / 3)),
+        None => (HEARTBEAT_EVERY, HEARTBEAT_DEADLINE),
+    }
+}
+
 impl Shared {
+    /// Bytes received and sent so far, to tell later whether the link moved anything since.
+    fn traffic(&self) -> (u64, u64) {
+        (self.received.load(Ordering::Relaxed), self.sent.load(Ordering::Relaxed))
+    }
+
+    /// The link moved data since `before` (other than a probe's own `Ping`): it is busy, not dead.
+    fn moved_since(&self, before: (u64, u64)) -> bool {
+        let (received, sent) = self.traffic();
+        received > before.0 || sent > before.1 + PING_BYTES
+    }
+
+    /// The reader of a new connection, counting what it reads.
+    fn counted_reader(&self, r: BufReader<Box<dyn Read + Send>>) -> BufReader<Box<dyn Read + Send>> {
+        BufReader::new(Box::new(Counted { inner: r, count: self.received.clone() }))
+    }
+
     /// Send `Ping` to the agent; `false` if `Done` doesn't arrive within `limit`.
     fn ping(&self, limit: std::time::Duration) -> bool {
         let id = loop {
@@ -744,6 +804,8 @@ impl Shared {
     }
 
     fn set_writer(&self, w: BufWriter<Box<dyn Write + Send>>) -> std::io::Result<()> {
+        let inner = w.into_inner().map_err(std::io::IntoInnerError::into_error)?;
+        let w: BufWriter<Box<dyn Write + Send>> = BufWriter::new(Box::new(Counted { inner, count: self.sent.clone() }));
         let old = self.writer.locked().replace(Arc::new(outbox::Writer::start(w)?));
         old.inspect(|o| o.close());
         Ok(())
@@ -1066,12 +1128,20 @@ impl RemoteHost {
         let reader_shared = shared.clone();
         std::thread::Builder::new()
             .name("host-reader".into())
-            .spawn(move || reader_loop(reader_shared, reader, connector.map(|connector| Reconnect { connector, ssh_identity }), session))
+            .spawn(move || {
+                reader_loop(
+                    reader_shared.clone(),
+                    reader_shared.counted_reader(reader),
+                    connector.map(|connector| Reconnect { connector, ssh_identity }),
+                    session,
+                )
+            })
             .map_err(|e| HostError::Disconnected(e.to_string()))?;
         // Liveness probe on reconnectable (i.e. real, remote) connections: two misses in a row drop it
         // and reconnecting starts. Skipped while already down or reconnecting.
         if reconnects {
             let weak = Arc::downgrade(&shared);
+            let (every, deadline) = heartbeat_timing();
             std::thread::Builder::new()
                 .name("host-heartbeat".into())
                 .spawn(move || {
@@ -1080,7 +1150,7 @@ impl RemoteHost {
                     loop {
                         // The first probe is at once: it is what the first round trip is measured by.
                         if !std::mem::take(&mut first) {
-                            std::thread::sleep(HEARTBEAT_EVERY);
+                            std::thread::sleep(every);
                         }
                         let Some(shared) = weak.upgrade() else { return };
                         if shared.closing.load(Ordering::Relaxed) {
@@ -1090,7 +1160,9 @@ impl RemoteHost {
                             misses = 0;
                             continue;
                         }
-                        if shared.ping(HEARTBEAT_DEADLINE) {
+                        let before = shared.traffic();
+                        // Not answered in time, but the link moved data meanwhile: the reply waits behind a big frame.
+                        if shared.ping(deadline) || shared.moved_since(before) {
                             misses = 0;
                         } else {
                             misses += 1;
@@ -1245,7 +1317,7 @@ fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>,
                         let _ = shared.post(0, &Request::Watch { paths });
                     }
                     shared.emit(ConnStatus::Connected { resumed: info.resumed });
-                    reader = r;
+                    reader = shared.counted_reader(r);
                     break;
                 }
                 Err(e) => {

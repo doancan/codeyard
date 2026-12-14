@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - SSH: a server whose shell prints something at startup (an `echo` in `~/.zshenv` or `~/.bashrc`, a welcome line, an `nvm` notice) no longer fails to connect with "frame too large".
+- SSH: a big download or upload on a slow connection no longer makes Codeyard think the server stopped answering and drop the connection in the middle of the transfer.
 
 ## [0.15.1] - 2026-12-11
 
