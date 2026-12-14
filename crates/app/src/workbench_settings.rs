@@ -683,8 +683,9 @@ impl Workbench {
                 }
             }
             Err(e) => {
-                let retry = Self::write_setting_retry(&spath, key, &value);
-                self.report_settings_file_failed(&spath, &e, Verb::Write, Some(retry));
+                // A file refused for what is in it stays refused until it is edited: it is shown instead of offering to try again.
+                let retry = (e.kind() != std::io::ErrorKind::InvalidData).then(|| Self::write_setting_retry(&spath, key, &value));
+                self.report_settings_file_failed(&spath, &e, Verb::Write, retry);
             }
         }
         cx.notify();
