@@ -65,6 +65,10 @@ struct State {
     queue: VecDeque<Item>,
     /// Queued bytes plus the frame the thread is writing right now.
     bytes: usize,
+    /// Bytes of all frames ever queued, and of those written whole: a frame is out once `written` reaches the `enqueued`
+    /// it was given (`post_marked`).
+    enqueued: u64,
+    written: u64,
     closed: bool,
     /// The first write error: everything queued behind it is failed with it and nothing new is accepted.
     failed: Option<io::ErrorKind>,
@@ -135,6 +139,17 @@ impl Writer {
         self.enqueue(bytes, None).map(drop)
     }
 
+    /// [`Self::post`], returning a mark for [`Self::written_through`].
+    pub(crate) fn post_marked(&self, bytes: Vec<u8>) -> io::Result<u64> {
+        self.enqueue(bytes, None)?;
+        Ok(self.shared.state.locked().enqueued)
+    }
+
+    /// Everything queued up to `mark` has been written.
+    pub(crate) fn written_through(&self, mark: u64) -> bool {
+        self.shared.state.locked().written >= mark
+    }
+
     /// Stop accepting frames; the thread writes what is queued and exits.
     pub(crate) fn close(&self) {
         self.shared.state.locked().closed = true;
@@ -182,6 +197,7 @@ impl Writer {
         }
         let (tx, rx) = mpsc::channel();
         st.bytes += len;
+        st.enqueued += len as u64;
         st.queue.push_back(Item { bytes, done: deadline.map(|_| tx) });
         drop(st);
         self.shared.changed.notify_all();
@@ -227,6 +243,7 @@ fn write_queue(shared: &Shared, mut w: BufWriter<Box<dyn Write + Send>>) {
         st.bytes -= item.bytes.len();
         match written {
             Ok(()) => {
+                st.written += item.bytes.len() as u64;
                 if let Some(done) = item.done {
                     let _ = done.send(Ok(()));
                 }

@@ -586,6 +586,8 @@ struct Shared {
     /// waits behind a big frame.
     received: Arc<AtomicU64>,
     sent: Arc<AtomicU64>,
+    /// The outbox mark of the last `Ping`: once it is written, only bytes coming back show the agent is alive.
+    ping_mark: AtomicU64,
 }
 
 /// A stream that counts the bytes it moves into `count`.
@@ -601,9 +603,6 @@ impl<S: Read> Read for Counted<S> {
         Ok(n)
     }
 }
-
-/// What a `Ping` frame itself adds to the bytes written: a few bytes. More written during a probe means other frames went out.
-const PING_BYTES: u64 = 16;
 
 /// Heartbeat interval and how long a single probe waits.
 const HEARTBEAT_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
@@ -624,10 +623,13 @@ impl Shared {
         (self.received.load(Ordering::Relaxed), self.sent.load(Ordering::Relaxed))
     }
 
-    /// The link moved data since `before` (other than a probe's own `Ping`): it is busy, not dead.
+    /// The link is busy, not dead, since `before`: bytes came back, or the frames queued ahead of the last `Ping` are still
+    /// going out (it waits behind them). What is written after the `Ping` went out proves nothing: a frozen agent's ssh
+    /// takes it in all the same.
     fn moved_since(&self, before: (u64, u64)) -> bool {
         let (received, sent) = self.traffic();
-        received > before.0 || sent > before.1 + PING_BYTES
+        let ping_out = self.writer().is_ok_and(|w| w.written_through(self.ping_mark.load(Ordering::Relaxed)));
+        received > before.0 || (sent > before.1 && !ping_out)
     }
 
     /// The reader of a new connection, counting what it reads.
@@ -646,9 +648,12 @@ impl Shared {
         let (tx, rx) = mpsc::channel();
         self.waiters.locked().insert(id, Waiter::Once(tx));
         // Queued, not awaited: a write stuck behind a dead link is what the missed reply below reports.
-        if self.post(id, &Request::Ping).is_err() {
-            self.waiters.locked().remove(&id);
-            return false;
+        match self.writer().and_then(|w| w.post_marked(Self::encode(id, &Request::Ping)?)) {
+            Ok(mark) => self.ping_mark.store(mark, Ordering::Relaxed),
+            Err(_) => {
+                self.waiters.locked().remove(&id);
+                return false;
+            }
         }
         let sent = std::time::Instant::now();
         let ok = rx.recv_timeout(limit).is_ok();

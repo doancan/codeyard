@@ -958,7 +958,8 @@ fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
     assert!(host.shared.child.locked().is_some(), "the busy connection was dropped as unresponsive");
 }
 
-/// An agent that stops answering (no byte comes back) is still dropped by the heartbeat.
+/// An agent that stops answering (no byte comes back) is still dropped by the heartbeat, also while the user keeps typing:
+/// what this side writes into the connection says nothing about whether the agent is alive.
 #[cfg(unix)]
 #[test]
 fn the_heartbeat_drops_a_connection_that_stays_silent() {
@@ -974,9 +975,10 @@ fn the_heartbeat_drops_a_connection_that_stays_silent() {
             let info =
                 HostInfo { version: proto::VERSION, os: "test".into(), arch: "test".into(), home: "/".into(), hostname: "frozen".into(), resumed: false };
             proto::write_frame(&mut resp_w, &Frame { id: hello.id, body: Response::Hello(info) }).unwrap();
-            // Frozen: reads nothing more, answers nothing, keeps the pipes open until the test ends.
+            // Frozen: answers nothing more. What arrives is taken in (as ssh's buffers would) but never acted on.
+            std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Request>(&mut req) {});
             let _ = stopped.lock().unwrap().recv();
-            drop((req, resp_w));
+            drop(resp_w);
         });
         let ssh = Command::new("sleep").arg("60").spawn().unwrap();
         Ok(Transport { child: Some(ssh), ..Transport::pipes(Box::new(resp_r), Box::new(req_w)) })
@@ -989,6 +991,7 @@ fn the_heartbeat_drops_a_connection_that_stays_silent() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while host.shared.child.locked().is_some() {
         assert!(std::time::Instant::now() < deadline, "a silent agent must be dropped");
+        host.pty_input(1, b"typing".to_vec());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     drop(stop);
