@@ -417,14 +417,15 @@ impl Workbench {
         )
     }
 
-    /// Draws the window again at the running signs' next step (`ui::SPINNER_STEP`), once however many turn; nothing with reduced
+    /// Draws the window again at the running signs' next step (`ui::until_next_spinner_step`), once however many turn; nothing with reduced
     /// motion, where they stand still. Asked again by each drawing that shows one, so it stops with the last.
     fn turn_rail_spinners(&mut self, cx: &mut Context<Self>) {
         if self.chrome.rail.spin.is_some() || crate::system_prefs::reduce_motion(cx) {
             return;
         }
+        let wait = ui::until_next_spinner_step(cx);
         self.chrome.rail.spin = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ui::SPINNER_STEP).await;
+            cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
                 this.chrome.rail.spin = None;
                 cx.notify();

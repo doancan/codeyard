@@ -2664,7 +2664,7 @@ fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
     assert_eq!(sign(&mut visual, idle), None, "nothing turns in an idle row");
 }
 
-/// A turning ring draws its window again at its own steps (`ui::SPINNER_STEP`), not at every frame of the display, since each
+/// A turning ring draws its window again at its own steps (`ui::until_next_spinner_step`), not at every frame of the display, since each
 /// redraw draws the whole window; with reduced motion, or once nothing runs, it asks for no redraw at all.
 #[gpui::test]
 fn a_turning_ring_redraws_its_window_only_at_its_steps(cx: &mut TestAppContext) {
