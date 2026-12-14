@@ -872,6 +872,11 @@ type Handshake = (HostInfo, BufReader<Box<dyn Read + Send>>, BufWriter<Box<dyn W
 /// never answers.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// [`HANDSHAKE_TIMEOUT`]; tests shorten it with `CODEYARD_HANDSHAKE_TIMEOUT_SECS`.
+fn handshake_timeout() -> std::time::Duration {
+    std::env::var("CODEYARD_HANDSHAKE_TIMEOUT_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(HANDSHAKE_TIMEOUT, std::time::Duration::from_secs)
+}
+
 /// Handshake on a new connection: (info, reader, writer). On failure the child is killed and reaped so failed
 /// attempts don't leave zombie ssh processes.
 fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
@@ -894,9 +899,10 @@ fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
             };
             let _ = tx.send((r, frame));
         });
-        let (r, frame) = match rx.recv_timeout(HANDSHAKE_TIMEOUT) {
+        let limit = handshake_timeout();
+        let (r, frame) = match rx.recv_timeout(limit) {
             Ok(v) => v,
-            Err(_) => return Err(disconnected(format!("the agent did not answer within {} seconds", HANDSHAKE_TIMEOUT.as_secs()))),
+            Err(_) => return Err(disconnected(format!("the agent did not answer within {} seconds", limit.as_secs()))),
         };
         match frame {
             Ok(Some(Frame { body: Response::Hello(info), .. })) => Ok((info, r)),

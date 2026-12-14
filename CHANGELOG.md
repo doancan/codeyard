@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSH: a save, rename, delete or new file or folder that the server did not confirm in time (or whose answer was lost with the connection) is no longer reported as failed: Codeyard says the change may have been made and to check the files before retrying, and a batch stops there.
 - Starting a task, and any request to a server or to the terminal daemon that stopped reading, no longer waits for ever: a task start gives up like any other request, and a connection that sends nothing for a minute is given up on (an SSH connection then reconnects).
 - Terminals: with a long data folder path, reaching the terminal daemon no longer briefly changes Codeyard's working folder, so a program started at the same moment no longer starts in the wrong folder.
+- Terminals: when the terminal daemon takes a connection but does not answer, Codeyard now closes that connection after giving up instead of leaving it open.
 
 ## [0.15.1] - 2026-12-11
 
