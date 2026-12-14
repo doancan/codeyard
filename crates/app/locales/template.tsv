@@ -5269,6 +5269,7 @@ the file changed; try again
 the file is gone (deleted or moved); following continues if it comes back	
 the file is no longer readable (permission denied)	
 the file is not UTF-8 text	
+the file is not a JSON array, so it was left unchanged	
 the file is not a JSON object, so it was left unchanged	
 the file is too large	
 the folder cannot be read on the left	

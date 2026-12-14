@@ -3741,6 +3741,22 @@ fn import_vscode_leaves_an_unreadable_settings_or_keybindings_file_alone(cx: &mu
     assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "{}\n", "nothing is imported when either file cannot be read");
 }
 
+/// A keybindings file that is not an array stops the import before anything is written, settings included.
+#[gpui::test]
+fn import_vscode_writes_nothing_when_the_keybindings_file_is_refused(cx: &mut TestAppContext) {
+    let cfg = config_dir("vsimport-refused");
+    let vs = cfg.join("vscode-user");
+    std::fs::create_dir_all(&vs).unwrap();
+    std::fs::write(vs.join("settings.json"), r#"{ "editor.fontSize": 16 }"#).unwrap();
+    std::fs::write(vs.join("keybindings.json"), r#"[ { "key": "f5", "command": "workbench.action.debug.start" } ]"#).unwrap();
+    let (wb, cx) = setup_with_config(cx, &cfg);
+    std::fs::write(cfg.join("settings.jsonc"), "{}\n").unwrap();
+    std::fs::write(cfg.join("keybindings.jsonc"), "{ \"mine\": true }\n").unwrap();
+    assert!(wb.update_in(cx, |wb, _, _| wb.import_vscode_from(&vs)).is_err(), "the import stops");
+    assert_eq!(std::fs::read_to_string(cfg.join("keybindings.jsonc")).unwrap(), "{ \"mine\": true }\n");
+    assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "{}\n", "settings are not imported either");
+}
+
 #[gpui::test]
 fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("codeyard-e2e-large-{}", std::process::id()));

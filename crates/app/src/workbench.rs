@@ -1595,6 +1595,19 @@ impl Workbench {
         // Both are read before either is written, so the import stops with nothing changed.
         let our_settings = vs_settings.is_some().then(|| read_ours(&spath, settings::TEMPLATE)).transpose()?;
         let our_keys = vs_keys.is_some().then(|| read_ours(&kpath, settings::KEYBINDINGS_TEMPLATE)).transpose()?;
+        // Both are checked before anything is written (the theme included): a refused file leaves nothing half-imported.
+        let keys = match (vs_keys, our_keys) {
+            (Some(vs), Some(ours)) => {
+                let (entries, skipped) = crate::vscode::convert_keybindings(&vs);
+                let merged = crate::vscode::merge_keybindings(&ours, &entries).map_err(|e| format!("{}: {e}", kpath.display()))?;
+                Some((merged, entries.len(), skipped))
+            }
+            _ => None,
+        };
+        if let Some(text) = &our_settings {
+            // The theme decides the values written below; whether the file takes values at all is known now (the result is dropped).
+            settings::set_value_in(text, "workbench.colorTheme", &serde_json::Value::Null).map_err(|e| format!("{}: {e}", spath.display()))?;
+        }
         let mut notes = Vec::new();
         let mut n_settings = 0;
         let mut skipped_settings = 0;
@@ -1624,10 +1637,9 @@ impl Workbench {
         }
         let mut n_keys = 0;
         let mut skipped_keys = 0;
-        if let (Some(vs), Some(ours)) = (vs_keys, our_keys) {
-            let (entries, skipped) = crate::vscode::convert_keybindings(&vs);
-            crate::fsutil::write_atomic(&kpath, crate::vscode::merge_keybindings(&ours, &entries)).map_err(|e| format!("{}: {e}", kpath.display()))?;
-            n_keys = entries.len();
+        if let Some((merged, n, skipped)) = keys {
+            crate::fsutil::write_atomic(&kpath, merged).map_err(|e| format!("{}: {e}", kpath.display()))?;
+            n_keys = n;
             skipped_keys = skipped;
         }
         let mut msg = crate::i18n::tf(
