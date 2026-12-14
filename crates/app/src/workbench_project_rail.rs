@@ -407,7 +407,8 @@ pub(super) fn arrange(projects: &[Project], folders: &Folders) -> Vec<Line> {
     lines
 }
 
-/// `projects` in the order the list shows them (`arrange`), each with its folder.
+/// `projects` in the order the list shows them (`arrange`), each with its folder (the lists draw from `ordered_lines`).
+#[cfg(test)]
 pub(super) fn ordered(projects: Vec<Project>, folders: &Folders) -> Vec<Project> {
     ordered_lines(projects, folders).0
 }
