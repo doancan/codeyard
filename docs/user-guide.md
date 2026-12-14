@@ -2330,10 +2330,14 @@ Terminal, Run Task…, Configure Tasks…, Select Default Profile… and *Config
 filtered to the terminal. The corner-arrows button on the right maximizes the panel (or restores its size) and stays highlighted while the panel is maximized; moving a maximized panel to
 the bottom or the right restores its size.
 
-**Terminal list.** With two or more terminals a list appears beside them:
+**Terminal tabs.** With two or more terminals a strip of tabs runs across the top of the terminal area, one strip over
+both halves of a split:
 
-- Drag its left edge to resize it; the width is remembered.
-- Bars beside a terminal's glyph move while a command runs in it. A red dot means its last command failed (one you stopped with Ctrl+C is not a failure).
+- The tab in front is joined to the terminal below it, like a folder tab; the others sit flat on the strip. The close
+  button shows on the tab in front and on the tab under the pointer.
+- A dot beside a tab's glyph shows while a command runs in it (accent). A red dot means its last command failed (one you
+  stopped with Ctrl+C is not a failure). When several apply, the dot shows the most urgent: waiting for you, then
+  failed, then finished, then running.
 - A command that ran for three seconds or more and finished while its terminal was out of sight leaves a green (success)
   or red (failure) dot until you open that terminal. One that ran for ten seconds or more also shows a notice with the
   command and its result, and flashes the taskbar button when the window is in the background.
@@ -2341,7 +2345,12 @@ the bottom or the right restores its size.
   answer) leaves a yellow dot, and the Terminal tab counts such terminals while they are out of sight. A message it sent
   shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn the notice
   and the flashing off with `terminal.notifications`; the yellow dot and the project's bell still show.
-- Hover a row for its folder and what it runs. Double-click renames it, middle-click closes it.
+- Hover a tab for its folder and what it runs. Double-click renames it, middle-click closes it, right-click opens the
+  terminal menu (Split, Move into Editor Area, Rename, Change Color, Kill and the rest).
+- Drag a tab to reorder the strip (a line shows where it lands), or use **Terminal: Move Terminal Left / Right**.
+- Tabs never shrink below a readable width. When they do not fit, the strip scrolls sideways (wheel or trackpad), the tab
+  you switch to scrolls into view, and a **+N** button at the end lists every terminal. Its dot is the most urgent one
+  among the tabs out of sight: waiting for you, then failed, then finished, then running.
 - Split terminals stay together: picking either one shows both, and picking another terminal and coming back brings the
   pair back. ⇧⌘] / ⇧⌘[ (Ctrl+Shift+] / [) go to the next / previous terminal.
 
@@ -2361,9 +2370,8 @@ the bottom or the right restores its size.
   `workbench.panel.openFromMaximized` decides: `half` (default) shrinks the panel to half of the space, `restore` gives it
   the size it had before it was maximized, and `tab` moves the terminal into a tab of the editor area, with the new tab
   beside it.
-- With several terminals the list on the right reorders by dragging a row (the line shows where it lands) or with
-  **Terminal: Move Terminal Up / Down**; right-clicking a row opens the terminal menu (Split, Move into Editor Area, Rename,
-  Change Color, Kill and the rest). The running indicator is a still dot.
+- With several terminals the tab strip reorders by dragging a tab or with **Terminal: Move Terminal Left / Right**; see
+  *Terminal tabs* above. The running indicator is a still dot.
 
 ## Agents
 

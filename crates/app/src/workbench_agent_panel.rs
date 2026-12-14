@@ -824,7 +824,7 @@ impl Workbench {
         state.message = None;
         state.running = Some(Running { _lock: lock, _observer: observer, _history: history, conversation, known_sessions, antigravity });
         state.terminal = Some(terminal.clone());
-        // In the panel's terminal list like any other, named after the agent and its account.
+        // Among the panel's terminal tabs like any other, named after the agent and its account.
         terminal.update(cx, |t, _| t.set_fixed_title(agent_title(provider, profile)));
         // A restart's agent takes its saved place, and leaves the panel, its tab and the focus as they were.
         if let Some(slot) = revival.map(|r| r.slot) {

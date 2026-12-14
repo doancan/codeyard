@@ -80,7 +80,7 @@ impl Workbench {
             self.select_terminal(ix, window, cx);
         }
         let provider = self.chrome.agents.provider.label();
-        self.notify(NoticeSource::Terminal, Notice::Info(tf("{} already runs in this project; it is in the terminal list.", &[&provider]).into()));
+        self.notify(NoticeSource::Terminal, Notice::Info(tf("{} already runs in this project; it is among the terminal tabs.", &[&provider]).into()));
         cx.notify();
     }
 

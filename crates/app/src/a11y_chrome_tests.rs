@@ -140,9 +140,11 @@ fn tabs_breadcrumbs_and_other_groups(cx: &mut TestAppContext) {
     assert_eq!(focused, first, "the first group has the focus");
 }
 
-/// The panel's buttons (the first terminal opens maximized, so the size button offers to restore): New Terminal adds one, which is listed under "Terminals" with its Kill button.
+/// The panel's buttons (the first terminal opens maximized, so the size button offers to restore): New Terminal adds one,
+/// which is a tab of the strip under "Terminals" with its Kill button; the tab in front is the selected one and pressing
+/// another brings it to the front.
 #[gpui::test]
-fn panel_buttons_and_the_terminal_list(cx: &mut TestAppContext) {
+fn panel_buttons_and_the_terminal_tabs(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let (wb, cx) = setup(cx);
     wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
@@ -153,11 +155,58 @@ fn panel_buttons_and_the_terminal_list(cx: &mut TestAppContext) {
     press(&wb, cx, &snap, new);
     assert_eq!(wb.read_with(cx, |wb, _| wb.terminals.len()), 2);
     let snap = snapshot(&wb, cx);
-    let terms = snap.to_tree().nodes.into_iter().find(|(_, n)| n.role() == Role::Group && n.label() == Some("Terminals")).expect("the terminal list");
-    assert!(terms.1.children().len() >= 4, "two terminals, each with Kill");
+    let nodes = snap.to_tree().nodes;
+    let terms = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label() == Some("Terminals")).expect("the terminal strip");
+    let tabs: Vec<&(NodeId, Node)> =
+        terms.1.children().iter().filter_map(|id| nodes.iter().find(|(n, _)| n == id)).filter(|(_, n)| n.role() == Role::Tab).collect();
+    assert_eq!(tabs.len(), 2, "a tab per terminal");
+    let selected: Vec<Option<bool>> = tabs.iter().map(|(_, n)| n.is_selected()).collect();
+    assert_eq!(selected, [Some(false), Some(true)], "the newest terminal is in front");
+    assert_eq!(terms.1.children().iter().filter(|id| nodes.iter().any(|(n, node)| n == *id && node.role() == Role::Button)).count(), 2, "each with Kill");
     for name in ["Split Terminal", "Kill Terminal", "Restore Panel Size", "Hide Panel (⌘J)"] {
         assert!(find(&snap, Role::Button, name).is_some(), "{name}");
     }
+    let first = tabs[0].0;
+    hit(&snap, first);
+    press(&wb, cx, &snap, first);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.active_terminal), 0, "pressing a tab selects its terminal");
+}
+
+/// More terminals than the strip shows: a "+N" button counts those out of sight and lists every terminal; choosing one
+/// brings it to the front.
+#[gpui::test]
+fn the_strip_lists_the_terminals_it_cannot_show(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(600.)));
+    wb.update_in(cx, |wb, window, cx| {
+        for _ in 0..8 {
+            wb.new_terminal(&NewTerminal, window, cx);
+        }
+        wb.select_terminal_for_test(0, window, cx);
+    });
+    cx.run_until_parked();
+    let snap = snapshot(&wb, cx);
+    let (more, node) = snap
+        .to_tree()
+        .nodes
+        .into_iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.ends_with("more terminals")))
+        .expect("the +N button");
+    let hidden: usize = node.label().unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!((1..8).contains(&hidden), "some terminals are out of sight, not all: {hidden}");
+    hit(&snap, more);
+    press(&wb, cx, &snap, more);
+    let labels = wb.read_with(cx, |wb, cx| wb.menu_labels(cx)).expect("the menu of all terminals");
+    assert_eq!(labels.len(), 8, "every terminal is listed: {labels:?}");
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.menu.as_ref().map(|m| m.menu.read(cx).items()[0].checked)), Some(Some(true)), "the one in front is ticked");
+    wb.update(cx, |wb, cx| {
+        let menu = wb.menu.as_ref().expect("open").menu.clone();
+        menu.update(cx, |_, cx| cx.emit(crate::menu::MenuEvent::Select(7)));
+    });
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.active_terminal), 7, "the chosen terminal is in front");
+    assert!(!wb.read_with(cx, |wb, _| wb.strip_hidden_for_test()).contains(&7), "and scrolled into view");
 }
 
 /// The error card's Close button clears it.
@@ -203,4 +252,18 @@ fn the_configuration_selector_and_a_breakpoints_place(cx: &mut TestAppContext) {
     press(&wb, cx, &snap, chooser.0);
     assert!(wb.read_with(cx, |wb, _| wb.menu.is_some()), "the menu opened");
     assert!(snapshot(&wb, cx).to_tree().nodes.iter().any(|(_, n)| n.role() == Role::Menu), "its menu is open");
+}
+
+/// Each new terminal comes to the front in view, also when it is the one that makes the strip overflow (the +N button
+/// then takes room from the strip).
+#[gpui::test]
+fn a_new_terminal_is_in_view_when_the_strip_starts_to_overflow(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(600.)));
+    for n in 1..=9 {
+        wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
+        cx.run_until_parked();
+        let (active, hidden) = wb.read_with(cx, |wb, _| (wb.active_terminal, wb.strip_hidden_for_test()));
+        assert!(!hidden.contains(&active), "terminal {n}: the new one is out of sight ({hidden:?})");
+    }
 }

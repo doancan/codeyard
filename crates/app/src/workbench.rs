@@ -666,17 +666,6 @@ const SYMBOL_HINT: &str = "Type to search symbols in the workspace";
 /// Minimum height of the bottom panel.
 const PANEL_MIN: f32 = 120.;
 
-/// Terminal list: default, narrowest and widest width, and the room always left to the terminals beside it.
-const TERM_LIST_W: f32 = 220.;
-const TERM_LIST_MIN: f32 = 120.;
-const TERM_LIST_MAX: f32 = 480.;
-const TERM_LIST_ROOM: f32 = 200.;
-
-/// Width of the terminal list for a drag that asks for `want` in a panel `panel` wide.
-fn term_list_width(want: f32, panel: f32) -> f32 {
-    want.clamp(TERM_LIST_MIN, TERM_LIST_MAX.min(panel - TERM_LIST_ROOM).max(TERM_LIST_MIN))
-}
-
 /// Quick open lists at most this many files.
 const FILE_LIMIT: u32 = 100_000;
 
@@ -1321,12 +1310,6 @@ impl Workbench {
             .and_then(|v| views_glue::parse_secondary(&v).first().copied())
             .filter(|v| in_secondary.contains(v));
         let panel_w = state.as_ref().and_then(|s| s.get("panel_w")).and_then(|v| v.parse::<f32>().ok()).unwrap_or(480.).max(PANEL_MIN * 2.);
-        let term_list_w = state
-            .as_ref()
-            .and_then(|s| s.get("terminal_list_w"))
-            .and_then(|v| v.parse::<f32>().ok())
-            .unwrap_or(TERM_LIST_W)
-            .clamp(TERM_LIST_MIN, TERM_LIST_MAX);
         let mut wb = Workbench {
             watched: Vec::new(),
             fs_task: None,
@@ -1444,8 +1427,9 @@ impl Workbench {
                 panel_anim: None,
                 panel_area: None,
                 resizing_panel: false,
-                term_list_w,
-                resizing_term_list: false,
+                term_strip: gpui::ScrollHandle::new(),
+                term_strip_revealed: None,
+                term_strip_reveal: Default::default(),
                 resizing_split: false,
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
@@ -1872,23 +1856,24 @@ impl Workbench {
                     Bottom::Ports => d.child(self.ports_view(p, cx)),
                     Bottom::ExtView => d.child(self.ext_view_in(ext_manifest::ViewLocation::Bottom, p, cx)),
                     Bottom::Terminal => {
-                        // Several terminals: their list on the right.
-                        let list = self.terminal_list(p, cx);
+                        // Several terminals: their tabs in a strip over them (over both halves of a split).
+                        let strip = self.terminal_strip(p, cx);
                         let panes = match (self.shown_split(), self.terminals.get(self.active_terminal).cloned()) {
                             (Some((left, right)), _) => vec![left, right],
                             (None, active) => active.into_iter().collect(),
                         };
-                        d.child(div().flex_1().min_w_0().min_h_0().flex().children(panes.into_iter().enumerate().map(|(i, t)| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .when(i > 0, |d| d.child(div().w(px(1.)).h_full().flex_none().bg(c(p.border))))
-                                // A little room around the text, so it does not sit on the panel's edges.
-                                .child(div().flex_1().min_w_0().min_h_0().pt(px(theme::SPACE[2])).pl(px(theme::SPACE[4])).child(t))
-                        })))
-                        .children(list)
+                        d.child(div().flex_1().min_w_0().min_h_0().flex().flex_col().children(strip).child(div().flex_1().min_w_0().min_h_0().flex().children(
+                            panes.into_iter().enumerate().map(|(i, t)| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .flex()
+                                    .when(i > 0, |d| d.child(div().w(px(1.)).h_full().flex_none().bg(c(p.border))))
+                                    // A little room around the text, so it does not sit on the panel's edges.
+                                    .child(div().flex_1().min_w_0().min_h_0().pt(px(theme::SPACE[2])).pl(px(theme::SPACE[4])).child(t))
+                            }),
+                        )))
                     }
                 }
             }))

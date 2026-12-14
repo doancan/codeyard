@@ -2310,8 +2310,8 @@ Move Line Down
 Move Line Up	
 Move Panel Right	
 Move Panel to Bottom	
-Move Terminal Down	
-Move Terminal Up	
+Move Terminal Left	
+Move Terminal Right	
 Move Terminal into Editor Area	
 Move Up	
 Move deleted local files to the Trash	
@@ -4078,8 +4078,8 @@ Terminal: Go to Previous Command
 Terminal: Kill All Terminals	
 Terminal: Kill Other Terminals	
 Terminal: Move Terminal Back to Panel	
-Terminal: Move Terminal Down	
-Terminal: Move Terminal Up	
+Terminal: Move Terminal Left	
+Terminal: Move Terminal Right	
 Terminal: Move Terminal into Editor Area	
 Terminal: Move Terminal into New Window	
 Terminal: Move Terminals Back to Panel	
@@ -5480,15 +5480,19 @@ your words
 {1} has no feature named {0}	
 {{$processEnv}} needs a name	
 {} (Enter)	
+{} (asks for you)	
 {} (curl exit {})	
 {} (cut at 5 MB)	
 {} (diff)	
 {} (empty removes the setting)	
 {} (exited)	
+{} (failed)	
+{} (finished)	
 {} (managed)	
 {} (modified)	
 {} (not verified by a registry)	
 {} (previous settings kept)	
+{} (running)	
 {} (saved {}) ↔ editor	
 {} (selection) ↔ Clipboard	
 {} (terminal)	
@@ -5506,7 +5510,7 @@ your words
 {} address	
 {} already exists and is not a folder.	
 {} already exists. Choose another name.	
-{} already runs in this project; it is in the terminal list.	
+{} already runs in this project; it is among the terminal tabs.	
 {} bookmark|{} bookmarks	
 {} bytes of output were lost while no window was attached	
 {} cannot be negated	
@@ -5628,6 +5632,7 @@ your words
 {} more entry that the comparison hides (ignored by .gitignore or the compare settings) goes too.|{} more entries that the comparison hides (ignored by .gitignore or the compare settings) go too.	
 {} more files. Double-click the commit to see them all.	
 {} more ports are not listed here	
+{} more terminal|{} more terminals	
 {} ms	
 {} needs a file operation that is not selected.	
 {} needs you	

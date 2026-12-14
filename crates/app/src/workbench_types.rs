@@ -453,6 +453,8 @@ pub(super) enum InputPurpose {
 
 #[derive(Clone, Copy)]
 pub(super) enum MenuCmd {
+    /// The terminal strip's +N menu: bring this terminal to the front.
+    SelectTerminal(gpui::EntityId),
     AgentProvider(super::claude_store::Provider),
     /// The New Terminal menu: a new session of this agent.
     AgentNew(super::claude_store::Provider),

@@ -424,6 +424,7 @@ impl Workbench {
             }
             MenuCmd::OpenTerminal => self.new_terminal_in(Some(dir), window, cx),
             MenuCmd::TerminalLaunch(ix) => self.launch_from_menu(ix, window, cx),
+            MenuCmd::SelectTerminal(id) => self.select_terminal_by_id(id, window, cx),
             MenuCmd::SavedCommand(ix) => self.run_saved_command(ix, window, cx),
             MenuCmd::SaveCommand => self.save_terminal_command(&SaveTerminalCommand, window, cx),
             MenuCmd::AgentProvider(provider) => self.select_agent_provider(provider, cx),
