@@ -85,14 +85,14 @@ pub struct Pty {
     child: Child,
     /// Keyboard input is written on a separate thread: a full terminal (e.g. a big paste into a stopped shell) must not block the dispatch
     /// thread and the `ptys` lock.
-    input: std::sync::mpsc::SyncSender<Vec<u8>>,
+    input: Input,
 }
 
 #[cfg(windows)]
 pub struct Pty {
     master: std::sync::Arc<std::sync::Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>>,
     /// Keyboard input is written on a separate thread (see unix `Pty::input`).
-    input: std::sync::mpsc::SyncSender<Vec<u8>>,
+    input: Input,
     child: std::sync::Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
 }
 
@@ -172,7 +172,7 @@ mod windows {
                 }
             }
         });
-        Ok((Pty { master, input: tx, child }, reader))
+        Ok((Pty { master, input: Input::new(tx), child }, reader))
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {
@@ -297,7 +297,7 @@ mod imp {
                 }
             }
         });
-        Ok((Pty { master, child, input: tx }, reader))
+        Ok((Pty { master, child, input: Input::new(tx) }, reader))
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {
@@ -321,23 +321,41 @@ pub fn spawn(cols: u16, rows: u16, cwd: Option<&str>, shell: Option<&str>) -> io
 }
 
 /// The terminal's input queue, to write to without holding the table of terminals.
-pub struct Input(std::sync::mpsc::SyncSender<Vec<u8>>);
+#[derive(Clone)]
+pub struct Input {
+    queue: std::sync::mpsc::SyncSender<Vec<u8>>,
+    /// A wait for room has timed out and the program has not read since: input is refused at once until it does.
+    stuck: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl Input {
+    pub(crate) fn new(queue: std::sync::mpsc::SyncSender<Vec<u8>>) -> Self {
+        Input { queue, stuck: std::sync::Arc::default() }
+    }
+
     /// Queue `data`; while the queue (512 chunks) is full, wait up to `limit` for the program to read. `TimedOut` if it did
-    /// not: the input is not queued.
+    /// not; after that `WouldBlock` at once until the program reads again. Refused input is not queued.
     pub fn write_within(&self, data: Vec<u8>, limit: std::time::Duration) -> io::Result<()> {
+        use std::sync::atomic::Ordering;
         use std::sync::mpsc::TrySendError;
-        let deadline = std::time::Instant::now() + limit;
+        let stuck = self.stuck.load(Ordering::Relaxed);
+        let deadline = std::time::Instant::now() + if stuck { std::time::Duration::ZERO } else { limit };
         let mut pause = std::time::Duration::from_millis(1);
         let mut data = data;
         loop {
-            match self.0.try_send(data) {
-                Ok(()) => return Ok(()),
+            match self.queue.try_send(data) {
+                Ok(()) => {
+                    self.stuck.store(false, Ordering::Relaxed);
+                    return Ok(());
+                }
                 Err(TrySendError::Disconnected(_)) => return Err(io::ErrorKind::BrokenPipe.into()),
                 Err(TrySendError::Full(back)) => data = back,
             }
             if std::time::Instant::now() >= deadline {
+                if stuck {
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "the terminal is still not reading its input"));
+                }
+                self.stuck.store(true, Ordering::Relaxed);
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "the terminal is not reading its input"));
             }
             std::thread::sleep(pause);
@@ -349,7 +367,7 @@ impl Input {
 impl Pty {
     /// Its input queue (the writer thread feeds the terminal from it).
     pub fn input(&self) -> Input {
-        Input(self.input.clone())
+        self.input.clone()
     }
 
     /// The foreground program and the shell's folder.
@@ -457,18 +475,27 @@ mod input_tests {
     #[test]
     fn input_waits_for_room_and_gives_up_after_its_limit() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let input = Input(tx);
+        let input = Input::new(tx);
         input.write_within(b"a".to_vec(), Duration::ZERO).unwrap();
         let started = Instant::now();
         let refused = input.write_within(b"b".to_vec(), Duration::from_millis(50)).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(2), "bounded: {:?}", started.elapsed());
+        // Once it has given up, more input for a terminal that still does not read is refused at once: a burst of keys
+        // must not hold the session up for the limit each.
+        let started = Instant::now();
+        let refused = input.write_within(b"b2".to_vec(), Duration::from_secs(5)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < Duration::from_millis(500), "refused at once: {:?}", started.elapsed());
+        // The program reads again: input is taken again, and waited for again when the queue fills.
+        assert_eq!(rx.recv().unwrap(), b"a".to_vec());
+        input.write_within(b"c".to_vec(), Duration::ZERO).unwrap();
         let reader = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             (rx.recv().unwrap(), rx.recv().unwrap())
         });
-        input.write_within(b"c".to_vec(), Duration::from_secs(5)).unwrap();
-        assert_eq!(reader.join().unwrap(), (b"a".to_vec(), b"c".to_vec()), "the refused input was not queued");
+        input.write_within(b"d".to_vec(), Duration::from_secs(5)).unwrap();
+        assert_eq!(reader.join().unwrap(), (b"c".to_vec(), b"d".to_vec()), "refused input was not queued");
     }
 }
 

@@ -342,11 +342,12 @@ impl Session {
                 let input = self.ptys.locked().get(&pid).map(pty::Pty::input);
                 if let Some(input) = input {
                     let len = data.len();
+                    // Said once, when it starts: later input is refused at once (`WouldBlock`) until the program reads again.
                     if let Err(e) = input.write_within(data, PTY_INPUT_WAIT)
                         && e.kind() == io::ErrorKind::TimedOut
                     {
                         let note = format!(
-                            "\r\n[Codeyard: {len} bytes of input were not delivered: the terminal has not read its input for {} seconds]\r\n",
+                            "\r\n[Codeyard: the terminal has not read its input for {} seconds; {len} bytes and what is typed until it reads again are not delivered]\r\n",
                             PTY_INPUT_WAIT.as_secs()
                         );
                         send(&self.out, 0, Response::PtyOutput { pty: pid, data: note.into_bytes() })?;
