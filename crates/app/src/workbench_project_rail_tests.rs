@@ -2134,3 +2134,19 @@ fn a_deleted_group_comes_back_with_undo(cx: &mut TestAppContext) {
     w.update(cx, |wb, window, cx| wb.run_notification_action_for_test(entry.serial, window, cx)).unwrap();
     assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone()), before, "back where it was, with its project");
 }
+
+/// The list draws from what was read of every window, yet a folder opened in another project of the list after it was drawn
+/// shows at its next frame (a frame reads only its own window again).
+#[gpui::test]
+fn a_folder_opened_in_another_project_shows_in_the_list_drawn(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-fresh-a"]);
+    let later = open_window(cx);
+    visual.run_until_parked();
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-fresh-b"));
+    later.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let labels: Vec<String> = rail_controls(&mut visual).into_iter().map(|c| c.label).collect();
+    assert!(labels.iter().any(|l| l.starts_with("rail-fresh-b")), "{labels:?}");
+}

@@ -134,7 +134,11 @@ pub(super) enum Drawn {
 /// What the list draws of `arrange`'s lines: a folded group hides its projects but the current one (`me`), which stays
 /// visible alone; an unfolded folder with no open project shows its hint.
 pub(super) fn shown_lines(projects: &[Project], folders: &Folders, me: gpui::WindowId) -> Vec<Drawn> {
-    let lines = arrange(projects, folders);
+    drawn_lines(&arrange(projects, folders), projects, folders, me)
+}
+
+/// What the list draws of `lines` (`arrange`'s for `projects` with `folders`): see `shown_lines`.
+fn drawn_lines(lines: &[Line], projects: &[Project], folders: &Folders, me: gpui::WindowId) -> Vec<Drawn> {
     let mut out = Vec::with_capacity(lines.len() + 1);
     let mut folded = false;
     for (at, line) in lines.iter().enumerate() {
@@ -201,13 +205,14 @@ impl Workbench {
         if self.chrome.zen.is_some() || !Self::projects_open(cx) {
             return None;
         }
-        // Shared with the rows' tooltips, which build their text only when they show.
-        let projects: Rc<[Project]> = self.rail_projects(window, cx).into();
+        // From what was read of every window (`rail_view_model`), not read again at every frame. Shared with the rows' tooltips,
+        // which build their text only when they show.
+        let (projects, folders, lines) = self.rail_view_model(window, cx);
+        let projects: Rc<[Project]> = projects.into();
         let me = window.window_handle().window_id();
         let list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
         let mut list = self.rail_keys(list, cx);
-        let folders = self.rail_folders_shown(&projects, window, cx);
-        let lines = shown_lines(&projects, &folders, me);
+        let lines = drawn_lines(&lines, &projects, &folders, me);
         let drops = DropCtx::new(folders.clone(), &projects);
         // The ring is on the cursor's item while the list has the keyboard (on this project when the cursor names none shown).
         let items = walk_items(&lines, &projects);
