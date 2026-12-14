@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - SSH: a server whose shell prints something at startup (an `echo` in `~/.zshenv` or `~/.bashrc`, a welcome line, an `nvm` notice) no longer fails to connect with "frame too large".
 - SSH: a big download or upload on a slow connection no longer makes Codeyard think the server stopped answering and drop the connection in the middle of the transfer.
+- Terminals: keys typed or text sent to a terminal while its program is busy are no longer partly lost when many arrive at once; the program gets all of them, in order. If a program does not read its input for 10 seconds, the terminal says how much input was not delivered instead of dropping it silently.
 
 ## [0.15.1] - 2026-12-11
 

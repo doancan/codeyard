@@ -320,14 +320,36 @@ pub fn spawn(cols: u16, rows: u16, cwd: Option<&str>, shell: Option<&str>) -> io
     spawn_with(Spawn { cols, rows, cwd: cwd.map(str::to_string), shell: shell.map(str::to_string), ..Spawn::default() })
 }
 
-impl Pty {
-    /// Enqueue (doesn't block); `WouldBlock` if the queue (512 chunks) is full.
-    pub fn write(&mut self, data: &[u8]) -> io::Result<()> {
+/// The terminal's input queue, to write to without holding the table of terminals.
+pub struct Input(std::sync::mpsc::SyncSender<Vec<u8>>);
+
+impl Input {
+    /// Queue `data`; while the queue (512 chunks) is full, wait up to `limit` for the program to read. `TimedOut` if it did
+    /// not: the input is not queued.
+    pub fn write_within(&self, data: Vec<u8>, limit: std::time::Duration) -> io::Result<()> {
         use std::sync::mpsc::TrySendError;
-        self.input.try_send(data.to_vec()).map_err(|e| match e {
-            TrySendError::Full(_) => io::Error::new(io::ErrorKind::WouldBlock, "the terminal is not reading its input"),
-            TrySendError::Disconnected(_) => io::ErrorKind::BrokenPipe.into(),
-        })
+        let deadline = std::time::Instant::now() + limit;
+        let mut pause = std::time::Duration::from_millis(1);
+        let mut data = data;
+        loop {
+            match self.0.try_send(data) {
+                Ok(()) => return Ok(()),
+                Err(TrySendError::Disconnected(_)) => return Err(io::ErrorKind::BrokenPipe.into()),
+                Err(TrySendError::Full(back)) => data = back,
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the terminal is not reading its input"));
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
+impl Pty {
+    /// Its input queue (the writer thread feeds the terminal from it).
+    pub fn input(&self) -> Input {
+        Input(self.input.clone())
     }
 
     /// The foreground program and the shell's folder.
@@ -427,6 +449,29 @@ fn process_cwd(_: libc::pid_t) -> Option<String> {
     None
 }
 
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn input_waits_for_room_and_gives_up_after_its_limit() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let input = Input(tx);
+        input.write_within(b"a".to_vec(), Duration::ZERO).unwrap();
+        let started = Instant::now();
+        let refused = input.write_within(b"b".to_vec(), Duration::from_millis(50)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(2), "bounded: {:?}", started.elapsed());
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            (rx.recv().unwrap(), rx.recv().unwrap())
+        });
+        input.write_within(b"c".to_vec(), Duration::from_secs(5)).unwrap();
+        assert_eq!(reader.join().unwrap(), (b"a".to_vec(), b"c".to_vec()), "the refused input was not queued");
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -465,7 +510,7 @@ mod tests {
         });
         let idle = wait_for(&p, "idle shell", |s| s.busy == Some(false));
         assert_eq!(idle.cwd.as_deref(), Some(dir.as_str()), "the shell's folder");
-        p.write(b"sleep 30\n").unwrap();
+        p.input().write_within(b"sleep 30\n".to_vec(), std::time::Duration::from_secs(5)).unwrap();
         let busy = wait_for(&p, "a program in the foreground", |s| s.busy == Some(true));
         assert_eq!(busy.name.as_deref(), Some("sleep"));
         p.kill();

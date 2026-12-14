@@ -98,6 +98,10 @@ mod link;
 use link::Link;
 use link::{Out, send};
 
+/// How long input waits for a terminal whose program is not reading (its queue is full). The connection's other requests
+/// wait behind it, so it stays well under the client's heartbeat deadline.
+const PTY_INPUT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// A session: running searches, open terminals, watching. Locally (stdio) it
 /// ends together with the connection; in daemon mode it lives on after the connection drops.
 pub struct Session {
@@ -333,8 +337,20 @@ impl Session {
                 reply(Response::PtyStatus { busy: status.busy, name: status.name, cwd: status.cwd })
             }
             Request::PtyInput { pty: pid, data } => {
-                if let Some(p) = self.ptys.locked().get_mut(&pid) {
-                    let _ = p.write(&data);
+                // Waited for here, in order, outside the table's lock: a program that is busy for a moment (a paste into
+                // `sleep 2; cat`) gets all of its input. One that stops reading for longer is told about what it missed.
+                let input = self.ptys.locked().get(&pid).map(pty::Pty::input);
+                if let Some(input) = input {
+                    let len = data.len();
+                    if let Err(e) = input.write_within(data, PTY_INPUT_WAIT)
+                        && e.kind() == io::ErrorKind::TimedOut
+                    {
+                        let note = format!(
+                            "\r\n[Codeyard: {len} bytes of input were not delivered: the terminal has not read its input for {} seconds]\r\n",
+                            PTY_INPUT_WAIT.as_secs()
+                        );
+                        send(&self.out, 0, Response::PtyOutput { pty: pid, data: note.into_bytes() })?;
+                    }
                 }
                 reply(Response::Done)
             }
