@@ -154,19 +154,45 @@ mod unix {
 
     use super::*;
 
-    /// Unix socket paths are limited to ~104 bytes (macOS 104, Linux 108). For a long path,
-    /// chdir into the socket's directory, bind/listen by relative name, then chdir back
-    /// (terminals start in the working directory). Only call while single-threaded.
+    /// Unix socket paths are limited to ~104 bytes (macOS 104, Linux 108). A long path is reached through a short link to
+    /// its folder, in a folder of this user's own under `/tmp`; the socket itself stays where it is (a daemon of an older
+    /// version may be listening there). Never changes the working directory, which is the whole process's.
     fn short<T>(socket: &Path, f: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
         if socket.as_os_str().len() < 100 {
             return f(socket);
         }
         let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else { return f(socket) };
-        let back = std::env::current_dir()?;
-        std::env::set_current_dir(dir)?;
-        let result = f(Path::new(name));
-        std::env::set_current_dir(back)?;
-        result
+        f(&short_link(dir)?.join(name))
+    }
+
+    /// `/tmp/cy-sock-<uid>/<hash of dir>`, a symbolic link to `dir`.
+    fn short_link(dir: &Path) -> io::Result<std::path::PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        static FRESH: AtomicU64 = AtomicU64::new(0);
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        let links = Path::new("/tmp").join(format!("cy-sock-{uid}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&links) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        // `/tmp` is everyone's: use the folder only if it is a real folder of ours that nobody else can write to.
+        let meta = std::fs::symlink_metadata(&links)?;
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", links.display())));
+        }
+        let link = links.join(format!("{:016x}", proto::content_hash(dir.as_os_str().as_bytes())));
+        if std::fs::read_link(&link).is_ok_and(|target| target == dir) {
+            return Ok(link);
+        }
+        // Made beside it and renamed over it, so a link that is there is always whole.
+        let fresh =
+            links.join(format!("{:016x}.{}.{}", proto::content_hash(dir.as_os_str().as_bytes()), std::process::id(), FRESH.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_file(&fresh);
+        std::os::unix::fs::symlink(dir, &fresh)?;
+        std::fs::rename(&fresh, &link)?;
+        Ok(link)
     }
 
     /// A connection to the daemon on `socket`, if one answers; never starts one.
@@ -458,6 +484,42 @@ mod tests {
         assert!(!second.is_finished(), "the second starter must wait for the first");
         drop(first);
         assert!(second.join().unwrap() >= Duration::from_millis(250));
+    }
+
+    /// Reaching a socket whose path is too long for `sun_path` never changes the process's working directory: the app
+    /// does it from background threads while other threads start programs, which would inherit the wrong folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_socket_path_is_reached_without_changing_the_working_directory() {
+        let mut dir = std::env::temp_dir().join(format!("codeyard-long-{}", std::process::id()));
+        while dir.as_os_str().len() < 120 {
+            dir.push("a-folder-with-a-long-name");
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("d.sock");
+        let before = std::env::current_dir().unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watch = stop.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut seen = None;
+            while !watch.load(Ordering::Relaxed) && seen.is_none() {
+                seen = std::env::current_dir().ok().filter(|now| *now != before);
+            }
+            seen
+        });
+        for _ in 0..2000 {
+            assert!(unix::connect(&sock).is_err(), "no daemon listens there");
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(watcher.join().unwrap(), None, "the working directory changed while connecting");
+        // And the long path works: a daemon binds it and a client reaches it.
+        let s2 = sock.clone();
+        std::thread::spawn(move || run(&s2));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unix::connect(&sock).is_err() {
+            assert!(Instant::now() < deadline, "the daemon must listen on the long path");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
