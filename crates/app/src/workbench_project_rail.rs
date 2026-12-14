@@ -903,7 +903,7 @@ impl Workbench {
             .and_then(|dir| std::fs::metadata(&dir).and_then(|meta| if meta.is_dir() { Ok(dir) } else { Err(std::io::ErrorKind::NotADirectory.into()) }))
         else {
             self.notify(NoticeSource::App, Notice::Info(tf("{} is not a folder, or it no longer exists.", &[&tilde(path)]).into()));
-            return;
+            return cx.notify();
         };
         // Open anywhere already (this list or another window's): shown where it is, never opened twice.
         if let Some(project) = self.all_projects(window, cx).iter().find(|p| p.key.as_ref() == Some(&(None, dir.clone()))) {
@@ -911,8 +911,7 @@ impl Workbench {
         }
         let projects = self.rail_projects(window, cx);
         if projects.len() >= MAX_PROJECTS {
-            self.notify(NoticeSource::App, Notice::Info(tf("The rail holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
-            return;
+            return self.list_is_full(cx);
         }
         // An empty window takes the folder itself; one connected to an SSH host would open that path on the server.
         if !self.holds_workspace(cx) {
@@ -923,6 +922,12 @@ impl Workbench {
             wb.open_path(&dir, window, cx);
             wb.new_terminal(&NewTerminal, window, cx);
         });
+    }
+
+    /// No project more fits in the list: say so.
+    fn list_is_full(&mut self, cx: &mut Context<Self>) {
+        self.notify(NoticeSource::App, Notice::Info(tf("The list holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
+        cx.notify();
     }
 
     /// When this window already holds a project, run `open` (a folder, a recent, an SSH connection) in a new project window that
@@ -938,8 +943,7 @@ impl Workbench {
             return false;
         }
         if self.rail_projects(window, cx).len() >= MAX_PROJECTS {
-            self.notify(NoticeSource::App, Notice::Info(tf("The rail holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
-            cx.notify();
+            self.list_is_full(cx);
             return true;
         }
         // Once this window's update is over: the new window takes its exact place, which cannot be read while it is updating.
