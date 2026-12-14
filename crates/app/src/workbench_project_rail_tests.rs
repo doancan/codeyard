@@ -1930,3 +1930,64 @@ fn open_folder_on_host_offers_that_hosts_recent_folders_first(cx: &mut TestAppCo
     assert_eq!(count, 2, "nothing new opens");
     assert_eq!(front(cx), Some(first.window_id()), "mess comes forward");
 }
+
+/// A window connected to a host but holding no folder yet: *Open Folder on <host>…* opens the folder in this window, while a
+/// recent opens as a project of its own (`open_recent`); so no recents are offered there, and nothing is left without a folder.
+#[gpui::test]
+fn a_host_window_without_a_folder_offers_no_recents(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let alias = &*format!("bare-{}", std::process::id());
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("rail-bare-host"));
+    std::fs::create_dir_all(format!("{base}/erp")).unwrap();
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    let w = open_window(cx);
+    let alias_owned = alias.to_string();
+    w.update(cx, |wb, window, cx| wb.attach_host(crate::container_monitor::tests::FixtureHost::new(), alias_owned, window, cx)).unwrap();
+    cx.run_until_parked();
+    w.update(cx, |wb, window, cx| {
+        wb.close_overlay(window, cx);
+        wb.persist.state.as_ref().expect("a store").record_workspace(Some(alias), &format!("{base}/erp")).unwrap();
+        assert_eq!(wb.root(cx), None, "no folder yet");
+        wb.open_folder_on_host(&OpenFolderOnHost, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let labels = w.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().expect("the picker");
+    assert!(!labels.contains(&tf("Recent on {}", &[&alias])), "{labels:?}");
+    let mut visual = VisualTestContext::from_window(w.into(), cx);
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let windows: Vec<_> = cx.update(|cx| cx.windows().into_iter().filter_map(|v| v.downcast::<Workbench>()).collect());
+    assert_eq!(windows.len(), 1, "the folder opens in this window");
+}
+
+/// A recent folder of an SSH host no project is connected to, picked from *Recent Projects ▸*: a project of its own connects to
+/// that host and opens the folder, in this list.
+#[gpui::test]
+fn a_recent_on_a_host_not_connected_connects_and_opens_as_a_project(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["recent-ssh-here"])[0];
+    let alias = &*format!("far-{}", std::process::id());
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("recent-ssh-far"));
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    w.update(cx, |wb, window, cx| {
+        wb.persist.state.as_ref().expect("a store").record_workspace(Some(alias), &dir).unwrap();
+        wb.chrome.rail.menu_on = Some((RailItem::Header, gpui::point(px(10.), px(10.))));
+        wb.run_rail_menu(RailCmd::RecentProjects, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let labels = menu_labels(w, cx);
+    assert!(labels.contains(&tf("{} (not connected)", &[&alias])), "{labels:?}");
+    let ix = labels.iter().position(|l| *l == ui::file_name(&dir)).expect("offered");
+    w.update(cx, |wb, _, cx| {
+        let menu = wb.menu.as_ref().expect("the submenu").menu.clone();
+        menu.update(cx, |m, cx| m.activate(ix, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let windows: Vec<_> = cx.update(|cx| cx.windows().into_iter().filter_map(|v| v.downcast::<Workbench>()).collect());
+    assert_eq!(windows.len(), 2, "a project of its own");
+    let far = windows.into_iter().find(|v| *v != w).unwrap();
+    assert_eq!(far.read_with(cx, |wb, cx| wb.workspace_key(cx)).unwrap(), Some((Some(alias.to_string()), dir.clone())));
+    assert_eq!(ids(w, cx), [w.window_id(), far.window_id()], "in this window's list");
+}

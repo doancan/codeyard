@@ -102,8 +102,10 @@ impl Workbench {
         let last = self.conn_alias().and_then(|alias| cx.try_global::<LastBrowsed>().and_then(|l| l.0.get(&alias).cloned()));
         let start = picker_start(last.as_deref(), self.root(cx).as_deref(), &self.remote.host.info().home);
         let message = crate::i18n::tf("Open a folder on {}", &[&self.remote.host.label()]);
-        // A folder for a project of its own (*Open Folder on <host>…*): the host's recent folders come first.
-        let recents = match self.conn_alias().filter(|_| new_project) {
+        // A folder for a project of its own (*Open Folder on <host>…* from a project that holds one): the host's recent folders
+        // come first. A window without a folder opens the one picked in itself, but a recent opens as a project of its own
+        // (`open_recent`), so none are offered there.
+        let recents = match self.conn_alias().filter(|_| new_project && self.root(cx).is_some()) {
             Some(alias) => self.host_recent_folders(&alias, window, cx),
             None => Vec::new(),
         };
