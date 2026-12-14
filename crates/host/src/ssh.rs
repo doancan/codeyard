@@ -946,7 +946,7 @@ pub fn connect_session(alias: &str, bundle: &AgentBundle, session: Option<String
     let alias_owned = alias.to_string();
     let connector: Connector = Arc::new(move || {
         let cmd = script_command(&alias_owned, &format!("{} --attach {}", sh_quote(&remote), sh_quote(&socket)))?;
-        spawn_transport(cmd)
+        Ok(spawn_transport(cmd)?.bridged())
     });
     let label = match target_of(alias) {
         Target::Ssh(a) => format!("ssh://{a}"),
@@ -1023,7 +1023,7 @@ pub fn spawn_local_agent(bundle: &AgentBundle) -> Result<RemoteHost> {
     let connector: Connector = Arc::new(move || {
         let mut cmd = Command::new(&bin);
         cmd.arg("--attach").arg(&socket);
-        spawn_transport(cmd)
+        Ok(spawn_transport(cmd)?.bridged())
     });
     RemoteHost::connect(connector, new_session_id("dev"), "agent (stdio)")
 }

@@ -527,11 +527,19 @@ pub struct Transport {
     pub w: Box<dyn Write + Send>,
     pub child: Option<Child>,
     pub stderr: Arc<Mutex<String>>,
+    /// The other end is the agent's `--attach` bridge started by a remote shell: what the shell printed comes first, then
+    /// [`proto::ATTACH_SYNC`], then the frames.
+    pub attach_sync: bool,
 }
 
 impl Transport {
     pub fn pipes(r: Box<dyn Read + Send>, w: Box<dyn Write + Send>) -> Self {
-        Transport { r, w, child: None, stderr: Arc::default() }
+        Transport { r, w, child: None, stderr: Arc::default(), attach_sync: false }
+    }
+
+    /// This transport's reader starts with what a remote shell printed and [`proto::ATTACH_SYNC`] (the `--attach` bridge).
+    pub fn bridged(self) -> Self {
+        Transport { attach_sync: true, ..self }
     }
 }
 
@@ -820,7 +828,7 @@ const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30
 /// Handshake on a new connection: (info, reader, writer). On failure the child is killed and reaped so failed
 /// attempts don't leave zombie ssh processes.
 fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
-    let Transport { r, w, mut child, stderr } = t;
+    let Transport { r, w, mut child, stderr, attach_sync } = t;
     let disconnected = |m: String| {
         let tail = stderr.locked().trim().to_string();
         HostError::Disconnected(if tail.is_empty() { m } else { format!("{m}\n{tail}") })
@@ -833,7 +841,10 @@ fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut r = BufReader::new(r);
-            let frame = proto::read_frame::<Response>(&mut r);
+            let frame = match attach_sync.then(|| skip_to_attach_sync(&mut r)) {
+                Some(Err(e)) => Err(e),
+                _ => proto::read_frame::<Response>(&mut r),
+            };
             let _ = tx.send((r, frame));
         });
         let (r, frame) = match rx.recv_timeout(HANDSHAKE_TIMEOUT) {
@@ -858,6 +869,38 @@ fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
             Err(e)
         }
     }
+}
+
+/// Most a remote shell may print before the `--attach` bridge starts (a login banner, `nvm` notices).
+const SHELL_NOISE_LIMIT: usize = 64 * 1024;
+
+/// Read past what the remote shell printed up to and including [`proto::ATTACH_SYNC`].
+fn skip_to_attach_sync(r: &mut impl Read) -> std::io::Result<()> {
+    let sync = proto::ATTACH_SYNC;
+    let mut seen = Vec::new();
+    let mut byte = [0u8; 1];
+    while !seen.ends_with(sync) {
+        if seen.len() >= SHELL_NOISE_LIMIT + sync.len() {
+            let start = String::from_utf8_lossy(&seen[..seen.len().min(200)]).into_owned();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the server printed more than {} KB before the agent started, beginning with: {start:?}", SHELL_NOISE_LIMIT / 1024),
+            ));
+        }
+        if r.read(&mut byte)? == 0 {
+            let printed = String::from_utf8_lossy(&seen).trim().chars().take(200).collect::<String>();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                if printed.is_empty() {
+                    "the agent closed the connection".to_string()
+                } else {
+                    format!("the agent closed the connection after the server printed: {printed:?}")
+                },
+            ));
+        }
+        seen.push(byte[0]);
+    }
+    Ok(())
 }
 
 /// Framed, multiplexed connection to the agent. With a connector and a
@@ -940,7 +983,7 @@ pub fn spawn_transport(mut cmd: Command) -> Result<Transport> {
             }
         });
     }
-    Ok(Transport { r: Box::new(stdout), w: Box::new(stdin), child: Some(child), stderr })
+    Ok(Transport { r: Box::new(stdout), w: Box::new(stdin), child: Some(child), stderr, attach_sync: false })
 }
 
 impl RemoteHost {

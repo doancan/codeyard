@@ -18,6 +18,9 @@ fn attach(sock: &std::path::Path) -> (Child, ChildStdin, BufReader<ChildStdout>)
 }
 
 fn hello(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>, session: &str) -> proto::HostInfo {
+    let mut sync = vec![0; proto::ATTACH_SYNC.len()];
+    std::io::Read::read_exact(r, &mut sync).unwrap();
+    assert_eq!(sync, proto::ATTACH_SYNC, "the bridge announces itself before the first frame");
     let h = Request::Hello { client_version: proto::VERSION, session: Some(session.into()) };
     proto::write_frame(w, &Frame { id: 1, body: h }).unwrap();
     w.flush().unwrap();

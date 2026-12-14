@@ -291,6 +291,12 @@ mod unix {
     pub fn attach(socket: &Path) -> io::Result<()> {
         let stream = connect_or_start(socket)?;
         let mut from_daemon = stream.try_clone()?;
+        // Whatever the login shell printed before this process started is on stdout ahead of us: the client skips up to here.
+        {
+            let mut out = io::stdout().lock();
+            out.write_all(proto::ATTACH_SYNC)?;
+            out.flush()?;
+        }
         std::thread::spawn(move || {
             // stdout is line-buffered: flush after every chunk for binary frames.
             let mut out = io::stdout().lock();

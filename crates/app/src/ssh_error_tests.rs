@@ -382,3 +382,19 @@ fn the_remote_explorer_shows_the_live_connection_its_folder_and_ports(cx: &mut T
     assert!(!rows.iter().any(|r| r.starts_with("folder:")), "{rows:?}");
     assert!(!rows.iter().any(|r| r.starts_with("group:containers")), "{rows:?}");
 }
+
+/// A server whose shell prints a greeting on startup (`echo Welcome` in `~/.zshenv` or `~/.bashrc`) runs that before the
+/// agent's bridge too: the greeting comes ahead of the agent's first frame and must not be read as one.
+#[test]
+fn a_shell_that_prints_at_startup_does_not_break_the_connection() {
+    use host::Host;
+    let Some(sshd) = crate::test_sshd::start("noisy-shell") else { return };
+    const ALIAS: &str = "codeyard-e2e-noisy";
+    sshd.add_noisy_alias(ALIAS, "Welcome to the noisy server");
+    let echoed = sshd.run_as(ALIAS, "echo ran").unwrap_or_default();
+    assert!(echoed.starts_with("Welcome to the noisy server\n"), "the fixture's shell must print the greeting: {echoed:?}");
+    let host = host::ssh::connect(ALIAS, &crate::bundled_agents::discover(), |_| {}).expect("connects despite the greeting");
+    let home = host.info().home.clone();
+    assert_eq!(host.stat(&home).expect("a request goes through").kind, proto::Kind::Dir, "the home folder is a folder");
+    host::ssh::close_master(ALIAS);
+}
