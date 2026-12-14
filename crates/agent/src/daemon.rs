@@ -162,33 +162,55 @@ mod unix {
             return f(socket);
         }
         let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else { return f(socket) };
-        f(&short_link(dir)?.join(name))
+        f(&short_link(dir, name.len())?.join(name))
     }
 
-    /// `/tmp/cy-sock-<uid>/<hash of dir>`, a symbolic link to `dir`.
-    fn short_link(dir: &Path) -> io::Result<std::path::PathBuf> {
+    /// A symbolic link to `dir` with a short path, in the first of the user's runtime folder, its temporary folder (macOS
+    /// gives each user one) and `/tmp` that can hold a private folder of this user's.
+    fn short_link(dir: &Path, name_len: usize) -> io::Result<std::path::PathBuf> {
+        let bases: Vec<std::path::PathBuf> =
+            ["XDG_RUNTIME_DIR", "TMPDIR"].iter().filter_map(std::env::var_os).map(std::path::PathBuf::from).chain([std::path::PathBuf::from("/tmp")]).collect();
+        short_link_in(&bases, dir, name_len)
+    }
+
+    /// `<base>/cy-sock-<uid>/<hash of dir>` for the first base where that works and a name of `name_len` bytes in it stays
+    /// short enough for a socket.
+    pub(super) fn short_link_in(bases: &[std::path::PathBuf], dir: &Path, name_len: usize) -> io::Result<std::path::PathBuf> {
+        // `/cy-sock-<uid>` (at most 10 digits), `/<16 hex>`, `/<name>`.
+        let fits = |base: &std::path::PathBuf| base.as_os_str().len() + 19 + 17 + 1 + name_len < 100;
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "no folder for short socket links");
+        for base in bases.iter().filter(|b| b.is_absolute() && fits(b)) {
+            match link_in(base, dir) {
+                Ok(link) => return Ok(link),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    fn link_in(base: &Path, dir: &Path) -> io::Result<std::path::PathBuf> {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::{DirBuilderExt, MetadataExt};
         static FRESH: AtomicU64 = AtomicU64::new(0);
         // SAFETY: geteuid has no preconditions and cannot fail.
         let uid = unsafe { libc::geteuid() };
-        let links = Path::new("/tmp").join(format!("cy-sock-{uid}"));
+        let links = base.join(format!("cy-sock-{uid}"));
         match std::fs::DirBuilder::new().mode(0o700).create(&links) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
         }
-        // `/tmp` is everyone's: use the folder only if it is a real folder of ours that nobody else can write to.
+        // The base may be everyone's (`/tmp`): use the folder only if it is a real folder of ours that nobody else can write to.
         let meta = std::fs::symlink_metadata(&links)?;
         if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", links.display())));
         }
-        let link = links.join(format!("{:016x}", proto::content_hash(dir.as_os_str().as_bytes())));
+        let hash = proto::content_hash(dir.as_os_str().as_bytes());
+        let link = links.join(format!("{hash:016x}"));
         if std::fs::read_link(&link).is_ok_and(|target| target == dir) {
             return Ok(link);
         }
         // Made beside it and renamed over it, so a link that is there is always whole.
-        let fresh =
-            links.join(format!("{:016x}.{}.{}", proto::content_hash(dir.as_os_str().as_bytes()), std::process::id(), FRESH.fetch_add(1, Ordering::Relaxed)));
+        let fresh = links.join(format!("{hash:016x}.{}.{}", std::process::id(), FRESH.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_file(&fresh);
         std::os::unix::fs::symlink(dir, &fresh)?;
         std::fs::rename(&fresh, &link)?;
@@ -520,6 +542,27 @@ mod tests {
             assert!(Instant::now() < deadline, "the daemon must listen on the long path");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// A folder for the short links that someone else made first (or that is not a folder) is passed over for the next
+    /// place, so reaching a long socket path does not depend on one guessable name in a shared folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_place_for_short_links_is_passed_over() {
+        let root = Path::new("/tmp").join(format!("cy-test-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (taken, free) = (root.join("taken"), root.join("free"));
+        std::fs::create_dir_all(&taken).unwrap();
+        std::fs::create_dir_all(&free).unwrap();
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        std::fs::write(taken.join(format!("cy-sock-{uid}")), b"not a folder").unwrap();
+        let target = root.join("far-away");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = unix::short_link_in(&[taken, free.clone()], &target, 9).unwrap();
+        assert!(link.starts_with(&free), "{}", link.display());
+        assert_eq!(std::fs::canonicalize(&link).unwrap(), std::fs::canonicalize(&target).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
