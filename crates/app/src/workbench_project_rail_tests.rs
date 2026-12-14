@@ -2664,6 +2664,44 @@ fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
     assert_eq!(sign(&mut visual, idle), None, "nothing turns in an idle row");
 }
 
+/// A turning ring draws its window again at its own steps (`ui::SPINNER_STEP`), not at every frame of the display, since each
+/// redraw draws the whole window; with reduced motion, or once nothing runs, it asks for no redraw at all.
+#[gpui::test]
+fn a_turning_ring_redraws_its_window_only_at_its_steps(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    cx.update(|cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.reduce_motion = Some(false)));
+    let busy = running_project(cx, "rail-spin-steps");
+    busy.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    busy.update(cx, |_, window, _| window.activate_window()).unwrap();
+    let mut visual = VisualTestContext::from_window(busy.into(), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let wb = busy.update(cx, |_, _, cx| cx.entity()).unwrap();
+    let counted = drawn.clone();
+    cx.update(|cx| cx.observe(&wb, move |_, _| counted.set(counted.get() + 1)).detach());
+    let redraws_in_a_turn = |visual: &mut VisualTestContext| {
+        drawn.set(0);
+        for _ in 0..60 {
+            visual.executor().advance_clock(Duration::from_millis(15));
+            visual.run_until_parked();
+        }
+        drawn.get()
+    };
+    // 900 ms: one turn, in 24 steps.
+    let turning = redraws_in_a_turn(&mut visual);
+    assert!((20..=28).contains(&turning), "about one redraw a step: {turning}");
+    cx.update(|cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.reduce_motion = Some(true)));
+    visual.run_until_parked();
+    assert!(redraws_in_a_turn(&mut visual) <= 2, "a still ring: only the list's own second");
+    cx.update(|cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.reduce_motion = Some(false)));
+    let term = busy.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.set_quiet_for_test(Duration::from_secs(60)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    assert!(redraws_in_a_turn(&mut visual) <= 2, "nothing runs: nothing turns");
+}
+
 /// The window's agent with a still screen works while one of its subagents writes its conversation, and stops working once
 /// nothing was written for the quiet gap.
 #[cfg(unix)]

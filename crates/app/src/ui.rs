@@ -203,22 +203,31 @@ pub fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: u32) -> gpui::A
         .into_any_element()
 }
 
+/// One turn of `activity_spinner`.
+const SPINNER_TURN: std::time::Duration = std::time::Duration::from_millis(900);
+/// Its steps a turn: it is drawn again at each, not at every frame of the display, since a redraw draws the whole window.
+const SPINNER_STEPS: u32 = 24;
+/// How often a view showing a turning `activity_spinner` must be drawn again (`cx.notify()`), while it shows one and motion is
+/// not reduced.
+pub const SPINNER_STEP: std::time::Duration = SPINNER_TURN.checked_div(SPINNER_STEPS).expect("steps");
+
+/// How far round the spinner is, `elapsed` after its clock started: whole steps of `SPINNER_STEP`, in turns (0 to 1).
+fn spinner_turn(elapsed: std::time::Duration) -> f32 {
+    let step = (elapsed.as_nanos() / SPINNER_STEP.as_nanos()) % u128::from(SPINNER_STEPS);
+    step as f32 / SPINNER_STEPS as f32
+}
+
 /// "Something runs here", as the system's small activity spinner draws it: a thin ring in `color` at a quarter strength with a
-/// quarter of it in full `color`, turning once in 0.9 s, `size` wide. The same ring standing still with reduced motion. Only
-/// what shows it is redrawn while it turns, so draw it only while something runs. `id` must be unique among siblings.
-pub fn activity_spinner(id: impl Into<gpui::ElementId>, size: f32, color: u32, cx: &gpui::App) -> gpui::AnyElement {
-    use gpui::{Animation, AnimationExt as _, IntoElement as _, ParentElement as _, Styled as _, Transformation, div, percentage};
+/// quarter of it in full `color`, turning once in 0.9 s, `size` wide. The same ring standing still with reduced motion. It is
+/// where the clock says when drawn: the view showing it draws again every `SPINNER_STEP` while it turns.
+pub fn activity_spinner(size: f32, color: u32, cx: &gpui::App) -> gpui::AnyElement {
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, Transformation, div, percentage};
     /// The track's strength against the arc.
     const TRACK_OPACITY: f32 = 0.25;
-    /// One turn.
-    const TURN: std::time::Duration = std::time::Duration::from_millis(900);
-    let arc = icon("spinner-arc", size, color);
-    let arc = if crate::system_prefs::reduce_motion(cx) {
-        arc.into_any_element()
-    } else {
-        arc.with_animation(id, Animation::new(TURN).repeat(), |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))))
-            .into_any_element()
-    };
+    /// Every spinner turns in step with the others, from the first drawn.
+    static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let turn = if crate::system_prefs::reduce_motion(cx) { 0. } else { spinner_turn(CLOCK.get_or_init(std::time::Instant::now).elapsed()) };
+    let arc = icon("spinner-arc", size, color).with_transformation(Transformation::rotate(percentage(turn)));
     div()
         .relative()
         .size(px(size))
@@ -658,6 +667,18 @@ pub fn commit_lines(subject: SharedString, when: SharedString, meta: impl gpui::
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    /// The spinner moves in whole steps, 24 a turn of 0.9 s, and comes round again.
+    #[test]
+    fn the_spinner_turns_in_whole_steps() {
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(SPINNER_STEP, std::time::Duration::from_micros(37_500));
+        assert_eq!(spinner_turn(ms(0)), 0.);
+        assert_eq!(spinner_turn(ms(37)), 0., "within the first step");
+        assert_eq!(spinner_turn(ms(38)), 1. / 24.);
+        assert_eq!(spinner_turn(ms(450)), 0.5);
+        assert_eq!(spinner_turn(ms(900)), 0., "a whole turn");
+    }
 
     #[test]
     fn windows_absolute_paths_are_not_joined_to_the_workspace() {

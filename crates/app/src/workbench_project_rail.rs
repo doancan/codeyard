@@ -231,6 +231,8 @@ pub(super) struct RailState {
     typed: Option<(String, std::time::Instant)>,
     /// A click on a folder's header that folds it once no second click made it a double click (which renames it).
     fold_later: Option<(u64, gpui::Task<()>)>,
+    /// The wait for the running signs' next step (`turn_rail_spinners`).
+    spin: Option<gpui::Task<()>>,
     /// The list's scroll position: a cursor move brings its item into view.
     scroll: gpui::ScrollHandle,
     /// What the open menu of the list acts on, and where it opened (its submenus open there too).

@@ -48,8 +48,8 @@ pub(super) fn stripe_color(status: Status, link: Option<&Link>, p: &Palette) -> 
     }
 }
 
-/// The row's glyph: the connection while it is not up, else the status. Always a still icon: the pill already says it
-/// runs, and an animation would redraw the window at every frame for as long as an agent works.
+/// The row's glyph: the connection while it is not up, else the status; while it runs, the turning sign, which draws the
+/// window again only at its steps (`turn_rail_spinners`).
 pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<RowSign> {
     match link {
         Some(Link::Connecting) => Some(RowSign::Icon("circle-dashed")),
@@ -339,6 +339,8 @@ impl Workbench {
         });
         let ring_box = ring_at.map(|at| line_box(&lines, at));
         let mut rows = Vec::with_capacity(projects.len() + 5);
+        // A running row's sign is drawn: the list draws again at its next step.
+        let mut turning = false;
         for (at, line) in lines.into_iter().enumerate() {
             let (element, item, label, expanded) = match line {
                 Drawn::Folder(id) => {
@@ -371,6 +373,7 @@ impl Workbench {
                 }
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
+                    turning |= row_glyph(q.status, q.link.as_ref()) == Some(RowSign::Running);
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
                     let detail = row_detail_shown(q, &projects);
                     let hints: Vec<String> = detail.clone().into_iter().chain(q.twin.clone()).collect();
@@ -387,6 +390,9 @@ impl Workbench {
             let current = item == RailItem::Project(me);
             let focus = focus.clone().filter(|_| item == cursor);
             rows.push(self.rail_line(element, item, label, current, focus, expanded, cx));
+        }
+        if turning {
+            self.turn_rail_spinners(cx);
         }
         list = list.relative().children(rows).children(ring_box.map(|(top, height)| focus_ring(top, height, p)));
         let header = self.rail_header(p, cx);
@@ -409,6 +415,22 @@ impl Workbench {
                 .child(sash)
                 .into_any_element(),
         )
+    }
+
+    /// Draws the window again at the running signs' next step (`ui::SPINNER_STEP`), once however many turn; nothing with reduced
+    /// motion, where they stand still. Asked again by each drawing that shows one, so it stops with the last.
+    fn turn_rail_spinners(&mut self, cx: &mut Context<Self>) {
+        if self.chrome.rail.spin.is_some() || crate::system_prefs::reduce_motion(cx) {
+            return;
+        }
+        self.chrome.rail.spin = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ui::SPINNER_STEP).await;
+            this.update(cx, |this, cx| {
+                this.chrome.rail.spin = None;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// The list's header: its name, New Folder, "+" (open a folder, connect to a host, clone a repository) and "…" (the
@@ -649,10 +671,9 @@ impl Workbench {
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|sign| match sign {
             RowSign::Icon(g) => ui::icon(g, 12., color).into_any_element(),
-            RowSign::Running => div()
-                .debug_selector(move || format!("rail-running-{}", id.as_u64()))
-                .child(ui::activity_spinner(("rail-running", id.as_u64()), RUNNING_SIZE, color, cx))
-                .into_any_element(),
+            RowSign::Running => {
+                div().debug_selector(move || format!("rail-running-{}", id.as_u64())).child(ui::activity_spinner(RUNNING_SIZE, color, cx)).into_any_element()
+            }
         });
         let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
         let closing = right_slot(project, ring || self.chrome.rail.hovered == Some(id)) == RightSlot::Close;
