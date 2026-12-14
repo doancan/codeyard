@@ -1,7 +1,7 @@
 //! Finding the programs the editor starts: runtime helpers that ship beside it and tools outside the GUI process's PATH.
 
 #[cfg(target_os = "linux")]
-const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
+pub(crate) const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
 
 /// Runtime helpers ship alongside the editor on macOS and in a separate package on Linux.
 pub fn codeyard_runtime_helper(name: &str) -> std::path::PathBuf {

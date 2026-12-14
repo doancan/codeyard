@@ -102,7 +102,7 @@ impl AgentBundle {
             dirs.extend(bundle_dirs_for(&exe));
         }
         #[cfg(target_os = "linux")]
-        dirs.push(PathBuf::from(crate::LINUX_RUNTIME_DIR).join("agents"));
+        dirs.push(PathBuf::from(crate::programs::LINUX_RUNTIME_DIR).join("agents"));
         AgentBundle { dirs, override_dir, published: &[], release_url: String::new() }
     }
 
