@@ -2243,12 +2243,19 @@ fn rail_render_cost(cx: &mut TestAppContext) {
 }
 
 /// A project window with a folder and a terminal whose command is running (OSC 133 C, as a shell with integration says).
+/// The terminal's program stays alive and prints nothing: a script that runs `cat`, since a shell is started with `-l`
+/// and GNU `cat` (Linux) exits at once on that option where BSD `cat` (macOS) takes it.
+#[cfg(unix)]
 fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
+    use std::os::unix::fs::PermissionsExt;
     let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
+    let shell = crate::qa_workbench_tests::fresh(&format!("{name}-shell")).join("shell");
+    std::fs::write(&shell, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     let w = open_window(cx);
     w.update(cx, |wb, window, cx| {
         wb.open_path(&dir, window, cx);
-        wb.set_shell("/bin/cat");
+        wb.set_shell(&shell.to_string_lossy());
         wb.new_terminal(&NewTerminal, window, cx);
     })
     .unwrap();
@@ -2264,6 +2271,7 @@ fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
 
 /// Close Project (the row's ×, the menu, ⇧⌘W) asks first while a command or an agent runs in the project, since closing it
 /// ends them; Cancel keeps it, Close Project closes it. A project with nothing running closes without a word.
+#[cfg(unix)]
 #[gpui::test]
 fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2292,6 +2300,7 @@ fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
 
 /// A command that is alive but quiet (`sleep`, a REPL waiting for input) is not shown as running, yet closing still ends it,
 /// so the question is still asked.
+#[cfg(unix)]
 #[gpui::test]
 fn closing_asks_while_a_quiet_command_is_alive(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2773,6 +2782,7 @@ fn a_status_pill_shows_only_what_needs_a_look() {
 
 /// A pill sits inside its row, short of its top and bottom, so the pills of rows next to each other never touch; the
 /// current row is told by its highlight, not by a wider mark.
+#[cfg(unix)]
 #[gpui::test]
 fn a_rows_pill_is_inside_it_and_short_of_its_neighbours(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2879,6 +2889,7 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
 }
 
 /// Only a running project's row has the turning sign; an idle one draws nothing that moves (no frame is asked for).
+#[cfg(unix)]
 #[gpui::test]
 fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2902,6 +2913,7 @@ fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
 
 /// A turning ring draws its window again at its own steps (`ui::until_next_spinner_step`), not at every frame of the display, since each
 /// redraw draws the whole window; with reduced motion, or once nothing runs, it asks for no redraw at all.
+#[cfg(unix)]
 #[gpui::test]
 fn a_turning_ring_redraws_its_window_only_at_its_steps(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
