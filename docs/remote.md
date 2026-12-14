@@ -124,6 +124,10 @@ watches for `GRACE` (5 minutes) and exits after `IDLE_EXIT` (10 minutes) with no
 a 1 s → 15 s back-off, sends `Hello{session}` and gets `resumed: true`. Long-lived processes are tied to their
 connection: they are killed when it drops and the client restarts them, because a lost message would corrupt the
 stream. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
+A connection whose far end stops reading (a bridge stuck behind an ssh channel that went dead while a terminal kept
+printing) does not hold its session: a daemon write that makes no progress for `WRITE_STALL` (15 s) ends that connection,
+the session keeps its terminal output for the next one, and the client's reconnect (or the folder opened again, which
+resumes the same session) is answered.
 `CODEYARD_RECONNECT_WINDOW_SECS`, `CODEYARD_DAEMON_GRACE` and `CODEYARD_DAEMON_IDLE` shorten the windows for tests.
 
 ## `~/.ssh/config` editing (`host::ssh_config`)

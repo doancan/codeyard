@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.2] - Unreleased
 
+### Fixed
+
+- SSH projects: a project whose connection went dead while its terminal was printing (an agent at work, a build) no longer stays stuck in "reconnecting" and then "lost" while the other projects on the same host keep working. The server's agent used to hold that project's session behind the dead connection and refuse every new one, so Reconnect, switching to the project and opening its folder again after closing it all waited in vain; now the dead connection is ended after 15 s without progress and the project reconnects to its session, terminal output included.
+
 ## [0.15.1] - 2026-12-11
 
 ### Added
