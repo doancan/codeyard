@@ -187,6 +187,34 @@ fn picker_is_a_combo_box_whose_active_descendant_is_the_selected_row() {
     assert!(dialog.children().any(|node| node.role() == Role::Button && node.label().as_deref() == Some("Apply")));
 }
 
+/// A picker's section headings are labels, and the choices are counted without them ("erp, 1 of 3").
+#[test]
+fn picker_headings_are_labels_and_not_counted_among_the_choices() {
+    let mut s = snap();
+    s.picker = Some(PickerSnap {
+        label: "Path of the folder".into(),
+        message: None,
+        query: "/mess-apps/".into(),
+        list: list(&["Recent on mess-d", "erp", "In /mess-apps/", "Open “/mess-apps/”", "legacy/"], 1),
+        headings: vec![0, 2],
+        checked: None,
+        empty: None,
+        bounds: None,
+        input: None,
+        apply: None,
+    });
+    s.focus = FocusSnap::Picker;
+    let tree = accesskit_consumer::Tree::new(s.to_tree(), true);
+    let state = tree.state();
+    let dialog = state.root().children().find(|n| n.role() == Role::Dialog).unwrap();
+    let list = dialog.children().find(|n| n.role() == Role::ListBox).unwrap();
+    let rows: Vec<_> = list.children().map(|n| (n.role(), n.label().unwrap_or_default().to_string(), n.position_in_set(), n.size_of_set())).collect();
+    assert_eq!(rows[0], (Role::Label, "Recent on mess-d".to_string(), None, None));
+    assert_eq!(rows[1], (Role::ListBoxOption, "erp".to_string(), Some(1), Some(3)));
+    assert_eq!(rows[2].0, Role::Label);
+    assert_eq!(rows[4], (Role::ListBoxOption, "legacy/".to_string(), Some(3), Some(3)));
+}
+
 #[test]
 fn find_bar_has_fields_live_status_and_option_states() {
     let mut s = snap();

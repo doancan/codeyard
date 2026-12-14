@@ -45,7 +45,7 @@ impl Workbench {
         let workspace_file = r.host.is_none() && crate::workspace_file::is_workspace_file(&r.path);
         // A folder (or workspace file) of this computer that was deleted or moved is not opened: this window asks whether to
         // remove it from the list, before any window is opened for it.
-        if r.host.is_none() && workspace_file && !std::path::Path::new(&r.path).is_file() {
+        if workspace_file && !std::path::Path::new(&r.path).is_file() {
             return self.ask_forget_unreachable(r, crate::i18n::t("The workspace file no longer exists on this computer.").into(), window, cx);
         }
         if r.host.is_none() && !workspace_file && !std::path::Path::new(&r.path).is_dir() {

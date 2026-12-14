@@ -117,6 +117,10 @@ fn entries_name_the_folder_and_show_its_parent() {
     let all = entries.last().unwrap();
     assert_eq!((all.0.shortcut.as_ref().map(|s| s.as_ref()), all.1, all.0.separator), (Some("⌃R"), RailCmd::AllRecent, true));
     assert!(entries[2].0.separator && !entries[0].0.separator, "a line between groups");
+    // A host's folder under the same path as this computer's home is not shortened with this computer's ~.
+    let remote = [r(Some("box"), "/home/me/web/site", 1)];
+    let (on_host, _) = recent_entries(&recent_menu(&offer(&remote, &[], &[], &[])), &local, None);
+    assert_eq!(on_host[1].0.detail.as_ref().map(|s| s.as_ref()), Some("/home/me/web"));
     assert_eq!(
         entries[1].0.description.as_ref().map(|s| s.as_ref()),
         Some(&*format!("~/Documents/notes · {}", t("This computer"))),

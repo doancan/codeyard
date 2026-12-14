@@ -126,7 +126,9 @@ pub(in crate::workbench) fn recent_entries(
             }
             RecentLine::Folder(r) => {
                 let full = if r.host.is_some() { r.path.clone() } else { local(&r.path) };
-                let item = MenuItem::new(crate::ui::file_name(&r.path)).detail(parent_shown(&r.path, local)).description(format!("{full} · {group}"));
+                // `local` is this computer's home: a folder of a host keeps its path as it is.
+                let shorten: &dyn Fn(&str) -> String = if r.host.is_some() { &str::to_string } else { local };
+                let item = MenuItem::new(crate::ui::file_name(&r.path)).detail(parent_shown(&r.path, shorten)).description(format!("{full} · {group}"));
                 entries.push((item, RailCmd::OpenRecent(picks.len())));
                 picks.push(r.clone());
             }
@@ -166,7 +168,8 @@ impl Workbench {
         })
     }
 
-    /// The recents as the store has them now (one store for every window: another one may have opened a folder since).
+    /// The recents as the store has them now (one store for every window: another one may have opened a folder since). Unlike
+    /// `reload_recent` it leaves the Dock menu alone: that is rebuilt when a folder is opened, not each time a menu here opens.
     fn read_recent_again(&mut self) {
         if let Some(store) = &self.persist.state {
             (self.persist.recent, self.persist.pinned) = super::super::projects::load_recent(store);
