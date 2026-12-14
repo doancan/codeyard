@@ -2524,3 +2524,34 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     let shown = tip(w[2], cx);
     assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
 }
+
+/// No ring after any use of the pointer in the list: a click on a row or a header, a right click, a drag; a key then shows it.
+#[gpui::test]
+fn the_pointer_never_shows_the_ring(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-no-ring-a", "rail-no-ring-b", "rail-no-ring-c"]);
+    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_ring_shown(window, cx)).unwrap();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn").center();
+    visual.simulate_click(header, Modifiers::none());
+    visual.run_until_parked();
+    assert!(list_state(w[0], cx).1 && !ring(cx), "a header click moves the keyboard there without a ring");
+    visual.simulate_keystrokes("down");
+    assert!(ring(cx), "a key shows it");
+    let row = row_at(&mut visual, w[0]);
+    visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "a right click hides it");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.rail_focus(cx))).unwrap();
+    visual.simulate_keystrokes("down");
+    assert!(ring(cx));
+    let (from, to) = (row_at(&mut visual, w[1]), row_at(&mut visual, w[2]));
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "a drag hides it");
+}
