@@ -448,27 +448,37 @@ pub const END: &str = "  // --- end of imported shortcuts ---";
 /// The markers earlier versions wrote: a block between them is replaced by a re-import too.
 const OLD_MARKERS: (&str, &str) = ("  // --- imported from VS Code (re-import replaces this block) ---", "  // --- end of VS Code import ---");
 
-/// Write the shortcuts into codeyard's keybindings.jsonc; a previous import block is replaced.
-pub fn merge_keybindings(ours: &str, entries: &[Value]) -> String {
+/// Write the shortcuts into codeyard's keybindings.jsonc; a previous import block is replaced. Only added to: a file that
+/// is not an array is refused (`InvalidData`), never replaced.
+pub fn merge_keybindings(ours: &str, entries: &[Value]) -> std::io::Result<String> {
+    use crate::settings;
     let block = {
         let lines: Vec<String> = entries.iter().map(|e| format!("  {e},")).collect();
         format!("{BEGIN}\n{}\n{END}\n", lines.join("\n"))
     };
+    let Some(root) = settings::value_range(ours, &[]) else {
+        // Only whitespace and comments: the array after them; a comment left open would swallow it.
+        let out = format!("{}[\n{block}]\n", settings::after_trivia(ours));
+        return if settings::value_range(&out, &[]).is_some() { Ok(out) } else { Err(not_an_array()) };
+    };
+    let items = settings::array_items(ours, root.clone()).ok_or_else(not_an_array)?;
+    let close = root.end - 1;
+    if ours.as_bytes().get(close) != Some(&b']') {
+        return Err(not_an_array());
+    }
     let found = [(BEGIN, END), OLD_MARKERS].into_iter().find_map(|(begin, end)| Some((ours.find(begin)?, ours.find(end)?)));
     if let Some((a, b)) = found {
         let end = ours[b..].find('\n').map_or(ours.len(), |i| b + i + 1);
-        return format!("{}{block}{}", &ours[..a], &ours[end..]);
+        return Ok(format!("{}{block}{}", &ours[..a], &ours[end..]));
     }
-    match ours.rfind(']') {
-        Some(i) => {
-            let before = ours[..i].trim_end();
-            // Add a comma after the previous entry if missing (unless the array is empty).
-            let needs_comma = !before.ends_with('[') && !before.ends_with(',') && !before.trim_end().ends_with("*/");
-            let sep = if needs_comma && before.trim_end().ends_with('}') { "," } else { "" };
-            format!("{before}{sep}\n{block}{}", &ours[i..])
-        }
-        None => format!("[\n{block}]\n"),
-    }
+    // After the last entry (a comma added when it has none), before the array's own `]`.
+    let at = items.last().map_or(root.start + 1, |last| last.end);
+    let comma = if items.is_empty() || ours.as_bytes().get(settings::skip_trivia(ours.as_bytes(), at)) == Some(&b',') { "" } else { "," };
+    Ok(format!("{}{comma}{}\n{block}{}", &ours[..at], ours[at..close].trim_end(), &ours[close..]))
+}
+
+fn not_an_array() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, crate::i18n::t("the file is not a JSON array, so it was left unchanged"))
 }
 
 #[cfg(test)]
@@ -560,8 +570,8 @@ mod tests {
 
         // Into the codeyard file: its own entries are kept, a re-import replaces the block.
         let ours = "[\n  // benim\n  { \"key\": \"cmd-1\", \"command\": \"workbench.quickOpen\" }\n]\n";
-        let once = merge_keybindings(ours, &entries);
-        let twice = merge_keybindings(&once, &entries[..1]);
+        let once = merge_keybindings(ours, &entries).unwrap();
+        let twice = merge_keybindings(&once, &entries[..1]).unwrap();
         assert!(once.contains("// benim") && once.contains("editor.toggleComment"));
         assert!(!twice.contains("editor.toggleComment") && twice.contains("editor.deleteLines"));
         let (parsed, warnings) = crate::settings::parse_keybindings(&twice);
@@ -570,9 +580,35 @@ mod tests {
 
         // A block written by an earlier version, under its old markers, is replaced too (not kept next to the new one).
         let old = once.replace(BEGIN, OLD_MARKERS.0).replace(END, OLD_MARKERS.1);
-        let again = merge_keybindings(&old, &entries[..1]);
+        let again = merge_keybindings(&old, &entries[..1]).unwrap();
         assert!(!again.contains(OLD_MARKERS.0) && again.matches(BEGIN).count() == 1, "{again}");
         assert!(!again.contains("editor.toggleComment") && again.contains("// benim"));
+    }
+
+    /// Our keybindings file is only ever added to: comments and entries stay, and a file that is not an array is refused.
+    #[test]
+    fn merging_keeps_the_file_and_refuses_one_that_is_not_an_array() {
+        let entries = [json!({ "key": "cmd-1", "command": "workbench.quickOpen" })];
+        let parses = |text: &str| {
+            let (parsed, warnings) = crate::settings::parse_keybindings(text);
+            assert!(warnings.is_empty() && parsed.len() == 2, "{text}: {warnings:?}");
+        };
+        // A `]` in a comment after the array is not its end.
+        let ours = "[\n  { \"key\": \"cmd-2\", \"command\": \"workbench.quickOpen\" }\n] // see [docs]\n";
+        let out = merge_keybindings(ours, &entries).unwrap();
+        assert!(out.ends_with("] // see [docs]\n"), "{out}");
+        parses(&out);
+        // The last entry without a comma, a comment after it.
+        let out = merge_keybindings("[\n  { \"key\": \"cmd-2\", \"command\": \"workbench.quickOpen\" } // mine\n]\n", &entries).unwrap();
+        assert!(out.contains("// mine"), "{out}");
+        parses(&out);
+        // Only comments: the array after them.
+        let out = merge_keybindings("// c", &entries).unwrap();
+        assert!(out.starts_with("// c\n["), "{out}");
+        assert_eq!(crate::settings::parse_keybindings(&out).0.len(), 1, "{out}");
+        for text in ["{}", "{ \"key\": \"cmd-2\" }\n", "[ { \"key\": \"cmd-2\" }", "/* open"] {
+            assert_eq!(merge_keybindings(text, &entries).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "{text:?}");
+        }
     }
 
     #[test]

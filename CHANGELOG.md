@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminals: with a long data folder path, reaching the terminal daemon no longer briefly changes Codeyard's working folder, so a program started at the same moment no longer starts in the wrong folder.
 - Terminals: when the terminal daemon takes a connection but does not answer, Codeyard now closes that connection after giving up instead of leaving it open.
 - SSH: quitting closes the shared connections to all hosts at once and gives up on one that does not answer after 15 seconds, so a hung host can no longer keep Codeyard from quitting.
+- Settings: changing a setting (from the Settings editor, the theme picker, the Rust setup or the VS Code import) no longer replaces a `settings.jsonc` that starts with a byte order mark with a file holding only that setting; the mark, comments and other settings stay. A file with only comments keeps them, the setting going after them. A settings file that is not a JSON object is left as it is and the change is refused with the reason. The notice offers to show the file rather than a **Retry** that could not help.
+- *Import Settings and Shortcuts from Another Editor*: when your `settings.jsonc` or `keybindings.jsonc` cannot be read as text (not UTF-8, no permission), the import stops with the reason instead of overwriting the file with only the imported entries.
+- *Import Settings and Shortcuts from Another Editor*: imported shortcuts go inside the array of `keybindings.jsonc` even when a comment after it holds a `]`, and a `keybindings.jsonc` that is not an array is left as it is; either file being refused stops the import before anything is written.
+- Hot exit: a file with unsaved changes from the last run that is still there but cannot be opened at the next start (it became binary, too large or unreadable) is no longer opened as deleted, where saving would have written the old changes over it. It stays closed, the reason is shown, and its unsaved changes are kept for the next start (opening and closing the file before then discards them).
+- Hot exit: changes you closed with *Don't Save* no longer come back at the next start when the tab was closed while their backup was still being written.
+- Hot exit: quitting or closing the folder while a backup of older text was still being written no longer lets that older backup replace the newer one, so the last changes before quitting come back.
 
 ## [0.15.1] - 2026-12-11
 

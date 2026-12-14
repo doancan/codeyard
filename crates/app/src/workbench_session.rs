@@ -181,11 +181,11 @@ impl Workbench {
         self.persist.backup_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
             let Ok(Some(plan)) = this.update(cx, |this, cx| this.plan_backups(cx)) else { return };
-            let (dir, ws) = (plan.dir.clone(), plan.ws);
+            let (dir, ws, order, generation) = (plan.dir.clone(), plan.ws, plan.order.clone(), plan.generation);
             let writes = plan.writes;
             let removals = plan.removals;
-            let written = cx.background_executor().spawn(async move { write_blobs(&dir, writes) }).await;
-            this.update(cx, |this, _| this.finish_backups(ws, written, removals)).ok();
+            let written = cx.background_executor().spawn(async move { write_blobs(&dir, writes, &order, generation) }).await;
+            this.update(cx, |this, cx| this.finish_backups(ws, written, removals, generation, cx)).ok();
         }));
     }
 
@@ -193,8 +193,8 @@ impl Workbench {
     /// can't be awaited.
     pub(super) fn flush_backups(&mut self, cx: &App) {
         let Some(plan) = self.plan_backups(cx) else { return };
-        let written = write_blobs(&plan.dir, plan.writes);
-        self.finish_backups(plan.ws, written, plan.removals);
+        let written = write_blobs(&plan.dir, plan.writes, &plan.order, plan.generation);
+        self.finish_backups(plan.ws, written, plan.removals, plan.generation, cx);
     }
 
     /// Collect what to write and delete (so the map doesn't change while editors are read); doesn't touch files.
@@ -222,13 +222,23 @@ impl Workbench {
                 removals.push((e.path.clone(), rel));
             }
         }
-        Some(BackupPlan { ws, dir, writes, removals })
+        let order = self.persist.backup_order.clone();
+        let generation = order.next_generation();
+        Some(BackupPlan { ws, dir, writes, removals, order, generation })
     }
 
-    /// Commit the written blobs to the database, delete the backups of cleaned ones.
-    fn finish_backups(&mut self, ws: i64, written: Vec<(BackupWrite, bool)>, removals: Vec<(String, String)>) {
+    /// Commit the written blobs to the database, delete the backups of cleaned ones. A blob whose editor was closed or
+    /// saved while it was written (Don't Save dropped its backup meanwhile) is deleted instead, so it does not come back,
+    /// unless a newer backup of the file (the one written when the folder was switched) has replaced it.
+    fn finish_backups(&mut self, ws: i64, written: Vec<(BackupWrite, bool)>, removals: Vec<(String, String)>, generation: u64, cx: &App) {
         let Some(s) = &self.persist.state else { return };
         for (w, ok) in written {
+            if !self.still_dirty(&w.path, cx) {
+                if ok {
+                    self.persist.backup_order.remove_if_newest(&w.blob, generation);
+                }
+                continue;
+            }
             let backup = state::Backup { rel_path: w.rel, blob_path: w.blob.to_string_lossy().into_owned(), base_hash: w.base_hash };
             if ok && s.save_backup(ws, &backup).is_ok() {
                 self.persist.backed_up.insert(w.path, w.version);
@@ -240,6 +250,14 @@ impl Workbench {
             }
             self.persist.backed_up.remove(&path);
         }
+    }
+
+    /// An editor of this host still has unsaved changes to `path`.
+    fn still_dirty(&self, path: &str, cx: &App) -> bool {
+        self.all_editors().iter().any(|ed| {
+            let e = ed.read(cx);
+            e.path == path && e.uses_host(&self.remote.host) && e.is_dirty()
+        })
     }
 
     /// A tab was closed on purpose: its backup should go too.
@@ -370,7 +388,7 @@ impl Workbench {
                     let (loaded, missing) = match (loaded, &blob) {
                         (Ok(l), _) => (l, false),
                         // File deleted but a backup exists: keep the content.
-                        (Err(_), Some(_)) => (
+                        (Err(editor::OpenError::Host(host::HostError::Op(proto::Error::NotFound(_)))), Some(_)) => (
                             editor::Loaded {
                                 buffer: buffer::Buffer::empty(),
                                 hash: 0,
@@ -380,6 +398,17 @@ impl Workbench {
                             },
                             true,
                         ),
+                        // The file is there but cannot be opened (binary, too large, unreadable): an editor would save the
+                        // backup over it, so none opens and the backup is kept for when the file can be opened again.
+                        (Err(e), Some(_)) => {
+                            let name = tilde(&path);
+                            let message = crate::i18n::tf(
+                                "{0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.",
+                                &[&name, &e],
+                            );
+                            this.notify(NoticeSource::App, Notice::Error(message.into()));
+                            continue;
+                        }
                         (Err(_), None) => continue,
                     };
                     let ed = this.add_editor(this.remote.host.clone(), path.clone(), loaded, window, cx);
@@ -490,14 +519,64 @@ struct BackupPlan {
     dir: std::path::PathBuf,
     writes: Vec<BackupWrite>,
     removals: Vec<(String, String)>,
+    order: BlobOrder,
+    generation: u64,
 }
 
-/// Write blobs atomically (a partial backup must not overwrite the real one); success info for each.
-fn write_blobs(dir: &std::path::Path, writes: Vec<BackupWrite>) -> Vec<(BackupWrite, bool)> {
+/// Keeps backup writes in order: each plan takes the next generation, and a blob is never replaced by an older
+/// generation's text (the timer's write in the background can end after the one quitting or closing the folder makes at once).
+#[derive(Clone, Default)]
+pub(super) struct BlobOrder(Arc<BlobGenerations>);
+
+#[derive(Default)]
+struct BlobGenerations {
+    last: std::sync::atomic::AtomicU64,
+    /// Blob -> the generation whose text it holds. Locked only around a rename (never while data is written and synced), so
+    /// the UI thread waits at most for one rename.
+    written: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, u64>>,
+}
+
+impl BlobOrder {
+    fn next_generation(&self) -> u64 {
+        self.0.last.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    fn written(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<std::path::PathBuf, u64>> {
+        self.0.written.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Write `bytes` to `blob` unless a newer generation already has (`Ok(false)`). The data is written and synced to a
+    /// temporary file first; the check and the rename are one locked step.
+    fn write(&self, blob: &std::path::Path, bytes: &[u8], generation: u64) -> std::io::Result<bool> {
+        use std::io::Write;
+        let dir = blob.parent().unwrap_or(std::path::Path::new("."));
+        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        let mut written = self.written();
+        if written.get(blob).is_some_and(|&newest| newest > generation) {
+            return Ok(false);
+        }
+        staged.persist(blob).map_err(|e| e.error)?;
+        written.insert(blob.to_path_buf(), generation);
+        Ok(true)
+    }
+
+    /// Delete `blob` if `generation` wrote the text it holds now.
+    fn remove_if_newest(&self, blob: &std::path::Path, generation: u64) {
+        if self.written().get(blob) == Some(&generation) {
+            let _ = std::fs::remove_file(blob);
+        }
+    }
+}
+
+/// Write blobs atomically (a partial backup must not overwrite the real one); success info for each (`false` also when
+/// a newer backup of the file was written meanwhile).
+fn write_blobs(dir: &std::path::Path, writes: Vec<BackupWrite>, order: &BlobOrder, generation: u64) -> Vec<(BackupWrite, bool)> {
     writes
         .into_iter()
         .map(|w| {
-            let ok = std::fs::create_dir_all(dir).and_then(|_| crate::fsutil::write_atomic(&w.blob, &w.bytes)).is_ok();
+            let ok = std::fs::create_dir_all(dir).and_then(|_| order.write(&w.blob, &w.bytes, generation)).unwrap_or(false);
             (w, ok)
         })
         .collect()

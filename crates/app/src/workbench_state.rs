@@ -262,6 +262,8 @@ pub(super) struct PersistState {
     /// Workspace whose workspace file is being read again after a restart (its extra folders follow the file).
     pub(super) pending_restore_workspace: Option<i64>,
     pub(super) backup_task: Option<gpui::Task<()>>,
+    /// Keeps a late background backup write from replacing a newer one.
+    pub(super) backup_order: super::session_glue::BlobOrder,
     /// Path -> backed-up version.
     pub(super) backed_up: std::collections::HashMap<String, u64>,
     /// Servers whose Local History question is open (one question per server at a time).

@@ -1469,6 +1469,7 @@ impl Workbench {
                 pending_restore: None,
                 pending_restore_workspace: None,
                 backup_task: None,
+                backup_order: Default::default(),
                 backed_up: Default::default(),
                 history_asking: Default::default(),
                 state,
@@ -1582,10 +1583,35 @@ impl Workbench {
     pub fn import_vscode_from(&mut self, dir: &std::path::Path) -> Result<String, String> {
         let (spath, kpath) = self.config_paths().ok_or(crate::i18n::t("no configuration directory"))?;
         let read = |p: &std::path::Path| std::fs::read_to_string(p).ok();
+        // Our own file is rewritten from what is read, so one that cannot be read as text stops the import (missing is empty).
+        let read_ours = |p: &std::path::PathBuf, template: &str| {
+            settings::ensure_file(p, template).map_err(|e| e.to_string())?;
+            match std::fs::read_to_string(p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                other => other.map_err(|e| format!("{}: {e}", p.display())),
+            }
+        };
+        let (vs_settings, vs_keys) = (read(&dir.join("settings.json")), read(&dir.join("keybindings.json")));
+        // Both are read before either is written, so the import stops with nothing changed.
+        let our_settings = vs_settings.is_some().then(|| read_ours(&spath, settings::TEMPLATE)).transpose()?;
+        let our_keys = vs_keys.is_some().then(|| read_ours(&kpath, settings::KEYBINDINGS_TEMPLATE)).transpose()?;
+        // Both are checked before anything is written (the theme included): a refused file leaves nothing half-imported.
+        let keys = match (vs_keys, our_keys) {
+            (Some(vs), Some(ours)) => {
+                let (entries, skipped) = crate::vscode::convert_keybindings(&vs);
+                let merged = crate::vscode::merge_keybindings(&ours, &entries).map_err(|e| format!("{}: {e}", kpath.display()))?;
+                Some((merged, entries.len(), skipped))
+            }
+            _ => None,
+        };
+        if let Some(text) = &our_settings {
+            // The theme decides the values written below; whether the file takes values at all is known now (the result is dropped).
+            settings::set_value_in(text, "workbench.colorTheme", &serde_json::Value::Null).map_err(|e| format!("{}: {e}", spath.display()))?;
+        }
         let mut notes = Vec::new();
         let mut n_settings = 0;
         let mut skipped_settings = 0;
-        if let Some(vs) = read(&dir.join("settings.json")) {
+        if let (Some(vs), Some(mut text)) = (vs_settings, our_settings) {
             let mut themes: Vec<(String, String)> = self.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
             // Fetch the VS Code theme if it isn't here yet.
             let wanted =
@@ -1601,10 +1627,8 @@ impl Workbench {
                 }
             }
             let converted = crate::vscode::convert_settings(&vs, &themes);
-            settings::ensure_file(&spath, settings::TEMPLATE).map_err(|e| e.to_string())?;
-            let mut text = read(&spath).unwrap_or_default();
             for (k, v) in &converted.settings {
-                text = settings::set_value_in(&text, k, v);
+                text = settings::set_value_in(&text, k, v).map_err(|e| format!("{}: {e}", spath.display()))?;
             }
             crate::fsutil::write_atomic(&spath, text).map_err(|e| format!("{}: {e}", spath.display()))?;
             n_settings = converted.settings.len();
@@ -1613,12 +1637,9 @@ impl Workbench {
         }
         let mut n_keys = 0;
         let mut skipped_keys = 0;
-        if let Some(vs) = read(&dir.join("keybindings.json")) {
-            let (entries, skipped) = crate::vscode::convert_keybindings(&vs);
-            settings::ensure_file(&kpath, settings::KEYBINDINGS_TEMPLATE).map_err(|e| e.to_string())?;
-            let ours = read(&kpath).unwrap_or_default();
-            crate::fsutil::write_atomic(&kpath, crate::vscode::merge_keybindings(&ours, &entries)).map_err(|e| format!("{}: {e}", kpath.display()))?;
-            n_keys = entries.len();
+        if let Some((merged, n, skipped)) = keys {
+            crate::fsutil::write_atomic(&kpath, merged).map_err(|e| format!("{}: {e}", kpath.display()))?;
+            n_keys = n;
             skipped_keys = skipped;
         }
         let mut msg = crate::i18n::tf(

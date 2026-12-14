@@ -6,20 +6,20 @@ const USER: &str = "// my settings\n{\n  // keep me\n  \"editor.tabSize\": 2,\n 
 
 #[test]
 fn nested_values_are_set_and_removed_without_touching_comments() {
-    let text = settings::set_path_in(USER, &["lsp.servers", "rust", "settings", "a"], Some(&serde_json::json!(1)));
+    let text = settings::set_path_in(USER, &["lsp.servers", "rust", "settings", "a"], Some(&serde_json::json!(1))).unwrap();
     assert!(text.contains("// go stays") && text.contains("// keep me"), "{text}");
     let v: Value = serde_json::from_str(&theme::themes::strip_jsonc(&text)).unwrap();
     assert_eq!(v["lsp.servers"]["rust"]["settings"]["a"], 1);
     assert_eq!(v["lsp.servers"]["go"], Value::Null);
-    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "b"], Some(&serde_json::json!("x")));
-    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "a"], Some(&serde_json::json!(2)));
+    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "b"], Some(&serde_json::json!("x"))).unwrap();
+    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "a"], Some(&serde_json::json!(2))).unwrap();
     let v: Value = serde_json::from_str(&theme::themes::strip_jsonc(&text)).unwrap();
     assert_eq!(v["lsp.servers"]["rust"]["settings"], serde_json::json!({ "a": 2, "b": "x" }));
-    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "a"], None);
-    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "b"], None);
+    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "a"], None).unwrap();
+    let text = settings::set_path_in(&text, &["lsp.servers", "rust", "settings", "b"], None).unwrap();
     assert_eq!(text, USER, "removing the last member also removes the objects it emptied");
-    assert_eq!(settings::set_path_in(USER, &["missing", "x"], None), USER);
-    let replaced = settings::set_path_in("{ \"a\": null }", &["a", "b"], Some(&serde_json::json!(true)));
+    assert_eq!(settings::set_path_in(USER, &["missing", "x"], None).unwrap(), USER);
+    let replaced = settings::set_path_in("{ \"a\": null }", &["a", "b"], Some(&serde_json::json!(true))).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&replaced).unwrap(), serde_json::json!({ "a": { "b": true } }));
 }
 
@@ -27,7 +27,7 @@ fn nested_values_are_set_and_removed_without_touching_comments() {
 fn the_rust_setup_previews_its_exact_change_and_resets_to_the_original() {
     let mut s = Settings::default();
     s.rust_build.features = vec!["cli".into()];
-    let (applied, diff) = rust_setup_change(USER, &s, false);
+    let (applied, diff) = rust_setup_change(USER, &s, false).unwrap();
     assert!(applied.contains("// my settings") && applied.contains("// keep me") && applied.contains("// go stays"), "{applied}");
     let v: Value = serde_json::from_str(&theme::themes::strip_jsonc(&applied)).unwrap();
     let ra = &v["lsp.servers"]["rust"]["settings"];
@@ -40,8 +40,8 @@ fn the_rust_setup_previews_its_exact_change_and_resets_to_the_original() {
     let removed: Vec<_> = diff.lines().filter(|l| l.starts_with('-') && !l.starts_with("---")).collect();
     assert!(added.iter().any(|l| l.contains("rust-analyzer.check.command")), "{diff}");
     assert!(removed.is_empty(), "{diff}");
-    assert_eq!(rust_setup_change(&applied, &s, false).1, "", "applying twice changes nothing");
-    let (reset, diff) = rust_setup_change(&applied, &s, true);
+    assert_eq!(rust_setup_change(&applied, &s, false).unwrap().1, "", "applying twice changes nothing");
+    let (reset, diff) = rust_setup_change(&applied, &s, true).unwrap();
     assert!(diff.lines().any(|l| l.starts_with('-') && l.contains("clippy")), "{diff}");
     assert_eq!(reset, USER, "reset removes exactly what the setup added");
 }
@@ -108,17 +108,17 @@ fn a_second_reset_in_the_same_second_keeps_the_first_backup() {
 #[test]
 fn the_rust_setup_follows_the_chosen_target() {
     let mut s = Settings::default();
-    let (plain, _) = rust_setup_change(USER, &s, false);
+    let (plain, _) = rust_setup_change(USER, &s, false).unwrap();
     assert!(!plain.contains("cargo.target\""), "no target, no line: {plain}");
 
     s.rust_build.target = Some("aarch64-unknown-linux-musl".into());
-    let (applied, diff) = rust_setup_change(USER, &s, false);
+    let (applied, diff) = rust_setup_change(USER, &s, false).unwrap();
     let v: Value = serde_json::from_str(&theme::themes::strip_jsonc(&applied)).unwrap();
     assert_eq!(v["lsp.servers"]["rust"]["settings"]["rust-analyzer.cargo.target"], "aarch64-unknown-linux-musl");
     assert!(diff.lines().any(|l| l.starts_with('+') && l.contains("rust-analyzer.cargo.target")), "{diff}");
-    assert_eq!(rust_setup_change(&applied, &s, false).1, "", "applying twice changes nothing");
+    assert_eq!(rust_setup_change(&applied, &s, false).unwrap().1, "", "applying twice changes nothing");
 
     // The target was cleared in the meantime: Reset still takes the line out, and the file is as it was.
-    let (reset, _) = rust_setup_change(&applied, &Settings::default(), true);
+    let (reset, _) = rust_setup_change(&applied, &Settings::default(), true).unwrap();
     assert_eq!(reset, USER);
 }

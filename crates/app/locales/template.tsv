@@ -5269,6 +5269,8 @@ the file changed; try again
 the file is gone (deleted or moved); following continues if it comes back	
 the file is no longer readable (permission denied)	
 the file is not UTF-8 text	
+the file is not a JSON array, so it was left unchanged	
+the file is not a JSON object, so it was left unchanged	
 the file is too large	
 the folder cannot be read on the left	
 the folder cannot be read on the right	
@@ -5377,6 +5379,7 @@ your words
 {0} compared with {1}	
 {0} containers · {1} running · {2} need attention	
 {0} contains code, which needs a sandbox this system does not provide: {1}	
+{0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.	
 {0} could not be read ({1})	
 {0} could not draw this view: {1}	
 {0} could not start: {1}	
