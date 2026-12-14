@@ -605,6 +605,7 @@ Close to the Right
 Close window	
 Close without saving	
 Close {}	
+Close {}?	
 Closing a terminal ends the programs running in it.	
 Closing the window loses everything since the last save.	
 Code	
@@ -768,6 +769,7 @@ Connecting to {}
 Connecting to {}…	
 Connecting…	
 Connection environment	
+Connection lost	
 Connection lost: {}	
 Connection name	
 Connection sections	
@@ -1202,6 +1204,7 @@ Deleted
 Deleted rows are removed from the target. Codeyard rechecks that their keys are absent from the source.	
 Deleted tag {0} on {1}	
 Deleted tag {}	
+Deleted the group “{}”; its projects are back in their hosts' groups.	
 Deleted {}	
 Deleted {} copy from Local History.|Deleted {} copies from Local History.	
 Deleted “{0}” from {1}	
@@ -2447,6 +2450,7 @@ No debug configuration: add .vscode/launch.json, or open a Cargo / Go project or
 No debug session.	
 No debug session. F5 starts one.	
 No definition found	
+No deleted group to bring back.	
 No description.	
 No differences in the compared column metadata.	
 No differences in the inspected structure.	
@@ -2997,6 +3001,7 @@ Projects: Reopen Last Projects
 Projects: Reveal Project in File Manager	
 Projects: Reveal Project in Finder	
 Projects: Switch Project… (Open Recent)	
+Projects: Undo Delete Group	
 Projects: Unfold All Groups	
 Proposed: {0} {1}, {2}.	
 Proposed: {0} {1}.	
@@ -4276,6 +4281,7 @@ The last background fetch failed: {}
 The last command exited with code {}	
 The last session ended without closing normally, and no crash report explains why.	
 The list holds up to {} groups.	
+The list holds up to {} projects; close one first.	
 The local port is busy	
 The managed installation is incomplete or belongs to another catalogue. Reinstall the services to repair it.	
 The message of the commit cannot be empty.	
@@ -4317,7 +4323,6 @@ The query reached its {} second limit.
 The query returned no rows.	
 The query was edited: press Enter or Rerun to search for it.	
 The quoted value is not closed	
-The rail holds up to {} projects; close one first.	
 The recovery job or selected path changed. Open the jobs list again.	
 The refactoring failed, so everything it had done was taken back. Nothing was changed.	
 The referenced table is unavailable.	
@@ -5018,6 +5023,7 @@ crates.io could not be reached (offline?)
 curl is not installed on {0}; install it or set http.runOn to {1}	
 curl returned no response headers	
 current	
+current project	
 cyx is in {}; add that folder to PATH to use it in a terminal	
 cyx is installed in {}: run cyx new theme my-theme in a terminal	
 cyx is installed in {}; add that folder to PATH in your shell profile	
@@ -5305,6 +5311,7 @@ there is no built-in matcher called “{}”
 this branch has commits the upstream does not	
 this computer	
 this folder only	
+this project	
 this value cannot be watched	
 this version was revoked	
 too many copies	
@@ -5516,6 +5523,7 @@ your words
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	
+{} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	
 {} command|{} commands	
 {} commit leaves this branch.|{} commits leave this branch.	

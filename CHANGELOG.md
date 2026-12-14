@@ -7,8 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.15.2] - Unreleased
 
+### Added
+
+- Projects: Undo for Delete Group, from the notice or *Projects: Undo Delete Group*.
+- Projects: type the first letters of a name in the focused list to move its cursor there.
+- Projects: a double click on the list's left edge sets its default width back.
+
+### Changed
+
+- Projects: closing a project (its `×`, *Close Project*, *Shift+Cmd+W*) while a command or an agent runs in it asks first.
+- Projects: the list's focus ring shows only while the keyboard is in use, 2 px just outside the row or header, and reads at 3:1 or more in every built-in theme; screen readers hear a row's connection state, what tells it apart and whether it is the current project.
+- Projects: a connection being made has its own dashed-circle icon; the New Group button and group headers use a list icon.
+- Projects: menu entries that would do nothing are off (*Switch to Project* on the current project, *Move Up* at the top, *Move Down* at the bottom); a single click on a group's header folds it once no second click makes it a rename.
+- Projects: drawing the list reads what the last look found instead of every window at every frame (32 projects: 12.9 ms to 1.0 ms a frame in a debug build).
+
 ### Fixed
 
+- Projects: projects are listed in the order their windows opened, also when a new window reuses a closed one's place; two quick switches end on the second project; the project shown is always one still open.
+- Projects: saved groups that cannot be read are kept aside instead of being written over by the next change.
+- Projects: *Reconnect All* on a host reconnects the projects its menu counted (not those in groups of your own).
+- Projects: nothing in a row moves on hover or while a row is dragged over it; the name keeps its room on a narrow list; the `×` is a 22 px target.
+- Projects: a project saved with `~` or a trailing `/` in projects.jsonc keeps its saved name; the SSH folder picker matches the Turkish İ and ı; a lost connection's tooltip is not prefixed twice after a language change; the list's notices show at once.
 - SSH projects: a project whose connection went dead while its terminal was printing (an agent at work, a build) no longer stays stuck in "reconnecting" and then "lost" while the other projects on the same host keep working. The server's agent used to hold that project's session behind the dead connection and refuse every new one, so Reconnect, switching to the project and opening its folder again after closing it all waited in vain; now the dead connection is ended after 15 s without progress and the project reconnects to its session, terminal output included.
 
 ## [0.15.1] - 2026-12-11
