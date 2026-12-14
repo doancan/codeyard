@@ -1,6 +1,6 @@
 use super::project_folders::Folders;
 use super::rail_menu::{RailCmd, RailItem, folder_choices, folder_menu, host_menu, mode_choices, more_menu, mute_choices, plus_menu, project_menu};
-use super::rail_view::{Drawn, RAIL_W, RightSlot, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
+use super::rail_view::{Drawn, RAIL_W, RightSlot, RowSign, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
 use super::*;
 use crate::picker::{Pick, PickerEvent};
 use crate::workbench::rail_notify::Mute;
@@ -185,14 +185,15 @@ fn every_status_has_its_palette_role() {
     assert_eq!(stripe_color(Status::Running, Some(&Link::Connecting), &p), p.text_muted);
 }
 
-/// A running project shows the still `loader` icon, never a spinner: an animation would redraw the window at every frame for
-/// as long as an agent works, and the blue stripe already says it runs. `row_glyph` names an icon, so nothing can animate.
+/// A running project shows a still dot, never a spinner or a pulse: an animation would redraw the window at every frame for
+/// as long as an agent works. The dot goes with the running state; a connection being made has a glyph of its own.
 #[test]
 fn a_running_project_has_a_still_glyph() {
-    assert_eq!(row_glyph(Status::Running, None), Some("loader"));
-    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some("circle-dashed"));
-    assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some("plug"));
-    assert_eq!(row_glyph(Status::Attention, None), Some("bell"));
+    assert_eq!(row_glyph(Status::Running, None), Some(RowSign::Running), "a sign of its own while it runs");
+    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some(RowSign::Icon("circle-dashed")));
+    assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some(RowSign::Icon("plug")));
+    assert_eq!(row_glyph(Status::Attention, None), Some(RowSign::Icon("bell")));
+    assert_eq!(row_glyph(Status::Done, None), Status::Done.glyph().map(RowSign::Icon));
     assert_eq!(row_glyph(Status::Idle, None), None);
 }
 

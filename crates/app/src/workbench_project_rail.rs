@@ -293,7 +293,8 @@ impl Status {
             Self::Limit => Some("gauge"),
             Self::Failed => Some("circle-x"),
             Self::Done => Some("check"),
-            Self::Running => Some("loader"),
+            // A sign of its own in the row (`rail_view::RowSign::Running`), not a still icon.
+            Self::Running => None,
             Self::Idle => None,
         }
     }

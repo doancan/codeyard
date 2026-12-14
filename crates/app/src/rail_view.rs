@@ -50,12 +50,26 @@ pub(super) fn stripe_color(status: Status, link: Option<&Link>, p: &Palette) -> 
 
 /// The row's glyph: the connection while it is not up, else the status. Always a still icon: the pill already says it
 /// runs, and an animation would redraw the window at every frame for as long as an agent works.
-pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<&'static str> {
+pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<RowSign> {
     match link {
-        Some(Link::Connecting) => Some("circle-dashed"),
-        Some(Link::Lost(_)) => Some("plug"),
-        None => status.glyph(),
+        Some(Link::Connecting) => Some(RowSign::Icon("circle-dashed")),
+        Some(Link::Lost(_)) => Some(RowSign::Icon("plug")),
+        None if status == Status::Running => Some(RowSign::Running),
+        None => status.glyph().map(RowSign::Icon),
     }
+}
+
+/// What a row shows before its name: an icon, or while it runs a dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowSign {
+    Icon(&'static str),
+    Running,
+}
+
+/// The running sign: a still dot in `color`. Still on purpose: several agents may run for hours, and anything that moves
+/// would pull the eye from the one that waits (and redraw the window at every frame all that time).
+fn running_dot(color: u32) -> AnyElement {
+    div().size(px(7.)).rounded_full().bg(c(color)).into_any_element()
 }
 
 /// What the one slot at the right of a row shows.
@@ -634,7 +648,10 @@ impl Workbench {
         let id = project.id;
         let status = project.status;
         let color = stripe_color(status, project.link.as_ref(), p);
-        let glyph = row_glyph(status, project.link.as_ref()).map(|g| ui::icon(g, 12., color));
+        let glyph = row_glyph(status, project.link.as_ref()).map(|sign| match sign {
+            RowSign::Icon(g) => ui::icon(g, 12., color).into_any_element(),
+            RowSign::Running => running_dot(color),
+        });
         let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
         let closing = right_slot(project, ring || self.chrome.rail.hovered == Some(id)) == RightSlot::Close;
         let slot = match right_slot(project, false) {

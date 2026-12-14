@@ -2434,7 +2434,7 @@ a folder, closes again and the project you came from is back.
   the only sign; an idle row has neither. The project you are in has its row highlighted and its name a little heavier. The
   signs: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
-  a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, a dashed circle (grey)
+  a tick (green) when a long command or the agent session finished, a still dot (blue) while something runs, a dashed circle (grey)
   while its SSH connection is being made, nothing while idle. The colours come from the theme. A waiting project is in bold.
   Rows keep their place: the projects are listed in the order their windows opened, and nothing in a row moves when the pointer
   comes over it or a row is dragged over it. On a narrow list the name keeps its room and what follows it is cut first.
