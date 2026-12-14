@@ -1,6 +1,6 @@
 use super::project_folders::Folders;
 use super::rail_menu::{RailCmd, RailItem, folder_choices, folder_menu, host_menu, mode_choices, more_menu, mute_choices, plus_menu, project_menu};
-use super::rail_view::{Drawn, RAIL_W, RightSlot, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
+use super::rail_view::{Drawn, RAIL_W, RightSlot, RowSign, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
 use super::*;
 use crate::picker::{Pick, PickerEvent};
 use crate::workbench::rail_notify::Mute;
@@ -150,6 +150,7 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         id: gpui::WindowId::from(id),
         name: format!("p{id}"),
         host: host.map(str::to_string),
+        opened: Opened(id),
         branch: None,
         changes: 0,
         status,
@@ -184,14 +185,15 @@ fn every_status_has_its_palette_role() {
     assert_eq!(stripe_color(Status::Running, Some(&Link::Connecting), &p), p.text_muted);
 }
 
-/// A running project shows the still `loader` icon, never a spinner: an animation would redraw the window at every frame for
-/// as long as an agent works, and the blue stripe already says it runs. `row_glyph` names an icon, so nothing can animate.
+/// A running project shows a still dot, never a spinner or a pulse: an animation would redraw the window at every frame for
+/// as long as an agent works. The dot goes with the running state; a connection being made has a glyph of its own.
 #[test]
 fn a_running_project_has_a_still_glyph() {
-    assert_eq!(row_glyph(Status::Running, None), Some("loader"));
-    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some("loader"));
-    assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some("plug"));
-    assert_eq!(row_glyph(Status::Attention, None), Some("bell"));
+    assert_eq!(row_glyph(Status::Running, None), Some(RowSign::Running), "a sign of its own while it runs");
+    assert_eq!(row_glyph(Status::Idle, Some(&Link::Connecting)), Some(RowSign::Icon("circle-dashed")));
+    assert_eq!(row_glyph(Status::Failed, Some(&Link::Lost("x".into()))), Some(RowSign::Icon("plug")));
+    assert_eq!(row_glyph(Status::Attention, None), Some(RowSign::Icon("bell")));
+    assert_eq!(row_glyph(Status::Done, None), Status::Done.glyph().map(RowSign::Icon));
     assert_eq!(row_glyph(Status::Idle, None), None);
 }
 
@@ -433,20 +435,29 @@ fn a_workspace_file_project_is_named_after_its_folder(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_shown_project_is_remembered_most_recent_first(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w: Vec<gpui::WindowId> = (0..3).map(|_| open_window(cx).window_id()).collect();
     cx.update(|cx| {
-        let id = |n| gpui::WindowId::from(n);
-        for n in [1, 2, 1, 3] {
-            set_shown(id(n), cx);
+        for n in [0, 1, 0, 2] {
+            set_shown(w[n], cx);
         }
-        assert_eq!(shown_project(cx), Some(id(3)));
-        assert_eq!(cx.global::<Shown>().0, vec![id(3), id(1), id(2)]);
+        assert_eq!(shown_project(cx), Some(w[2]));
+        assert_eq!(cx.global::<Shown>().0, vec![w[2], w[0], w[1]]);
     });
 }
 
 #[test]
 fn a_waiting_terminal_outranks_a_running_one() {
     use crate::terminal::{Activity, Finished};
-    let term = |unseen, activity| TermSnapshot { exited: false, exit_code: None, launcher: false, unseen, activity, quiet_for: None };
+    let term = |unseen, activity| TermSnapshot {
+        exited: false,
+        exit_code: None,
+        launcher: false,
+        unseen,
+        activity,
+        quiet_for: Some(Duration::from_secs(1)),
+        transcript_quiet_for: None,
+    };
     let (waiting, running) = (term(Some(Finished::Attention), Activity::Idle), term(None, Activity::Running("make".into())));
     assert_eq!(project_status(&[running, waiting], None, false), (Status::Attention, Some(1)));
     assert!(Status::Attention < Status::Running);
@@ -461,7 +472,7 @@ fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppCont
     first.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
     let mut visual = VisualTestContext::from_window(first.into(), cx);
     visual.run_until_parked();
-    let header = visual.debug_bounds("rail-group-0").expect("this computer's header is drawn").center();
+    let header = visual.debug_bounds("rail-group-host").expect("this computer's header is drawn").center();
     visual.simulate_click(header, gpui::Modifiers::none());
     visual.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
@@ -689,9 +700,10 @@ fn closed_members_are_hidden_and_an_empty_folder_shows_a_hint_row(cx: &mut TestA
     let header = visual.debug_bounds(format!("rail-folder-{full}").leak()).expect("its folder's header").center();
     assert!(row.origin.y > header.y, "under its folder");
     assert!(visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).is_some(), "the other project in its host group");
-    // A click folds the folder and switches to nothing.
+    // A click folds the folder (once no second click comes) and switches to nothing.
     let other = visual.debug_bounds(format!("rail-folder-{empty}").leak()).expect("drawn").center();
     visual.simulate_click(other, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
     visual.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
     assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(empty).unwrap().folded), "it folds");
@@ -878,11 +890,14 @@ fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(cx.update(|cx| Workbench::projects_open(cx)), "the list opens to take the keyboard");
     assert_eq!(list_state(first, cx), (Some(RailItem::Project(first.window_id())), true), "on this project");
-    let ring = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.selected == Some(true)).map(|c| c.label).collect::<Vec<_>>();
-    assert_eq!(ring(&mut visual).len(), 1, "one ring");
+    // The screen reader's focus is on the cursor's item; *selected* stays on the project on screen.
+    let ring = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.focused).map(|c| c.label).collect::<Vec<_>>();
+    let current = |visual: &mut VisualTestContext| rail_controls(visual).into_iter().filter(|c| c.selected == Some(true)).map(|c| c.label).collect::<Vec<_>>();
+    assert_eq!(ring(&mut visual).len(), 1, "one focus");
     visual.simulate_keystrokes("down");
     assert_eq!(list_state(first, cx).0, Some(RailItem::Project(second.window_id())));
-    assert!(ring(&mut visual)[0].starts_with("rail-keys-b"), "the ring follows: {:?}", ring(&mut visual));
+    assert!(ring(&mut visual)[0].starts_with("rail-keys-b"), "the focus follows: {:?}", ring(&mut visual));
+    assert_eq!(current(&mut visual), ["rail-keys-a, Idle, current project"], "the project on screen is still the one selected");
     visual.simulate_keystrokes("down up up up");
     assert_eq!(list_state(first, cx).0, Some(RailItem::Host(None)), "this computer's header, and no further");
     visual.simulate_keystrokes("left");
@@ -1262,7 +1277,7 @@ fn width_is_clamped_and_remembered(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it(cx: &mut TestAppContext) {
     let (w, mut visual) = rail_open_on(cx, &["rail-ring-a", "rail-ring-b"]);
-    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, _| wb.rail_ring_shown(window)).unwrap();
+    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_ring_shown(window, cx)).unwrap();
     let at = row_at(&mut visual, w[0]);
     visual.simulate_click(at, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -1271,7 +1286,7 @@ fn a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it(cx: &mut Test
     visual.simulate_keystrokes("down");
     visual.run_until_parked();
     assert!(ring(cx), "a key in the list shows where its cursor is");
-    let header = visual.debug_bounds("rail-group-0").expect("the group header is drawn").center();
+    let header = visual.debug_bounds("rail-group-host").expect("the group header is drawn").center();
     visual.simulate_click(header, gpui::Modifiers::none());
     visual.run_until_parked();
     assert!(!ring(cx), "the next click hides it again");
@@ -2158,4 +2173,803 @@ fn a_recent_on_a_host_not_connected_connects_and_opens_as_a_project(cx: &mut Tes
     let far = windows.into_iter().find(|v| *v != w).unwrap();
     assert_eq!(far.read_with(cx, |wb, cx| wb.workspace_key(cx)).unwrap(), Some((Some(alias.to_string()), dir.clone())));
     assert_eq!(ids(w, cx), [w.window_id(), far.window_id()], "in this window's list");
+}
+
+/// What drawing the list costs per frame with the most projects it holds, each with a full terminal screen and a saved
+/// projects file: `cargo test -p app --bin codeyard rail_render_cost -- --ignored --nocapture` (a measure, not a check).
+#[gpui::test]
+#[ignore]
+fn rail_render_cost(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let config = crate::qa_workbench_tests::fresh("rail-cost-config");
+    std::fs::write(config.join("projects.jsonc"), r#"[{ "name": "Saved", "path": "/nowhere", "host": null }]"#).unwrap();
+    let screen: Vec<u8> = (0..60).flat_map(|i| format!("line {i}: compiling crate {i} of 60 with some words to read\r\n").into_bytes()).collect();
+    let windows: Vec<_> = (0..MAX_PROJECTS)
+        .map(|n| {
+            let config = config.clone();
+            let w = cx.update(|app| {
+                app.open_window(gpui::WindowOptions::default(), |window, cx| {
+                    cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config), window, cx))
+                })
+                .expect("a window")
+            });
+            cx.update(|app| rail_groups::join(w.window_id(), SET, app));
+            let dir = ui::local_path(&crate::qa_workbench_tests::project(&format!("rail-cost-{n}")));
+            w.update(cx, |wb, window, cx| {
+                wb.open_path(&dir, window, cx);
+                wb.set_shell("/bin/cat");
+                wb.new_terminal(&NewTerminal, window, cx);
+            })
+            .unwrap();
+            w
+        })
+        .collect();
+    cx.run_until_parked();
+    for w in &windows {
+        let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+        term.update(cx, |t, _| t.feed_for_test(&screen));
+    }
+    windows[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    cx.run_until_parked();
+    let frames = 300;
+    let mut times: Vec<std::time::Duration> = windows[0]
+        .update(cx, |wb, window, cx| {
+            let p = *palette(cx);
+            (0..frames)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let rail = wb.project_rail(window, &p, cx);
+                    let took = start.elapsed();
+                    assert!(rail.is_some());
+                    took
+                })
+                .collect()
+        })
+        .unwrap();
+    times.sort();
+    let us = |d: std::time::Duration| d.as_secs_f64() * 1e6;
+    println!(
+        "rail_render_cost: {} projects, {frames} frames: median {:.0} µs, p90 {:.0} µs, min {:.0} µs",
+        MAX_PROJECTS,
+        us(times[frames / 2]),
+        us(times[frames * 9 / 10]),
+        us(times[0])
+    );
+}
+
+/// A project window with a folder and a terminal whose command is running (OSC 133 C, as a shell with integration says).
+fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
+    let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
+    let w = open_window(cx);
+    w.update(cx, |wb, window, cx| {
+        wb.open_path(&dir, window, cx);
+        wb.set_shell("/bin/cat");
+        wb.new_terminal(&NewTerminal, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.print_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    w
+}
+
+fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| cx.windows().iter().any(|h| h.window_id() == w.window_id()))
+}
+
+/// Close Project (the row's ×, the menu, ⇧⌘W) asks first while a command or an agent runs in the project, since closing it
+/// ends them; Cancel keeps it, Close Project closes it. A project with nothing running closes without a word.
+#[gpui::test]
+fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let busy = running_project(cx, "rail-close-busy");
+    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "asks before ending the command");
+    cx.simulate_prompt_answer(t("Cancel"));
+    cx.run_until_parked();
+    assert!(is_open(busy, cx), "Cancel keeps the project");
+    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    cx.simulate_prompt_answer(t("Close Project"));
+    cx.run_until_parked();
+    assert!(!is_open(busy, cx), "closed once the person said so");
+
+    let idle = open_window(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-close-idle"));
+    idle.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    idle.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "nothing runs: nothing to ask");
+    assert!(!is_open(idle, cx));
+}
+
+/// A command that is alive but quiet (`sleep`, a REPL waiting for input) is not shown as running, yet closing still ends it,
+/// so the question is still asked.
+#[gpui::test]
+fn closing_asks_while_a_quiet_command_is_alive(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let quiet = running_project(cx, "rail-close-quiet");
+    let term = quiet.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.set_quiet_for_test(std::time::Duration::from_secs(60)));
+    let status = quiet.update(cx, |wb, window, cx| {
+        let me = window.window_handle().window_id();
+        wb.rail_projects(window, cx).into_iter().find(|p| p.id == me).unwrap().status
+    });
+    assert_eq!(status.unwrap(), Status::Idle, "quiet for a minute: nothing happens");
+    quiet.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "it still runs, and closing ends it");
+    cx.simulate_prompt_answer(t("Cancel"));
+}
+
+/// The question names the project and how many commands or agents end with it.
+#[test]
+fn the_close_question_says_what_ends() {
+    let q = crate::questions::close_project("erp", 2);
+    assert_eq!(q.title, tf("Close {}?", &[&"erp"]));
+    assert!(q.detail.as_deref().is_some_and(|d| d.contains('2')), "{:?}", q.detail);
+    assert_eq!(q.buttons.first().map(String::as_str), Some(t("Close Project")));
+}
+
+/// Windows reuse the places of closed ones: the list still lists them in the order they were opened.
+#[gpui::test]
+fn a_window_opened_later_is_listed_later_even_in_a_reused_place(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let first: Vec<_> = (0..3).map(|_| open_window(cx)).collect();
+    for w in &first[..2] {
+        w.update(cx, |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+    }
+    let (c, d) = (open_window(cx), open_window(cx));
+    cx.run_until_parked();
+    let order = ids(c, cx);
+    let at = |w: gpui::WindowHandle<Workbench>| order.iter().position(|id| *id == w.window_id()).expect("listed");
+    assert!(at(c) < at(d), "c was opened before d: {order:?} (c {:?}, d {:?})", c.window_id(), d.window_id());
+}
+
+/// The project shown is always an open one: a window that closed is not it any more.
+#[gpui::test]
+fn a_closed_window_is_never_the_project_shown(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (a, b) = (open_window(cx), open_window(cx));
+    cx.update(|cx| {
+        set_shown(a.window_id(), cx);
+        set_shown(b.window_id(), cx);
+    });
+    b.update(cx, |_, window, _| window.remove_window()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shown_project(cx)), Some(a.window_id()));
+}
+
+/// Saved groups that cannot be read are never written over: the first change keeps them aside, under a key of their own.
+#[gpui::test]
+fn unreadable_saved_groups_are_kept_aside_before_a_change(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let saved = |cx: &mut TestAppContext, key: &'static str| w.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(key))).unwrap();
+    w.update(cx, |wb, _, cx| {
+        wb.persist.state.as_ref().expect("state").set(FOLDERS_KEY, "{oops").expect("saved");
+        cx.remove_global::<ProjectsOpen>();
+        wb.load_projects_state(cx);
+        wb.edit_folders(cx, |f| f.toggle_host(None));
+    })
+    .unwrap();
+    assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"), "the damaged value is kept");
+    assert!(saved(cx, FOLDERS_KEY).is_some_and(|v| Folders::parse(&v).is_some()), "and the change is saved");
+    // A later change does not replace what was kept aside with a readable value.
+    w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.toggle_host(None))).unwrap();
+    assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"));
+}
+
+/// *Reconnect All on <host>* reconnects what its menu counted: the host group's lost projects, not those in a group of yours.
+#[test]
+fn reconnect_all_reconnects_the_lost_projects_of_the_host_group_only() {
+    let lost = |id, folder| Project { link: Some(Link::Lost("gone".into())), folder, ..project(id, Some("box"), Status::Failed) };
+    let projects = [lost(1, None), lost(2, Some(9)), project(3, Some("box"), Status::Idle), lost(4, None)];
+    let host = Some("box".to_string());
+    assert_eq!(super::rail_menu::lost_in_host_group(&projects, &host), vec![gpui::WindowId::from(1), gpui::WindowId::from(4)]);
+}
+
+/// Deleting a group says so with Undo, which brings it back where it was with its projects.
+#[gpui::test]
+fn a_deleted_group_comes_back_with_undo(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let key: ProjectKey = (None, "/somewhere/erp".into());
+    let (first, second) = w
+        .update(cx, |wb, _, cx| {
+            wb.edit_folders(cx, |f| {
+                let a = f.create("Clients");
+                let b = f.create("Later");
+                f.put(key.clone(), Some(a), &[]);
+                (a, b)
+            })
+        })
+        .unwrap();
+    let before = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    w.update(cx, |wb, _, cx| wb.delete_group(first, cx)).unwrap();
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(first).is_none()));
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(second).is_some()));
+    let entry = w.read_with(cx, |wb, _| wb.history_for_test().remove(0)).unwrap();
+    assert_eq!(entry.action.as_ref().map(|a| a.label()), Some("Undo"), "Undo on the notice: {:?}", entry.message);
+    w.update(cx, |wb, window, cx| wb.run_notification_action_for_test(entry.serial, window, cx)).unwrap();
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone()), before, "back where it was, with its project");
+}
+
+/// The list draws from what was read of every window, yet a folder opened in another project of the list after it was drawn
+/// shows at its next frame (a frame reads only its own window again).
+#[gpui::test]
+fn a_folder_opened_in_another_project_shows_in_the_list_drawn(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-fresh-a"]);
+    let later = open_window(cx);
+    visual.run_until_parked();
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-fresh-b"));
+    later.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let labels: Vec<String> = rail_controls(&mut visual).into_iter().map(|c| c.label).collect();
+    assert!(labels.iter().any(|l| l.starts_with("rail-fresh-b")), "{labels:?}");
+}
+
+/// Two switches in quick succession (B, then C before B came forward): the second one wins, whichever window draws first
+/// or comes forward late; the project skipped steps back.
+#[gpui::test]
+fn the_last_of_two_quick_switches_wins(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-quick-a", "rail-quick-b", "rail-quick-c"]);
+    let (a, b, c) = (w[0], w[1], w[2]);
+    a.update(cx, |wb, window, cx| wb.switch_to_project(b.window_id(), window, cx)).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    a.update(cx, |wb, window, cx| wb.switch_to_project(c.window_id(), window, cx)).unwrap();
+    // C draws and comes forward; B, which never drew, comes forward late.
+    VisualTestContext::from_window(c.into(), cx).run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(c.window_id()), "the last switch wins");
+    assert_eq!(cx.update(|cx| shown_project(cx)), Some(c.window_id()));
+}
+
+/// Only the last switch of a group may bring its window forward; a switch in another group's list cancels nothing.
+#[gpui::test]
+fn a_later_switch_of_the_group_supersedes_an_earlier_one(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let first = begin_switch(1, cx);
+        let second = begin_switch(1, cx);
+        let elsewhere = begin_switch(2, cx);
+        assert!(!switch_is_current(1, first, cx), "superseded");
+        assert!(switch_is_current(1, second, cx));
+        assert!(switch_is_current(2, elsewhere, cx), "another group's switch stands");
+    });
+}
+
+/// The list's focus ring reads at 3:1 or more in every built-in theme against the list and the rows it may touch (the theme's
+/// own ring colour where it does).
+#[test]
+fn the_focus_ring_reads_in_every_theme() {
+    use super::rail_view::ring_color;
+    for th in theme::themes::builtin() {
+        let p = th.palette;
+        let ring = ring_color(&p);
+        for (what, back) in [("surface", p.surface), ("surface_hover", p.surface_hover), ("surface_active", p.surface_active)] {
+            let ratio = theme::themes::contrast(ring, back);
+            assert!(ratio >= 3., "{}: ring {ring:06x} on {what} {back:06x} is {ratio:.2}:1", th.id);
+        }
+        let own = [p.surface, p.surface_hover, p.surface_active].iter().all(|b| theme::themes::contrast(p.focus_ring, *b) >= 3.);
+        if own {
+            assert_eq!(ring, p.focus_ring, "{}: the theme's own ring where it reads", th.id);
+        }
+    }
+}
+
+/// From the keyboard the ring is a 2px line 2px outside the item under the cursor (a row or a header), never inside it (a
+/// click hides it: `a_click_in_the_list_shows_no_focus_ring_until_a_key_moves_in_it`).
+#[gpui::test]
+fn the_focus_ring_is_outside_the_item_under_the_cursor(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-outline-a", "rail-outline-b"]);
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    let around = |b: gpui::Bounds<gpui::Pixels>| gpui::Bounds::new(b.origin - gpui::point(px(4.), px(4.)), b.size + gpui::size(px(8.), px(8.)));
+    let row = visual.debug_bounds(format!("rail-row-{}", w[1].window_id().as_u64()).leak()).expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(row)), "around the second row");
+    visual.simulate_keystrokes("home");
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(header)), "around the header");
+}
+
+/// What a screen reader says of a row: its name, what tells it apart, the state of its connection or its status, and whether
+/// it is the project on screen.
+#[test]
+fn a_rows_label_says_its_link_its_hint_and_whether_it_is_current() {
+    use super::rail_view::row_label;
+    let p = project(1, Some("box"), Status::Idle);
+    assert_eq!(row_label(&p, None, false), format!("p1, {}", t("Idle")));
+    let connecting = Project { link: Some(Link::Connecting), ..p.clone() };
+    assert_eq!(row_label(&connecting, None, false), format!("p1, {}", t("Connecting…")));
+    let lost = Project { link: Some(Link::Lost("reset".into())), status: Status::Failed, ..p.clone() };
+    assert_eq!(row_label(&lost, None, false), format!("p1, {}", t("Connection lost")));
+    assert_eq!(row_label(&p, Some("main"), true), format!("p1, main, {}, {}", t("Idle"), t("current project")));
+}
+
+/// A connection being made has a glyph of its own, not the one of a project at work.
+#[test]
+fn connecting_has_its_own_glyph() {
+    let connecting = row_glyph(Status::Idle, Some(&Link::Connecting));
+    assert!(connecting.is_some());
+    assert_ne!(connecting, row_glyph(Status::Running, None));
+}
+
+/// The name keeps room on the narrowest list, and nothing in a row moves when the pointer comes over it or a row is dragged
+/// over it; its close button is a target of 20 to 22 px.
+#[gpui::test]
+fn a_rows_name_keeps_its_place_and_room(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-steady", "rail-steady", "rail-steady-other"]);
+    cx.update(|cx| cx.global_mut::<ProjectsOpen>().width = rail_drag::MIN_W);
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let name = |visual: &mut VisualTestContext, w: gpui::WindowHandle<Workbench>| {
+        visual.debug_bounds(format!("rail-name-{}", w.window_id().as_u64()).leak()).expect("the name is drawn")
+    };
+    let before = name(&mut visual, w[1]);
+    assert!(before.size.width >= px(56.), "room for the name at the narrowest: {before:?}");
+    let row = row_at(&mut visual, w[1]);
+    visual.simulate_mouse_move(row, None, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(name(&mut visual, w[1]), before, "the pointer over the row moves nothing");
+    let close = visual.debug_bounds(format!("rail-close-{}", w[1].window_id().as_u64()).leak()).expect("its close button");
+    assert!((px(20.)..=px(22.)).contains(&close.size.width) && (px(20.)..=px(22.)).contains(&close.size.height), "{close:?}");
+    let target = name(&mut visual, w[2]);
+    let from = row_at(&mut visual, w[0]);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    let over = row_at(&mut visual, w[2]);
+    visual.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(name(&mut visual, w[2]), target, "a row dragged over it moves nothing");
+    let to = row_at(&mut visual, w[2]);
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+}
+
+/// Letters typed in the focused list move its cursor to the first item whose name starts with them (the Turkish İ too).
+#[gpui::test]
+fn typing_in_the_list_jumps_to_a_name(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["apple", "İstanbul", "berry"]);
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("b e");
+    visual.run_until_parked();
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[2].window_id())));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.simulate_keystrokes("i s");
+    visual.run_until_parked();
+    assert_eq!(list_state(w[0], cx).0, Some(RailItem::Project(w[1].window_id())), "a fresh start after a pause, İ as i");
+}
+
+/// A double click on the list's edge sets its width back to the default.
+#[gpui::test]
+fn a_double_click_on_the_edge_resets_the_width(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let (w, mut visual) = rail_open_on(cx, &["rail-reset-width"]);
+    cx.update(|cx| cx.global_mut::<ProjectsOpen>().width = 300.);
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let sash = visual.debug_bounds("project-rail-sash").expect("the edge").center();
+    for click_count in [1, 2] {
+        visual.simulate_event(MouseDownEvent { button: MouseButton::Left, position: sash, modifiers: Modifiers::none(), click_count, first_mouse: false });
+        visual.simulate_event(MouseUpEvent { button: MouseButton::Left, position: sash, modifiers: Modifiers::none(), click_count });
+    }
+    visual.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().width()), RAIL_W);
+    let saved = w[0].read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get("projects_width"))).unwrap();
+    assert_eq!(saved.as_deref(), Some("0"), "kept as never dragged");
+}
+
+/// A double click on a group's header renames it and leaves its fold as it was (no fold and unfold on the way).
+#[gpui::test]
+fn a_double_click_on_a_groups_header_renames_it_without_folding(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let (w, mut visual) = rail_open_on(cx, &["rail-dbl-a"]);
+    let id = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Clients"))).unwrap();
+    visual.run_until_parked();
+    let header = visual.debug_bounds(format!("rail-folder-{id}").leak()).expect("drawn").center();
+    let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(id).is_some_and(|f| f.folded));
+    for click_count in [1, 2] {
+        visual.simulate_event(MouseDownEvent { button: MouseButton::Left, position: header, modifiers: Modifiers::none(), click_count, first_mouse: false });
+        visual.simulate_event(MouseUpEvent { button: MouseButton::Left, position: header, modifiers: Modifiers::none(), click_count });
+        visual.run_until_parked();
+        assert!(!folded(cx), "never folded on the way (click {click_count})");
+    }
+    assert!(w[0].read_with(cx, |wb, _| wb.chrome.rail.renaming.is_some()).unwrap(), "renaming");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(!folded(cx), "and not folded later");
+    // One click folds it.
+    visual.simulate_keystrokes("escape");
+    visual.simulate_click(header, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(folded(cx), "a single click folds it");
+}
+
+/// A menu's entries that would do nothing are off: *Switch to Project* on the project on screen, *Move Up* at the top of its
+/// group and *Move Down* at the bottom.
+#[test]
+fn entries_that_would_do_nothing_are_off() {
+    use super::rail_menu::{Ends, with_place};
+    let enabled = |entries: &[(crate::menu::MenuItem, RailCmd)], cmd: RailCmd| entries.iter().find(|(_, c)| *c == cmd).map(|(i, _)| i.enabled);
+    let p = keyed(1, None, "/a");
+    let menu = with_place(project_menu(&p, &Folders::default()), true, Ends { first: true, last: false });
+    assert_eq!(enabled(&menu, RailCmd::Switch), Some(false));
+    assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(false));
+    assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(true));
+    let menu = with_place(host_menu(&None, &Folders::default(), 0), false, Ends { first: false, last: true });
+    assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(true));
+    assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(false));
+}
+
+/// A header's tooltip says its whole name (a long one is cut short in the list).
+#[test]
+fn a_headers_tooltip_says_its_whole_name() {
+    let tip = super::rail_view::header_tip("a-very-long-host-name.example.com", false, false);
+    assert!(tip.starts_with("a-very-long-host-name.example.com\n"), "{tip}");
+}
+
+/// A saved project written with `~` or a trailing `/` in projects.jsonc is still called by its saved name.
+#[gpui::test]
+fn a_saved_path_with_tilde_or_slash_still_names_its_project(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let config = crate::qa_workbench_tests::fresh("rail-saved-slash-config");
+    let dir = ui::local_path(&std::fs::canonicalize(crate::qa_workbench_tests::project("crm")).unwrap());
+    std::fs::write(config.join("projects.jsonc"), format!(r#"[{{ "name": "CRM", "path": "{dir}/", "host": null }}]"#)).unwrap();
+    let w = cx.update(|app| {
+        app.open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config.clone()), window, cx))
+        })
+        .expect("a window")
+    });
+    w.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    let name = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0).name).unwrap();
+    assert_eq!(name, "CRM");
+}
+
+/// A connection lost with words in another language than the list's (said before the language changed) is not prefixed twice.
+#[test]
+fn a_lost_connection_is_not_prefixed_twice() {
+    let why = tf("Connection lost: {}", &[&"broken pipe"]);
+    let _tr = crate::i18n::LangGuard::set("tr");
+    let p = Project { link: Some(Link::Lost(why.clone())), ..project(1, Some("box"), Status::Failed) };
+    let tip = tooltip_text(&p, "", None);
+    assert_eq!(tip.lines().nth(1), Some(why.as_str()), "{tip}");
+}
+
+/// The same letter typed again steps to the next name with it, wrapping; a longer prefix stays on a name that has it.
+#[test]
+fn the_same_letter_again_steps_to_the_next_name() {
+    use super::rail_menu::jump_to;
+    let names: Vec<(RailItem, String)> =
+        ["alpha", "apex", "beta", "Ayvalık"].iter().enumerate().map(|(i, n)| (RailItem::Folder(i as u64), n.to_string())).collect();
+    assert_eq!(jump_to(&names, 2, "a"), Some(RailItem::Folder(3)), "the next a-name after the cursor");
+    assert_eq!(jump_to(&names, 0, "aa"), Some(RailItem::Folder(1)), "a typed twice: the next a-name");
+    assert_eq!(jump_to(&names, 1, "aaa"), Some(RailItem::Folder(3)));
+    assert_eq!(jump_to(&names, 3, "aa"), Some(RailItem::Folder(0)), "wrapping");
+    assert_eq!(jump_to(&names, 0, "al"), Some(RailItem::Folder(0)), "a longer prefix stays on the name that has it");
+    assert_eq!(jump_to(&names, 0, "z"), None);
+}
+
+/// A saved path as the list's keys have it: `~` is the home folder on this computer only, a trailing `/` goes, `/` stays.
+#[test]
+fn saved_paths_read_as_the_lists_keys() {
+    use super::saved_path;
+    let home = dirs::home_dir().unwrap().to_string_lossy().trim_end_matches('/').to_string();
+    assert_eq!(saved_path("~/code/crm/", true), format!("{home}/code/crm"));
+    assert_eq!(saved_path("~", true), home);
+    assert_eq!(saved_path("~/code", false), "~/code", "on an SSH host `~` is the server's, left as written");
+    assert_eq!(saved_path("~other/x", true), "~other/x", "another user's home is not guessed");
+    assert_eq!(saved_path("/srv/app//", false), "/srv/app");
+    assert_eq!(saved_path("/", true), "/");
+}
+
+/// A row's menu turns off what would do nothing where the row is: on the first row *Move Up*, on the project on screen
+/// *Switch to Project*; a middle row's *Move Up* is on and moves it.
+#[gpui::test]
+fn a_rows_menu_turns_off_what_its_place_makes_a_no_op(cx: &mut TestAppContext) {
+    let (w, _visual) = rail_open_on(cx, &["rail-place-a", "rail-place-b", "rail-place-c"]);
+    let entries = |cx: &mut TestAppContext, row: gpui::WindowHandle<Workbench>| {
+        w[0].update(cx, |wb, window, cx| {
+            wb.open_rail_menu(RailItem::Project(row.window_id()), None, window, cx);
+            let menu = wb.menu.as_ref().expect("a menu").menu.clone();
+            menu.read(cx).items().iter().map(|i| (i.label.to_string(), i.enabled)).collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let enabled = |items: &[(String, bool)], label: &str| items.iter().find(|(l, _)| l == label).map(|(_, on)| *on);
+    let first = entries(cx, w[0]);
+    assert_eq!(enabled(&first, t("Switch to Project")), Some(false), "the project on screen");
+    assert_eq!(enabled(&first, t("Move Up")), Some(false), "the first row");
+    assert_eq!(enabled(&first, t("Move Down")), Some(true));
+    let last = entries(cx, w[2]);
+    assert_eq!(enabled(&last, t("Switch to Project")), Some(true));
+    assert_eq!(enabled(&last, t("Move Down")), Some(false), "the last row");
+    let middle = entries(cx, w[1]);
+    assert_eq!(enabled(&middle, t("Move Up")), Some(true));
+    w[0].update(cx, |wb, _, cx| {
+        let menu = wb.menu.as_ref().expect("a menu").menu.clone();
+        let ix = menu.read(cx).labels().iter().position(|l| *l == t("Move Up")).unwrap();
+        menu.update(cx, |m, cx| m.activate(ix, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(ids(w[0], cx), [w[1].window_id(), w[0].window_id(), w[2].window_id()], "it moved up");
+}
+
+/// The ring is outside its item wherever the item is: after a group of your own, an empty group's hint row and a second
+/// header, on the last row and on the header above it.
+#[gpui::test]
+fn the_focus_ring_is_outside_its_item_after_groups_and_hint_rows(cx: &mut TestAppContext) {
+    let (w, mut visual) = rail_open_on(cx, &["rail-ring-far-a", "rail-ring-far-b"]);
+    let key = key_of(w[1], cx);
+    w[0].update(cx, |wb, _, cx| {
+        wb.edit_folders(cx, |f| {
+            let (clients, empty) = (f.create("Clients"), f.create("Empty"));
+            f.put(key, Some(clients), &[]);
+            f.put((None, "/closed/project".into()), Some(empty), &[]);
+        })
+    })
+    .unwrap();
+    w[0].update(cx, |wb, window, cx| wb.focus_project_list(&FocusProjectList, window, cx)).unwrap();
+    visual.run_until_parked();
+    let around = |b: gpui::Bounds<gpui::Pixels>| gpui::Bounds::new(b.origin - gpui::point(px(4.), px(4.)), b.size + gpui::size(px(8.), px(8.)));
+    visual.simulate_keystrokes("end");
+    visual.run_until_parked();
+    let last = visual.debug_bounds(format!("rail-row-{}", w[0].window_id().as_u64()).leak()).expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(last)), "around the last row");
+    visual.simulate_keystrokes("up");
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn");
+    assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(header)), "around the host's header");
+}
+
+/// Go to Project's detail says where a project is and the state of its connection while it is not up, else a status that
+/// is not idle.
+#[test]
+fn go_to_projects_detail_says_the_link_state() {
+    use super::go_to_detail;
+    let p = project(1, Some("box"), Status::Idle);
+    assert_eq!(go_to_detail(&p), "box");
+    assert_eq!(go_to_detail(&Project { link: Some(Link::Connecting), ..p.clone() }), format!("box · {}", t("Connecting…")));
+    let lost = Project { link: Some(Link::Lost("reset".into())), status: Status::Failed, ..p.clone() };
+    assert_eq!(go_to_detail(&lost), format!("box · {}", t("Connection lost")));
+    assert_eq!(go_to_detail(&project(2, None, Status::Attention)), format!("{} · {}", t("This computer"), Status::Attention.label()));
+}
+
+/// A row's status pill: none while idle or connecting (the glyph says it), else the status colour (the lost connection's
+/// red first).
+#[test]
+fn a_status_pill_shows_only_what_needs_a_look() {
+    use super::rail_view::status_pill;
+    let p = theme::DARK;
+    assert_eq!(status_pill(Status::Idle, None, &p), None);
+    assert_eq!(status_pill(Status::Idle, Some(&Link::Connecting), &p), None);
+    assert_eq!(status_pill(Status::Running, None, &p), Some(p.info));
+    assert_eq!(status_pill(Status::Attention, None, &p), Some(p.warning));
+    assert_eq!(status_pill(Status::Limit, None, &p), Some(p.warning));
+    assert_eq!(status_pill(Status::Done, None, &p), Some(p.success));
+    assert_eq!(status_pill(Status::Failed, None, &p), Some(p.danger));
+    assert_eq!(status_pill(Status::Idle, Some(&Link::Lost("x".into())), &p), Some(p.danger));
+}
+
+/// A pill sits inside its row, short of its top and bottom, so the pills of rows next to each other never touch; the
+/// current row is told by its highlight, not by a wider mark.
+#[gpui::test]
+fn a_rows_pill_is_inside_it_and_short_of_its_neighbours(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = [running_project(cx, "rail-pill-a"), running_project(cx, "rail-pill-b")];
+    w[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    let bounds =
+        |visual: &mut VisualTestContext, what: &str, w: gpui::WindowHandle<Workbench>| visual.debug_bounds(format!("{what}-{}", w.window_id().as_u64()).leak());
+    let (row, pill) = (bounds(&mut visual, "rail-row", w[1]).unwrap(), bounds(&mut visual, "rail-pill", w[1]));
+    let pill = pill.expect("a pill for a project at work");
+    assert!(pill.origin.x > row.origin.x && pill.origin.y > row.origin.y && pill.bottom() < row.bottom(), "{pill:?} in {row:?}");
+    assert!(pill.size.height <= px(16.) && pill.size.width <= px(3.), "a short pill: {pill:?}");
+}
+
+/// The hint row of an empty group stays inside the list, also at its narrowest.
+#[gpui::test]
+fn an_empty_groups_hint_stays_inside_the_narrowest_list(cx: &mut TestAppContext) {
+    // Turkish says it at length.
+    let _tr = crate::i18n::LangGuard::set("tr");
+    let (w, mut visual) = rail_open_on(cx, &["rail-hint-narrow"]);
+    let id = w[0]
+        .update(cx, |wb, _, cx| {
+            wb.edit_folders(cx, |f| {
+                let id = f.create("Clients");
+                f.put((None, "/closed/project".into()), Some(id), &[]);
+                id
+            })
+        })
+        .unwrap();
+    cx.update(|cx| cx.global_mut::<ProjectsOpen>().width = rail_drag::MIN_W);
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let header = visual.debug_bounds(format!("rail-folder-{id}").leak()).expect("its header");
+    let hint = visual.debug_bounds(format!("rail-folder-hint-{id}").leak()).expect("its hint");
+    assert!(hint.right() <= header.right(), "{hint:?} past {header:?}");
+}
+
+/// No ring after any use of the pointer in the list: a click on a row or a header, a right click, a drag; a key then shows it.
+#[gpui::test]
+fn the_pointer_never_shows_the_ring(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-no-ring-a", "rail-no-ring-b", "rail-no-ring-c"]);
+    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_ring_shown(window, cx)).unwrap();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn").center();
+    visual.simulate_click(header, Modifiers::none());
+    visual.run_until_parked();
+    assert!(list_state(w[0], cx).1 && !ring(cx), "a header click moves the keyboard there without a ring");
+    visual.simulate_keystrokes("down");
+    assert!(ring(cx), "a key shows it");
+    let row = row_at(&mut visual, w[0]);
+    visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "a right click hides it");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.rail_focus(cx))).unwrap();
+    visual.simulate_keystrokes("down");
+    assert!(ring(cx));
+    let (from, to) = (row_at(&mut visual, w[1]), row_at(&mut visual, w[2]));
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "a drag hides it");
+}
+
+/// A row's tooltip does not show over the list's menu: while a menu of the list is open, the rows give none (and without a
+/// menu, one does).
+#[gpui::test]
+fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let (w, mut visual) = rail_open_on(cx, &["rail-tip-menu-a", "rail-tip-menu-b", "rail-tip-menu-c"]);
+    let tip = |row: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| -> &'static str {
+        let id = row.window_id();
+        w[0].update(cx, |wb, window, cx| {
+            let project = wb.rail_projects(window, cx).into_iter().find(|p| p.id == id).expect("listed");
+            format!("tooltip:{}", super::rail_view::row_tip_for_test(&project, cx)).leak() as &'static str
+        })
+        .unwrap()
+    };
+    let row = row_at(&mut visual, w[1]);
+    visual.simulate_mouse_move(row, None, Modifiers::none());
+    visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert!(w[0].read_with(cx, |wb, _| wb.menu.is_some()).unwrap(), "the menu is open");
+    cx.executor().advance_clock(Duration::from_secs(3));
+    visual.run_until_parked();
+    let over_menu = tip(w[1], cx);
+    assert_eq!(visual.debug_bounds(over_menu), None, "no tooltip over the menu");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    let other = row_at(&mut visual, w[2]);
+    visual.simulate_mouse_move(other, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(3));
+    visual.run_until_parked();
+    let shown = tip(w[2], cx);
+    assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
+}
+
+/// Only a running project's row has the turning sign; an idle one draws nothing that moves (no frame is asked for).
+#[gpui::test]
+fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let busy = running_project(cx, "rail-spin-busy");
+    let idle = open_window(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-spin-idle"));
+    idle.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
+    cx.run_until_parked();
+    busy.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    busy.update(cx, |_, window, _| window.activate_window()).unwrap();
+    let mut visual = VisualTestContext::from_window(busy.into(), cx);
+    visual.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    let sign =
+        |visual: &mut VisualTestContext, w: gpui::WindowHandle<Workbench>| visual.debug_bounds(format!("rail-running-{}", w.window_id().as_u64()).leak());
+    let turning = sign(&mut visual, busy).expect("the running row's sign");
+    assert_eq!(turning.size, gpui::size(px(12.), px(12.)), "12 px in the 14 px slot");
+    assert_eq!(sign(&mut visual, idle), None, "nothing turns in an idle row");
+}
+
+/// A turning ring draws its window again at its own steps (`ui::until_next_spinner_step`), not at every frame of the display, since each
+/// redraw draws the whole window; with reduced motion, or once nothing runs, it asks for no redraw at all.
+#[gpui::test]
+fn a_turning_ring_redraws_its_window_only_at_its_steps(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    cx.update(|cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.reduce_motion = Some(false)));
+    let busy = running_project(cx, "rail-spin-steps");
+    busy.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    busy.update(cx, |_, window, _| window.activate_window()).unwrap();
+    let mut visual = VisualTestContext::from_window(busy.into(), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let wb = busy.update(cx, |_, _, cx| cx.entity()).unwrap();
+    let counted = drawn.clone();
+    cx.update(|cx| cx.observe(&wb, move |_, _| counted.set(counted.get() + 1)).detach());
+    let redraws_in_a_turn = |visual: &mut VisualTestContext| {
+        drawn.set(0);
+        for _ in 0..60 {
+            visual.executor().advance_clock(Duration::from_millis(15));
+            visual.run_until_parked();
+        }
+        drawn.get()
+    };
+    // 900 ms: one turn, in 24 steps.
+    let turning = redraws_in_a_turn(&mut visual);
+    assert!((20..=28).contains(&turning), "about one redraw a step: {turning}");
+    cx.update(|cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.reduce_motion = Some(true)));
+    visual.run_until_parked();
+    assert!(redraws_in_a_turn(&mut visual) <= 2, "a still ring: only the list's own second");
+    cx.update(|cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.reduce_motion = Some(false)));
+    let term = busy.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.set_quiet_for_test(Duration::from_secs(60)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    assert!(redraws_in_a_turn(&mut visual) <= 2, "nothing runs: nothing turns");
+}
+
+/// The window's agent with a still screen works while one of its subagents writes its conversation, and stops working once
+/// nothing was written for the quiet gap.
+#[cfg(unix)]
+#[gpui::test]
+fn an_agent_with_a_still_screen_works_while_a_subagent_writes(cx: &mut TestAppContext) {
+    use std::time::{Duration as Span, SystemTime};
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let data = crate::qa_workbench_tests::fresh("rail-subagent-data");
+    let dir = crate::qa_workbench_tests::project("rail-subagent");
+    let cli = data.join("fake-agent");
+    std::fs::write(&cli, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wb.update(cx, |wb, _| wb.set_data_dir(data));
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_agents(cx);
+        wb.use_test_cli(cli.clone());
+        wb.launch_test_agent(cli.clone(), window, cx);
+    });
+    crate::qa_integration_tests::wait_ticking(cx, "the agent runs", |cx| {
+        wb.read_with(cx, |wb, cx| wb.agent_terminal().is_some_and(|t| t.read(cx).pty_handle().is_some()))
+    });
+    let status = |cx: &mut gpui::VisualTestContext| {
+        wb.update_in(cx, |wb, window, cx| {
+            wb.rail_tick(window, cx);
+            let me = window.window_handle().window_id();
+            wb.rail_projects(window, cx).into_iter().find(|p| p.id == me).unwrap().status
+        })
+    };
+    assert_eq!(status(cx), Status::Idle, "a still screen and nothing written");
+    let transcript = wb.read_with(cx, |wb, _| wb.agent_transcript_for_test()).expect("its conversation");
+    let subagent = transcript.with_extension("").join("subagents").join("agent-a1.jsonl");
+    std::fs::create_dir_all(subagent.parent().unwrap()).unwrap();
+    std::fs::write(&subagent, "{}").unwrap();
+    assert_eq!(status(cx), Status::Running, "a subagent wrote a moment ago");
+    std::fs::File::options().write(true).open(&subagent).unwrap().set_modified(SystemTime::now() - Span::from_secs(60)).unwrap();
+    assert_eq!(status(cx), Status::Idle, "and then nothing for a minute");
+    std::fs::File::options().write(true).open(&subagent).unwrap().set_modified(SystemTime::now() + Span::from_secs(3600)).unwrap();
+    assert_eq!(status(cx), Status::Idle, "a time ahead of the clock (the clock was set back) says nothing");
 }

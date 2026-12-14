@@ -49,6 +49,8 @@ pub(super) struct ProjectsOpen {
     pub(super) folders: Folders,
     /// The list's width as dragged (`rail_drag::clamp_width`; 0: never dragged), the same in every window.
     width: f32,
+    /// Saved folders that could not be read, until the first change keeps them aside (`UNREADABLE_FOLDERS_KEY`).
+    unreadable: Option<String>,
 }
 impl gpui::Global for ProjectsOpen {}
 
@@ -64,27 +66,71 @@ const OPEN_KEY: &str = "projects_open";
 const FOLDED_KEY: &str = "projects_folded";
 const FOLDERS_KEY: &str = "projects_folders";
 const WIDTH_KEY: &str = "projects_width";
+/// Saved folders that could not be read, kept aside before the first change writes new ones over them.
+const UNREADABLE_FOLDERS_KEY: &str = "projects_folders_unreadable";
 
-/// The names of the saved projects (`projects.jsonc`) by their key, read again only when the file changed.
+/// The names of the saved projects (`projects.jsonc`) by their key: read the first time, then again only when a look at every
+/// project (`look_at_projects`) finds the file changed, so neither a frame nor a command touches the disk for them.
 #[derive(Default)]
 struct SavedNames {
     stamp: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    names: Vec<(ProjectKey, String)>,
+    names: std::rc::Rc<[(ProjectKey, String)]>,
 }
 impl gpui::Global for SavedNames {}
 
-fn saved_names(path: Option<std::path::PathBuf>, cx: &mut App) -> Vec<(ProjectKey, String)> {
-    let Some(path) = path else { return Vec::new() };
+/// The saved names of `path`, read now if they were never read (or were read from another file), or if `check` and the file
+/// changed since.
+fn saved_names(path: Option<std::path::PathBuf>, check: bool, cx: &mut App) -> std::rc::Rc<[(ProjectKey, String)]> {
+    let Some(path) = path else { return std::rc::Rc::from([]) };
+    let cache = cx.default_global::<SavedNames>();
+    let read = cache.stamp.as_ref().is_some_and(|(read, _)| *read == path);
+    if read && !check {
+        return cache.names.clone();
+    }
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     let stamp = Some((path.clone(), modified));
-    let cache = cx.default_global::<SavedNames>();
     if cache.stamp != stamp {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
-        cache.names = super::projects::parse_projects(&text).into_iter().map(|p| ((p.host, p.path), p.name)).collect();
+        cache.names = super::projects::parse_projects(&text).into_iter().map(|p| ((p.host.clone(), saved_path(&p.path, p.host.is_none())), p.name)).collect();
         cache.stamp = stamp;
     }
     cache.names.clone()
 }
+
+/// A path of projects.jsonc as the list's keys have it: no trailing `/`, and on this computer (`local`) `~` is the home folder.
+fn saved_path(path: &str, local: bool) -> String {
+    let expanded = match (local, path.strip_prefix('~')) {
+        (true, Some(rest)) if rest.is_empty() || rest.starts_with('/') => {
+            dirs::home_dir().map_or_else(|| path.to_string(), |home| format!("{}{rest}", home.to_string_lossy().trim_end_matches('/')))
+        }
+        _ => path.to_string(),
+    };
+    let trimmed = expanded.trim_end_matches('/');
+    if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
+}
+
+/// What the lists draw from, so that a frame reads no window but its own: every project window as last read (by a look at
+/// every project, `rail_tick` and `review_soon`, or by a list drawn after a change no look has read yet), in no order.
+#[derive(Default)]
+struct RailModel {
+    projects: Vec<Project>,
+    /// Something changed that the projects read do not show yet (`review_soon`, the list opened): the next list drawn reads
+    /// every window again.
+    stale: bool,
+}
+impl gpui::Global for RailModel {}
+
+/// The limit message on each project's main terminal screen at the last look (reading a screen builds its text: never in a
+/// frame).
+#[derive(Default)]
+struct ScreenLimits(std::collections::HashMap<gpui::WindowId, agent_limits::Limit>);
+impl gpui::Global for ScreenLimits {}
+
+/// When each window's agent conversation was last written, its subagents' included, as the last look read it (a stat each
+/// second, never at a frame).
+#[derive(Default)]
+struct AgentWrites(std::collections::HashMap<gpui::WindowId, std::time::SystemTime>);
+impl gpui::Global for AgentWrites {}
 
 /// The project window on screen: the one in front, or the one that was last while the app is in the background. A new project
 /// takes its place; set when a window comes forward, so it is right even before the first tick.
@@ -102,8 +148,10 @@ pub(crate) fn set_shown(id: gpui::WindowId, cx: &mut App) {
     crate::system_notifications::clear_project(id.as_u64());
 }
 
+/// The project shown last that is still open (a window that closed is never it, or the look at every project would stop).
 pub(crate) fn shown_project(cx: &App) -> Option<gpui::WindowId> {
-    cx.try_global::<Shown>().and_then(|s| s.0.first().copied())
+    let open = cx.windows();
+    cx.try_global::<Shown>()?.0.iter().copied().find(|id| open.iter().any(|w| w.window_id() == *id))
 }
 
 /// The project on screen in `group`: the one of its windows shown last (the window a switch inside the group starts from).
@@ -153,9 +201,23 @@ impl gpui::Global for Seen {}
 struct ReviewDue(bool);
 impl gpui::Global for ReviewDue {}
 
+/// When a project window was opened, counted up across the run: the list's order of opening. A window id is no such
+/// count, since a new window may take the place of one that closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Opened(u64);
+
+impl Default for Opened {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// The rail's state in one window.
 #[derive(Default)]
 pub(super) struct RailState {
+    /// When this window was opened (`Opened`).
+    pub(super) opened: Opened,
     /// The once-a-second refresh.
     pub(super) tick: Option<gpui::Task<()>>,
     /// What a program out of sight said when it called for the person (OSC 9/777), for the banner: never the terminal's text.
@@ -167,8 +229,12 @@ pub(super) struct RailState {
     /// The list's keyboard: its focus and the header or row under its cursor.
     focus: Option<gpui::FocusHandle>,
     cursor: Option<rail_menu::RailItem>,
-    /// The ring shows once a key moved in the list and hides at the next click in it, as `:focus-visible` does.
-    keyboard: bool,
+    /// What was typed in the list to jump to a name (`rail_menu::jump_to`), and when the last letter came.
+    typed: Option<(String, std::time::Instant)>,
+    /// A click on a folder's header that folds it once no second click made it a double click (which renames it).
+    fold_later: Option<(u64, gpui::Task<()>)>,
+    /// The wait for the running signs' next step (`turn_rail_spinners`).
+    spin: Option<gpui::Task<()>>,
     /// The list's scroll position: a cursor move brings its item into view.
     scroll: gpui::ScrollHandle,
     /// What the open menu of the list acts on, and where it opened (its submenus open there too).
@@ -186,6 +252,7 @@ pub(super) struct RailState {
 /// over (a window being updated cannot be read, and several changes at once make one look). The tick looks again each second
 /// for what no event says (an agent gone quiet, a limit message).
 pub(super) fn review_soon(cx: &mut App) {
+    cx.default_global::<RailModel>().stale = true;
     if std::mem::replace(&mut cx.default_global::<ReviewDue>().0, true) {
         return;
     }
@@ -197,6 +264,12 @@ pub(super) fn review_soon(cx: &mut App) {
         // The lists of the other groups' windows on screen show the change too.
         cx.refresh_windows();
     });
+}
+
+/// A project changed what its row shows (its folder, its branch) without anything to say about it: the next list drawn reads
+/// every window again.
+pub(super) fn projects_changed(cx: &mut App) {
+    cx.default_global::<RailModel>().stale = true;
 }
 
 /// What a change of `project` to its status says, for a notice and the banner's title.
@@ -232,14 +305,16 @@ impl Status {
             Self::Limit => Some("gauge"),
             Self::Failed => Some("circle-x"),
             Self::Done => Some("check"),
-            Self::Running => Some("loader"),
+            // A sign of its own in the row (`rail_view::RowSign::Running`), not a still icon.
+            Self::Running => None,
             Self::Idle => None,
         }
     }
 }
 
-/// What the status reads from `term`. `launcher`: it is the agent launcher's session.
-fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
+/// What the status reads from `term`. `launcher`: it is the agent launcher's session; `written`: when its conversation was
+/// last written.
+fn snapshot(term: &TerminalView, launcher: bool, written: Option<std::time::SystemTime>) -> TermSnapshot {
     TermSnapshot {
         exited: term.has_exited(),
         exit_code: term.exit_code(),
@@ -247,16 +322,20 @@ fn snapshot(term: &TerminalView, launcher: bool) -> TermSnapshot {
         unseen: term.unseen_finish(),
         activity: term.activity(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
+        // A time ahead of the clock (it was set back) says nothing.
+        transcript_quiet_for: written.and_then(|at| at.elapsed().ok()),
     }
 }
 
 /// What the rail reads from one project window.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Project {
     pub(super) id: gpui::WindowId,
     pub(super) name: String,
     /// The SSH host, `None` for this computer.
     pub(super) host: Option<String>,
+    /// When its window was opened: the order of the projects no group of the person's orders.
+    pub(super) opened: Opened,
     branch: Option<String>,
     changes: usize,
     pub(super) status: Status,
@@ -330,7 +409,7 @@ fn rail_key(project: &Project) -> ProjectKey {
 /// own order, else the order the projects were opened. Attention never moves a row (the keys and the eye stay on the same place).
 pub(super) fn arrange(projects: &[Project], folders: &Folders) -> Vec<Line> {
     let mut by_opening: Vec<usize> = (0..projects.len()).collect();
-    by_opening.sort_by_key(|&i| projects[i].id.as_u64());
+    by_opening.sort_by_key(|&i| projects[i].opened);
     let open: Vec<ProjectKey> = by_opening.iter().map(|&i| rail_key(&projects[i])).collect();
     let mut lines = Vec::with_capacity(projects.len() + 4);
     for row in folders.display_order(&open) {
@@ -344,20 +423,68 @@ pub(super) fn arrange(projects: &[Project], folders: &Folders) -> Vec<Line> {
     lines
 }
 
-/// `projects` in the order the list shows them (`arrange`), each with its folder.
+/// `projects` in the order the list shows them (`arrange`), each with its folder (the lists draw from `ordered_lines`).
+#[cfg(test)]
 pub(super) fn ordered(projects: Vec<Project>, folders: &Folders) -> Vec<Project> {
-    let lines = arrange(&projects, folders);
+    ordered_lines(projects, folders).0
+}
+
+/// `projects` in the order the list shows them, each with its folder, and the list's lines, whose projects count in that order.
+fn ordered_lines(projects: Vec<Project>, folders: &Folders) -> (Vec<Project>, Vec<Line>) {
+    let mut lines = arrange(&projects, folders);
     let mut slots: Vec<Option<Project>> = projects.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(slots.len());
     let mut folder = None;
-    for line in lines {
+    for line in &mut lines {
         match line {
-            Line::Folder(id) => folder = Some(id),
+            Line::Folder(id) => folder = Some(*id),
             Line::Host(_) => folder = None,
-            Line::Project(ix) => out.extend(slots[ix].take().map(|p| Project { folder, ..p })),
+            Line::Project(ix) => {
+                if let Some(p) = slots[*ix].take() {
+                    *ix = out.len();
+                    out.push(Project { folder, ..p });
+                }
+            }
         }
     }
-    out
+    (out, lines)
+}
+
+/// `projects` (read from their windows) as a list shows them, with `folders`: in order, each with its mute, the twins named.
+fn in_order(projects: Vec<Project>, folders: &Folders) -> (Vec<Project>, Vec<Line>) {
+    let (mut out, lines) = ordered_lines(projects, folders);
+    for p in &mut out {
+        p.mute = p.key.as_ref().map_or(Mute::Default, |k| folders.mute_of(k));
+    }
+    mark_twins(&mut out);
+    (out, lines)
+}
+
+/// The person's folders as a list shows them, for the projects `here` (its own) with `elsewhere` (the keys of the projects of
+/// other lists): a folder whose open projects are all elsewhere is left out (it belongs to another window's set); one with
+/// none open anywhere (a new one, say) shows in every list.
+fn folders_shown(folders: &Folders, here: &[Project], elsewhere: &[ProjectKey]) -> Folders {
+    let here: Vec<&ProjectKey> = here.iter().filter_map(|p| p.key.as_ref()).collect();
+    let mut folders = folders.clone();
+    folders.folders.retain(|f| f.members.iter().any(|k| here.contains(&k)) || !f.members.iter().any(|k| elsewhere.contains(k)));
+    folders
+}
+
+/// `project` called by its saved name, if it has one.
+fn name_as_saved(project: &mut Project, saved: &[(ProjectKey, String)]) {
+    if let Some((_, name)) = saved.iter().find(|(key, _)| Some(key) == project.key.as_ref()) {
+        project.name = name.clone();
+    }
+}
+
+/// `projects` (just read) are what the lists draw from now; a window that could not be read keeps what was read of it last.
+fn keep_model(mut projects: Vec<Project>, cx: &mut App) {
+    let open: Vec<gpui::WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
+    let model = cx.default_global::<RailModel>();
+    let unread: Vec<Project> = model.projects.iter().filter(|p| open.contains(&p.id) && !projects.iter().any(|q| q.id == p.id)).cloned().collect();
+    projects.extend(unread);
+    model.projects = projects;
+    model.stale = false;
 }
 
 /// Name the twins (projects of one host in one group with the same name): by branch when their branches differ, else by
@@ -383,14 +510,41 @@ pub(super) fn step_from(list: &[Project], from: gpui::WindowId, step: isize, urg
     (1..n).map(|k| &list[(at as isize + step * k).rem_euclid(n) as usize]).find(|p| !urgent || p.status.needs_you()).map(|p| p.id)
 }
 
+/// The last switch begun in each group (`begin_switch`).
+#[derive(Default)]
+struct Switches(std::collections::HashMap<u64, u64>);
+impl gpui::Global for Switches {}
+
+/// A switch begins in `group`: the earlier ones of the group no longer bring their window forward. Its number.
+fn begin_switch(group: u64, cx: &mut App) -> u64 {
+    let last = cx.default_global::<Switches>().0.entry(group).or_default();
+    *last += 1;
+    *last
+}
+
+/// Whether switch `number` is still the last one begun in `group`.
+fn switch_is_current(group: u64, number: u64, cx: &App) -> bool {
+    cx.try_global::<Switches>().and_then(|s| s.0.get(&group)) == Some(&number)
+}
+
 /// Bring `target` forward once it has drawn where it was put (behind the window in front), and hide `previous` then; a window
-/// that does not draw within a moment comes forward anyway.
+/// that does not draw within a moment comes forward anyway. A switch of its group begun since wins: this one's window, which
+/// one that drew sooner or came forward late, steps back instead.
 pub(crate) fn bring_forward_when_drawn(target: &mut Window, previous: Option<gpui::AnyWindowHandle>, cx: &mut App) {
+    let group = rail_groups::group_of(target.window_handle().window_id(), cx);
+    let number = begin_switch(group, cx);
     let done = std::rc::Rc::new(std::cell::Cell::new(false));
     let finish = {
         let done = done.clone();
         move |target: &mut Window, cx: &mut App| {
             if done.replace(true) {
+                return;
+            }
+            if !switch_is_current(group, number, cx) {
+                let id = target.window_handle().window_id();
+                if shown_in_group(group, cx) != Some(id) {
+                    target.hide_window();
+                }
                 return;
             }
             target.activate_window();
@@ -424,7 +578,7 @@ impl gpui::Global for LastWritten {}
 /// as the app quits, before any window goes.
 pub(crate) fn remember_open_projects(cx: &mut App) {
     let mut windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
-    windows.sort_by_key(|w| w.window_id().as_u64());
+    windows.sort_by_cached_key(|w| w.read_with(cx, |wb, _| wb.chrome.rail.opened).ok());
     let ids: Vec<gpui::WindowId> = windows.iter().map(|w| w.window_id()).collect();
     let mut seen: Vec<rail_groups::Key> = Vec::new();
     let mut last = rail_groups::LastProjects::default();
@@ -509,20 +663,29 @@ impl Workbench {
         cx.defer(move |cx| crate::update_restart::reopen_sets(asking, rest, others, front, cx));
     }
 
+    /// The limit message on the main terminal's screen (the agent session's, else the first terminal's), if any. It reads the
+    /// screen's text: only a look at every project does (`look_at_projects`), never a frame.
+    fn scan_limit(&self, cx: &App) -> Option<agent_limits::Limit> {
+        let main = self.agent_terminal().or_else(|| self.terminals.first().cloned())?;
+        agent_limits::detect(&main.read(cx).a11y_view().0)
+    }
+
     fn rail_project(&self, id: gpui::WindowId, cx: &App) -> Project {
         let launcher = self.agent_terminal();
         let summary = launcher.as_ref().and_then(|_| self.agent_summary());
+        // As the last look read it (`look_at_projects`).
+        let written = cx.try_global::<AgentWrites>().and_then(|w| w.0.get(&id).copied());
         let main = launcher.clone().or_else(|| self.terminals.first().cloned());
         let (limited, limit) = match &main {
             None => (false, None),
             Some(main) => {
                 let main = main.read(cx);
-                let rows = main.a11y_view().0;
                 // A limit message the person has said to ignore (the account was marked available) is not one.
                 let quiet = summary
                     .as_ref()
                     .is_some_and(|agent| cx.try_global::<Limits>().is_some_and(|limits| limits.is_quiet(agent.provider.key(), agent.profile, now_secs())));
-                let limit = agent_limits::detect(&rows).filter(|_| !quiet);
+                // As the last look read the screen (`scan_limit`).
+                let limit = cx.try_global::<ScreenLimits>().and_then(|s| s.0.get(&id).cloned()).filter(|_| !quiet);
                 // A limit seen earlier (it may have scrolled away) or marked by hand still counts until it can have reset.
                 let marked = summary.as_ref().is_some_and(|agent| {
                     cx.try_global::<Limits>().is_some_and(|limits| limits.limited(agent.provider.key(), agent.profile, now_secs()).is_some())
@@ -545,9 +708,9 @@ impl Workbench {
         let terms: Vec<TermSnapshot> = self
             .terminals
             .iter()
-            .map(|t| snapshot(t.read(cx), false))
-            .chain(moved.map(|t| snapshot(t.read(cx), false)))
-            .chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true)))
+            .map(|t| snapshot(t.read(cx), false, None))
+            .chain(moved.map(|t| snapshot(t.read(cx), false, None)))
+            .chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true, written)))
             .collect();
         let (status, urgent) = project_status(&terms, link.as_ref(), limited);
         let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
@@ -566,6 +729,7 @@ impl Workbench {
             }),
             // The SSH alias (its group), also while it connects or after it failed.
             host: self.conn_alias(),
+            opened: self.chrome.rail.opened,
             mute: Mute::Default,
             folder: None,
             branch: self.vcs.branch.as_ref().map(ToString::to_string),
@@ -596,36 +760,88 @@ impl Workbench {
     fn read_projects(&self, group_only: bool, window: &Window, cx: &mut App) -> Vec<Project> {
         self.load_projects_state(cx);
         let me = window.window_handle().window_id();
+        let mut projects = self.read_windows(window, cx);
+        if group_only {
+            projects.retain(|p| rail_groups::same_group(p.id, me, cx));
+        }
+        in_order(projects, &cx.global::<ProjectsOpen>().folders).0
+    }
+
+    /// Every project window that can be read now (this one first), each called by its saved name if it has one (projects.jsonc,
+    /// the ★ of ⌃R), in no order. A window being updated right now (one that opened this one, say) cannot be read and is left
+    /// out: `update` says so where `read_with` would panic.
+    fn read_windows(&self, window: &Window, cx: &mut App) -> Vec<Project> {
+        let me = window.window_handle().window_id();
         let mut out = vec![self.rail_project(me, cx)];
         for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()) {
             if handle.window_id() != me
-                && (!group_only || rail_groups::same_group(handle.window_id(), me, cx))
                 && let Ok(project) = handle.update(cx, |wb, _, cx| wb.rail_project(handle.window_id(), cx))
             {
                 out.push(project);
             }
         }
-        // A project saved under a name of its own (projects.jsonc, the ★ of ⌃R) is called by that name here too.
-        let saved = saved_names(self.projects_path(), cx);
+        let saved = saved_names(self.projects_path(), false, cx);
         for p in &mut out {
-            if let Some((_, name)) = saved.iter().find(|(key, _)| Some(key) == p.key.as_ref()) {
-                p.name = name.clone();
-            }
+            name_as_saved(p, &saved);
         }
-        let folders = &cx.global::<ProjectsOpen>().folders;
-        let mut out = ordered(out, folders);
-        for p in &mut out {
-            p.mute = p.key.as_ref().map_or(Mute::Default, |k| folders.mute_of(k));
-        }
-        mark_twins(&mut out);
         out
     }
 
-    /// The person's folders as this window's list shows them: a folder whose open projects are all in other groups is left out
-    /// (it belongs to another window's set); one with none open anywhere (a new one, say) shows in every list, as before.
+    /// Look at every project: read each main terminal's screen for a limit message and the saved names' file for a change, then
+    /// every window, for the lists to draw from (`RailModel`). Every project, in the lists' order, for what is said of them.
+    fn look_at_projects(&self, window: &Window, cx: &mut App) -> Vec<Project> {
+        self.load_projects_state(cx);
+        let me = window.window_handle().window_id();
+        let mut limits: std::collections::HashMap<gpui::WindowId, agent_limits::Limit> = std::collections::HashMap::new();
+        let mut writes: std::collections::HashMap<gpui::WindowId, std::time::SystemTime> = std::collections::HashMap::new();
+        limits.extend(self.scan_limit(cx).map(|l| (me, l)));
+        writes.extend(self.agent_last_written().map(|at| (me, at)));
+        for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).filter(|h| h.window_id() != me) {
+            if let Ok((limit, written)) = handle.update(cx, |wb, _, cx| (wb.scan_limit(cx), wb.agent_last_written())) {
+                limits.extend(limit.map(|limit| (handle.window_id(), limit)));
+                writes.extend(written.map(|at| (handle.window_id(), at)));
+            }
+        }
+        cx.set_global(ScreenLimits(limits));
+        cx.set_global(AgentWrites(writes));
+        saved_names(self.projects_path(), true, cx);
+        let projects = self.read_windows(window, cx);
+        keep_model(projects.clone(), cx);
+        in_order(projects, &cx.global::<ProjectsOpen>().folders).0
+    }
+
+    /// What this window's list draws: its projects in order, the folders it shows and its lines, from what was read of every
+    /// window (`RailModel`) and this window's own project read now. Every window is read again only after a change no look
+    /// has read yet (`review_soon`, the list opened) or when a window opened or closed.
+    fn rail_view_model(&self, window: &Window, cx: &mut App) -> (Vec<Project>, Folders, Vec<Line>) {
+        self.load_projects_state(cx);
+        let me = window.window_handle().window_id();
+        let open: Vec<gpui::WindowId> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).map(|w| w.window_id()).collect();
+        let model = cx.default_global::<RailModel>();
+        let same_windows = model.projects.len() == open.len() && model.projects.iter().all(|p| open.contains(&p.id));
+        if model.stale || !same_windows {
+            let projects = self.read_windows(window, cx);
+            keep_model(projects, cx);
+        } else {
+            let saved = saved_names(self.projects_path(), false, cx);
+            let mut own = self.rail_project(me, cx);
+            name_as_saved(&mut own, &saved);
+            if let Some(entry) = cx.default_global::<RailModel>().projects.iter_mut().find(|p| p.id == me) {
+                *entry = own;
+            }
+        }
+        let group = rail_groups::group_of(me, cx);
+        let (here, elsewhere): (Vec<Project>, Vec<Project>) =
+            cx.global::<RailModel>().projects.iter().cloned().partition(|p| rail_groups::group_of(p.id, cx) == group);
+        let elsewhere: Vec<ProjectKey> = elsewhere.into_iter().filter_map(|p| p.key).collect();
+        let folders = folders_shown(&cx.global::<ProjectsOpen>().folders, &here, &elsewhere);
+        let (projects, lines) = in_order(here, &folders);
+        (projects, folders, lines)
+    }
+
+    /// The person's folders as this window's list shows them (`folders_shown`), the other lists' projects read now.
     pub(super) fn rail_folders_shown(&self, projects: &[Project], window: &Window, cx: &mut App) -> Folders {
         let me = window.window_handle().window_id();
-        let here: Vec<ProjectKey> = projects.iter().filter_map(|p| p.key.clone()).collect();
         let mut elsewhere: Vec<ProjectKey> = Vec::new();
         for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()) {
             if handle.window_id() != me
@@ -635,9 +851,7 @@ impl Workbench {
                 elsewhere.push(key);
             }
         }
-        let mut folders = cx.global::<ProjectsOpen>().folders.clone();
-        folders.folders.retain(|f| f.members.iter().any(|k| here.contains(k)) || !f.members.iter().any(|k| elsewhere.contains(k)));
-        folders
+        folders_shown(&cx.global::<ProjectsOpen>().folders, projects, &elsewhere)
     }
 
     /// The windows this window's list shows, in its order.
@@ -730,6 +944,8 @@ impl Workbench {
             state.open = !state.open;
             state.open
         };
+        // Opened, it reads every window once: they were not looked at for it while it was closed.
+        cx.default_global::<RailModel>().stale = true;
         if let Some(s) = &self.persist.state {
             let _ = s.set(OPEN_KEY, if open { "1" } else { "0" });
         }
@@ -744,21 +960,31 @@ impl Workbench {
         }
         let state = self.persist.state.as_ref();
         let open = state.and_then(|s| s.get(OPEN_KEY)).is_some_and(|v| v == "1");
-        let folders = match state.and_then(|s| s.get(FOLDERS_KEY)) {
-            Some(saved) => Folders::parse(&saved).unwrap_or_default(),
-            None => state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(),
+        let (folders, unreadable) = match state.and_then(|s| s.get(FOLDERS_KEY)) {
+            Some(saved) => match Folders::parse(&saved) {
+                Some(folders) => (folders, None),
+                None => (Folders::default(), Some(saved)),
+            },
+            None => (state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(), None),
         };
         let width = state.and_then(|s| s.get(WIDTH_KEY)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.);
-        cx.set_global(ProjectsOpen { open, folders, width });
+        cx.set_global(ProjectsOpen { open, folders, width, unreadable });
     }
 
-    /// Change the folders (`edit`), keep them for the next start and redraw every window's list.
+    /// Change the folders (`edit`), keep them for the next start and redraw every window's list. Saved folders that could not
+    /// be read are kept aside first, never written over.
     pub(super) fn edit_folders<R>(&self, cx: &mut App, edit: impl FnOnce(&mut Folders) -> R) -> R {
         self.load_projects_state(cx);
-        let folders = &mut cx.global_mut::<ProjectsOpen>().folders;
-        let out = edit(folders);
-        if let (Some(s), Some(v)) = (&self.persist.state, folders.to_json()) {
-            let _ = s.set(FOLDERS_KEY, &v);
+        let state = cx.global_mut::<ProjectsOpen>();
+        let out = edit(&mut state.folders);
+        if let Some(s) = &self.persist.state {
+            let kept = state.unreadable.as_ref().is_none_or(|raw| s.set(UNREADABLE_FOLDERS_KEY, raw).is_ok());
+            if kept {
+                state.unreadable = None;
+                if let Some(v) = state.folders.to_json() {
+                    let _ = s.set(FOLDERS_KEY, &v);
+                }
+            }
         }
         cx.refresh_windows();
         out
@@ -783,12 +1009,7 @@ impl Workbench {
             .iter()
             .map(|&i| {
                 let p = &projects[i];
-                let place = p.host.clone().unwrap_or_else(|| t("This computer").to_string());
-                let detail = match p.status {
-                    Status::Idle => place,
-                    status => format!("{place} · {}", status.label()),
-                };
-                PickItem { label: p.name.clone().into(), detail: Some(detail.into()), keys: None }
+                PickItem { label: p.name.clone().into(), detail: Some(go_to_detail(p).into()), keys: None }
             })
             .collect();
         let ids = order.iter().map(|&i| projects[i].id).collect();
@@ -874,7 +1095,7 @@ impl Workbench {
             .and_then(|dir| std::fs::metadata(&dir).and_then(|meta| if meta.is_dir() { Ok(dir) } else { Err(std::io::ErrorKind::NotADirectory.into()) }))
         else {
             self.notify(NoticeSource::App, Notice::Info(tf("{} is not a folder, or it no longer exists.", &[&tilde(path)]).into()));
-            return;
+            return cx.notify();
         };
         // Open anywhere already (this list or another window's): shown where it is, never opened twice.
         if let Some(project) = self.all_projects(window, cx).iter().find(|p| p.key.as_ref() == Some(&(None, dir.clone()))) {
@@ -882,8 +1103,7 @@ impl Workbench {
         }
         let projects = self.rail_projects(window, cx);
         if projects.len() >= MAX_PROJECTS {
-            self.notify(NoticeSource::App, Notice::Info(tf("The rail holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
-            return;
+            return self.list_is_full(cx);
         }
         // An empty window takes the folder itself; one connected to an SSH host would open that path on the server.
         if !self.holds_workspace(cx) {
@@ -894,6 +1114,12 @@ impl Workbench {
             wb.open_path(&dir, window, cx);
             wb.new_terminal(&NewTerminal, window, cx);
         });
+    }
+
+    /// No project more fits in the list: say so.
+    fn list_is_full(&mut self, cx: &mut Context<Self>) {
+        self.notify(NoticeSource::App, Notice::Info(tf("The list holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
+        cx.notify();
     }
 
     /// When this window already holds a project, run `open` (a folder, a recent, an SSH connection) in a new project window that
@@ -909,8 +1135,7 @@ impl Workbench {
             return false;
         }
         if self.rail_projects(window, cx).len() >= MAX_PROJECTS {
-            self.notify(NoticeSource::App, Notice::Info(tf("The rail holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
-            cx.notify();
+            self.list_is_full(cx);
             return true;
         }
         // Once this window's update is over: the new window takes its exact place, which cannot be read while it is updating.
@@ -955,35 +1180,34 @@ impl Workbench {
         });
     }
 
-    /// Close project `id` the way closing its window does (unsaved changes are backed up or asked about in that window). A
-    /// project out of sight closes where it is, and the person stays where they are; it is shown only when it has to ask.
+    /// Close project `id` the way closing its window does (unsaved changes are backed up or asked about in that window), asking
+    /// first while a command or an agent runs in it, since closing it ends them. A project out of sight closes where it is, and
+    /// the person stays where they are; it is shown only when it has to ask.
     fn rail_close(&mut self, id: gpui::WindowId, window: &mut Window, cx: &mut Context<Self>) {
         let here = window.window_handle();
         let Some(handle) = Self::rail_handle(id, cx) else { return };
         let shown = id == here.window_id();
         // Deferred: this window is being updated, and the one to close may have to be read.
         cx.defer(move |cx| {
-            // `None`: an update is being installed and holds the window; `Some(false)`: it has to ask first.
-            let closed = handle
+            // `None`: an update is being installed and holds the window, or it closed; else whether it has to ask first.
+            let ask = handle
                 .update(cx, |wb, window, cx| {
                     if wb.hold_close_for_install(window, cx) {
                         return None;
                     }
-                    if !wb.prepare_quit(cx) {
-                        return Some(false);
+                    let running = wb.running_work(cx);
+                    if running > 0 || !wb.prepare_quit(cx) {
+                        return Some(true);
                     }
-                    if shown {
-                        wb.rail_hand_over(window, cx);
-                    }
-                    window.remove_window();
-                    Some(true)
+                    wb.remove_closed_project(shown, window, cx);
+                    Some(false)
                 })
                 .ok()
                 .flatten();
-            if closed != Some(false) {
+            if ask != Some(true) {
                 return;
             }
-            // It asks about unsaved changes: in front, so the question is seen.
+            // It asks: in front, so the question is seen.
             if !shown {
                 here.update(cx, |_, window, cx| {
                     if let Some(wb) = window.root::<Workbench>().flatten() {
@@ -993,9 +1217,43 @@ impl Workbench {
                 .ok();
             }
             cx.defer(move |cx| {
-                handle.update(cx, |wb, window, cx| wb.confirm_close(window, cx)).ok();
+                handle.update(cx, |wb, window, cx| wb.close_asking(window, cx)).ok();
             });
         });
+    }
+
+    /// Close this project once the person said so: first whether to end what runs in it, then (unless its changes are backed
+    /// up) whether to leave its unsaved changes.
+    fn close_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let running = self.running_work(cx);
+        if running == 0 {
+            return self.close_unless_unsaved(window, cx);
+        }
+        let name = self.root(cx).map(|root| ui::file_name(&root).to_string()).unwrap_or_else(|| t("this project").to_string());
+        let answer = crate::questions::close_project(&name, running).ask(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Some(0) {
+                this.update_in(cx, |this, window, cx| this.close_unless_unsaved(window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Close this project (on screen: the next one takes its place), or ask about its unsaved changes first.
+    fn close_unless_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prepare_quit(cx) {
+            self.remove_closed_project(true, window, cx);
+        } else {
+            self.confirm_close(window, cx);
+        }
+    }
+
+    /// This project's window goes; on screen (`shown`), the next project of the list takes its place first.
+    fn remove_closed_project(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if shown {
+            self.rail_hand_over(window, cx);
+        }
+        window.remove_window();
     }
 
     /// Once a second, from the window that speaks for all: note limit messages, and look at every
@@ -1030,7 +1288,11 @@ impl Workbench {
     }
 
     fn rail_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let projects = self.all_projects(window, cx);
+        let projects = self.look_at_projects(window, cx);
+        // What was kept of windows that closed since.
+        let open: Vec<gpui::WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
+        rail_groups::forget_closed(&open, cx);
+        cx.default_global::<Shown>().0.retain(|id| open.contains(id));
         // A limit message marks its account, for the Agents panel's account choice.
         let now = now_secs();
         for (provider, profile, resets) in projects.iter().filter_map(|p| p.limit.clone()) {
@@ -1044,7 +1306,7 @@ impl Workbench {
 
     /// Look at every project now and say what changed (`review_soon`).
     fn rail_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let projects = self.all_projects(window, cx);
+        let projects = self.look_at_projects(window, cx);
         self.announce(&projects, window, cx);
         cx.notify();
     }
@@ -1121,5 +1383,21 @@ impl Workbench {
         for project in crate::system_notifications::take_opened() {
             self.switch_to_project(gpui::WindowId::from(project), window, cx);
         }
+    }
+}
+
+/// Go to Project's detail of `project`: its host, then the state of its connection while it is not up, else its status when
+/// it is not idle.
+pub(super) fn go_to_detail(project: &Project) -> String {
+    let place = project.host.clone().unwrap_or_else(|| t("This computer").to_string());
+    let state = match &project.link {
+        Some(Link::Connecting) => Some(t("Connecting…").to_string()),
+        Some(Link::Lost(_)) => Some(t("Connection lost").to_string()),
+        None if project.status == Status::Idle => None,
+        None => Some(project.status.label().to_string()),
+    };
+    match state {
+        Some(state) => format!("{place} · {state}"),
+        None => place,
     }
 }

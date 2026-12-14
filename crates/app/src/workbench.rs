@@ -583,6 +583,7 @@ actions!(
         NewProjectFolder,
         RenameProjectFolder,
         DeleteProjectFolder,
+        UndoDeleteProjectFolder,
         MoveProjectFolderUp,
         MoveProjectFolderDown,
         MoveProjectToFolder,
@@ -2022,6 +2023,8 @@ impl Workbench {
         self.search.update(cx, |s, cx| s.set_context(h, r, cx));
         let host = self.remote.host.clone();
         self.roots.primary.update(cx, |t, cx| t.set_root(host, Some(path.clone()), cx));
+        // The lists show the project by its folder.
+        project_rail::projects_changed(cx);
         self.discover_repos(cx);
         let alias = match &self.remote.conn {
             Conn::Connected { alias } => Some(alias.as_str()),

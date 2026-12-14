@@ -95,6 +95,7 @@ impl Workbench {
             Command::action("Projects: New Group…", NewProjectFolder),
             Command::action("Projects: Rename Group…", RenameProjectFolder),
             Command::action("Projects: Delete Group…", DeleteProjectFolder),
+            Command::action("Projects: Undo Delete Group", UndoDeleteProjectFolder),
             Command::action("Projects: Move Group Up…", MoveProjectFolderUp),
             Command::action("Projects: Move Group Down…", MoveProjectFolderDown),
             Command::action("Projects: Move to Group…", MoveProjectToFolder),

@@ -53,18 +53,19 @@ pub fn normalize(query: &str, home: &str) -> String {
     if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
 }
 
-/// Folders in `dir` that start with `partial` (case-insensitive; hidden
+/// Folders in `dir` that start with `partial` (case-insensitive, the Turkish dotted and dotless i as i; hidden
 /// folders only when the prefix starts with "."), sorted by name.
 pub fn subdirs(host: &dyn Host, dir: &str, partial: &str) -> Result<Vec<String>, String> {
     let entries = host.read_dir(dir).map_err(|e| e.to_string())?;
-    let p = partial.to_lowercase();
+    // Folded as the explorer's filter folds names, so "ist" finds "İstanbul" and "iz" finds "ızgara".
+    let p = crate::tree::matching::folded(partial);
     let mut names: Vec<String> = entries
         .into_iter()
         .filter(|e| e.is_dir())
         .map(|e| e.name)
-        .filter(|n| (!n.starts_with('.') || p.starts_with('.')) && n.to_lowercase().starts_with(&p))
+        .filter(|n| (!n.starts_with('.') || p.starts_with('.')) && crate::tree::matching::folded(n).starts_with(&p))
         .collect();
-    names.sort_by_key(|n| n.to_lowercase());
+    names.sort_by_cached_key(|n| crate::tree::matching::folded(n));
     names.truncate(MAX_DIRS);
     Ok(names)
 }
@@ -728,6 +729,22 @@ mod tests {
         assert_eq!(subdirs(&host, &d, "AL").unwrap(), ["Alpha", "alps"], "case-insensitive");
         assert_eq!(subdirs(&host, &d, ".").unwrap(), [".hidden"], "a dot shows hidden folders");
         assert!(subdirs(&host, &format!("{d}missing/"), "").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Typed letters match a folder name as the Turkish alphabet has them: "ist" finds "İstanbul", "IZ" finds "ızgara".
+    #[test]
+    fn folder_names_match_the_dotted_and_dotless_i() {
+        let dir = std::env::temp_dir().join(format!("codeyard-folders-tr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["İstanbul", "ızgara", "Ankara"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let host = host::local();
+        let d = format!("{}/", dir.display());
+        assert_eq!(subdirs(&host, &d, "ist").unwrap(), ["İstanbul"]);
+        assert_eq!(subdirs(&host, &d, "IZ").unwrap(), ["ızgara"]);
+        assert_eq!(subdirs(&host, &d, "").unwrap(), ["Ankara", "İstanbul", "ızgara"], "sorted as the alphabet folds them");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

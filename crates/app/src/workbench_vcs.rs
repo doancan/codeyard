@@ -203,6 +203,8 @@ impl Workbench {
         let host = self.remote.host.clone();
         self.scm.update(cx, |s, cx| s.set_status(host, st.clone(), cx));
         self.vcs.status = st;
+        // The lists show the branch and the changes.
+        super::project_rail::projects_changed(cx);
         self.consider_auto_pull_offer(cx);
     }
 

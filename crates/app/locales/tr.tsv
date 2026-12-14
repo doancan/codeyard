@@ -5836,7 +5836,15 @@ Bad signature	Geçersiz imza
 The signature{} does not match the commit	İmza{} commit ile eşleşmiyor
 Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	İmzalı, ancak burada doğrulanamıyor: anahtar yok (SSH için gpg.ssh.allowedSignersFile ayarlayın)
 Close Project	Projeyi Kapat
-The rail holds up to {} projects; close one first.	Proje listesi en fazla {} proje tutar; önce birini kapatın.
+The list holds up to {} projects; close one first.	Liste en fazla {} proje tutar; önce birini kapatın.
+Close {}?	{} kapatılsın mı?
+{} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	Bu projede {} komut ya da araç hâlâ çalışıyor; projeyi kapatırsanız sonlanır.
+this project	bu proje
+Connection lost	Bağlantı koptu
+current project	geçerli proje
+Deleted the group “{}”; its projects are back in their hosts' groups.	“{}” grubu silindi; projeleri sunucularının gruplarına döndü.
+No deleted group to bring back.	Geri getirilecek silinmiş grup yok.
+Projects: Undo Delete Group	Projeler: Grubu Silmeyi Geri Al
 Projects: Next Project	Projeler: Sonraki Proje
 Projects: Previous Project	Projeler: Önceki Proje
 Projects: Next Project Needing Me	Projeler: Beni Bekleyen Sonraki Proje

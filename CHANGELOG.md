@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Projects: the list's *+* menu has *Recent Projects ▸*, the folders opened before that are not open now (up to twelve), grouped under this computer and each SSH host, pinned ones first; one picked opens as a project of the list, connecting to its host if needed. *All Recent Projects…* opens the project switcher. The item is dimmed when every recent folder is open.
 - Projects: *Open Folder on <host>…* lists that host's recent folders above the folders of the path until you type, the newest first with how long ago each was opened, and Enter opens the one under the cursor; a folder that is open already is marked and brings that project forward.
+- Projects: Undo for Delete Group, from the notice or *Projects: Undo Delete Group*.
+- Projects: type the first letters of a name in the focused list to move its cursor there.
+- Projects: a double click on the list's left edge sets its default width back.
 
 ### Changed
 
@@ -26,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: *Move Terminal Up / Down* are now **Move Terminal Left / Right** (same command ids `terminal.moveUp` /
   `terminal.moveDown`, so key bindings keep working; the palette still finds them by the old names).
 - Context menus are at most 480 px wide; a longer label is cut short with an ellipsis instead of widening the menu.
+- Projects: closing a project (its `×`, *Close Project*, *Shift+Cmd+W*) while a command or an agent runs in it asks first.
+- Projects: the list's focus ring shows only while the keyboard is in use, 2 px just outside the row or header, and reads at 3:1 or more in every built-in theme; screen readers hear a row's connection state, what tells it apart and whether it is the current project.
+- Projects: a running project shows a thin turning activity ring (still with reduced motion) instead of a half-circle; a connection being made has its own dashed-circle icon; the New Group button and group headers use a list icon.
+- Projects: the full-height status stripes at the list's edge are gone: a row that needs a look has a short status pill inside it (none while idle), and the current project is shown by its highlight and a heavier name.
+- Projects: menu entries that would do nothing are off (*Switch to Project* on the current project, *Move Up* at the top, *Move Down* at the bottom); a single click on a group's header folds it once no second click makes it a rename.
+- Projects: drawing the list reads what the last look found instead of every window at every frame (32 projects: 12.9 ms to 1.2 ms a frame in a debug build).
 
 ### Fixed
 
@@ -45,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hot exit: changes you closed with *Don't Save* no longer come back at the next start when the tab was closed while their backup was still being written.
 - Hot exit: quitting or closing the folder while a backup of older text was still being written no longer lets that older backup replace the newer one, so the last changes before quitting come back.
 - Opening a recent folder of this computer that no longer exists asks whether to remove it from Recent in the window you are in, instead of opening an empty project window first.
+- Projects: projects are listed in the order their windows opened, also when a new window reuses a closed one's place; two quick switches end on the second project; the project shown is always one still open.
+- Projects: saved groups that cannot be read are kept aside instead of being written over by the next change.
+- Projects: *Reconnect All* on a host reconnects the projects its menu counted (not those in groups of your own).
+- Projects: a row's or header's tooltip no longer shows over the list's open menu; an empty group's hint stays inside a narrow list.
+- Projects: a project counts as running only while something happens: a command that printed in the last 5 s (not one that is only alive, such as `sleep` or a waiting prompt), or the Agents panel's agent whose screen changed in the last 5 s; for Claude Code on this computer, also when its conversation or a subagent's was written.
+- Projects: *Go to Project* says a project is connecting or lost its connection instead of calling it idle or failed.
+- Projects: nothing in a row moves on hover or while a row is dragged over it; the name keeps its room on a narrow list; the `×` is a 22 px target.
+- Projects: a project saved with `~` or a trailing `/` in projects.jsonc keeps its saved name; the SSH folder picker matches the Turkish İ and ı; a lost connection's tooltip is not prefixed twice after a language change; the list's notices show at once.
 
 
 ## [0.15.1] - 2026-12-11
