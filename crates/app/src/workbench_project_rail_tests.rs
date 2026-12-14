@@ -1931,6 +1931,68 @@ impl Drop for Stopped {
     }
 }
 
+/// What drawing the list costs per frame with the most projects it holds, each with a full terminal screen and a saved
+/// projects file: `cargo test -p app --bin codeyard rail_render_cost -- --ignored --nocapture` (a measure, not a check).
+#[gpui::test]
+#[ignore]
+fn rail_render_cost(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let config = crate::qa_workbench_tests::fresh("rail-cost-config");
+    std::fs::write(config.join("projects.jsonc"), r#"[{ "name": "Saved", "path": "/nowhere", "host": null }]"#).unwrap();
+    let screen: Vec<u8> = (0..60).flat_map(|i| format!("line {i}: compiling crate {i} of 60 with some words to read\r\n").into_bytes()).collect();
+    let windows: Vec<_> = (0..MAX_PROJECTS)
+        .map(|n| {
+            let config = config.clone();
+            let w = cx.update(|app| {
+                app.open_window(gpui::WindowOptions::default(), |window, cx| {
+                    cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), Some(config), window, cx))
+                })
+                .expect("a window")
+            });
+            cx.update(|app| rail_groups::join(w.window_id(), SET, app));
+            let dir = ui::local_path(&crate::qa_workbench_tests::project(&format!("rail-cost-{n}")));
+            w.update(cx, |wb, window, cx| {
+                wb.open_path(&dir, window, cx);
+                wb.set_shell("/bin/cat");
+                wb.new_terminal(&NewTerminal, window, cx);
+            })
+            .unwrap();
+            w
+        })
+        .collect();
+    cx.run_until_parked();
+    for w in &windows {
+        let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+        term.update(cx, |t, _| t.feed_for_test(&screen));
+    }
+    windows[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    cx.run_until_parked();
+    let frames = 300;
+    let mut times: Vec<std::time::Duration> = windows[0]
+        .update(cx, |wb, window, cx| {
+            let p = *palette(cx);
+            (0..frames)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let rail = wb.project_rail(window, &p, cx);
+                    let took = start.elapsed();
+                    assert!(rail.is_some());
+                    took
+                })
+                .collect()
+        })
+        .unwrap();
+    times.sort();
+    let us = |d: std::time::Duration| d.as_secs_f64() * 1e6;
+    println!(
+        "rail_render_cost: {} projects, {frames} frames: median {:.0} µs, p90 {:.0} µs, min {:.0} µs",
+        MAX_PROJECTS,
+        us(times[frames / 2]),
+        us(times[frames * 9 / 10]),
+        us(times[0])
+    );
+}
+
 /// A project window with a folder and a terminal whose command is running (OSC 133 C, as a shell with integration says).
 fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
     let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
