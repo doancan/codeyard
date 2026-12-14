@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: the list's focus ring shows only while the keyboard is in use, 2 px just outside the row or header, and reads at 3:1 or more in every built-in theme; screen readers hear a row's connection state, what tells it apart and whether it is the current project.
 - Projects: a connection being made has its own dashed-circle icon; the New Group button and group headers use a list icon.
 - Projects: menu entries that would do nothing are off (*Switch to Project* on the current project, *Move Up* at the top, *Move Down* at the bottom); a single click on a group's header folds it once no second click makes it a rename.
-- Projects: drawing the list reads what the last look found instead of every window at every frame (32 projects: 12.9 ms to 1.0 ms a frame in a debug build).
+- Projects: drawing the list reads what the last look found instead of every window at every frame (32 projects: 12.9 ms to 1.2 ms a frame in a debug build).
 
 ### Fixed
 

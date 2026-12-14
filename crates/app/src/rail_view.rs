@@ -335,8 +335,9 @@ impl Workbench {
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
-                    let mut row = self.rail_row(&projects, ix, q.id == me, ringed, p, cx);
-                    let hints: Vec<String> = row_detail_shown(q, &projects).into_iter().chain(q.twin.clone()).collect();
+                    let detail = row_detail_shown(q, &projects);
+                    let hints: Vec<String> = detail.clone().into_iter().chain(q.twin.clone()).collect();
+                    let mut row = self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx);
                     let label = row_label(q, (!hints.is_empty()).then(|| hints.join(", ")).as_deref(), q.id == me);
                     // A window without a folder has no place of its own to move to.
                     if let Some(key) = &q.key {
@@ -581,7 +582,17 @@ impl Workbench {
 
     /// One project: the stripe at the rail's edge, its glyph, its name and the right slot. Under the pointer or the keyboard's
     /// cursor the close button comes over the right slot, which keeps its room, so nothing in the row moves.
-    fn rail_row(&self, projects: &Rc<[Project]>, ix: usize, current: bool, ring: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    #[allow(clippy::too_many_arguments)]
+    fn rail_row(
+        &self,
+        projects: &Rc<[Project]>,
+        ix: usize,
+        detail: Option<String>,
+        current: bool,
+        ring: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let project = &projects[ix];
         let id = project.id;
         let status = project.status;
@@ -630,7 +641,6 @@ impl Workbench {
                     this.rail_close(id, window, cx);
                 }))
         });
-        let detail = row_detail_shown(project, projects);
         let tip_rows = projects.clone();
         div()
             .id(gpui::ElementId::Name(format!("rail-row-{}", id.as_u64()).into()))
