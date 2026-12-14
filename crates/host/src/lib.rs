@@ -8,7 +8,9 @@ pub mod askpass;
 mod clock;
 pub use clock::use_skipping_clock;
 pub mod forward;
+mod handshake;
 mod outbox;
+mod programs;
 pub mod ssh;
 pub mod ssh_config;
 pub mod ssh_hosts;
@@ -18,66 +20,10 @@ pub mod ssh_problem;
 mod terminals;
 pub mod transfer;
 
-#[cfg(target_os = "linux")]
-const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
-
-/// Runtime helpers ship alongside the editor on macOS and in a separate package on Linux.
-pub fn codeyard_runtime_helper(name: &str) -> std::path::PathBuf {
-    let beside = std::env::current_exe().map(|path| path.with_file_name(name));
-    #[cfg(target_os = "linux")]
-    if !beside.as_ref().is_ok_and(|path| path.is_file()) {
-        return std::path::Path::new(LINUX_RUNTIME_DIR).join(name);
-    }
-    beside.unwrap_or_else(|_| name.into())
-}
-
-/// Resolve tools without requiring a terminal launch of the editor. Container tools
-/// commonly install outside the GUI process's PATH.
-pub fn find_program(program: &str) -> Option<std::path::PathBuf> {
-    use std::path::PathBuf;
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    #[cfg(windows)]
-    {
-        if let Some(p) = std::env::var_os("ProgramFiles") {
-            let root = PathBuf::from(p);
-            dirs.extend([root.join("Docker/Docker/resources/bin"), root.join("RedHat/Podman"), root.join("WSL")]);
-        }
-        if let Some(p) = std::env::var_os("SystemRoot") {
-            dirs.push(PathBuf::from(p).join("System32"));
-        }
-        if let Some(p) = std::env::var_os("APPDATA") {
-            dirs.push(PathBuf::from(p).join("npm"));
-        }
-    }
-    #[cfg(unix)]
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/Applications/Docker.app/Contents/Resources/bin"].map(PathBuf::from));
-    let extensions: &[&str] = if cfg!(windows) { &["", "exe", "com", "cmd", "bat"] } else { &[""] };
-    dirs.into_iter()
-        .flat_map(|dir| {
-            extensions.iter().map(move |ext| {
-                let path = dir.join(program);
-                if ext.is_empty() || path.extension().is_some() { path } else { path.with_extension(ext) }
-            })
-        })
-        .find(|p| p.is_file() && is_executable(p))
-}
-
-#[cfg(unix)]
-fn is_executable(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable(_: &std::path::Path) -> bool {
-    true
-}
-
-/// Platform-aware construction (login PATH, npm launchers, hidden Windows consoles).
-pub fn process_command(program: &str, args: &[String], cwd: Option<&str>) -> std::io::Result<std::process::Command> {
-    let path = find_program(program);
-    agent::proc::command(path.as_ref().and_then(|p| p.to_str()).unwrap_or(program), args, cwd)
-}
+use handshake::handshake;
+#[cfg(test)]
+use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
+pub use programs::{codeyard_runtime_helper, find_program, process_command};
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -868,97 +814,6 @@ impl Shared {
             self.fail("the connection stopped accepting data".into());
         }
     }
-}
-
-/// Handshake result: info, reader, writer, child process and stderr log.
-type Handshake = (HostInfo, BufReader<Box<dyn Read + Send>>, BufWriter<Box<dyn Write + Send>>, Option<Child>, Arc<Mutex<String>>);
-
-/// Longest wait for the handshake reply, so a reconnect loop can't hang forever when ssh connects but the agent
-/// never answers.
-const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// [`HANDSHAKE_TIMEOUT`]; tests shorten it with `CODEYARD_HANDSHAKE_TIMEOUT_SECS`.
-fn handshake_timeout() -> std::time::Duration {
-    std::env::var("CODEYARD_HANDSHAKE_TIMEOUT_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(HANDSHAKE_TIMEOUT, std::time::Duration::from_secs)
-}
-
-/// Handshake on a new connection: (info, reader, writer). On failure the child is killed and reaped so failed
-/// attempts don't leave zombie ssh processes.
-fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake> {
-    let Transport { r, w, mut child, stderr, attach_sync } = t;
-    let disconnected = |m: String| {
-        let tail = stderr.locked().trim().to_string();
-        HostError::Disconnected(if tail.is_empty() { m } else { format!("{m}\n{tail}") })
-    };
-    let mut w = BufWriter::new(w);
-    let hello = Request::Hello { client_version: proto::VERSION, session: session.map(str::to_string) };
-    let outcome = (|| {
-        proto::write_frame(&mut w, &Frame { id: 1, body: hello }).map_err(|e| disconnected(e.to_string()))?;
-        // Read on its own thread: on timeout the child is killed and the read ends with EOF.
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut r = BufReader::new(r);
-            let frame = match attach_sync.then(|| skip_to_attach_sync(&mut r)) {
-                Some(Err(e)) => Err(e),
-                _ => proto::read_frame::<Response>(&mut r),
-            };
-            let _ = tx.send((r, frame));
-        });
-        let limit = handshake_timeout();
-        let (r, frame) = match rx.recv_timeout(limit) {
-            Ok(v) => v,
-            Err(_) => return Err(disconnected(format!("the agent did not answer within {} seconds", limit.as_secs()))),
-        };
-        match frame {
-            Ok(Some(Frame { body: Response::Hello(info), .. })) => Ok((info, r)),
-            Ok(Some(Frame { body: Response::Error(e), .. })) => Err(HostError::Op(e)),
-            Ok(Some(other)) => Err(disconnected(format!("unexpected response: {:?}", other.body))),
-            Ok(None) => Err(disconnected("the agent closed the connection".into())),
-            Err(e) => Err(disconnected(e.to_string())),
-        }
-    })();
-    match outcome {
-        Ok((info, r)) => Ok((info, r, w, child, stderr)),
-        Err(e) => {
-            if let Some(c) = child.as_mut() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-            Err(e)
-        }
-    }
-}
-
-/// Most a remote shell may print before the `--attach` bridge starts (a login banner, `nvm` notices).
-const SHELL_NOISE_LIMIT: usize = 64 * 1024;
-
-/// Read past what the remote shell printed up to and including [`proto::ATTACH_SYNC`].
-fn skip_to_attach_sync(r: &mut impl Read) -> std::io::Result<()> {
-    let sync = proto::ATTACH_SYNC;
-    let mut seen = Vec::new();
-    let mut byte = [0u8; 1];
-    while !seen.ends_with(sync) {
-        if seen.len() >= SHELL_NOISE_LIMIT + sync.len() {
-            let start = String::from_utf8_lossy(&seen[..seen.len().min(200)]).into_owned();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("the server printed more than {} KB before the agent started, beginning with: {start:?}", SHELL_NOISE_LIMIT / 1024),
-            ));
-        }
-        if r.read(&mut byte)? == 0 {
-            let printed = String::from_utf8_lossy(&seen).trim().chars().take(200).collect::<String>();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                if printed.is_empty() {
-                    "the agent closed the connection".to_string()
-                } else {
-                    format!("the agent closed the connection after the server printed: {printed:?}")
-                },
-            ));
-        }
-        seen.push(byte[0]);
-    }
-    Ok(())
 }
 
 /// Framed, multiplexed connection to the agent. With a connector and a
