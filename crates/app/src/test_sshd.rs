@@ -102,8 +102,7 @@ fn try_start(name: &str) -> Result<Sshd, String> {
         dir.join("sshd_config"),
         format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\nAuthorizedKeysFile {d}/authorized_keys\n\
-             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n\
-             AcceptEnv ZDOTDIR BASH_ENV\n"
+             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n"
         ),
     )
     .map_err(io("write sshd_config"))?;
@@ -159,25 +158,29 @@ impl Sshd {
         }
     }
 
-    /// Second alias to the same server whose login shell prints a greeting on stdout before every command, as a
-    /// `~/.zshenv` or `~/.bashrc` with an `echo` does. The user's own startup files are left alone: the alias points zsh
-    /// (`ZDOTDIR`) and bash (`BASH_ENV`) at files in the fixture's folder.
+    /// Second alias to the same server where a greeting comes on stdout before every command, as from a `~/.zshenv` or
+    /// `~/.bashrc` with an `echo`. The alias has a key of its own whose `authorized_keys` line forces a command that prints
+    /// the greeting and then runs the one asked for with the user's shell: unlike pointing the shell at startup files of
+    /// the fixture's (`ZDOTDIR`, `BASH_ENV`), this does not depend on that shell. Debian's bash, run by sshd with a
+    /// command, reads `~/.bashrc` and skips `BASH_ENV`. The user's own startup files are left alone.
     pub fn add_noisy_alias(&self, alias: &str, greeting: &str) {
         use std::io::Write;
-        let rc = self.dir.join("noisy-rc");
-        std::fs::create_dir_all(&rc).expect("noisy rc dir");
-        let script = format!("printf '%s\\n' '{greeting}'\n");
-        std::fs::write(rc.join(".zshenv"), &script).expect(".zshenv");
-        std::fs::write(rc.join(".bashrc"), &script).expect(".bashrc");
+        let key = self.dir.join(format!("{alias}_key"));
+        assert!(keygen(&key), "ssh-keygen for {alias}");
+        let public = std::fs::read_to_string(key.with_file_name(format!("{alias}_key.pub"))).expect("the alias's public key");
+        // In `command="…"` only `\"` is an escape; sshd runs it with the user's shell, `$SSH_ORIGINAL_COMMAND` holding the command.
+        let forced = format!(r#"command="printf '%s\n' '{greeting}'; exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {public}"#);
+        let mut keys = std::fs::OpenOptions::new().append(true).open(self.dir.join("authorized_keys")).expect("authorized_keys");
+        writeln!(keys, "{}", forced.trim_end()).expect("authorized_keys");
         let user = std::env::var("USER").unwrap_or_default();
         let d = self.dir.display();
         let mut f = std::fs::OpenOptions::new().append(true).open(self.dir.join("ssh_config")).expect("ssh_config");
         let _ = write!(
             f,
-            "\nHost {alias}\n  HostName 127.0.0.1\n  Port {}\n  User {user}\n  IdentityFile {d}/user_key\n  IdentitiesOnly yes\n  \
-             IdentityAgent none\n  UserKnownHostsFile {d}/known_hosts\n  StrictHostKeyChecking accept-new\n  \
-             SetEnv ZDOTDIR={d}/noisy-rc BASH_ENV={d}/noisy-rc/.bashrc\n",
-            self.port
+            "\nHost {alias}\n  HostName 127.0.0.1\n  Port {}\n  User {user}\n  IdentityFile {}\n  IdentitiesOnly yes\n  \
+             IdentityAgent none\n  UserKnownHostsFile {d}/known_hosts\n  StrictHostKeyChecking accept-new\n",
+            self.port,
+            key.display()
         );
     }
 
