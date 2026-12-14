@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Starting a task, and any request to a server or to the terminal daemon that stopped reading, no longer waits for ever: a task start gives up like any other request, and a connection that sends nothing for a minute is given up on (an SSH connection then reconnects).
 - Terminals: with a long data folder path, reaching the terminal daemon no longer briefly changes Codeyard's working folder, so a program started at the same moment no longer starts in the wrong folder.
 - Terminals: when the terminal daemon takes a connection but does not answer, Codeyard now closes that connection after giving up instead of leaving it open.
+- SSH: quitting closes the shared connections to all hosts at once and gives up on one that does not answer after 15 seconds, so a hung host can no longer keep Codeyard from quitting.
 
 ## [0.15.1] - 2026-12-11
 

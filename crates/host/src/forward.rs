@@ -195,10 +195,10 @@ fn mux(alias: &str, flag: &str, spec: &str, cancel: bool, local: u16) -> Result<
 
 /// Longest a request to the shared connection may take. A connection that has stopped answering (its process is blocked) would
 /// otherwise hold the caller, and the forward it was asked to close, for ever.
-const MUX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const MUX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// `command.output()`, but the process is killed and an error returned when it has not finished after `limit`.
-fn output_within(command: &mut std::process::Command, limit: std::time::Duration) -> std::io::Result<std::process::Output> {
+pub(crate) fn output_within(command: &mut std::process::Command, limit: std::time::Duration) -> std::io::Result<std::process::Output> {
     use std::io::Read;
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     // The output is read on threads: a child that fills a pipe nobody reads would never finish.
