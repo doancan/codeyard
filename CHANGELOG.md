@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: closing a project (its `×`, *Close Project*, *Shift+Cmd+W*) while a command or an agent runs in it asks first.
 - Projects: the list's focus ring shows only while the keyboard is in use, 2 px just outside the row or header, and reads at 3:1 or more in every built-in theme; screen readers hear a row's connection state, what tells it apart and whether it is the current project.
 - Projects: a connection being made has its own dashed-circle icon; the New Group button and group headers use a list icon.
+- Projects: the full-height status stripes at the list's edge are gone: a row that needs a look has a short status pill inside it (none while idle), and the current project is shown by its highlight and a heavier name.
 - Projects: menu entries that would do nothing are off (*Switch to Project* on the current project, *Move Up* at the top, *Move Down* at the bottom); a single click on a group's header folds it once no second click makes it a rename.
 - Projects: drawing the list reads what the last look found instead of every window at every frame (32 projects: 12.9 ms to 1.2 ms a frame in a debug build).
 
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projects: projects are listed in the order their windows opened, also when a new window reuses a closed one's place; two quick switches end on the second project; the project shown is always one still open.
 - Projects: saved groups that cannot be read are kept aside instead of being written over by the next change.
 - Projects: *Reconnect All* on a host reconnects the projects its menu counted (not those in groups of your own).
+- Projects: a row's or header's tooltip no longer shows over the list's open menu; an empty group's hint stays inside a narrow list.
 - Projects: *Go to Project* says a project is connecting or lost its connection instead of calling it idle or failed.
 - Projects: nothing in a row moves on hover or while a row is dragged over it; the name keeps its room on a narrow list; the `×` is a 22 px target.
 - Projects: a project saved with `~` or a trailing `/` in projects.jsonc keeps its saved name; the SSH folder picker matches the Turkish İ and ı; a lost connection's tooltip is not prefixed twice after a language change; the list's notices show at once.

@@ -1,5 +1,5 @@
-//! The projects list drawn: its groups and rows, each with a full-height status stripe at the rail's edge, its glyph in the
-//! same colour, and one slot at the right (the model and the commands are in `workbench_project_rail.rs`).
+//! The projects list drawn: its groups and rows, each with a short status pill inside its left edge while it needs a look,
+//! its glyph in the same colour, and one slot at the right (the model and the commands are in `workbench_project_rail.rs`).
 
 use std::rc::Rc;
 
@@ -11,12 +11,12 @@ use crate::a11y_controls::{Control, button_on, control};
 
 /// The list's width: room for a project name next to its status.
 pub(super) const RAIL_W: f32 = 200.;
-/// A row's height; rows touch, so their stripes make one gutter.
+/// A row's height; rows touch (their pills are shorter, so pills never do).
 const ROW_H: f32 = 28.;
 /// A group header's height.
 const GROUP_H: f32 = 24.;
-/// The room at the list's left edge for the status stripes, and at its right as much: a row and a header start this far in,
-/// so the focus ring has its place outside them.
+/// The room at the list's left and right edges: a row and a header start this far in, so the focus ring has its place
+/// outside them.
 const GUTTER: f32 = theme::SPACE[4];
 /// The narrowest a project's name gets: what tells it apart shrinks first.
 const NAME_MIN: f32 = 64.;
@@ -32,7 +32,7 @@ const HEADER_H: f32 = 40.;
 /// The surface of the list's controls for assistive technology.
 const SURFACE: &str = "Projects";
 
-/// The stripe's (and the glyph's) colour: the connection while it is not up, else the status. Palette roles only, so it
+/// The pill's (and the glyph's) colour: the connection while it is not up, else the status. Palette roles only, so it
 /// reads on every theme.
 pub(super) fn stripe_color(status: Status, link: Option<&Link>, p: &Palette) -> u32 {
     match link {
@@ -48,7 +48,7 @@ pub(super) fn stripe_color(status: Status, link: Option<&Link>, p: &Palette) -> 
     }
 }
 
-/// The row's glyph: the connection while it is not up, else the status. Always a still icon: the stripe already says it
+/// The row's glyph: the connection while it is not up, else the status. Always a still icon: the pill already says it
 /// runs, and an animation would redraw the window at every frame for as long as an agent works.
 pub(super) fn row_glyph(status: Status, link: Option<&Link>) -> Option<&'static str> {
     match link {
@@ -181,6 +181,25 @@ fn focus_ring(top: f32, height: f32, p: &Palette) -> gpui::Div {
         .border_color(c(ring_color(p)))
 }
 
+/// The colour of a row's status pill: none while idle or while its connection is being made (its glyph says that), else the
+/// colour of what needs a look.
+pub(super) fn status_pill(status: Status, link: Option<&Link>, p: &Palette) -> Option<u32> {
+    match (link, status) {
+        (Some(Link::Connecting), _) | (None, Status::Idle) => None,
+        _ => Some(stripe_color(status, link, p)),
+    }
+}
+
+/// The width and height of a status pill, inside a line `line_h` high (centred, short of its top and bottom).
+const PILL_W: f32 = 3.;
+const PILL_H: f32 = 14.;
+
+/// A status pill in `color`, at the left of a line `line_h` high, inside it.
+fn pill(line_h: f32, color: u32) -> gpui::Div {
+    let h = PILL_H.min(line_h - 2. * theme::SPACE[3]);
+    div().absolute().left(px(theme::SPACE[1])).top(px((line_h - h) / 2.)).w(px(PILL_W)).h(px(h)).rounded_full().bg(c(color))
+}
+
 /// What the project's calls for the person do out of sight: its own *Notify When Waiting*, else the setting.
 fn notify_state(mute: Mute, cx: &App) -> String {
     use super::rail_notify::NotifyMode;
@@ -245,7 +264,7 @@ fn drawn_lines(lines: &[Line], projects: &[Project], folders: &Folders, me: gpui
     out
 }
 
-/// What a group's header (a folder of the person's, or a host's) shares: its place and size, the chevron, and folded, a stripe
+/// What a group's header (a folder of the person's, or a host's) shares: its place and size, the chevron, and folded, a pill
 /// in the colour of its most urgent project, so a folded group still says one of its projects needs you.
 fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, is_folded: bool, members: &[&Project], p: &Palette) -> gpui::Stateful<gpui::Div> {
     let urgent = members.iter().filter(|q| q.status != Status::Idle || q.link.is_some()).min_by_key(|q| q.status);
@@ -258,9 +277,7 @@ fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, is_folded: bool, memb
         .text_size(px(text::XXS.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(c(p.text_muted))
-        .when_some(urgent.filter(|_| is_folded), |d, q| {
-            d.child(div().absolute().left(px(-GUTTER)).top_0().bottom_0().w(px(3.)).bg(c(stripe_color(q.status, q.link.as_ref(), p))))
-        })
+        .when_some(urgent.filter(|_| is_folded).and_then(|q| status_pill(q.status, q.link.as_ref(), p)), |d, color| d.child(pill(GROUP_H, color)))
         .child(ui::icon(if is_folded { "chevron-right" } else { "chevron-down" }, 11., p.text_muted))
 }
 
@@ -515,12 +532,14 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[2]))
             .mx(px(GUTTER))
-            .px(px(theme::SPACE[2]))
+            .pl(px(theme::SPACE[4]))
+            .pr(px(theme::SPACE[2]))
             .map(|d| header_frame(d, first, is_folded, members, p))
             .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, 11., p.text_muted))
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(header_count(members, p))
-            .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
+            // None over an open menu (it opens from here).
+            .when(tips, |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.chrome.rail.cursor = Some(RailItem::Host(key.clone()));
                 window.focus(&this.rail_focus(cx));
@@ -543,7 +562,8 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[2]))
             .mx(px(GUTTER))
-            .px(px(theme::SPACE[2]))
+            .pl(px(theme::SPACE[4]))
+            .pr(px(theme::SPACE[2]))
             .map(|d| header_frame(d, first, folder.folded, members, p))
             .child(ui::icon("list", 11., p.text_muted))
             .child(match renaming {
@@ -589,15 +609,15 @@ impl Workbench {
             .border_1()
             .border_dashed()
             .border_color(c(p.border))
+            .min_w_0()
             .text_size(px(text::XS.0))
             .text_color(c(p.text_muted))
             .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(t("Drag projects here"))
+            // Cut short on a narrow list (Turkish says it at length), never past the list's edge.
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(t("Drag projects here")))
     }
 
-    /// One project: the stripe at the rail's edge, its glyph, its name and the right slot. Under the pointer or the keyboard's
+    /// One project: its status pill, its glyph, its name and the right slot. Under the pointer or the keyboard's
     /// cursor the close button comes over the right slot, which keeps its room, so nothing in the row moves.
     #[allow(clippy::too_many_arguments)]
     fn rail_row(
@@ -668,18 +688,26 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[3]))
             .mx(px(GUTTER))
-            .px(px(theme::SPACE[3]))
+            .pl(px(theme::SPACE[4]))
+            .pr(px(theme::SPACE[3]))
             .h(px(ROW_H))
             .rounded(px(theme::radius::MD))
             .cursor_pointer()
             .text_size(px(text::SM.0))
             .text_color(c(if current || status.needs_you() { p.text } else { p.text_muted }))
-            .when(status.needs_you(), |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+            // The project on screen: its highlight and a heavier name (bold is for one that waits for you).
+            .font_weight(if status.needs_you() {
+                gpui::FontWeight::SEMIBOLD
+            } else if current {
+                gpui::FontWeight::MEDIUM
+            } else {
+                gpui::FontWeight::NORMAL
+            })
             .when(current, |d| d.bg(c(p.surface_active)))
             .when(!current, |d| d.hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text))))
-            // The status stripe at the rail's edge, the full height of the row; wider for the current project, so it is not
-            // told by the background alone.
-            .child(div().absolute().left(px(-GUTTER)).top_0().bottom_0().w(px(if current { 4. } else { 3. })).bg(c(color)))
+            .when_some(status_pill(status, project.link.as_ref(), p), |d, color| {
+                d.child(pill(ROW_H, color).debug_selector(move || format!("rail-pill-{}", id.as_u64())))
+            })
             .child(badge)
             .child(
                 div()

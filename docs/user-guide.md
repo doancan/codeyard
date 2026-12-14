@@ -2430,9 +2430,9 @@ window's. Your groups, order, mutes and the list's width are the same everywhere
 another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
 a folder, closes again and the project you came from is back.
 
-- Each row has a status stripe at the list's left edge, the full height of the row (rows touch, so the stripes make one
-  gutter; the current project's is wider and its row highlighted), and an icon in the same colour, so the colour is never the only
-  sign: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
+- A row that needs a look has a short status pill inside its left edge and an icon in the same colour, so the colour is never
+  the only sign; an idle row has neither. The project you are in has its row highlighted and its name a little heavier. The
+  signs: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
   a tick (green) when a long command or the agent session finished, a loader (blue) while something runs, a dashed circle (grey)
   while its SSH connection is being made, nothing while idle. The colours come from the theme. A waiting project is in bold.
@@ -2461,7 +2461,7 @@ a folder, closes again and the project you came from is back.
   brings the group back. Saved groups that cannot be read (a hand edit gone wrong) are kept aside under
   `projects_folders_unreadable` in the state database before the first change writes new ones. A group remembers its projects when they are closed (they
   show again when they open, also an SSH project whose connection is lost or still being made); one with none open shows a
-  dashed row. A folded group still shows the project you are in, and a stripe in the colour of the project that needs
+  dashed row. A folded group still shows the project you are in, and a pill in the colour of the project that needs
   you most. *Next Project* and *Previous Project* follow the list as it is shown, folded groups included. Groups, order and
   folded groups are kept for the next start.
 - Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group,
@@ -2518,8 +2518,8 @@ a folder, closes again and the project you came from is back.
   Unfold Group…*, *Fold All Groups*, *Unfold All Groups*, *Move Host Group Up… / Down…*, *Notifications…* and the group
   commands above), and screen readers find each row's menu under its "More Actions…" button.
 - From the keyboard: *Projects: Focus Project List* gives the list the keyboard, with a ring just outside the row or header
-  under its cursor. The ring shows only while you use the keyboard: a click in the list moves the keyboard there (onto the
-  header or row clicked) without it, and the next key shows it again. The row under the cursor shows its `×` as under the
+  under its cursor. The ring shows only once a key moved or used the cursor: a click, right click or drag in the list never
+  shows it (a click moves the keyboard there, onto the header or row clicked, without a ring), and the next click hides it again. The row under the cursor shows its `×` as under the
   pointer. Type the first letters of a name to move the cursor there (letters typed within a second add up; the same letter
   again goes to the next name with it). *Up* / *Down* (*Home* / *End*) move the cursor over the headers and rows shown, *Enter*
   shows the project (on a header: folds it), *Left* / *Right* fold and unfold a group (*Left* on a row goes to its header),

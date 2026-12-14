@@ -2491,6 +2491,95 @@ fn go_to_projects_detail_says_the_link_state() {
     assert_eq!(go_to_detail(&project(2, None, Status::Attention)), format!("{} · {}", t("This computer"), Status::Attention.label()));
 }
 
+/// A row's status pill: none while idle or connecting (the glyph says it), else the status colour (the lost connection's
+/// red first).
+#[test]
+fn a_status_pill_shows_only_what_needs_a_look() {
+    use super::rail_view::status_pill;
+    let p = theme::DARK;
+    assert_eq!(status_pill(Status::Idle, None, &p), None);
+    assert_eq!(status_pill(Status::Idle, Some(&Link::Connecting), &p), None);
+    assert_eq!(status_pill(Status::Running, None, &p), Some(p.info));
+    assert_eq!(status_pill(Status::Attention, None, &p), Some(p.warning));
+    assert_eq!(status_pill(Status::Limit, None, &p), Some(p.warning));
+    assert_eq!(status_pill(Status::Done, None, &p), Some(p.success));
+    assert_eq!(status_pill(Status::Failed, None, &p), Some(p.danger));
+    assert_eq!(status_pill(Status::Idle, Some(&Link::Lost("x".into())), &p), Some(p.danger));
+}
+
+/// A pill sits inside its row, short of its top and bottom, so the pills of rows next to each other never touch; the
+/// current row is told by its highlight, not by a wider mark.
+#[gpui::test]
+fn a_rows_pill_is_inside_it_and_short_of_its_neighbours(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = [running_project(cx, "rail-pill-a"), running_project(cx, "rail-pill-b")];
+    w[0].update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w[0].into(), cx);
+    visual.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    visual.run_until_parked();
+    let bounds =
+        |visual: &mut VisualTestContext, what: &str, w: gpui::WindowHandle<Workbench>| visual.debug_bounds(format!("{what}-{}", w.window_id().as_u64()).leak());
+    let (row, pill) = (bounds(&mut visual, "rail-row", w[1]).unwrap(), bounds(&mut visual, "rail-pill", w[1]));
+    let pill = pill.expect("a pill for a project at work");
+    assert!(pill.origin.x > row.origin.x && pill.origin.y > row.origin.y && pill.bottom() < row.bottom(), "{pill:?} in {row:?}");
+    assert!(pill.size.height <= px(16.) && pill.size.width <= px(3.), "a short pill: {pill:?}");
+}
+
+/// The hint row of an empty group stays inside the list, also at its narrowest.
+#[gpui::test]
+fn an_empty_groups_hint_stays_inside_the_narrowest_list(cx: &mut TestAppContext) {
+    // Turkish says it at length.
+    let _tr = crate::i18n::LangGuard::set("tr");
+    let (w, mut visual) = rail_open_on(cx, &["rail-hint-narrow"]);
+    let id = w[0]
+        .update(cx, |wb, _, cx| {
+            wb.edit_folders(cx, |f| {
+                let id = f.create("Clients");
+                f.put((None, "/closed/project".into()), Some(id), &[]);
+                id
+            })
+        })
+        .unwrap();
+    cx.update(|cx| cx.global_mut::<ProjectsOpen>().width = rail_drag::MIN_W);
+    w[0].update(cx, |_, _, cx| cx.notify()).unwrap();
+    visual.run_until_parked();
+    let header = visual.debug_bounds(format!("rail-folder-{id}").leak()).expect("its header");
+    let hint = visual.debug_bounds(format!("rail-folder-hint-{id}").leak()).expect("its hint");
+    assert!(hint.right() <= header.right(), "{hint:?} past {header:?}");
+}
+
+/// No ring after any use of the pointer in the list: a click on a row or a header, a right click, a drag; a key then shows it.
+#[gpui::test]
+fn the_pointer_never_shows_the_ring(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (w, mut visual) = rail_open_on(cx, &["rail-no-ring-a", "rail-no-ring-b", "rail-no-ring-c"]);
+    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_ring_shown(window, cx)).unwrap();
+    let header = visual.debug_bounds("rail-group-host").expect("drawn").center();
+    visual.simulate_click(header, Modifiers::none());
+    visual.run_until_parked();
+    assert!(list_state(w[0], cx).1 && !ring(cx), "a header click moves the keyboard there without a ring");
+    visual.simulate_keystrokes("down");
+    assert!(ring(cx), "a key shows it");
+    let row = row_at(&mut visual, w[0]);
+    visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "a right click hides it");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.rail_focus(cx))).unwrap();
+    visual.simulate_keystrokes("down");
+    assert!(ring(cx));
+    let (from, to) = (row_at(&mut visual, w[1]), row_at(&mut visual, w[2]));
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(!ring(cx), "a drag hides it");
+}
+
 /// A row's tooltip does not show over the list's menu: while a menu of the list is open, the rows give none (and without a
 /// menu, one does).
 #[gpui::test]
@@ -2523,35 +2612,4 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let shown = tip(w[2], cx);
     assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
-}
-
-/// No ring after any use of the pointer in the list: a click on a row or a header, a right click, a drag; a key then shows it.
-#[gpui::test]
-fn the_pointer_never_shows_the_ring(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, MouseButton, point};
-    let (w, mut visual) = rail_open_on(cx, &["rail-no-ring-a", "rail-no-ring-b", "rail-no-ring-c"]);
-    let ring = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_ring_shown(window, cx)).unwrap();
-    let header = visual.debug_bounds("rail-group-host").expect("drawn").center();
-    visual.simulate_click(header, Modifiers::none());
-    visual.run_until_parked();
-    assert!(list_state(w[0], cx).1 && !ring(cx), "a header click moves the keyboard there without a ring");
-    visual.simulate_keystrokes("down");
-    assert!(ring(cx), "a key shows it");
-    let row = row_at(&mut visual, w[0]);
-    visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
-    visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
-    visual.run_until_parked();
-    assert!(!ring(cx), "a right click hides it");
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    w[0].update(cx, |wb, window, cx| window.focus(&wb.rail_focus(cx))).unwrap();
-    visual.simulate_keystrokes("down");
-    assert!(ring(cx));
-    let (from, to) = (row_at(&mut visual, w[1]), row_at(&mut visual, w[2]));
-    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    visual.simulate_mouse_move(from + point(px(6.), px(4.)), Some(MouseButton::Left), Modifiers::none());
-    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    visual.run_until_parked();
-    assert!(!ring(cx), "a drag hides it");
 }
