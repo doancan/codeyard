@@ -770,11 +770,14 @@ mod tests {
     /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
     /// when its write gives up): the session stays the new connection's. It is not marked detached, so reaping leaves it and
     /// its terminal alone; with `KeepFor 0` (end with the connection) it is not ended either. The two connections race for the
-    /// session when the write gives up, so it is tried a few times.
+    /// session when the write gives up, so it is tried a few times. With `KeepFor 0` the old connection may also give up
+    /// before the new one arrives: the session has then ended with it, as asked, and the new connection gets a new one, so
+    /// such a round shows nothing (at least one round must resume).
     #[cfg(unix)]
     #[test]
     fn a_session_resumed_after_a_stall_outlives_its_old_connection() {
         for keep_for in [None, Some(0)] {
+            let mut resumed_rounds = 0;
             for round in 0..8 {
                 let daemon = StallDaemon::start("stall-resume", Duration::from_millis(300));
                 let mut old = daemon.open("s");
@@ -782,7 +785,12 @@ mod tests {
                 flood_and_stop_reading(&mut old, keep_for);
                 let mut new = daemon.open("s");
                 let info = hello_within(&new, Duration::from_secs(5)).expect("the new connection is answered");
-                assert!(info.resumed);
+                if !info.resumed {
+                    assert_eq!(keep_for, Some(0), "round {round}: a kept session is resumed");
+                    bye(&mut new);
+                    continue;
+                }
+                resumed_rounds += 1;
                 drain(&new);
                 // The old connection has seen its end by now.
                 std::thread::sleep(Duration::from_millis(300));
@@ -792,6 +800,7 @@ mod tests {
                 bye(&mut new);
                 drop(old);
             }
+            assert!(resumed_rounds > 0, "keep_for {keep_for:?}: no round resumed");
         }
     }
 
