@@ -1861,6 +1861,7 @@ fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Wo
     w
 }
 
+#[cfg(unix)]
 fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.windows().iter().any(|h| h.window_id() == w.window_id()))
 }
