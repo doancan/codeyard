@@ -20,6 +20,8 @@ use crate::{Locked, Session, hello};
 pub const GRACE: Duration = Duration::from_secs(300);
 /// The daemon exits this long after the last session is gone.
 pub const IDLE_EXIT: Duration = Duration::from_secs(600);
+/// A write to a connection that makes no progress for this long ends that connection.
+const WRITE_STALL: Duration = Duration::from_secs(15);
 
 /// The terminal daemon's socket for protocol `proto_version` (in the app's `terminals` folder): an app that speaks another
 /// protocol starts a daemon of its own beside the old one instead of finding one it cannot talk to.
@@ -33,11 +35,22 @@ pub const LEGACY_SOCKET: &str = "d.sock";
 struct Entry {
     session: Arc<Session>,
     detached_since: Option<Instant>,
+    /// Connections serving the session now. A connection that took the session counts from then on, even while it waits
+    /// for the session's writer; one that ends detaches the session only if it was the last.
+    connections: usize,
 }
 
-#[derive(Default)]
 pub struct Registry {
     sessions: Mutex<HashMap<String, Entry>>,
+    /// How long a write to a connection may make no progress before that connection is ended (`WRITE_STALL`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    write_stall: Duration,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL }
+    }
 }
 
 fn new_session_id() -> String {
@@ -67,37 +80,39 @@ impl Registry {
             let mut map = self.sessions.locked();
             match map.get_mut(&key) {
                 // An exclusive session is not taken from a connection that is still there.
-                Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.session.out.is_attached() => {
+                Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.connections > 0 => {
                     let refused = Response::Error(Error::PermissionDenied("the session is in use by another connection".into()));
                     return proto::write_frame(&mut output, &Frame { id, body: &refused });
                 }
                 Some(e) => {
                     e.detached_since = None;
+                    e.connections += 1;
                     (e.session.clone(), true)
                 }
                 None => {
                     let s = Arc::new(Session::default());
-                    map.insert(key.clone(), Entry { session: s.clone(), detached_since: None });
+                    map.insert(key.clone(), Entry { session: s.clone(), detached_since: None, connections: 1 });
                     (s, false)
                 }
             }
         };
         info.resumed = resumed;
         let result = sess.run(&mut input, Box::new(output), Some(Frame { id, body: Response::Hello(info) }), None);
+        let mut map = self.sessions.locked();
+        let Some(e) = map.get_mut(&key).filter(|e| Arc::ptr_eq(&e.session, &sess)) else { return result };
+        e.connections = e.connections.saturating_sub(1);
         // A session closed with `Bye` is removed without waiting for grace (the shells are already closed).
         if sess.is_stopped() {
-            self.sessions.locked().remove(&key);
+            map.remove(&key);
             return result;
         }
-        // Connection ended: if no other connection took over, the session is disconnected (or ends now, if its client
-        // asked not to keep it).
-        if !sess.out.is_attached() {
-            let mut map = self.sessions.locked();
+        // The last connection ended: the session is disconnected (or ends now, if its client asked not to keep it).
+        if e.connections == 0 {
             if sess.keep_for.load(Ordering::Relaxed) == 0 {
                 if let Some(e) = map.remove(&key) {
                     e.session.shutdown();
                 }
-            } else if let Some(e) = map.get_mut(&key) {
+            } else {
                 e.detached_since.get_or_insert_with(Instant::now);
             }
         }
@@ -231,12 +246,38 @@ mod unix {
             let Ok(stream) = stream else { continue };
             let registry = registry.clone();
             std::thread::spawn(move || {
-                if let Ok(reader) = stream.try_clone() {
-                    let _ = registry.serve_connection(reader, stream);
+                if let Ok(reader) = stream.try_clone()
+                    && stream.set_write_timeout(Some(registry.write_stall)).is_ok()
+                {
+                    let _ = registry.serve_connection(reader, Peer(stream));
                 }
             });
         }
         Ok(())
+    }
+
+    /// The daemon's end of a connection. A write that makes no progress for the registry's `write_stall` (the far end stopped
+    /// reading: a bridge stuck behind a dead ssh channel) fails and closes the socket. The session's writer is held under its
+    /// lock, so a write that blocked for good would hold every terminal of the session and refuse the client's next
+    /// connection to it; failing lets the session keep its output for that connection, and the old one sees its end.
+    struct Peer(UnixStream);
+
+    impl Write for Peer {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf).inspect_err(|e| self.end(e))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush().inspect_err(|e| self.end(e))
+        }
+    }
+
+    impl Peer {
+        fn end(&self, error: &io::Error) {
+            if error.kind() != io::ErrorKind::Interrupted {
+                let _ = self.0.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
 
     /// `flock` on `<socket>.lock` (the OS releases it when the process dies).
@@ -493,6 +534,154 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(peer_pid(&stream), Some(std::process::id()));
+    }
+
+    /// A daemon on a socket of its own whose writes give up after `stall` without progress.
+    #[cfg(unix)]
+    struct StallDaemon {
+        dir: std::path::PathBuf,
+        sock: std::path::PathBuf,
+        reg: Arc<Registry>,
+    }
+
+    #[cfg(unix)]
+    impl StallDaemon {
+        fn start(name: &str, stall: Duration) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!("codeyard-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let _ = std::fs::remove_dir_all(&dir);
+            let sock = dir.join("s.sock");
+            let reg = Arc::new(Registry { write_stall: stall, ..Registry::default() });
+            let (s2, r2) = (sock.clone(), reg.clone());
+            std::thread::spawn(move || run_with(&s2, r2));
+            StallDaemon { dir, sock, reg }
+        }
+
+        /// A connection that has sent its `Hello` for `session`.
+        fn open(&self, session: &str) -> std::os::unix::net::UnixStream {
+            let mut stream = None;
+            for _ in 0..100 {
+                if let Ok(s) = std::os::unix::net::UnixStream::connect(&self.sock) {
+                    stream = Some(s);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut stream = stream.expect("daemon must listen");
+            let hello = Request::Hello { client_version: proto::VERSION, session: Some(session.into()) };
+            proto::write_frame(&mut stream, &Frame { id: 1, body: hello }).unwrap();
+            stream
+        }
+
+        fn has_live(&self, session: &str) -> bool {
+            self.sessions_have(session, |e| !e.session.is_stopped())
+        }
+
+        fn sessions_have(&self, session: &str, f: impl Fn(&Entry) -> bool) -> bool {
+            self.reg.sessions.lock().unwrap().get(session).is_some_and(f)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for StallDaemon {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The `Hello` answered within `limit`, or `None`: read on a thread, so a session that never answers fails the test
+    /// instead of hanging it.
+    #[cfg(unix)]
+    fn hello_within(stream: &std::os::unix::net::UnixStream, limit: Duration) -> Option<proto::HostInfo> {
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(proto::read_frame::<Response>(&mut r).ok().flatten().map(|f| f.body));
+        });
+        match rx.recv_timeout(limit) {
+            Ok(Some(Response::Hello(info))) => Some(info),
+            _ => None,
+        }
+    }
+
+    /// Opens a terminal on `stream`'s session that prints a bounded flood, and stops reading: the socket buffers fill and
+    /// the daemon's write blocks. `keep_for` is sent first when given.
+    #[cfg(unix)]
+    fn flood_and_stop_reading(stream: &mut std::os::unix::net::UnixStream, keep_for: Option<u64>) {
+        if let Some(secs) = keep_for {
+            proto::write_frame(stream, &Frame { id: 0, body: Request::KeepFor { secs } }).unwrap();
+        }
+        proto::write_frame(stream, &Frame { id: 2, body: Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) } }).unwrap();
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        let pty = loop {
+            if let Response::PtySpawned { pty } = proto::read_frame::<Response>(&mut r).unwrap().unwrap().body {
+                break pty;
+            }
+        };
+        let flood = b"yes flood | head -c 2000000\n".to_vec();
+        proto::write_frame(stream, &Frame { id: 0, body: Request::PtyInput { pty, data: flood } }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// Reads and drops everything `stream` gets, so its writes never stall.
+    #[cfg(unix)]
+    fn drain(stream: &std::os::unix::net::UnixStream) {
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Response>(&mut r) {});
+    }
+
+    /// Closes the session on purpose: its terminal ends now.
+    #[cfg(unix)]
+    fn bye(stream: &mut std::os::unix::net::UnixStream) {
+        let _ = proto::write_frame(stream, &Frame { id: 0, body: Request::Bye });
+    }
+
+    /// A connection whose far end stopped reading (a bridge stuck behind a dead ssh channel) while its terminal kept writing
+    /// must not hold the session: the client's next connection to it is answered and resumes it, and other sessions of the
+    /// daemon are answered meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn a_connection_that_stopped_reading_does_not_hold_its_session() {
+        let daemon = StallDaemon::start("stall", Duration::from_millis(500));
+        let mut stuck = daemon.open("stuck");
+        assert!(hello_within(&stuck, Duration::from_secs(5)).is_some());
+        flood_and_stop_reading(&mut stuck, None);
+
+        let other = daemon.open("other");
+        assert!(hello_within(&other, Duration::from_secs(5)).is_some(), "another session is answered");
+        let mut again = daemon.open("stuck");
+        let info = hello_within(&again, Duration::from_secs(5)).expect("the stuck session is answered to its next connection");
+        assert!(info.resumed, "and resumed, its terminal kept");
+        drain(&again);
+        bye(&mut again);
+    }
+
+    /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
+    /// when its write gives up): the session stays the new connection's. It is not marked detached, so reaping leaves it and
+    /// its terminal alone; with `KeepFor 0` (end with the connection) it is not ended either. The two connections race for the
+    /// session when the write gives up, so it is tried a few times.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_resumed_after_a_stall_outlives_its_old_connection() {
+        for keep_for in [None, Some(0)] {
+            for round in 0..8 {
+                let daemon = StallDaemon::start("stall-resume", Duration::from_millis(300));
+                let mut old = daemon.open("s");
+                assert!(hello_within(&old, Duration::from_secs(5)).is_some());
+                flood_and_stop_reading(&mut old, keep_for);
+                let mut new = daemon.open("s");
+                let info = hello_within(&new, Duration::from_secs(5)).expect("the new connection is answered");
+                assert!(info.resumed);
+                drain(&new);
+                // The old connection has seen its end by now.
+                std::thread::sleep(Duration::from_millis(300));
+                daemon.reg.reap(Duration::ZERO);
+                assert!(daemon.has_live("s"), "keep_for {keep_for:?}, round {round}: the session lives on with its new connection");
+                assert!(daemon.sessions_have("s", |e| e.detached_since.is_none()), "keep_for {keep_for:?}, round {round}: not detached");
+                bye(&mut new);
+                drop(old);
+            }
+        }
     }
 
     #[cfg(unix)]
