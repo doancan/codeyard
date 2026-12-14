@@ -2477,3 +2477,16 @@ fn the_focus_ring_is_outside_its_item_after_groups_and_hint_rows(cx: &mut TestAp
     let header = visual.debug_bounds("rail-group-host").expect("drawn");
     assert_eq!(visual.debug_bounds("project-rail-ring"), Some(around(header)), "around the host's header");
 }
+
+/// Go to Project's detail says where a project is and the state of its connection while it is not up, else a status that
+/// is not idle.
+#[test]
+fn go_to_projects_detail_says_the_link_state() {
+    use super::go_to_detail;
+    let p = project(1, Some("box"), Status::Idle);
+    assert_eq!(go_to_detail(&p), "box");
+    assert_eq!(go_to_detail(&Project { link: Some(Link::Connecting), ..p.clone() }), format!("box · {}", t("Connecting…")));
+    let lost = Project { link: Some(Link::Lost("reset".into())), status: Status::Failed, ..p.clone() };
+    assert_eq!(go_to_detail(&lost), format!("box · {}", t("Connection lost")));
+    assert_eq!(go_to_detail(&project(2, None, Status::Attention)), format!("{} · {}", t("This computer"), Status::Attention.label()));
+}

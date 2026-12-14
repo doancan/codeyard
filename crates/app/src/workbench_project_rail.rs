@@ -987,12 +987,7 @@ impl Workbench {
             .iter()
             .map(|&i| {
                 let p = &projects[i];
-                let place = p.host.clone().unwrap_or_else(|| t("This computer").to_string());
-                let detail = match p.status {
-                    Status::Idle => place,
-                    status => format!("{place} · {}", status.label()),
-                };
-                PickItem { label: p.name.clone().into(), detail: Some(detail.into()), keys: None }
+                PickItem { label: p.name.clone().into(), detail: Some(go_to_detail(p).into()), keys: None }
             })
             .collect();
         let ids = order.iter().map(|&i| projects[i].id).collect();
@@ -1366,5 +1361,21 @@ impl Workbench {
         for project in crate::system_notifications::take_opened() {
             self.switch_to_project(gpui::WindowId::from(project), window, cx);
         }
+    }
+}
+
+/// Go to Project's detail of `project`: its host, then the state of its connection while it is not up, else its status when
+/// it is not idle.
+pub(super) fn go_to_detail(project: &Project) -> String {
+    let place = project.host.clone().unwrap_or_else(|| t("This computer").to_string());
+    let state = match &project.link {
+        Some(Link::Connecting) => Some(t("Connecting…").to_string()),
+        Some(Link::Lost(_)) => Some(t("Connection lost").to_string()),
+        None if project.status == Status::Idle => None,
+        None => Some(project.status.label().to_string()),
+    };
+    match state {
+        Some(state) => format!("{place} · {state}"),
+        None => place,
     }
 }
