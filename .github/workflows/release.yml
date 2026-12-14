@@ -620,7 +620,7 @@ jobs:
           export CODEYARD_TEST_MACOS_UPGRADE_REPORT="$RUNNER_TEMP/macos-database-upgrade-verification.json"
           export CODEYARD_TEST_MACOS_LAUNCHAGENT=1
           export CODEYARD_TEST_MACOS_LAUNCHAGENT_REPORT="$RUNNER_TEMP/macos-database-launchagent-verification.json"
-          cargo test --release --locked -p app --bin codeyard update_mac_database_release_upgrade -- --ignored --nocapture --test-threads=1 |
+          cargo test --profile release-test --locked -p app --bin codeyard update_mac_database_release_upgrade -- --ignored --nocapture --test-threads=1 |
             tee "$fixture/upgrade.log"
           grep -q '^test result: ok\. 1 passed;' "$fixture/upgrade.log"
           test -s "$CODEYARD_TEST_MACOS_UPGRADE_REPORT"
@@ -643,14 +643,14 @@ jobs:
           set -euo pipefail
           fixture=$(mktemp -d)
           trap 'rm -rf -- "$fixture"' EXIT
-          cargo test --release --locked -p app --bin codeyard saved_profile_credential_recovery_survives_process_interruption -- --test-threads=1 |
+          cargo test --profile release-test --locked -p app --bin codeyard saved_profile_credential_recovery_survives_process_interruption -- --test-threads=1 |
             tee "$fixture/recovery.log"
           grep -q '^test result: ok\. 1 passed;' "$fixture/recovery.log"
-          cargo test --release --locked -p app --bin codeyard client_identity_vault_round_trips_in_scoped_macos_keychain -- --ignored --test-threads=1 |
+          cargo test --profile release-test --locked -p app --bin codeyard client_identity_vault_round_trips_in_scoped_macos_keychain -- --ignored --test-threads=1 |
             tee "$fixture/keychain.log"
           grep -q '^test result: ok\. 1 passed;' "$fixture/keychain.log"
           selector=workbench::database_glue::postgres::saved_login_tests::saved_login_revalidates_profile_after_manual_password_prompt
-          cargo test --release --locked -p app --bin codeyard -- --exact "$selector" --test-threads=1 |
+          cargo test --profile release-test --locked -p app --bin codeyard -- --exact "$selector" --test-threads=1 |
             tee "$fixture/saved-login.log"
           grep -Fqx "test $selector ... ok" "$fixture/saved-login.log"
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$fixture/saved-login.log"
@@ -661,7 +661,7 @@ jobs:
           set -euo pipefail
           messages=$(mktemp)
           trap 'rm -f -- "$messages"' EXIT
-          cargo test --release --locked -p app --bin codeyard --no-run --message-format=json > "$messages"
+          cargo test --profile release-test --locked -p app --bin codeyard --no-run --message-format=json > "$messages"
           binary=$(python3 -I - "$messages" <<'PY'
           import json
           import sys
@@ -860,7 +860,7 @@ jobs:
       - name: Build the same-source Windows Task Scheduler test
         run: |
           $env:AGENTS_DIR = (Resolve-Path agents).Path
-          $messages = cargo test --release --locked -p app --bin codeyard --no-run --message-format=json
+          $messages = cargo test --profile release-test --locked -p app --bin codeyard --no-run --message-format=json
           if ($LASTEXITCODE -ne 0) {
             $messages | Out-Host
             throw 'Building the Windows Task Scheduler test failed.'

@@ -21,6 +21,15 @@ lto = "thin"
 codegen-units = 4
 strip = true
 
+# Release-mode tests in the release workflow: `debug_assertions` stay off as in `release` (the install and update paths
+# behave as in the shipped app), but without LTO and with many codegen units, so the 4000-test executable builds in
+# minutes instead of the 84 the `release` profile took on a hosted macOS runner. The tests drive the built DMG; their own
+# speed does not matter.
+[profile.release-test]
+inherits = "release"
+lto = "off"
+codegen-units = 256
+
 # Remote agent: this binary is copied to servers, so size matters.
 [profile.release-agent]
 inherits = "release"
