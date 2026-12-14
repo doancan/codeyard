@@ -2046,3 +2046,29 @@ fn reconnect_all_reconnects_the_lost_projects_of_the_host_group_only() {
     let host = Some("box".to_string());
     assert_eq!(super::rail_menu::lost_in_host_group(&projects, &host), vec![gpui::WindowId::from(1), gpui::WindowId::from(4)]);
 }
+
+/// Deleting a group says so with Undo, which brings it back where it was with its projects.
+#[gpui::test]
+fn a_deleted_group_comes_back_with_undo(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = open_window(cx);
+    let key: ProjectKey = (None, "/somewhere/erp".into());
+    let (first, second) = w
+        .update(cx, |wb, _, cx| {
+            wb.edit_folders(cx, |f| {
+                let a = f.create("Clients");
+                let b = f.create("Later");
+                f.put(key.clone(), Some(a), &[]);
+                (a, b)
+            })
+        })
+        .unwrap();
+    let before = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
+    w.update(cx, |wb, _, cx| wb.delete_group(first, cx)).unwrap();
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(first).is_none()));
+    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(second).is_some()));
+    let entry = w.read_with(cx, |wb, _| wb.history_for_test().remove(0)).unwrap();
+    assert_eq!(entry.action.as_ref().map(|a| a.label()), Some("Undo"), "Undo on the notice: {:?}", entry.message);
+    w.update(cx, |wb, window, cx| wb.run_notification_action_for_test(entry.serial, window, cx)).unwrap();
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone()), before, "back where it was, with its project");
+}

@@ -559,7 +559,7 @@ impl Workbench {
             },
             RailCmd::DeleteFolder => {
                 if let RailItem::Folder(id) = on {
-                    self.edit_folders(cx, |f| f.delete(id));
+                    self.delete_group(id, cx);
                 }
             }
             RailCmd::OpenFolder => self.rail_open_folder(window, cx),

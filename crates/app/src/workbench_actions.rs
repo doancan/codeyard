@@ -99,6 +99,7 @@ impl Workbench {
             .on_action(cx.listener(Self::reveal_project))
             .on_action(cx.listener(Self::copy_project_path))
             .on_action(cx.listener(Self::close_project))
+            .on_action(cx.listener(Self::undo_delete_project_folder))
             .on_action(cx.listener(Self::fold_project_group))
             .on_action(cx.listener(Self::fold_all_project_groups))
             .on_action(cx.listener(Self::unfold_all_project_groups))

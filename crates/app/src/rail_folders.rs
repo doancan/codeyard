@@ -29,6 +29,14 @@ pub(in crate::workbench) enum FolderPick {
     Mode(super::rail_notify::NotifyMode),
 }
 
+/// The palette command that brings the last deleted group back (the label `run_notice_action` finds it by).
+const UNDO_DELETE: &str = "Projects: Undo Delete Group";
+
+/// The group deleted last and its place, for Undo.
+#[derive(Default)]
+struct DeletedGroup(Option<(usize, super::project_folders::Folder)>);
+impl gpui::Global for DeletedGroup {}
+
 /// A folder's name being edited in its header.
 pub(in crate::workbench) struct Renaming {
     pub(super) id: u64,
@@ -222,11 +230,36 @@ impl Workbench {
     }
 
     /// A row of a folder picker was chosen.
+    /// Delete group `id`: its projects go back to their hosts' groups, and a notice says so with Undo.
+    pub(in crate::workbench) fn delete_group(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some((at, folder)) = self.edit_folders(cx, |f| f.delete(id)) else { return };
+        let message = tf("Deleted the group “{}”; its projects are back in their hosts' groups.", &[&folder.name]);
+        cx.set_global(DeletedGroup(Some((at, folder))));
+        self.notify_with(
+            Notification::new(Severity::Info, NoticeSource::App, message)
+                .action(NoticeAction::Command(notifications_glue::model::Action { label: crate::i18n::tr("Undo"), command: UNDO_DELETE }))
+                .id("projects-deleted-group"),
+        );
+        cx.notify();
+    }
+
+    /// "Projects: Undo Delete Group": the group deleted last is back where it was, with its projects.
+    pub(in crate::workbench) fn undo_delete_project_folder(&mut self, _: &UndoDeleteProjectFolder, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((at, folder)) = cx.try_global::<DeletedGroup>().and_then(|d| d.0.clone()) else {
+            self.notify(NoticeSource::App, Notice::Info(t("No deleted group to bring back.").into()));
+            return cx.notify();
+        };
+        cx.set_global(DeletedGroup(None));
+        self.edit_folders(cx, |f| f.restore(at, folder));
+        self.dismiss_notice_id("projects-deleted-group");
+        cx.notify();
+    }
+
     pub(in crate::workbench) fn rail_folder_pick(&mut self, pick: FolderPick, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.rail_key_here(cx);
         match pick {
             FolderPick::Rename(id) => self.ask_folder_name(Some(id), None, window, cx),
-            FolderPick::Delete(id) => self.edit_folders(cx, |f| f.delete(id)),
+            FolderPick::Delete(id) => self.delete_group(id, cx),
             FolderPick::MoveUp(id) => drop(self.edit_folders(cx, |f| f.move_folder(id, -1))),
             FolderPick::MoveDown(id) => drop(self.edit_folders(cx, |f| f.move_folder(id, 1))),
             FolderPick::NewWith => self.ask_folder_name(None, key, window, cx),

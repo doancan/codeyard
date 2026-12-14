@@ -583,6 +583,7 @@ actions!(
         NewProjectFolder,
         RenameProjectFolder,
         DeleteProjectFolder,
+        UndoDeleteProjectFolder,
         MoveProjectFolderUp,
         MoveProjectFolderDown,
         MoveProjectToFolder,
