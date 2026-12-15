@@ -239,6 +239,8 @@ pub(super) struct RailState {
     /// The list's keyboard: its focus and the header or row under its cursor.
     focus: Option<gpui::FocusHandle>,
     cursor: Option<rail_menu::RailItem>,
+    /// What had the keyboard before the list took it (`rail_give_back_keys`).
+    keys_from: Option<gpui::WeakFocusHandle>,
     /// What was typed in the list to jump to a name (`rail_menu::jump_to`), and when the last letter came.
     typed: Option<(String, std::time::Instant)>,
     /// A click on a folder's header that folds it once no second click made it a double click (which renames it).
@@ -909,6 +911,7 @@ impl Workbench {
             cx.defer(move |cx| show_project(id, cx));
             return;
         }
+        self.rail_give_back_keys(window, cx);
         let frame = (!window.is_fullscreen()).then(|| window.platform_frame()).flatten();
         let layout = self.layout();
         set_shown(id, cx);

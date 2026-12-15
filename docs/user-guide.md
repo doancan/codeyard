@@ -2523,9 +2523,8 @@ a folder, closes again and the project you came from is back.
 - **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
   With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
   The same command is in the list's *…* menu.
-- **Git.** In *Detailed View* the branch appears under the project name. A dot and number show how many files have changed. The arrows
-  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Clicking the branch selects the project.
-  To switch branches, right-click the project and choose *Checkout to…*.
+- **Git.** Rest the pointer on a project to see its branch, how many files have changed, and how many commits it is behind (↓)
+  and ahead (↑) of the upstream branch.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2557,7 +2556,7 @@ a folder, closes again and the project you came from is back.
   exists asks whether to remove it from Recent. *All Recent Projects…* (*Ctrl+R*) opens the project switcher with every
   recent folder. When every recent folder is open, *Recent Projects* is dimmed. From the palette, *Projects: Switch
   Project… (Open Recent)* does the same.
-- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *New Terminal*, *Checkout to…*, *Open Folder on <host>…* (an
+- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *New Terminal*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
   the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of the

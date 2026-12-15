@@ -875,7 +875,7 @@ fn search_pin_drop_and_reopen_in_the_project_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn branch_details_use_existing_status_and_offer_checkout(cx: &mut TestAppContext) {
+fn branch_details_are_in_the_tip_and_the_label_not_in_the_row(cx: &mut TestAppContext) {
     let (ws, mut v) = rail_open_on(cx, &["rail-git"]);
     let w = ws[0];
     w.update(cx, |wb, _, cx| {
@@ -888,41 +888,9 @@ fn branch_details_use_existing_status_and_offer_checkout(cx: &mut TestAppContext
     let controls = rail_controls(&mut v);
     assert!(controls.iter().any(|c| c.label.contains("feature/test") && c.label.contains("↓3 ↑2")));
     let project = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
-    assert!(project_menu(&project, &Folders::default()).iter().any(|(_, cmd)| *cmd == RailCmd::Checkout));
-}
-
-#[gpui::test]
-fn git_line_selects_the_project_and_checkout_requires_the_menu(cx: &mut TestAppContext) {
-    let Some(repo) = crate::tests::git_repo("rail-branch-click") else { return };
-    let first = projects_on(cx, &["rail-first"])[0];
-    let git = open_window(cx);
-    git.update(cx, |wb, window, cx| wb.open_path(&ui::local_path(&repo), window, cx)).unwrap();
-    cx.run_until_parked();
-    first
-        .update(cx, |wb, window, cx| {
-            window.activate_window();
-            wb.toggle_project_rail(&ToggleProjectRail, window, cx);
-        })
-        .unwrap();
-    let line: &'static str = format!("rail-git-{}", git.window_id().as_u64()).leak();
-    for current in [first, git] {
-        let mut v = VisualTestContext::from_window(current.into(), cx);
-        v.run_until_parked();
-        let pos = v.debug_bounds(line).expect("Git details").center();
-        v.simulate_click(pos, gpui::Modifiers::none());
-        v.run_until_parked();
-        assert_eq!(front(cx), Some(git.window_id()));
-        assert!(git.read_with(cx, |wb, _| wb.overlay.is_none()).unwrap());
-    }
-    let mut v = VisualTestContext::from_window(git.into(), cx);
-    v.run_until_parked();
-    let pos = v.debug_bounds(line).unwrap().center();
-    v.simulate_mouse_down(pos, gpui::MouseButton::Right, gpui::Modifiers::none());
-    v.run_until_parked();
-    let ix = menu_labels(git, cx).iter().position(|label| label == t("Checkout to…")).unwrap();
-    git.update(cx, |wb, _, cx| wb.menu.as_ref().unwrap().menu.update(cx, |m, cx| m.activate(ix, cx))).unwrap();
-    v.run_until_parked();
-    assert!(git.read_with(cx, |wb, _| matches!(wb.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::Branches { .. }))).unwrap());
+    assert!(cx.update(|cx| super::rail_view::row_tip_for_test(&project, cx)).contains("feature/test"));
+    let row: &'static str = format!("rail-row-{}", w.window_id().as_u64()).leak();
+    assert_eq!(v.debug_bounds(row).unwrap().size.height, px(28.), "a branch does not make the row taller");
 }
 
 #[gpui::test]
@@ -972,7 +940,7 @@ fn view_menu_and_collapse_keep_density_width_and_keyboard_navigation(cx: &mut Te
     })
     .unwrap();
     visual.run_until_parked();
-    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(44.));
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(28.));
     assert!(rail_controls(&mut visual).iter().any(|c| c.selected == Some(true) && c.label.starts_with("view-a")));
     click(&mut visual, "project-rail-more");
     w.update(cx, |wb, _, cx| {
@@ -1006,7 +974,7 @@ fn view_menu_and_collapse_keep_density_width_and_keyboard_navigation(cx: &mut Te
     assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(24.));
     w.update(cx, |wb, window, cx| wb.detailed_project_list(&DetailedProjectList, window, cx)).unwrap();
     visual.run_until_parked();
-    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(44.));
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(28.));
     click(&mut visual, "project-rail-collapse");
     let b = row_at(&mut visual, ws[1]);
     visual.simulate_mouse_move(b, None, gpui::Modifiers::none());
@@ -1048,4 +1016,81 @@ fn remote_project_technology_follows_root_reloads_and_host_stripe_is_visible(cx:
     std::fs::create_dir(dir.join("package.json")).unwrap();
     reload(cx);
     assert_eq!(technology(cx), None, "a directory alone is not a manifest");
+}
+
+/// A click on the project's own row gives the list the keyboard. Going to another project and back returns it to the terminal:
+/// kept by the list, what was typed went to its jump to a name.
+#[gpui::test]
+fn a_project_come_back_to_has_its_terminal_typing_again(cx: &mut TestAppContext) {
+    let (w, mut first) = rail_open_on(cx, &["rail-back-a", "rail-back-b"]);
+    let mut second = VisualTestContext::from_window(w[1].into(), cx);
+    second.simulate_resize(gpui::size(px(1000.), px(700.)));
+    for w in &w {
+        w.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    }
+    cx.run_until_parked();
+    let typing =
+        |w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| w.update(cx, |wb, window, cx| wb.terminals[0].focus_handle(cx).is_focused(window)).unwrap();
+    assert!(typing(w[0], cx) && typing(w[1], cx), "a new terminal has the keyboard");
+    let own_row = row_at(&mut first, w[0]);
+    first.simulate_click(own_row, gpui::Modifiers::none());
+    assert!(!typing(w[0], cx), "the list has the keyboard");
+    let to_second = row_at(&mut first, w[1]);
+    first.simulate_click(to_second, gpui::Modifiers::none());
+    first.run_until_parked();
+    assert_eq!(front(cx), Some(w[1].window_id()));
+    assert!(typing(w[1], cx), "the project gone to takes what is typed");
+    let to_first = row_at(&mut second, w[0]);
+    second.simulate_click(to_first, gpui::Modifiers::none());
+    second.run_until_parked();
+    assert_eq!(front(cx), Some(w[0].window_id()));
+    assert!(typing(w[0], cx), "the project come back to takes what is typed");
+}
+
+/// What had the keyboard before the list may be gone, or not be the last thing used: it goes to what is drawn and was used last.
+#[gpui::test]
+fn the_list_gives_the_keyboard_back_to_what_is_on_screen_and_was_used_last(cx: &mut TestAppContext) {
+    let (w, mut first) = rail_open_on(cx, &["rail-stale-a", "rail-stale-b"]);
+    let path = format!("{}/src/main.rs", key_of(w[0], cx).1);
+    w[0].update(cx, |wb, window, cx| wb.open_path(&path, window, cx)).unwrap();
+    w[0].update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    first.run_until_parked();
+    let editing = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.active_editor().unwrap().focus_handle(cx).is_focused(window)).unwrap();
+    let there_and_back = |first: &mut VisualTestContext, cx: &mut TestAppContext| {
+        w[0].update(cx, |wb, window, cx| wb.switch_to_project(w[1].window_id(), window, cx)).unwrap();
+        first.run_until_parked();
+        assert_eq!(front(cx), Some(w[1].window_id()));
+        w[1].update(cx, |wb, window, cx| wb.switch_to_project(w[0].window_id(), window, cx)).unwrap();
+        first.run_until_parked();
+    };
+    let own_row = row_at(&mut first, w[0]);
+    first.simulate_click(own_row, gpui::Modifiers::none());
+    first.run_until_parked();
+    w[0].update(cx, |wb, _, cx| {
+        wb.chrome.panel_open = false;
+        cx.notify();
+    })
+    .unwrap();
+    first.run_until_parked();
+    there_and_back(&mut first, cx);
+    assert!(editing(cx), "a terminal that is not on screen does not get the keyboard");
+
+    w[0].update(cx, |wb, _, cx| {
+        wb.chrome.panel_open = true;
+        cx.notify();
+    })
+    .unwrap();
+    first.run_until_parked();
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.terminals[0].focus_handle(cx))).unwrap();
+    first.run_until_parked();
+    let own_row = row_at(&mut first, w[0]);
+    first.simulate_click(own_row, gpui::Modifiers::none());
+    first.run_until_parked();
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.active_editor().unwrap().focus_handle(cx))).unwrap();
+    first.run_until_parked();
+    // As Tab does: the list gets the keyboard with no press in it.
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.rail_focus(cx))).unwrap();
+    first.run_until_parked();
+    there_and_back(&mut first, cx);
+    assert!(editing(cx), "the editor was used last, not the terminal");
 }

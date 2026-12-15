@@ -1056,6 +1056,7 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
     }
     // Exactly where the window in front is (its bounds above are only close: the platform frame is exact), and that one hides.
     if let (true, Some(front_window), Some((_, Some(frame), false))) = (replaces, front_window, front_place) {
+        front_window.update(cx, |wb, window, cx| wb.rail_give_back_keys(window, cx)).ok();
         window
             .update(cx, |_, window, cx| {
                 window.place_window_at(frame);

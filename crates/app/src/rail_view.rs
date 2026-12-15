@@ -176,15 +176,13 @@ pub(super) fn ring_color(p: &Palette) -> u32 {
     (0..=10).map(|step| ui::mix(p.focus_ring, p.text, step as f32 / 10.)).find(|ring| reads(*ring)).unwrap_or(p.text)
 }
 
-fn row_height(project: &Project, layout: rail_layout::Layout) -> f32 {
+fn row_height(layout: rail_layout::Layout) -> f32 {
     if layout.icons {
         36.
-    } else if !layout.detailed() {
-        24.
-    } else if project.branch.is_some() {
-        44.
-    } else {
+    } else if layout.detailed() {
         ROW_H
+    } else {
+        24.
     }
 }
 
@@ -194,13 +192,13 @@ fn host_stripe(color: u32) -> gpui::Div {
 }
 
 /// Where line `at` of `lines` is drawn in the list, as the list lays them out: its top (from the list's top) and its height.
-fn line_box(lines: &[Drawn], projects: &[Project], at: usize, layout: rail_layout::Layout) -> (f32, f32) {
+fn line_box(lines: &[Drawn], at: usize, layout: rail_layout::Layout) -> (f32, f32) {
     let mut top = theme::SPACE[2];
     for (ix, line) in lines.iter().enumerate() {
         let (margin, height) = match line {
             Drawn::Folder(_) | Drawn::Host(..) => (if ix == 0 { 0. } else { theme::SPACE[4] }, GROUP_H),
             Drawn::Hint(_) => (theme::SPACE[1], ROW_H - 4.),
-            Drawn::Row(row) => (0., row_height(&projects[*row], layout)),
+            Drawn::Row(_) => (0., row_height(layout)),
         };
         if ix == at {
             return (top + margin, height);
@@ -364,6 +362,7 @@ impl Workbench {
         let items = walk_items(&lines, &projects);
         let cursor = self.chrome.rail.cursor.clone().filter(|c| items.contains(c)).unwrap_or(RailItem::Project(me));
         // The screen reader's focus is on the cursor's item while the list has the keyboard; the ring only when keys were used.
+        self.rail_note_keys(window, cx);
         let focus = self.rail_has_keys(window).then(|| self.rail_focus(cx));
         let ring = self.rail_ring_shown(window, cx).then(|| cursor.clone());
         let ring_at = ring.as_ref().and_then(|item| items.iter().position(|i| i == item)).and_then(|walked| {
@@ -371,7 +370,7 @@ impl Workbench {
             lines.iter().enumerate().filter(|(_, l)| !matches!(l, Drawn::Hint(_))).nth(walked).map(|(at, _)| at)
         });
         let layout = cx.global::<ProjectsOpen>().layout;
-        let ring_box = ring_at.map(|at| line_box(&lines, &projects, at, layout));
+        let ring_box = ring_at.map(|at| line_box(&lines, at, layout));
         let mut stripe = None;
         let mut rows = Vec::with_capacity(projects.len() + 5);
         // A running row's sign is drawn: the list draws again at its next step.
@@ -770,7 +769,7 @@ impl Workbench {
         let id = project.id;
         let status = project.status;
         let layout = cx.global::<ProjectsOpen>().layout;
-        let height = row_height(project, layout);
+        let height = row_height(layout);
         let pinned = cx.global::<ProjectsOpen>().folders.is_pinned(project.key.as_ref());
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|sign| match sign {
@@ -894,27 +893,7 @@ impl Workbench {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().when(custom, |d| d.text_color(c(decoration.tint.color(p)))).child(project.name.clone()))
-                        .when_some(project.branch.as_ref().filter(|_| layout.detailed()).cloned(), |d, branch| {
-                            let changes = project.changes;
-                            let sync = project.sync.clone();
-                            d.child(
-                                div()
-                                    .debug_selector(move || format!("rail-git-{}", id.as_u64()))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .min_w_0()
-                                    .h(px(17.))
-                                    .text_size(px(text::XS.0))
-                                    .font_weight(gpui::FontWeight::NORMAL)
-                                    .text_color(c(p.text_muted))
-                                    .child(ui::icon("git-branch", 11., p.text_muted))
-                                    .child(div().min_w_0().truncate().child(branch))
-                                    .when(changes > 0, |d| d.child(div().flex_none().text_color(c(p.warning)).child(format!("● {changes}"))))
-                                    .when(!sync.is_empty(), |d| d.child(div().flex_none().child(sync))),
-                            )
-                        }),
+                        .child(div().truncate().when(custom, |d| d.text_color(c(decoration.tint.color(p)))).child(project.name.clone())),
                 )
                 // Shrinks before the name does, down to nothing on a narrow list (the tooltip says it too).
                 .when_some(detail, |d, detail| {

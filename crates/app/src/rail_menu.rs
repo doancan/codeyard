@@ -126,7 +126,6 @@ pub(in crate::workbench) enum RailCmd {
     OpenFolderOnHost,
     Terminal,
     Customize,
-    Checkout,
     CloseHost,
     Pin,
     ReopenClosed,
@@ -169,7 +168,6 @@ impl RailCmd {
             (MoveUp, _) => Box::new(MoveProjectUp),
             (MoveDown, _) => Box::new(MoveProjectDown),
             (NotifyWhenWaiting | Mute(_), _) => Box::new(ProjectNotifyWhenWaiting),
-            (Checkout, _) => Box::new(GitCheckout),
             (Customize, RailItem::Host(_)) => Box::new(CustomizeHost),
             (Customize, _) => Box::new(CustomizeProject),
             (Terminal, _) => Box::new(NewTerminal),
@@ -220,7 +218,6 @@ pub(in crate::workbench) fn project_menu(project: &Project, folders: &Folders) -
         .into_iter()
         .chain(lost.then(|| (MenuItem::new(t("Reconnect")), RailCmd::Reconnect)))
         .chain((keyed && project.link.is_none()).then(|| (MenuItem::new(t("New Terminal")), RailCmd::Terminal)))
-        .chain((project.branch.is_some() && project.link.is_none()).then(|| (MenuItem::new(t("Checkout to…")), RailCmd::Checkout)))
         .chain(on_host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost)))
         .chain([
             (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
@@ -536,6 +533,30 @@ impl Workbench {
         })
     }
 
+    /// Note what has the keyboard while the list does not. Called as the list is drawn, which every change of focus does, so it
+    /// is right however the list takes the keyboard next (a press, a command, Tab).
+    pub(super) fn rail_note_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let list = self.rail_focus(cx);
+        if !list.contains_focused(window, cx) {
+            self.chrome.rail.keys_from = window.focused(cx).map(|f| f.downgrade());
+        }
+    }
+
+    /// This window steps behind another project: the keyboard goes from the list (a press on a row takes it) back to what had
+    /// it, so coming back to the project is coming back to its terminal or editor, not to a list that takes what is typed.
+    pub(crate) fn rail_give_back_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.rail_has_keys(window) {
+            return;
+        }
+        let terminal = || self.terminals.get(self.active_terminal).filter(|t| self.terminal_on_screen(t)).map(|t| t.focus_handle(cx));
+        // Only what is still drawn: a terminal in a panel closed since is alive, and typing in it would go nowhere.
+        let back = self.chrome.rail.keys_from.as_ref().and_then(gpui::WeakFocusHandle::upgrade);
+        let back = back.filter(|f| self.focus_handle.contains(f, window));
+        let back = back.or_else(terminal).or_else(|| self.active_editor().map(|ed| ed.focus_handle(cx)));
+        window.focus(&back.unwrap_or_else(|| self.focus_handle.clone()));
+        cx.notify();
+    }
+
     /// Whether the list draws its focus ring on the cursor's item: while it has the keyboard and the keyboard was used last (a
     /// click hides it, as `:focus-visible` does).
     pub(super) fn rail_ring_shown(&self, window: &Window, cx: &App) -> bool {
@@ -734,7 +755,7 @@ impl Workbench {
                     self.rail_reconnect(&lost_in_host_group(&projects, host), window, cx);
                 }
             }
-            RailCmd::Checkout | RailCmd::OpenFolderOnHost | RailCmd::Terminal => self.rail_host_action(&on, &projects, cmd, window, cx),
+            RailCmd::OpenFolderOnHost | RailCmd::Terminal => self.rail_host_action(&on, &projects, cmd, window, cx),
             RailCmd::Customize => {
                 let target = match on {
                     RailItem::Host(Some(alias)) => Some(project_folders::Target::Host(alias)),
@@ -787,7 +808,6 @@ impl Workbench {
     pub(super) fn rail_host_action(&mut self, on: &RailItem, projects: &[Project], cmd: RailCmd, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle().window_id();
         let run = move |wb: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| match cmd {
-            RailCmd::Checkout => wb.show_branch_picker(window, cx),
             RailCmd::Terminal => wb.open_terminal(window, cx),
             _ => wb.open_folder_on_host(&OpenFolderOnHost, window, cx),
         };
