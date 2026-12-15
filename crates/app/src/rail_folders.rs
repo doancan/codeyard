@@ -308,6 +308,9 @@ impl Workbench {
     /// (one that cleans to nothing keeps the old); Escape keeps the old.
     pub(in crate::workbench) fn start_folder_rename(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, name)) = self.rail_folders(cx).into_iter().find(|(f, _)| *f == id) else { return };
+        if cx.global::<ProjectsOpen>().layout.icons {
+            self.toggle_project_icons(&ToggleProjectIcons, window, cx);
+        }
         let field = cx.new(|cx| {
             let mut field = TextField::new(t("Name of the group"), cx);
             field.set_text(&name, cx);

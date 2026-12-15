@@ -30,6 +30,8 @@ pub(super) mod rail_folders;
 #[path = "rail_groups.rs"]
 pub(crate) mod rail_groups;
 pub(super) use rail_folders::FolderPick;
+#[path = "rail_layout.rs"]
+mod rail_layout;
 #[path = "rail_menu.rs"]
 pub(super) mod rail_menu;
 #[path = "rail_recent.rs"]
@@ -50,6 +52,7 @@ pub(super) const MAX_PROJECTS: usize = 32;
 #[derive(Default)]
 pub(super) struct ProjectsOpen {
     pub open: bool,
+    layout: rail_layout::Layout,
     pub(super) folders: Folders,
     /// The list's width as dragged (`rail_drag::clamp_width`; 0: never dragged), the same in every window.
     width: f32,
@@ -61,6 +64,9 @@ impl gpui::Global for ProjectsOpen {}
 impl ProjectsOpen {
     /// The list's width: as dragged, else the default, within its limits.
     pub(super) fn width(&self) -> f32 {
+        if self.layout.icons {
+            return rail_layout::ICON_WIDTH;
+        }
         if self.width > 0. { rail_drag::clamp_width(self.width) } else { rail_view::RAIL_W }
     }
 }
@@ -340,6 +346,7 @@ pub(super) struct Project {
     pub(super) host: Option<String>,
     /// When its window was opened: the order of the projects no group of the person's orders.
     pub(super) opened: Opened,
+    technology: Option<crate::icon_theme::Technology>,
     branch: Option<String>,
     changes: usize,
     sync: String,
@@ -738,6 +745,7 @@ impl Workbench {
             opened: self.chrome.rail.opened,
             mute: Mute::Default,
             folder: None,
+            technology: self.roots.primary.read(cx).technology(),
             branch: self.vcs.branch.as_ref().map(ToString::to_string),
             round_trip: self.remote.host.round_trip(),
             sync: self.vcs.status.as_ref().map(|s| crate::git::counts_label(s.ahead, s.behind)).unwrap_or_default(),
@@ -978,7 +986,7 @@ impl Workbench {
         let width = state.and_then(|s| s.get(WIDTH_KEY)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.);
         let mut folders = folders;
         folders.pinned = state.map(|s| s.pinned_workspaces()).unwrap_or_default();
-        cx.set_global(ProjectsOpen { open, folders, width, unreadable });
+        cx.set_global(ProjectsOpen { open, folders, width, layout: self.saved_project_layout(), unreadable });
     }
 
     /// Change the folders (`edit`), keep them for the next start and redraw every window's list. Saved folders that could not

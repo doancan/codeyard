@@ -2438,6 +2438,14 @@ window's. Your groups, order, mutes and the list's width are the same everywhere
 another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
 a folder, closes again and the project you came from is back.
 
+- **Choose a view.** Open *…* in the Projects header. *Detailed View* shows Git information under the name when
+  available. *Compact View* keeps each project on one line. In *Icons Only*, hover over a project to see its name,
+  path and Git status, click to switch or right-click for actions. The arrow in the header switches between icons
+  and your previous view at the width you chose. Codeyard remembers the view across windows and restarts.
+- **Identify projects.** A coloured line on the left connects an SSH host with its projects. Right-click the host and
+  choose *Customize* to change its colour. The current project uses the theme's selection background.
+  Projects uses the files in the root folder to pick an icon, for example Rust for `Cargo.toml` and TypeScript for
+  `tsconfig.json`. A custom project icon takes precedence. In *Icons Only*, a project without an icon shows its initial.
 - A row that needs a look has a short status pill inside its left edge and an icon in the same colour, so the colour is never
   the only sign. Idle rows can show a pin or a custom icon. The project you are in has its row highlighted and its name a little heavier. The
   signs: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
@@ -2446,7 +2454,7 @@ a folder, closes again and the project you came from is back.
   the last 5 seconds, or the Agents panel's agent when its screen changed in the last 5 seconds (for Claude Code on this
   computer, also when its conversation or one of its subagents' was written; other agents and SSH projects count only by
   their screen); a command that is only alive, such as `sleep` or a prompt waiting for input, is idle, a dashed circle (grey)
-  while its SSH connection is being made, nothing while idle. The colours come from the theme. A waiting project is in bold.
+  while its SSH connection is being made. An idle project shows its project icon. The colours come from the theme. A waiting project is in bold.
   Rows keep their place: the projects are listed in the order their windows opened, and nothing in a row moves when the pointer
   comes over it or a row is dragged over it. On a narrow list the name keeps its room and what follows it is cut first.
 - At the right of a row: the `×` that closes the project under the pointer; a crossed-out bell for a project whose calls are
@@ -2511,7 +2519,7 @@ a folder, closes again and the project you came from is back.
 - **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
   With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
   The same command is in the list's *…* menu.
-- **Git.** The branch appears under the project name. A dot and number show how many files have changed. The arrows
+- **Git.** In *Detailed View* the branch appears under the project name. A dot and number show how many files have changed. The arrows
   show how many commits are behind (↓) and ahead (↑) of the upstream branch. Click the branch to choose another one.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and

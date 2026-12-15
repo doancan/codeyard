@@ -154,6 +154,7 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         name: format!("p{id}"),
         host: host.map(str::to_string),
         opened: Opened(id),
+        technology: None,
         branch: None,
         changes: 0,
         sync: String::new(),
@@ -2405,6 +2406,7 @@ fn host_appearance_keeps_the_alias_and_reports_live_connections() {
     let summary = |members: &[&Project]| super::rail_appearance::host_summary("build", members, &folders, &p);
     let details = summary(&[&live]);
     assert_eq!(details.label, "Production");
+    assert_eq!(details.stripe, p.info, "the configured host colour also marks the whole group");
     assert!(details.description.contains("build"));
     assert_eq!(details.latency.as_deref(), Some("23 ms"));
     assert_eq!(details.status, p.success);

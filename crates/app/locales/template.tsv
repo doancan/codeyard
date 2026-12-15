@@ -664,6 +664,7 @@ Collapse All
 Collapse All Files	
 Collapse All Inside	
 Collapse Folders	
+Collapse Projects	
 Collapse all results	
 Collapse unchanged lines	
 Color	
@@ -729,6 +730,7 @@ Committed a fixup for {}: Autosquash Fixup Commits folds it in
 Committed {}	
 Common ancestor	
 Commonly Used	
+Compact View	
 Compare	
 Compare Folder with Selected	
 Compare Folders: pick the folder to compare with {}	
@@ -1266,6 +1268,7 @@ Destination {}
 Destination: {0} on {1}. Existing files are never overwritten.	
 Destination: {}	
 Detach device	
+Detailed View	
 Dev Container configuration: {}	
 Dev Container is ready. The current workspace or unsaved files changed, so it was not switched automatically. Connect through the Docker picker.	
 Dev Container result: {}	
@@ -1589,6 +1592,7 @@ Expand All Files
 Expand All Inside	
 Expand Emmet abbreviations (div.box>ul>li*3) with Tab	
 Expand Folders (the selected one, or the open file's folders)	
+Expand Projects	
 Expand Selection	
 Expand all results	
 Expected KEY=value	
@@ -1996,6 +2000,7 @@ Hover an option to preview the result.
 How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit	
 Hue	
 Icon	
+Icons Only	
 Identical	
 Identity	
 Idle	
@@ -3065,10 +3070,12 @@ Projects in this list, including custom groups: {}
 Projects: Add Folder to Projects…	
 Projects: Close Project	
 Projects: Close Projects on This Host…	
+Projects: Compact View	
 Projects: Copy Project Path	
 Projects: Customize Host…	
 Projects: Customize Project…	
 Projects: Delete Group…	
+Projects: Detailed View	
 Projects: Edit Projects	
 Projects: Focus Project List	
 Projects: Fold All Groups	
@@ -3095,6 +3102,7 @@ Projects: Reveal Project in File Manager
 Projects: Reveal Project in Finder	
 Projects: Search Projects…	
 Projects: Switch Project… (Open Recent)	
+Projects: Toggle Icons Only	
 Projects: Toggle Project Pin	
 Projects: Undo Delete Group	
 Projects: Unfold All Groups	

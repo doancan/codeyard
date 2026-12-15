@@ -11,6 +11,45 @@ use gpui::{AnyElement, IntoElement as _, Styled as _, div, img, px};
 
 use crate::ui::{self, Palette};
 
+/// A root manifest identifies a project even when its source lives in subdirectories.
+/// The representative file selects an asset from the user's icon theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Technology {
+    pub name: &'static str,
+    pub icon_file: &'static str,
+}
+
+impl Technology {
+    pub fn detect<'a>(names: impl Iterator<Item = &'a str>) -> Option<Self> {
+        names
+            .filter_map(|name| {
+                let (priority, name, icon_file) = match name {
+                    "Cargo.toml" => (0, "Rust", "main.rs"),
+                    "go.mod" | "go.work" => (1, "Go", "main.go"),
+                    "Package.swift" => (2, "Swift", "main.swift"),
+                    "pubspec.yaml" => (3, "Dart", "main.dart"),
+                    "pyproject.toml" | "requirements.txt" | "Pipfile" | "setup.py" => (4, "Python", "main.py"),
+                    "Gemfile" => (5, "Ruby", "main.rb"),
+                    "composer.json" => (6, "PHP", "main.php"),
+                    "mix.exs" => (7, "Elixir", "main.ex"),
+                    "build.zig" => (8, "Zig", "main.zig"),
+                    "pom.xml" | "build.gradle" | "build.gradle.kts" => (9, "JVM", "Main.java"),
+                    name if name.ends_with(".csproj") => (10, "C#", "main.cs"),
+                    "CMakeLists.txt" => (11, "C/C++", "main.cpp"),
+                    "svelte.config.js" | "svelte.config.ts" => (12, "Svelte", "app.svelte"),
+                    "vue.config.js" | "nuxt.config.ts" | "nuxt.config.js" => (13, "Vue", "app.vue"),
+                    "next.config.js" | "next.config.mjs" | "next.config.ts" => (14, "Next.js", "app.tsx"),
+                    "tsconfig.json" => (15, "TypeScript", "main.ts"),
+                    "package.json" => (16, "Node.js", "package.json"),
+                    _ => return None,
+                };
+                Some((priority, Self { name, icon_file }))
+            })
+            .min_by_key(|(priority, _)| *priority)
+            .map(|(_, tech)| tech)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconTheme {
     /// Material Icon Theme: colored file icons by language and tool, folders by purpose.

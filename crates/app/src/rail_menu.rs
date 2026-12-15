@@ -24,6 +24,9 @@ gpui::actions!(
         ProjectListMoveUp,
         ProjectListMoveDown,
         FocusProjectList,
+        CompactProjectList,
+        DetailedProjectList,
+        ToggleProjectIcons,
         CustomizeHost,
         CustomizeProject,
         ReopenClosedProject,
@@ -127,6 +130,9 @@ pub(in crate::workbench) enum RailCmd {
     CloseHost,
     Pin,
     ReopenClosed,
+    Compact,
+    Detailed,
+    Icons,
     /// A project whose connection was lost connects again to the same folder.
     Reconnect,
     /// Every project of the host group whose connection was lost.
@@ -168,6 +174,9 @@ impl RailCmd {
             (Customize, _) => Box::new(CustomizeProject),
             (HostTerminal, _) => Box::new(NewTerminal),
             (Pin, _) => Box::new(ToggleProjectPin),
+            (Compact, _) => Box::new(CompactProjectList),
+            (Detailed, _) => Box::new(DetailedProjectList),
+            (Icons, _) => Box::new(ToggleProjectIcons),
             (ReopenClosed, _) => Box::new(ReopenClosedProject),
             (CloseHost, _) => Box::new(CloseHostProjects),
             (Close, _) => Box::new(CloseProject),
@@ -345,9 +354,12 @@ pub(in crate::workbench) fn plus_menu(host: Option<&str>, recents: bool) -> Vec<
 }
 
 /// The header's "…".
-pub(in crate::workbench) fn more_menu() -> Vec<(MenuItem, RailCmd)> {
+pub(in crate::workbench) fn more_menu(layout: rail_layout::Layout) -> Vec<(MenuItem, RailCmd)> {
     vec![
-        (submenu(t("Notifications")), RailCmd::Notifications),
+        (MenuItem::new(t("Detailed View")).checked(layout.detailed()), RailCmd::Detailed),
+        (MenuItem::new(t("Compact View")).checked(!layout.icons && !layout.detailed()), RailCmd::Compact),
+        (MenuItem::new(t("Icons Only")).checked(layout.icons), RailCmd::Icons),
+        (submenu(t("Notifications")).separator(), RailCmd::Notifications),
         (MenuItem::new(t("Reopen Closed Project")).separator(), RailCmd::ReopenClosed),
         (MenuItem::new(t("Reopen Last Projects")), RailCmd::ReopenLast),
         (MenuItem::new(t("Fold All")).separator(), RailCmd::FoldAll),
@@ -737,6 +749,9 @@ impl Workbench {
                     self.rail_pin(key, cx);
                 }
             }
+            RailCmd::Compact => self.compact_project_list(&CompactProjectList, window, cx),
+            RailCmd::Detailed => self.detailed_project_list(&DetailedProjectList, window, cx),
+            RailCmd::Icons => self.toggle_project_icons(&ToggleProjectIcons, window, cx),
             RailCmd::ReopenClosed => self.reopen_closed_project(&ReopenClosedProject, window, cx),
             RailCmd::CloseHost => {
                 if let RailItem::Host(Some(alias)) = on {

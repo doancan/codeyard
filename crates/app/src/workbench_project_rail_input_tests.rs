@@ -133,7 +133,7 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Header, plus_menu(Some("box"), false)),
         (RailItem::Header, recent_submenu_for_test()),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), ..p.clone() }, &folders)),
-        (RailItem::Header, more_menu()),
+        (RailItem::Header, more_menu(Default::default())),
         (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
     ];
     let commands = w.read_with(cx, |wb, _| wb.commands()).unwrap();
@@ -175,7 +175,7 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     let more = visual.debug_bounds("project-rail-more").expect("drawn").center();
     visual.simulate_click(more, gpui::Modifiers::none());
     visual.run_until_parked();
-    assert_eq!(menu_labels(w[0], cx), more_menu().into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
+    assert_eq!(menu_labels(w[0], cx), more_menu(Default::default()).into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
     // Its entries run the palette's commands.
     let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None));
     for (label, want) in [(t("Fold All"), true), (t("Unfold All"), false)] {
@@ -819,4 +819,100 @@ fn custom_host_header_keeps_its_ssh_target_and_opens_the_terminal(cx: &mut TestA
     v.run_until_parked();
     assert_eq!(w.read_with(cx, |wb, _| wb.terminals.len()).unwrap(), 1);
     assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&Some("build".into()))));
+}
+
+#[gpui::test]
+fn view_menu_and_collapse_keep_density_width_and_keyboard_navigation(cx: &mut TestAppContext) {
+    let (ws, mut visual) = rail_open_on(cx, &["view-a", "view-b"]);
+    let w = ws[0];
+    let row: &'static str = format!("rail-row-{}", w.window_id().as_u64()).leak();
+    let click = |v: &mut VisualTestContext, key: &'static str| {
+        let pos = v.debug_bounds(key).unwrap_or_else(|| panic!("missing {key}")).center();
+        v.simulate_click(pos, gpui::Modifiers::none());
+        v.run_until_parked();
+    };
+    w.update(cx, |wb, _, cx| {
+        cx.global_mut::<ProjectsOpen>().width = 276.;
+        wb.persist.state.as_ref().unwrap().set("projects_width", "276").unwrap();
+        wb.vcs.branch = Some("main".into());
+        cx.notify();
+    })
+    .unwrap();
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(44.));
+    assert!(rail_controls(&mut visual).iter().any(|c| c.selected == Some(true) && c.label.starts_with("view-a")));
+    click(&mut visual, "project-rail-more");
+    w.update(cx, |wb, _, cx| {
+        let menu = wb.menu.as_ref().unwrap().menu.clone();
+        let ix = menu.read(cx).labels().iter().position(|l| l == t("Compact View")).unwrap();
+        menu.update(cx, |m, cx| m.activate(ix, cx));
+    })
+    .unwrap();
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(24.));
+    click(&mut visual, "project-rail-collapse");
+    assert_eq!(visual.debug_bounds("project-rail").unwrap().size.width, px(rail_layout::ICON_WIDTH));
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(36.));
+    for button in ["collapse", "search", "new-folder", "add", "more"] {
+        let bounds = visual.debug_bounds(format!("project-rail-{button}").leak()).unwrap();
+        assert!(visual.debug_bounds("project-rail-header").unwrap().contains(&bounds.center()));
+    }
+    cx.update(|cx| cx.remove_global::<ProjectsOpen>());
+    w.update(cx, |wb, window, cx| {
+        wb.load_projects_state(cx);
+        assert!(cx.global::<ProjectsOpen>().layout.icons);
+        wb.focus_project_list(&FocusProjectList, window, cx);
+    })
+    .unwrap();
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    let b = row_at(&mut visual, ws[1]);
+    assert_eq!(visual.debug_bounds("project-rail-ring").unwrap().center(), b);
+    click(&mut visual, "project-rail-collapse");
+    assert_eq!(visual.debug_bounds("project-rail").unwrap().size.width, px(276.));
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(24.));
+    w.update(cx, |wb, window, cx| wb.detailed_project_list(&DetailedProjectList, window, cx)).unwrap();
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(44.));
+    click(&mut visual, "project-rail-collapse");
+    let b = row_at(&mut visual, ws[1]);
+    visual.simulate_mouse_move(b, None, gpui::Modifiers::none());
+    visual.simulate_click(b, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(ws[1].window_id()));
+    assert_eq!(ids(ws[1], cx).len(), 2);
+}
+
+#[gpui::test]
+fn remote_project_technology_follows_root_reloads_and_host_stripe_is_visible(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = crate::qa_workbench_tests::fresh("rail-technology");
+    std::fs::write(dir.join("package.json"), "{}").unwrap();
+    std::fs::write(dir.join("tsconfig.json"), "{}").unwrap();
+    let path = ui::local_path(&dir);
+    let w = window_on(cx, "build", &path);
+    w.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut v = VisualTestContext::from_window(w.into(), cx);
+    v.run_until_parked();
+    let technology = |cx: &mut TestAppContext| w.read_with(cx, |wb, cx| wb.rail_project(w.window_id(), cx).technology.map(|t| t.name)).unwrap();
+    assert_eq!(technology(cx), Some("TypeScript"));
+    assert!(rail_controls(&mut v).iter().any(|c| c.label.contains("TypeScript")));
+    let icon = v.debug_bounds(format!("rail-tech-{}", w.window_id().as_u64()).leak()).expect("the automatic project icon");
+    assert!(icon.size.width > px(0.));
+    let header = v.debug_bounds("rail-group-host-build").unwrap();
+    let stripe = v.debug_bounds("rail-host-stripe").unwrap();
+    assert!(stripe.right() <= header.left() && stripe.size.height == header.size.height);
+    let reload = |cx: &mut TestAppContext| {
+        w.update(cx, |wb, _, cx| wb.roots.primary.update(cx, |tree, cx| tree.reload(&path, cx))).unwrap();
+        cx.run_until_parked();
+    };
+    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+    reload(cx);
+    assert_eq!(technology(cx), Some("Rust"));
+    for file in ["Cargo.toml", "package.json", "tsconfig.json"] {
+        std::fs::remove_file(dir.join(file)).unwrap();
+    }
+    std::fs::create_dir(dir.join("package.json")).unwrap();
+    reload(cx);
+    assert_eq!(technology(cx), None, "a directory alone is not a manifest");
 }

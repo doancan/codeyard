@@ -132,6 +132,7 @@ pub(super) struct HostSummary {
     pub latency: Option<String>,
     pub status: u32,
     pub tint: u32,
+    pub stripe: u32,
 }
 
 /// Use the existing SSH heartbeat. No requests are made while rendering.
@@ -156,5 +157,14 @@ pub(super) fn host_summary(alias: &str, members: &[&Project], folders: &Folders,
     if let Some(ms) = &latency {
         description.push_str(&format!(" · {ms}"));
     }
-    HostSummary { label, description, latency, status, tint: style.tint.color(p) }
+    let tint = style.tint.color(p);
+    let stripe = if style.tint == Tint::Default {
+        // Keep each server's colour stable when groups move or the display name changes.
+        let hash = alias.bytes().fold(0usize, |hash, byte| hash.wrapping_mul(31).wrapping_add(byte as usize));
+        let colors = [p.accent, p.info, p.success, p.warning, ui::mix(p.accent, p.success, 0.5)];
+        colors[hash % colors.len()]
+    } else {
+        tint
+    };
+    HostSummary { label, description, latency, status, tint, stripe }
 }

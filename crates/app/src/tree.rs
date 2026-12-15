@@ -251,6 +251,7 @@ pub fn sort_entries(entries: &mut [DirEntry], order: SortOrder) {
 pub struct FileTree {
     host: Arc<dyn Host>,
     root: Option<String>,
+    technology: Option<crate::icon_theme::Technology>,
     children: HashMap<String, Load>,
     expanded: HashSet<String>,
     rows: Vec<Row>,
@@ -302,6 +303,7 @@ impl FileTree {
         FileTree {
             host,
             root: None,
+            technology: None,
             children: HashMap::new(),
             expanded: HashSet::new(),
             pending_reveal: None,
@@ -366,6 +368,10 @@ impl FileTree {
             }
             self.load(child, cx);
         }
+    }
+
+    pub(crate) fn technology(&self) -> Option<crate::icon_theme::Technology> {
+        self.technology
     }
 
     pub fn root(&self) -> Option<&str> {
@@ -729,6 +735,7 @@ impl FileTree {
     pub fn set_root(&mut self, host: Arc<dyn Host>, root: Option<String>, cx: &mut Context<Self>) {
         self.host = host;
         self.root = root.clone();
+        self.technology = None;
         self.children.clear();
         self.expanded.clear();
         self.rows.clear();
@@ -788,6 +795,11 @@ impl FileTree {
             return;
         }
         let loaded = result.is_ok();
+        // Use the root listing before Explorer filters are applied. This also clears a stale icon on read failure.
+        if self.root.as_deref() == Some(path.as_str()) {
+            self.technology =
+                result.as_ref().ok().and_then(|entries| crate::icon_theme::Technology::detect(entries.iter().filter(|e| !e.is_dir()).map(|e| e.name.as_str())));
+        }
         let load = match result {
             Ok(mut entries) => {
                 let excludes = &cx.global::<crate::settings::Settings>().files_exclude;
