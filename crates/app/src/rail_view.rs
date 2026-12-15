@@ -13,6 +13,8 @@ use crate::a11y_controls::{Control, button_on, control, press_on};
 pub(super) const RAIL_W: f32 = 200.;
 /// A row's height; rows touch (their pills are shorter, so pills never do).
 const ROW_H: f32 = 28.;
+/// Above every project, so the fills of the current row and of the one under the pointer do not touch.
+const ROW_SPACE: f32 = theme::SPACE[1];
 /// A group header's height.
 const GROUP_H: f32 = 24.;
 /// The room at the list's left and right edges: a row and a header start this far in, so the focus ring has its place
@@ -187,8 +189,9 @@ fn row_height(layout: rail_layout::Layout) -> f32 {
 }
 
 /// This stripe sits in the gutter, outside the row's own status and focus indicators.
-fn host_stripe(color: u32) -> gpui::Div {
-    div().absolute().left(px(-4.)).top_0().bottom_0().w(px(2.)).bg(c(color))
+/// `above` is the space over the element it also covers, so the stripe of a host is one line.
+fn host_stripe(color: u32, above: f32) -> gpui::Div {
+    div().absolute().left(px(-4.)).top(px(-above)).bottom_0().w(px(2.)).bg(c(color))
 }
 
 /// Where line `at` of `lines` is drawn in the list, as the list lays them out: its top (from the list's top) and its height.
@@ -198,7 +201,7 @@ fn line_box(lines: &[Drawn], at: usize, layout: rail_layout::Layout) -> (f32, f3
         let (margin, height) = match line {
             Drawn::Folder(_) | Drawn::Host(..) => (if ix == 0 { 0. } else { theme::SPACE[4] }, GROUP_H),
             Drawn::Hint(_) => (theme::SPACE[1], ROW_H - 4.),
-            Drawn::Row(_) => (0., row_height(layout)),
+            Drawn::Row(_) => (ROW_SPACE, row_height(layout)),
         };
         if ix == at {
             return (top + margin, height);
@@ -399,7 +402,7 @@ impl Workbench {
                     stripe = summary.as_ref().map(|s| s.stripe);
                     let label = summary.as_ref().map(|s| s.description.clone()).unwrap_or_else(|| t("This computer").to_string());
                     let group = Self::rail_group(&host, &members, summary, folded, at == 0, self.menu.is_none(), p, cx)
-                        .when_some(stripe, |d, color| d.child(host_stripe(color).debug_selector(|| "rail-host-stripe".into())));
+                        .when_some(stripe, |d, color| d.child(host_stripe(color, 0.).debug_selector(|| "rail-host-stripe".into())));
                     let header = Self::drop_target(group, Row::Host(host.clone()), false, &drops, p, cx);
                     (header, RailItem::Host(host), label, Some(!folded))
                 }
@@ -409,7 +412,8 @@ impl Workbench {
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
                     let detail = row_detail_shown(q, &projects);
                     let hints: Vec<String> = detail.clone().into_iter().chain(q.twin.clone()).collect();
-                    let mut row = self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color)));
+                    let mut row =
+                        self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color, ROW_SPACE)));
                     let label = row_label(q, (!hints.is_empty()).then(|| hints.join(", ")).as_deref(), q.id == me);
                     // A window without a folder has no place of its own to move to.
                     if let Some(key) = &q.key {
@@ -862,6 +866,7 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[3]))
             .mx(px(GUTTER))
+            .mt(px(ROW_SPACE))
             .when(layout.icons, |d| d.justify_center())
             .when(!layout.icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[3])))
             .h(px(height))

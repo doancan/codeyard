@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the chart when one is available. You can still group by any column.
 - Rows in the detailed view of Projects are one line high. Rest the pointer on a project to see its branch, changed files
   and incoming and outgoing commits.
+- Projects have a little space between them, so the highlight under the pointer no longer touches the current project's.
 
 ### Removed
 

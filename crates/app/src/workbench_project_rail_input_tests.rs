@@ -1094,3 +1094,27 @@ fn the_list_gives_the_keyboard_back_to_what_is_on_screen_and_was_used_last(cx: &
     there_and_back(&mut first, cx);
     assert!(editing(cx), "the editor was used last, not the terminal");
 }
+
+/// The fills of the current row and of the one under the pointer stay apart, and the focus ring is still around its row.
+#[gpui::test]
+fn projects_have_a_space_between_them_in_every_view(cx: &mut TestAppContext) {
+    let (w, mut v) = rail_open_on(cx, &["rail-space-a", "rail-space-b", "rail-space-c"]);
+    let rows: Vec<&'static str> = w.iter().map(|w| &*format!("rail-row-{}", w.window_id().as_u64()).leak()).collect();
+    for view in [RailCmd::Detailed, RailCmd::Compact, RailCmd::Icons] {
+        w[0].update(cx, |wb, window, cx| {
+            match view {
+                RailCmd::Detailed => wb.detailed_project_list(&DetailedProjectList, window, cx),
+                RailCmd::Compact => wb.compact_project_list(&CompactProjectList, window, cx),
+                _ => wb.toggle_project_icons(&ToggleProjectIcons, window, cx),
+            }
+            wb.focus_project_list(&FocusProjectList, window, cx);
+        })
+        .unwrap();
+        v.run_until_parked();
+        let mut boxes: Vec<_> = rows.iter().map(|row| v.debug_bounds(row).unwrap()).collect();
+        let ring = v.debug_bounds("project-rail-ring").expect("the list has the keyboard");
+        assert_eq!(ring.center().y, boxes[0].center().y, "the ring is around the current row");
+        boxes.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        assert!(boxes.windows(2).all(|two| two[1].top() - two[0].bottom() == px(theme::SPACE[1])), "{boxes:?}");
+    }
+}
