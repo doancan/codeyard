@@ -173,7 +173,7 @@ impl ReviewedEdits {
         for (change_index, (statement, expected)) in self.statements.iter().zip(&self.originals).enumerate() {
             let Some(guard) = &statement.guard else { continue };
             let mut query = transaction.prepare(guard)?;
-            let names = query.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>();
+            let names = query.column_names().map(str::to_owned).collect::<Vec<_>>();
             let mut rows = query.query(params_from_iter(&statement.guard_args))?;
             let current = if let Some(row) = rows.next()? {
                 let mut matches = true;

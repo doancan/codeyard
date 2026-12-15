@@ -94,6 +94,7 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_TEST_PULL_IMAGE` | Image reference on a paced test registry with Linux arm64 Alpine, for the ignored `registry_image_pull_can_be_cancelled_and_retried` test. |
 | `CODEYARD_TEST_REGISTRY`, `CODEYARD_TEST_REGISTRY_PASSWORD`, `CODEYARD_TEST_REGISTRY_RULE` | Disposable TLS registry with an untrusted certificate and Basic auth (user `fixture`) for the ignored `images_panel_configures_private_registry` test: its host, its password, and the insecure-registry entry to apply (default: the host). `scripts/test-runtime-private-registry.sh` and `scripts/test-runtime-buildkit-system-ca.sh` require the password; the first uses the rule instead of the registry address when it is set, and then also expects a `--build` from that registry to fail on the certificate. |
 | `CODEYARD_TEST_IMAGE_CACHE` | `scripts/test-runtime-buildkit-system-ca.sh`: a folder copied to the disposable store's `images` before the engine starts. |
+| `CODEYARD_TEST_PANEL_KEYCHAIN` | In the macOS Networks panel test, use `1` for the localhost certificate or `codeyard.local` for the alias certificate. Leave unset to skip Keychain changes. |
 | `CODEYARD_TEST_DOCKER_CONTEXT` | `scripts/test-runtime-domain-trust.py`: Docker context for the disposable Debian and Fedora containers (default: the current one). |
 | `CODEYARD_TEST_LOGIN_HOME` | Isolated home for the ignored `containers_panel_sets_runtime_start_at_login` test; `HOME` must equal it and `XDG_CONFIG_HOME` must be its `config` subfolder. |
 | `CODEYARD_TEST_USB_PORT` | Linux: the `/sys/bus/usb/devices` port of a disposable USB peripheral for the ignored `usb_page_attaches_and_releases_a_test_peripheral` test. |
@@ -108,6 +109,8 @@ Use disposable databases and a disposable `CODEYARD_STATE_DIR`. The live test su
 
 | Variable | Effect |
 | --- | --- |
+| `CODEYARD_TEST_OBJECT_LOOKUP_ADDRESS`, `CODEYARD_TEST_OBJECT_LOOKUP_CA`, `CODEYARD_TEST_OBJECT_LOOKUP_PASSWORD` | Fixture address, TLS CA file and password for live catalog lookup beyond the first 1,000 objects. Leave the address unset to use the local fixture. |
+| `CODEYARD_TEST_OBJECT_LOOKUP_ENGINE`, `CODEYARD_TEST_OBJECT_LOOKUP_SCHEMA` | Engine (`postgres` by default, `mysql`, `mariadb` or `sqlserver`) and schema containing `zzz_lookup_target`. |
 | `CODEYARD_TEST_NATIVE_POSTGRES`, `CODEYARD_TEST_NATIVE_POSTGRES_CA`, `CODEYARD_TEST_NATIVE_POSTGRES_PASSWORD` | PostgreSQL fixture address, TLS CA path and password. |
 | `CODEYARD_TEST_NATIVE_POSTGRES_STRUCTURE_RELATION`, `CODEYARD_TEST_NATIVE_POSTGRES_STRUCTURE_PARENT`, `CODEYARD_TEST_NATIVE_POSTGRES_STRUCTURE_VIEW` | Relations used by PostgreSQL Structure tests. |
 | `CODEYARD_TEST_NATIVE_POSTGRES_EDIT_RELATION`, `CODEYARD_TEST_NATIVE_POSTGRES_EMPTY_RELATION`, `CODEYARD_TEST_NATIVE_POSTGRES_INSERT_DELETE_RELATION` | Disposable PostgreSQL tables used by row editing tests. |

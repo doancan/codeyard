@@ -242,7 +242,7 @@ fn native_workspace_transfers_sqlite_table_to_postgres_and_detects_existing_copy
                 .iter()
                 .any(|(_, node)| node.label().is_some_and(|label| label.contains("public.sqlite_transfer_target") && label.contains("transfer.sqlite")))
         );
-        assert!(tree.nodes.iter().any(|(_, node)| node.label().is_some_and(|label| label.to_ascii_lowercase() == "cost (real) → cost (double precision)")));
+        assert!(tree.nodes.iter().any(|(_, node)| node.label().is_some_and(|label| label.eq_ignore_ascii_case("cost (real) → cost (double precision)"))));
         click(cx, "postgres-import-review");
         cx.update(|window, cx| window.draw(cx).clear());
     };
