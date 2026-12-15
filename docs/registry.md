@@ -499,8 +499,13 @@ polls the signed index with `cyx yard check --revoked` (the client's own verific
 Before publishing, the workflow checks that `YARD_SSH_HOST`, `YARD_SSH_KNOWN_HOSTS`, `YARD_ROOT_KEYS` and the
 `YARD_CANARY_SSH_KEY` secret are present. A missing setting stops the run before it publishes a version.
 Polling times out after 2 hours. Completed measurements add a line to `canary.tsv` on the `yard-canary-log` branch: run, version, when it was
-published, revoked and seen in the index, the minutes, pass or fail. Clients fetch the index at most once a day, so an
-online client stops a revoked version within 24 h of the time seen. For the release notes:
+published, revoked and seen in the index, the minutes from revocation to visibility, pass or fail.
+This measures signed index visibility. For client enforcement, record the installed version, client build,
+last successful refresh before revocation, next automatic refresh and the UTC time the client stopped the
+extension. Report elapsed time from both server revocation and index visibility to that stop. Record offline
+intervals and manual refreshes separately. A missing client observation leaves the 24-hour check open.
+For the release notes, check the last three rows against the run history. A missing run number can mean
+the workflow stopped before polling. Three passing rows with an intervening failure do not form a streak.
 
 ```text
 git fetch origin yard-canary-log && git show origin/yard-canary-log:canary.tsv | tail -n 3

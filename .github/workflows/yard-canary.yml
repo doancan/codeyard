@@ -83,19 +83,26 @@ jobs:
         run: |
           set --
           for k in $(echo "$YARD_ROOT_KEYS" | tr ',' ' '); do set -- "$@" --root-key "$k"; done
+          published=$(cat published-at)
           start=$(cat revoked-at)
+          utc() { date -u -d "@$1" '+%Y-%m-%dT%H:%M:%SZ'; }
           while :; do
+            visible=false
             if target/release/cyx yard check "$YARD_URL" "$@" --threshold "${YARD_THRESHOLD:-2}" --revoked "codeyard.canary@$VERSION"; then
-              seen=$(date +%s)
+              visible=true
+            fi
+            seen=$(date +%s)
+            if [ "$visible" = true ] && [ $((seen - start)) -le 7200 ]; then
               minutes=$(( (seen - start + 59) / 60 ))
-              echo "Canary codeyard.canary $VERSION: the revocation was in the signed index after $minutes min. Clients fetch the index at most once a day, so an online client stops it within 24 h of that." >> "$GITHUB_STEP_SUMMARY"
-              utc() { date -u -d "@$1" '+%Y-%m-%dT%H:%MZ'; }
-              printf '%s\t%s\t%s\t%s\t%s\t%s\tpass\n' "$GITHUB_RUN_NUMBER" "$VERSION" "$(utc "$(cat published-at)")" "$(utc "$start")" "$(utc "$seen")" "$minutes" > canary-result.tsv
+              echo "Canary codeyard.canary $VERSION: signed index updated $((seen - start)) s after revocation, $((seen - published)) s after publication. Installed-client enforcement was not measured." >> "$GITHUB_STEP_SUMMARY"
+              printf '%s\t%s\t%s\t%s\t%s\t%s\tpass\n' "$GITHUB_RUN_NUMBER" "$VERSION" "$(utc "$published")" "$(utc "$start")" "$(utc "$seen")" "$minutes" > canary-result.tsv
               exit 0
             fi
-            if [ $(( $(date +%s) - start )) -gt 7200 ]; then
-              echo "Canary codeyard.canary $VERSION: not revoked in the index after 2 hours." >> "$GITHUB_STEP_SUMMARY"
-              printf '%s\t%s\t\t%s\t\t>120\tfail\n' "$GITHUB_RUN_NUMBER" "$VERSION" "$(date -u -d "@$start" '+%Y-%m-%dT%H:%MZ')" > canary-result.tsv
+            if [ $((seen - start)) -ge 7200 ]; then
+              observed=""
+              if [ "$visible" = true ]; then observed=$(utc "$seen"); fi
+              echo "Canary codeyard.canary $VERSION: could not confirm signed index visibility within 2 hours of revocation." >> "$GITHUB_STEP_SUMMARY"
+              printf '%s\t%s\t%s\t%s\t%s\t>=120\tfail\n' "$GITHUB_RUN_NUMBER" "$VERSION" "$(utc "$published")" "$(utc "$start")" "$observed" > canary-result.tsv
               exit 1
             fi
             sleep 60
