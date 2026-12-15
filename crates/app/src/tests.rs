@@ -1691,6 +1691,22 @@ fn ssh_prompts_ask_in_window(cx: &mut TestAppContext) {
     wb.update_in(cx, |wb, window, cx| wb.ask(q, tx, window, cx));
     cx.simulate_keystrokes("down enter");
     assert_eq!(rx.try_recv().unwrap().as_deref(), Some("no"));
+
+    // A request can expire while its prompt is open. The next request still gets its own answer.
+    let (expired, tx, rx) = ask(AskKind::Text, "First prompt");
+    let (next, next_tx, next_rx) = ask(AskKind::Text, "Second prompt");
+    wb.update_in(cx, |wb, window, cx| {
+        wb.ask(expired, tx, window, cx);
+        wb.ask(next, next_tx, window, cx);
+    });
+    drop(rx);
+    cx.simulate_input("first");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.pending_asks()), (true, 0));
+    cx.simulate_input("second");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(next_rx.try_recv().unwrap().as_deref(), Some("second"));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.pending_asks()), (false, 0));
 }
 
 #[gpui::test]

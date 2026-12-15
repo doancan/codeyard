@@ -44,7 +44,8 @@ pub(super) fn button(session: &Session, available: bool, p: &Palette, cx: &mut C
         .relative()
         .track_focus(&focus.clone().tab_stop(enabled))
         .h(px(26.))
-        .px(px(9.))
+        .w(px(26.))
+        .justify_center()
         .flex_none()
         .flex()
         .items_center()
@@ -53,7 +54,8 @@ pub(super) fn button(session: &Session, available: bool, p: &Palette, cx: &mut C
         .rounded(px(theme::radius::SM))
         .focus(|button| button.border_color(c(p.accent)))
         .child(control(semantic))
-        .child(label)
+        .child(ui::icon("history", 14., if enabled { p.text } else { p.text_muted }))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into())
         .when_else(
             enabled,
             |button| {

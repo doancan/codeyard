@@ -93,13 +93,14 @@ impl RowRecord<'_> {
                     Cell::Integer(value) => json!(value),
                     Cell::Real(value) if value.is_finite() => json!(value),
                     Cell::Real(value) => json!(value.to_string()),
-                    _ => unreachable!("text and binary values handled above"),
+                    Cell::Text { value, .. } => json!({"$preview": value, "$truncated": true}),
+                    Cell::Blob { length, .. } => json!({"$bytes": length, "$truncated": true}),
                 }
             })
             .collect();
         let object: Map<String, Value> = self.preview.columns.iter().cloned().zip(values.iter().cloned()).collect();
         let value = if object.len() == values.len() { Value::Object(object) } else { json!({"columns": self.preview.columns, "values": values}) };
-        serde_json::to_string_pretty(&value).expect("JSON values can always be serialized")
+        format!("{value:#}")
     }
 }
 
@@ -131,16 +132,32 @@ pub(super) fn row_panel(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
-                    .p(px(6.))
+                    .gap(px(4.))
+                    .px(px(12.))
+                    .py(px(8.))
                     .border_b_1()
                     .border_color(c(p.border))
-                    .child(div().text_color(c(p.text_muted)).child(visible(field.name, 120, false).0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(ui::text::XS.0))
+                            .child(div().flex_1().min_w_0().font_weight(gpui::FontWeight::SEMIBOLD).child(visible(field.name, 120, false).0))
+                            .child(div().flex_none().text_color(c(p.text_muted)).child(field.kind().to_owned())),
+                    )
                     .child(div().font_family(ui::MONO_FONT).whitespace_normal().child(value))
                     .children(guidance.map(|label| div().text_color(c(p.text_muted)).text_size(px(ui::text::XS.0)).child(label.to_owned())))
             }))
             .into_any_element(),
-        RowMode::Json => div().p(px(6.)).font_family(ui::MONO_FONT).whitespace_normal().child(record.json(false)).into_any_element(),
+        RowMode::Json => div()
+            .debug_selector(|| "database-record-json".into())
+            .p(px(12.))
+            .font_family(ui::MONO_FONT)
+            .line_height(px(19.))
+            .whitespace_normal()
+            .child(record.json(false))
+            .into_any_element(),
     };
     div()
         .id("database-row-inspector")
@@ -169,12 +186,17 @@ pub(super) fn row_panel(
                 .flex_none()
                 .flex_wrap()
                 .items_center()
-                .gap(px(5.))
-                .p(px(6.))
+                .gap(px(3.))
+                .px(px(8.))
+                .py(px(5.))
+                .border_b_1()
+                .border_color(c(p.border))
                 .child(
                     div()
                         .relative()
                         .flex_1()
+                        .min_w(px(50.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(said(t("Database Manager"), "database-row-inspector-title", accesskit::Role::Heading, title.clone()))
                         .child(title),
                 )
@@ -399,6 +421,16 @@ pub(super) fn inspector_button(
     activate: impl Fn(&mut DatabasePage, &mut Window, &mut Context<DatabasePage>) + Copy + 'static,
 ) -> AnyElement {
     let id = id.into();
+    let glyph = match id.as_ref() {
+        "postgres-inspect-row" => Some("panel-right"),
+        "database-row-follow" => Some("external-link"),
+        "database-row-copy" => Some("copy"),
+        "database-row-close" => Some("x"),
+        _ => None,
+    };
+    let json_tab = id.as_ref() == "database-row-json";
+    let form_tab = id.as_ref() == "database-row-form";
+    let label = title.to_owned();
     let semantic = Control::new(t("Database Manager"), id.to_string(), accesskit::Role::Button, title)
         .focus(focus.clone())
         .selected(selected)
@@ -409,18 +441,26 @@ pub(super) fn inspector_button(
         .relative()
         .track_focus(&focus.clone().tab_stop(true))
         .h(px(26.))
-        .px(px(8.))
+        .when_else(glyph.is_some(), |button| button.w(px(26.)).justify_center(), |button| button.px(px(8.)))
         .flex()
         .flex_none()
         .items_center()
         .border_1()
-        .border_color(c(p.border))
+        .border_color(if glyph.is_some() || form_tab || json_tab { gpui::transparent_black() } else { c(p.border).into() })
         .when(selected, |element| element.bg(c(p.surface_active)))
         .focus(|element| element.border_color(c(p.accent)))
         .rounded(px(theme::radius::SM))
         .hover(|element| element.bg(c(p.surface_hover)))
         .cursor_pointer()
-        .child(title.to_owned())
+        .when_else(
+            glyph.is_some(),
+            |button| {
+                button
+                    .children(glyph.map(|name| ui::icon(name, 14., if selected { p.accent } else { p.text })))
+                    .tooltip(move |_, cx| cx.new(|_| super::Tooltip(label.clone().into())).into())
+            },
+            |button| button.child(if json_tab { "JSON" } else { title }.to_owned()),
+        )
         .child(control(semantic))
         .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
             if !event.is_keyboard() {

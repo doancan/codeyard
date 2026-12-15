@@ -26,6 +26,8 @@ pub(crate) mod keys;
 mod notebook;
 #[path = "workbench_database_result_analysis.rs"]
 mod result_analysis;
+#[path = "workbench_database_sidebar.rs"]
+mod sidebar;
 use cells::cell_text;
 #[path = "workbench_database_chrome.rs"]
 mod chrome;
@@ -215,11 +217,6 @@ impl GridOutput {
     }
 }
 
-struct ScriptOutput {
-    results: Vec<GridOutput>,
-    active: usize,
-}
-
 #[derive(Default)]
 struct TabState {
     sql: Option<SqlField>,
@@ -230,7 +227,7 @@ struct TabState {
     browse: BrowseRequest,
     table_column_widths: grid::ColumnWidths,
     plan: Option<GridOutput>,
-    script: Option<ScriptOutput>,
+    results: Option<sql_results::Results<GridOutput>>,
     showing_plan: bool,
     structure: schema_view::Structure,
     edit: Option<sqlite_edit_ui::Editor>,
@@ -242,7 +239,7 @@ impl TabState {
     }
 
     fn rows_output(&self) -> Option<&Output> {
-        self.script.as_ref().and_then(|script| script.results.get(script.active)).map(|result| &result.output).or(self.output.as_ref())
+        self.results.as_ref().map(sql_results::Results::active).map(|result| &result.output).or(self.output.as_ref())
     }
 
     fn displayed_output(&self) -> Option<&Output> {
@@ -254,8 +251,8 @@ impl TabState {
             && let Some(plan) = &mut self.plan
         {
             Some(&mut plan.output)
-        } else if let Some(script) = &mut self.script {
-            script.results.get_mut(script.active).map(|result| &mut result.output)
+        } else if let Some(results) = &mut self.results {
+            Some(&mut results.active_mut().output)
         } else {
             self.output.as_mut()
         }
@@ -263,18 +260,12 @@ impl TabState {
 
     fn grid_scroll(&self) -> (&gpui::ScrollHandle, &UniformListScrollHandle) {
         self.shown_plan()
-            .or_else(|| self.script.as_ref().and_then(|script| script.results.get(script.active)))
+            .or_else(|| self.results.as_ref().map(sql_results::Results::active))
             .map_or((&self.grid_x, &self.grid_y), |grid| (&grid.grid_x, &grid.grid_y))
     }
 
-    fn replace_output(&mut self, mut output: Output) {
-        if self.sql.is_some()
-            && let Some(previous) = &mut self.output
-        {
-            output.inherit_column_widths(previous);
-        }
+    fn replace_output(&mut self, output: Output) {
         self.output = Some(output);
-        self.script = None;
         self.showing_plan = false;
         self.grid_x = gpui::ScrollHandle::new();
         self.grid_y = UniformListScrollHandle::new();
@@ -307,6 +298,8 @@ enum ToolbarAction {
     DisconnectPostgres,
     Run,
     RunScript,
+    SqlActions,
+    DataActions,
     CheckSql,
     Explain,
     Format,
@@ -358,6 +351,7 @@ impl ToolbarAction {
             Self::DisconnectPostgres => page.disconnect_postgres(window, cx),
             Self::Run => page.run_sql(window, cx),
             Self::CheckSql => page.check_sqlite_sql(window, cx),
+            Self::SqlActions | Self::DataActions => page.sqlite_action_menu(self, None, window, cx),
             Self::RunScript => page.run_sql_script(window, cx),
             Self::Explain => page.execute_sql(QueryMode::Plan, window, cx),
             Self::Format => page.format_sql(window, cx),
@@ -392,7 +386,7 @@ impl ToolbarAction {
             Self::ImportLocal => page.offer_sqlite_import(window, cx),
             Self::RefreshSchema => page.refresh_database_schema(window, cx),
             Self::ToggleCatalog => {
-                page.compact_catalog_open = !page.compact_catalog_open;
+                page.toggle_catalog();
                 window.focus(&page.toolbar_focus[Self::ToggleCatalog as usize]);
                 cx.notify();
             }
@@ -438,8 +432,10 @@ pub(super) struct DatabasePage {
     _filter_subscription: Subscription,
     catalog_scroll: UniformListScrollHandle,
     workspace_width: Rc<LayoutCell<Option<gpui::Pixels>>>,
+    viewport_width: Option<gpui::Pixels>,
+    action_menu_position: Option<(gpui::EntityId, gpui::Point<gpui::Pixels>)>,
     connection_menu_anchor: Rc<LayoutCell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    compact_catalog_open: bool,
+    sidebar: sidebar::Sidebar,
     tabs: DatabaseTabs<TabState>,
     tab_scroll: gpui::ScrollHandle,
     sqlite_drafts: drafts::DraftCache<SqliteFileIdentity>,
@@ -554,8 +550,10 @@ impl DatabasePage {
             _filter_subscription: filter_subscription,
             catalog_scroll: UniformListScrollHandle::new(),
             workspace_width: Rc::default(),
+            viewport_width: None,
+            action_menu_position: None,
             connection_menu_anchor: Rc::default(),
-            compact_catalog_open: true,
+            sidebar: sidebar::Sidebar::new(cx),
             tabs: DatabaseTabs::default(),
             tab_scroll: gpui::ScrollHandle::new(),
             sqlite_drafts: drafts::DraftCache::default(),
@@ -782,6 +780,9 @@ impl DatabasePage {
 
     fn filter_relations(&mut self, cx: &mut Context<Self>) {
         let query = self.filter.read(cx).text();
+        if !query.is_empty() {
+            self.sidebar.sqlite_collapsed = false;
+        }
         self.matches = self.catalog.as_ref().map_or_else(Vec::new, |catalog| search::matching_relation_indices(&catalog.relations, query));
         self.cursor = 0;
         self.catalog_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -908,6 +909,7 @@ impl DatabasePage {
         if self.choosing_file || self.sqlite_schema_refresh || self.sqlite_import_blocks_navigation() || !cx.global::<Settings>().database_enabled {
             return;
         }
+        self.sidebar.drawer = false;
         let path = catalog.path.clone();
         if let Some(existing) = self.tabs.data_id(&relation) {
             self.select_tab(existing, cx);
@@ -932,11 +934,7 @@ impl DatabasePage {
     fn spawn_sql_read<T: Send + 'static>(&self, run: impl FnOnce() -> T + Send + 'static, cx: &App) -> gpui::Task<T> {
         #[cfg(test)]
         if self.run_sql_off_executor_for_test {
-            let (send, receive) = futures::channel::oneshot::channel();
-            std::thread::spawn(move || {
-                let _ = send.send(run());
-            });
-            return cx.background_spawn(async move { receive.await.expect("SQL read test worker completed") });
+            return tests::spawn_sql_worker(run, cx);
         }
         cx.background_spawn(async move { run() })
     }
@@ -1061,7 +1059,7 @@ impl DatabasePage {
                                 .gap(split::EDITOR_GAP)
                                 .p(split::EDITOR_PADDING)
                                 .overflow_hidden()
-                                .child(div().relative().flex_1().min_h_0().min_w_0().child(sql.input.clone()))
+                                .child(div().relative().flex().flex_1().min_h_0().min_w_0().child(sql.input.clone()))
                                 .child(
                                     div()
                                         .relative()
@@ -1076,8 +1074,7 @@ impl DatabasePage {
                                         .when(self.query_cancel.is_some(), |row| row.child(self.button(ToolbarAction::Cancel, p, cx)))
                                         .child(self.button(ToolbarAction::Explain, p, cx))
                                         .child(self.button(ToolbarAction::CheckSql, p, cx))
-                                        .child(self.button(ToolbarAction::Format, p, cx))
-                                        .child(self.button(ToolbarAction::History, p, cx)),
+                                        .child(self.button(ToolbarAction::SqlActions, p, cx)),
                                 ),
                         )
                         .child(self.split_handle(p, cx))
@@ -1102,9 +1099,16 @@ impl DatabasePage {
                                     cx,
                                 )
                             });
-                            body.child(self.browse_toolbar(&tab.state, p, cx))
-                                .children(self.render_column_filter(self.inline_picker.as_ref(), p))
-                                .children(edit)
+                            body.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|page, event: &gpui::MouseDownEvent, window, cx| {
+                                    page.sqlite_action_menu(ToolbarAction::DataActions, Some(event.position), window, cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(self.browse_toolbar(&tab.state, p, cx))
+                            .children(self.render_column_filter(self.inline_picker.as_ref(), p))
+                            .children(edit)
                         }
                     })
                     .when(!tab.state.structure.visible(), |body| {
@@ -1120,43 +1124,15 @@ impl DatabasePage {
             })
     }
 
-    fn workspace_size_probe(&self, compact: bool, sqlite: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn workspace_size_probe(&self, cx: &Context<Self>) -> impl IntoElement {
         let observed = self.workspace_width.clone();
         let page = cx.entity().downgrade();
-        let active_tab = if sqlite { self.active_sqlite_tab_index() } else { None };
-        let tab_scroll = self.tab_scroll.clone();
-        let has_designer = self.table_designer.is_some();
         gpui::canvas(
             move |bounds, _, cx| {
                 let width = bounds.size.width;
-                let previous = observed.replace(Some(width));
-                let was_compact = previous.map_or(compact, |width| width < COMPACT_WORKSPACE_WIDTH);
-                let had_finder_label = previous.is_none_or(|width| width >= FINDER_LABEL_MIN_WIDTH);
-                let shrink = previous.map(|previous| previous - width).filter(|shrink| *shrink > px(0.));
-                let reveal = active_tab.is_some() && shrink.is_some();
-                // GPUI resolves a reveal request against the previous scroll
-                // viewport. Correct the offset before it lays out the narrower strip.
-                if let Some(shrink) = shrink
-                    && let Some(tab) = active_tab.and_then(|index| tab_scroll.bounds_for_item(index))
-                {
-                    let mut offset = tab_scroll.offset();
-                    let overflow = tab.right() + offset.x - (tab_scroll.bounds().right() - shrink);
-                    if overflow > px(0.) {
-                        offset.x -= overflow;
-                        tab_scroll.set_offset(offset);
-                    }
-                }
-                let designer_reflow =
-                    has_designer && previous.is_none_or(|previous| (previous < TABLE_DESIGNER_SPLIT_WIDTH) != (width < TABLE_DESIGNER_SPLIT_WIDTH));
-                if was_compact != (width < COMPACT_WORKSPACE_WIDTH) || had_finder_label != (width >= FINDER_LABEL_MIN_WIDTH) || reveal || designer_reflow {
+                if observed.replace(Some(width)) != Some(width) {
                     cx.defer(move |cx| {
-                        page.update(cx, |page, cx| {
-                            if reveal {
-                                page.reveal_active_sqlite_tab();
-                            }
-                            cx.notify();
-                        })
-                        .ok();
+                        page.update(cx, |_, cx| cx.notify()).ok();
                     });
                 }
             },
@@ -1208,9 +1184,17 @@ impl Render for DatabasePage {
         }
         let postgres_connected = self.postgres.connected();
         let connected = self.catalog.is_some();
-        let compact = self.workspace_width.get().unwrap_or_else(|| window.viewport_size().width) < COMPACT_WORKSPACE_WIDTH;
-        let show_catalog_toggle =
-            compact && if postgres_connected { self.postgres.uses_workspace_catalog() } else { connected && self.sqlite_import.is_none() };
+        // Resize the dock in the same frame as the window. The probe below accounts
+        // for changes to the surrounding Explorer and Projects panes.
+        let viewport = window.viewport_size().width;
+        if let Some(previous) = self.viewport_width.replace(viewport)
+            && let Some(width) = self.workspace_width.get()
+            && previous != viewport
+        {
+            self.workspace_width.set(Some((width + viewport - previous).clamp(px(0.), viewport)));
+        }
+        let compact = self.workspace_width.get().unwrap_or(viewport) < COMPACT_WORKSPACE_WIDTH;
+        let show_catalog_toggle = if postgres_connected { self.postgres.uses_workspace_catalog() } else { connected && self.sqlite_import.is_none() };
         let cancel_local_sql_in_editor = self.query_cancel.is_some() && self.active_sql().is_some();
         let cancel_server_sql_in_editor = self.postgres.running_sql() && self.postgres.sql_editor_visible();
         let tab_error = if self.info.is_none() { self.tabs.active().and_then(|tab| tab.state.error.as_ref()) } else { None };
@@ -1238,12 +1222,7 @@ impl Render for DatabasePage {
         if postgres_connected {
             status = None;
         }
-        let sidebar_menu = (!connected && !postgres_connected)
-            || if compact {
-                show_catalog_toggle && self.compact_catalog_open
-            } else {
-                self.sqlite_import.is_none() && (!postgres_connected || self.postgres.uses_workspace_catalog())
-            };
+        let sidebar_menu = (!connected && !postgres_connected) || (show_catalog_toggle && self.catalog_visible());
         let body = if let Some(form) = self.render_database_connection_form(&p, cx) {
             form
         } else if let Some(prompt) = &self.export_parameters {
@@ -1264,12 +1243,13 @@ impl Render for DatabasePage {
         } else if connected {
             div()
                 .flex()
-                .when(compact, |element| element.flex_col())
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .when(!compact || self.compact_catalog_open, |pane| pane.child(self.relation_list(compact, &p, cx)))
-                .child(self.tab_content(window, &p, cx))
+                .when(self.catalog_visible(), |pane| {
+                    pane.child(self.relation_list(&p, cx)).when(!self.catalog_only(), |pane| pane.child(self.sidebar_handle(sidebar::Axis::Width, &p, cx)))
+                })
+                .when(!self.catalog_only(), |pane| pane.child(self.tab_content(window, &p, cx)))
                 .into_any_element()
         } else {
             self.saved_connection_landing(compact, &p, cx).into_any_element()
@@ -1320,7 +1300,7 @@ impl Render for DatabasePage {
             .text_size(px(text::SM.0))
             .text_color(c(p.text))
             .bg(c(p.bg))
-            .child(self.workspace_size_probe(compact, connected && !postgres_connected, cx))
+            .child(self.workspace_size_probe(cx))
             .child(
                 div()
                     .flex_none()
@@ -1449,6 +1429,7 @@ impl Render for DatabasePage {
                 )
             })
             .child(body)
+            .children(self.sidebar_drag_events(cx))
             .children(self.database_picker_layer(self.postgres.active_picker(), window, cx))
             .into_any_element()
     }

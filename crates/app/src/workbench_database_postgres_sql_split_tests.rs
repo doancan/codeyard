@@ -115,7 +115,7 @@ fn native_server_sql_divider_resizes_by_mouse_keyboard_and_accessibility_per_doc
     assert!(viewport.bottom() <= toolbar.top() && toolbar.bottom() <= cx.debug_bounds(SASH).unwrap().top());
     let buttons = ["postgres-run", "postgres-run-script", "postgres-explain", "postgres-query-history"];
     let first_row = cx.debug_bounds("postgres-run").unwrap().top();
-    assert!(buttons.iter().any(|key| cx.debug_bounds(key).unwrap().top() > first_row));
+    assert!(buttons.iter().all(|key| cx.debug_bounds(key).unwrap().top() == first_row));
     for key in buttons {
         let bounds = cx.debug_bounds(key).unwrap();
         let visible = workbench

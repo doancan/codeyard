@@ -5,6 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.16.2] - 2026-12-15
+
+### Added
+
+- Each SQL editor keeps up to eight query previews in tabs. Select a tab to revisit a result without
+  rerunning its query. Scripts open one tab per statement.
+- Right-click a local or connected SSH project and choose **New Terminal** to start a shell in that project.
+- Choose **Customize → Project display name** to give a project a name in the list and search results.
+  Clear the name to restore the original without changing the icon or colour.
+
+### Changed
+
+- Database Manager groups tables by schema, shows row and column counts below the grid and supports
+  middle-clicking a document tab to close it. Open the row inspector on a query result to view or copy JSON.
+- Database Manager keeps SQL actions on a compact toolbar. Resize or hide the catalog, drag the divider below
+  connections and hover over long table names. Right-click a data grid for available actions such as importing
+  rows or opening a table as SQL.
+- Clicking the branch name or Git counts in Projects now selects the project. To switch branches, right-click
+  the project and choose **Checkout to…**.
+
+### Fixed
+
+- Switching projects by clicking a different row in Projects preserves keyboard focus in the editor or
+  terminal when you return.
+- In narrow PostgreSQL, MySQL and MariaDB tables, the Right Arrow key now scrolls far enough to reach
+  the last column's filter button with the catalog open.
+
 ## [0.16.1] - 2026-12-15
 
 ### Added
@@ -2433,6 +2462,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.16.2]: https://github.com/doancan/codeyard/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/doancan/codeyard/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/doancan/codeyard/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/doancan/codeyard/compare/v0.15.0...v0.15.1

@@ -148,14 +148,20 @@ impl DatabasePage {
             .child(
                 div()
                     .id("database-connection-tree-rows")
-                    .max_h(px(108.))
+                    .when_else(
+                        self.catalog.is_some() || self.postgres.connected(),
+                        |list| list.h(self.connection_height(rows.len() + usize::from(fallback.is_some()))),
+                        |list| list.max_h(px(260.)),
+                    )
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .pb(px(4.))
                     .when_some(fallback, |list, (icon, label)| {
+                        let active_label = label.clone();
                         list.child(
                             div()
+                                .id("database-active-connection")
                                 .relative()
                                 .h(px(25.))
                                 .flex_none()
@@ -166,7 +172,8 @@ impl DatabasePage {
                                 .bg(c(p.surface_active))
                                 .child(control(Control::text(t("Database Manager"), "database-connection-tree-current", accesskit::Role::Label, label.clone())))
                                 .child(ui::icon(icon, 14., p.accent))
-                                .child(div().min_w_0().truncate().child(label)),
+                                .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone().into())).into())
+                                .child(div().min_w_0().truncate().child(active_label)),
                         )
                     })
                     .children(rows.iter().enumerate().map(|(index, row)| self.saved_connection_row(row, index, enabled, active, p, cx).into_any_element())),
@@ -211,6 +218,7 @@ impl DatabasePage {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
+        let tooltip = format!("{} · {description}", row.profile.name);
         let key = format!("database-saved-connection-{index}");
         let mut semantic = Control::new(t("Database Manager"), key.clone(), accesskit::Role::Button, row.profile.name.clone())
             .description(description.clone())
@@ -238,7 +246,7 @@ impl DatabasePage {
             .child(control(semantic))
             .child(ui::icon("server", 14., if selected { p.accent } else { p.text_muted }))
             .child(div().min_w_0().truncate().child(row.profile.name.clone()))
-            .tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone().into())).into())
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone().into())).into())
             .when(enabled, |element| {
                 let click = activate.clone();
                 element

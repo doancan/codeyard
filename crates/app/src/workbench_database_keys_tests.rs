@@ -219,6 +219,115 @@ fn escape_and_command_period_cancel_a_running_sqlite_query(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn sqlite_workspace_tree_tabs_status_and_query_record_panel(cx: &mut gpui::TestAppContext) {
+    let _language = crate::i18n::LangGuard::set("tr");
+    let (fixture, cx) = open_items(cx);
+    let page = fixture.page.clone();
+    click(cx, "sqlite-schema-main");
+    assert!(page.read_with(cx, |page, _| page.sidebar.sqlite_collapsed));
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert!(!page.read_with(cx, |page, _| page.sidebar.sqlite_collapsed));
+    let table = page.read_with(cx, |page, _| page.tabs.active().unwrap().id);
+    click(cx, "sqlite-new-sql");
+    page.update_in(cx, |page, window, cx| {
+        let editor = page.active_sql().unwrap();
+        editor.update(cx, |field, cx| field.set_text("SELECT * FROM items ORDER BY id", cx));
+        window.focus(&editor.focus_handle(cx));
+    });
+    cx.simulate_keystrokes(&keys("mod-enter"));
+    cx.run_until_parked();
+    let grid = cx.debug_bounds("sqlite-grid-scroll").unwrap();
+    let sidebar = cx.debug_bounds("sqlite-catalog").unwrap();
+    let tabs = cx.debug_bounds("sqlite-tab-strip").unwrap();
+    let footer = cx.debug_bounds("database-grid-footer").unwrap();
+    assert!(sidebar.right() <= grid.left() && tabs.bottom() <= grid.top());
+    assert!(footer.top() >= grid.bottom() && footer.size.height <= px(32.));
+    click(cx, "sqlite-cell-1-1");
+    click(cx, "sqlite-inspect-row");
+    let detail = cx.debug_bounds("database-row-inspector").unwrap();
+    let smaller = cx.debug_bounds("sqlite-grid-scroll").unwrap();
+    assert!(smaller.right() <= detail.left() + px(1.) && smaller.size.width < grid.size.width);
+    click(cx, "database-row-json");
+    click(cx, "database-row-copy");
+    let json: serde_json::Value = serde_json::from_str(&clipboard(cx)).unwrap();
+    assert_eq!(json["name"], "beta");
+    click(cx, "sqlite-cell-2-1");
+    click(cx, "database-row-copy");
+    let json: serde_json::Value = serde_json::from_str(&clipboard(cx)).unwrap();
+    assert_eq!(json["name"], "gamma");
+    click(cx, "database-row-close");
+    assert_eq!(cx.debug_bounds("sqlite-grid-scroll").unwrap().size.width, grid.size.width);
+    let target = cx.debug_bounds(format!("sqlite-tab-{table}").leak()).unwrap().center();
+    cx.simulate_mouse_down(target, gpui::MouseButton::Middle, gpui::Modifiers::none());
+    cx.simulate_mouse_up(target, gpui::MouseButton::Middle, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.tabs.get(table).is_none() && page.active_sql().is_some()));
+}
+
+#[gpui::test]
+fn sqlite_result_tabs_keep_only_the_latest_runs_and_copy_the_selected_preview(cx: &mut gpui::TestAppContext) {
+    let _english = crate::i18n::LangGuard::set("en");
+    let (fixture, cx) = open_items(cx);
+    let page = fixture.page.clone();
+    page.update_in(cx, |page, window, cx| page.new_sql(window, cx));
+    let run = |cx: &mut gpui::VisualTestContext, sql: &str| {
+        page.update_in(cx, |page, window, cx| {
+            let field = page.active_sql().unwrap();
+            field.update(cx, |field, cx| field.set_text(sql, cx));
+            window.focus(&field.focus_handle(cx));
+        });
+        cx.simulate_keystrokes(&keys("mod-enter"));
+        cx.run_until_parked();
+    };
+    let visible = |cx: &gpui::VisualTestContext| {
+        page.read_with(cx, |page, _| {
+            let state = &page.tabs.active().unwrap().state;
+            let group = state.results.as_ref().unwrap().selection(true);
+            (group.count, group.active, state.rows_output().unwrap().snapshot.preview.rows[0][0].clone())
+        })
+    };
+    for n in 1..=9 {
+        run(cx, &format!("SELECT {n} AS n"));
+    }
+    assert_eq!(visible(cx), (8, 7, Cell::Integer(9)));
+    cx.simulate_resize(gpui::size(px(660.), px(620.)));
+    cx.run_until_parked();
+    let strip = cx.debug_bounds("sql-results-selector").unwrap();
+    let active = cx.debug_bounds("sql-result-tab-7").unwrap();
+    assert!(strip.contains(&active.center()), "active tab {active:?} must stay in {strip:?}");
+    click(cx, "sql-result-tab-7");
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    assert_eq!(visible(cx), (8, 0, Cell::Integer(2)));
+    click(cx, "sqlite-copy-preview");
+    assert!(cx.read_from_clipboard().and_then(|entry| entry.text()).unwrap().contains("\"2\""));
+    assert_eq!(page.read_with(cx, |page, cx| page.active_sql().unwrap().read(cx).text().to_owned()), "SELECT 9 AS n");
+    click(cx, "sql-result-close");
+    assert_eq!(visible(cx), (7, 0, Cell::Integer(3)));
+    click(cx, "sql-result-next");
+    assert_eq!(visible(cx), (7, 1, Cell::Integer(4)));
+    run(cx, "SELECT no_such_column FROM items");
+    assert_eq!(visible(cx), (7, 1, Cell::Integer(4)));
+    run(cx, "SELECT 10 AS n");
+    assert_eq!(visible(cx), (8, 7, Cell::Integer(10)));
+    let document = page.read_with(cx, |page, _| page.tabs.active().unwrap().id);
+    let has_tabs = |cx: &mut gpui::VisualTestContext| {
+        let tree = fixture.workbench.update_in(cx, |wb, window, cx| wb.a11y_snapshot(window, cx)).to_tree();
+        tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::TabList && node.label() == Some("Query results"))
+    };
+    assert!(has_tabs(cx));
+    page.update_in(cx, |page, window, cx| page.new_sql(window, cx));
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.results.is_none()));
+    assert!(!has_tabs(cx));
+    page.update(cx, |page, cx| page.select_tab(document, cx));
+    cx.run_until_parked();
+    assert_eq!(visible(cx), (8, 7, Cell::Integer(10)));
+    assert!(has_tabs(cx));
+}
+
+#[gpui::test]
 fn sqlite_results_show_how_long_the_query_took(cx: &mut gpui::TestAppContext) {
     let _english = crate::i18n::LangGuard::set("en");
     let (fixture, cx) = open_items(cx);
@@ -232,7 +341,7 @@ fn sqlite_results_show_how_long_the_query_took(cx: &mut gpui::TestAppContext) {
     });
     cx.simulate_keystrokes(&keys("mod-enter"));
     cx.run_until_parked();
-    let elapsed = page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().elapsed);
+    let elapsed = page.read_with(cx, |page, _| page.tabs.active().unwrap().state.rows_output().unwrap().elapsed);
     assert!(elapsed.is_some(), "a query result keeps its run time");
     let label = grid::elapsed_label(elapsed.unwrap());
     let shown = cx.update(|window, app| crate::a11y_controls::snapshot(window, app).into_iter().any(|node| node.label == format!("3 rows · {label}")));

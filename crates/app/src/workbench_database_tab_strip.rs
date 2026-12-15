@@ -1,6 +1,27 @@
-//! Rendering for the SQLite document tab strip.
+//! Shared document tab styling and SQLite navigation.
 
 use super::*;
+
+/// Keep the active document visually connected to its contents.
+pub(super) fn document_tab(selected: bool, p: &Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .mt(px(3.))
+        .mx(px(1.))
+        .h(px(29.))
+        .rounded_t(px(6.))
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(gpui::transparent_black())
+        .when_else(
+            selected,
+            |tab| tab.bg(c(p.bg)).border_color(c(p.border)).font_weight(gpui::FontWeight::SEMIBOLD),
+            |tab| tab.text_color(c(p.text_muted)).hover(|tab| tab.bg(c(p.surface_hover))),
+        )
+}
 
 impl DatabasePage {
     pub(super) fn tab_strip(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13,8 +34,11 @@ impl DatabasePage {
         } else {
             add = add.description(tabs::new_sql_tab_hint(false));
         }
+        let scroll = self.tab_scroll.clone();
+        let active = self.active_sqlite_tab_index();
         div()
             .id("sqlite-tab-strip")
+            .relative()
             .debug_selector(|| "sqlite-tab-strip".into())
             .flex_none()
             .flex()
@@ -22,6 +46,29 @@ impl DatabasePage {
             .bg(c(p.surface))
             .border_b_1()
             .border_color(c(p.border))
+            // GPUI resolves a reveal against the previous scroll viewport. The sidebar
+            // can also change the strip width while the outer workspace stays fixed.
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        let previous = scroll.bounds();
+                        let available = (bounds.size.width - px(30.)).max(px(0.));
+                        if available < previous.size.width
+                            && let Some(tab) = active.and_then(|index| scroll.bounds_for_item(index))
+                        {
+                            let mut offset = scroll.offset();
+                            let overflow = tab.right() + offset.x - previous.left() - available;
+                            if overflow > px(0.) {
+                                offset.x -= overflow;
+                                scroll.set_offset(offset);
+                            }
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(
                 div()
                     .id("sqlite-tabs")
@@ -56,35 +103,42 @@ impl DatabasePage {
                                 page.update(cx, |this, cx| this.close_tab(id, window, cx)).ok();
                             }
                         });
-                        div()
+                        document_tab(selected, p)
                             .id(("sqlite-tab", key))
+                            .debug_selector(move || format!("sqlite-tab-{id}"))
                             .relative()
-                            .h(px(30.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
+                            .min_w(px(94.))
+                            .max_w(px(216.))
                             .gap(px(6.))
-                            .px(px(8.))
-                            .border_r_1()
-                            .border_color(c(p.border))
+                            .pl(px(9.))
+                            .pr(px(5.))
                             .cursor_pointer()
-                            .when(selected, |element| element.bg(c(p.bg)))
-                            .when(!selected, |element| element.text_color(c(p.text_muted)).hover(|element| element.bg(c(p.surface_hover))))
+                            .when(!blocked, |tab| {
+                                tab.on_mouse_up(
+                                    gpui::MouseButton::Middle,
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(id, window, cx);
+                                    }),
+                                )
+                            })
                             .child(control(semantic))
                             .child(icon(glyph, 13., if selected { p.accent } else { p.text_muted }))
-                            .child(div().max_w(px(140.)).truncate().child(name))
+                            .child(div().min_w_0().flex_grow().truncate().child(name.clone()))
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone().into())).into())
                             .when(blocked, |tab| tab.child(div().text_color(c(p.accent)).child("•")))
                             .when(!blocked, |tab| {
                                 tab.child(
                                     div()
                                         .id(("sqlite-close", key))
                                         .relative()
-                                        .size(px(18.))
+                                        .flex_none()
+                                        .size(px(20.))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .rounded(px(3.))
-                                        .hover(|element| element.bg(c(p.surface_hover)))
+                                        .hover(|element| element.bg(c(p.surface_active)))
                                         .child(control(close))
                                         .child(icon("x", 12., p.text_muted))
                                         .on_click(cx.listener(move |this, _, window, cx| {

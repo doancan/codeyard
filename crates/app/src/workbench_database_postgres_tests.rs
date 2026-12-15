@@ -128,7 +128,7 @@ fn native_server_compact_catalog_tracks_expansion_and_search(cx: &mut gpui::Test
     let height = |cx: &mut gpui::VisualTestContext| {
         let catalog = cx.debug_bounds("postgres-catalog").expect("compact catalog");
         let new_sql = cx.debug_bounds("postgres-new-sql").expect("new tab button");
-        assert!(catalog.bottom() <= new_sql.top() + px(1.), "the compact catalog overlaps document controls");
+        assert!(catalog.right() <= new_sql.left() + px(1.), "the compact catalog overlaps document controls");
         catalog.size.height
     };
     let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
@@ -139,7 +139,8 @@ fn native_server_compact_catalog_tracks_expansion_and_search(cx: &mut gpui::Test
     let grouped = height(cx);
     click(cx, "postgres-schema-0");
     let expanded = height(cx);
-    assert!(expanded > grouped, "expanding the group should make room for relations");
+    assert_eq!(expanded, grouped, "expanding a group keeps the full-height sidebar stable");
+    assert!(cx.debug_bounds("postgres-relation-0").is_some());
     cx.simulate_keystrokes("left");
     cx.run_until_parked();
     assert_eq!(height(cx), grouped, "the focused group should collapse on Left");
@@ -157,7 +158,7 @@ fn native_server_compact_catalog_tracks_expansion_and_search(cx: &mut gpui::Test
         );
     };
     search(cx, "item_");
-    assert_eq!(height(cx), expanded, "both long visible lists must share the cap");
+    assert_eq!(height(cx), expanded, "search leaves the document area unchanged");
     search(cx, r#""warehouse"."item_23""#);
     assert_eq!(height(cx), grouped, "one search match uses the space of a collapsed group");
     assert!(cx.debug_bounds("postgres-relation-23").is_some());
@@ -266,7 +267,7 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         if width == 660. {
             let grid = cx.debug_bounds("postgres-grid").expect("table grid");
             click(cx, "database-toggle-catalog");
-            assert!(cx.debug_bounds("postgres-grid").expect("table grid without the catalog").size.height > grid.size.height);
+            assert!(cx.debug_bounds("postgres-grid").expect("table grid without the catalog").size.width > grid.size.width);
             cx.simulate_keystrokes("space");
             cx.run_until_parked();
             assert_eq!(cx.debug_bounds("postgres-grid"), Some(grid));
@@ -279,7 +280,16 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
             let (_, preview) = page.active_postgres_browse(identity, table_id).unwrap();
             preview.columns.iter().position(|column| column == "code").expect("code column")
         });
-        let selector = Box::leak(format!("postgres-filter-column-{column}").into_boxed_str());
+        let selector: &'static str = Box::leak(format!("postgres-filter-column-{column}").into_boxed_str());
+        if width == 660. {
+            // Reach the last column without having to hide the catalog.
+            click(cx, "postgres-cell-0-0");
+            cx.simulate_keystrokes("right");
+            cx.run_until_parked();
+        }
+        let grid = cx.debug_bounds("postgres-grid").unwrap();
+        let button = cx.debug_bounds(selector).unwrap();
+        assert!(button.left() >= grid.left() && button.right() <= grid.right(), "filter {column} at {width}: {button:?}, grid {grid:?}");
         click(cx, selector);
         let inline = cx.debug_bounds("database-column-filter").expect("filter editor stays in the table workspace");
         assert!(inline.bottom() <= cx.debug_bounds("postgres-grid").unwrap().top());
@@ -905,7 +915,7 @@ fn native_server_sql_cancellation_retains_result_and_drafts_belong_to_saved_prof
         assert!(session.data_active() && session.data.preview.is_some());
         session.data.id
     });
-    if page.read_with(cx, |page, _| page.compact_catalog_open) {
+    if page.read_with(cx, |page, _| page.catalog_visible()) {
         click(cx, "database-toggle-catalog");
     }
     let data_selector: &'static str = Box::leak(format!("postgres-document-{data_tab}").into_boxed_str());
@@ -932,7 +942,7 @@ fn native_server_sql_cancellation_retains_result_and_drafts_belong_to_saved_prof
     assert!(page.read_with(cx, |page, _| page.postgres.running_sql()));
     assert_eq!(sql_state(cx), (slow_script.clone(), previous.clone()));
     click(cx, data_selector);
-    assert!(page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().data_active() && !page.compact_catalog_open));
+    assert!(page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().data_active() && !page.catalog_visible()));
     page.update_in(cx, |page, window, _| window.focus(&page.toolbar_focus[ToolbarAction::CancelServerQuery as usize]));
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
@@ -1312,7 +1322,10 @@ fn native_server_document_tabs_preserve_live_browse_and_sql(cx: &mut gpui::TestA
         );
     }
     click(cx, Box::leak(format!("postgres-document-{data_id}").into_boxed_str()));
-    click(cx, "postgres-browse-build-select");
+    click(cx, "postgres-data-actions");
+    cx.simulate_input("Open as SQL");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     page.update_in(cx, |page, _, cx| page.a11y_picker().unwrap().update(cx, |picker, cx| picker.a11y_apply(cx)));
     cx.run_until_parked();
     page.read_with(cx, |page, cx| {

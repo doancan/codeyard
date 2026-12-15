@@ -468,6 +468,10 @@ fn in_order(projects: Vec<Project>, folders: &Folders) -> (Vec<Project>, Vec<Lin
     let (mut out, lines) = ordered_lines(projects, folders);
     for p in &mut out {
         p.mute = p.key.as_ref().map_or(Mute::Default, |k| folders.mute_of(k));
+        // Override the saved or folder name only in the list, before disambiguating duplicate names.
+        if let Some(name) = p.key.as_ref().and_then(|key| folders.project_label(key)) {
+            p.name = name.to_owned();
+        }
     }
     mark_twins(&mut out);
     (out, lines)

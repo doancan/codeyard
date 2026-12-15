@@ -37,7 +37,13 @@ impl DatabasePage {
         let action_menu = picker.read(cx).is_action_menu();
         let width = window.viewport_size().width;
         let popup_width = (width - px(16.)).min(px(if action_menu { 320. } else { 420. })).max(px(0.));
-        let position = if action_menu { self.connection_menu_anchor.get().map(|anchor| gpui::point(anchor.right() + px(5.), anchor.top())) } else { None };
+        let position = if let Some((_, position)) = self.action_menu_position.filter(|(id, _)| *id == picker.entity_id()) {
+            Some(position)
+        } else if action_menu {
+            self.connection_menu_anchor.get().map(|anchor| gpui::point(anchor.right() + px(5.), anchor.top()))
+        } else {
+            None
+        };
         let position = position.unwrap_or_else(|| gpui::point((width - popup_width) / 2., window.viewport_size().height / 5.));
         let dismiss = |picker: &Entity<Picker>| {
             let picker = picker.clone();
@@ -77,6 +83,7 @@ impl DatabasePage {
             ToolbarAction::OpenObject => !self.can_pick_database_object(cx),
             ToolbarAction::NewConnectionForm => !self.can_open_database_connection_form(cx),
             ToolbarAction::ToggleCatalog => false,
+            ToolbarAction::SqlActions | ToolbarAction::DataActions => self.sqlite_actions(action, cx).is_empty(),
             ToolbarAction::Open => {
                 self.busy
                     || self.choosing_file
@@ -181,6 +188,8 @@ impl DatabasePage {
             ToolbarAction::SavePostgres => ("postgres-save-profile", t("Save connection…")),
             ToolbarAction::DisconnectPostgres => ("postgres-disconnect", t("Disconnect")),
             ToolbarAction::Run => ("sqlite-run", sql_scope::run_label(self.active_sql().map(|field| field.read(cx)))),
+            ToolbarAction::SqlActions => ("sqlite-sql-actions-menu", t("SQL actions…")),
+            ToolbarAction::DataActions => ("sqlite-data-actions", t("Data actions…")),
             ToolbarAction::RunScript => ("sqlite-run-script", t("Run script")),
             ToolbarAction::Explain => ("sqlite-explain", sql_scope::explain_label(self.active_sql().map(|field| field.read(cx)))),
             ToolbarAction::Format => ("sqlite-format", t("Format SQL")),
@@ -235,13 +244,20 @@ impl DatabasePage {
         let focus = &self.toolbar_focus[action as usize];
         let disabled = self.toolbar_disabled(action, cx);
         let connection_menu = id == "postgres-probe";
-        let menu_open = connection_menu && self.postgres.active_picker().is_some_and(|picker| picker.read(cx).is_action_menu());
+        let menu_open = connection_menu
+            && self
+                .postgres
+                .active_picker()
+                .is_some_and(|picker| self.action_menu_position.is_none_or(|(id, _)| id != picker.entity_id()) && picker.read(cx).is_action_menu());
         let mut semantic = Control::new(t("Database Manager"), id, accesskit::Role::Button, label).focus(focus.clone());
+        if matches!(action, ToolbarAction::SqlActions | ToolbarAction::DataActions) {
+            semantic = semantic.expanded(self.inline_picker.as_ref().is_some_and(|state| state.picker.read(cx).is_action_menu()));
+        }
         if connection_menu {
             semantic = semantic.expanded(menu_open);
         }
         if matches!(action, ToolbarAction::ToggleCatalog) {
-            semantic = semantic.expanded(self.compact_catalog_open).description(if self.compact_catalog_open {
+            semantic = semantic.expanded(self.catalog_visible()).description(if self.catalog_visible() {
                 t("Hide tables and views")
             } else {
                 t("Show tables and views")
@@ -256,9 +272,19 @@ impl DatabasePage {
             semantic = semantic.expanded(row_inspector_open);
         }
         let icon = match action {
-            ToolbarAction::Inspect if row_inspector_open => Some("eye"),
-            ToolbarAction::InspectRow if row_inspector_open => Some("panel-right"),
             ToolbarAction::NewConnectionForm => Some("plus"),
+            ToolbarAction::ToggleCatalog => Some("panel-left"),
+            ToolbarAction::DesignTable => Some("table"),
+            ToolbarAction::Export | ToolbarAction::ExportRemote => Some("cloud-download"),
+            ToolbarAction::AnalyzeResult => Some("gauge"),
+            ToolbarAction::Inspect => Some("eye"),
+            ToolbarAction::InspectRow => Some("panel-right"),
+            ToolbarAction::Run => Some("play"),
+            ToolbarAction::RunScript => Some("file-text"),
+            ToolbarAction::CheckSql => Some("circle-check"),
+            ToolbarAction::Explain => Some("list-tree"),
+            ToolbarAction::SqlActions | ToolbarAction::DataActions => Some("ellipsis"),
+            ToolbarAction::CancelServerQuery | ToolbarAction::Cancel if self.query_cancel.is_some() || self.postgres.running_sql() => Some("square"),
             ToolbarAction::Notebook => Some("book-open"),
             ToolbarAction::SchemaDiagram => Some("list-tree"),
             ToolbarAction::Open if self.catalog.is_some() || self.postgres.connected() => Some("folder-open"),
@@ -269,6 +295,9 @@ impl DatabasePage {
             ToolbarAction::RefreshData | ToolbarAction::RefreshSchema => Some("refresh-cw"),
             ToolbarAction::Filter => Some("list-filter"),
             ToolbarAction::SearchRows => Some("search"),
+            ToolbarAction::Sort => Some("arrow-down"),
+            ToolbarAction::VisibleColumns => Some("sliders"),
+            ToolbarAction::EditData => Some("pencil"),
             ToolbarAction::Structure => Some("list-tree"),
             ToolbarAction::CopyCsv => Some("copy"),
             _ => None,
@@ -277,7 +306,7 @@ impl DatabasePage {
         let object_finder = matches!(action, ToolbarAction::OpenObject);
         let show_finder_label = object_finder && self.workspace_width.get().is_none_or(|width| width >= FINDER_LABEL_MIN_WIDTH);
         let show_connection_label = matches!(action, ToolbarAction::NewConnectionForm) && self.catalog.is_none() && !self.postgres.connected();
-        let icon_only = icon.is_some() && !show_connection_label && !show_finder_label && !matches!(action, ToolbarAction::Filter | ToolbarAction::SearchRows);
+        let icon_only = icon.is_some() && !show_connection_label && !show_finder_label;
         let primary = matches!(action, ToolbarAction::Run)
             && !disabled
             && self.tabs.active().and_then(|tab| tab.state.sql.as_ref()).is_none_or(|sql| sql.parameters.is_none());
@@ -306,6 +335,7 @@ impl DatabasePage {
             .justify_center()
             .gap(px(4.))
             .text_color(c(foreground))
+            .when(matches!(action, ToolbarAction::InspectRow) && row_inspector_open, |button| button.bg(c(p.surface_active)))
             .when(primary, |element| element.bg(c(p.accent)).font_weight(gpui::FontWeight::SEMIBOLD))
             .child(control(semantic))
             .when(connection_menu, |button| {
@@ -325,9 +355,6 @@ impl DatabasePage {
                     .absolute()
                     .size_full(),
                 )
-            })
-            .when(matches!(action, ToolbarAction::ToggleCatalog), |element| {
-                element.child(ui::icon(if self.compact_catalog_open { "chevron-down" } else { "chevron-right" }, 12., foreground))
             })
             .children(icon.map(|name| ui::icon(name, 14., foreground)))
             .when_else(icon_only, |element| element.tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into()), |element| element.child(label))
@@ -360,6 +387,7 @@ impl DatabasePage {
             RelationKind::Table => t("Table"),
             RelationKind::View => t("View"),
         };
+        let tooltip = relation.name.clone();
         let data_id = self.tabs.data_id(relation);
         let selected = data_id.is_some_and(|id| self.tabs.active().is_some_and(|tab| tab.id == id));
         let mut semantic = Control::new(t("Database Manager"), format!("relation-{index}"), accesskit::Role::Button, relation.name.clone())
@@ -385,7 +413,7 @@ impl DatabasePage {
             .items_center()
             .justify_between()
             .gap(px(6.))
-            .pl(px(13.))
+            .pl(px(27.))
             .pr(px(8.))
             .border_l_2()
             .border_color(c(if focused && self.cursor == position { p.accent } else { p.bg }))
@@ -400,12 +428,28 @@ impl DatabasePage {
             })
             .child(control(semantic))
             .child(ui::icon(if relation.kind == RelationKind::Table { "table" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone().into())).into())
             .child(div().flex_1().min_w_0().truncate().child(relation.name.clone()))
             .into_any_element()
     }
 
-    pub(super) fn relation_list(&self, compact: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toggle_sqlite_schema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar.sqlite_collapsed = !self.sidebar.sqlite_collapsed;
+        window.focus(&self.catalog_focus);
+        if !self.sidebar.sqlite_collapsed {
+            self.catalog_scroll.scroll_to_item(self.cursor, ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn relation_list(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.matches.len();
+        let collapsed = self.sidebar.sqlite_collapsed;
+        // SQLite's primary schema identifier is also used to qualify names in SQL.
+        let schema = "main";
+        let disclosure = Control::new(t("Database Manager"), "sqlite-schema-main", accesskit::Role::Button, schema)
+            .expanded(!collapsed)
+            .on_entity(cx.entity().downgrade(), Self::toggle_sqlite_schema);
         let palette = *p;
         div()
             .id("sqlite-catalog")
@@ -414,12 +458,15 @@ impl DatabasePage {
             .flex_col()
             .min_h_0()
             .border_color(c(p.border))
-            .when_else(compact, |element| element.w_full().border_b_1(), |element| desktop_catalog_width(element).h_full().border_r_1())
+            .relative()
+            .h_full()
+            .w(self.catalog_width())
+            .child(self.sidebar_size_probe(cx))
             .flex_none()
             .bg(c(p.surface))
-            .when(!compact, |panel| {
-                panel.child(self.database_connection_tree(p, cx)).child(catalog_heading("sqlite-catalog-heading", t("Tables and views"), p))
-            })
+            .child(self.database_connection_tree(p, cx))
+            .child(self.sidebar_handle(sidebar::Axis::Height, p, cx))
+            .child(catalog_heading("sqlite-catalog-heading", t("Tables and views"), p))
             .child(
                 div()
                     .relative()
@@ -440,10 +487,34 @@ impl DatabasePage {
                 |element| element.child(catalog_empty("sqlite-catalog-empty", self.filter.read(cx).text(), p)),
                 |element| {
                     element.child(
-                        catalog_rows(compact, count, ROW_HEIGHT)
+                        catalog_rows()
                             .track_focus(&self.catalog_focus.clone().tab_stop(true))
+                            .child(
+                                div()
+                                    .id("sqlite-schema-main")
+                                    .debug_selector(|| "sqlite-schema-main".into())
+                                    .relative()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .h(px(ROW_HEIGHT))
+                                    .px(px(8.))
+                                    .gap(px(5.))
+                                    .cursor_pointer()
+                                    .hover(|row| row.bg(c(p.surface_hover)))
+                                    .when(collapsed, |row| row.bg(c(p.surface_active)))
+                                    .child(control(disclosure))
+                                    .child(icon(if collapsed { "chevron-right" } else { "chevron-down" }, 13., p.text_muted))
+                                    .child(icon("database", 13., p.text_muted))
+                                    .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child(schema))
+                                    .child(div().text_color(c(p.text_muted)).text_size(px(text::XS.0)).child(count.to_string()))
+                                    .on_click(cx.listener(|page, _, window, cx| page.toggle_sqlite_schema(window, cx))),
+                            )
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                                 match event.keystroke.key.as_str() {
+                                    "left" if !this.sidebar.sqlite_collapsed => this.toggle_sqlite_schema(window, cx),
+                                    "right" | "down" | "enter" | "space" if this.sidebar.sqlite_collapsed => this.toggle_sqlite_schema(window, cx),
+                                    "up" if this.sidebar.sqlite_collapsed => return,
                                     "up" => this.move_cursor(-1, cx),
                                     "down" => this.move_cursor(1, cx),
                                     "enter" | "space" => this.open_current_relation(window, cx),
@@ -451,23 +522,24 @@ impl DatabasePage {
                                 }
                                 cx.stop_propagation();
                             }))
-                            .child(
-                                uniform_list(
-                                    "sqlite-catalog-rows",
-                                    count,
-                                    cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                                        let focused = this.catalog_focus.is_focused(window);
-                                        range.map(|index| this.relation_row(index, focused, &palette, cx)).collect::<Vec<_>>()
-                                    }),
+                            .when(!collapsed, |tree| {
+                                tree.child(
+                                    uniform_list(
+                                        "sqlite-catalog-rows",
+                                        count,
+                                        cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                            let focused = this.catalog_focus.is_focused(window);
+                                            range.map(|index| this.relation_row(index, focused, &palette, cx)).collect::<Vec<_>>()
+                                        }),
+                                    )
+                                    .track_scroll(self.catalog_scroll.clone())
+                                    .flex_1()
+                                    .min_h_0(),
                                 )
-                                .track_scroll(self.catalog_scroll.clone())
-                                .flex_1()
-                                .min_h_0(),
-                            ),
+                            }),
                     )
                 },
             )
-            .when(compact, |panel| panel.child(self.database_connection_tree(p, cx)))
     }
 }
 
@@ -485,9 +557,8 @@ pub(super) fn catalog_heading(id: &'static str, label: &'static str, p: &Palette
         .child(label)
 }
 
-pub(super) fn catalog_rows(compact: bool, count: usize, row_height: f32) -> gpui::Div {
-    const COMPACT_ROWS: usize = 3;
-    div().flex().flex_col().min_h_0().when_else(compact, |list| list.flex_none().h(px(count.min(COMPACT_ROWS) as f32 * row_height)), |list| list.flex_1())
+pub(super) fn catalog_rows() -> gpui::Div {
+    div().flex().flex_col().min_h_0().flex_1()
 }
 
 pub(super) fn catalog_empty(key: &'static str, search: &str, p: &Palette) -> impl IntoElement {
@@ -504,4 +575,62 @@ pub(super) fn catalog_empty(key: &'static str, search: &str, p: &Palette) -> imp
         .text_color(c(p.text_muted))
         .child(control(Control::text(t("Database Manager"), key, accesskit::Role::Status, label)))
         .child(label)
+}
+
+impl DatabasePage {
+    fn sqlite_actions(&self, menu: ToolbarAction, cx: &App) -> Vec<(ToolbarAction, &'static str)> {
+        use ToolbarAction::*;
+        let actions = match menu {
+            SqlActions => [(Format, t("Format SQL")), (History, t("SQL history…"))],
+            DataActions => [(ImportLocal, t("Import…")), (BuildSelect, t("Open as SQL…"))],
+            _ => return Vec::new(),
+        };
+        actions.into_iter().filter(|(action, _)| !self.toolbar_disabled(*action, cx)).collect()
+    }
+
+    pub(super) fn sqlite_action_menu(&mut self, menu: ToolbarAction, at: Option<gpui::Point<gpui::Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saved_query_picker_open() || self.postgres.connected() {
+            return;
+        }
+        let Some(tab) = self.tabs.active().map(|tab| tab.id) else { return };
+        let revision = self.catalog_revision;
+        let actions = self.sqlite_actions(menu, cx);
+        if actions.is_empty() {
+            return;
+        }
+        let (key, title) = match menu {
+            ToolbarAction::SqlActions => ("sqlite-sql-actions-menu", t("SQL actions…")),
+            ToolbarAction::DataActions => ("sqlite-data-actions", t("Data actions…")),
+            _ => return,
+        };
+        let position = at.or_else(|| crate::a11y_controls::bounds_of(cx, window, "Database Manager", key).map(|bounds| bounds.bottom_left()));
+        let items = actions.iter().map(|(_, label)| PickItem { label: (*label).into(), detail: None, keys: None }).collect();
+        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", None, cx).with_action_menu([actions.len(), 0, 0, 0]));
+        self.action_menu_position = position.map(|point| (picker.entity_id(), point));
+        let subscription = cx.subscribe_in(&picker, window, move |page, picker, event: &PickerEvent, window, cx| {
+            if page.inline_picker.as_ref().is_none_or(|active| &active.picker != picker) {
+                return;
+            }
+            let selected = match event {
+                PickerEvent::Confirm(Pick::Item { index, .. }) => actions.get(*index),
+                PickerEvent::Dismiss => None,
+                _ => return,
+            };
+            page.inline_picker = None;
+            page.action_menu_position = None;
+            window.focus(&page.toolbar_focus[menu as usize]);
+            if let Some(&(action, _)) = selected
+                && !page.postgres.connected()
+                && revision == page.catalog_revision
+                && page.tabs.active().is_some_and(|active| active.id == tab)
+                && !page.toolbar_disabled(action, cx)
+            {
+                action.activate(page, window, cx);
+            }
+            cx.notify();
+        });
+        window.focus(&picker.focus_handle(cx));
+        self.inline_picker = Some(browse::InlinePicker { picker, _subscription: subscription });
+        cx.notify();
+    }
 }

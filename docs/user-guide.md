@@ -2515,12 +2515,17 @@ a folder, closes again and the project you came from is back.
   its `args` go with it.
 - **Find and organise projects.** Click the magnifier or press *Cmd+F* with the list focused. Search by name, path,
   host, group or branch and press Enter to switch. Right-click a project and choose *Pin to the top* to keep it above
-  other projects in its group. Pins are shared with Recent Projects. Choose *Customize* to set the project icon and colour.
+  other projects in its group. Pins are shared with Recent Projects. Choose *Customize* to set the project icon, colour
+  or *Project display name*. The name appears in the list and project search. It is saved separately for each host and
+  folder path. Leave it blank and press Enter to restore the original name. The folder itself keeps its name.
+- **Project terminal.** Right-click a local or connected SSH project and choose *New Terminal*. Codeyard switches
+  to that project and opens a terminal in its folder, using its SSH connection for a remote project.
 - **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
   With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
   The same command is in the list's *…* menu.
 - **Git.** In *Detailed View* the branch appears under the project name. A dot and number show how many files have changed. The arrows
-  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Click the branch to choose another one.
+  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Clicking the branch selects the project.
+  To switch branches, right-click the project and choose *Checkout to…*.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2552,7 +2557,7 @@ a folder, closes again and the project you came from is back.
   exists asks whether to remove it from Recent. *All Recent Projects…* (*Ctrl+R*) opens the project switcher with every
   recent folder. When every recent folder is open, *Recent Projects* is dimmed. From the palette, *Projects: Switch
   Project… (Open Recent)* does the same.
-- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
+- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *New Terminal*, *Checkout to…*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
   the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of the
@@ -2628,20 +2633,27 @@ initially filters the first 1,000. Type part of a name and choose **Search entir
 catalog** for up to 100 visible matches. A longer search narrows the results.
 Enter an exact `schema.object` to open it directly, for example `main.orders`
 in SQLite. Double-quote each identifier containing a dot or a space.
-Choosing an already open object returns to its tab. In a narrow workspace,
-use **Tables and views** to fold the catalog and give the data grid more room.
+Choosing an already open object returns to its tab. Use the **Tables and views**
+button to show or hide the catalog. Hover over a truncated table name to see its full name.
 The workspace header shows the active connection and its current environment.
-In a wide window, the left pane shows saved connections above the active
-database’s objects. Open tables in the right pane and find the preview row count
-below the grid.
+The left pane lists saved connections above the schema tree. Expand a schema
+to browse its tables and views. In SQLite, click **main** to collapse or
+expand the list. Searching the catalog expands it automatically.
+Tables and SQL editors share the top tab strip. Middle-click a closable tab
+to close it. The footer shows the preview row count, visible column count
+and, for queries, elapsed time.
 Use **Search rows…** to find literal text across the table’s searchable columns.
 Search runs before pagination, combines with column filters, and applies to
 table exports. Clear the search field and apply it to restore the full view.
 Use **Columns…** to choose the columns shown in the current data tab.
-Use **Inspect row** to see the selected row as a form or as JSON. JSON identifies
-values that are only available as previews. Choose **Follow foreign key…** to
+Use **Inspect row** below a table or query result to see the selected record
+as a form or as JSON. Select another row to update the inspector. It opens
+on the right in a wide workspace and below the grid in a narrow one.
+Choose **Copy JSON** to copy the record. JSON identifies values that are
+only available as previews. In a table, choose **Follow foreign key…** to
 open a related record in a read-only SQL tab when the required key values are
 available in the loaded row.
+Right-click a table's data grid or choose **Data actions…** to see the available operations.
 On SQLite, PostgreSQL, MySQL and MariaDB, **Open as SQL…** builds a read-only
 query from the chosen columns and the table’s current search, filters and sort order.
 The SQL and preview open in a new tab. **Design table…** drafts `CREATE TABLE`
@@ -2686,10 +2698,19 @@ returns a supported plan. Use Up and Down to select a step, and Left and Right
 to collapse or expand its branch. The selected step shows the estimates the
 database supplied. Choose **Raw plan** to see the original response, then
 **Visual plan** to return to the outline.
+Each SQL editor keeps up to eight successful query previews in memory.
+After a second run, choose a **Result** tab below the editor to revisit a
+preview without running the query or replacing your draft. Hover over a tab
+to see the start of its SQL. With the tabs focused, use Left and Right to
+move between results or Home and End to reach the first or last one.
+Use the close button or Delete to remove the current result while several
+are open. A ninth result drops the oldest preview.
+
 Choose **Run script** to execute up to eight read-only statements from the
 entire draft on SQLite, PostgreSQL, MySQL or MariaDB. Codeyard validates every
-statement before execution. Use **Previous result** and **Next result** to
-inspect each result. Export uses the statement for the displayed result.
+statement before execution. A successful script replaces the result tabs
+with one tab per statement. Running a single statement starts a new group
+after a script. Export uses the statement for the displayed result.
 An invalid statement, execution error or cancellation preserves the previous
 successful result and leaves the draft in place.
 A successful query with zero rows keeps the column headers and export action
@@ -3038,10 +3059,12 @@ structure. Choose **New SQL tab** for an independent draft and result. You can
 keep up to 16 data tabs and 8 SQL tabs per connection. At 8 SQL tabs the **New SQL tab**
 button is dimmed and its tooltip says to close one first.
 
-In a narrow workspace, **Tables and views** folds or reopens the catalog. The
-open list fits up to three rows and scrolls when more are available. A search
-with no matches shows a status below the field. Tab from the disclosure to
-search, and use the arrow keys in the list to reach more objects.
+Drag the sidebar's right edge to change its width. Drag the divider below
+the connections list to make more room for connections or tables. Double-click
+either divider to reset it. You can also focus a divider with Tab and use the
+arrow keys, Home or End. In a narrow workspace the catalog takes the place
+of the document until you choose a table or close the catalog. Use the arrow
+keys in the list to reach more objects.
 
 When you switch SQLite files or leave a saved server connection, Codeyard keeps
 nonblank SQL drafts in memory for that file or saved profile and endpoint.
@@ -3653,7 +3676,7 @@ If the row disappeared, you can remove that change and continue with the others.
 draft is staged. Apply or discard edits before closing their tab or opening
 another database file. The SQL editor continues to run read-only statements.
 
-Choose **Import…** in a writable SQLite table to map a UTF-8 `.csv` or `.jsonl`
+Choose **Data actions… → Import…** in a writable SQLite table to map a UTF-8 `.csv` or `.jsonl`
 file to its columns. Match source fields to destination columns, review a
 sample of the validated rows, and confirm the insert. Matching names are
 mapped initially. Default values and generated columns use SQLite's table
@@ -3694,7 +3717,8 @@ Use JSON Lines for binary SQLite values, which are encoded as base64 in a
 
 Use **Explain query** to see SQLite's estimated plan without executing the
 statement. The plan and query results stay available in the same tab.
-**Format SQL** formats the draft as one undoable edit. **SQL history** holds
+Open **SQL actions…** in the SQLite editor for **Format SQL** and **SQL history**.
+Formatting changes the draft in one undoable edit. The history holds
 the last 50 unique successful queries for the open database in memory. Each entry
 shows the whole statement on one line, with its start and end when it is long, and
 how many lines it has. Pick an entry to open a new SQL tab with that text, then run it when ready.

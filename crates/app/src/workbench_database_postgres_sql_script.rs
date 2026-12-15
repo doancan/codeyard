@@ -1,26 +1,9 @@
 //! Run a complete read-only draft and keep each result tied to its statement.
 
-use super::{Results as EditorResults, *};
+use super::*;
 use crate::workbench::database_glue::sql_parameters::Bindings;
-use crate::workbench::database_glue::sql_results;
 use crate::workbench::database_glue::sql_results::ScriptPhase;
 use futures::channel::oneshot;
-
-pub(in crate::workbench::database_glue::postgres) struct Results {
-    generation: u64,
-    active: usize,
-    previews: Vec<ResultPreview>,
-}
-
-impl Results {
-    pub(super) fn active(&self) -> &ResultPreview {
-        &self.previews[self.active]
-    }
-
-    pub(super) fn active_mut(&mut self) -> &mut ResultPreview {
-        &mut self.previews[self.active]
-    }
-}
 
 pub(super) struct Attempt {
     draft: String,
@@ -105,21 +88,23 @@ impl DatabasePage {
                 } else {
                     match result {
                         Ok(driver::ScriptOutcome::Results(results)) => {
+                            let elapsed = started_at.elapsed();
                             let previews = results
                                 .into_iter()
                                 .zip(attempt.spans)
                                 .map(|(result, span)| ResultPreview {
                                     preview: result.preview,
+                                    elapsed: Some(elapsed),
+                                    scroll: Default::default(),
+                                    cursor: 0,
+                                    row_inspector: None,
                                     widths: ColumnWidths::default(),
                                     mode: SqlMode::Run,
                                     statement: attempt.draft[span].to_owned(),
                                     parameters: result.parameter_names,
                                 })
                                 .collect();
-                            session.install_script_results(owner, id, previews);
-                            if let Some(editor) = session.sql_editor_mut(owner) {
-                                editor.elapsed = Some(started_at.elapsed());
-                            }
+                            session.install_script_results(owner, previews);
                         }
                         Ok(driver::ScriptOutcome::Parameters(names)) => {
                             let active = session.sql_active() && session.sql.field.entity_id() == owner;
@@ -147,52 +132,23 @@ impl DatabasePage {
         .detach();
         cx.notify();
     }
-
-    pub(in crate::workbench::database_glue::postgres) fn postgres_script_selector(
-        &self,
-        session: &Session,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        let editor = &session.sql;
-        let EditorResults::Script(results) = editor.result.as_ref()? else { return None };
-        let owner = editor.field.entity_id();
-        let generation = results.generation;
-        let selection = sql_results::Selection { active: results.active, count: results.previews.len(), enabled: self.document_switch_allowed(cx) };
-        editor.script_controls.render(selection, p, cx, move |page, index, _, cx| {
-            if !page.document_switch_allowed(cx) {
-                return;
-            }
-            let Some(session) = page.postgres.session.as_mut().filter(|session| session.sql_active() && session.sql.field.entity_id() == owner) else {
-                return;
-            };
-            let Some(EditorResults::Script(results)) = &mut session.sql.result else { return };
-            if results.generation == generation && results.active != index && index < results.previews.len() {
-                results.active = index;
-                session.sql.grid.reset();
-                cx.notify();
-            }
-        })
-    }
 }
 
 impl Session {
-    fn install_script_results(&mut self, owner: EntityId, generation: u64, mut previews: Vec<ResultPreview>) {
+    fn install_script_results(&mut self, owner: EntityId, mut previews: Vec<ResultPreview>) {
         let Some(editor) = std::iter::once(&mut self.sql).chain(&mut self.parked_sql).find(|editor| editor.field.entity_id() == owner) else { return };
         for result in &previews {
             self.history.record(&result.statement);
         }
-        if let Some(EditorResults::Script(previous)) = editor.result.as_mut() {
-            for (previous, next) in previous.previews.iter_mut().zip(&mut previews) {
+        if let Some(previous) = editor.result.as_mut().filter(|group| group.is_script()) {
+            for (previous, next) in previous.iter_mut().zip(&mut previews) {
                 if previous.preview.columns == next.preview.columns {
                     next.widths = std::mem::take(&mut previous.widths);
                 }
             }
         }
-        editor.result_revision = editor.result_revision.wrapping_add(1);
-        editor.result = Some(EditorResults::Script(Results { generation, active: 0, previews }));
-        editor.grid.reset();
-        editor.elapsed = None;
+        editor.result = Results::script(previews);
+        editor.reset_result_grid();
         editor.clear_error();
     }
 }

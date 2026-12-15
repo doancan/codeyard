@@ -52,6 +52,7 @@ Save As…	Farklı Kaydet…
 Save All	Tümünü Kaydet
 Revert File	Dosyayı Geri Döndür
 Reopen Closed Editor	Kapatılan Düzenleyiciyi Yeniden Aç
+Close current result	Geçerli sonucu kapat
 Close Editor	Düzenleyiciyi Kapat
 Welcome (no recent folders yet)	Hoş Geldiniz (henüz son klasör yok)
 More…	Diğerleri…
@@ -4484,6 +4485,7 @@ Query results	Sorgu sonuçları
 Table	Tablo
 No tables or views	Tablo veya görünüm yok
 {} rows shown · more available	{} satır gösteriliyor · devamı var
+{} column|{} columns	{} sütun
 {} row|{} rows	{} satır
 {} more columns	{} sütun daha
 Reading SQLite…	SQLite okunuyor…
@@ -4495,6 +4497,8 @@ Show tables and views	Tabloları ve görünümleri göster
 Find tables and views	Tablo ve görünüm ara
 No matching tables or views	Eşleşen tablo veya görünüm yok
 New SQL tab	Yeni SQL sekmesi
+Resize database sidebar	Veritabanı kenar çubuğunu yeniden boyutlandır
+Resize connections list	Bağlantı listesini yeniden boyutlandır
 Resize SQL results	SQL sonuç alanını yeniden boyutlandır
 Run SQL to see results.	Sonuçları görmek için SQL çalıştırın.
 Use one SELECT from a schema-qualified table. Combine WHERE conditions with AND or OR, and use parentheses to group them.	Şema adı belirtilen bir tablodan tek bir SELECT sorgusu çalıştırın. WHERE koşullarını AND veya OR ile birleştirin ve parantezle gruplayın.
@@ -4526,6 +4530,7 @@ Choose a previous query	Önceki bir sorguyu seçin
 Query plan	Sorgu planı
 Explain query	Sorgu planını göster
 Format SQL	SQL biçimlendir
+SQL actions…	SQL işlemleri…
 SQL history…	SQL geçmişi…
 Show results	Sonuçları göster
 Show query plan	Sorgu planına dön
@@ -5419,6 +5424,7 @@ Processing SQL script…	SQL betiği işleniyor…
 Script results	Betik sonuçları
 Previous result	Önceki sonuç
 Next result	Sonraki sonuç
+Result {}	Sonuç {}
 Result {} of {}	Sonuç {} / {}
 Run up to {} read-only SQL statements in a script.	Bir betikte en fazla {} salt okunur SQL komutu çalıştırın.
 Run with parameters	Parametrelerle çalıştır
@@ -6161,6 +6167,8 @@ Folder	Klasör
 Green	Yeşil
 Hide hidden folders	Gizli klasörleri gizle
 Host display name	Sunucunun görünen adı
+Project display name	Projenin görünen adı
+Leave blank to use the default name	Varsayılan adı kullanmak için boş bırakın
 Icon	Simge
 No closed project to reopen.	Yeniden açılacak kapalı proje yok.
 Partially connected	Kısmen bağlı

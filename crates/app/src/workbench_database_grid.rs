@@ -77,7 +77,7 @@ pub(super) fn fitted_width(
     width.ceil().clamp(MIN_WIDTH, MAX_WIDTH)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ColumnWidths {
     columns: Vec<String>,
     custom: Vec<Option<f32>>,
@@ -466,6 +466,48 @@ pub(super) fn value_style(cell: &database::Cell) -> ValueStyle {
         database::Cell::Integer(_) | database::Cell::Real(_) => ValueStyle::Number,
         database::Cell::Text { .. } | database::Cell::Blob { .. } => ValueStyle::Text,
     }
+}
+
+/// A single footer stays outside the scrolling body, even for empty query results.
+pub(super) fn result_bar(id: &'static str, count: String, columns: usize, hint: Option<&str>, p: &Palette) -> gpui::Stateful<gpui::Div> {
+    let columns = tn("{} column", "{} columns", columns, &[]);
+    let summary = format!("{count} · {columns}");
+    let tooltip = match hint {
+        Some(hint) => format!("{summary}\n{}", hint.chars().take(200).collect::<String>()),
+        None => summary.clone(),
+    };
+    div()
+        .id("database-grid-footer")
+        .debug_selector(|| "database-grid-footer".into())
+        .flex()
+        .items_center()
+        .flex_none()
+        .min_w_0()
+        .border_t_1()
+        .border_color(c(p.border))
+        .bg(c(p.surface))
+        .pl(px(10.))
+        .pr(px(6.))
+        .py(px(2.))
+        .gap(px(3.))
+        .text_size(px(ui::text::XS.0))
+        .text_color(c(p.text_muted))
+        .child(
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(control(Control::live_status(t("Database Manager"), id, count)))
+                .child(summary)
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone().into())).into()),
+        )
+}
+
+pub(super) fn result_strip(tabs: gpui::Stateful<gpui::Div>, p: &Palette) -> gpui::Div {
+    div().flex().flex_none().items_center().min_w_0().px(px(6.)).py(px(2.)).bg(c(p.surface)).border_b_1().border_color(c(p.border)).child(tabs)
 }
 
 pub(super) struct ResultCount {

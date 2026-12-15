@@ -98,10 +98,6 @@ impl DatabasePage {
                     .py(px(2.))
                     .child(self.button(ToolbarAction::RefreshData, p, cx))
                     .child(self.button(ToolbarAction::Structure, p, cx))
-                    .when(
-                        matches!(self.tabs.active().map(|tab| &tab.kind), Some(TabKind::Data(relation)) if relation.kind == database::RelationKind::Table),
-                        |row| row.child(self.button(ToolbarAction::ImportLocal, p, cx)),
-                    )
                     .when(self.sqlite_edit_target().is_some() && !state.edit.as_ref().is_some_and(|editor| editor.armed || editor.outcome_unknown), |row| {
                         row.child(self.button(ToolbarAction::EditData, p, cx))
                     })
@@ -117,7 +113,7 @@ impl DatabasePage {
                     )
                     .child(self.button(ToolbarAction::SearchRows, p, cx))
                     .child(self.button(ToolbarAction::VisibleColumns, p, cx))
-                    .child(self.button(ToolbarAction::BuildSelect, p, cx))
+                    .child(self.button(ToolbarAction::DataActions, p, cx))
                     .child(self.button(ToolbarAction::Sort, p, cx))
                     .child(self.button(ToolbarAction::Filter, p, cx)),
             )

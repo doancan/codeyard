@@ -617,6 +617,7 @@ Close a data tab before opening another table or view.
 Close a data tab before opening another.	
 Close a terminal first: at most {} can be open.	
 Close all projects on {}?	
+Close current result	
 Close details	
 Close inspector	
 Close schema comparison	
@@ -2209,6 +2210,7 @@ Launch Profile…
 Launch configuration	
 Layer {}	
 Learn	
+Leave blank to use the default name	
 Leave out animations: the blinking cursor, spinners and sliding panels (auto: follow the system setting)	
 Left is writable	
 Left ↔ Right	
@@ -3062,6 +3064,7 @@ Profiles: Duplicate Current…
 Profiles: Rename…	
 Profiles: Switch…	
 Progress	
+Project display name	
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
 Project name	
 Project settings that start programs	
@@ -3453,6 +3456,8 @@ Reset to default
 Reset to {0} ({1}); the branch was at {2}	
 Resize SQL results	
 Resize column {}	
+Resize connections list	
+Resize database sidebar	
 Resolve Conflicts	
 Resolve the file conflict before debugging.	
 Resolved {} conflict|Resolved {} conflicts	
@@ -3491,6 +3496,7 @@ Restricted Mode
 Restricted Mode keeps these off until you trust it:	
 Restricted Mode: tasks, debugging, and the project's terminal shell and language servers are switched off until you trust this folder. Click to manage trust.	
 Result	
+Result {}	
 Result {} of {}	
 Results	
 Results from previous SQL	
@@ -3646,6 +3652,7 @@ SQL DEFAULT
 SQL INSERT statements	
 SQL NULL	
 SQL NULL for {}	
+SQL actions…	
 SQL changed. Run it again to review its parameters.	
 SQL completion is using a partial catalog.	
 SQL draft formatted.	
@@ -5702,6 +5709,7 @@ your words
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	
+{} column|{} columns	
 {} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	
 {} command|{} commands	
