@@ -34,6 +34,7 @@ pub(super) struct Listing {
 
 #[derive(Default)]
 pub(super) struct MarketState {
+    pub(super) show_registries: bool,
     pub(super) search: Option<Entity<TextField>>,
     pub(super) catalog: Option<Arc<Catalog>>,
     pub(super) listings: Arc<Vec<Listing>>,
@@ -89,6 +90,12 @@ pub(super) fn page_release<'a>(v: &'a Verified, id: &ExtId, entry: &'a Entry) ->
 }
 
 impl Workbench {
+    pub(super) fn toggle_registry_status(&mut self, cx: &mut Context<Self>) {
+        let market = &mut self.cfg.exts.market;
+        market.show_registries = !market.show_registries;
+        cx.notify();
+    }
+
     /// The Extensions toolbar refreshes the list on screen. Installed badges also follow lock-file changes.
     pub(super) fn refresh_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_extension_list();

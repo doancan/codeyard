@@ -6198,3 +6198,7 @@ Projects: Detailed View	Projeler: Detaylı Görünüm
 Projects: Toggle Icons Only	Projeler: Yalnızca Simgeler Görünümünü Aç/Kapat
 Signed index {0} expired on {1}	İmzalı {0} numaralı dizinin süresi {1} tarihinde doldu
 Signed index {0} expires on {1}	İmzalı {0} numaralı dizinin süresi {1} tarihinde dolacak
+Registry status	Kayıt deposu durumu
+Hide registry status	Kayıt deposu durumunu gizle
+Signing key expired on {}	İmzalama anahtarının süresi {} tarihinde doldu
+Signing key expires on {}	İmzalama anahtarının süresi {} tarihinde dolacak

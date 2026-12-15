@@ -6,6 +6,29 @@ fn snapshot(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Snapshot {
     wb.update_in(cx, |wb, window, cx| wb.a11y_snapshot(window, cx))
 }
 
+#[gpui::test]
+fn registry_details_toggle_without_fetching_or_changing_results(cx: &mut TestAppContext) {
+    let root = dir("registry-details");
+    let (_registry, fetch) = registry(&root, "details", crate::ext_registry::now());
+    let (wb, cx) = setup(cx, &root.join("cfg"));
+    open_market(&wb, cx);
+    let requests = fetch.count();
+    let before = snapshot(&wb, cx);
+    assert_eq!(before.exts.as_ref().unwrap().registries.as_deref(), Some(""));
+    act(&wb, cx, &before, EXT_REGISTRIES, Action::Click);
+    cx.update(|window, cx| window.draw(cx).clear());
+    let expanded = snapshot(&wb, cx);
+    let tree = accesskit_consumer::Tree::new(expanded.to_tree(), true);
+    let node = find(tree.state().root(), &|n| n.role() == Role::Label && n.label().is_some_and(|text| text.contains("Signed index"))).unwrap();
+    let info = node.label().unwrap();
+    assert!(info.contains("details · 3 extensions") && info.contains("Signed index") && info.contains("Signing key expires"), "{info}");
+    act(&wb, cx, &expanded, EXT_REGISTRIES, Action::Click);
+    let after = snapshot(&wb, cx);
+    assert_eq!(after.exts.as_ref().unwrap().registries.as_deref(), Some(""));
+    assert_eq!(after.exts.as_ref().unwrap().keys, before.exts.as_ref().unwrap().keys);
+    assert_eq!(fetch.count(), requests);
+}
+
 /// A failed registry remains discoverable to assistive technology without hiding healthy results.
 #[gpui::test]
 fn partial_market_errors_are_announced_with_the_available_results(cx: &mut TestAppContext) {

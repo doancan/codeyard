@@ -1196,6 +1196,10 @@ you confirm its address), its versions with their dates and status (withdrawn, r
 permissions in plain words, who publishes it and how often it was downloaded, updates included. There are no ratings.
 *Install* opens the same consent sheet as above.
 
+Open *Registry status* in Market to see each verified registry's extension count, signed index version,
+index expiry and signing key expiry in UTC. The panel uses the current catalogue. Use the Extensions
+toolbar's refresh button to request new indexes. Errors stay visible even when the panel is closed.
+
 Codeyard asks a registry nothing until you install from it or open the Market. After that it fetches the registry's
 whole list at most once a day, unless you explicitly refresh it. The same file is used for everyone, so the registry never learns what you have installed.
 The Extensions toolbar's Refresh button refreshes the current tab. In the Market it retries failed registries and checks for new releases, keeping your search.

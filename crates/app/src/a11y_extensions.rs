@@ -12,6 +12,8 @@ pub(crate) struct ExtSnap {
     pub query: String,
     pub status: String,
     pub error: bool,
+    /// Present when a verified registry is available. Empty while collapsed.
+    registries: Option<String>,
     pub list: ListSnap,
     /// What each row is (an extension id, with its registry in the Market), so an action on a row that moved does
     /// nothing.
@@ -82,7 +84,26 @@ pub(super) fn append_tree(view: &ExtSnap, nodes: &mut Vec<(NodeId, Node)>) {
     }
     nodes.push((EXT_LIST, list));
 
-    group.set_children(vec![EXT_TABS, EXT_SEARCH, EXT_STATUS, EXT_LIST]);
+    let mut children = vec![EXT_TABS, EXT_SEARCH, EXT_STATUS];
+    if let Some(details) = &view.registries {
+        let mut toggle = Node::new(Role::Button);
+        toggle.set_label(if details.is_empty() { t("Registry status") } else { t("Hide registry status") });
+        toggle.set_expanded(!details.is_empty());
+        toggle.add_action(Action::Click);
+        if let Some(b) = view.controls.get(4).copied().flatten() {
+            toggle.set_bounds(b);
+        }
+        nodes.push((EXT_REGISTRIES, toggle));
+        children.push(EXT_REGISTRIES);
+        if !details.is_empty() {
+            let mut info = Node::new(Role::Label);
+            info.set_label(details.clone());
+            nodes.push((EXT_REGISTRY_DETAILS, info));
+            children.push(EXT_REGISTRY_DETAILS);
+        }
+    }
+    children.push(EXT_LIST);
+    group.set_children(children);
     nodes.push((EXT, group));
 }
 
@@ -136,8 +157,26 @@ impl Workbench {
             }
             let frames = self.a11y_part_frames(Part::Market, rows.len(), window);
             let list = ListSnap { rows, rows_total: m.results.len(), selected: (!m.results.is_empty()).then_some(m.cursor), frames, bounds: None };
-            let controls = self.a11y_part_frames(|k| Part::ExtControl(k as u8), 4, window);
-            return Some(ExtSnap { market, search_label: t("Search the Market").into(), query, status, error, list, keys, search_focused, controls });
+            let controls = self.a11y_part_frames(|k| Part::ExtControl(k as u8), 5, window);
+            let registries = (!m.listings.is_empty()).then(|| {
+                if m.show_registries {
+                    super::market_view_glue::registry_details(m).into_iter().map(|(s, _)| s).collect::<Vec<_>>().join("\n")
+                } else {
+                    String::new()
+                }
+            });
+            return Some(ExtSnap {
+                market,
+                search_label: t("Search the Market").into(),
+                query,
+                status,
+                error,
+                registries,
+                list,
+                keys,
+                search_focused,
+                controls,
+            });
         }
         let visible = self.visible_extensions(cx);
         let (status, error) = match &s.error {
@@ -164,7 +203,18 @@ impl Workbench {
         let frames = self.a11y_part_frames(Part::Extension, visible.len().min(MAX_OPTIONS), window);
         let list = ListSnap { rows, rows_total: visible.len(), selected, frames, bounds: None };
         let controls = self.a11y_part_frames(|k| Part::ExtControl(k as u8), 4, window);
-        Some(ExtSnap { market, search_label: t("Search installed extensions").into(), query, status, error, list, keys, search_focused, controls })
+        Some(ExtSnap {
+            market,
+            search_label: t("Search installed extensions").into(),
+            query,
+            status,
+            error,
+            registries: None,
+            list,
+            keys,
+            search_focused,
+            controls,
+        })
     }
 
     /// Where the first `count` rows of a list the workbench draws (`part(i)` for row `i`) were laid out in `window`.
@@ -208,7 +258,8 @@ impl Workbench {
 
     pub(super) fn a11y_ext_action(&mut self, req: &ActionRequest, last: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = req.target_node;
-        let ours = [EXT, EXT_TABS, EXT_TAB_INSTALLED, EXT_TAB_MARKET, EXT_SEARCH, EXT_STATUS, EXT_LIST, EXT_PAGE, EXT_PAGE_INSTALL].contains(&id)
+        let ours = [EXT, EXT_TABS, EXT_TAB_INSTALLED, EXT_TAB_MARKET, EXT_SEARCH, EXT_STATUS, EXT_LIST, EXT_PAGE, EXT_PAGE_INSTALL, EXT_REGISTRIES]
+            .contains(&id)
             || (EXT_ROW..EXT_ROW + BLOCK).contains(&id.0)
             || (EXT_PAGE_LINE..EXT_PAGE_LINE + BLOCK).contains(&id.0);
         if !ours {
@@ -227,6 +278,9 @@ impl Workbench {
             _ if last.exts.is_none() || !self.view_shown(Panel::Extensions) => {}
             (Action::Click, EXT_TAB_INSTALLED) => self.set_extensions_tab(ExtTab::Installed, window, cx),
             (Action::Click, EXT_TAB_MARKET) => self.set_extensions_tab(ExtTab::Market, window, cx),
+            (Action::Click, EXT_REGISTRIES) if self.cfg.exts.tab == ExtTab::Market && !self.cfg.exts.market.listings.is_empty() => {
+                self.toggle_registry_status(cx);
+            }
             (Action::Focus, EXT_SEARCH) => {
                 let s = &self.cfg.exts;
                 if let Some(f) = if s.tab == ExtTab::Market { s.market.search.clone() } else { s.filter.clone() } {
