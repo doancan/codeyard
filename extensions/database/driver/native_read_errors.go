@@ -24,7 +24,7 @@ type nativeTLSSetupError struct{ error }
 
 func nativeReadOperation(operation string) bool {
 	switch operation {
-	case "verify-profile", "query", "explain", "objects", "open-object", "sql-catalog", nativeQueryScriptOperation:
+	case "verify-profile", "query", "explain", "objects", "lookup-object", "search-objects", "open-object", "sql-catalog", "session-activity", nativePostgresSessionActivity, nativeQueryScriptOperation, diagnoseQuery:
 		return true
 	default:
 		return false

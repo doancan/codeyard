@@ -144,7 +144,83 @@ impl std::fmt::Debug for ReviewedEdits {
     }
 }
 
+/// Current state of the first stale change in a rolled-back batch.
+#[derive(Debug, PartialEq)]
+pub struct EditConflict {
+    pub change_index: usize,
+    pub current: ConflictRow,
+}
+
+/// Only a complete row with the original key can supply a new edit guard.
+#[derive(Debug, PartialEq)]
+pub enum ConflictRow {
+    Present(BTreeMap<String, EditValue>),
+    Missing,
+    Unavailable,
+}
+
 impl ReviewedEdits {
+    /// Re-read the guarded columns by primary key after an optimistic write conflict.
+    ///
+    /// # Errors
+    /// Returns an error if the reviewed file or schema changed or SQLite cannot read it.
+    pub fn first_conflict(&self) -> Result<Option<EditConflict>, EditError> {
+        let mut connection = self.file.connect(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let transaction = connection.transaction()?;
+        if read_schema(&transaction, &self.relation)? != self.schema {
+            return Err(EditError::ChangedSchema);
+        }
+        for (change_index, (statement, expected)) in self.statements.iter().zip(&self.originals).enumerate() {
+            let Some(guard) = &statement.guard else { continue };
+            let mut query = transaction.prepare(guard)?;
+            let names = query.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>();
+            let mut rows = query.query(params_from_iter(&statement.guard_args))?;
+            let current = if let Some(row) = rows.next()? {
+                let mut matches = true;
+                for (index, value) in expected.iter().enumerate() {
+                    matches &= value.matches(row.get_ref(index)?);
+                }
+                if matches {
+                    continue;
+                }
+                let mut values = BTreeMap::new();
+                let mut bytes = 0;
+                for (index, name) in names.iter().enumerate() {
+                    let raw = row.get_ref(index)?;
+                    let value = match raw {
+                        ValueRef::Null => EditValue::Null,
+                        ValueRef::Integer(value) => EditValue::Integer(value),
+                        ValueRef::Real(value) if value.is_finite() => EditValue::Real(value),
+                        ValueRef::Text(text) if text.len() <= VALUE_LIMIT => {
+                            let Ok(text) = std::str::from_utf8(text) else { break };
+                            EditValue::Text(text.to_owned())
+                        }
+                        ValueRef::Blob(bytes) if bytes.len() <= VALUE_LIMIT => EditValue::Blob(bytes.to_vec()),
+                        _ => break,
+                    };
+                    bytes += value.checked_size()?;
+                    if bytes > BATCH_BYTE_LIMIT {
+                        break;
+                    }
+                    values.insert(name.clone(), value);
+                }
+                if values.len() == names.len()
+                    && self.schema.key.iter().zip(&statement.guard_args).all(|(index, key)| values.get(&self.schema.columns[*index].name) == Some(key))
+                {
+                    ConflictRow::Present(values)
+                } else {
+                    ConflictRow::Unavailable
+                }
+            } else {
+                ConflictRow::Missing
+            };
+            self.file.verify()?;
+            return Ok(Some(EditConflict { change_index, current }));
+        }
+        self.file.verify()?;
+        Ok(None)
+    }
+
     /// Statements and their arguments in application order.
     pub fn statements(&self) -> &[ReviewedStatement] {
         &self.statements

@@ -19,6 +19,7 @@ impl DatabasePage {
             FieldEvent::Changed if this.active_sql() == Some(field) => {
                 if let Some(tab_id) = this.tabs.active().map(|tab| tab.id) {
                     this.clear_sqlite_tab_parameters(tab_id);
+                    this.clear_sql_check(field.entity_id(), cx);
                 }
             }
             _ => {}
@@ -39,6 +40,7 @@ impl DatabasePage {
 
     pub(super) fn install_sqlite_catalog(&mut self, catalog: Catalog, window: &mut Window, cx: &mut Context<Self>) {
         self.postgres.stop(cx);
+        self.sql_check = None;
         let same_file = self.catalog.as_ref().is_some_and(|previous| previous.identity == catalog.identity);
         let same_path = self.catalog.as_ref().is_some_and(|previous| previous.path == catalog.path);
         let drafts = if same_file { None } else { self.sqlite_drafts.take(&catalog.identity) };

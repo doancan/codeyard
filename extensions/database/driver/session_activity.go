@@ -11,12 +11,16 @@ import (
 
 const sessionActivityLimit = 100
 
-const postgresSessionActivity = `SELECT
+const nativePostgresSessionActivity = "native-postgres-session-activity"
+
+const postgresActivityColumns = `SELECT
     a.pid AS "Session ID", a.state AS "State",
     CASE WHEN a.state_change IS NOT NULL THEN
       GREATEST(0, floor(EXTRACT(EPOCH FROM (pg_catalog.statement_timestamp() - a.state_change))))::bigint
     END AS "State age (s)",
-    CASE WHEN a.wait_event IS NOT NULL THEN a.wait_event_type || ': ' || a.wait_event END AS "Wait / stage"
+    CASE WHEN a.wait_event IS NOT NULL THEN a.wait_event_type || ': ' || a.wait_event END AS "Wait / stage"`
+
+const postgresActivitySource = `
   FROM pg_catalog.pg_stat_activity AS a
   WHERE a.datid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
     AND a.usesysid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = SESSION_USER)
@@ -28,6 +32,15 @@ const postgresSessionActivity = `SELECT
       ELSE 2
     END, a.state_change ASC NULLS LAST, a.pid`
 
+// Limit blockers to the same database and login as the waiting client.
+const postgresActivityBlockers = `, CASE WHEN a.wait_event_type = 'Lock' THEN (
+    SELECT pg_catalog.string_agg(b.pid::text, ', ' ORDER BY b.pid)
+    FROM (SELECT DISTINCT pg_catalog.unnest(pg_catalog.pg_blocking_pids(a.pid)) AS pid) AS locks
+    JOIN pg_catalog.pg_stat_activity AS b ON b.pid = locks.pid
+    WHERE b.datid = a.datid AND b.usesysid = a.usesysid
+      AND b.backend_type = 'client backend'
+  ) END AS "Blocking sessions"`
+
 // PROCESSLIST identifies sessions by login username, not the grant account's host pattern.
 // Only the four displayed fields are projected and the schema names below are fixed.
 const mysqlSessionActivity = "SELECT p.ID AS `Session ID`, p.COMMAND AS `State`, " +
@@ -37,7 +50,7 @@ const mysqlSessionActivity = "SELECT p.ID AS `Session ID`, p.COMMAND AS `State`,
 	"AND CAST(p.DB AS BINARY) = CAST(DATABASE() AS BINARY) " +
 	"ORDER BY (p.COMMAND = 'Sleep') ASC, p.TIME DESC, p.ID"
 
-func readSessionActivity(ctx context.Context, db *sql.DB, config source) (*grid, error) {
+func readSessionActivity(ctx context.Context, db *sql.DB, config source, operation string) (*grid, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout("session-activity"))
 	defer cancel()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -47,7 +60,11 @@ func readSessionActivity(ctx context.Context, db *sql.DB, config source) (*grid,
 	defer tx.Rollback()
 	limit := fmt.Sprintf(" LIMIT %d", sessionActivityLimit+1)
 	if config.Engine == "postgres" {
-		return readGrid(ctx, tx, sessionActivityLimit, postgresSessionActivity+limit)
+		columns := postgresActivityColumns
+		if operation == nativePostgresSessionActivity {
+			columns += postgresActivityBlockers
+		}
+		return readGrid(ctx, tx, sessionActivityLimit, columns+postgresActivitySource+limit)
 	}
 
 	var performanceSchema bool

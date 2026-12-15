@@ -88,6 +88,8 @@ mod schema_compare_model;
 mod schema_migration_preview;
 #[path = "workbench_database_postgres_schema_refresh.rs"]
 mod schema_refresh;
+#[path = "workbench_database_postgres_session_activity.rs"]
+mod session_activity;
 #[path = "workbench_database_postgres_sqlserver_plan.rs"]
 mod sqlserver_plan;
 #[path = "workbench_database_postgres_status.rs"]
@@ -273,6 +275,7 @@ enum WorkKind {
     Reading,
     RefreshingSchema,
     ReadingStructure,
+    ReadingSessionActivity,
     ComparingStructure,
     ChoosingSchemaTarget,
     ReadingSchemaNames,
@@ -393,6 +396,14 @@ impl PostgresPreview {
 
     pub(super) fn schema_diagram_owner(&self) -> Option<gpui::EntityId> {
         self.session.as_ref().filter(|session| session.endpoint.engine.supports_full_workspace()).map(workspace::Session::connection_id)
+    }
+
+    fn diagram_table(&self, schema: &str, name: &str) -> Option<&driver::RemoteRelation> {
+        self.session.as_ref()?.catalog.relations.iter().find(|relation| relation.kind == "table" && relation.schema == schema && relation.name == name)
+    }
+
+    pub(super) fn has_diagram_table(&self, schema: &str, name: &str) -> bool {
+        self.diagram_table(schema, name).is_some()
     }
 
     pub(super) fn schema_diagram_task(
@@ -1162,6 +1173,7 @@ impl DatabasePage {
                         session.entered_saved_password = entered_saved_password;
                         page.postgres.replace_sql_drafts(&mut session, window, cx);
                         window.focus(&session.focus_handle(cx));
+                        page.sql_check = None;
                         page.postgres.session = Some(session);
                         drop(lease);
                         page.load_postgres_completion(cx);
@@ -1211,19 +1223,32 @@ impl DatabasePage {
             return;
         }
         self.postgres.stop(cx);
+        self.sql_check = None;
         self.saved_query_notice = None;
         window.focus(&self.toolbar_focus[ToolbarAction::ProbePostgres as usize]);
         cx.notify();
     }
 
+    pub(super) fn open_diagram_postgres_table(&mut self, schema: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(relation) = self.postgres.diagram_table(schema, name).cloned() {
+            self.open_postgres_relation(relation, window, cx);
+            if let Some(focus) = self.postgres_focus(cx) {
+                window.focus(&focus);
+            }
+        }
+    }
+
     fn open_postgres_relation(&mut self, relation: driver::RemoteRelation, window: &mut Window, cx: &mut Context<Self>) {
+        if self.postgres.session.as_ref().is_some_and(|session| session.catalog.relations.contains(&relation)) {
+            self.open_visible_postgres_relation(relation, window, cx);
+        }
+    }
+
+    fn open_visible_postgres_relation(&mut self, relation: driver::RemoteRelation, window: &mut Window, cx: &mut Context<Self>) {
         if !self.document_switch_allowed(cx) {
             return;
         }
         let Some(session) = self.postgres.session.as_mut() else { return };
-        if !session.catalog.relations.contains(&relation) {
-            return;
-        }
         if !session.open_data(relation.clone(), cx) {
             self.postgres.notice = Some(Notice::DataTabLimit);
             cx.notify();
@@ -1368,6 +1393,9 @@ impl DatabasePage {
     }
 
     pub(super) fn postgres_focus(&self, cx: &App) -> Option<FocusHandle> {
+        if let Some(report) = self.postgres.session.as_ref().and_then(|session| session.activity.as_ref()) {
+            return Some(report.close.clone());
+        }
         if let Some(report) = &self.postgres.data_report {
             return Some(report.focus_handle());
         }

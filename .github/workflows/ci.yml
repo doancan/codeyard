@@ -299,6 +299,7 @@ jobs:
           PY
           )
           for scenario in \
+            scheduled_backup_failure_survives_reopening_in_recovery_history \
             bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselected \
             recovery_jobs_menu_creates_queues_and_reports_a_backup \
             recovery_scheduler_publishes_verified_sqlite_without_opening_database_manager \

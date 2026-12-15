@@ -114,6 +114,21 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     assert!(cx.debug_bounds("sqlite-cell-0-1").is_some());
     click(cx, "sqlite-inspect-row");
     assert!(cx.debug_bounds("database-row-inspector").is_some());
+    let inspected = |cx: &mut gpui::VisualTestContext| {
+        workbench.update_in(cx, |workbench, window, cx| {
+            let tree = workbench.a11y_snapshot(window, cx).to_tree();
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| node.description() == Some("Shown in row inspector"))
+                .filter_map(|(_, node)| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(inspected(cx), ["Select row 1"]);
+    click(cx, "sqlite-cell-1-1");
+    assert_eq!(inspected(cx), ["Select row 2"]);
+    click(cx, "sqlite-cell-0-1");
+    assert_eq!(inspected(cx), ["Select row 1"]);
     click(cx, "database-row-json");
     click(cx, "database-row-copy");
     page.update_in(cx, |_, _, cx| {
@@ -121,6 +136,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         assert_eq!(serde_json::from_str::<serde_json::Value>(&clipboard).unwrap(), serde_json::json!({"id": 1, "code": "alpha"}));
     });
     click(cx, "database-row-close");
+    assert!(inspected(cx).is_empty());
     assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().row_inspector.is_none()));
     click(cx, "sqlite-browse-filter");
     choose(cx, "code");
@@ -137,7 +153,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
 
     let suffix = " FROM accounts AS sample ORDER BY id";
     let cell = |value: &str| Cell::Text { value: value.into(), complete: true };
-    for (width, height) in [(660., 780.), (900., 600.), (1280., 800.)] {
+    for (width, height) in [(660., 780.), (900., 600.), (1280., 800.), (1920., 1080.), (3840., 2160.)] {
         cx.simulate_resize(gpui::size(px(width), px(height)));
         cx.run_until_parked();
         if width == 660. {
@@ -160,6 +176,16 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         } else {
             assert_eq!(catalog_disclosure(cx), None);
             assert!(cx.debug_bounds("sqlite-catalog").is_some());
+        }
+        if width >= 1920. {
+            click(cx, "sqlite-inspect-row");
+            click(cx, "database-row-json");
+            let panel = cx.debug_bounds("database-row-inspector").expect("row details");
+            let grid = cx.debug_bounds("sqlite-grid-scroll").expect("table next to details");
+            assert!(panel.size.width > px(400.) && panel.size.width <= px(600.));
+            assert!(grid.right() <= panel.left() + px(1.) && grid.size.width >= panel.size.width * 2., "grid {grid:?}, panel {panel:?}");
+            eprintln!("{width}×{height}: row detail width {:?}, table width {:?}", panel.size.width, grid.size.width);
+            click(cx, "database-row-close");
         }
         let filter_summary = cx.debug_bounds("sqlite-browse-summary").expect("filter summary");
         assert!(filter_summary.size.height <= px(60.), "filter and its clear button must leave space for rows at {width} px");
@@ -190,6 +216,15 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
             assert_eq!(output.snapshot.preview.rows, ["alpha", "beta", "gamma"].map(|value| vec![cell(value)]));
         });
         assert!(cx.debug_bounds("sqlite-grid-scroll").is_some());
+        if width >= 1920. {
+            let catalog = cx.debug_bounds("sqlite-catalog").expect("catalog");
+            let editor = cx.debug_bounds("sqlite-sql-editor").expect("SQL editor");
+            let results = cx.debug_bounds("sqlite-grid-scroll").expect("result grid");
+            assert!(catalog.size.width > px(250.) && catalog.size.width <= px(360.));
+            assert!(editor.size.height >= px(if height == 1080. { 230. } else { 500. }));
+            assert!(catalog.right() <= editor.left() && editor.bottom() <= results.top());
+            eprintln!("{width}×{height}: catalog {:?}, editor {:?}, result grid {:?}", catalog.size, editor.size, results.size);
+        }
         if width == 660. {
             let selected = "SELECT 'picked' AS selected_scope;";
             let other = format!("{selected} SELECT 'ignored' AS different_scope;");

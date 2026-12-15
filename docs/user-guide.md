@@ -2615,7 +2615,12 @@ Open **Database Manager** from the left activity bar or the command palette, the
 choose **Open local SQLite…**. Search the catalog to open a table or view in a
 data tab. **Open database object…** (Cmd+Shift+O on macOS, Ctrl+Shift+O on
 Windows and Linux) searches the active connection by object name, schema, or
-kind. Choosing an already open object returns to its tab. In a narrow workspace,
+kind. When the tree contains more than 1,000 tables and views, the picker
+initially filters the first 1,000. Type part of a name and choose **Search entire
+catalog** for up to 100 visible matches. A longer search narrows the results.
+Enter an exact `schema.object` to open it directly, for example `main.orders`
+in SQLite. Double-quote each identifier containing a dot or a space.
+Choosing an already open object returns to its tab. In a narrow workspace,
 use **Tables and views** to fold the catalog and give the data grid more room.
 The workspace header shows the active connection and its current environment.
 In a wide window, the left pane shows saved connections above the active
@@ -2636,7 +2641,11 @@ SQL for the connected database. Enter the table and column names, then choose
 column types and key constraints to update the DDL preview.
 **Schema ER diagram** lists tables in the active schema on SQLite, PostgreSQL,
 MySQL and MariaDB. Search for a table and select a relationship to inspect the
-other table’s columns and foreign keys.
+other table’s columns and foreign keys. **Open table data** opens that table’s rows.
+On PostgreSQL, MySQL and MariaDB, **Compare table schema…** compares the selected
+table with its namesake in a schema on another saved connection for the same engine.
+Choose the target connection and schema, then **Preview migration SQL** to inspect
+supported changes for that table.
 **Analyze results…** groups loaded rows by a column and charts each group’s
 count. It can compare loaded table, view and SQL results with the same columns in the same order.
 The comparison counts duplicate rows and identifies rows skipped because of
@@ -2646,13 +2655,24 @@ one statement per SQL cell against the active connection. **Save notebook as…*
 saves the cell text in a Codeyard `.sqlbook` file. Reopening a notebook restores
 its cells, and each query can be run again when connected.
 In data tabs, a pencil marks a staged update and a minus marks a pending row
-deletion. **Review changes** shows the batch before you apply it.
+deletion. **Review changes** shows the batch before you apply it. In a SQLite
+data tab, you can visit **Structure** and another SQL tab, then return to review
+the same pending edits.
 Tab and Shift+Tab move between controls. Enter or Space activates the focused
 toolbar button. Use **New SQL tab** to keep independent drafts and results. Use
 **Run statement** or Cmd+Enter on macOS and Ctrl+Enter on Windows and Linux to
 run the read-only statement at the cursor. With an explicit selection, the
 button changes to **Run selection** and the same shortcut runs that selection.
 Select a single statement if Codeyard cannot determine its boundaries.
+On SQLite and PostgreSQL, **Check SQL** prepares the selected statement or the
+statement at the cursor without running it. The editor keeps your draft, result
+grid and query history. Use Tab to reach **Check SQL** and Enter or Space to
+activate it. If the engine identifies an error position, **Go to issue** moves
+the caret to its line and column. **Dismiss** returns focus to the editor.
+SQLite checks a single read-only statement that returns columns. PostgreSQL
+checks a single read-only SELECT or WITH statement. For named parameters such
+as `{{customer}}`, the check does not request values. If PostgreSQL cannot
+infer a parameter's type, add a cast such as `{{customer}}::integer`.
 **Explain query** opens an expandable operator outline when the database
 returns a supported plan. Use Up and Down to select a step, and Left and Right
 to collapse or expand its branch. The selected step shows the estimates the
@@ -2721,7 +2741,10 @@ is copied and the status says to use CSV or TSV, where a clipped value ends with
 The SQL editor suggests tables and columns from the active file or connection. Suggestions
 appear as you type. Press Ctrl+Space to show them on demand, use Up or Down to change the
 selection, and press Tab or Enter to insert it. Assistive technology can read the **SQL suggestions**
-list and activate a specific option. Escape or leaving the editor dismisses the list. Choose
+list and activate a specific option. For a predicate such as `WHERE price = NULL`,
+place the caret on the operator or `NULL` and press Ctrl+Space to choose **Use IS
+NULL to test for a missing value**. Undo restores the original predicate.
+Escape or leaving the editor dismisses the list. Choose
 **Refresh schema** after modifying the database from another client to update the
 catalog and SQL suggestions while keeping the current SQL drafts. Use
 **Settings → Modules → Database Manager** to enable or disable the module.
@@ -2742,6 +2765,13 @@ bundle of up to 32 KiB. The default query action uses a read-only connection.
 The connected workspace shows the direct or SSH route and whether TLS used
 the system trust store or a custom CA. Hover over the connection name to
 read the full route if the window is narrow.
+In PostgreSQL, MySQL or MariaDB, open **Database connections… → Session activity…**
+to see other sessions for your login in the current database. PostgreSQL also shows
+**Blocking sessions** beside a lock wait. These IDs belong to visible clients
+with the same login and database. A wait can have an empty blocker field when its
+holder falls outside that scope. **Refresh** requests a new snapshot. **Plan a
+query from my history…** opens the selected local query’s estimated plan in a new SQL tab.
+
 Connection feedback distinguishes rejected credentials, denied database access,
 TLS verification problems and an unreachable server when the driver can
 identify the cause. If a saved connection's credentials are rejected, Codeyard
@@ -3274,6 +3304,20 @@ distinct aliases for JSON Lines. Server CSV uses `\N` for SQL NULL and `\E`
 for empty text. It prefixes text that could be interpreted as a spreadsheet
 formula with an apostrophe.
 
+If the PostgreSQL target table still needs to be created, open the source SQLite
+table and choose **Structure → PostgreSQL table draft**. Set the target schema
+and table name, review the generated `CREATE TABLE`, then use **Copy SQL**.
+Review defaults, constraints, indexes and triggers before creating the target.
+The draft shows which columns need a manual definition.
+
+To copy a SQLite table to PostgreSQL, open the destination table in a saved
+**Development** or **Staging** connection and choose **Data actions… → Transfer
+from SQLite…**. Select the SQLite file and source table. Review the columns,
+destination types, row count and sample before confirming. The transfer supports
+up to 10,000 rows and 16 MiB of encoded source data. A matching destination
+shows zero changes. If a populated destination contains different values or a
+different number of duplicate rows, Codeyard stops the transfer.
+
 On an eligible table in a saved **Development** or **Staging** connection,
 choose **Data actions… → Import…** and select a UTF-8 `.csv` or `.jsonl` file. Match each source
 field to a destination column or skip it. Fields with exact names are matched
@@ -3522,7 +3566,9 @@ changes. Scheduled archives use unique filenames in the selected folder.
 Codeyard posts a notification for a completed or failed scheduled backup
 while the app is open. Background results are recorded in the same history.
 **Recovery run history…** shows recent manual and scheduled runs, timestamps,
-outcomes, and the filename of a completed scheduled backup. A run abandoned
+outcomes, and the filename of a completed scheduled backup. Open a failed
+scheduled run to see the stage and recorded reason. Earlier runs may show
+that the reason was not recorded. A run abandoned
 by an interrupted process is marked **Interrupted** when Codeyard can
 reacquire the lock. The local catalog holds up to 64 definitions and 256
 runs. For each saved job it keeps the latest attempt and the latest
@@ -3582,11 +3628,20 @@ non-NULL primary key for updates and
 deletes. A delete requires a complete row. Tables without a primary key can
 accept staged inserts.
 
+For long SQLite text or BLOB updates, **Review changes** shows the first
+different character or byte, counted from 1. **Inspect full values** opens both
+values on the page containing that difference. Use Left and Right to page
+through them, Home and End to reach either end, and **Go to first difference**
+to return. Escape brings you back to the review.
+
 **Apply changes** uses a single transaction. SQLite rechecks the file,
 table schema, and exact stored values before writing. Codeyard refuses
 tables with triggers or incoming foreign-key actions that could change
-additional rows. If an affected row changed, discard the staged batch and
-choose **Refresh data**. Other data and SQL tabs remain available while a
+additional rows. If another client changes an affected value, the transaction rolls back. The
+conflict panel shows the original value, the current database value, and your draft.
+Choose **Use database value** to remove just that change, or **Keep my change
+for review** to stage it against the value shown. Review and apply again.
+If the row disappeared, you can remove that change and continue with the others. Other data and SQL tabs remain available while a
 draft is staged. Apply or discard edits before closing their tab or opening
 another database file. The SQL editor continues to run read-only statements.
 

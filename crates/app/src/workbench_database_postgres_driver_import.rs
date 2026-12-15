@@ -1,6 +1,6 @@
 //! Capture local import bytes and send an immutable reviewed import to the native companion.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -32,8 +32,14 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 #[derive(Clone)]
 pub(in super::super) struct SourceFile {
     name: Arc<str>,
-    format: ExportFormat,
+    format: ImportSourceFormat,
     contents: Arc<str>,
+}
+
+#[derive(Clone)]
+enum ImportSourceFormat {
+    File(ExportFormat),
+    SqliteSnapshot { columns: Arc<BTreeMap<String, &'static str>>, rows: usize },
 }
 
 impl SourceFile {
@@ -43,15 +49,43 @@ impl SourceFile {
         if cancellation.is_cancelled() {
             return Err(CaptureError::Cancelled);
         }
-        Ok(Self { name: file.name, format: file.format, contents })
+        Ok(Self { name: file.name, format: ImportSourceFormat::File(file.format), contents })
     }
 
     pub(in super::super) fn name(&self) -> &str {
         &self.name
     }
 
-    pub(in super::super) fn format(&self) -> ExportFormat {
-        self.format
+    pub(in super::super) fn from_sqlite_snapshot(name: String, snapshot: &database::SqlitePostgresSnapshot) -> Result<Self, ProbeError> {
+        if snapshot.rows == 0 || snapshot.rows > MAX_ROWS || snapshot.json_lines.is_empty() || snapshot.json_lines.len() > 16 * 1024 * 1024 {
+            return Err(ProbeError::Rejected);
+        }
+        Ok(Self {
+            name: name.into(),
+            format: ImportSourceFormat::SqliteSnapshot {
+                columns: Arc::new(snapshot.columns.iter().map(|column| (column.name.clone(), column.postgres_type)).collect()),
+                rows: snapshot.rows,
+            },
+            contents: crate::texttools::base64_encode(&snapshot.json_lines).into(),
+        })
+    }
+
+    pub(in super::super) fn is_sqlite_snapshot(&self) -> bool {
+        matches!(self.format, ImportSourceFormat::SqliteSnapshot { .. })
+    }
+
+    pub(in super::super) fn snapshot_types(&self) -> Option<&Arc<BTreeMap<String, &'static str>>> {
+        match &self.format {
+            ImportSourceFormat::SqliteSnapshot { columns, .. } => Some(columns),
+            ImportSourceFormat::File(_) => None,
+        }
+    }
+
+    pub(in super::super) fn file_format(&self) -> Option<ExportFormat> {
+        match self.format {
+            ImportSourceFormat::File(format) => Some(format),
+            ImportSourceFormat::SqliteSnapshot { .. } => None,
+        }
     }
 }
 
@@ -94,6 +128,7 @@ pub(in super::super) struct ImportReview {
     file: SourceFile,
     mapping: Vec<ImportMapping>,
     digest: String,
+    already_matches: bool,
     started: AtomicBool,
 }
 
@@ -101,6 +136,7 @@ pub(in super::super) struct ImportReview {
 pub(in super::super) enum ImportError {
     Driver(ProbeError),
     Issue(ImportIssue),
+    SnapshotColumnType { name: String, expected: &'static str, actual: String },
 }
 
 impl From<ProbeError> for ImportError {
@@ -114,6 +150,7 @@ impl fmt::Display for ImportError {
         match self {
             Self::Driver(error) => error.fmt(f),
             Self::Issue(issue) => issue.fmt(f),
+            Self::SnapshotColumnType { name, expected, actual } => write!(f, "Column {name} requires {expected} in PostgreSQL, found {actual}."),
         }
     }
 }
@@ -145,6 +182,8 @@ pub(super) struct Payload<'a> {
     contents: &'a str,
     environment: WriteEnvironment,
     #[serde(skip_serializing_if = "Option::is_none")]
+    source_types: Option<&'a BTreeMap<String, &'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mapping: Option<&'a [ImportMapping]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     digest: Option<&'a str>,
@@ -163,6 +202,7 @@ fn request<'a>(
         return Err(ProbeError::Cancelled);
     }
     if !connection.endpoint.engine.supports_full_workspace()
+        || (file.is_sqlite_snapshot() && connection.endpoint.engine != super::Engine::Postgres)
         || relation.kind != "table"
         || !valid_relation(connection.endpoint.engine, relation)
         || connection.ca.is_some_and(|ca| ca.len() > MAX_CA_BYTES || ca.trim().is_empty())
@@ -173,10 +213,18 @@ fn request<'a>(
     let mut request = Request::new(operation, connection.endpoint, connection.password, connection.ca, Some(relation));
     request.source.read_only = digest.is_none();
     let format = match file.format {
-        ExportFormat::Csv => "csv",
-        ExportFormat::JsonLines => "jsonl",
+        ImportSourceFormat::File(ExportFormat::Csv) => "csv",
+        ImportSourceFormat::File(ExportFormat::JsonLines) => "jsonl",
+        ImportSourceFormat::SqliteSnapshot { .. } => "sqlite-jsonl",
     };
-    request.native_import = Some(Payload { format, contents: &file.contents, environment: connection.environment, mapping, digest });
+    request.native_import = Some(Payload {
+        format,
+        contents: &file.contents,
+        environment: connection.environment,
+        source_types: file.snapshot_types().map(Arc::as_ref),
+        mapping,
+        digest,
+    });
     Ok(request)
 }
 
@@ -243,6 +291,10 @@ impl fmt::Display for ImportIssue {
 }
 
 impl ImportReview {
+    pub(in super::super) fn already_matches(&self) -> bool {
+        self.already_matches
+    }
+
     pub(in super::super) fn rows(&self) -> usize {
         self.inspection.rows
     }
@@ -256,10 +308,54 @@ pub(in super::super) fn inspect_import(
 ) -> Result<ImportInspection, ImportError> {
     let request = request("native-import-inspect", connection, relation, file, None, None, cancellation)?;
     let data = read_review_response(request, cancellation)?;
-    if data.digest.is_some() || data.preview.is_some() {
+    if data.digest.is_some() || data.preview.is_some() || data.already_matches {
         return Err(ProbeError::InvalidResponse.into());
     }
-    data.into_inspection().map_err(ImportError::from)
+    let inspection = data.into_inspection()?;
+    check_snapshot_target(file, &inspection, None)?;
+    Ok(inspection)
+}
+
+fn check_snapshot_target(file: &SourceFile, inspection: &ImportInspection, mapping: Option<&[ImportMapping]>) -> Result<(), ImportError> {
+    let ImportSourceFormat::SqliteSnapshot { columns, rows } = &file.format else { return Ok(()) };
+    let invalid = || ImportError::Issue(ImportIssue { code: ImportIssueCode::InvalidMapping, row: None, field: None });
+    if inspection.rows != *rows || inspection.source_fields.len() != columns.len() || inspection.source_fields.iter().any(|name| !columns.contains_key(name)) {
+        return Err(ProbeError::InvalidResponse.into());
+    }
+    let targets: BTreeMap<_, _> = inspection.target_fields.iter().map(|field| (&field.name, field.data_type.as_str())).collect();
+    if targets.len() != columns.len() {
+        return Err(invalid());
+    }
+    if let Some(mapping) = mapping {
+        if mapping.len() != columns.len() || !valid_mapping(mapping) {
+            return Err(invalid());
+        }
+        for pair in mapping {
+            let expected = *columns.get(&pair.source).ok_or_else(invalid)?;
+            let actual = *targets.get(&pair.target).ok_or_else(invalid)?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(ImportError::SnapshotColumnType { name: pair.source.clone(), expected, actual: actual.to_owned() });
+            }
+        }
+    } else {
+        let mut available = BTreeMap::new();
+        for actual in targets.values() {
+            *available.entry(actual.to_ascii_uppercase()).or_insert(0usize) += 1;
+        }
+        for (name, &expected) in columns.iter() {
+            let count = available.entry(expected.to_owned()).or_default();
+            if *count == 0 {
+                if let Some(&actual) = targets.get(name)
+                    && !actual.eq_ignore_ascii_case(expected)
+                {
+                    return Err(ImportError::SnapshotColumnType { name: name.clone(), expected, actual: actual.to_owned() });
+                }
+                return Err(invalid());
+            }
+            *count -= 1;
+        }
+    }
+    Ok(())
 }
 
 pub(in super::super) fn preview_import(
@@ -273,7 +369,12 @@ pub(in super::super) fn preview_import(
     let mut data = read_review_response(request, cancellation)?;
     let digest = data.digest.take().filter(|digest| valid_digest(digest)).ok_or(ProbeError::InvalidResponse)?;
     let sample = data.preview.take().ok_or(ProbeError::InvalidResponse)?;
+    let already_matches = data.already_matches;
+    if already_matches && !file.is_sqlite_snapshot() {
+        return Err(ProbeError::InvalidResponse.into());
+    }
     let inspection = data.into_inspection()?;
+    check_snapshot_target(file, &inspection, Some(mapping))?;
     if !inspection.accepts(mapping) {
         return Err(ProbeError::InvalidResponse.into());
     }
@@ -287,6 +388,7 @@ pub(in super::super) fn preview_import(
         file: file.clone(),
         mapping: mapping.to_vec(),
         digest,
+        already_matches,
         started: AtomicBool::new(false),
     })
 }
@@ -386,6 +488,8 @@ fn parse_receipt(response: &[u8]) -> Result<Receipt, ProbeError> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReceiptData {
+    #[serde(default)]
+    already_matches: bool,
     rows: usize,
     source_fields: Vec<String>,
     target_fields: Vec<ImportTargetField>,
@@ -507,7 +611,7 @@ mod tests {
         let token = QueryCancellation::default();
         let file = SourceFile::capture(&path, &token).unwrap();
         assert_eq!(file.name(), "Customer Export.CSV");
-        assert_eq!(file.format(), ExportFormat::Csv);
+        assert_eq!(file.file_format(), Some(ExportFormat::Csv));
 
         std::fs::write(&path, "replaced").unwrap();
         let endpoint = Endpoint::parse_for(Engine::Postgres, "reader@localhost:5432 db").unwrap();
@@ -531,6 +635,32 @@ mod tests {
         assert_eq!(requests[1]["native_import"]["mapping"][0]["target"], "label");
         assert_eq!(requests[2]["source"]["read_only"], false);
         assert_eq!(requests[2]["native_import"]["digest"], digest);
+    }
+
+    #[test]
+    fn snapshot_checks_postgres_catalog_types_even_when_all_values_are_null() {
+        let snapshot = database::SqlitePostgresSnapshot {
+            rows: 1,
+            columns: vec![database::SqlitePostgresColumn { name: "payload".into(), declared_type: "BLOB".into(), postgres_type: "BYTEA" }],
+            json_lines: "{\"payload\":null}\n".into(),
+        };
+        let file = SourceFile::from_sqlite_snapshot("source".into(), &snapshot).unwrap();
+        let mut inspection = ImportInspection {
+            rows: 1,
+            source_fields: vec!["payload".into()],
+            target_fields: vec![ImportTargetField { name: "payload".into(), data_type: "bytea".into(), required: false }],
+        };
+        assert!(check_snapshot_target(&file, &inspection, None).is_ok());
+        inspection.target_fields[0].name = "archived_payload".into();
+        let mapping = [ImportMapping { source: "payload".into(), target: "archived_payload".into() }];
+        assert!(check_snapshot_target(&file, &inspection, None).is_ok());
+        assert!(check_snapshot_target(&file, &inspection, Some(&mapping)).is_ok());
+        assert!(check_snapshot_target(&file, &inspection, Some(&[])).is_err());
+        inspection.target_fields[0].data_type = "text".into();
+        assert!(check_snapshot_target(&file, &inspection, None).is_err());
+        assert!(matches!(check_snapshot_target(&file, &inspection, Some(&mapping)), Err(ImportError::SnapshotColumnType { expected: "BYTEA", .. })));
+        inspection.rows = 0;
+        assert_eq!(check_snapshot_target(&file, &inspection, None), Err(ImportError::Driver(ProbeError::InvalidResponse)));
     }
 
     #[test]

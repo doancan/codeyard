@@ -66,8 +66,16 @@ impl TabState {
 }
 
 impl DatabasePage {
-    pub(super) fn render_sqlite_output(&self, tab_id: u64, output: &Output, state: &TabState, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let raw = self.result_grid(tab_id, output, state, p, cx).into_any_element();
+    pub(super) fn render_sqlite_output(
+        &self,
+        tab_id: u64,
+        output: &Output,
+        state: &TabState,
+        viewport_height: gpui::Pixels,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let raw = self.result_grid(tab_id, output, state, viewport_height, p, cx).into_any_element();
         if let Some(mode) = output.row_inspector {
             let key = GridKey { tab: tab_id, revision: output.revision };
             let compact = self.workspace_width.get().is_some_and(|width| width < px(900.));
@@ -309,7 +317,15 @@ impl DatabasePage {
         cx.stop_propagation();
     }
 
-    pub(super) fn result_grid(&self, tab_id: u64, output: &Output, state: &TabState, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn result_grid(
+        &self,
+        tab_id: u64,
+        output: &Output,
+        state: &TabState,
+        viewport_height: gpui::Pixels,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let key = usize::try_from(tab_id).unwrap_or(0);
         let grid_key = GridKey { tab: tab_id, revision: output.revision };
         let palette = *p;
@@ -481,7 +497,9 @@ impl DatabasePage {
                     ),
             )
             .children(bottom)
-            .when_some(output.inspection().filter(|_| output.inspector_open), |grid, inspection| grid.child(inspector::render(self, &inspection, p, cx)))
+            .when_some(output.inspection().filter(|_| output.inspector_open), |grid, inspection| {
+                grid.child(inspector::render(self, &inspection, viewport_height, p, cx))
+            })
             .children(pin_probe)
     }
 
@@ -551,8 +569,9 @@ impl DatabasePage {
     ) -> AnyElement {
         let Some(values) = output.snapshot.preview.rows.get(row) else { return div().into_any_element() };
         let selected_row = output.row_selection.rows().contains(&row);
+        let inspected = output.row_inspector.is_some() && output.cell.map_or(0, |cell| cell.row) == row;
         let selector = layout.row_selectors.then(|| {
-            grid::row_selector("sqlite-row-selector", row, selected_row, p, cx, move |page, mode, window, cx| {
+            grid::row_selector("sqlite-row-selector", row, selected_row, inspected, p, cx, move |page, mode, window, cx| {
                 page.select_sqlite_row(key, row, mode, window, cx)
             })
         });
@@ -637,7 +656,7 @@ impl DatabasePage {
                     div()
                         .h_full()
                         .flex()
-                        .bg(c(if selected_row {
+                        .bg(c(if selected_row || inspected {
                             p.surface_active
                         } else if row % 2 == 1 {
                             p.surface
@@ -656,7 +675,7 @@ impl DatabasePage {
             .h(px(ROW_HEIGHT))
             .flex()
             .when(row % 2 == 1, |element| element.bg(c(p.surface)))
-            .when(selected_row, |element| element.bg(c(p.surface_active)))
+            .when(selected_row || inspected, |element| element.bg(c(p.surface_active)))
             .when(layout.row_selectors && layout.pinned, |row| row.child(div().flex_none().w(px(grid::ROW_SELECTOR_WIDTH))))
             .children(selector)
             .when(columns.before > 0., |row| row.child(div().flex_none().w(px(columns.before))))

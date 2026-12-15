@@ -114,6 +114,7 @@ impl Results {
 #[derive(Clone, Copy)]
 enum SqlAction {
     Read(SqlMode),
+    Check,
     Script,
 }
 
@@ -133,6 +134,7 @@ pub(in crate::workbench::database_glue::postgres) struct Editor {
     error: Option<String>,
     run_focus: FocusHandle,
     explain_focus: FocusHandle,
+    check_focus: FocusHandle,
     script_focus: FocusHandle,
     script_controls: super::super::sql_results::Controls,
     write: write::Flow,
@@ -153,6 +155,7 @@ impl Editor {
             match event {
                 FieldEvent::Submit => page.execute_postgres_sql(SqlMode::Run, window, cx),
                 FieldEvent::Changed => {
+                    page.clear_sql_check(field.entity_id(), cx);
                     if let Some(sql) = page.postgres.session.as_mut().and_then(|session| session.sql_editor_mut(field.entity_id())) {
                         sql.parameter_prompt = None;
                     }
@@ -180,6 +183,7 @@ impl Editor {
             error: None,
             run_focus: cx.focus_handle(),
             explain_focus: cx.focus_handle(),
+            check_focus: cx.focus_handle(),
             script_focus: cx.focus_handle(),
             script_controls: super::super::sql_results::Controls::new(cx),
             write: write::Flow::new(cx),
@@ -338,6 +342,9 @@ impl DatabasePage {
                                     .when(self.postgres.running_sql(), |buttons| buttons.child(self.button(ToolbarAction::CancelServerQuery, p, cx)))
                                     .when(full_sql, |buttons| buttons.child(self.postgres_sql_button(editor, SqlAction::Script, can_execute, p, cx)))
                                     .child(self.postgres_sql_button(editor, SqlAction::Read(SqlMode::Explain), can_execute, p, cx))
+                                    .when(session.endpoint.engine == Engine::Postgres, |buttons| {
+                                        buttons.child(self.postgres_sql_button(editor, SqlAction::Check, can_execute, p, cx))
+                                    })
                                     .when(self.sql_write_profile(session).is_some(), |buttons| {
                                         buttons.child(self.sql_write_review_button(editor, can_execute, p, cx))
                                     }),
@@ -346,6 +353,7 @@ impl DatabasePage {
                     ),
             )
             .child(split_ui::handle(editor, p, cx))
+            .children(self.sql_check_panel(&editor.field, p, cx))
             .when_some(editor.parameter_prompt.as_ref().filter(|_| available), |panel, prompt| panel.child(prompt.render(editor.field.entity_id(), p, cx)))
             .when_some(editor.error.as_deref(), |panel, error| {
                 let message = display_text(error);
@@ -399,11 +407,45 @@ impl DatabasePage {
             .into_any_element()
     }
 
+    fn check_postgres_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::workbench::database_glue::sql_check::Outcome;
+        use driver::SqlDiagnosisKind;
+        if !self.document_switch_allowed(cx) {
+            return;
+        }
+        let Some(session) = self.postgres.session.as_ref().filter(|s| s.sql_active() && s.endpoint.engine == Engine::Postgres && !s.sql.write_panel_open())
+        else {
+            return;
+        };
+        let (endpoint, password, ca) = (session.endpoint.clone(), session.password.clone(), session.ca.clone());
+        self.start_sql_check(
+            session.sql.field.clone(),
+            database::SqlDialect::Postgres,
+            move |sql, token| match driver::diagnose_postgres_sql(&endpoint, &password, ca.as_deref(), &sql, &token) {
+                Ok(diagnosis) => {
+                    let message = match diagnosis.kind {
+                        SqlDiagnosisKind::Valid => return Outcome::Valid,
+                        SqlDiagnosisKind::Syntax => t("PostgreSQL found a SQL syntax error."),
+                        SqlDiagnosisKind::UnknownTable => t("PostgreSQL could not resolve this table."),
+                        SqlDiagnosisKind::UnknownColumn => t("PostgreSQL could not resolve this column."),
+                        SqlDiagnosisKind::Unsupported => t("Select one read-only PostgreSQL SELECT or WITH statement."),
+                        SqlDiagnosisKind::IndeterminateParameter => t("PostgreSQL needs a parameter type. Add an explicit cast such as ::text."),
+                    };
+                    Outcome::Issue(message.to_owned(), diagnosis.position)
+                }
+                Err(error) => Outcome::Issue(Notice::Failed(error).label().to_owned(), None),
+            },
+            window,
+            cx,
+        );
+    }
+
     fn postgres_sql_button(&self, editor: &Editor, action: SqlAction, enabled: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let field = Some(editor.field.read(cx));
         let (id, label, focus) = match action {
             SqlAction::Read(SqlMode::Run) => ("postgres-run", sql_scope::run_label(field), &editor.run_focus),
             SqlAction::Read(SqlMode::Explain) => ("postgres-explain", sql_scope::explain_label(field), &editor.explain_focus),
+            SqlAction::Check => ("postgres-check-sql", t("Check SQL"), &editor.check_focus),
             SqlAction::Script => ("postgres-run-script", t("Run script"), &editor.script_focus),
         };
         let primary = matches!(action, SqlAction::Read(SqlMode::Run)) && enabled && editor.parameter_prompt.is_none();
@@ -412,6 +454,7 @@ impl DatabasePage {
             if page.postgres.session.as_ref().is_some_and(|session| session.sql_active() && session.sql.field.entity_id() == identity) {
                 match action {
                     SqlAction::Read(mode) => page.execute_postgres_sql(mode, window, cx),
+                    SqlAction::Check => page.check_postgres_sql(window, cx),
                     SqlAction::Script => page.execute_postgres_script(window, cx),
                 }
             }
@@ -444,7 +487,7 @@ impl DatabasePage {
                     button
                         .cursor_pointer()
                         .hover(|button| if primary { button.opacity(0.9) } else { button.bg(c(p.surface_hover)) })
-                        .when(matches!(action, SqlAction::Read(_)), |button| {
+                        .when(matches!(action, SqlAction::Read(_) | SqlAction::Check), |button| {
                             // Keep the editor's caret and selection until the click captures the statement.
                             button.block_mouse_except_scroll().on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
                         })

@@ -23,6 +23,7 @@ struct SavedConnectionRow {
 #[derive(Default)]
 pub(super) struct SavedConnectionList {
     refresh: u64,
+    retry_focus: Option<FocusHandle>,
     items: Option<(Store, Vec<SavedConnectionRow>)>,
 }
 
@@ -34,10 +35,17 @@ impl DatabasePage {
             let result = load_saved_connections(cx).await;
             this.update(cx, |page, cx| {
                 if page.postgres.saved_connections.refresh == revision {
-                    page.postgres.saved_connections.items = result.ok().map(|(store, profiles)| {
-                        let rows = profiles.into_iter().map(|profile| SavedConnectionRow { profile, focus: cx.focus_handle() }).collect();
-                        (store, rows)
-                    });
+                    let list = &mut page.postgres.saved_connections;
+                    match result {
+                        Ok((store, profiles)) => {
+                            let rows = profiles.into_iter().map(|profile| SavedConnectionRow { profile, focus: cx.focus_handle() }).collect();
+                            list.items = Some((store, rows));
+                            list.retry_focus = None;
+                        }
+                        Err(_) => {
+                            list.retry_focus.get_or_insert_with(|| cx.focus_handle());
+                        }
+                    }
                     cx.notify();
                 }
             })
@@ -64,7 +72,7 @@ impl DatabasePage {
                     .min_h_0()
                     .border_color(c(p.border))
                     .bg(c(p.surface))
-                    .when_else(compact, |panel| panel.w_full().border_b_1(), |panel| panel.w(px(CATALOG_WIDTH)).border_r_1())
+                    .when_else(compact, |panel| panel.w_full().border_b_1(), |panel| desktop_catalog_width(panel).border_r_1())
                     .child(self.database_connection_tree(p, cx))
                     .child(chrome::catalog_heading("database-landing-tables", t("Tables and views"), p)),
             )
@@ -104,6 +112,7 @@ impl DatabasePage {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .flex_wrap()
                     .pr(px(5.))
                     .child(chrome::catalog_heading("database-connection-tree-heading", t("Connections"), p))
                     .child(
@@ -114,6 +123,28 @@ impl DatabasePage {
                             .when(!self.postgres.running(), |actions| actions.child(self.button(ToolbarAction::ProbePostgres, p, cx))),
                     ),
             )
+            .when_some(self.postgres.saved_connections.retry_focus.as_ref(), |tree, focus| {
+                let message = if rows.is_empty() {
+                    t("Could not load saved connections.")
+                } else {
+                    t("Could not reload saved connections. Showing the last loaded list.")
+                };
+                tree.child(
+                    div()
+                        .relative()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(control(Control::live_status(t("Database Manager"), "database-connection-list-error", message)))
+                        .child(div().text_color(c(p.text)).child(message))
+                        .child(inspector::inspector_button("database-connection-list-retry", t("Retry"), focus, false, p, cx, |page, _, cx| {
+                            page.refresh_saved_connection_list(cx)
+                        })),
+                )
+            })
             .child(
                 div()
                     .id("database-connection-tree-rows")
@@ -264,6 +295,10 @@ impl DatabasePage {
         items.push(pick_item(t("Write audit history…"), None));
         let database_jobs = items.len();
         items.push(pick_item(t("Database jobs…"), None));
+        let activity = self.can_open_session_activity(cx).then_some(items.len());
+        if activity.is_some() {
+            items.push(pick_item(t("Session activity…"), None));
+        }
         let jobs = items.len();
         items.push(pick_item(t("Recovery jobs…"), None));
         let transfers = items.len();
@@ -311,6 +346,7 @@ impl DatabasePage {
                 Pick::Item { index, .. } if index == new_sqlserver => page.open_database_connection_form(Engine::SqlServer, window, cx),
                 Pick::Item { index, .. } if index == import => page.import_postgres_template(store.clone(), window, cx),
                 Pick::Item { index, .. } if index == audit => page.open_database_audit(window, cx),
+                Pick::Item { index, .. } if Some(index) == activity => page.open_session_activity(window, cx),
                 Pick::Item { index, .. } if index == database_jobs => page.open_database_jobs(window, cx),
                 Pick::Item { index, .. } if index == jobs => page.open_recovery_jobs(window, cx),
                 Pick::Item { index, .. } if index == transfers => page.open_transfer_jobs(window, cx),
@@ -792,6 +828,19 @@ mod tests {
             cx.simulate_input(value);
             cx.run_until_parked();
         };
+        for width in [660., 1280., 1920., 3840.] {
+            cx.simulate_resize(gpui::size(px(width), px(800.)));
+            cx.run_until_parked();
+            let form = cx.debug_bounds("database-connection-form").unwrap();
+            let name = cx.debug_bounds("database-connection-form-name").unwrap();
+            assert!(name.size.width <= px(601.) && name.left() >= form.left() && name.right() <= form.right());
+            for field in ["database-connection-form-port", "database-connection-form-user"] {
+                let bounds = cx.debug_bounds(field).unwrap();
+                assert!(bounds.left() >= name.left() && bounds.right() <= name.right() + px(1.), "{field}: {bounds:?} outside {name:?}");
+            }
+        }
+        cx.simulate_resize(gpui::size(px(660.), px(780.)));
+        cx.run_until_parked();
         assert!(disabled(cx, "Test Connection"));
         edit(cx, "database-connection-form-host", "localhost");
         edit(cx, "database-connection-form-database", "reporting");
@@ -846,6 +895,92 @@ mod tests {
         cx.simulate_keystrokes("space escape");
         cx.run_until_parked();
         assert_eq!(expanded(cx), Some(true), "Escape closes the options and leaves the form open");
+    }
+
+    #[gpui::test]
+    fn turkish_landing_shows_the_new_connection_label(cx: &mut gpui::TestAppContext) {
+        let _turkish = crate::i18n::LangGuard::set("tr");
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+        for width in [980., 660.] {
+            cx.simulate_resize(gpui::size(px(width), px(780.)));
+            cx.run_until_parked();
+            let button = cx.debug_bounds("database-new-connection").expect("new connection action");
+            let tree_bounds = cx.debug_bounds("database-connection-tree").expect("connections panel");
+            assert!(button.size.width > px(60.), "the Turkish action must show text alongside its icon");
+            assert!(tree_bounds.contains(&button.origin) && button.right() <= tree_bounds.right(), "the action must fit the connection panel");
+            let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+            assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("Yeni Bağlantı…")));
+        }
+    }
+
+    #[test]
+    fn saved_connection_catalog_recovers_after_read_errors() {
+        let scratch = tempfile::tempdir().unwrap();
+        let test_name = concat!(module_path!(), "::saved_connection_catalog_error_fixture").split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--ignored", "--nocapture"])
+            .env("CODEYARD_STATE_DIR", scratch.path().join("state"))
+            .env("CODEYARD_CONFIG_DIR", scratch.path().join("config"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[gpui::test]
+    #[ignore = "initialized by saved_connection_catalog_recovers_after_read_errors"]
+    fn saved_connection_catalog_error_fixture(cx: &mut gpui::TestAppContext) {
+        let _english = crate::i18n::LangGuard::set("en");
+        let store = Store::open_default().unwrap();
+        let endpoint = Endpoint::parse("reader@127.0.0.1 reporting").unwrap();
+        let profile = Profile::new("Retained reporting profile", endpoint.clone(), None, Environment::Unclassified).unwrap();
+        store.save(&profile).unwrap();
+        let file = crate::workbench::state_path().unwrap().parent().unwrap().join("database-postgres/profiles.json");
+        let original = std::fs::read(&file).unwrap();
+        std::fs::write(&file, b"{").unwrap();
+
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(980.), px(780.)));
+        workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+        cx.run_until_parked();
+        let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+            Some(Page::Database(page)) => page.clone(),
+            _ => panic!("database page did not open"),
+        });
+        let has = |cx: &mut gpui::VisualTestContext, label: &str| {
+            let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+            tree.nodes.iter().any(|(_, node)| node.label() == Some(label) || node.value() == Some(label))
+        };
+        let retry = |cx: &mut gpui::VisualTestContext| {
+            let button = cx.debug_bounds("database-connection-list-retry").expect("visible retry");
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+
+        assert!(has(cx, "Could not load saved connections."));
+        std::fs::write(&file, original).unwrap();
+        retry(cx);
+        assert!(has(cx, "Retained reporting profile"));
+        assert!(!has(cx, "Retry"));
+
+        std::fs::write(&file, b"{").unwrap();
+        page.update_in(cx, |page, window, cx| {
+            let catalog = driver::RemoteCatalog { relations: Vec::new(), more: false };
+            page.postgres.session = Some(workspace::Session::new(endpoint, None, String::new(), catalog, Some(profile), window, cx));
+            page.refresh_saved_connection_list(cx);
+        });
+        cx.run_until_parked();
+        assert!(has(cx, "Could not reload saved connections. Showing the last loaded list."));
+        assert!(has(cx, "Retained reporting profile"));
+        let connection = page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().connection_id());
+        std::fs::remove_file(&file).unwrap();
+        retry(cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.postgres.saved_connections.items.as_ref().unwrap().1.is_empty());
+            assert!(page.postgres.session.as_ref().unwrap().connection_id() == connection);
+        });
+        assert!(!has(cx, "Retry"));
     }
 
     #[gpui::test]

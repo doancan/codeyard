@@ -15,6 +15,7 @@ use super::{Engine, Profile, driver, profiles};
 use crate::i18n::t;
 use crate::settings::Settings;
 use crate::workbench::{Notice, NoticeSource, Workbench};
+use jobs::BackupFailure;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -183,7 +184,7 @@ impl PreparedSource {
 }
 
 pub(super) enum ClaimedSource {
-    Ready(Option<PreparedSource>),
+    Ready(Result<PreparedSource, BackupFailure>),
     Server(SavedSource),
 }
 
@@ -217,8 +218,10 @@ pub(super) fn resolve_saved_source(source: &jobs::Source) -> Option<SavedSource>
 }
 
 fn admit_source(source: &jobs::Source) -> Option<ClaimedSource> {
-    let jobs::Source::Server { profile_id, .. } = source else { return Some(ClaimedSource::Ready(PreparedSource::sqlite(source))) };
-    let unavailable = Some(ClaimedSource::Ready(None));
+    let jobs::Source::Server { profile_id, .. } = source else {
+        return Some(ClaimedSource::Ready(PreparedSource::sqlite(source).ok_or(BackupFailure::SourceUnavailable)));
+    };
+    let unavailable = Some(ClaimedSource::Ready(Err(BackupFailure::ProfileUnavailable)));
     let Ok(store) = profiles::Store::open_default() else { return unavailable };
     // The job is still unclaimed here. Never wait on the profile lock while
     // the job catalog is locked, or consume a due occurrence during a rotation.
@@ -231,9 +234,9 @@ fn admit_source(source: &jobs::Source) -> Option<ClaimedSource> {
     Some(ClaimedSource::Server(SavedSource { store, profile: Box::new(profile), transaction }))
 }
 
-async fn prepare_source(cx: &AsyncApp, source: ClaimedSource, shutdown: &QueryCancellation) -> Option<PreparedSource> {
+async fn prepare_source(cx: &AsyncApp, source: ClaimedSource, shutdown: &QueryCancellation) -> Result<PreparedSource, BackupFailure> {
     if shutdown.is_cancelled() {
-        return None;
+        return Err(BackupFailure::CredentialUnavailable);
     }
     match source {
         ClaimedSource::Ready(source) => source,
@@ -247,10 +250,12 @@ async fn prepare_source(cx: &AsyncApp, source: ClaimedSource, shutdown: &QueryCa
                     let read = cx.read_credentials(&key);
                     read
                 })
-                .ok()?
+                .map_err(|_| BackupFailure::CredentialUnavailable)?
                 .await
-                .ok()??;
-            source.authorize(credential)
+                .ok()
+                .flatten()
+                .ok_or(BackupFailure::CredentialUnavailable)?;
+            source.authorize(credential).ok_or(BackupFailure::CredentialUnavailable)
         }
     }
 }
@@ -262,6 +267,7 @@ pub(super) enum ScheduledBackup {
 
 #[derive(Debug)]
 pub(super) enum BackupIssue {
+    Classified(BackupFailure),
     Driver(driver::ProbeError),
     ToolsUnavailable(Engine),
     SqliteSourceChanged,
@@ -270,6 +276,7 @@ pub(super) enum BackupIssue {
 impl std::fmt::Display for BackupIssue {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Classified(reason) => formatter.write_str(reason.reason()),
             Self::Driver(error) => write!(formatter, "{error}"),
             Self::ToolsUnavailable(engine) => formatter.write_str(super::backup::recovery_tools_guidance(*engine)),
             Self::SqliteSourceChanged => formatter.write_str(sqlite_source_changed_message()),
@@ -280,19 +287,19 @@ impl std::fmt::Display for BackupIssue {
 impl std::error::Error for BackupIssue {}
 
 fn sqlite_source_changed_message() -> &'static str {
-    t("The SQLite backup source changed or could not be verified. Select the source again in Recovery jobs.")
+    BackupFailure::SourceChanged.reason()
 }
 
 pub(super) fn finish_claim(
     claim: jobs::Claim,
-    source: Option<PreparedSource>,
+    source: Result<PreparedSource, BackupFailure>,
     claimed_at: u64,
     cancellation: &QueryCancellation,
 ) -> std::io::Result<ScheduledBackup> {
     let outcome = match source {
-        Some(source) => run_backup(&claim, source, cancellation),
-        None if cancellation.is_cancelled() => Ok(jobs::Outcome::Cancelled),
-        None => Ok(jobs::Outcome::Failed),
+        _ if cancellation.is_cancelled() => Ok(jobs::Outcome::Cancelled),
+        Ok(source) => run_backup(&claim, source, cancellation),
+        Err(issue) => Err(BackupIssue::Classified(issue)),
     };
     record_backup(claim.lease, outcome, claimed_at)
 }
@@ -300,7 +307,13 @@ pub(super) fn finish_claim(
 fn record_backup(lease: jobs::RunLease, outcome: Result<jobs::Outcome, BackupIssue>, claimed_at: u64) -> std::io::Result<ScheduledBackup> {
     // A clock correction cannot make an occurrence finish before its durable start.
     let finished_at = jobs::now().unwrap_or(claimed_at).max(claimed_at);
-    lease.finish(outcome.as_ref().copied().unwrap_or(jobs::Outcome::Failed), finished_at)?;
+    let failure = outcome.as_ref().err().map(|issue| match issue {
+        BackupIssue::Classified(reason) => *reason,
+        BackupIssue::Driver(error) => classify_driver(error),
+        BackupIssue::ToolsUnavailable(_) => BackupFailure::ToolsUnavailable,
+        BackupIssue::SqliteSourceChanged => BackupFailure::SourceChanged,
+    });
+    lease.finish_with_failure(outcome.as_ref().copied().unwrap_or(jobs::Outcome::Failed), failure, finished_at)?;
     Ok(match outcome {
         Ok(outcome) => ScheduledBackup::Recorded(outcome),
         Err(error) => ScheduledBackup::Issue(error),
@@ -314,15 +327,19 @@ fn run_backup(claim: &jobs::Claim, source: PreparedSource, cancellation: &QueryC
     let subject = match &source {
         PreparedSource::Sqlite { .. } => jobs::RunSource::SQLite,
         PreparedSource::Server { profile, .. } => {
-            let Some(engine) = profile.endpoint.engine.recovery_engine() else { return Ok(jobs::Outcome::Failed) };
+            let Some(engine) = profile.endpoint.engine.recovery_engine() else { return Err(BackupIssue::Classified(BackupFailure::Unsupported)) };
             jobs::RunSource::Server(engine)
         }
     };
-    let Some(destination) = backup_destination(claim, subject) else { return Ok(jobs::Outcome::Failed) };
+    let Some(destination) = backup_destination(claim, subject) else { return Err(BackupIssue::Classified(BackupFailure::DestinationUnavailable)) };
     Ok(match source {
         PreparedSource::Sqlite { path, fingerprint } => {
             if !same_local_path(&path, std::fs::Metadata::is_file) {
-                return if fingerprint.is_some() { Err(BackupIssue::SqliteSourceChanged) } else { Ok(jobs::Outcome::Failed) };
+                return if fingerprint.is_some() {
+                    Err(BackupIssue::SqliteSourceChanged)
+                } else {
+                    Err(BackupIssue::Classified(BackupFailure::SourceUnavailable))
+                };
             }
             let copied = if let Some(expected) = fingerprint {
                 let (actual, identity) = recovery_jobs::sqlite_source_identity(&path).map_err(|_| BackupIssue::SqliteSourceChanged)?;
@@ -335,16 +352,26 @@ fn run_backup(claim: &jobs::Claim, source: PreparedSource, cancellation: &QueryC
             };
             match copied {
                 Ok(()) => jobs::Outcome::Succeeded,
-                Err(SqliteRecoveryError::Cancelled) => jobs::Outcome::Cancelled,
-                Err(SqliteRecoveryError::SourceChanged) => return Err(BackupIssue::SqliteSourceChanged),
-                Err(_) => jobs::Outcome::Failed,
+                Err(error) => {
+                    let failure = match error {
+                        SqliteRecoveryError::Cancelled => return Ok(jobs::Outcome::Cancelled),
+                        SqliteRecoveryError::SourceChanged => return Err(BackupIssue::SqliteSourceChanged),
+                        SqliteRecoveryError::TimedOut => BackupFailure::TimedOut,
+                        SqliteRecoveryError::DestinationExists => BackupFailure::DestinationExists,
+                        SqliteRecoveryError::SourceInvalid => BackupFailure::SourceInvalid,
+                        SqliteRecoveryError::VerificationFailed => BackupFailure::VerificationFailed,
+                        SqliteRecoveryError::Io(_) => BackupFailure::FileIo,
+                        SqliteRecoveryError::Sqlite(_) => BackupFailure::CopyFailed,
+                    };
+                    return Err(BackupIssue::Classified(failure));
+                }
             }
         }
         PreparedSource::Server { store, profile, password, transaction } => {
             // Revalidate the exact record after the keychain read. In
             // particular, do not carry a password across changed TLS scope.
             if !store.load().is_ok_and(|profiles| profiles.contains(profile.as_ref())) {
-                return Ok(jobs::Outcome::Failed);
+                return Err(BackupIssue::Classified(BackupFailure::ProfileUnavailable));
             }
             // Windows profiles saved before client support remain inspectable
             // and record the specific prerequisite instead of losing their scope.
@@ -370,8 +397,31 @@ fn server_backup_outcome(engine: Engine, result: Result<usize, export_file::Publ
         Ok(_) => Ok(jobs::Outcome::Succeeded),
         Err(PublishError::Cancelled | PublishError::Producer(ProbeError::Cancelled)) => Ok(jobs::Outcome::Cancelled),
         Err(PublishError::Producer(ProbeError::BackupToolsUnavailable)) => Err(BackupIssue::ToolsUnavailable(engine)),
-        Err(PublishError::Producer(error @ (ProbeError::IncompatibleDriver | ProbeError::Unavailable))) => Err(BackupIssue::Driver(error)),
-        Err(_) => Ok(jobs::Outcome::Failed),
+        Err(PublishError::Producer(error)) => Err(BackupIssue::Driver(error)),
+        Err(PublishError::DestinationExists) => Err(BackupIssue::Classified(BackupFailure::DestinationExists)),
+        Err(PublishError::Io(_)) => Err(BackupIssue::Classified(BackupFailure::WriteFailed)),
+    }
+}
+
+fn classify_driver(error: &driver::ProbeError) -> BackupFailure {
+    use driver::{ProbeError as E, ReadIssue as R};
+    match error {
+        E::Unavailable | E::IncompatibleDriver => BackupFailure::DriverUnavailable,
+        E::PostgresBackupCertificateRequired => BackupFailure::CertificateRequired,
+        E::BackupToolsUnavailable => BackupFailure::ToolsUnavailable,
+        E::TimedOut | E::ReadIssue(R::Timeout) => BackupFailure::TimedOut,
+        E::BackupTooLarge => BackupFailure::SizeLimit,
+        E::BackupVerificationFailed => BackupFailure::VerificationFailed,
+        E::BackupSetupFailed => BackupFailure::ConnectionSetup,
+        E::BackupUnsupported => BackupFailure::Unsupported,
+        E::OutputFailed => BackupFailure::WriteFailed,
+        E::ReadIssue(R::AuthenticationFailed) => BackupFailure::AuthenticationFailed,
+        E::ReadIssue(R::ConnectionFailed) => BackupFailure::ConnectionFailed,
+        E::ReadIssue(R::TlsFailed) => BackupFailure::TlsFailed,
+        E::ReadIssue(R::PermissionDenied) => BackupFailure::PermissionDenied,
+        E::PolicyDenied => BackupFailure::PolicyDenied,
+        E::Rejected => BackupFailure::RequestRejected,
+        _ => BackupFailure::CopyFailed,
     }
 }
 
@@ -417,7 +467,9 @@ mod tests {
             assert_eq!(reported_engine, engine);
             assert_eq!(issue.to_string(), super::super::backup::recovery_tools_guidance(engine));
             let history = store.snapshot(now).unwrap().runs;
-            assert!(matches!(history.as_slice(), [run] if run.job_id.as_ref() == Some(&job.id) && run.outcome == jobs::Outcome::Failed));
+            assert!(
+                matches!(history.as_slice(), [run] if run.job_id.as_ref() == Some(&job.id) && run.outcome == jobs::Outcome::Failed && run.failure == Some(BackupFailure::ToolsUnavailable))
+            );
             assert!(!destination.exists());
         }
     }

@@ -24,6 +24,9 @@ impl SqliteCompletion {
     }
 
     pub(crate) fn suggestions(&self, sql: &str, caret: usize, explicit: bool) -> Vec<Suggestion> {
+        if let Some(fix) = null_fix(sql, caret, SqlDialect::Sqlite) {
+            return vec![fix];
+        }
         suggestions(&self.0, sql, caret, explicit, |token, insertion| {
             if token.contains('.') { insertion } else { insertion.strip_prefix(MAIN_PREFIX).map(str::to_owned).unwrap_or(insertion) }
         })
@@ -41,6 +44,7 @@ pub(crate) struct PostgresCompletionRelation {
 }
 
 pub(crate) struct PostgresCompletion {
+    dialect: SqlDialect,
     state: CompletionState,
     mysql_prefix: Option<String>,
     sql_server: Option<Vec<PostgresCompletionRelation>>,
@@ -50,7 +54,12 @@ impl PostgresCompletion {
     pub(crate) fn new(catalog: &[PostgresCompletionRelation]) -> Self {
         let mut state = CompletionState::for_document();
         state.use_postgres_catalog_resolution();
-        Self { state: scoped_state(state, postgres_candidates(catalog), SqlDialect::Postgres, '"'), mysql_prefix: None, sql_server: None }
+        Self {
+            dialect: SqlDialect::Postgres,
+            state: scoped_state(state, postgres_candidates(catalog), SqlDialect::Postgres, '"'),
+            mysql_prefix: None,
+            sql_server: None,
+        }
     }
 
     pub(crate) fn for_mysql(database: &str, catalog: &[PostgresCompletionRelation]) -> Self {
@@ -59,14 +68,17 @@ impl PostgresCompletion {
         let schema = mysql_schema(database, catalog);
         let items = catalog.iter().filter(|table| Some(table.schema.as_str()) == schema).flat_map(|table| server_candidates(table, '`')).collect::<Vec<_>>();
         let mysql_prefix = schema.map(|schema| format!("{}.", quote(schema, '`')));
-        Self { state: scoped_state(state, items, SqlDialect::Mysql, '`'), mysql_prefix, sql_server: None }
+        Self { dialect: SqlDialect::Mysql, state: scoped_state(state, items, SqlDialect::Mysql, '`'), mysql_prefix, sql_server: None }
     }
 
     pub(crate) fn for_sql_server(catalog: &[PostgresCompletionRelation]) -> Self {
-        Self { state: CompletionState::for_document(), mysql_prefix: None, sql_server: Some(catalog.to_vec()) }
+        Self { dialect: SqlDialect::SqlServer, state: CompletionState::for_document(), mysql_prefix: None, sql_server: Some(catalog.to_vec()) }
     }
 
     pub(crate) fn suggestions(&self, sql: &str, caret: usize, explicit: bool) -> Vec<Suggestion> {
+        if let Some(fix) = null_fix(sql, caret, self.dialect) {
+            return vec![fix];
+        }
         if let Some(catalog) = &self.sql_server {
             return sql_server::suggestions(catalog, sql, caret, explicit);
         }
@@ -75,6 +87,12 @@ impl PostgresCompletion {
             prefix.and_then(|prefix| insertion.strip_prefix(prefix)).map(str::to_owned).unwrap_or(insertion)
         })
     }
+}
+
+fn null_fix(sql: &str, caret: usize, dialect: SqlDialect) -> Option<Suggestion> {
+    let fix = database::null_comparison_fix(sql, dialect, caret)?;
+    let label = if fix.negated { crate::i18n::t("Use IS NOT NULL to test for a value") } else { crate::i18n::t("Use IS NULL to test for a missing value") };
+    Some(Suggestion { start: fix.range.start, end: fix.range.end, label: label.to_owned(), insertion: fix.replacement })
 }
 
 fn scoped_state(mut state: CompletionState, mut items: Vec<CodeSuggestion>, dialect: SqlDialect, quote: char) -> CompletionState {

@@ -53,7 +53,7 @@ A refactoring was interrupted; these files may be half-changed: {}
 A request is still being sent; wait for its answer first.	
 A required destination column is missing a value.	
 A required index name is already in use on the target.	
-A row changed before the edit was applied. Discard the draft and refresh the table.	
+A row changed during Apply. Review the staged changes again.	
 A saved command is one line.	
 A saved connection already uses this name.	
 A saved connection changed before the transfer. Compare the tables again.	
@@ -272,6 +272,7 @@ Back to its host's group
 Back to job run history	
 Back to recovery job	
 Back to recovery jobs	
+Back to review	
 Back to selection	
 Back to structure	
 Back to table	
@@ -306,6 +307,7 @@ Binary file deleted ({})
 Binary file: not changed.	
 Bisect in progress	
 Blame Line	
+Blocking sessions	
 Blue	
 Bold filled pages, one color and glyph for each kind of file	
 Book	
@@ -340,6 +342,7 @@ Building the tests…
 Building…	
 Builds	
 Built-in	
+Bytes {}–{} of {} · {}	
 CPU	
 CPU history	
 CPU usage	
@@ -444,9 +447,13 @@ Changes
 Changes in open files are not saved yet.	
 Changes the order of the problems	
 Changes the order of the symbols	
+Characters {}–{} of {} · {}	
 Check	
 Check Daily	
 Check JSON and YAML files against their schema (problems, hover, suggestions)	
+Check SQL	
+Check backup prerequisites	
+Check backup source	
 Check comments in code files too (prose files are always checked)	
 Check for Updates…	
 Check for updates automatically?	
@@ -469,6 +476,7 @@ Checked out #{} as pr-{}
 Checked out {} (detached HEAD)	
 Checked out {} as {}	
 Checking SQL write…	
+Checking SQL…	
 Checking database recovery tools…	
 Checking for updates…	
 Checking installed language services…	
@@ -513,6 +521,7 @@ Choose a file instead.
 Choose a filter column	
 Choose a folder on this computer…	
 Choose a previous query	
+Choose a query from this connection’s history	
 Choose a regular SQLite file.	
 Choose a regular import file.	
 Choose a related record	
@@ -528,6 +537,8 @@ Choose a saved query to update
 Choose a saved target connection	
 Choose a session	
 Choose a sort column	
+Choose a source SQLite database…	
+Choose a source SQLite table	
 Choose a staged change to remove	
 Choose a staged insert to edit	
 Choose a table	
@@ -535,12 +546,14 @@ Choose a table or view to preview its data.
 Choose a trusted server backup…	
 Choose a valid Codeyard connection template of 32 KiB or smaller.	
 Choose a valid SQLite database file.	
+Choose a valid SQLite table name for transfer.	
 Choose a valid backup file for this database engine.	
 Choose an SSH bastion	
 Choose an action	
 Choose an answer (Esc: none)	
 Choose an existing SQLite file or backup folder.	
 Choose an extension in the Extensions view.	
+Choose an ordinary SQLite table for PostgreSQL transfer.	
 Choose another name or remove the existing one first.	
 Choose at least two commits to squash.	
 Choose columns to show in the grid. Leave at least one selected.	
@@ -549,6 +562,7 @@ Choose destination…
 Choose environment	
 Choose results with the same columns in the same order.	
 Choose schemas	
+Choose target schema	
 Choose the SQLite value type	
 Choose the backup folder…	
 Choose the local environment. Development and Staging enable reviewed write actions.	
@@ -567,6 +581,7 @@ Clear all sorting
 Clear build cache	
 Clear filter	
 Clear filters	
+Clear mapping	
 Clear recovery record	
 Clear reviewed changes	
 Clear search	
@@ -670,6 +685,11 @@ Column suggestions are unavailable. Table suggestions are still available.
 Column where lines wrap with wordWrapColumn or bounded	
 Column {0}: {1}	
 Column {}	
+Column {} has no transfer mapping for SQLite declaration {}.	
+Column {} needs a different PostgreSQL name.	
+Column {} requires an ordinary named source column for transfer.	
+Column {} requires {} in PostgreSQL. The destination type is {}.	
+Column {} with SQLite declaration {} has no supported PostgreSQL mapping.	
 Columns	
 Columns for the SQL query	
 Columns…	
@@ -722,6 +742,7 @@ Compare results…
 Compare schemas…	
 Compare structure…	
 Compare table data	
+Compare table schema…	
 Compare the file with which branch or tag?	
 Compare the file with which commit?	
 Compare the original tables to reopen this older transfer job.	
@@ -752,6 +773,8 @@ Confirm {} restore
 Conflict	
 Conflict at line {}	
 Conflict {0} of {1}	
+Conflicting change	
+Conflicting change {}	
 Connect	
 Connect by Name…	
 Connect directly	
@@ -766,6 +789,7 @@ Connect to a database to run SQL cells.
 Connect to a server you allow, named in its “{}” setting	
 Connect to an SSH host	
 Connect to any website	
+Connect to backup source	
 Connect to which WSL distribution?	
 Connect to which running container?	
 Connect to {} (any port)	
@@ -945,6 +969,7 @@ Could not list the installed targets: {}
 Could not list the server's ports: {}	
 Could not list worktrees: {}	
 Could not list: {}	
+Could not load saved connections.	
 Could not load: {}	
 Could not look for tests: {}	
 Could not minify: {}	
@@ -956,6 +981,7 @@ Could not open the {0} project: {1}
 Could not open the {0} terminal: {1}	
 Could not paste: {}	
 Could not prepare agent storage: {}	
+Could not prepare the backup connection.	
 Could not reach the database server. Check the address and network connection.	
 Could not reach {}: check the network connection and try again	
 Could not read Docker environments: {}	
@@ -972,6 +998,7 @@ Could not read the import file. Check that it is still available.
 Could not read the remote URL: {}	
 Could not read the runtime sign-in preference.	
 Could not read the saved copy: {}	
+Could not read the source SQLite table. Check the file and table.	
 Could not read the source or save the SQLite copy. Check file access and available space.	
 Could not read the stash: {}	
 Could not read {0} at {1}: {2}	
@@ -984,6 +1011,7 @@ Could not read: {}
 Could not recover the Claude Code session: {}	
 Could not refresh container data: {}. Check Docker access on the SSH host and retry.	
 Could not refresh the database schema. {}	
+Could not reload saved connections. Showing the last loaded list.	
 Could not remember your update choices; Codeyard may ask or check again.	
 Could not remove the instance: {}	
 Could not remove the server: {}	
@@ -1044,6 +1072,7 @@ Create Tag…
 Create a launch configuration	
 Create a new database	
 Create a new database file	
+Create backup	
 Create branch	
 Create database and restore	
 Create file	
@@ -1107,6 +1136,7 @@ Database operation cancelled.
 Database operation timed out.	
 Database password	
 Database restore	
+Database value	
 Database write audit history	
 Database {} was created. The restore is incomplete. {}	
 Database: Cancel Running Query	
@@ -1174,6 +1204,7 @@ Default value
 Default value for column {}	
 Default: build for this machine	
 Default: {}	
+Defaults, automatic IDs, CHECK and UNIQUE constraints, foreign keys, indexes, collations and triggers require separate review.	
 Definition	
 Definition available	
 Delay for afterDelay (ms)	
@@ -1281,6 +1312,7 @@ Disk read / write rate
 Disk size	
 Disk size includes the writable layer and virtual image size; volumes are excluded. Disk and network I/O are cumulative totals.	
 Disk write	
+Dismiss	
 Dismiss notification	
 Dismiss this file from the results	
 Display shortened. Copy keeps the full value.	
@@ -1456,6 +1488,7 @@ Editor: Unfold
 Editor: Unfold All	
 Editor: Unfold Recursively	
 Edits overlap, so the server's answer cannot be trusted. Nothing in this file is changed.	
+Empty BLOB	
 Empty binary value	
 Empty folder	
 Empty group: ⌘P opens a file here	
@@ -1475,6 +1508,7 @@ Enables nothing else
 Enables: {}	
 Encoding for files that are not UTF-8	
 End files with a newline when saving	
+End of value	
 Endpoint unlisted by managed policy	
 Enter SQL	
 Enter a UTC offset from -13:59 to +14:00, such as +00:00.	
@@ -1493,12 +1527,14 @@ Enter a host to continue.
 Enter a hostname or IP address.	
 Enter a name for the file or folder.	
 Enter a port to continue.	
+Enter a search of up to 1,024 bytes.	
 Enter a signed 64-bit integer for {}.	
 Enter a unique name of up to 80 characters.	
 Enter a username to continue.	
 Enter a valid connection name.	
 Enter a valid query name and a nonblank SQL draft.	
 Enter a valid table name and distinct column names to preview DDL.	
+Enter a valid target schema and table name, up to 63 bytes each.	
 Enter a valid value of the selected type.	
 Enter a value different from the current cell.	
 Enter a value of up to 1,024 bytes.	
@@ -1601,7 +1637,9 @@ External image: open the link to view it.
 Extracting	
 F4 steps through the search results, ⇧F4 goes back.	
 Failed	
+Failed stage: {}	
 Failed with code {}: {}	
+Failure reason: {}	
 Favorites	
 Favorites: Show Favorites…	
 Favorites: Toggle Active File	
@@ -1619,6 +1657,7 @@ Fewer context lines
 File	
 File Icon Theme	
 File Icon Theme…	
+File access failed while creating the backup.	
 File and folder icons	
 File changed since preview: {}	
 File icon theme…	
@@ -1702,6 +1741,9 @@ Find tables and views
 Finish cluster setup	
 Finished {}	
 Finished: {}	
+First 100 matches. Enter a longer name to narrow the catalog search.	
+First different byte {} · {} → {}	
+First different character {} · {} → {}	
 Fit to window (0)	
 Fixed in {}	
 Focus Left Editor Group	
@@ -1756,11 +1798,13 @@ Friday
 From the base image	
 From the registry “{}”: not looked up.	
 From the {0} registry, published by {1}	
+Full values for {}	
 General	
 Generated	
 Generated (stored)	
 Generated (virtual)	
 Generated migration SQL	
+Generated or hidden column {} requires a manual definition.	
 Generation expression	
 Get Pre-releases	
 Get only releases of this extension from now on	
@@ -1869,6 +1913,8 @@ Go to a project
 Go to a symbol in the workspace	
 Go to a symbol in this file	
 Go to file	
+Go to first difference	
+Go to issue	
 Go to line {0}, column {1}	
 Go to line {}	
 Go to symbol at this level	
@@ -2023,6 +2069,7 @@ Insert row…
 Insert the closing bracket or quote	
 Insert · {}	
 Inspect cell	
+Inspect full values	
 Inspect row	
 Install	
 Install Language Services	
@@ -2106,6 +2153,7 @@ Keep Local History of files on {} on this computer?
 Keep Waiting	
 Keep a copy of a file on every save (Local History)	
 Keep for this session	
+Keep my change for review	
 Keep recovery record	
 Keep target row	
 Keep transfer job	
@@ -2186,6 +2234,7 @@ Line {0}: {1} → {2}
 Line {} added	
 Line {} after the change	
 Line {} changed	
+Line {}, column {}. {}	
 Line {}: not committed yet	
 Line {}: {} · {}, {} · {}	
 Lines deleted above line {}	
@@ -2233,6 +2282,7 @@ Looking for cargo-nextest…
 Looking for installed targets…	
 Looking for tests…	
 Looking for {} in your registries…	
+Looking up the database object…	
 Looking up the latest versions on crates.io…	
 Looking up {}…	
 Lost the connection to {}: {}. Your open files stay here and unsaved changes are kept, but they cannot be saved until you reconnect (File: Save a Copy to This Computer… keeps one locally).	
@@ -2243,6 +2293,7 @@ Manage SSH Hosts…
 Manage SSH hosts	
 Manage: About, Settings, Color Theme…	
 Manage: {}	
+Managed database policy blocked the backup.	
 Managed database policy blocks writes for this environment.	
 Managed database policy unavailable	
 Managed endpoint policies disagree	
@@ -2250,6 +2301,7 @@ Managed language services are not installed on this host.
 Managed target environment · {}	
 Manual review	
 Manual run	
+Map each SQLite column to a different PostgreSQL column of the matching type.	
 Map import columns	
 Map {} · {}	
 Mar	
@@ -2350,6 +2402,8 @@ Move “{0}” into “{1}”?
 Move “{}” to the Trash?	
 Moved {}	
 Moving {0} would conflict with {1}: nothing was changed	
+My draft	
+My draft deletes this row.	
 NOT NULL	
 Name	
 Name imported connection	
@@ -2482,6 +2536,7 @@ No extension matches the search.
 No extension registry is set up yet. Add one to extensions.registries in your settings, or install a .cyx file.	
 No extension registry is set up yet. Add one to extensions.registries in your settings.	
 No extensions installed. Install one from a .cyx file or a folder.	
+No failure reason was recorded for this run.	
 No favorites yet: right-click a file → Add to Favorites, or “Favorites: Toggle Active File”.	
 No file is open in this folder.	
 No file is open.	
@@ -2525,6 +2580,7 @@ No one else has authored a commit in this repository yet.
 No open pull requests.	
 No other project is open.	
 No other project was open when Codeyard last quit.	
+No other sessions for this login in the current database.	
 No outgoing calls found	
 No outline for this file type.	
 No output yet. Language server logs appear here.	
@@ -2595,6 +2651,7 @@ No unsaved changes: the file matches what is on disk.
 No version of this extension can be installed: they were withdrawn or revoked.	
 No view is in a window of its own.	
 No view is in the secondary side bar. Use View: Move View to Secondary Side Bar.	
+No visible table or view matches this exact name.	
 No workspace file is open.	
 No workspace file is open. Use File: Save Workspace As… to create one.	
 No worktrees found.	
@@ -2680,6 +2737,7 @@ Object
 Object keys must be strings, not {}	
 Oct	
 Off	
+Omitted source definitions: {} defaults, {} indexes, {} foreign keys, {} triggers.	
 On	
 On this computer	
 Only My Commits	
@@ -2790,6 +2848,7 @@ Open saved query…
 Open saved transfer	
 Open scan report	
 Open settings.jsonc	
+Open table data	
 Open the active file with…	
 Open the folder containing this project's Compose files.	
 Open the source folder on this computer to create a Dev Container. Remote Docker contexts support attaching to existing containers.	
@@ -2812,7 +2871,9 @@ Optional unless saving
 Oracle MySQL requires PROCESS and a target table with no incoming foreign keys.	
 Order of files and folders in the explorer	
 Origin	
+Original value	
 Other Claude Code accounts will be able to open this conversation for this project.	
+Other sessions for this login in the current database.	
 Outbound foreign key	
 Outcome	
 Outcome unconfirmed	
@@ -2824,6 +2885,7 @@ Outside the open folders: {}
 Overview	
 Overwrite	
 Page {}	
+Page {} of {}	
 Panel	
 Panel: below the editor	
 Panel: left of the editor	
@@ -2891,6 +2953,7 @@ Pin the enclosing function or class line while scrolling
 Pin to the top	
 Pinned	
 Plain Text	
+Plan a query from my history…	
 Plan operators	
 Platform	
 Play a sound when a project starts waiting for you (macOS and Linux)	
@@ -2921,6 +2984,11 @@ Ports: Stop All Forwards
 Ports: Stop Forwarding Port…	
 Ports: Toggle Automatic Forwarding	
 Ports: {}	
+PostgreSQL could not resolve this column.	
+PostgreSQL could not resolve this table.	
+PostgreSQL found a SQL syntax error.	
+PostgreSQL needs a parameter type. Add an explicit cast such as ::text.	
+PostgreSQL table draft	
 PostgreSQL will execute statements from this archive in the new database.	
 Preferences: Apply Rust Setup…	
 Preferences: Configure User Snippets	
@@ -2933,6 +3001,7 @@ Preferences: Open Workspace Settings
 Preferences: Reset Rust Setup…	
 Preferences: Reset Settings to Defaults…	
 Preferences: Settings	
+Prepare or write backup destination	
 Preparing change review…	
 Preparing row transfer SQL…	
 Preserve case (⌥P)	
@@ -3125,6 +3194,7 @@ Reading recovery jobs…
 Reading saved comparison connections…	
 Reading saved connections…	
 Reading schema…	
+Reading session activity…	
 Reading source and target schemas…	
 Reading target tables…	
 Reading the changes…	
@@ -3178,6 +3248,7 @@ Refresh
 Refresh Explorer	
 Refresh Tests	
 Refresh data	
+Refresh data to see the result.	
 Refresh database jobs	
 Refresh details	
 Refresh devices	
@@ -3260,6 +3331,7 @@ Remove from the workspace file
 Remove image	
 Remove it from Recent?	
 Remove key	
+Remove notebook cell {}?	
 Remove project	
 Remove recovery job	
 Remove recovery job…	
@@ -3500,6 +3572,7 @@ Run Test
 Run Tests in File	
 Run Without Debugging	
 Run a command	
+Run a query in this connection to plan it from history.	
 Run a saved command	
 Run again and export query results	
 Run and Debug	
@@ -3574,6 +3647,7 @@ SQL notebook
 SQL parameter values must be single-line text without tabs or control characters.	
 SQL parameter values must fit in 48 KiB in total.	
 SQL parameters	
+SQL prepared successfully from line {}, column {}.	
 SQL statement	
 SQL suggestions	
 SQL write	
@@ -3587,6 +3661,8 @@ SQLite recovery operation cancelled.
 SQLite recovery timed out. Choose a destination and try again.	
 SQLite rejected these edits. Check the values, constraints, and file permissions.	
 SQLite source {}	
+SQLite to PostgreSQL column mapping	
+SQLite transfer columns do not match the table schema.	
 SSH Hosts	
 SSH bastion alias	
 SSH bastion…	
@@ -3675,10 +3751,12 @@ Search commands or keys (e.g. “comment”, “⌘D”)
 Search commits	
 Search commits (message, author, hash)	
 Search containers, images or projects…	
+Search entire catalog	
 Search failed: {}	
 Search files by name	
 Search files by name (> commands, : line, # symbols, ? help)	
 Search for “{}”	
+Search in {}	
 Search in:	
 Search installed extensions	
 Search is not available for this project's registry	
@@ -3719,6 +3797,7 @@ Select a configuration
 Select a container to inspect resource history, logs, ports and storage.	
 Select a debug configuration	
 Select a file icon theme	
+Select a match to open it, or enter another catalog search.	
 Select a repository first	
 Select a row to open its details.	
 Select a table to preview its changes.	
@@ -3728,6 +3807,7 @@ Select at most 20 timestamps
 Select for Compare	
 Select multiple folders	
 Select one SQL statement or place the cursor in a complete statement.	
+Select one read-only PostgreSQL SELECT or WITH statement.	
 Select row for transfer	
 Select row {}	
 Select some text first.	
@@ -3759,7 +3839,10 @@ Server trust for client certificate
 Server:	
 Servers	
 Services	
+Session ID	
 Session UTC offset	
+Session activity	
+Session activity…	
 Session time zone	
 Session time zone…	
 Set	
@@ -3844,6 +3927,8 @@ Show who last changed the cursor line (and when) at the end of the line
 Showing 24 of {} groups.	
 Showing findings	
 Showing the first 1,000 tables and views.	
+Showing the first 1,000 tables and views. Search the entire catalog by partial name, or open an exact schema.object name.	
+Showing the first 100 sessions.	
 Showing the first 100,000 files of a very large folder	
 Showing the first {} rows	
 Showing the last 128 KiB of build output.	
@@ -3855,6 +3940,7 @@ Showing {0} of {1} problems: {2} errors, {3} warnings, {4} information
 Showing {} loaded rows.	
 Showing {} of {}	
 Showing {} of {} foreign-key column pairs.	
+Shown in row inspector	
 Shrink Selection	
 Side by side	
 Sign In…	
@@ -3910,9 +3996,11 @@ Source
 Source Control	
 Source Control (⌃⇧G)	
 Source Control graph view: graph (branch lanes), compact (one line per commit) or dates (grouped by day)	
+Source SQLite table	
 Source control	
 Source control: {0} (folders with {1})	
 Source on server	
+Source row {}, column {} cannot be copied losslessly to PostgreSQL {}.	
 Source schema on {}	
 Source table · {}	
 Spaces per indent level (empty: detect per file)	
@@ -3987,6 +4075,8 @@ Stash your changes and switch to {}?
 Stashed changes	
 Stashes	
 Stashing…	
+State	
+State age (s)	
 Statement	
 Statement query plan	
 Statement results	
@@ -4068,7 +4158,9 @@ Tag name, then an optional message for an annotated tag
 Tag name, then an optional message for an annotated tag (at HEAD)	
 Tagged {0} as {1}	
 Target	
+Target schema	
 Target schema on {}	
+Target table	
 Target table on {}	
 Target table · {}	
 Target triple to build for, for example aarch64-unknown-linux-gnu (empty: this computer)	
@@ -4167,14 +4259,24 @@ The SQL changed. Review the current statement before applying.
 The SQL draft changed. Open Saved queries again.	
 The SQL write conflicted with current data or constraints. The transaction was rolled back.	
 The SQLite backup source changed or could not be verified. Select the source again in Recovery jobs.	
+The SQLite backup source could not be opened.	
 The SQLite copy failed integrity or foreign key verification.	
+The SQLite database contains no source tables.	
 The SQLite file changed while opening it. Try again.	
 The SQLite file changed. Open it again.	
+The SQLite file changed. Reopen it before checking SQL.	
 The SQLite file is damaged. Recover what it holds into a copy before reading it.	
 The SQLite file is read-only. Check its permissions, or open a copy you can change.	
 The SQLite file or table changed. Choose the import file again.	
+The SQLite primary key permits NULL. The draft omits this key to preserve nullable rows.	
 The SQLite recovery source changed. Reopen the database or select the backup again.	
 The SQLite source changed. Reselect the database file.	
+The SQLite transfer exceeds 10,000 rows.	
+The SQLite transfer exceeds 512 columns.	
+The SQLite transfer snapshot contains invalid UTF-8.	
+The SQLite transfer snapshot exceeded its 90-second time limit.	
+The SQLite transfer snapshot exceeds the 16 MiB limit.	
+The SQLite value type changed.	
 The SSH config has an error: fix the line named above (Remote: Edit SSH Config).	
 The SSH connection is gone: reconnect to forward again	
 The SSH connection refused this forward: reconnecting may help	
@@ -4183,6 +4285,10 @@ The Timeline section of the explorer lists the commits of the open file; click o
 The active file is not in the repository.	
 The address is malformed: {}	
 The archive contains objects or statements outside the supported restore scope.	
+The backup destination file already exists.	
+The backup destination folder is missing or unavailable.	
+The backup did not pass database verification.	
+The backup driver is unavailable or incompatible.	
 The backup exceeds the supported size or verification limit.	
 The backup file already exists. Choose a new filename.	
 The backup or destination changed. Review the restore again.	
@@ -4226,10 +4332,13 @@ The copies are removed from this computer. Git history and the files themselves 
 The crash report is on the clipboard. Nothing was sent.	
 The current folder is not inside this folder.	
 The current folder is the workspace.	
+The current row cannot be used as an edit baseline.	
 The database account does not have permission to open this database.	
 The database account does not have permission to run statement {}.	
 The database account does not have permission to run this statement.	
+The database account lacks permission to back up the selected objects.	
 The database connection could not be saved. Check the name and available storage.	
+The database could not complete the backup.	
 The database could not complete the import.	
 The database could not complete the request.	
 The database could not prepare these edits. Check the primary key, column values, and permissions.	
@@ -4251,8 +4360,10 @@ The debugger could not bind this breakpoint.
 The default profile is active.	
 The default profile is already active.	
 The dependency versions are not loaded yet. Try again in a moment.	
+The destination already matches the source. No rows will change.	
 The destination cannot accept this import. Check the table and permissions.	
 The destination changed after review. Review the import again.	
+The destination contains different rows. Choose an empty table or a table matching the source.	
 The destination or a SQLite journal already exists. Choose a new filename.	
 The destination rejected a row. The import was rolled back.	
 The destination window is no longer available.	
@@ -4372,11 +4483,14 @@ The response could not be saved (curl write error).
 The response is larger than {} and was not downloaded.	
 The result would not parse in {0} file: {1}|The result would not parse in {0} files: {1}	
 The rewritten commits would end with different files. Nothing was changed.	
+The row no longer exists.	
 The running terminal will stop. Antigravity will use the selected Google account for its next session.	
 The running terminal will stop. Shared conversations can continue with the selected account.	
 The running terminal will stop. The selected account will open the last saved conversation.	
 The running terminal will stop. This conversation stays with its current account.	
 The runtime checksum did not match. Nothing was activated. Check the connection and retry.	
+The saved backup connection is unavailable or has changed.	
+The saved backup credentials are unavailable.	
 The saved connection changed. Choose it again to update TLS trust.	
 The saved connection could not be verified. Check the profile before editing.	
 The saved connections for this transfer job changed. Open Transfer jobs again.	
@@ -4388,6 +4502,9 @@ The saved transfer job changed. Open Transfer jobs again.
 The search failed.	
 The search or the connection changed while the preview was being made. Preview again.	
 The secondary side bar shows no view.	
+The selected SQLite table has no rows to transfer.	
+The selected file is not a valid SQLite database.	
+The selected query opens in a new SQL tab with its estimated plan.	
 The selected relation is no longer available in the SQLite schema.	
 The selected rows cannot be transferred. Compare the tables again.	
 The selected tables have different columns.	
@@ -4419,7 +4536,10 @@ The shared connection was stale. Try again.
 The shell has exited	
 The shell may run each line as soon as it arrives.	
 The signature{} does not match the commit	
+The source SQLite file is unavailable or has changed. Choose the file again.	
 The source and the target are on different disks.	
+The source exceeds the PostgreSQL limit of 1600 table columns.	
+The source primary key exceeds 32 columns and was omitted.	
 The source table could not be read for transfer.	
 The staged values exceed 1 MiB. Remove a change and try again.	
 The state database was damaged ({0}). It was moved to {1} and a new one was started; recent folders and open tabs were forgotten.	
@@ -4627,6 +4747,7 @@ Transfer complete · {} inserted · {} updated
 Transfer complete · {} inserted · {} updated · {} deleted	
 Transfer could not start · {}	
 Transfer failed: {}	
+Transfer from SQLite…	
 Transfer job complete	
 Transfer job details	
 Transfer job needs review	
@@ -4773,6 +4894,8 @@ Uploading is not possible in this workspace.
 Uploading needs the connection to {}, which failed: use Reconnect first.	
 Uploading works with a connected SSH host: connect first (⌃R).	
 Usage unavailable	
+Use IS NOT NULL to test for a value	
+Use IS NULL to test for a missing value	
 Use Left and Right to resize. Home resets the width.	
 Use SQL DEFAULT	
 Use SSH bastion	
@@ -4783,6 +4906,7 @@ Use a host alias from your OpenSSH configuration.
 Use a name without special characters.	
 Use a port from 1 to 65535.	
 Use a shorter name or a shallower folder.	
+Use database value	
 Use lowercase letters and digits. Restore only backups from a trusted source.	
 Use lowercase letters, digits and underscores. Restore only backups from a trusted source.	
 Use one SELECT from a schema-qualified table. Combine WHERE conditions with AND or OR, and use parentheses to group them.	
@@ -4801,6 +4925,7 @@ User: {}
 Username	
 VM resources	
 Validating import rows…	
+Value comparison	
 Value for {}	
 Values: a number from {} to {}	
 Values: {}	
@@ -4810,8 +4935,10 @@ Verified
 Verified SQLite backup saved to {}.	
 Verified archive size {} bytes	
 Verified {} backup saved to {}.	
+Verified {} row in the destination table.|Verified {} rows in the destination table.	
 Verify Files	
 Verify and save password	
+Verify backup	
 Verify the new TLS trust for {} before saving it.	
 Verifying TLS trust…	
 Verifying and installing…	
@@ -4907,6 +5034,7 @@ Volumes
 WSL Containers does not support Compose in this workflow. Choose Docker or Podman for a Compose project.	
 WSL Targets	
 WSL distribution	
+Wait / stage	
 Wait for the file operation to finish, or cancel it from the status bar.	
 Waiting for enough samples to draw history…	
 Waiting for usage	

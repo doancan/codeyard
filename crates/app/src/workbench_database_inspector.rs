@@ -152,7 +152,11 @@ pub(super) fn row_panel(
         .min_w_0()
         .border_color(c(p.border))
         .bg(c(p.surface))
-        .when_else(compact, |panel| panel.h(px(210.)).max_h(relative(0.5)).border_t_1(), |panel| panel.w(px(352.)).max_w(relative(0.45)).border_l_1())
+        .when_else(
+            compact,
+            |panel| panel.h(px(210.)).max_h(relative(0.5)).border_t_1(),
+            |panel| panel.w(relative(0.30)).min_w(px(320.)).max_w(px(600.)).border_l_1(),
+        )
         .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
@@ -297,7 +301,13 @@ impl Inspection<'_> {
     }
 }
 
-pub(super) fn render(this: &DatabasePage, inspection: &Inspection<'_>, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
+pub(super) fn render(
+    this: &DatabasePage,
+    inspection: &Inspection<'_>,
+    viewport_height: gpui::Pixels,
+    p: &Palette,
+    cx: &mut Context<DatabasePage>,
+) -> AnyElement {
     let title = t("Cell inspector");
     let name = visible(inspection.name, 96, false).0;
     let name = if name.is_empty() { "\"\"" } else { &name };
@@ -309,7 +319,7 @@ pub(super) fn render(this: &DatabasePage, inspection: &Inspection<'_>, p: &Palet
     div()
         .id("sqlite-inspector")
         .debug_selector(|| "sqlite-inspector".into())
-        .h(px(190.))
+        .h((viewport_height * 0.23).clamp(px(190.), px(420.)))
         .max_h(gpui::relative(0.55))
         .min_h_0()
         .flex_none()

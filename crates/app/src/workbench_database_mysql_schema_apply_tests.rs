@@ -63,6 +63,26 @@ fn native_workspace_reviews_and_applies_mysql_family_schema_change(cx: &mut gpui
         cx.run_until_parked();
         enter(cx);
     };
+    if !multi && !multi_table {
+        click(cx, "database-schema-diagram");
+        cx.simulate_input("items");
+        cx.run_until_parked();
+        click(cx, "database-schema-er-compare");
+        enter(cx);
+        submit(cx, &target_password);
+        submit(cx, "cmp_target");
+        click(cx, "postgres-preview-migration");
+        let scoped_sql = "ALTER TABLE `cmp_target`.`items` ADD COLUMN `tag` INT NULL DEFAULT NULL, ALGORITHM=INSTANT;";
+        click(cx, "postgres-copy-migration-sql");
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(scoped_sql));
+        page.read_with(cx, |page, _| {
+            let report = page.postgres.schema_report.as_ref().expect("table comparison");
+            assert_eq!((report.comparison.source_objects, report.comparison.target_objects), (1, 1));
+            assert!(report.comparison.differences.iter().all(|change| change.object == "items"));
+        });
+        verify_fixture(&script, "--verify-pending");
+        click(cx, "postgres-close-schema-comparison");
+    }
     click(cx, "database-compare-schemas");
     enter(cx);
     submit(cx, &target_password);

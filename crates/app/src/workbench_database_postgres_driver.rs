@@ -132,6 +132,8 @@ pub(super) enum ProbeError {
     PostgresBackupCertificateRequired,
     BackupTooLarge,
     BackupUnsupported,
+    BackupSetupFailed,
+    BackupVerificationFailed,
     PolicyDenied,
     ReadIssue(ReadIssue),
     Ssh(SshIssue),
@@ -198,6 +200,8 @@ impl fmt::Display for ProbeError {
             Self::BackupToolsUnavailable => "Install the database client tools to create a backup.",
             Self::PostgresBackupCertificateRequired => "Add a CA certificate to use PostgreSQL backup and restore on Windows.",
             Self::BackupTooLarge => "The backup exceeds the supported size or verification limits.",
+            Self::BackupSetupFailed => "Could not prepare the backup connection.",
+            Self::BackupVerificationFailed => "The backup did not pass database verification.",
             Self::BackupUnsupported => "This database has objects outside the supported backup scope.",
             Self::PolicyDenied => DENIED_MESSAGE,
             Self::ReadIssue(issue) => issue.label(),
@@ -239,6 +243,102 @@ fn verify_request(request: Request<'_>, cancellation: &QueryCancellation) -> Res
 pub(super) fn objects(endpoint: Endpoint, password: String, ca: Option<&str>, cancellation: &QueryCancellation) -> Result<RemoteCatalog, ProbeError> {
     let reply: CatalogReply = run(Request::new("objects", &endpoint, &password, ca, None), cancellation, CATALOG_RESPONSE_BYTES)?;
     reply.into_catalog(endpoint.engine)
+}
+
+pub(super) fn search_objects(
+    endpoint: &Endpoint,
+    password: &str,
+    ca: Option<&str>,
+    query: &str,
+    cancellation: &QueryCancellation,
+) -> Result<RemoteCatalog, ProbeError> {
+    if query.is_empty() || query.len() > 1024 || query.contains('\0') {
+        return Err(ProbeError::Rejected);
+    }
+    let mut req = Request::new("search-objects", endpoint, password, ca, None);
+    req.object_search = Some(ObjectSearch { query });
+    let response: CatalogReply = run(req, cancellation, CATALOG_RESPONSE_BYTES)?;
+    response.with_limit(endpoint.engine, 100)
+}
+
+pub(super) fn lookup_object(
+    endpoint: &Endpoint,
+    password: &str,
+    ca: Option<&str>,
+    schema: String,
+    name: String,
+    cancellation: &QueryCancellation,
+) -> Result<Option<RemoteRelation>, ProbeError> {
+    if !valid_identifier_for_engine(endpoint.engine, &schema) || !valid_identifier_for_engine(endpoint.engine, &name) {
+        return Err(ProbeError::Rejected);
+    }
+    let key = RemoteRelation { schema, name, kind: String::new() };
+    let reply: CatalogReply = run(Request::new("lookup-object", endpoint, password, ca, Some(&key)), cancellation, PROBE_RESPONSE_BYTES)?;
+    let mut result = reply.into_catalog(endpoint.engine)?;
+    if result.more || result.relations.len() > 1 || result.relations.first().is_some_and(|r| r.schema != key.schema || r.name != key.name) {
+        return Err(ProbeError::InvalidResponse);
+    }
+    Ok(result.relations.pop())
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SqlDiagnosisKind {
+    Valid,
+    Syntax,
+    UnknownTable,
+    UnknownColumn,
+    IndeterminateParameter,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SqlDiagnosis {
+    pub(super) kind: SqlDiagnosisKind,
+    /// UTF-8 byte offset in the submitted statement, including the end of input.
+    pub(super) position: Option<usize>,
+}
+
+pub(super) fn diagnose_postgres_sql(
+    endpoint: &Endpoint,
+    password: &str,
+    ca: Option<&str>,
+    sql: &str,
+    cancellation: &QueryCancellation,
+) -> Result<SqlDiagnosis, ProbeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Receipt {
+        sql_diagnosis: SqlDiagnosis,
+    }
+
+    if endpoint.engine != Engine::Postgres || sql.trim().is_empty() || sql.len() > MAX_SQL_BYTES || sql.contains('\0') {
+        return Err(ProbeError::Rejected);
+    }
+    let mut request = Request::new("diagnose-query", endpoint, password, ca, None);
+    request.sql = Some(sql);
+    let Receipt { sql_diagnosis } = run(request, cancellation, PROBE_RESPONSE_BYTES)?;
+    if sql_diagnosis
+        .position
+        .is_some_and(|offset| !sql.is_char_boundary(offset) || matches!(sql_diagnosis.kind, SqlDiagnosisKind::Valid | SqlDiagnosisKind::Unsupported))
+    {
+        return Err(ProbeError::InvalidResponse);
+    }
+    Ok(sql_diagnosis)
+}
+
+pub(super) fn session_activity(endpoint: &Endpoint, password: &str, ca: Option<&str>, cancellation: &QueryCancellation) -> Result<Preview, ProbeError> {
+    let (operation, columns): (_, &[&str]) = match endpoint.engine {
+        Engine::Postgres => ("native-postgres-session-activity", &["Session ID", "State", "State age (s)", "Wait / stage", "Blocking sessions"]),
+        Engine::Mysql => ("session-activity", &["Session ID", "State", "State age (s)", "Wait / stage"]),
+        Engine::SqlServer => return Err(ProbeError::Rejected),
+    };
+    let reply: GridReply = run(Request::new(operation, endpoint, password, ca, None), cancellation, GRID_RESPONSE_BYTES)?;
+    if reply.grid.columns != columns || reply.grid.hidden_columns != 0 {
+        return Err(ProbeError::InvalidResponse);
+    }
+    reply.grid.into_preview(100, false)
 }
 
 #[cfg(test)]
@@ -601,6 +701,11 @@ fn spawn_driver(path: &Path, operation: &str, event: Option<&recovery_cancel::Ev
 }
 
 #[derive(Serialize)]
+struct ObjectSearch<'a> {
+    query: &'a str,
+}
+
+#[derive(Serialize)]
 struct Request<'a> {
     operation: &'static str,
     source: Source<'a>,
@@ -608,6 +713,8 @@ struct Request<'a> {
     object: Option<&'a RemoteRelation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     browse: Option<&'a BrowseRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object_search: Option<ObjectSearch<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sql: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -730,6 +837,7 @@ impl<'a> Request<'a> {
             source,
             object,
             browse: None,
+            object_search: None,
             sql: None,
             sql_cursor: None,
             sql_span: None,
@@ -890,7 +998,11 @@ struct CatalogReply {
 
 impl CatalogReply {
     fn into_catalog(self, engine: Engine) -> Result<RemoteCatalog, ProbeError> {
-        if self.objects.len() > RELATION_LIMIT || self.more_objects && self.objects.len() != RELATION_LIMIT {
+        self.with_limit(engine, RELATION_LIMIT)
+    }
+
+    fn with_limit(self, engine: Engine, limit: usize) -> Result<RemoteCatalog, ProbeError> {
+        if self.objects.len() > limit || self.more_objects && self.objects.len() != limit {
             return Err(ProbeError::InvalidResponse);
         }
         let mut seen = HashSet::with_capacity(self.objects.len());

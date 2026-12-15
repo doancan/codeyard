@@ -356,7 +356,7 @@ impl Designer {
     }
 }
 
-fn designer_field(id: impl Into<SharedString>, label: &str, field: &Entity<TextField>, p: &Palette, cx: &App) -> AnyElement {
+pub(super) fn designer_field(id: impl Into<SharedString>, label: &str, field: &Entity<TextField>, p: &Palette, cx: &App) -> AnyElement {
     let id = id.into();
     let debug_id = id.clone();
     div()
@@ -416,7 +416,7 @@ fn default_clause(kind: DataType, input: &str, dialect: SqlDialect) -> Option<St
     Some(format!(" DEFAULT {literal}"))
 }
 
-fn valid_name(name: &str, dialect: SqlDialect) -> bool {
+pub(super) fn valid_name(name: &str, dialect: SqlDialect) -> bool {
     !name.is_empty()
         && !name.chars().any(|ch| ch.is_control() || ext_manifest::is_deceptive(ch) || matches!(ch, '\u{2028}' | '\u{2029}'))
         && match dialect {

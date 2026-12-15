@@ -7,6 +7,64 @@ const READY: &str = "CODEYARD_TEST_RECOVERY_SCHEDULE";
 const FIXTURE_MISSING: &str = "native-recovery-schedule-fixture";
 
 #[gpui::test]
+fn scheduled_backup_failure_survives_reopening_in_recovery_history(cx: &mut gpui::TestAppContext) {
+    if std::env::var_os(READY).is_none() || std::env::var_os("CODEYARD_CONFIG_DIR").is_none() {
+        crate::test_sshd::skip_missing(FIXTURE_MISSING);
+        return;
+    }
+    assert!(std::env::var_os("CODEYARD_STATE_DIR").is_some());
+    let _english = crate::i18n::LangGuard::set("en");
+    let files = tempfile::tempdir().unwrap();
+    let root = files.path().canonicalize().unwrap();
+    let source = root.join("private-source-name.sqlite");
+    let folder = root.join("private-folder-name");
+    Connection::open(&source).unwrap().execute_batch("CREATE TABLE customer(private_value TEXT)").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let now = jobs::now().unwrap();
+    let job = Store::open_default()
+        .unwrap()
+        .create(JobSpec { source: Source::SQLite(source), folder: folder.clone(), cadence: Cadence::Daily, enabled: true }, now - 86_400)
+        .unwrap();
+    std::fs::remove_dir(&folder).unwrap();
+    if let Some(cli) = std::env::var_os("CODEYARD_TEST_RECOVERY_CLI") {
+        let result = std::process::Command::new(cli).arg("--run-database-backups").output().unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("The backup destination folder is missing or unavailable."), "{stderr}");
+        assert!(!stderr.contains("private-"));
+    } else {
+        assert!(super::recovery_headless::run_due().is_err());
+    }
+    let snapshot = Store::open_default().unwrap().snapshot(now).unwrap();
+    let run = snapshot.job_runs(&job.id).next().unwrap();
+    assert_eq!(run.failure, Some(jobs::BackupFailure::DestinationUnavailable));
+    let serialized = serde_json::to_string(run).unwrap();
+    assert!(!serialized.contains("private-"));
+    assert!(serialized.contains("destination_unavailable"));
+
+    // Start the UI after the one-shot runner has finished. The normal menu loads the durable catalog.
+    let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+    workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+    cx.run_until_parked();
+    let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+        Some(Page::Database(page)) => page.clone(),
+        _ => panic!("Database Manager did not open"),
+    });
+    let center = cx.debug_bounds("postgres-probe").unwrap().center();
+    cx.simulate_click(center, gpui::Modifiers::none());
+    cx.run_until_parked();
+    for label in ["Recovery jobs", "Recovery run history", "Backup · Failed"] {
+        cx.simulate_input(label);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    }
+    let details = page.update_in(cx, |page, window, cx| page.postgres.picker.as_ref().unwrap().picker.read(cx).a11y_view(12, window).message.unwrap());
+    assert!(details.contains("Failed stage: Prepare or write backup destination"), "{details}");
+    assert!(details.contains("Failure reason: The backup destination folder is missing or unavailable."));
+    assert!(!details.contains("private-"));
+}
+
+#[gpui::test]
 fn bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselected(cx: &mut gpui::TestAppContext) {
     if std::env::var_os(READY).is_none() || std::env::var_os("CODEYARD_CONFIG_DIR").is_none() {
         crate::test_sshd::skip_missing(FIXTURE_MISSING);
@@ -55,6 +113,7 @@ fn bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselect
     queue();
     assert!(super::recovery_headless::run_due().is_err(), "headless runner refuses the unapproved file");
     assert_eq!(snapshot().runs[0].outcome, Outcome::Failed);
+    assert_eq!(snapshot().runs[0].failure, Some(jobs::BackupFailure::SourceChanged));
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
 
     queue();
@@ -64,6 +123,7 @@ fn bound_sqlite_schedule_rejects_replacement_in_both_runners_and_can_be_reselect
     let failed = snapshot();
     assert_eq!(failed.runs.len(), 3);
     assert_eq!(failed.runs[0].outcome, Outcome::Failed);
+    assert_eq!(failed.runs[0].failure, Some(jobs::BackupFailure::SourceChanged));
     assert_eq!(failed.runs[2], first.runs[0]);
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1, "the foreground runner must not publish a file either");
 
@@ -109,6 +169,7 @@ fn recovery_jobs_keep_prior_success_visible_after_a_failed_attempt(cx: &mut gpui
         operation,
         started_at,
         finished_at: Some(started_at),
+        failure: None,
         outcome,
     };
     let job = |id: &str, path: &Path| {
@@ -194,7 +255,9 @@ fn recovery_jobs_keep_prior_success_visible_after_a_failed_attempt(cx: &mut gpui
     assert_scoped_history(cx);
     choose(cx, "Backup · Failed");
     let failed_run = picker(cx);
-    assert!(!failed_run.message.expect("failed run detail").contains("Backup file"));
+    let message = failed_run.message.expect("failed run detail");
+    assert!(!message.contains("Backup file"));
+    assert!(message.contains("No failure reason was recorded for this run."));
     choose(cx, "Back to job run history");
     choose(cx, "Back to recovery job");
     assert_job_details(cx);
@@ -356,6 +419,7 @@ fn recovery_scheduler_does_not_back_up_a_server_without_vault_credentials(cx: &m
     let history = Store::open_default().expect("reopen store").snapshot(jobs::now().expect("system clock")).expect("history");
     let run = history.runs.iter().find(|run| run.job_id.as_deref() == Some(job.id.as_str())).expect("durable missing credential outcome");
     assert_eq!(run.outcome, Outcome::Failed);
+    assert_eq!(run.failure, Some(jobs::BackupFailure::CredentialUnavailable));
     assert_eq!(run.source, RunSource::Server(engine.recovery_engine().unwrap()));
     assert_eq!(std::fs::read_dir(folder.path()).expect("inspect server backup folder").count(), 0);
     profiles.remove(&profile).expect("remove disposable fixture profile");
@@ -444,6 +508,7 @@ fn recovery_scheduler_publishes_a_saved_server_backup_without_opening_database_m
     cx.run_until_parked();
     assert_closed(cx);
     assert_eq!(run_for(&stale_job.id).outcome, Outcome::Failed);
+    assert_eq!(run_for(&stale_job.id).failure, Some(jobs::BackupFailure::ProfileUnavailable));
     let artifacts = std::fs::read_dir(&path)
         .expect("inspect published archives after profile drift")
         .map(|entry| entry.expect("read directory entry").path())

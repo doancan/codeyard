@@ -22,7 +22,7 @@ var errSQLServerRoute = errors.New("SQL Server attempted to use a different netw
 
 func sqlServerReadOperation(operation string) bool {
 	switch operation {
-	case "verify-profile", "connection-diagnostics", "objects", "native-schema-names", "sql-catalog", "open-object", "relation-structure", "object-relationships", "query", "explain":
+	case "verify-profile", "connection-diagnostics", "objects", "lookup-object", "search-objects", "native-schema-names", "sql-catalog", "open-object", "relation-structure", "object-relationships", "query", "explain":
 		return true
 	default:
 		return false

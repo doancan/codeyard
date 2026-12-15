@@ -19,7 +19,7 @@ const STEP: Pixels = px(16.);
 
 pub(super) struct ResultsSplit {
     focus: FocusHandle,
-    preferred_editor: Pixels,
+    preferred_editor: Option<Pixels>,
     body_height: Rc<Cell<Pixels>>,
     toolbar_height: Rc<Cell<Pixels>>,
     drag: Option<Drag>,
@@ -33,13 +33,7 @@ struct Drag {
 
 impl ResultsSplit {
     pub(super) fn new<T: 'static>(cx: &Context<T>) -> Self {
-        Self {
-            focus: cx.focus_handle(),
-            preferred_editor: DEFAULT_EDITOR,
-            body_height: Rc::new(Cell::new(DEFAULT_BODY)),
-            toolbar_height: Rc::default(),
-            drag: None,
-        }
+        Self { focus: cx.focus_handle(), preferred_editor: None, body_height: Rc::new(Cell::new(DEFAULT_BODY)), toolbar_height: Rc::default(), drag: None }
     }
 
     pub(super) fn focus(&self) -> &FocusHandle {
@@ -62,7 +56,8 @@ impl ResultsSplit {
 
     pub(super) fn editor_height(&self) -> Pixels {
         let (min, max) = self.limits();
-        self.preferred_editor.clamp(min, max)
+        let automatic = (self.body_height.get() * 0.32).round().clamp(DEFAULT_EDITOR, px(600.));
+        self.preferred_editor.unwrap_or(automatic).clamp(min, max)
     }
 
     pub(super) fn range(&self) -> Range {
@@ -102,8 +97,10 @@ impl ResultsSplit {
         self.set_editor_height(drag.start_height + (y - drag.start_y))
     }
 
-    pub(super) fn end(&mut self) {
+    pub(super) fn end(&mut self, y: Pixels) -> bool {
+        let changed = self.drag_to(y);
         self.drag = None;
+        changed
     }
 
     fn set_editor_height(&mut self, value: Pixels) -> bool {
@@ -112,9 +109,43 @@ impl ResultsSplit {
         if self.editor_height() == height {
             return false;
         }
-        self.preferred_editor = height;
+        self.preferred_editor = Some(height);
         true
     }
+}
+
+/// A drag may cross controls that occlude the parent hitbox.
+pub(super) fn drag_events<T: 'static>(cx: &Context<T>, active: impl Fn(&mut T) -> Option<&mut ResultsSplit> + Copy + 'static) -> impl IntoElement {
+    let owner = cx.entity().downgrade();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let moving = owner.clone();
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && event.pressed_button == Some(gpui::MouseButton::Left) {
+                    moving
+                        .update(cx, |page, cx| {
+                            if active(page).is_some_and(|split| split.drag_to(event.position.y)) {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                }
+            });
+            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && event.button == gpui::MouseButton::Left {
+                    owner
+                        .update(cx, |page, cx| {
+                            if active(page).is_some_and(|split| split.end(event.position.y)) {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                }
+            });
+        },
+    )
+    .absolute()
 }
 
 fn height_probe<T: 'static>(measured: Rc<Cell<Pixels>>, cx: &Context<T>) -> impl IntoElement {

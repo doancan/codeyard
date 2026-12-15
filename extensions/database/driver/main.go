@@ -96,6 +96,7 @@ type value struct {
 }
 
 type response struct {
+	SQLDiagnosis             *sqlDiagnosis             `json:"sql_diagnosis,omitempty"`
 	PolicyDenied             bool                      `json:"policy_denied,omitempty"`
 	SSHIssue                 *sshIssue                 `json:"ssh_issue,omitempty"`
 	NativeSQLWrite           *nativeSQLWriteReceipt    `json:"native_sql_write,omitempty"`
@@ -331,6 +332,9 @@ func nativeOperationName(operation string) bool {
 
 func decodeRequest(input io.Reader, operation string, req *request) error {
 	byteLimit := 512 * 1024
+	if operation == diagnoseQuery {
+		return decodeSQLDiagnosis(input, byteLimit, req)
+	}
 	if operation == "query" || operation == "explain" {
 		return decodeQueryRequest(input, byteLimit, req)
 	}
@@ -376,6 +380,9 @@ func redact(message, password string) string {
 }
 
 func execute(ctx context.Context, req request) (response, error) {
+	if req.Operation == diagnoseQuery {
+		return diagnosePostgresSQL(ctx, req)
+	}
 	if isSQLServerEditOperation(req.Operation) {
 		return executeSQLServerEdit(ctx, req), nil
 	}
@@ -487,6 +494,14 @@ func executeRequest(ctx context.Context, req request, queryTimeout time.Duration
 		if req.Source.Engine != "sqlite" {
 			return response{}, errors.New("Verified online backup requires a workspace SQLite file.")
 		}
+	case "lookup-object":
+		if !req.nativeInvocation || !req.Source.ReadOnly || (req.Source.Engine != "mysql" && req.Source.Engine != "postgres") {
+			return response{}, errors.New("Object lookup requires a read-only native connection.")
+		}
+	case nativePostgresSessionActivity:
+		if !req.nativeInvocation || req.Source.Engine != "postgres" || !req.Source.ReadOnly {
+			return response{}, errors.New("PostgreSQL session monitoring requires a read-only PostgreSQL connection.")
+		}
 	case "session-activity":
 		if req.Source.Engine != "postgres" && req.Source.Engine != "mysql" {
 			return response{}, errors.New("Session activity requires a PostgreSQL or MySQL connection.")
@@ -583,6 +598,9 @@ func executeRequest(ctx context.Context, req request, queryTimeout time.Duration
 	case "objects":
 		objects, more, err := listObjects(ctx, db, req.Source.Engine)
 		return response{Objects: objects, MoreObjects: more}, err
+	case "lookup-object":
+		objects, err := lookupObject(ctx, db, req.Source.Engine, req.Object)
+		return response{Objects: objects}, err
 	case "search-objects":
 		objects, more, err := searchObjects(ctx, db, req.Source.Engine, req.ObjectSearch)
 		return response{Objects: objects, MoreObjects: more}, err
@@ -595,8 +613,8 @@ func executeRequest(ctx context.Context, req request, queryTimeout time.Duration
 	case "count-rows":
 		count, err := countRows(ctx, db, req)
 		return response{RowCount: count}, err
-	case "session-activity":
-		result, err := readSessionActivity(ctx, db, req.Source)
+	case "session-activity", nativePostgresSessionActivity:
+		result, err := readSessionActivity(ctx, db, req.Source, req.Operation)
 		return response{Grid: result}, err
 	case "storage-usage":
 		result, err := readStorageUsage(ctx, db, req.Source.Engine)

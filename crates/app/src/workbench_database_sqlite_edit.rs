@@ -137,7 +137,10 @@ impl DatabasePage {
             return;
         }
         let Some(source) = self.sqlite_edit_source(target) else { return };
-        let Some(editor) = self.active_sqlite_edit_mut(target).filter(|editor| editor.armed && !editor.drafts.is_empty() && !editor.outcome_unknown) else {
+        let Some(editor) = self
+            .active_sqlite_edit_mut(target)
+            .filter(|editor| editor.armed && !editor.drafts.is_empty() && editor.conflict.is_none() && !editor.outcome_unknown)
+        else {
             return;
         };
         let drafts = editor.drafts.clone();
@@ -146,10 +149,10 @@ impl DatabasePage {
             target,
             Operation::Reviewing,
             move || database::sqlite_plan_edits_from_identity(&source.path, &source.relation, &drafts, &source.identity),
-            move |page, outcome, _, _| match outcome {
+            move |page, outcome, _, cx| match outcome {
                 Ok(reviewed) => {
                     if let Some(editor) = page.tabs.get_mut(target.tab).and_then(|tab| tab.state.edit.as_mut()) {
-                        editor.reviewed = Some(reviewed);
+                        editor.install_review(reviewed, cx);
                     }
                 }
                 Err(error) => page.report_sqlite_edit_error(target, &error),
@@ -174,10 +177,19 @@ impl DatabasePage {
             Operation::Applying,
             move || {
                 let applied = source.verify().and_then(|()| database::sqlite_apply_edits(&source.path, &reviewed));
-                let refreshed = applied.is_ok().then(|| source.refresh());
-                (reviewed, applied, refreshed)
+                let conflict = if matches!(applied, Err(EditError::ChangedRow)) { reviewed.first_conflict() } else { Ok(None) };
+                let refreshed = (applied.is_ok() || matches!(conflict, Ok(Some(_)))).then(|| source.refresh());
+                (reviewed, applied, refreshed, conflict)
             },
-            move |page, (reviewed, applied, refreshed), _, _| page.finish_sqlite_apply(target, reviewed, applied, refreshed),
+            move |page, (reviewed, applied, refreshed, conflict), window, _| {
+                page.finish_sqlite_apply(target, reviewed, applied, refreshed, conflict);
+                if let Some(active) = page.sqlite_edit_target().filter(|active| active.tab == target.tab)
+                    && let Some((editor, _)) = page.active_sqlite_edit(active)
+                    && let Some(focus) = editor.conflict_focus()
+                {
+                    window.focus(focus);
+                }
+            },
             window,
             cx,
         );
@@ -189,6 +201,7 @@ impl DatabasePage {
         reviewed: ReviewedEdits,
         applied: Result<usize, EditError>,
         refreshed: Option<Result<InspectablePreview, EditError>>,
+        conflict: Result<Option<database::EditConflict>, EditError>,
     ) {
         match applied {
             Ok(_) => {
@@ -206,6 +219,19 @@ impl DatabasePage {
                     self.info = Some(t("Reviewed edits applied. Reload the table to see the new values.").into());
                 }
             }
+            Err(EditError::ChangedRow) => match conflict {
+                Ok(Some(conflict)) => {
+                    if let Some(Ok(snapshot)) = refreshed {
+                        self.install_sqlite_edit_preview(target, snapshot);
+                    }
+                    if let Some(editor) = self.tabs.get_mut(target.tab).and_then(|tab| tab.state.edit.as_mut()) {
+                        editor.conflict = Some(conflict);
+                        editor.conflict_page = 0;
+                    }
+                }
+                Ok(None) => self.report_sqlite_edit_error(target, &EditError::ChangedRow),
+                Err(error) => self.report_sqlite_edit_error(target, &error),
+            },
             Err(EditError::OutcomeUnknown) => {
                 if let Some(tab) = self.tabs.get_mut(target.tab)
                     && let Some(editor) = &mut tab.state.edit
@@ -260,7 +286,7 @@ impl DatabasePage {
             EditError::Unavailable => t("Row editing is unavailable for this SQLite table or file."),
             EditError::ChangedSchema => t("The table definition changed. Discard the draft and refresh the table."),
             EditError::ChangedFile => t("The SQLite file changed. Open it again."),
-            EditError::ChangedRow => t("A row changed before the edit was applied. Discard the draft and refresh the table."),
+            EditError::ChangedRow => t("A row changed during Apply. Review the staged changes again."),
             EditError::OutcomeUnknown => t("The database did not confirm the commit. Reload the table and verify the affected rows before editing again."),
             EditError::Unsafe(_) => t("This SQLite table has features that prevent reviewed row edits."),
             EditError::Invalid(_) | EditError::Sqlite(_) | EditError::Io(_) => {
@@ -311,6 +337,85 @@ impl DatabasePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn sqlite_conflict_resolution_preserves_other_drafts(cx: &mut gpui::TestAppContext) {
+        use database::{EditValue, RowEdit};
+        let _english = crate::i18n::LangGuard::set("en");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("conflicts.sqlite");
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT);
+            INSERT INTO items VALUES(1,'one'),(2,'two'),(3,'three');",
+            )
+            .unwrap();
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+        workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+        let page = workbench.read_with(cx, |workbench, _| match workbench.tabs.page.clone() {
+            Some(Page::Database(page)) => page,
+            _ => panic!("database page"),
+        });
+        page.update_in(cx, |page, window, cx| page.load(path.clone(), window, cx));
+        cx.run_until_parked();
+        page.update_in(cx, |page, window, cx| page.open_relation(0, window, cx));
+        cx.run_until_parked();
+        page.update_in(cx, |page, window, cx| page.begin_active_sqlite_edit(window, cx));
+        cx.run_until_parked();
+        page.update(cx, |page, cx| {
+            let editor = page.active_sqlite_edit_mut(page.sqlite_edit_target().unwrap()).unwrap();
+            for (id, label) in [(1, "one"), (2, "two"), (3, "three")] {
+                editor.drafts.push(RowEdit::Update {
+                    original: [("id".into(), EditValue::Integer(id)), ("label".into(), EditValue::Text(label.into()))].into(),
+                    column: "label".into(),
+                    value: EditValue::Text(format!("draft-{id}")),
+                });
+            }
+            cx.notify();
+        });
+        let click = |cx: &mut gpui::VisualTestContext, name: &'static str| {
+            let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("missing {name}"));
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(cx, "sqlite-review-edit");
+        other.execute_batch("UPDATE items SET label='external' WHERE id=2; DELETE FROM items WHERE id=3;").unwrap();
+        click(cx, "sqlite-apply-edit");
+        let value = |id: i64| other.query_row("SELECT label FROM items WHERE id=?", [id], |row| row.get::<_, String>(0)).unwrap();
+        assert_eq!(value(1), "one");
+        let tree = workbench.update_in(cx, |app, window, cx| app.a11y_snapshot(window, cx)).to_tree();
+        assert!(tree.nodes.iter().any(|(_, node)| node.value().is_some_and(|s| ["two", "draft-2", "external"].iter().all(|v| s.contains(v)))));
+        for (width, height) in [(1920., 1080.), (3840., 2160.)] {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            cx.run_until_parked();
+            for id in ["sqlite-conflict-values", "sqlite-conflict-drop", "sqlite-conflict-keep"] {
+                let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id} at {width}×{height}"));
+                assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+                assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+            }
+        }
+        click(cx, "sqlite-conflict-keep");
+        click(cx, "sqlite-review-edit");
+        click(cx, "sqlite-apply-edit");
+        page.read_with(cx, |page, _| {
+            let (editor, _) = page.active_sqlite_edit(page.sqlite_edit_target().unwrap()).unwrap();
+            assert!(
+                matches!(editor.conflict.as_ref(), Some(database::EditConflict { change_index: 2, current: database::ConflictRow::Missing })),
+                "second conflict: {:?}; drafts: {:?}",
+                editor.conflict,
+                editor.drafts
+            );
+        });
+        let tree = workbench.update_in(cx, |app, window, cx| app.a11y_snapshot(window, cx)).to_tree();
+        assert!(!tree.nodes.iter().any(|(_, node)| node.label() == Some("Keep my change for review")));
+        assert_eq!(value(1), "one");
+        click(cx, "sqlite-conflict-drop");
+        click(cx, "sqlite-review-edit");
+        click(cx, "sqlite-apply-edit");
+        assert_eq!((value(1), value(2)), ("draft-1".to_owned(), "draft-2".to_owned()));
+    }
 
     #[gpui::test]
     fn sqlite_workspace_rejects_edit_review_after_the_open_file_is_replaced(cx: &mut gpui::TestAppContext) {
@@ -490,6 +595,9 @@ mod tests {
         assert_eq!(cell_description(cx, "Row 2, id"), Some(Some(t("Staged deletion").to_owned())));
         assert_eq!(cell_description(cx, "Row 3, id"), Some(Some(t("Staged deletion").to_owned())));
 
+        let revision = page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().revision);
+        click(cx, "sqlite-show-structure");
+        assert!(cx.debug_bounds("sqlite-structure").is_some(), "the schema is readable with staged changes");
         click(cx, "sqlite-new-sql");
         page.update_in(cx, |page, window, cx| {
             assert!(page.active_sql().is_some());
@@ -498,9 +606,23 @@ mod tests {
             page.select_tab(id, cx);
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("sqlite-structure").is_some(), "returning to the table restores its active view");
+        click(cx, "sqlite-show-data");
+        assert_eq!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().revision), revision);
+        assert_eq!(cell_description(cx, "Row 1, label"), Some(Some(t("Staged update").to_owned())));
+        assert_eq!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.edit.as_ref().unwrap().drafts.len()), 4);
+        assert_eq!(read(), initial);
         click(cx, "sqlite-review-edit");
         assert!(cx.debug_bounds("sqlite-edit-diff").is_some());
         assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.edit.as_ref().unwrap().reviewed.is_some()));
+        let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+        assert!(
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == accesskit::Role::Document
+                    && node.value().is_some_and(|text| text.contains("first") && text.contains("edited") && text.contains("UPDATE"))
+            }),
+            "the review exposes the original value, replacement and statement before applying"
+        );
         assert_eq!(read(), initial, "review keeps the database unchanged until Apply changes is pressed");
         click(cx, "sqlite-apply-edit");
         assert!(page.read_with(cx, |page, _| page.a11y_picker().is_none()));

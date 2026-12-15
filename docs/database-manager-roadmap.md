@@ -4,7 +4,7 @@ Database Manager, Codeyard’ın sol etkinlik çubuğundan açılan ve **Ayarlar
 
 Günlük kullanımda TablePlus’ın hızlı nesne araması, doğrudan hücre düzenleme, SQL tamamlama ve kaydetmeden önce değişiklikleri inceleme akışı referans. Şema ve veri eşitleme, yedekleme ve otomasyonda Navicat Premium’un operasyon kapsamı referans. [TablePlus kullanım kılavuzu](https://tableplus.com/docs/getting-started) · [Navicat Premium özellik matrisi](https://www.navicat.com/en/products/navicat-premium-feature-matrix)
 
-İlk enterprise yayın kapsamı SQLite, PostgreSQL, MySQL ve MariaDB. Platform kabulü Apple Silicon ve Windows x64 paketleri üzerinden yapılır. Production ve ortamı belirtilmemiş sunucu profillerinde erişim salt okunur. Development ve Staging yazmaları, işlem türüne göre politika kontrolü ve açık onayla yürütülür. Yeni motorlar ve farklı motorlar arasında veri taşıma sonraki sürümler için değerlendirilir.
+İlk enterprise yayın kapsamı SQLite, PostgreSQL, MySQL ve MariaDB. Platform kabulü Apple Silicon ve Windows x64 paketleri üzerinden yapılır. Production ve ortamı belirtilmemiş sunucu profillerinde erişim salt okunur. Development ve Staging yazmaları, işlem türüne göre politika kontrolü ve açık onayla yürütülür. Motorlar arası veri taşımada ilk geliştirme SQLite kaynakları ile PostgreSQL hedeflerini kapsar. Diğer yönler ve yeni motorlar sonraki teslimlerde değerlendirilir.
 
 SQL Server önizlemesinde yerleşik bağlantı seçicisi doğrulamalı TLS ile bağlanır, kayıtlı profilleri kullanır ve tabloları sayfalı gösterir. Yapı sekmesi sütun türlerini, anahtarları, varsayılanları ve yetkinin izin verdiği indeks, yabancı anahtar ve görünüm bilgilerini açar. SQL editörü, tablo ve sütun önerileriyle şema adı içeren bir tablodan tek bir salt okunur SELECT çalıştırır. CSV ve JSON Lines aktarımı eşleşen tablo satırlarını veya son başarılı SELECT sorgusunu kullanır. Linux x64 üzerindeki SQL Server 2022 kabul koşusu açık.
 
@@ -25,6 +25,40 @@ Parola veya CA güncellemesi profil kilidini tutarken zamanlanmış yedek, zaman
 SQL Server editöründe metin sütunları için `LIKE` ve `NOT LIKE`, sabit desenlerle veya parametrelerle çalışır. Önizleme, CSV ve JSON Lines aynı filtreyi kullanır.
 
 SQL Server editöründe `COUNT(DISTINCT sütun)` ve `COUNT_BIG(DISTINCT sütun)`, tekil ve NULL olmayan değerleri tüm sonuçta veya `GROUP BY` gruplarında sayar. Sütun tamamlama, önizleme, CSV ve JSON Lines aynı sorguyu destekler.
+
+## Birleşik SQL Manager ürün hedefi
+
+Yerleşik modülde bir bağlantıyı açan kullanıcı aynı nesne ağacından SQL yazabilir, sonuçları inceleyebilir, şema değişikliklerini planlayabilir ve uzun süren işleri izleyebilir. Aşağıdaki karşılaştırma ürün hedefini tarif eder. Yayına hazır özelliklerin motor ve platform kapsamı teslim planında izlenir.
+
+| Kullanıcı işi | Referans | Codeyard’da geliştirilecek yön |
+| --- | --- | --- |
+| Tabloyu bulup veriyi düzenlemek | [TablePlus](https://tableplus.com/) | Veri, SQL ve Yapı arasında geçerken bağlantıyı, seçili nesneyi ve taslağı korumak. |
+| SQL yazmak ve hatayı çalıştırmadan görmek | [DataGrip](https://www.jetbrains.com/datagrip/features/) | Mevcut katalog tamamlamasını lehçeye duyarlı tanılama ve düzeltme önerileriyle genişletmek. |
+| Şemayı anlamak ve değiştirmek | [DBeaver](https://dbeaver.com/features/) | İlişki diyagramından etkilenen nesnelere, şema farkına ve incelenebilir değişiklik betiğine geçmek. |
+| Veriyi başka bir motora taşımak | [Navicat Premium](https://www.navicat.com/en/products/navicat-premium-feature-matrix) | Kaynak ve hedefi birlikte göstermek, tür eşlemelerini uygulamadan önce inceletmek ve sonucu doğrulamak. |
+| Sunucudaki yavaş sorguyu araştırmak | [pgAdmin](https://www.pgadmin.org/features/) ve [SQL Server Management Studio](https://learn.microsoft.com/en-us/ssms/sql-server-management-studio-ssms) | Etkin oturum, bekleme ve sorgu planı arasında motorun sunduğu bilgilerle gezinmek. |
+
+Motorlara özgü özellikleri değerlendirirken MySQL Workbench’in bekleme raporları ile tahmini ve gerçek yürütme planları, HeidiSQL’in yordam ve tetikleyici düzenleyicileri, Oracle SQL Developer’ın PL/SQL çalışma alanı da referanstır. Codeyard’ın bu teslimi oturum listesini, tahmini planı ve desteklenen motorların tablo şemasını kapsar. Yordam düzenleyicisi, Oracle bağlantısı ve gerçek yürütme istatistikleri ayrı geliştirme alanlarıdır. [MySQL Workbench](https://www.mysql.com/products/workbench/) · [HeidiSQL](https://www.heidisql.com/) · [Oracle SQL Developer](https://www.oracle.com/database/sqldeveloper/)
+
+Yerleşik SQL editöründe, örneğin `WHERE fiyat = NULL` yazıldığında imleç karşılaştırmanın üzerindeyken Ctrl+Space ile `IS NULL` önerisi açılır. Tab seçili düzeltmeyi uygular. Undo önceki SQL metnini geri getirir. Bir UPDATE içindeki `SET fiyat = NULL` geçerli bir atamadır ve öneri üretmez.
+
+SQLite ve PostgreSQL’de **SQL’i denetle**, seçili sorguyu veya imleçteki salt okunur ifadeyi çalıştırmadan hazırlar. Sözdizimi, bilinmeyen tablo ve bilinmeyen sütun hatalarını ayırır. Motor konum bildirdiğinde hatanın bulunduğu satıra ve sütuna gidilebilir. `{{ad}}` parametreleri değer girmeden denetlenir. PostgreSQL türü çıkaramadığında editör açık tür dönüşümü önerir. [SQL editörü kılavuzu](user-guide.md)
+
+Şema ER diyagramında yabancı anahtar üzerinden komşu tabloya gidilebilir. Katalogda görünen bir tablo seçiliyken **Tablo verilerini aç**, o tablonun veri sekmesini açar veya mevcut sekmesine döner. Böylece bileşik yabancı anahtarın sütunlarını incelerken tabloyu nesne ağacında yeniden aramak gerekmez. PostgreSQL, MySQL ve MariaDB’de diyagramdan açılan **Tablo şemasını karşılaştır…** eylemi, seçili tablonun başka bir kayıtlı bağlantıdaki karşılığı için farkları listeler. Kullanıcı önerilen şema değişikliğini SQL olarak inceleyebilir. [Şema karşılaştırma kılavuzu](user-guide.md) · [Canlı PostgreSQL kabul testi](../scripts/test-native-postgres-schema-apply.sh)
+
+SQLite veri sekmesinde bekleyen satır değişiklikleri varken **Yapı** sekmesi açılabilir. Başka bir SQL sekmesine gidip dönüldüğünde sonuç tablosu ve düzenleme işaretleri korunur. Yazma işlemi kullanıcı değişiklikleri inceleyip uyguladığında başlar.
+
+PostgreSQL, MySQL ve MariaDB bağlantılarında **Oturum etkinliği**, aynı kullanıcı adı ve veritabanına ait diğer oturumların kimliğini, durumunu, durum süresini ve bekleme nedenini gösterir. PostgreSQL’de kilit bekleyen satır, beklemeye neden olan aynı kullanıcı ve veritabanındaki oturumların kimliklerini de gösterir. Görünüm 100 oturumla sınırlıdır. Yenileme başarısız olduğunda son başarılı liste ekranda kalır. Geri dönüldüğünde SQL taslağı ve önceki sonuç korunur. Plan incelemesi için kullanıcı aynı bağlantının yerel SQL geçmişinden bir sorgu seçer. Yeni sekme o sorgunun tahmini planını gösterir. Oturum listesi sunucudaki diğer istemcilerin sorgu metinlerini almaz. [Oturum etkinliği](../crates/app/src/workbench_database_postgres_session_activity.rs)
+
+SQLite’tan PostgreSQL’e aktarım, mevcut bir hedef tablo üzerinde çalışır. Yazmaya izin verilen kayıtlı PostgreSQL bağlantısında hedef tabloyu açıp **Veri eylemleri → SQLite’tan aktar…** seçilir. Kaynak dosya ve tablo seçildikten sonra adı ve türü aynı sütunlar otomatik eşleşir. Kullanıcı diğer sütunlar için uygun türde birer hedef seçer. İnceleme açılmadan önce her kaynak ve hedef sütunu bir kez eşlenmelidir. SQLite tamsayı, metin, ikili ve gerçek sayı sütunlarının hedef karşılıkları sırasıyla `bigint`, `text`, `bytea` ve `double precision` olmalıdır. Kaynak 1–10.000 satır, en fazla 512 sütun ve 16 MiB JSON Lines ile sınırlıdır.
+
+Önizleme boş hedefe yazılacak satırları gösterir. Hedef zaten aynı değerleri ve aynı sayıda yinelenen satırı içeriyorsa işlem yeni satır eklemeden sonuçlanır. Farklı veri bulunan hedefte aktarım durur. Uygulama sırasında hedef kilitlenir ve yazılan değerler işlem tamamlanmadan karşılaştırılır. Kabul testleri NULL, boş metin, boş ve dolu ikili değerler, 64 bit tamsayı sınırları, eşzamanlı iki deneme ve kısıt ihlalinde geri almayı kapsar. [PostgreSQL sürücü testleri](../extensions/database/driver/native_import_sqlite_copy_test.go) · [Yerleşik arayüz kabul koşusu](../scripts/test-native-sqlite-postgres-transfer.sh)
+
+### Sonraki geliştirme öncelikleri
+
+1. **Sorgu denetiminin motor kapsamı.** SQLite ve PostgreSQL akışından sonra MySQL ve MariaDB için çalıştırmadan hazırlama, parametre türleri ve motorun bildirdiği hata konumları değerlendirilmelidir.
+2. **Oturum beklemelerini araştırma.** Mevcut görünümde yerel geçmişten plan alınır. PostgreSQL’de bekleyen oturum ile aynı kapsamdaki kilit sahibi eşleştirilir. MySQL ve MariaDB’de bu ilişki için motorun izin verdiği performans tabloları değerlendirilmelidir.
+3. **Motorlar arası aktarımı genişletme.** SQLite kaynağında **Yapı → PostgreSQL tablo taslağı** seçilerek hedef şema ve tablo adıyla bir `CREATE TABLE` taslağı hazırlanabilir. Kullanıcı türleri ve birincil anahtarı inceler, gerekli ek kısıtları düzenler ve hedef tabloyu oluşturur. Büyük tabloları birden fazla işlemde taşıma ve kesilen işi kaldığı yerden sürdürme sonraki geliştirme alanlarıdır.
 
 ## Teslim planı
 

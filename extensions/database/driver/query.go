@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+type readSQLLexError string
+
+func (e readSQLLexError) Error() string { return string(e) }
+
 type readQueryPurpose uint8
 
 const (
@@ -81,7 +85,7 @@ func checkReadQuery(engine, statement, mysqlMode string, purpose readQueryPurpos
 			}
 			end := blockCommentEnd(rest, engine == "postgres")
 			if end < 0 {
-				return errors.New("Close the SQL comment before running the query.")
+				return readSQLLexError("Close the SQL comment before running the query.")
 			}
 			index += end
 		case ended:
@@ -103,7 +107,7 @@ func checkReadQuery(engine, statement, mysqlMode string, purpose readQueryPurpos
 			}
 			end := strings.Index(statement[index+len(delimiter):], delimiter)
 			if end < 0 {
-				return errors.New("Close the dollar-quoted SQL string before running the query.")
+				return readSQLLexError("Close the dollar-quoted SQL string before running the query.")
 			}
 			index += len(delimiter)*2 + end
 		case char == '\'' || char == '"' || char == '`':
@@ -158,7 +162,7 @@ func checkReadQuery(engine, statement, mysqlMode string, purpose readQueryPurpos
 			index++
 		}
 		if index < 0 {
-			return errors.New("Close the quoted SQL text before running the query.")
+			return readSQLLexError("Close the quoted SQL text before running the query.")
 		}
 	}
 	if purpose == explainQuery && leading != "SELECT" && leading != "WITH" {

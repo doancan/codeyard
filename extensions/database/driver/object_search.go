@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 )
@@ -73,4 +74,26 @@ func objectSearchText(engine string, binds *dataBindings, term string) (string, 
 		return "instr(lower(object_name),lower(" + binds.add(term) + "))>0",
 			"instr(lower(object_kind),lower(" + binds.add(term) + "))>0"
 	}
+}
+
+// Look up one schema-qualified table or view within the normal catalog's visibility scope.
+func lookupObject(ctx context.Context, db queryer, engine string, item object) ([]object, error) {
+	if !validCatalogIdentifier(item.Schema) || !validCatalogIdentifier(item.Name) || item.Kind != "" {
+		return nil, errors.New("Choose a schema and an exact object name.")
+	}
+	if engine == "sqlserver" {
+		if !validSQLServerIdentifier(item.Schema) || !validSQLServerIdentifier(item.Name) {
+			return nil, errSQLServerRequest
+		}
+		stmt := "SELECT TOP (1) s.name,o.name,CASE WHEN o.type='V' THEN 'view' ELSE 'table' END" + sqlServerRelationJoin + sqlServerUserRelations +
+			" AND CONVERT(varbinary(256),s.name)=CONVERT(varbinary(256),@schema) AND CONVERT(varbinary(256),o.name)=CONVERT(varbinary(256),@name)" + sqlServerReadableRelation
+		objects, _, err := sqlServerObjectRows(ctx, db, stmt, 1, sql.Named("schema", item.Schema), sql.Named("name", item.Name))
+		return objects, err
+	}
+	binds := dataBindings{engine: engine}
+	stmt := "SELECT object_schema,object_name,object_kind FROM (" + objectListSource(engine) + ") AS candidate WHERE " +
+		objectSortKey(engine, "object_schema") + "=" + objectSortKey(engine, binds.add(item.Schema)) + " AND " +
+		objectSortKey(engine, "object_name") + "=" + objectSortKey(engine, binds.add(item.Name))
+	result, _, err := readObjects(ctx, db, stmt, 1, binds.args...)
+	return result, err
 }

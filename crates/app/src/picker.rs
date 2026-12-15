@@ -222,6 +222,8 @@ pub struct Picker {
     pinned_items: Option<PinnedItems>,
     dir_recents: Option<DirRecents>,
     browser: Option<Box<dirs::Browser>>,
+    catalog_lookup: Option<SharedString>,
+    query_revision: u64,
     placeholder: SharedString,
     query: String,
     /// UTF-8 boundaries. `anchor` stays fixed while Shift extends the query selection.
@@ -271,6 +273,8 @@ impl Picker {
             pinned_items: None,
             dir_recents: None,
             browser: None,
+            catalog_lookup: None,
+            query_revision: 0,
             placeholder: placeholder.to_string().into(),
             query: query.to_string(),
             cursor: query.len(),
@@ -342,6 +346,12 @@ impl Picker {
     pub fn with_aliases(mut self, source: usize, aliases: Vec<SharedString>) -> Self {
         self.aliases.insert(source, aliases);
         self.refilter();
+        self
+    }
+
+    /// Offer a catalog lookup alongside the matches in a partial object list.
+    pub fn with_catalog_lookup(mut self, label: &str) -> Self {
+        self.catalog_lookup = Some(label.to_owned().into());
         self
     }
 
@@ -487,6 +497,10 @@ impl Picker {
         self.rows.iter().map(|r| r.detail.as_ref().map_or(String::new(), |d| d.to_string())).collect()
     }
 
+    pub fn query_revision(&self) -> u64 {
+        self.query_revision
+    }
+
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -610,6 +624,24 @@ impl Picker {
                         tag: None,
                     })
                     .collect();
+                if let Some(label) = &self.catalog_lookup
+                    && !q.is_empty()
+                    && !items.iter().any(|item| item.label.as_ref() == q)
+                {
+                    self.rows.insert(
+                        0,
+                        Row {
+                            pick: Some(Pick::Input),
+                            label: label.clone(),
+                            detail: Some(q.clone().into()),
+                            hits: Vec::new(),
+                            file: false,
+                            keys: None,
+                            heading: false,
+                            tag: None,
+                        },
+                    );
+                }
                 if !q.is_empty()
                     && let Some(pin) = pin
                 {
@@ -893,6 +925,7 @@ impl Picker {
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
+        self.query_revision = self.query_revision.wrapping_add(1);
         self.query_message = None;
         self.refilter();
         if let Some(q) = self.remote_query() {

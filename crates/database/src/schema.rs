@@ -188,7 +188,7 @@ pub fn sqlite_schema(path: &Path) -> Result<SchemaInventory, Error> {
     Ok(SchemaInventory { relations })
 }
 
-fn authorize_schema(context: AuthContext<'_>) -> Authorization {
+pub(super) fn authorize_schema(context: AuthContext<'_>) -> Authorization {
     match context.action {
         AuthAction::Pragma { pragma_name: "table_list" | "table_xinfo" | "index_list" | "index_xinfo" | "foreign_key_list", pragma_value: Some(_) }
             if context.database_name == Some("main") && context.accessor.is_none() =>
@@ -198,6 +198,21 @@ fn authorize_schema(context: AuthContext<'_>) -> Authorization {
         AuthAction::Transaction { operation: TransactionOperation::Begin | TransactionOperation::Rollback } => Authorization::Allow,
         _ => authorize_read(context),
     }
+}
+
+/// Read the columns of one ordinary user table inside the caller's snapshot.
+pub(super) fn transfer_columns(connection: &Connection, table: &str) -> Result<Vec<SchemaColumn>, Error> {
+    let relation = Relation { name: table.to_owned(), kind: RelationKind::Table };
+    super::require_relation(connection, &relation)?;
+    let properties = relation_properties(connection, table)?;
+    if properties.kind != "table" {
+        return Err(Error::InvalidTransfer(crate::SqliteTransferIssue::UnsupportedTable));
+    }
+    let columns = columns(connection, &relation, &mut Budget::default())?;
+    if usize::try_from(properties.column_count).ok() != Some(columns.len()) {
+        return Err(MALFORMED);
+    }
+    Ok(columns)
 }
 
 struct RelationProperties {

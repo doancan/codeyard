@@ -167,6 +167,7 @@ pub(in crate::workbench::database_glue) struct Session {
     pub(super) password: String,
     pub(super) entered_saved_password: bool,
     pub(super) catalog: RemoteCatalog,
+    pub(super) activity: Option<super::session_activity::Report>,
     pub(super) schema_revision: u64,
     pub(super) profile: Option<profiles::Profile>,
     pub(super) data: DataTab,
@@ -251,6 +252,7 @@ impl Session {
             password,
             entered_saved_password: false,
             catalog,
+            activity: None,
             schema_revision: 0,
             profile,
             data: DataTab::new(0, None, cx),
@@ -561,6 +563,9 @@ impl DatabasePage {
     pub(in crate::workbench::database_glue) fn postgres_workspace(&self, compact: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let body = div().id("postgres-workspace").debug_selector(|| "postgres-workspace".into()).flex().flex_1().min_h_0().min_w_0();
         let Some(session) = self.postgres.session.as_ref() else { return body };
+        if let Some(activity) = &session.activity {
+            return body.child(activity.render(p, cx));
+        }
         if let Some(flow) = &self.postgres.import {
             return body.child(self.render_postgres_import(flow, p, cx));
         }
@@ -842,6 +847,7 @@ impl DatabasePage {
 
     pub(in crate::workbench::database_glue) fn document_switch_allowed(&self, cx: &App) -> bool {
         !self.postgres.running()
+            && !self.postgres.session_activity_open()
             && self.export_parameters.is_none()
             && self.postgres.picker.is_none()
             && self.postgres.import.is_none()
@@ -1016,7 +1022,7 @@ impl DatabasePage {
             .flex_col()
             .min_h_0()
             .border_color(c(p.border))
-            .when_else(compact, |panel| panel.w_full().border_b_1(), |panel| panel.w(px(CATALOG_WIDTH)).h_full().border_r_1())
+            .when_else(compact, |panel| panel.w_full().border_b_1(), |panel| desktop_catalog_width(panel).h_full().border_r_1())
             .bg(c(p.surface))
             .when(!compact, |panel| {
                 panel.child(self.database_connection_tree(p, cx)).child(chrome::catalog_heading("postgres-catalog-heading", t("Tables and views"), p))
@@ -1340,6 +1346,9 @@ impl DatabasePage {
         let mut actions = vec![(ToolbarAction::ExportRemote, t("Export…"))];
         if self.can_start_postgres_import(cx) {
             actions.push((ToolbarAction::ImportRemote, t("Import…")));
+        }
+        if self.can_start_sqlite_transfer(cx) {
+            actions.push((ToolbarAction::TransferSqlite, t("Transfer from SQLite…")));
         }
         if self.can_compare_remote_data(cx) {
             actions.push((ToolbarAction::CompareData, t("Compare data…")));

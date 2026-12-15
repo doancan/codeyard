@@ -882,12 +882,18 @@ fn postgres_edit_diff(editor: &Editor, preview: &Preview, p: &Palette) -> impl I
         ))
         .children(editor.drafts.iter().enumerate().map(|(index, draft)| {
             let reviewed = editor.reviewed.as_ref().and_then(|review| review.statement(index));
-            postgres_edit_diff_entry(preview, draft, reviewed, p)
+            postgres_edit_diff_entry(index, preview, draft, reviewed, p)
         }))
 }
 
-fn postgres_edit_diff_entry(preview: &Preview, draft: &Draft, review: Option<(&str, &str)>, p: &Palette) -> impl IntoElement {
-    let details = div().flex().flex_col().flex_none().gap(px(4.)).pb(px(4.)).border_b_1().border_color(c(p.border)).child(draft_label(draft, preview));
+fn postgres_edit_diff_entry(index: usize, preview: &Preview, draft: &Draft, review: Option<(&str, &str)>, p: &Palette) -> impl IntoElement {
+    let title = draft_label(draft, preview);
+    let mut lines = Vec::new();
+    let mut reviewed_value = |label: &str, value: &str| {
+        lines.push(format!("{label}: {}", display_text(value)));
+        change_value(label, value, p)
+    };
+    let details = div().flex().flex_col().flex_none().gap(px(4.)).pb(px(4.)).border_b_1().border_color(c(p.border)).child(title.clone());
     let (details, sql_label) = match draft {
         Draft::SqlServerUpdate { draft, .. } => {
             let values = if let Some((before, after)) = draft.text_values() {
@@ -900,7 +906,7 @@ fn postgres_edit_diff_entry(preview: &Preview, draft: &Draft, review: Option<(&s
             };
             (
                 details.when_some(values, |details, (before, after)| {
-                    details.child(change_value(t("Before"), &before, p)).child(change_value(t("After"), &after, p))
+                    details.child(reviewed_value(t("Before"), &before)).child(reviewed_value(t("After"), &after))
                 }),
                 t("Update"),
             )
@@ -908,17 +914,15 @@ fn postgres_edit_diff_entry(preview: &Preview, draft: &Draft, review: Option<(&s
         Draft::Update { row, column, replacement } => {
             let original = preview.rows.get(*row).and_then(|cells| cells.get(*column));
             (
-                details.children(original.map(|cell| change_value(t("Before"), &original_text(cell), p))).child(change_value(
-                    t("After"),
-                    &replacement_text(replacement.as_deref()),
-                    p,
-                )),
+                details
+                    .children(original.map(|cell| reviewed_value(t("Before"), &original_text(cell))))
+                    .child(reviewed_value(t("After"), &replacement_text(replacement.as_deref()))),
                 t("Update"),
             )
         }
         Draft::Insert { values } => (
             details
-                .children(values.iter().map(|(column, value)| change_value(&display_text(column), &replacement_text(value.as_deref()), p)))
+                .children(values.iter().map(|(column, value)| reviewed_value(&display_text(column), &replacement_text(value.as_deref()))))
                 .child(div().text_color(c(p.text_muted)).child(t("Unspecified columns use SQL DEFAULT."))),
             t("Insert"),
         ),
@@ -930,14 +934,22 @@ fn postgres_edit_diff_entry(preview: &Preview, draft: &Draft, review: Option<(&s
                     .into_iter()
                     .flatten()
                     .zip(&preview.columns)
-                    .map(|(cell, column)| change_value(&display_text(column), &original_text(cell), p)),
+                    .map(|(cell, column)| reviewed_value(&display_text(column), &original_text(cell))),
             ),
             t("Delete"),
         ),
     };
-    details.when_some(review, |panel, (guard_sql, sql)| {
-        panel.children((!guard_sql.is_empty()).then(|| change_value(t("Row guard"), guard_sql, p))).child(change_value(sql_label, sql, p))
-    })
+    let details = details.when_some(review, |panel, (guard_sql, sql)| {
+        panel.children((!guard_sql.is_empty()).then(|| reviewed_value(t("Row guard"), guard_sql))).child(reviewed_value(sql_label, sql))
+    });
+    if matches!(draft, Draft::Insert { .. }) {
+        lines.push(t("Unspecified columns use SQL DEFAULT.").into());
+    }
+    details.relative().child(control(
+        Control::text(t("Database Manager"), format!("postgres-reviewed-change-{index}"), accesskit::Role::Document, title)
+            .value(lines.join("\n"))
+            .child_of("postgres-edit-diff"),
+    ))
 }
 
 fn draft_label(draft: &Draft, preview: &Preview) -> String {

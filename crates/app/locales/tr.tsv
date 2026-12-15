@@ -2202,6 +2202,7 @@ The file could not be read.	Dosya okunamadı.
 Reading the file…	Dosya okunuyor…
 Type a query. Esc closes the bar.	Bir sorgu yazın. Esc çubuğu kapatır.
 {} (cut at 5 MB)	{} (5 MB'ta kesildi)
+Column {} requires {} in PostgreSQL. The destination type is {}.	{} sütunu PostgreSQL’de {} türünü gerektiriyor. Hedefteki tür {}.
 Column {0}: {1}	Sütun {0}: {1}
 Query	Sorgu
 Decoded here only: nothing is sent or logged	Yalnızca burada çözüldü: hiçbir şey gönderilmez ya da günlüğe yazılmaz
@@ -4804,7 +4805,6 @@ A primary key is required to update or delete an existing row.	Mevcut bir satır
 Checking table editing requirements…	Tablonun düzenleme koşulları denetleniyor…
 Foreign key cascades can affect related rows in the same transaction.	Yabancı anahtarın zincirleme eylemleri aynı işlemde ilişkili satırları etkileyebilir.
 Row editing requires an InnoDB table without triggers and a direct TRIGGER grant on the table or database.	Satır düzenleme için tetikleyicisi olmayan bir InnoDB tablosu ve tablo ya da veritabanı üzerinde doğrudan TRIGGER yetkisi gerekir.
-A row changed before the edit was applied. Discard the draft and refresh the table.	Düzenleme uygulanmadan önce bir satır değişti. Taslağı atın ve tabloyu yenileyin.
 BLOB {} bytes · 0x{}	BLOB {} bayt · 0x{}
 Choose the SQLite value type	SQLite değer türünü seçin
 Delete row	Satırı sil
@@ -5280,6 +5280,7 @@ Last successful backup {}	Son başarılı yedek {}
 No backup attempts recorded.	Yedekleme denemesi kaydı yok.
 No successful backup recorded.	Başarılı yedekleme kaydı yok.
 Current backup folder {}	Güncel yedek klasörü {}
+Open table data	Tablo verilerini aç
 Open database object…	Veritabanı nesnesini aç…
 Open database object	Veritabanı nesnesini aç
 Refresh schema	Şemayı yenile
@@ -5486,6 +5487,8 @@ The saved connection changed. Choose it again to update TLS trust.	Kayıtlı ba�
 Verifying TLS trust…	TLS güveni doğrulanıyor…
 Saved database connections are busy. Try again in a moment.	Kayıtlı veritabanı bağlantıları şu anda kullanımda. Biraz sonra yeniden deneyin.
 Resize column {}	{} sütununu yeniden boyutlandır
+Use IS NOT NULL to test for a value	Değerin dolu olup olmadığını IS NOT NULL ile denetle
+Use IS NULL to test for a missing value	Değerin eksik olup olmadığını IS NULL ile denetle
 Use Left and Right to resize. Home resets the width.	Genişliği değiştirmek için Sol ve Sağ ok tuşlarını kullanın. Home tuşu varsayılan genişliği geri getirir.
 Double-click or press Enter to fit the column to the preview.	Sütunu önizlemeye sığdırmak için çift tıklayın veya Enter tuşuna basın.
 Pin first column	İlk sütunu sabitle
@@ -6021,6 +6024,131 @@ Trust HTTPS certificate	HTTPS sertifikasına güven
 Remove HTTPS trust	HTTPS güvenini kaldır
 HTTPS trust added	HTTPS güveni eklendi
 HTTPS trust removed	HTTPS güveni kaldırıldı
+Choose a source SQLite database…	Kaynak SQLite veritabanını seç…
+Choose a source SQLite table	Kaynak SQLite tablosunu seç
+Could not read the source SQLite table. Check the file and table.	Kaynak SQLite tablosu okunamadı. Dosyayı ve tabloyu kontrol edin.
+SQLite to PostgreSQL column mapping	SQLite ve PostgreSQL sütun eşlemeleri
+Source SQLite table	Kaynak SQLite tablosu
+The SQLite database contains no source tables.	SQLite veritabanında aktarılabilecek tablo yok.
+The destination already matches the source. No rows will change.	Hedef kaynakla zaten eşleşiyor. Hiçbir satır değişmeyecek.
+The source SQLite file is unavailable or has changed. Choose the file again.	Kaynak SQLite dosyasına erişilemiyor veya dosya değişti. Dosyayı yeniden seçin.
+Transfer from SQLite…	SQLite’tan aktar…
+Refresh data to see the result.	Sonucu görmek için verileri yenileyin.
+Verified {} row in the destination table.|Verified {} rows in the destination table.	Hedef tabloda {} satır doğrulandı.
+The destination contains different rows. Choose an empty table or a table matching the source.	Hedef farklı satırlar içeriyor. Boş veya kaynakla eşleşen bir hedef tablo seçin.
+Session activity…	Oturum etkinliği…
+Session activity	Oturum etkinliği
+Reading session activity…	Oturum etkinliği okunuyor…
+Session ID	Oturum kimliği
+State	Durum
+State age (s)	Durum süresi (sn)
+Wait / stage	Bekleme / aşama
+Other sessions for this login in the current database.	Bu veritabanında aynı kullanıcıyla açılmış diğer oturumlar.
+No other sessions for this login in the current database.	Bu veritabanında aynı kullanıcıyla açılmış başka oturum yok.
+Showing the first 100 sessions.	İlk 100 oturum gösteriliyor.
+Column {} requires an ordinary named source column for transfer.	{} sütununun aktarılabilmesi için normal bir tablo sütunu olması ve geçerli bir ad taşıması gerekir.
+Column {} with SQLite declaration {} has no supported PostgreSQL mapping.	{} sütununun SQLite türü ({}) için desteklenen bir PostgreSQL karşılığı bulunmuyor.
+Source row {}, column {} cannot be copied losslessly to PostgreSQL {}.	Kaynakta {}. satırın {} sütunundaki değer PostgreSQL {} türüne kayıpsız aktarılamıyor.
+Choose a valid SQLite table name for transfer.	Aktarım için geçerli bir SQLite tablo adı seçin.
+The SQLite transfer snapshot exceeded its 90-second time limit.	SQLite aktarım verilerini okuma işlemi 90 saniyelik sınırı aştı.
+The SQLite transfer snapshot exceeds the 16 MiB limit.	SQLite aktarım verileri 16 MiB sınırını aşıyor.
+The SQLite transfer snapshot contains invalid UTF-8.	SQLite aktarım verileri geçersiz UTF-8 içeriyor.
+The SQLite transfer exceeds 512 columns.	SQLite aktarımı 512 sütun sınırını aşıyor.
+SQLite transfer columns do not match the table schema.	SQLite aktarım sütunları tablo şemasıyla eşleşmiyor.
+The SQLite transfer exceeds 10,000 rows.	SQLite aktarımı 10.000 satır sınırını aşıyor.
+The selected SQLite table has no rows to transfer.	Seçili SQLite tablosunda aktarılacak satır yok.
+Choose an ordinary SQLite table for PostgreSQL transfer.	PostgreSQL’e aktarım için normal bir SQLite tablosu seçin.
+Compare table schema…	Tablo şemasını karşılaştır…
+Choose target schema	Hedef şemayı seç
+Plan a query from my history…	Geçmişimdeki bir sorgunun planı…
+Run a query in this connection to plan it from history.	Geçmişten planını açmak için bu bağlantıda bir sorgu çalıştırın.
+The selected query opens in a new SQL tab with its estimated plan.	Seçilen sorgu ve tahmini planı yeni bir SQL sekmesinde açılır.
+Choose a query from this connection’s history	Bu bağlantının geçmişinden bir sorgu seçin
+Clear mapping	Eşlemeyi kaldır
+Map each SQLite column to a different PostgreSQL column of the matching type.	Her SQLite sütununu aynı türde ayrı bir PostgreSQL sütunuyla eşleyin.
+Blocking sessions	Kilidi bekleten oturumlar
+Dismiss	Kapat
+Check SQL	SQL’i denetle
+The SQLite file changed. Reopen it before checking SQL.	SQLite dosyası değişti. SQL’i denetlemeden önce dosyayı yeniden açın.
+Checking SQL…	SQL denetleniyor…
+SQL prepared successfully from line {}, column {}.	{}. satır, {}. sütundan başlayan SQL ifadesi başarıyla hazırlandı.
+Line {}, column {}. {}	{}. satır, {}. sütun. {}
+Go to issue	Hataya git
+PostgreSQL found a SQL syntax error.	PostgreSQL bir SQL söz dizimi hatası buldu.
+PostgreSQL could not resolve this table.	PostgreSQL bu tabloyu bulamadı.
+PostgreSQL could not resolve this column.	PostgreSQL bu sütunu bulamadı.
+Select one read-only PostgreSQL SELECT or WITH statement.	Salt okunur tek bir PostgreSQL SELECT veya WITH ifadesi seçin.
+PostgreSQL needs a parameter type. Add an explicit cast such as ::text.	PostgreSQL parametre türünü belirleyemedi. ::text gibi açık bir tür dönüşümü ekleyin.
+Enter a valid target schema and table name, up to 63 bytes each.	Hedef şema ve tablo için en fazla 63 baytlık geçerli adlar girin.
+Column {} needs a different PostgreSQL name.	{} sütunu için PostgreSQL’de farklı bir ad gerekiyor.
+Generated or hidden column {} requires a manual definition.	Üretilen veya gizli {} sütunu için tanımı elle oluşturun.
+Column {} has no transfer mapping for SQLite declaration {}.	{} sütununun SQLite türü ({}) için aktarım eşlemesi yok.
+The SQLite primary key permits NULL. The draft omits this key to preserve nullable rows.	SQLite birincil anahtarı NULL kabul ediyor. Bu satırları korumak için anahtar taslağa eklenmedi.
+Defaults, automatic IDs, CHECK and UNIQUE constraints, foreign keys, indexes, collations and triggers require separate review.	Varsayılan değerleri, otomatik kimlikleri, CHECK ve UNIQUE kısıtlarını, yabancı anahtarları, indeksleri, sıralama kurallarını ve tetikleyicileri ayrıca inceleyin.
+Target schema	Hedef şema
+Target table	Hedef tablo
+PostgreSQL table draft	PostgreSQL tablo taslağı
+The source exceeds the PostgreSQL limit of 1600 table columns.	Kaynak, PostgreSQL’in tablo başına 1600 sütun sınırını aşıyor.
+The source primary key exceeds 32 columns and was omitted.	Kaynak birincil anahtar 32 sütunu aştığı için taslağa eklenmedi.
+Omitted source definitions: {} defaults, {} indexes, {} foreign keys, {} triggers.	Taslağa alınmayan kaynak tanımları: {} varsayılan değer, {} indeks, {} yabancı anahtar, {} tetikleyici.
+Shown in row inspector	Satır inceleyicisinde gösteriliyor
+Could not load saved connections.	Kayıtlı bağlantılar yüklenemedi.
+Could not reload saved connections. Showing the last loaded list.	Kayıtlı bağlantılar yeniden yüklenemedi. Son yüklenen liste gösteriliyor.
+Remove notebook cell {}?	{}. not defteri hücresi kaldırılsın mı?
+Value comparison	Değer karşılaştırması
+Inspect full values	Değerlerin tamamını incele
+End of value	Değer sonu
+First different character {} · {} → {}	İlk farklı karakter {} · {} → {}
+First different byte {} · {} → {}	İlk farklı bayt {} · {} → {}
+The SQLite value type changed.	SQLite değer türü değişti.
+Empty BLOB	Boş BLOB
+Characters {}–{} of {} · {}	Karakterler {}–{} / {} · {}
+Bytes {}–{} of {} · {}	Baytlar {}–{} / {} · {}
+Full values for {}	{} için tam değerler
+Page {} of {}	Sayfa {} / {}
+Go to first difference	İlk farka git
+Back to review	İncelemeye dön
+Check backup source	Yedek kaynağını denetleme
+Prepare or write backup destination	Yedek hedefini hazırlama veya hedefe yazma
+Check backup prerequisites	Yedekleme ön koşullarını denetleme
+Connect to backup source	Yedek kaynağına bağlanma
+Verify backup	Yedeği doğrulama
+Create backup	Yedek oluşturma
+The saved backup connection is unavailable or has changed.	Kayıtlı yedekleme bağlantısı kullanılamıyor veya değişmiş.
+The saved backup credentials are unavailable.	Kayıtlı yedekleme kimlik bilgilerine ulaşılamıyor.
+The SQLite backup source could not be opened.	SQLite yedek kaynağı açılamadı.
+The selected file is not a valid SQLite database.	Seçilen dosya geçerli bir SQLite veritabanı değil.
+The backup destination folder is missing or unavailable.	Yedek hedef klasörü bulunamadı veya erişilemiyor.
+The backup destination file already exists.	Hedef yedek dosyası zaten var.
+The backup driver is unavailable or incompatible.	Yedekleme sürücüsü kullanılamıyor veya uyumsuz.
+The database account lacks permission to back up the selected objects.	Veritabanı hesabının seçilen nesneleri yedekleme izni yok.
+The database could not complete the backup.	Veritabanı yedeklemeyi tamamlayamadı.
+File access failed while creating the backup.	Yedek oluşturulurken dosyaya erişilemedi.
+The backup did not pass database verification.	Yedek, veritabanı doğrulamasından geçemedi.
+Could not prepare the backup connection.	Yedekleme bağlantısı hazırlanamadı.
+Failed stage: {}	Başarısız aşama: {}
+Failure reason: {}	Hata nedeni: {}
+No failure reason was recorded for this run.	Bu çalıştırma için hata nedeni kaydedilmemiş.
+Conflicting change	Çakışan değişiklik
+Conflicting change {}	Çakışan değişiklik {}
+Database value	Veritabanındaki değer
+My draft	Taslağım
+My draft deletes this row.	Taslağım bu satırı siliyor.
+Original value	İlk okunan değer
+The row no longer exists.	Satır artık mevcut değil.
+The current row cannot be used as an edit baseline.	Güncel satır yeni düzenlemenin temeli olarak kullanılamıyor.
+Use database value	Veritabanındaki değeri kullan
+Keep my change for review	Değişikliğimi incelemek için koru
+A row changed during Apply. Review the staged changes again.	Uygulama sırasında bir satır değişti. Hazırladığınız değişiklikleri yeniden inceleyin.
+Managed database policy blocked the backup.	Yönetilen veritabanı ilkesi yedeklemeyi engelledi.
+Looking up the database object…	Veritabanı nesnesi aranıyor…
+No visible table or view matches this exact name.	Bu tam adla eşleşen görünür bir tablo veya görünüm yok.
+Enter a search of up to 1,024 bytes.	En fazla 1.024 baytlık bir arama metni girin.
+Showing the first 1,000 tables and views. Search the entire catalog by partial name, or open an exact schema.object name.	İlk 1.000 tablo ve görünüm gösteriliyor. Adın bir bölümüyle tüm katalogda arama yapabilir veya tam şema.nesne adını girerek nesneyi açabilirsiniz.
+Select a match to open it, or enter another catalog search.	Açmak için bir sonuç seçin veya katalogda yeni bir arama yapın.
+First 100 matches. Enter a longer name to narrow the catalog search.	İlk 100 eşleşme gösteriliyor. Katalog aramasını daraltmak için daha uzun bir ad girin.
+Search entire catalog	Tüm katalogda ara
+Search in {}	Arama kapsamı: {}
 Accent	Vurgu
 Amber	Kehribar
 Blue	Mavi

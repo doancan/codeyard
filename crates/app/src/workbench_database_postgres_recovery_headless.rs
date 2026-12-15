@@ -68,12 +68,15 @@ fn settings_unavailable() -> io::Error {
     io::Error::other("The active user settings could not be read for scheduled database backups.")
 }
 
-fn prepare_source(source: ClaimedSource) -> Option<PreparedSource> {
+fn prepare_source(source: ClaimedSource) -> Result<PreparedSource, jobs::BackupFailure> {
     match source {
         ClaimedSource::Ready(source) => source,
         ClaimedSource::Server(source) => {
-            let credential = futures::executor::block_on(gpui::read_credentials_noninteractive(&source.credential_key())).ok()??;
-            source.authorize(credential)
+            let credential = futures::executor::block_on(gpui::read_credentials_noninteractive(&source.credential_key()))
+                .ok()
+                .flatten()
+                .ok_or(jobs::BackupFailure::CredentialUnavailable)?;
+            source.authorize(credential).ok_or(jobs::BackupFailure::CredentialUnavailable)
         }
     }
 }

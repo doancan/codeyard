@@ -70,6 +70,9 @@ impl Request<'_> {
         {
             return Err(ProbeError::Rejected);
         }
+        if self.object_search.is_some() != (self.operation == "search-objects") {
+            return Err(ProbeError::Rejected);
+        }
         let export = matches!(self.operation, "native-export-csv" | "native-export-jsonl");
         let accepts_sql = matches!(self.operation, "query" | "explain") || export;
         if (!accepts_sql && self.sql.is_some())
@@ -81,6 +84,15 @@ impl Request<'_> {
         let sql = self.sql.is_some_and(|sql| sql.len() <= MAX_SQL_BYTES && !sql.trim().is_empty() && !sql.contains('\0'));
         let allowed = match self.operation {
             "verify-profile" | "connection-diagnostics" | "objects" | "native-schema-names" => self.object.is_none() && self.browse.is_none(),
+            "search-objects" => {
+                self.object.is_none()
+                    && self.browse.is_none()
+                    && self.object_search.as_ref().is_some_and(|s| !s.query.is_empty() && s.query.len() <= 1024 && !s.query.contains('\0'))
+            }
+            "lookup-object" => {
+                self.object.is_some_and(|key| key.kind.is_empty() && valid_sql_server_identifier(&key.schema) && valid_sql_server_identifier(&key.name))
+                    && self.browse.is_none()
+            }
             "sql-catalog" => self.object.is_none_or(relation) && self.browse.is_none(),
             "open-object" => self.object.is_some_and(relation) && self.browse.is_none_or(BrowseRequest::valid_sql_server),
             "relation-structure" => self.object.is_some_and(relation) && self.browse.is_none(),

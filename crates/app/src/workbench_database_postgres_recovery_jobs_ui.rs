@@ -512,6 +512,12 @@ impl DatabasePage {
             tf("Started {}", &[&time_label(run.started_at)]),
             tf("Run ID {}", &[&run.id]),
         ];
+        if let Some(failure) = run.failure {
+            details.push(tf("Failed stage: {}", &[&failure.stage()]));
+            details.push(tf("Failure reason: {}", &[&failure.reason()]));
+        } else if run.outcome == jobs::Outcome::Failed && run.job_id.is_some() {
+            details.push(t("No failure reason was recorded for this run.").to_owned());
+        }
         if let Some(finished) = run.finished_at {
             details.push(tf("Finished {}", &[&time_label(finished)]));
         }

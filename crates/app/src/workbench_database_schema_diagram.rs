@@ -33,6 +33,8 @@ pub(super) struct Diagram {
     _search: Subscription,
     selection: Option<usize>,
     close: FocusHandle,
+    open_data: FocusHandle,
+    compare: FocusHandle,
     table_focus: Vec<FocusHandle>,
     link_focus: Vec<FocusHandle>,
     list_scroll: UniformListScrollHandle,
@@ -50,19 +52,21 @@ impl Diagram {
             _search: watch,
             selection: None,
             close: cx.focus_handle(),
+            open_data: cx.focus_handle(),
+            compare: cx.focus_handle(),
             table_focus: Vec::new(),
             link_focus: Vec::new(),
             list_scroll: UniformListScrollHandle::new(),
         }
     }
 
-    pub(super) fn render(&self, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
+    pub(super) fn render(&self, page: &DatabasePage, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
         let title = self.data.as_ref().and_then(|result| result.as_ref().ok()).map(|data| tf("ER diagram · {}", &[&data.scope]));
         let title = title.unwrap_or_else(|| t("Schema ER diagram").into());
         let state = match self.data.as_ref() {
             None => diagram_status(t("Reading schema…"), p).into_any_element(),
             Some(Err(error)) => diagram_status(error, p).into_any_element(),
-            Some(Ok(data)) => self.render_graph(data, compact, p, cx),
+            Some(Ok(data)) => self.render_graph(page, data, compact, p, cx),
         };
         div()
             .id("database-schema-er")
@@ -100,7 +104,7 @@ impl Diagram {
             .into_any_element()
     }
 
-    fn render_graph(&self, data: &SchemaGraph, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
+    fn render_graph(&self, page: &DatabasePage, data: &SchemaGraph, compact: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
         let query = self.search.read(cx).text().trim().to_lowercase();
         let matches: Vec<_> =
             data.tables.iter().enumerate().filter_map(|(index, table)| table.node.name.to_lowercase().contains(&query).then_some(index)).collect();
@@ -262,7 +266,46 @@ impl Diagram {
                         map.child(div().bg(c(p.border)).when_else(compact, |line| line.ml(px(16.)).w(px(1.)).h(px(12.)), |line| line.w(px(18.)).h(px(1.))))
                             .child(div().min_w_0().flex().flex_col().gap(px(6.)).pl(px(8.)).border_l_1().border_color(c(p.border)).children(neighbors))
                     });
-                panel.child(map).child(relationships::diagram(&graph, p))
+                panel
+                    .when(page.diagram_table_available(self.owner, &table.node), |panel| {
+                        panel.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(6.))
+                                .pb(px(6.))
+                                .child(inspector_button(
+                                    "database-schema-er-open-data",
+                                    t("Open table data"),
+                                    &self.open_data,
+                                    false,
+                                    p,
+                                    cx,
+                                    move |page, window, cx| {
+                                        page.open_diagram_table(ticket, index, window, cx);
+                                    },
+                                ))
+                                .when(
+                                    matches!(self.owner, Owner::Server(_)) && page.can_compare_diagram_table(&table.node.schema, &table.node.name, cx),
+                                    |row| {
+                                        row.child(inspector_button(
+                                            "database-schema-er-compare",
+                                            t("Compare table schema…"),
+                                            &self.compare,
+                                            false,
+                                            p,
+                                            cx,
+                                            move |page, window, cx| {
+                                                let Some((Owner::Server(_), node)) = page.diagram_action_table(ticket, index) else { return };
+                                                page.compare_diagram_table(&node.schema, &node.name, window, cx);
+                                            },
+                                        ))
+                                    },
+                                ),
+                        )
+                    })
+                    .child(map)
+                    .child(relationships::diagram(&graph, p))
             });
         div().flex().flex_1().min_h_0().min_w_0().when(compact, |pane| pane.flex_col()).child(table_list).child(detail).into_any_element()
     }
@@ -356,6 +399,47 @@ impl DatabasePage {
         })
         .detach();
         cx.notify();
+    }
+
+    fn diagram_table_available(&self, owner: Owner, node: &Node) -> bool {
+        if self.schema_diagram_owner() != Some(owner) {
+            return false;
+        }
+        match owner {
+            Owner::Local(_) => self.diagram_sqlite_index(node).is_some(),
+            Owner::Server(_) => self.postgres.has_diagram_table(&node.schema, &node.name),
+        }
+    }
+
+    fn diagram_sqlite_index(&self, node: &Node) -> Option<usize> {
+        self.catalog
+            .as_ref()?
+            .relations
+            .iter()
+            .position(|entry| node.schema == "main" && entry.kind == database::RelationKind::Table && entry.name == node.name)
+    }
+
+    fn diagram_action_table(&self, ticket: gpui::EntityId, index: usize) -> Option<(Owner, Node)> {
+        let diagram = self.schema_diagram.as_ref().filter(|diagram| diagram.search.entity_id() == ticket)?;
+        let table = diagram.data.as_ref()?.as_ref().ok()?.tables.get(index)?;
+        self.diagram_table_available(diagram.owner, &table.node).then(|| (diagram.owner, table.node.clone()))
+    }
+
+    fn open_diagram_table(&mut self, ticket: gpui::EntityId, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.document_switch_allowed(cx) || self.busy || self.sqlite_import_blocks_navigation() {
+            return;
+        }
+        let Some((owner, node)) = self.diagram_action_table(ticket, index) else { return };
+        self.toggle_schema_diagram(window, cx);
+        match owner {
+            Owner::Local(_) => {
+                if let Some(index) = self.diagram_sqlite_index(&node) {
+                    self.open_relation(index, window, cx);
+                    window.focus(&self.tab_focus);
+                }
+            }
+            Owner::Server(_) => self.open_diagram_postgres_table(&node.schema, &node.name, window, cx),
+        }
     }
 
     fn select_diagram_table(&mut self, ticket: gpui::EntityId, index: usize, reveal: bool, cx: &mut Context<Self>) {

@@ -15,6 +15,9 @@ const (
 	postgresBackupNoToolsExit  = 21
 	postgresBackupTooLargeExit = 22
 	backupUnsupportedExit      = 23
+	backupVerificationExit     = 25
+	backupSetupExit            = 26
+	backupTimeoutExit          = 27
 )
 
 func decodeServerBackupRequest(input io.Reader, operation string) (source, error) {
@@ -89,6 +92,12 @@ func runNativeServerBackupCLI(ctx context.Context, operation string, input io.Re
 
 func serverBackupExitCode(err error) int {
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return backupTimeoutExit
+	case errors.Is(err, errPostgresArchiveInvalid):
+		return backupVerificationExit
+	case errors.Is(err, errPostgresBackupConnection):
+		return backupSetupExit
 	case errors.Is(err, errPostgresToolsUnavailable):
 		return postgresBackupNoToolsExit
 	case errors.Is(err, errPostgresBackupTooLarge):

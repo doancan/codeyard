@@ -89,6 +89,7 @@ fn composite_without_rowid_guards_preserve_exact_blobs_and_storage_classes() {
     let review = sqlite_plan_edits(&fixture.path, &relation, &[update(fixture.original(&relation, 0), "label", text("must still roll back"))]).unwrap();
     fixture.connection.execute("UPDATE records SET region='north' WHERE region='North'", []).unwrap();
     assert!(matches!(sqlite_apply_edits(&fixture.path, &review), Err(EditError::ChangedRow)));
+    assert_eq!(review.first_conflict().unwrap().unwrap().current, database::ConflictRow::Unavailable);
     assert_eq!(stored("north"), ("new".into(), vec![0; 256]));
 }
 

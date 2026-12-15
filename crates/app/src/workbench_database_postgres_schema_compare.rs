@@ -20,6 +20,7 @@ pub(super) mod data;
 #[derive(Clone)]
 enum Intent {
     Schema,
+    SchemaTable(driver::RemoteRelation),
     Data { relation: driver::RemoteRelation, document: u64 },
 }
 
@@ -27,6 +28,7 @@ impl Intent {
     fn current(&self, session: &Session) -> bool {
         match self {
             Self::Schema => true,
+            Self::SchemaTable(table) => session.catalog.relations.contains(table),
             Self::Data { relation, document } => session.data_active() && session.data.id == *document && session.data.selected.as_ref() == Some(relation),
         }
     }
@@ -196,6 +198,26 @@ impl ReportAction {
 }
 
 impl DatabasePage {
+    pub(in super::super) fn can_compare_diagram_table(&self, schema: &str, table: &str, cx: &App) -> bool {
+        self.document_switch_allowed(cx)
+            && self
+                .postgres
+                .session
+                .as_ref()
+                .is_some_and(|session| session.endpoint.engine.supports_full_workspace() && !session.endpoint.client_identity_required())
+            && self.postgres.has_diagram_table(schema, table)
+    }
+
+    pub(in super::super) fn compare_diagram_table(&mut self, schema: &str, table: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_compare_diagram_table(schema, table, cx) {
+            return;
+        }
+        let Some(relation) = self.postgres.diagram_table(schema, table).cloned() else { return };
+        let Some(owner) = self.postgres.schema_diagram_owner() else { return };
+        self.toggle_schema_diagram(window, cx);
+        self.start_comparison(owner, Intent::SchemaTable(relation), window, cx);
+    }
+
     pub(in super::super) fn pick_database_comparison(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.document_switch_allowed(cx) {
             return;
@@ -259,7 +281,7 @@ impl DatabasePage {
             move |page, (store, profiles), window, cx| {
                 if profiles.is_empty() {
                     page.postgres.notice = Some(match intent {
-                        Intent::Schema => Notice::SchemaComparisonNeedsConnection,
+                        Intent::Schema | Intent::SchemaTable(_) => Notice::SchemaComparisonNeedsConnection,
                         Intent::Data { .. } => Notice::DataComparison(t("Save another connection for this database engine to compare table data.").to_owned()),
                     });
                 } else {
@@ -366,6 +388,7 @@ impl DatabasePage {
         let verb = match (&target.intent, &target.saved_job) {
             (_, Some(_)) => t("Open transfer job"),
             (Intent::Schema, None) => t("Choose schemas"),
+            (Intent::SchemaTable(_), None) => t("Choose target schema"),
             (Intent::Data { .. }, None) => t("Choose a table"),
         };
         let source = Source::Secret { verb };
@@ -415,12 +438,19 @@ impl DatabasePage {
                 let names =
                     |login: &Login| driver::schema_names(login.endpoint.clone(), login.password.clone(), login.ca.as_deref(), &token).map_err(Failure::Driver);
                 let (source, target) = pair.read_both(names, names)?;
-                if source.is_empty() || target.is_empty() {
+                if source.is_empty() || target.is_empty() || matches!(&pair.target.intent, Intent::SchemaTable(table) if !source.contains(&table.schema)) {
                     return Err(Failure::Comparison);
                 }
                 Ok((pair, source, target))
             },
-            |page, (pair, source, target), window, cx| page.pick_source_schema(pair, source, target, window, cx),
+            |page, (pair, source, target), window, cx| {
+                if let Intent::SchemaTable(table) = &pair.target.intent {
+                    let schema = table.schema.clone();
+                    page.pick_target_schema(pair, schema, target, window, cx);
+                } else {
+                    page.pick_source_schema(pair, source, target, window, cx);
+                }
+            },
             window,
             cx,
         );
@@ -501,8 +531,13 @@ impl DatabasePage {
         if !self.document_switch_allowed(cx) || self.compare_session(owner, cx).is_none() {
             return;
         }
-        let source_label = scope_label(pair.source_profile.as_ref(), &pair.source_login.endpoint, &source, &self.postgres.policy);
-        let target_label = scope_label(Some(&pair.target.profile), &pair.target_login.endpoint, &target, &self.postgres.policy);
+        let table = if let Intent::SchemaTable(relation) = &pair.target.intent { Some(relation.name.clone()) } else { None };
+        let scope = |profile, endpoint, schema: &str| {
+            let label = scope_label(profile, endpoint, schema, &self.postgres.policy);
+            if let Some(name) = &table { format!("{label} · {}", display_text(name)) } else { label }
+        };
+        let source_label = scope(pair.source_profile.as_ref(), &pair.source_login.endpoint, &source);
+        let target_label = scope(Some(&pair.target.profile), &pair.target_login.endpoint, &target);
         let review_target = format!("{} · {}", target_label, display_text(&pair.target_login.endpoint.address()));
         self.compare_job(
             owner,
@@ -511,7 +546,15 @@ impl DatabasePage {
                 let read = |login: &Login, schema: &str| {
                     driver::schema_snapshot(login.endpoint.clone(), login.password.clone(), login.ca.as_deref(), schema, &token).map_err(Failure::Driver)
                 };
-                let (left, right) = pair.read_both(|login| read(login, &source), |login| read(login, &target))?;
+                let (mut left, mut right) = pair.read_both(|login| read(login, &source), |login| read(login, &target))?;
+                if let Some(table) = table {
+                    // Retain schema-wide visibility and index-name evidence used by migration preview.
+                    left.tables.retain(|entry| entry.object.name == table);
+                    if !left.tables.iter().any(|entry| entry.object.kind == "table") {
+                        return Err(Failure::Comparison);
+                    }
+                    right.tables.retain(|entry| entry.object.name == table);
+                }
                 let comparison = model::compare(&left, &right).map_err(|_| Failure::Comparison)?;
                 let migration = migration::preview(&left, &right).ok();
                 let previous_progress = apply::PreviousProgress::read(&pair.target_login.endpoint, &target);

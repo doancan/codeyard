@@ -8,6 +8,11 @@ use gpui::ScrollHandle;
 use super::*;
 use edit_choices::{Choices, OptionRow, Scope};
 
+#[path = "workbench_database_sqlite_value_review.rs"]
+mod value_review;
+
+const PREVIEW_TEXT_CHARS: usize = 192;
+const PREVIEW_BLOB_BYTES: usize = 24;
 const MAX_CHANGES: usize = 50;
 const MAX_VALUE_BYTES: usize = 64 * 1024;
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
@@ -23,6 +28,8 @@ pub(super) struct Editor {
     pub(super) capabilities: EditCapabilities,
     pub(super) armed: bool,
     pub(super) drafts: Vec<RowEdit>,
+    pub(super) conflict: Option<database::EditConflict>,
+    pub(super) conflict_page: usize,
     pub(super) reviewed: Option<ReviewedEdits>,
     pub(super) outcome_unknown: bool,
     pub(super) unknown_reloaded: bool,
@@ -34,6 +41,8 @@ pub(super) struct Editor {
     buttons: [FocusHandle; Action::Clear as usize + 1],
     review_focus: FocusHandle,
     review_scroll: ScrollHandle,
+    value_buttons: Vec<FocusHandle>,
+    value_review: Option<value_review::Open>,
 }
 
 #[derive(Default)]
@@ -63,6 +72,8 @@ impl Editor {
             armed: true,
             drafts: Vec::new(),
             reviewed: None,
+            conflict: None,
+            conflict_page: 0,
             outcome_unknown: false,
             unknown_reloaded: false,
             unknown_snapshot: None,
@@ -73,6 +84,8 @@ impl Editor {
             buttons: std::array::from_fn(|_| cx.focus_handle()),
             review_focus: cx.focus_handle(),
             review_scroll: ScrollHandle::new(),
+            value_buttons: Vec::new(),
+            value_review: None,
         }
     }
 
@@ -80,11 +93,16 @@ impl Editor {
         self.input.as_ref().filter(|input| input.column.inline && input.column.row == Some(row) && input.column.name == column).map(|input| &input.field)
     }
 
+    pub(super) fn conflict_focus(&self) -> Option<&FocusHandle> {
+        self.conflict.as_ref().map(|_| &self.review_focus)
+    }
+
     pub(super) fn has_pending(&self) -> bool {
         self.entering_value() || !self.drafts.is_empty() || self.outcome_unknown
     }
 
     pub(super) fn clear(&mut self) {
+        self.conflict = None;
         self.drafts.clear();
         self.reviewed = None;
         self.outcome_unknown = false;
@@ -96,11 +114,18 @@ impl Editor {
         self.changed();
     }
 
-    fn entering_value(&self) -> bool {
+    pub(super) fn entering_value(&self) -> bool {
         self.insert.is_some() || self.input.is_some()
     }
 
+    pub(super) fn install_review(&mut self, reviewed: ReviewedEdits, cx: &mut Context<DatabasePage>) {
+        self.reviewed = Some(reviewed);
+        self.value_buttons = self.drafts.iter().map(|_| cx.focus_handle()).collect();
+        self.value_review = None;
+    }
+
     fn changed(&mut self) {
+        self.value_review = None;
         self.revision = self.revision.wrapping_add(1);
         self.review_scroll = ScrollHandle::new();
     }
@@ -185,6 +210,10 @@ enum Action {
     Apply,
     Discard,
     Reload,
+    KeepDraft,
+    DropDraft,
+    PreviousConflictPage,
+    NextConflictPage,
     Clear,
 }
 
@@ -206,6 +235,10 @@ impl Action {
             Self::Apply => ("sqlite-apply-edit", t("Apply changes")),
             Self::Discard => ("sqlite-discard-edit", t("Discard changes")),
             Self::Reload => ("sqlite-reload-after-edit", t("Reload table…")),
+            Self::KeepDraft => ("sqlite-conflict-keep", t("Keep my change for review")),
+            Self::DropDraft => ("sqlite-conflict-drop", t("Use database value")),
+            Self::PreviousConflictPage => ("sqlite-conflict-prev", t("Previous page")),
+            Self::NextConflictPage => ("sqlite-conflict-next", t("Next page")),
             Self::Clear => ("sqlite-clear-reconciled-edits", t("Clear reviewed changes")),
         }
     }
@@ -238,12 +271,45 @@ pub(super) fn render(
     if !editor.armed && !editor.outcome_unknown && !editor.has_pending() {
         return None;
     }
+    if let Some(panel) = value_review::render(target, editor, p, cx) {
+        return Some(panel);
+    }
     let ready = available && editor.armed && !editor.outcome_unknown;
     let mut button = |action, enabled| edit_button(target, editor, action, enabled, p, cx);
     let mut tools = div().flex().flex_wrap().items_center().gap(px(6.));
     let mut panel =
         div().id("sqlite-edit-panel").flex().flex_col().flex_none().min_w_0().gap(px(6.)).px(px(8.)).py(px(5.)).border_b_1().border_color(c(p.border));
-    if editor.outcome_unknown {
+    if let Some(conflict) = &editor.conflict {
+        let (description, last_page) = conflict_description(editor, conflict);
+        panel = panel
+            .child(
+                div()
+                    .id("sqlite-conflict-values")
+                    .debug_selector(|| "sqlite-conflict-values".into())
+                    .track_focus(&editor.review_focus.clone().tab_stop(true))
+                    .track_scroll(&editor.review_scroll)
+                    .on_key_down(scroll_edit_details(editor.review_scroll.clone()))
+                    .relative()
+                    .max_h(px(170.))
+                    .overflow_y_scroll()
+                    .child(control(
+                        Control::text(t("Database Manager"), "sqlite-conflict-detail", accesskit::Role::Document, t("Conflicting change"))
+                            .value(description.clone())
+                            .focus(editor.review_focus.clone()),
+                    ))
+                    .child(description),
+            )
+            .child(
+                tools
+                    .child(button(Action::DropDraft, available))
+                    .when(matches!(conflict.current, database::ConflictRow::Present(_)), |tools| tools.child(button(Action::KeepDraft, available)))
+                    .when(last_page > 0, |tools| {
+                        tools
+                            .child(button(Action::PreviousConflictPage, available && editor.conflict_page > 0))
+                            .child(button(Action::NextConflictPage, available && editor.conflict_page < last_page))
+                    }),
+            );
+    } else if editor.outcome_unknown {
         let summary = if editor.unknown_reloaded {
             t("Compare the refreshed table with the reviewed changes before clearing them.")
         } else {
@@ -253,7 +319,7 @@ pub(super) fn render(
         if editor.unknown_reloaded {
             tools = tools.child(button(Action::Clear, available));
         }
-        panel = panel.child(tools).child(diff(editor, p));
+        panel = panel.child(tools).child(diff(target, editor, p, cx));
     } else if let Some(input) = &editor.input {
         let column = safe(&input.column.name, 80);
         tools =
@@ -308,7 +374,9 @@ pub(super) fn render(
             .child(button(Action::Delete, ready && can_delete && under_cap));
         panel = panel.child(tools).when(editor.reviewed.is_some(), |panel| {
             let deleted = editor.drafts.iter().filter(|draft| matches!(draft, RowEdit::Delete { .. })).count();
-            panel.when(deleted > 0, |panel| panel.child(tn("{} row will be deleted.", "{} rows will be deleted.", deleted, &[]))).child(diff(editor, p))
+            panel
+                .when(deleted > 0, |panel| panel.child(tn("{} row will be deleted.", "{} rows will be deleted.", deleted, &[])))
+                .child(diff(target, editor, p, cx))
         });
     }
     Some(
@@ -386,7 +454,7 @@ impl DatabasePage {
             return false;
         }
         let Some((editor, snapshot)) = self.active_sqlite_edit(target) else { return false };
-        if !editor.armed || editor.outcome_unknown || editor.entering_value() {
+        if !editor.armed || editor.outcome_unknown || editor.conflict.is_some() || editor.entering_value() {
             return false;
         }
         let Some(name) = snapshot.preview.columns.get(position.column) else { return false };
@@ -427,6 +495,34 @@ impl DatabasePage {
             return;
         }
         let Some((editor, _)) = intent.active(self, cx) else { return };
+        if editor.conflict.is_some() {
+            let Some(editor) = self.active_sqlite_edit_mut(intent.target) else { return };
+            if let Some(conflict) = editor.conflict.as_ref() {
+                match action {
+                    Action::PreviousConflictPage => editor.conflict_page = editor.conflict_page.saturating_sub(1),
+                    Action::NextConflictPage => editor.conflict_page = (editor.conflict_page + 1).min(conflict_description(editor, conflict).1),
+                    Action::DropDraft => {
+                        editor.drafts.remove(conflict.change_index);
+                        editor.conflict = None;
+                    }
+                    Action::KeepDraft => {
+                        let database::ConflictRow::Present(current) = &conflict.current else { return };
+                        match &mut editor.drafts[conflict.change_index] {
+                            RowEdit::Update { original, .. } | RowEdit::Delete { original } => original.clone_from(current),
+                            RowEdit::Insert { .. } => return,
+                        }
+                        editor.conflict = None;
+                    }
+                    _ => return,
+                }
+            }
+            editor.changed();
+            if editor.conflict.is_none() {
+                window.focus(&editor.buttons[if editor.drafts.is_empty() { Action::Insert } else { Action::Review } as usize]);
+            }
+            cx.notify();
+            return;
+        }
         if editor.outcome_unknown {
             match action {
                 Action::Reload => self.reload_sqlite_after_unknown(intent.target, window, cx),
@@ -966,8 +1062,24 @@ fn draft_bytes(draft: &RowEdit) -> usize {
     }
 }
 
-fn diff(editor: &Editor, p: &Palette) -> impl IntoElement {
-    let scroll = editor.review_scroll.clone();
+fn scroll_edit_details(scroll: ScrollHandle) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) {
+    move |event: &gpui::KeyDownEvent, window, cx| {
+        let current = scroll.offset();
+        let end = -scroll.max_offset().height;
+        let delta = match event.keystroke.key.as_str() {
+            "up" => px(24.),
+            "down" => px(-24.),
+            "pageup" => px(112.),
+            "pagedown" => px(-112.),
+            _ => return,
+        };
+        scroll.set_offset(gpui::point(current.x, (current.y + delta).clamp(end, px(0.))));
+        window.refresh();
+        cx.stop_propagation();
+    }
+}
+
+fn diff(target: Target, editor: &Editor, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
     div()
         .id("sqlite-edit-diff")
         .debug_selector(|| "sqlite-edit-diff".into())
@@ -983,50 +1095,62 @@ fn diff(editor: &Editor, p: &Palette) -> impl IntoElement {
         .border_1()
         .border_color(c(p.border))
         .focus(|panel| panel.border_color(c(p.accent)))
-        .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-            let current = scroll.offset();
-            let end = -scroll.max_offset().height;
-            let delta = match event.keystroke.key.as_str() {
-                "up" => px(24.),
-                "down" => px(-24.),
-                "pageup" => px(112.),
-                "pagedown" => px(-112.),
-                _ => return,
-            };
-            scroll.set_offset(gpui::point(current.x, (current.y + delta).clamp(end, px(0.))));
-            window.refresh();
-            cx.stop_propagation();
-        })
+        .on_key_down(scroll_edit_details(editor.review_scroll.clone()))
         .child(control(
             Control::new(t("Database Manager"), "sqlite-edit-diff", accesskit::Role::Group, t("Staged change details")).focus(editor.review_focus.clone()),
         ))
         .children(editor.drafts.iter().enumerate().map(|(index, draft)| {
             let statement = editor.reviewed.as_ref().and_then(|plan| plan.statements().get(index));
-            let mut entry = div().flex().flex_col().flex_none().gap(px(4.)).pb(px(4.)).border_b_1().border_color(c(p.border)).child(change_title(draft));
+            let title = change_title(draft);
+            let mut lines = Vec::new();
+            let mut reviewed_detail = |label: &str, value: &str| {
+                lines.push(format!("{label}: {value}"));
+                detail(label, value, p)
+            };
+            let mut entry = div().flex().flex_col().flex_none().gap(px(4.)).pb(px(4.)).border_b_1().border_color(c(p.border)).child(title.clone());
+            if let Some(pair) = value_review::Pair::from_update(draft)
+                && let Some(focus) = editor.value_buttons.get(index)
+            {
+                let revision = editor.revision;
+                let summary = pair.summary();
+                entry = entry.child(reviewed_detail(t("Value comparison"), &summary)).child(inspector::inspector_button(
+                    format!("sqlite-inspect-values-{index}"),
+                    t("Inspect full values"),
+                    focus,
+                    false,
+                    p,
+                    cx,
+                    move |page, window, cx| value_review::open(page, target, revision, index, window, cx),
+                ));
+            }
             match draft {
                 RowEdit::Update { original, column, value } => {
-                    entry = entry.children(original.iter().map(|(name, value)| detail(&safe(name, 80), &show_value(value), p))).child(detail(
-                        t("Replacement"),
-                        &format!("{} = {}", safe(column, 80), show_value(value)),
-                        p,
-                    ));
+                    entry = entry
+                        .children(original.iter().map(|(name, value)| reviewed_detail(&safe(name, 80), &show_value(value))))
+                        .child(reviewed_detail(t("Replacement"), &format!("{} = {}", safe(column, 80), show_value(value))));
                 }
                 RowEdit::Insert { values } => {
                     entry = entry
-                        .children(values.iter().map(|(name, value)| detail(&safe(name, 80), &show_value(value), p)))
+                        .children(values.iter().map(|(name, value)| reviewed_detail(&safe(name, 80), &show_value(value))))
                         .child(div().text_color(c(p.text_muted)).child(t("Unspecified columns use SQL DEFAULT.")));
                 }
                 RowEdit::Delete { original } => {
-                    entry = entry.children(original.iter().map(|(name, value)| detail(&safe(name, 80), &show_value(value), p)));
+                    entry = entry.children(original.iter().map(|(name, value)| reviewed_detail(&safe(name, 80), &show_value(value))));
                 }
             }
-            entry.when_some(statement, |entry, statement| {
-                entry.children(statement.guard.as_deref().map(|guard| detail(t("Row guard"), &safe(guard, 4096), p))).child(detail(
-                    t("Statement"),
-                    &safe(&statement.sql, 4096),
-                    p,
-                ))
-            })
+            let entry = entry.when_some(statement, |entry, statement| {
+                entry
+                    .children(statement.guard.as_deref().map(|guard| reviewed_detail(t("Row guard"), &safe(guard, 4096))))
+                    .child(reviewed_detail(t("Statement"), &safe(&statement.sql, 4096)))
+            });
+            if matches!(draft, RowEdit::Insert { .. }) {
+                lines.push(t("Unspecified columns use SQL DEFAULT.").into());
+            }
+            entry.relative().child(control(
+                Control::text(t("Database Manager"), format!("sqlite-reviewed-change-{index}"), accesskit::Role::Document, title)
+                    .value(lines.join("\n"))
+                    .child_of("sqlite-edit-diff"),
+            ))
         }))
 }
 
@@ -1036,6 +1160,55 @@ fn change_title(draft: &RowEdit) -> String {
         RowEdit::Insert { .. } => t("Insert row").into(),
         RowEdit::Delete { .. } => t("Delete row").into(),
     }
+}
+
+fn conflict_description(editor: &Editor, conflict: &database::EditConflict) -> (String, usize) {
+    let draft = &editor.drafts[conflict.change_index];
+    let (original, update) = match draft {
+        RowEdit::Update { original, column, value } => (original, Some((column, value))),
+        RowEdit::Delete { original } => (original, None),
+        RowEdit::Insert { .. } => unreachable!("conflicts require a guarded row"),
+    };
+    let mut lines = vec![tf("Conflicting change {}", &[&(conflict.change_index + 1)])];
+    for key in editor.capabilities.columns.iter().filter(|c| c.primary_key) {
+        if let Some(value) = original.get(&key.name) {
+            lines.push(format!("{} = {}", safe(&key.name, 80), show_value(value)));
+        }
+    }
+    let mut length = 0;
+    for (name, old) in original {
+        if update.is_some_and(|(column, _)| name != column) {
+            continue;
+        }
+        let current = match &conflict.current {
+            database::ConflictRow::Present(row) => row.get(name),
+            _ => None,
+        };
+        if update.is_none() && current == Some(old) {
+            continue;
+        }
+        lines.push(safe(name, 120));
+        let mut field = |label: &str, value: &EditValue| {
+            length = length.max(value_review::length(value));
+            lines.push(format!("{} · {}", label, value_review::segment(value, editor.conflict_page)));
+        };
+        field(t("Original value"), old);
+        if let Some(current) = current {
+            field(t("Database value"), current);
+        }
+        if let Some((_, value)) = update {
+            field(t("My draft"), value);
+        }
+    }
+    if update.is_none() {
+        lines.push(t("My draft deletes this row.").into());
+    }
+    match conflict.current {
+        database::ConflictRow::Missing => lines.push(t("The row no longer exists.").into()),
+        database::ConflictRow::Unavailable => lines.push(t("The current row cannot be used as an edit baseline.").into()),
+        database::ConflictRow::Present(_) => {}
+    }
+    (lines.join("\n"), length.saturating_sub(1) / value_review::PAGE)
 }
 
 fn detail(label: &str, value: &str, p: &Palette) -> gpui::Div {
@@ -1064,7 +1237,7 @@ fn show_value(value: &EditValue) -> String {
         EditValue::Real(value) => tf("Real {}", &[value]),
         EditValue::Text(value) => {
             let mut chars = value.chars();
-            let prefix: String = chars.by_ref().take(192).collect();
+            let prefix: String = chars.by_ref().take(PREVIEW_TEXT_CHARS).collect();
             let mut text = safe(&format!("{prefix:?}"), 1024);
             if chars.next().is_some() {
                 text.push('…');
@@ -1072,8 +1245,8 @@ fn show_value(value: &EditValue) -> String {
             text
         }
         EditValue::Blob(bytes) => {
-            let mut hex = encode_hex(&bytes[..bytes.len().min(24)]);
-            if bytes.len() > 24 {
+            let mut hex = encode_hex(&bytes[..bytes.len().min(PREVIEW_BLOB_BYTES)]);
+            if bytes.len() > PREVIEW_BLOB_BYTES {
                 hex.push('…');
             }
             tf("BLOB {} bytes · 0x{}", &[&bytes.len(), &hex])

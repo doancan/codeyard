@@ -16,6 +16,14 @@ import (
 	"testing"
 )
 
+func TestBackupExitPreservesClassifiedFailureStages(t *testing.T) {
+	for cause, code := range map[error]int{errPostgresArchiveInvalid: backupVerificationExit, errPostgresBackupConnection: backupSetupExit, context.DeadlineExceeded: backupTimeoutExit} {
+		if got := serverBackupExitCode(cause); got != code {
+			t.Fatalf("backup exit code %d, want %d", got, code)
+		}
+	}
+}
+
 func TestPostgresRecoverySystemTrustRequiresLibpq16(t *testing.T) {
 	if recoveryRequiresExplicitCA {
 		t.Skip("Windows recovery always requires an explicit CA")

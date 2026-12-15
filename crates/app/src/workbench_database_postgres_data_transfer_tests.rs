@@ -174,6 +174,8 @@ fn native_workspace_reviews_and_transfers_selected_table_rows(cx: &mut gpui::Tes
     cx.simulate_resize(gpui::size(px(660.), px(1100.)));
     cx.run_until_parked();
     let review_tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+    let expected_counts = if delete_fixture { "1 insert · 1 update · 1 delete" } else { "1 insert · 1 update · 0 deletes" };
+    assert!(review_tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Status && node.label() == Some(expected_counts)));
     let statements = review_tree
         .nodes
         .iter()

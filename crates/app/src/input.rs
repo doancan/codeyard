@@ -373,7 +373,7 @@ impl TextField {
         cx.notify();
     }
 
-    fn move_to(&mut self, at: usize, cx: &mut Context<Self>) {
+    pub(crate) fn move_to(&mut self, at: usize, cx: &mut Context<Self>) {
         self.set_caret(at, None, cx);
     }
 

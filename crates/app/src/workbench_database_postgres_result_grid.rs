@@ -294,20 +294,16 @@ impl DatabasePage {
                                             palette: &palette,
                                             staged,
                                             edit: (data && session.data.edit.armed).then_some((key, session.data.edit.revision)),
+                                            inspected_row: row_mode.map(|_| session.data.data_grid.cursor),
                                             row_selection: data.then_some((key, &session.data.data_grid.row_selection)),
                                         };
                                         range
                                             .filter_map(|index| {
                                                 let row = postgres_grid_row(preview, index, &layout, cx)?;
                                                 Some(row.when(data, |row| {
-                                                    row.when(row_mode.is_some() && index == session.data.data_grid.cursor, |row| {
-                                                        row.bg(c(palette.surface_active))
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        move |page, event: &gpui::ClickEvent, window, cx| {
-                                                            page.select_postgres_record(key, index, event.click_count() > 1, window, cx);
-                                                        },
-                                                    ))
+                                                    row.on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
+                                                        page.select_postgres_record(key, index, event.click_count() > 1, window, cx);
+                                                    }))
                                                 }))
                                             })
                                             .collect::<Vec<_>>()
@@ -591,14 +587,16 @@ struct RowLayout<'a> {
     palette: &'a Palette,
     staged: &'a [edit_ui::Draft],
     edit: Option<(GridKey, u64)>,
+    inspected_row: Option<usize>,
     row_selection: Option<(GridKey, &'a grid::RowSelection)>,
 }
 
 fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>, cx: &mut Context<DatabasePage>) -> Option<gpui::Stateful<gpui::Div>> {
-    let RowLayout { width, widths, indices, columns, names, pinned, palette: p, staged, edit, row_selection } = *layout;
+    let RowLayout { width, widths, indices, columns, names, pinned, palette: p, staged, edit, row_selection, inspected_row } = *layout;
+    let inspected = inspected_row == Some(index);
     let selected = row_selection.is_some_and(|(_, selection)| selection.rows().contains(&index));
     let selector = row_selection.map(|(key, _)| {
-        grid::row_selector("postgres-row-selector", index, selected, p, cx, move |page, mode, window, cx| {
+        grid::row_selector("postgres-row-selector", index, selected, inspected, p, cx, move |page, mode, window, cx| {
             page.select_postgres_grid_row(key, index, mode, window, cx)
         })
     });
@@ -646,12 +644,12 @@ fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>, cx
         .min_w_full()
         .h(px(ROW_HEIGHT))
         .when(index % 2 == 1, |row| row.bg(c(p.surface)))
-        .when(selected, |row| row.bg(c(p.surface_active)));
+        .when(selected || inspected, |row| row.bg(c(p.surface_active)));
     if let Some((name, scroll)) = pinned {
         let first_column = indices[0];
         let first = div()
             .flex()
-            .bg(c(if selected {
+            .bg(c(if selected || inspected {
                 p.surface_active
             } else if index % 2 == 1 {
                 p.surface
