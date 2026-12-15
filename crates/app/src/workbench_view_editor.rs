@@ -912,6 +912,11 @@ impl Workbench {
     /// Native hit-test areas preserve Windows dragging, snapping and WM_CLOSE guards.
     pub(super) fn windows_title_bar(&self, window: &Window, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *p;
+        let projects_tip: SharedString = match Command::action("", ToggleProjectRail).shortcut(cx) {
+            Some(key) => format!("{} ({key})", crate::i18n::t("Toggle Projects")).into(),
+            None => crate::i18n::t("Toggle Projects").into(),
+        };
+        let projects_open = Self::projects_open(cx);
         let control = |id: &'static str, glyph: &'static str, label: &'static str, area: gpui::WindowControlArea| {
             div()
                 .id(id)
@@ -965,6 +970,30 @@ impl Workbench {
                             .text_color(c(if window.is_window_active() { p.text } else { p.text_muted }))
                             .child(if self.title == "Codeyard" { String::new() } else { self.title.clone() }),
                     ),
+            )
+            .child(
+                div()
+                    .id("tb-projects")
+                    .debug_selector(|| "tb-projects".into())
+                    .relative()
+                    .child(a11y::part_frame(a11y::Part::Control("tb-projects"), cx))
+                    .child(self.ctl(crate::i18n::t("Title bar"), "tb-projects", projects_tip.clone(), cx, |this, _, cx| this.flip_projects(cx)))
+                    .size(px(24.))
+                    .mr(px(theme::SPACE[3]))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::radius::MD))
+                    .cursor_pointer()
+                    .when(projects_open, |d| d.bg(c(p.surface_active)))
+                    .hover(move |d| d.bg(c(p.surface_hover)))
+                    .child(icon("panel-right", layout::ICON, if projects_open { p.text } else { p.text_muted }))
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(projects_tip.clone())).into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.flip_projects(cx);
+                    })),
             )
             .child(control("window-minimize", "minus", crate::i18n::t("Minimize window"), gpui::WindowControlArea::Min))
             .child(control(

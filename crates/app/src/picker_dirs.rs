@@ -16,14 +16,21 @@ pub(super) struct Browser {
 }
 
 fn crumbs(dir: &str) -> Vec<(String, String)> {
-    let mut path = String::from("/");
-    let mut parts = vec![("/".into(), path.clone())];
-    for name in dir.split('/').filter(|s| !s.is_empty()) {
+    let (root, rest) = if ui::windows_path(dir) && dir.as_bytes().get(2) == Some(&b'/') { dir.split_at(3) } else { ("/", dir) };
+    let mut path = root.to_string();
+    let mut parts = vec![(root.into(), path.clone())];
+    for name in rest.split('/').filter(|s| !s.is_empty()) {
         path.push_str(name);
         path.push('/');
         parts.push((name.to_string(), path.clone()));
     }
     parts
+}
+
+#[test]
+fn breadcrumbs_preserve_the_host_root() {
+    assert_eq!(crumbs("C:/work/one/")[1].1, "C:/work/");
+    assert_eq!(crumbs("/srv/one/")[1].1, "/srv/");
 }
 
 impl Picker {

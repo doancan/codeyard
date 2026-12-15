@@ -36,6 +36,10 @@ mod debug_model;
 mod diagnostics;
 mod dock_attention;
 mod system_notifications;
+#[cfg(windows)]
+mod windows_attention;
+#[cfg(all(windows, test))]
+mod windows_project_tests;
 // --- data ---
 mod a11y_controls;
 #[cfg(test)]
@@ -324,7 +328,10 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-v", OpenMarkdownPreview, None),
         KeyBinding::new("secondary-k z", ToggleZenMode, None),
         // The project rail: every focus, the terminal included (where the person spends the day).
+        // On Windows Ctrl+` and Ctrl+Shift+` belong to the terminal.
+        #[cfg(not(windows))]
         KeyBinding::new("secondary-`", NextProject, None),
+        #[cfg(not(windows))]
         KeyBinding::new("secondary-shift-`", PreviousProject, None),
         KeyBinding::new("secondary-alt-a", NextProjectNeedingMe, None),
         KeyBinding::new("secondary-alt-b", ToggleProjectRail, None),
@@ -1066,8 +1073,12 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
     }
     #[cfg(any(target_os = "macos", windows))]
     workbench::a11y::attach(window, cx);
+    // Background session members stay hidden. A replacement is activated by
+    // bring_forward_when_drawn after the accessibility adapter is attached.
     #[cfg(windows)]
-    window.update(cx, |_, window, _| window.activate_window()).ok();
+    if show && !replaces {
+        window.update(cx, |_, window, _| window.activate_window()).ok();
+    }
     window
         .update(cx, |_, window, cx| {
             let entity = cx.entity().downgrade();
@@ -1207,6 +1218,8 @@ fn main() {
     if let Some(dir) = workbench::crash_dir() {
         crash::session::begin(&dir);
     }
+    #[cfg(windows)]
+    windows_attention::register();
     let app = Application::new().with_assets(Assets);
     app.on_open_urls(move |urls| {
         open_tx.unbounded_send(urls).ok();
