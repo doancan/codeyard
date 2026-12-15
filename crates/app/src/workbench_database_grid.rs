@@ -401,16 +401,24 @@ pub(super) fn row_selector_header(p: &Palette) -> gpui::Div {
         .child("#")
 }
 
+pub(super) enum RowNumber {
+    Select(bool),
+    Inspect,
+}
+
 pub(super) fn row_selector(
     id: &'static str,
     row: usize,
-    selected: bool,
+    number: RowNumber,
     inspected: bool,
     p: &Palette,
     cx: &mut Context<DatabasePage>,
     activate: impl Fn(&mut DatabasePage, RowSelect, &mut Window, &mut Context<DatabasePage>) + Copy + 'static,
 ) -> AnyElement {
-    let label = tf("Select row {}", &[&(row + 1)]);
+    let (label, selected) = match number {
+        RowNumber::Select(selected) => (tf("Select row {}", &[&(row + 1)]), selected),
+        RowNumber::Inspect => (tf("Inspect row {}", &[&(row + 1)]), inspected),
+    };
     let semantic = Control::text(t("Database Manager"), format!("{id}-{row}"), accesskit::Role::Button, &label)
         .selected(selected)
         .on_entity(cx.entity().downgrade(), move |page, window, cx| activate(page, RowSelect::Replace, window, cx));
@@ -435,6 +443,7 @@ pub(super) fn row_selector(
         .hover(|selector| selector.bg(c(p.surface_hover)))
         .child(control(semantic))
         .child((row + 1).to_string())
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone().into())).into())
         .on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
             cx.stop_propagation();
             activate(page, RowSelect::from_modifiers(event.modifiers()), window, cx);
@@ -557,8 +566,15 @@ pub(super) struct ColumnWindow {
     pub(super) after: f32,
 }
 
-pub(super) fn visible_columns(scroll: &ScrollHandle, widths: &[f32]) -> ColumnWindow {
-    column_window(widths, f32::from(-scroll.offset().x), f32::from(scroll.bounds().size.width))
+/// Row numbers share the first column's pin but occupy their own space in the row.
+pub(super) fn visible_columns(scroll: &ScrollHandle, widths: &[f32], pinned: bool, gutter: f32) -> ColumnWindow {
+    let left = f32::from(-scroll.offset().x);
+    let viewport = f32::from(scroll.bounds().size.width);
+    if pinned {
+        unpinned_column_window(widths, left, viewport, gutter)
+    } else {
+        column_window(widths, (left - gutter).max(0.), (viewport - (gutter - left).max(0.)).max(0.))
+    }
 }
 
 pub(super) fn pin_fits(scroll: &ScrollHandle, width: f32) -> bool {
@@ -569,14 +585,11 @@ fn pin_fits_viewport(viewport: f32, width: f32) -> bool {
     width > 0. && viewport - width >= MIN_WIDTH
 }
 
-pub(super) fn visible_unpinned_columns(scroll: &ScrollHandle, widths: &[f32]) -> ColumnWindow {
-    unpinned_column_window(widths, f32::from(-scroll.offset().x), f32::from(scroll.bounds().size.width))
-}
-
-fn unpinned_column_window(widths: &[f32], left: f32, viewport: f32) -> ColumnWindow {
+fn unpinned_column_window(widths: &[f32], left: f32, viewport: f32, gutter: f32) -> ColumnWindow {
     let Some((&first, remaining)) = widths.split_first() else { return column_window(widths, left, viewport) };
+    let fixed = first + gutter;
     let (left, viewport) =
-        if pin_fits_viewport(viewport, first) { (left, viewport - first) } else { ((left - first).max(0.), (viewport - (first - left).max(0.)).max(0.)) };
+        if pin_fits_viewport(viewport, fixed) { (left, viewport - fixed) } else { ((left - fixed).max(0.), (viewport - (fixed - left).max(0.)).max(0.)) };
     let ColumnWindow { range, before, after } = column_window(remaining, left, viewport);
     ColumnWindow { range: range.start + 1..range.end + 1, before: before + first, after }
 }
@@ -798,12 +811,12 @@ mod tests {
     #[test]
     fn pinned_window_excludes_first_column_and_preserves_full_horizontal_extent() {
         let widths = [152.; 32];
-        let window = unpinned_column_window(&widths, 152. * 10., 152. * 4.);
+        let window = unpinned_column_window(&widths, 152. * 10., 152. * 4., 0.);
         assert_eq!(window.range, 10..15);
         assert_eq!(window.before, 152. * 10.);
         assert_eq!(window.after, 152. * 17.);
-        let far_edge = unpinned_column_window(&widths, 20_000., 320.);
-        assert_eq!(far_edge.range, 29..32);
+        let far_edge = unpinned_column_window(&widths, 20_000., 320., ROW_SELECTOR_WIDTH);
+        assert_eq!(far_edge.range, 30..32);
         assert_eq!(far_edge.after, 0.);
         let measured_widths = widths[far_edge.range.clone()].iter().sum::<f32>() + far_edge.before + far_edge.after;
         assert_eq!(measured_widths, widths.iter().sum::<f32>());
@@ -817,11 +830,11 @@ mod tests {
         assert!(!pin_fits_viewport(640., 0.));
 
         let widths = [640., 100., 100., 100., 100.];
-        let fallback = unpinned_column_window(&widths, 400., 500.);
+        let fallback = unpinned_column_window(&widths, 400., 500., ROW_SELECTOR_WIDTH);
         assert_eq!(fallback.range, 1..5);
         assert_eq!(fallback.before, 640.);
         assert_eq!(fallback.after, 0.);
-        let single = unpinned_column_window(&[152.], 0., 600.);
+        let single = unpinned_column_window(&[152.], 0., 600., 0.);
         assert!(single.range.is_empty());
         assert_eq!(single.before, 152.);
     }

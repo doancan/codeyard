@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- In SQLite, choose **SQL actions… → Copy from SQL history…** to copy a full query
+  even when all eight SQL tabs are open.
+- Click a SQL result's row number or press Shift+Space in the grid to inspect the row.
+- Compare two results from the same SQL editor without rerunning either query.
+  Middle-click a result tab to close it without switching away from the current result.
+
+### Changed
+
+- **Analyze results…** now starts with a column that has repeated values and fits
+  in the chart when one is available. You can still group by any column.
+
 ## [0.16.2] - 2026-12-15
 
 ### Added

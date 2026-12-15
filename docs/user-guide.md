@@ -2647,7 +2647,10 @@ Search runs before pagination, combines with column filters, and applies to
 table exports. Clear the search field and apply it to restore the full view.
 Use **Columns…** to choose the columns shown in the current data tab.
 Use **Inspect row** below a table or query result to see the selected record
-as a form or as JSON. Select another row to update the inspector. It opens
+as a form or as JSON. In a SQL result, click a row number or focus the grid and
+press Shift+Space to inspect the current row. Select another row to update the
+inspector while keeping the form or JSON view. In a table, row numbers and
+Shift+Space still select rows for bulk actions. The inspector opens
 on the right in a wide workspace and below the grid in a narrow one.
 Choose **Copy JSON** to copy the record. JSON identifies values that are
 only available as previews. In a table, choose **Follow foreign key…** to
@@ -2667,9 +2670,17 @@ table with its namesake in a schema on another saved connection for the same eng
 Choose the target connection and schema, then **Preview migration SQL** to inspect
 supported changes for that table.
 **Analyze results…** groups loaded rows by a column and charts each group’s
-count. It can compare loaded table, view and SQL results with the same columns in the same order.
-The comparison counts duplicate rows and identifies rows skipped because of
-clipped values.
+count. It starts with the column that has the fewest distinct values among
+columns with repeated values, 2 to 24 groups and no clipped cells. If none
+qualify, it starts with the first column. Choose another column under **Group by**
+to change the chart. You can also compare loaded table, view and SQL results
+with the same columns in the same order. **Compare results…** lists the other
+results in the current SQL editor first, followed by the active previews in
+other documents. Comparing two runs leaves the draft and selected result intact.
+The comparison shows up to 24 distinct rows whose counts differ, with one
+count column per result. The summary includes all loaded rows with complete
+values and reports how many rows were skipped because of clipped values.
+Columns outside the loaded previews are excluded.
 **SQL notebook** keeps Markdown notes and read-only SQL cells together. Run
 one statement per SQL cell against the active connection. **Save notebook as…**
 saves the cell text in a Codeyard `.sqlbook` file. Reopening a notebook restores
@@ -2704,7 +2715,8 @@ preview without running the query or replacing your draft. Hover over a tab
 to see the start of its SQL. With the tabs focused, use Left and Right to
 move between results or Home and End to reach the first or last one.
 Use the close button or Delete to remove the current result while several
-are open. A ninth result drops the oldest preview.
+are open. Middle-click any result tab to close it without selecting it first.
+The remaining tabs keep their original numbers. A ninth result drops the oldest preview.
 
 Choose **Run script** to execute up to eight read-only statements from the
 entire draft on SQLite, PostgreSQL, MySQL or MariaDB. Codeyard validates every
@@ -3722,6 +3734,9 @@ Formatting changes the draft in one undoable edit. The history holds
 the last 50 unique successful queries for the open database in memory. Each entry
 shows the whole statement on one line, with its start and end when it is long, and
 how many lines it has. Pick an entry to open a new SQL tab with that text, then run it when ready.
+To copy the full statement, including its original line breaks, choose
+**SQL actions… → Copy from SQL history…** and select a query. This works even
+when all eight SQL tabs are open and leaves your current draft and results intact.
 
 ## Remote (SSH)
 

@@ -4532,6 +4532,7 @@ Explain query	Sorgu planını göster
 Format SQL	SQL biçimlendir
 SQL actions…	SQL işlemleri…
 SQL history…	SQL geçmişi…
+Copy from SQL history…	SQL geçmişinden kopyala…
 Show results	Sonuçları göster
 Show query plan	Sorgu planına dön
 CSV file	CSV dosyası
@@ -5523,6 +5524,7 @@ Choose columns to show in the grid. Leave at least one selected.	Tabloda göster
 Columns…	Sütunlar…
 Visible columns	Görünür sütunlar
 Inspect row	Satırı incele
+Inspect row {}	{}. satırı incele
 Form	Satır formu
 JSON	JSON biçimi
 Copy JSON	JSON'u kopyala
@@ -5563,6 +5565,7 @@ Showing 24 of {} groups.	{} gruptan 24'ü gösteriliyor.
 {0} compared with {1}	{0} ile {1} karşılaştırması
 Choose results with the same columns in the same order.	Aynı sütunları aynı sırada içeren sonuçları seçin.
 {0} matched · {1} only in first · {2} only in second	{0} eşleşme · {1} yalnızca ilkinde · {2} yalnızca ikincisinde
+Only the columns loaded in both previews are compared.	Yalnızca iki önizlemeye de yüklenen sütunlar karşılaştırılır.
 The comparison covers loaded rows only.	Karşılaştırma yalnızca yüklenen satırları içerir.
 {} rows with clipped values were skipped.	Kısaltılmış değer içeren {} satır atlandı.
 SQL notebook	SQL defteri
