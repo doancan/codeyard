@@ -895,6 +895,7 @@ Copy container ID
 Copy context and open {}…	
 Copy definition	
 Copy fix	
+Copy from SQL history…	
 Copy hex	
 Copy it to the other disk, then delete the original.	
 Copy kubeconfig path	
@@ -2077,6 +2078,7 @@ Insert · {}
 Inspect cell	
 Inspect full values	
 Inspect row	
+Inspect row {}	
 Install	
 Install Language Services	
 Install PostgreSQL client tools (pg_dump and pg_restore). Use version 16 or later for system trust, or add the issuer’s CA certificate when using older tools.	
@@ -2762,6 +2764,7 @@ Only on the left
 Only on the right	
 Only right	
 Only send it if you trust this file.	
+Only the columns loaded in both previews are compared.	
 Only the connection is removed; the remote repository itself is untouched.	
 Only the file's metadata changed: the pixels are the same.	
 Only the first 1,000 visible catalog objects are listed.	

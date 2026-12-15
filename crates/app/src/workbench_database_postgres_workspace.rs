@@ -205,7 +205,7 @@ impl Session {
             if !editor.has_query_result() {
                 return None;
             }
-            Some(Snapshot { title: format!("{} {}", t("SQL"), editor.tab_number), preview: result.active().preview.clone() })
+            Some(Snapshot { title: result.active_title(editor.tab_number), preview: result.active().preview.clone() })
         };
         let table_data = |tab: &DataTab| {
             let relation = tab.selected.as_ref()?;
@@ -216,7 +216,13 @@ impl Session {
             WorkspaceView::Sql => sql_data(&self.sql)?,
             WorkspaceView::Structure => return None,
         };
-        let mut others: Vec<_> = self.parked_sql.iter().filter_map(sql_data).chain(self.parked_data.iter().filter_map(table_data)).collect();
+        let mut others = Vec::new();
+        if self.sql_active()
+            && let Some(results) = &self.sql.result
+        {
+            others.extend(results.other_results(self.sql.tab_number).map(|(title, result)| Snapshot { title, preview: result.preview.clone() }));
+        }
+        others.extend(self.parked_sql.iter().filter_map(sql_data).chain(self.parked_data.iter().filter_map(table_data)));
         let other = if self.sql_active() { table_data(&self.data) } else { sql_data(&self.sql) };
         others.extend(other);
         Some((source, others))

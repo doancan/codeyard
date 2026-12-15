@@ -150,6 +150,7 @@ impl DatabasePage {
                             self.inline_picker.is_some() || self.active_sql().is_none_or(|field| field.read(cx).text().trim().is_empty())
                         }
                         ToolbarAction::History => self.history.entries().is_empty() || !self.tabs.can_open_sql(),
+                        ToolbarAction::CopyHistory => self.history.entries().is_empty(),
                         ToolbarAction::Export => self.export_intent().is_none(),
                         ToolbarAction::Previous => self.tabs.active().is_none_or(|tab| tab.state.browse.page == 0),
                         ToolbarAction::Next => self.tabs.active().is_none_or(|tab| !Self::can_advance(&tab.state)),
@@ -195,6 +196,7 @@ impl DatabasePage {
             ToolbarAction::Format => ("sqlite-format", t("Format SQL")),
             ToolbarAction::CheckSql => ("sqlite-check-sql", t("Check SQL")),
             ToolbarAction::History => ("sqlite-history", t("SQL history…")),
+            ToolbarAction::CopyHistory => ("sqlite-copy-history", t("Copy from SQL history…")),
             ToolbarAction::SavedQueries => ("database-saved-queries", t("Saved queries…")),
             ToolbarAction::CompareSchemas if self.can_compare_remote_data(cx) => ("database-compare-schemas", t("Compare…")),
             ToolbarAction::CompareSchemas => ("database-compare-schemas", t("Compare schemas…")),
@@ -580,12 +582,12 @@ pub(super) fn catalog_empty(key: &'static str, search: &str, p: &Palette) -> imp
 impl DatabasePage {
     fn sqlite_actions(&self, menu: ToolbarAction, cx: &App) -> Vec<(ToolbarAction, &'static str)> {
         use ToolbarAction::*;
-        let actions = match menu {
-            SqlActions => [(Format, t("Format SQL")), (History, t("SQL history…"))],
-            DataActions => [(ImportLocal, t("Import…")), (BuildSelect, t("Open as SQL…"))],
+        let actions: &[_] = match menu {
+            SqlActions => &[(Format, t("Format SQL")), (History, t("SQL history…")), (CopyHistory, t("Copy from SQL history…"))],
+            DataActions => &[(ImportLocal, t("Import…")), (BuildSelect, t("Open as SQL…"))],
             _ => return Vec::new(),
         };
-        actions.into_iter().filter(|(action, _)| !self.toolbar_disabled(*action, cx)).collect()
+        actions.iter().copied().filter(|(action, _)| !self.toolbar_disabled(*action, cx)).collect()
     }
 
     pub(super) fn sqlite_action_menu(&mut self, menu: ToolbarAction, at: Option<gpui::Point<gpui::Pixels>>, window: &mut Window, cx: &mut Context<Self>) {

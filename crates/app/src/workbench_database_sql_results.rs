@@ -59,7 +59,7 @@ pub(super) struct Results<T> {
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Select(usize),
-    Close,
+    Close(usize),
 }
 
 impl<T> Results<T> {
@@ -92,6 +92,21 @@ impl<T> Results<T> {
     pub(super) fn active_mut(&mut self) -> &mut T {
         &mut self.entries[self.active].value
     }
+
+    pub(super) fn active_title(&self, tab: impl std::fmt::Display) -> String {
+        let document = format!("{} {tab}", t("SQL"));
+        if self.entries.len() == 1 { document } else { format!("{document} · {}", tf("Result {}", &[&self.entries[self.active].number])) }
+    }
+
+    pub(super) fn other_results(&self, tab: impl std::fmt::Display) -> impl Iterator<Item = (String, &T)> {
+        let document = format!("{} {tab}", t("SQL"));
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != self.active)
+            .map(move |(_, entry)| (format!("{document} · {}", tf("Result {}", &[&entry.number])), &entry.value))
+    }
+
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.entries.iter_mut().map(|entry| &mut entry.value)
     }
@@ -104,9 +119,12 @@ impl<T> Results<T> {
     pub(super) fn apply(&mut self, action: Action) -> bool {
         match action {
             Action::Select(index) if index < self.entries.len() && index != self.active => self.active = index,
-            Action::Close if self.entries.len() > 1 => {
-                self.entries.remove(self.active);
-                self.active = self.active.min(self.entries.len() - 1);
+            Action::Close(number) if self.entries.len() > 1 => {
+                let Some(index) = self.entries.iter().position(|entry| entry.number == number) else { return false };
+                self.entries.remove(index);
+                if index < self.active || self.active == self.entries.len() {
+                    self.active -= 1;
+                }
             }
             _ => return false,
         }
@@ -114,7 +132,7 @@ impl<T> Results<T> {
     }
 
     pub(super) fn selection(&self, enabled: bool) -> Selection {
-        Selection { active: self.active, count: self.entries.len(), enabled }
+        Selection { active: self.active, number: self.entries[self.active].number, count: self.entries.len(), enabled }
     }
 }
 
@@ -130,6 +148,7 @@ pub(super) struct Controls {
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
     pub(super) active: usize,
+    number: usize,
     pub(super) count: usize,
     enabled: bool,
 }
@@ -159,7 +178,7 @@ impl Selection {
         match direction {
             Direction::Previous => self.active.checked_sub(1).map(Action::Select),
             Direction::Next => (self.active + 1 < self.count).then_some(Action::Select(self.active + 1)),
-            Direction::Close => (self.count > 1).then_some(Action::Close),
+            Direction::Close => (self.count > 1).then_some(Action::Close(self.number)),
         }
     }
 }
@@ -196,10 +215,11 @@ impl Controls {
         let list = "sql-results-selector";
         let tabs = group.entries.iter().enumerate().map(|(index, entry)| {
             let active = index == state.active;
+            let number = entry.number;
             let key = format!("sql-result-tab-{index}");
             let name = tf("Result {}", &[&entry.number]);
             let tip: String = statement(&entry.value).trim().chars().take(160).collect();
-            let mut semantic = Control::new(t("Database Manager"), key, accesskit::Role::Tab, name.clone()).child_of(list).selected(active);
+            let mut semantic = Control::new(t("Database Manager"), key, accesskit::Role::Tab, name.clone()).child_of(list).selected(active).description(&tip);
             if active {
                 semantic = semantic.focus(self.tabs.clone());
             }
@@ -219,7 +239,9 @@ impl Controls {
                 .justify_center()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .rounded(px(theme::radius::SM))
+                .border_b_2()
+                .border_color(if active { c(p.accent).into() } else { gpui::transparent_black() })
+                .rounded_t(px(theme::radius::SM))
                 .text_size(px(text::XS.0))
                 .text_color(c(if active { p.text } else { p.text_muted }))
                 .when(active, |tab| tab.bg(c(p.surface_active)).font_weight(gpui::FontWeight::SEMIBOLD))
@@ -229,6 +251,13 @@ impl Controls {
                 .when(enabled, |tab| {
                     tab.cursor_pointer()
                         .hover(|tab| tab.bg(c(p.surface_hover)))
+                        .on_mouse_up(
+                            gpui::MouseButton::Middle,
+                            cx.listener(move |page, _, window, cx| {
+                                cx.stop_propagation();
+                                select(page, Action::Close(number), window, cx);
+                            }),
+                        )
                         .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| select(page, Action::Select(index), window, cx)))
                 })
         });
@@ -287,7 +316,7 @@ impl Controls {
                     let action = match event.keystroke.key.as_str() {
                         "home" => Some(Action::Select(0)),
                         "end" => Some(Action::Select(state.count - 1)),
-                        "delete" | "backspace" => Some(Action::Close),
+                        "delete" | "backspace" => state.destination(Direction::Close),
                         key => {
                             let Some(direction) = Direction::from_key(key) else { return };
                             state.destination(direction)
@@ -353,5 +382,24 @@ impl Controls {
                         }
                     }))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_by_number_keeps_the_active_preview_and_ignores_stale_closes() {
+        let mut group = Results::script(["a", "b", "c", "d"]).unwrap();
+        assert!(group.apply(Action::Select(1)));
+        assert!(group.apply(Action::Close(3)));
+        assert!(!group.apply(Action::Close(3)));
+        assert_eq!(*group.active(), "b");
+        assert!(group.apply(Action::Close(1)));
+        assert_eq!(*group.active(), "b");
+        assert!(group.apply(Action::Close(2)));
+        assert_eq!(*group.active(), "d");
+        assert!(!group.apply(Action::Close(4)));
     }
 }

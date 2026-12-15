@@ -1,11 +1,14 @@
 //! Group and compare the rows already loaded into the result grid.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use database::Preview;
 
 use super::{inspector::inspector_button, *};
 use crate::a11y_controls::said;
+
+const MAX_BARS: usize = 24;
+const MAX_DIFFERENCES: usize = 24;
 
 pub(super) struct Snapshot {
     pub(super) title: String,
@@ -13,25 +16,50 @@ pub(super) struct Snapshot {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum ValueKey {
+enum ValueKey<'a> {
     Null,
     Integer(i64),
     Real(u64),
-    Text(String),
-    Blob(Vec<u8>),
+    Text(&'a str),
+    Blob(&'a [u8]),
 }
 
-impl ValueKey {
-    fn exact(cell: &Cell) -> Option<Self> {
+impl<'a> ValueKey<'a> {
+    fn exact(cell: &'a Cell) -> Option<Self> {
         match cell {
             Cell::Null => Some(Self::Null),
             Cell::Integer(value) => Some(Self::Integer(*value)),
             Cell::Real(value) => Some(Self::Real(if *value == 0. { 0. } else { *value }.to_bits())),
-            Cell::Text { value, complete: true } => Some(Self::Text(value.clone())),
-            Cell::Blob { prefix, length } if *length == prefix.len() => Some(Self::Blob(prefix.clone())),
+            Cell::Text { value, complete: true } => Some(Self::Text(value)),
+            Cell::Blob { prefix, length } if *length == prefix.len() => Some(Self::Blob(prefix)),
             _ => None,
         }
     }
+}
+
+/// Prefer the smallest non-constant distribution that fits in the chart.
+/// Keep the first column on ties or when no complete column has repeated values.
+fn initial_group(preview: &Preview) -> usize {
+    let mut best = 0;
+    let mut limit = MAX_BARS;
+    'columns: for column in 0..preview.columns.len() {
+        let mut distinct = BTreeSet::new();
+        for row in &preview.rows {
+            let Some(key) = row.get(column).and_then(ValueKey::exact) else { continue 'columns };
+            distinct.insert(key);
+            if distinct.len() > limit {
+                continue 'columns;
+            }
+        }
+        if distinct.len() >= 2 && distinct.len() < preview.rows.len() {
+            best = column;
+            if distinct.len() == 2 {
+                break;
+            }
+            limit = distinct.len() - 1;
+        }
+    }
+    best
 }
 
 pub(super) struct Analysis {
@@ -53,9 +81,9 @@ impl Analysis {
             targets: other.iter().map(|_| cx.focus_handle()).collect(),
             controls: std::array::from_fn(|_| cx.focus_handle()),
             origin,
+            group: initial_group(&source.preview),
             source,
             other,
-            group: 0,
             comparison: None,
             selecting: false,
         }
@@ -184,7 +212,7 @@ impl Analysis {
                     .child(grouping.clone()),
             )
             .when(skipped != 0, |view| view.child(analysis_note(&tf("{} rows with clipped grouping values were skipped.", &[&skipped]), p)))
-            .children(groups.iter().take(24).enumerate().map(|(index, (label, count))| {
+            .children(groups.iter().take(MAX_BARS).enumerate().map(|(index, (label, count))| {
                 let accessible = tf("{0} · {1} rows", &[&label, &count]);
                 div()
                     .id(("database-analysis-bar", index))
@@ -197,7 +225,7 @@ impl Analysis {
                     .child(div().flex_1().child(div().w(gpui::relative(*count as f32 / largest)).h(px(13.)).rounded(px(2.)).bg(c(p.accent))))
                     .child(div().flex_none().min_w(px(30.)).text_right().child(count.to_string()))
             }))
-            .when(groups.len() > 24, |view| view.child(analysis_note(&tf("Showing 24 of {} groups.", &[&groups.len()]), p)))
+            .when(groups.len() > MAX_BARS, |view| view.child(analysis_note(&tf("Showing 24 of {} groups.", &[&groups.len()]), p)))
             .into_any_element()
     }
 }
@@ -231,7 +259,12 @@ fn render_comparison(source: &Snapshot, target: &Snapshot, p: &Palette) -> AnyEl
     let first = &source.preview;
     let second = &target.preview;
     let heading = tf("{0} compared with {1}", &[&source.title, &target.title]);
-    let mut panel = div().flex().flex_col().gap(px(7.)).child(heading);
+    let mut panel = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(px(7.))
+        .child(div().relative().child(said(t("Database Manager"), "database-comparison-heading", accesskit::Role::Heading, &heading)).child(heading));
     if first.columns != second.columns {
         return panel.child(analysis_note(t("Choose results with the same columns in the same order."), p)).into_any_element();
     }
@@ -249,22 +282,50 @@ fn render_comparison(source: &Snapshot, target: &Snapshot, p: &Palette) -> AnyEl
     }
     let matches = compared.values().map(|(_, [a, b])| (*a).min(*b)).sum::<usize>();
     let counts = compared.values().fold([0, 0], |[left, right], (_, [a, b])| [left + a.saturating_sub(*b), right + b.saturating_sub(*a)]);
+    let summary = tf("{0} matched · {1} only in first · {2} only in second", &[&matches, &counts[0], &counts[1]]);
     panel = panel
         .child(
             div()
+                .relative()
                 .id("database-comparison-counts")
                 .debug_selector(|| "database-comparison-counts".into())
-                .child(tf("{0} matched · {1} only in first · {2} only in second", &[&matches, &counts[0], &counts[1]])),
+                .child(said(t("Database Manager"), "database-comparison-counts", accesskit::Role::Status, &summary))
+                .child(summary),
         )
         .when(first.more_rows || second.more_rows, |view| view.child(analysis_note(t("The comparison covers loaded rows only."), p)))
         .when(skipped != 0, |view| view.child(analysis_note(&tf("{} rows with clipped values were skipped.", &[&skipped]), p)));
-    let differing = compared.into_values().filter(|(_, [a, b])| a != b);
+    if first.hidden_columns > 0 || second.hidden_columns > 0 {
+        panel = panel.child(analysis_note(t("Only the columns loaded in both previews are compared."), p));
+    }
+    let differing: Vec<_> = compared.into_values().filter(|(_, [a, b])| a != b).collect();
+    if differing.is_empty() {
+        return panel.into_any_element();
+    }
+    let columns = first.columns.iter().map(|name| browse::browse_label(name)).collect::<Vec<_>>().join(" · ");
+    let line = || div().flex().items_center().min_w_0().gap(px(8.)).px(px(9.)).py(px(5.)).border_b_1().border_color(c(p.border));
+    let count_column = || div().w(gpui::relative(0.25)).max_w(px(180.)).flex_none().text_right().truncate();
+    let header = line()
+        .bg(c(p.surface))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(div().flex_1().min_w_0().truncate().child(columns))
+        .child(count_column().child(source.title.clone()))
+        .child(count_column().child(target.title.clone()));
+    let difference_count = differing.len();
+    let rows = differing.into_iter().take(MAX_DIFFERENCES).enumerate().map(|(index, (label, [a, b]))| {
+        let description = format!("{label} · {} × {a} · {} × {b}", source.title, target.title);
+        line()
+            .id(("database-comparison-row", index))
+            .relative()
+            .hover(|row| row.bg(c(p.surface_hover)))
+            .child(said(t("Database Manager"), format!("database-comparison-row-{index}"), accesskit::Role::Label, &description))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(count_column().text_color(c(if a > b { p.accent } else { p.text_muted })).child(a.to_string()))
+            .child(count_column().text_color(c(if b > a { p.accent } else { p.text_muted })).child(b.to_string()))
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone().into())).into())
+    });
     panel
-        .children(
-            differing
-                .take(24)
-                .map(|(label, [a, b])| div().min_w_0().flex().gap(px(7.)).child(div().min_w_0().flex_1().truncate().child(label)).child(format!("{a} / {b}"))),
-        )
+        .child(div().flex().flex_col().min_w_0().flex_none().child(header).children(rows))
+        .when(difference_count > MAX_DIFFERENCES, |view| view.child(analysis_note(&tf("Showing {} of {}", &[&MAX_DIFFERENCES, &difference_count]), p)))
         .into_any_element()
 }
 
@@ -290,11 +351,18 @@ impl DatabasePage {
                         return None;
                     }
                     let output = tab.state.rows_output()?;
-                    let title = tab.state.sql.as_ref().map_or_else(|| output.title.clone(), |sql| format!("{} {}", t("SQL"), sql.number));
+                    let title = match (&tab.state.sql, &tab.state.results) {
+                        (Some(sql), Some(results)) => results.active_title(sql.number),
+                        _ => output.title.clone(),
+                    };
                     Some(Snapshot { title, preview: output.snapshot.preview.clone() })
                 };
                 let source = capture(tab)?;
-                let others = self.tabs.tabs().iter().filter(|other| tab.id != other.id).filter_map(capture).collect();
+                let mut others = Vec::new();
+                if let (Some(sql), Some(results)) = (&tab.state.sql, &tab.state.results) {
+                    others.extend(results.other_results(sql.number).map(|(title, grid)| Snapshot { title, preview: grid.output.snapshot.preview.clone() }));
+                }
+                others.extend(self.tabs.tabs().iter().filter(|other| tab.id != other.id).filter_map(capture));
                 Some((source, others))
             })
         };
@@ -320,5 +388,52 @@ impl DatabasePage {
             window.focus(&analysis.controls[0]);
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_group_prefers_complete_categories_and_keeps_the_first_tie() {
+        let mut preview = Preview {
+            columns: ["id", "constant", "clipped", "region", "status", "flag"].map(String::from).into(),
+            rows: (0..6)
+                .map(|id| {
+                    vec![
+                        Cell::Integer(id),
+                        Cell::Null,
+                        Cell::Text { value: (id % 2).to_string(), complete: id != 5 },
+                        Cell::Integer(id % 3),
+                        Cell::Integer(id % 2),
+                        Cell::Integer(id % 2),
+                    ]
+                })
+                .collect(),
+            more_rows: true,
+            hidden_columns: 0,
+        };
+        assert_eq!(initial_group(&preview), 4);
+        preview.columns.truncate(4);
+        assert_eq!(initial_group(&preview), 3);
+        preview.columns.truncate(3);
+        assert_eq!(initial_group(&preview), 0);
+        preview.rows.clear();
+        assert_eq!(initial_group(&preview), 0);
+    }
+
+    #[test]
+    fn initial_group_uses_exact_types_and_limits_the_number_of_bars() {
+        let mut preview = Preview {
+            columns: vec!["id".into(), "value".into()],
+            rows: (0..=MAX_BARS).map(|id| vec![Cell::Integer(id as i64), Cell::Integer(id as i64)]).collect(),
+            more_rows: false,
+            hidden_columns: 0,
+        };
+        preview.rows[MAX_BARS][1] = Cell::Integer(0);
+        assert_eq!(initial_group(&preview), 1);
+        preview.rows.push(vec![Cell::Integer(-1), Cell::Text { value: "0".into(), complete: true }]);
+        assert_eq!(initial_group(&preview), 0);
     }
 }
