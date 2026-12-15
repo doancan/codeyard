@@ -1264,7 +1264,7 @@ fn disconnect_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
     let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-disconnect-asks"));
     let w = window_on(cx, "mess-d", &dir);
     w.update(cx, |wb, window, cx| {
-        wb.set_shell("/bin/cat");
+        wb.set_shell(&rail_shell("rail-disconnect").to_string_lossy());
         wb.new_terminal(&NewTerminal, window, cx);
     })
     .unwrap();
@@ -1790,6 +1790,7 @@ fn rail_render_cost(cx: &mut TestAppContext) {
     let config = crate::qa_workbench_tests::fresh("rail-cost-config");
     std::fs::write(config.join("projects.jsonc"), r#"[{ "name": "Saved", "path": "/nowhere", "host": null }]"#).unwrap();
     let screen: Vec<u8> = (0..60).flat_map(|i| format!("line {i}: compiling crate {i} of 60 with some words to read\r\n").into_bytes()).collect();
+    let shell = rail_shell("rail-cost");
     let windows: Vec<_> = (0..MAX_PROJECTS)
         .map(|n| {
             let config = config.clone();
@@ -1803,7 +1804,7 @@ fn rail_render_cost(cx: &mut TestAppContext) {
             let dir = ui::local_path(&crate::qa_workbench_tests::project(&format!("rail-cost-{n}")));
             w.update(cx, |wb, window, cx| {
                 wb.open_path(&dir, window, cx);
-                wb.set_shell("/bin/cat");
+                wb.set_shell(&shell.to_string_lossy());
                 wb.new_terminal(&NewTerminal, window, cx);
             })
             .unwrap();
@@ -1843,16 +1844,29 @@ fn rail_render_cost(cx: &mut TestAppContext) {
     );
 }
 
-/// A project window with a folder and a terminal whose command is running (OSC 133 C, as a shell with integration says).
-/// The terminal's program stays alive and prints nothing: a script that runs `cat`, since a shell is started with `-l`
-/// and GNU `cat` (Linux) exits at once on that option where BSD `cat` (macOS) takes it.
-#[cfg(unix)]
+/// Keep a terminal alive while injecting shell-integration events. cmd waits for
+/// input on ConPTY. On Unix use a script because a login shell gets -l, which
+/// GNU cat does not accept.
+fn rail_shell(name: &str) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let _ = name;
+        std::path::PathBuf::from("cmd.exe")
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shell = crate::qa_workbench_tests::fresh(&format!("{name}-shell")).join("shell");
+        std::fs::write(&shell, "#!/bin/sh\nexec cat\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        shell
+    }
+}
+
+/// A project window with a folder and a running command (OSC 133 C).
 fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
-    use std::os::unix::fs::PermissionsExt;
     let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
-    let shell = crate::qa_workbench_tests::fresh(&format!("{name}-shell")).join("shell");
-    std::fs::write(&shell, "#!/bin/sh\nexec cat\n").unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shell = rail_shell(name);
     let w = open_window(cx);
     w.update(cx, |wb, window, cx| {
         wb.open_path(&dir, window, cx);
@@ -1866,14 +1880,12 @@ fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Wo
     w
 }
 
-#[cfg(unix)]
 fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.windows().iter().any(|h| h.window_id() == w.window_id()))
 }
 
 /// Close Project (the row's ×, the menu, ⇧⌘W) asks first while a command or an agent runs in the project, since closing it
 /// ends them; Cancel keeps it, Close Project closes it. A project with nothing running closes without a word.
-#[cfg(unix)]
 #[gpui::test]
 fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -1902,7 +1914,6 @@ fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
 
 /// A command that is alive but quiet (`sleep`, a REPL waiting for input) is not shown as running, yet closing still ends it,
 /// so the question is still asked.
-#[cfg(unix)]
 #[gpui::test]
 fn closing_asks_while_a_quiet_command_is_alive(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2158,6 +2169,16 @@ fn a_headers_tooltip_says_its_whole_name() {
     assert!(tip.starts_with("a-very-long-host-name.example.com\n"), "{tip}");
 }
 
+#[cfg(windows)]
+#[test]
+fn saved_windows_paths_match_local_keys_only() {
+    assert_eq!(saved_path(r"C:\work\demo\", true), "C:/work/demo");
+    assert_eq!(saved_path(r"\\server\share\demo", true), "//server/share/demo");
+    assert_eq!(saved_path(r"C:\", true), "C:/");
+    assert_eq!(saved_path(r"/srv/a\b/", false), r"/srv/a\b");
+    assert_eq!(saved_path(r"~\demo", true), ui::local_path(&dirs::home_dir().unwrap().join("demo")));
+}
+
 /// A saved project written with `~` or a trailing `/` in projects.jsonc is still called by its saved name.
 #[gpui::test]
 fn a_saved_path_with_tilde_or_slash_still_names_its_project(cx: &mut TestAppContext) {
@@ -2205,7 +2226,7 @@ fn the_same_letter_again_steps_to_the_next_name() {
 #[test]
 fn saved_paths_read_as_the_lists_keys() {
     use super::saved_path;
-    let home = dirs::home_dir().unwrap().to_string_lossy().trim_end_matches('/').to_string();
+    let home = ui::local_path(&dirs::home_dir().unwrap()).trim_end_matches('/').to_string();
     assert_eq!(saved_path("~/code/crm/", true), format!("{home}/code/crm"));
     assert_eq!(saved_path("~", true), home);
     assert_eq!(saved_path("~/code", false), "~/code", "on an SSH host `~` is the server's, left as written");
@@ -2245,7 +2266,6 @@ fn a_status_pill_shows_only_what_needs_a_look() {
 
 /// A pill sits inside its row, short of its top and bottom, so the pills of rows next to each other never touch; the
 /// current row is told by its highlight, not by a wider mark.
-#[cfg(unix)]
 #[gpui::test]
 fn a_rows_pill_is_inside_it_and_short_of_its_neighbours(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2287,7 +2307,6 @@ fn an_empty_groups_hint_stays_inside_the_narrowest_list(cx: &mut TestAppContext)
 }
 
 /// Only a running project's row has the turning sign; an idle one draws nothing that moves (no frame is asked for).
-#[cfg(unix)]
 #[gpui::test]
 fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
@@ -2311,7 +2330,6 @@ fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {
 
 /// A turning ring draws its window again at its own steps (`ui::until_next_spinner_step`), not at every frame of the display, since each
 /// redraw draws the whole window; with reduced motion, or once nothing runs, it asks for no redraw at all.
-#[cfg(unix)]
 #[gpui::test]
 fn a_turning_ring_redraws_its_window_only_at_its_steps(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);

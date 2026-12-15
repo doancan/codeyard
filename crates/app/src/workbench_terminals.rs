@@ -292,7 +292,7 @@ impl TermRow {
 
 /// The window is in the background: flash its taskbar button until it is brought forward (Windows). Elsewhere GPUI has
 /// no way to ask yet; the terminal tabs and the panel's Terminal tab still show it. Test windows have no platform window.
-fn request_attention(window: &Window) {
+pub(super) fn request_attention(window: &Window) {
     #[cfg(all(windows, not(test)))]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};

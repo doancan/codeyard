@@ -64,8 +64,8 @@ Source: "..\..\crates\syntax\LICENSES\*"; DestDir: "{app}\licenses\syntax-LICENS
 Source: "..\..\crates\app\assets\file-icons\LICENSES\*"; DestDir: "{app}\licenses\file-icons-LICENSES"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Codeyard"; Filename: "{app}\Codeyard.exe"; IconFilename: "{app}\codeyard.ico"
-Name: "{autodesktop}\Codeyard"; Filename: "{app}\Codeyard.exe"; IconFilename: "{app}\codeyard.ico"; Tasks: desktopicon
+Name: "{group}\Codeyard"; AppUserModelID: "Codeyard.Editor"; Filename: "{app}\Codeyard.exe"; IconFilename: "{app}\codeyard.ico"
+Name: "{autodesktop}\Codeyard"; AppUserModelID: "Codeyard.Editor"; Filename: "{app}\Codeyard.exe"; IconFilename: "{app}\codeyard.ico"; Tasks: desktopicon
 
 [Registry]
 ; codeyard:// addresses (an extension's browser sign-in returning) open Codeyard, which hands them to the running one.

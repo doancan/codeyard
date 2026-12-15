@@ -32,6 +32,19 @@ pub fn picker_start(last: Option<&str>, root: Option<&str>, home: &str) -> Strin
 /// Split the typed path into (dir, prefix): dir ends with "/", prefix is the last segment.
 /// "~" is the home directory; a relative path is relative to home.
 pub fn split_query(query: &str, home: &str) -> (String, String) {
+    // Interpret paths according to the host, independently of the editor's OS.
+    let (normalized_home, normalized_query);
+    let (home, query) = if ui::windows_path(home) {
+        normalized_home = home.replace('\\', "/");
+        normalized_query = query.replace('\\', "/");
+        if ui::windows_path(&normalized_query) {
+            let (dir, rest) = normalized_query.rsplit_once('/').unwrap();
+            return (format!("{dir}/"), rest.to_string());
+        }
+        (normalized_home.as_str(), normalized_query.as_str())
+    } else {
+        (home, query)
+    };
     let home = home.trim_end_matches('/');
     let q = match query.strip_prefix('~') {
         Some("") => format!("{home}/"),
@@ -50,6 +63,9 @@ pub fn split_query(query: &str, home: &str) -> (String, String) {
 pub fn normalize(query: &str, home: &str) -> String {
     let (dir, rest) = split_query(query.trim(), home);
     let joined = format!("{dir}{rest}");
+    if ui::windows_path(home) && ui::windows_path(&joined) && joined.len() == 3 {
+        return joined;
+    }
     let trimmed = joined.trim_end_matches('/');
     if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
 }
@@ -809,6 +825,10 @@ mod tests {
 
     #[test]
     fn query_splits_into_directory_and_prefix() {
+        assert_eq!(split_query("D:/work/sub", r"C:\Users\Ada"), ("D:/work/".into(), "sub".into()));
+        assert_eq!(normalize(r"~\work", r"C:\Users\Ada"), "C:/Users/Ada/work");
+        assert_eq!(normalize("D:/", "C:/Users/Ada"), "D:/");
+        assert_eq!(normalize("D:/work", "/home/ada"), "/home/ada/D:/work");
         let home = "/home/ada";
         assert_eq!(split_query("/srv/app/sr", home), ("/srv/app/".into(), "sr".into()));
         assert_eq!(split_query("/srv/app/", home), ("/srv/app/".into(), String::new()));

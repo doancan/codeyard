@@ -1,7 +1,5 @@
 //! The Dock icon says when a project needs the person: a badge with how many do, and one bounce when one more
-//! does while Codeyard is in the background. macOS only; other systems have no equivalent that GPUI can ask for yet (Windows
-//! flashes the taskbar button from the terminal's own attention request), so there nothing happens. Tests never touch the
-//! real Dock.
+//! does while Codeyard is in the background. Windows uses windows_attention and the terminal taskbar flash.
 
 /// The badge on the Dock icon: `count` projects need the person; zero removes it.
 #[cfg(all(target_os = "macos", not(test)))]
@@ -50,11 +48,11 @@ pub fn chime() {
         .spawn();
 }
 
-#[cfg(not(all(any(target_os = "macos", target_os = "linux"), not(test))))]
+#[cfg(not(all(any(target_os = "macos", target_os = "linux", windows), not(test))))]
 pub fn chime() {}
 
-#[cfg(not(all(target_os = "macos", not(test))))]
+#[cfg(all(not(windows), not(all(target_os = "macos", not(test)))))]
 pub fn set_badge(_: usize) {}
 
-#[cfg(not(all(target_os = "macos", not(test))))]
+#[cfg(all(not(windows), not(all(target_os = "macos", not(test)))))]
 pub fn bounce() {}

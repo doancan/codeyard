@@ -805,11 +805,26 @@ mod resize_tests {
             let close = cx.debug_bounds("window-close").unwrap();
             assert_eq!(bar.size.height, px(34.));
             assert!(drag.size.width > px(0.));
-            assert!(drag.right() <= min.left());
+            let projects = cx.debug_bounds("tb-projects").unwrap();
+            assert!(drag.right() <= projects.left());
+            assert!(projects.right() <= min.left());
             assert!(min.right() <= max.left());
             assert!(max.right() <= close.left());
             assert!(close.right() <= bar.right());
             assert!(drag.top() > bar.top(), "keep the native top resize strip clear");
+        }
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn windows_projects_button_opens_and_closes_the_list(cx: &mut TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        let before = wb.read_with(cx, |_, cx| Workbench::projects_open(cx));
+        for expected in [!before, before] {
+            let button = cx.debug_bounds("tb-projects").unwrap();
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(wb.read_with(cx, |_, cx| Workbench::projects_open(cx)), expected);
         }
     }
 

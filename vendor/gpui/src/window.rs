@@ -4173,8 +4173,7 @@ impl Window {
         self.platform_window.place_at(frame);
     }
 
-    /// Hide the window without closing it and without animation (macOS `orderOut:`); `activate_window` shows it again. A no-op
-    /// elsewhere.
+    /// Hide the window without closing it on macOS and Windows. Activation shows it again.
     pub fn hide_window(&self) {
         self.platform_window.order_out();
     }
