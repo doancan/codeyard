@@ -52,6 +52,8 @@ fn a_terminal_keeps_its_process_in_its_own_window_and_comes_back_when_that_close
     assert!(!vcx.update(|_, cx| term.read(cx).has_exited()));
     let mut detached = gpui::VisualTestContext::from_window(handle.into(), vcx);
     assert!(detached.simulate_close(), "the window closes");
+    // Only the handler ran: left open, the window and the panel would both size the terminal, each undoing the other for ever.
+    detached.update(|window, _| window.remove_window());
     wb.read_with(vcx, |wb, _| {
         assert!(wb.terminals.contains(&term), "closing the window returns the terminal");
         assert!(wb.chrome.detached.is_empty());
