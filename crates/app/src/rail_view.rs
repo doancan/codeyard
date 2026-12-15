@@ -797,7 +797,7 @@ impl Workbench {
             if layout.icons {
                 let letter = project.name.chars().next().unwrap_or('?').to_uppercase().to_string();
                 return div()
-                    .text_size(px(15.))
+                    .text_size(px(text::LG.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(c(if custom { tint } else { p.text }))
                     .child(letter)
