@@ -1,5 +1,7 @@
 //! Review a bounded file import, then apply its exact contents in one server transaction.
 
+use std::collections::BTreeMap;
+
 use gpui::{EntityId, ScrollHandle};
 
 use super::super::import_ui::{Field, Form};
@@ -10,6 +12,9 @@ use driver::{RemoteRelation, SourceFile, WriteEnvironment};
 
 #[path = "workbench_database_postgres_import_ui.rs"]
 mod ui_view;
+
+#[path = "workbench_database_postgres_sqlite_transfer.rs"]
+mod sqlite_transfer;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
@@ -58,6 +63,7 @@ pub(super) struct Flow {
     target: Target,
     file: SourceFile,
     form: Form,
+    source_types: Option<BTreeMap<String, String>>,
     phase: Phase,
 }
 
@@ -69,11 +75,18 @@ enum Phase {
 }
 
 impl Flow {
-    fn new(id: u64, target: Target, file: SourceFile, inspection: ImportInspection, cx: &mut Context<DatabasePage>) -> Self {
+    fn new(
+        id: u64,
+        target: Target,
+        file: SourceFile,
+        inspection: ImportInspection,
+        source_types: Option<BTreeMap<String, String>>,
+        cx: &mut Context<DatabasePage>,
+    ) -> Self {
         let fields =
             inspection.target_fields.into_iter().map(|field| Field { name: field.name, data_type: field.data_type, required: field.required }).collect();
-        let form = Form::new(inspection.source_fields, fields, cx);
-        Self { id, target, file, form, phase: Phase::Mapping }
+        let form = Form::new(inspection.source_fields, fields, file.snapshot_types().cloned(), cx);
+        Self { id, target, file, form, source_types, phase: Phase::Mapping }
     }
 
     pub(super) fn outcome_unknown(&self) -> bool {
@@ -99,6 +112,20 @@ impl DatabasePage {
     }
 
     pub(in crate::workbench::database_glue) fn offer_postgres_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_import_source(false, window, cx);
+    }
+
+    pub(in crate::workbench::database_glue) fn can_start_sqlite_transfer(&self, cx: &App) -> bool {
+        self.can_start_postgres_import(cx) && self.postgres.session.as_ref().is_some_and(|session| session.endpoint.engine == Engine::Postgres)
+    }
+
+    pub(in crate::workbench::database_glue) fn offer_sqlite_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_start_sqlite_transfer(cx) {
+            self.choose_import_source(true, window, cx);
+        }
+    }
+
+    fn choose_import_source(&mut self, sqlite: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_start_postgres_import(cx) {
             return;
         }
@@ -109,7 +136,7 @@ impl DatabasePage {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(t("Choose a CSV or JSON Lines file…").into()),
+            prompt: Some(if sqlite { t("Choose a source SQLite database…") } else { t("Choose a CSV or JSON Lines file…") }.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let reply = reply.await;
@@ -120,7 +147,11 @@ impl DatabasePage {
                     match reply {
                         Ok(Ok(Some(paths))) => {
                             if let Some(path) = paths.into_iter().next() {
-                                page.inspect_postgres_import(target, path, window, cx);
+                                if sqlite {
+                                    page.list_transfer_tables(target, path, window, cx);
+                                } else {
+                                    page.inspect_postgres_import(target, path, window, cx);
+                                }
                             }
                         }
                         Ok(Err(_)) => page.postgres.notice = Some(capture_notice(CaptureError::Unavailable)),
@@ -136,14 +167,25 @@ impl DatabasePage {
     }
 
     fn inspect_postgres_import(&mut self, target: Target, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.inspect_import_source(target, move |token| Ok((SourceFile::capture(&path, token).map_err(capture_notice)?, None)), window, cx);
+    }
+
+    fn inspect_import_source(
+        &mut self,
+        target: Target,
+        capture: impl FnOnce(&QueryCancellation) -> Result<(SourceFile, Option<BTreeMap<String, String>>), Notice> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.postgres.session.as_ref().filter(|session| target.matches(session)) else { return };
         let password = session.password.clone();
         let inspected = target.clone();
         let (id, token) = self.postgres.start_work(WorkKind::InspectingImport);
         let task = cx.background_spawn(async move {
-            let file = SourceFile::capture(&path, &token).map_err(capture_notice)?;
-            let inspection = driver::inspect_import(inspected.connection(&password), &inspected.relation, &file, &token).map_err(import_notice)?;
-            Ok::<_, Notice>((file, inspection))
+            let (file, source_types) = capture(&token)?;
+            let inspection = driver::inspect_import(inspected.connection(&password), &inspected.relation, &file, &token)
+                .map_err(|error| source_import_notice(&file, error))?;
+            Ok::<_, Notice>((file, inspection, source_types))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -156,8 +198,8 @@ impl DatabasePage {
                     return;
                 }
                 match result {
-                    Ok((file, inspection)) => {
-                        let flow = Flow::new(id, target, file, inspection, cx);
+                    Ok((file, inspection, source_types)) => {
+                        let flow = Flow::new(id, target, file, inspection, source_types, cx);
                         window.focus(&flow.form.scroll_focus);
                         page.postgres.import = Some(flow);
                     }
@@ -179,7 +221,9 @@ impl DatabasePage {
         if !self.import_available(cx) {
             return;
         }
-        let Some(flow) = self.postgres.import.as_ref().filter(|flow| flow.id == id && matches!(flow.phase, Phase::Mapping)) else { return };
+        let Some(flow) = self.postgres.import.as_ref().filter(|flow| flow.id == id && matches!(flow.phase, Phase::Mapping)) else {
+            return;
+        };
         let Some((picker, options)) = flow.form.destination_picker(index, cx) else { return };
         let focus = flow.form.mapping_buttons[index].clone();
         self.set_postgres_picker_with_focus(
@@ -226,7 +270,7 @@ impl DatabasePage {
                             flow.form.scroll = ScrollHandle::new();
                             window.focus(&flow.form.scroll_focus);
                         }
-                        Err(error) => page.postgres.notice = Some(import_notice(error)),
+                        Err(error) => page.postgres.notice = Some(source_import_notice(&flow.file, error)),
                     }
                 }
                 cx.notify();
@@ -246,6 +290,9 @@ impl DatabasePage {
         if !self.postgres.policy.allows_for(&flow.target.profile.endpoint, flow.target.profile.environment) {
             self.postgres.notice = Some(Notice::Failed(driver::ProbeError::PolicyDenied));
             cx.notify();
+            return;
+        }
+        if review.already_matches() {
             return;
         }
         let message = tf(
@@ -309,10 +356,17 @@ impl DatabasePage {
                 let Some(session) = page.postgres.session.as_mut().filter(|session| flow.target.matches(session)) else { return };
                 page.postgres.notice = Some(match result {
                     Ok(Ok(rows)) => {
+                        let copied = flow.file.is_sqlite_snapshot();
                         page.postgres.import = None;
+                        let refreshed = matches!(refresh, Some(Ok(_)));
                         if let Some(Ok(preview)) = refresh {
                             session.set_preview(preview);
                             window.focus(&page.toolbar_focus[ToolbarAction::ExportRemote as usize]);
+                        }
+                        if copied {
+                            let result = tn("Verified {} row in the destination table.", "Verified {} rows in the destination table.", rows, &[]);
+                            Notice::Imported(if refreshed { result } else { format!("{} {}", result, t("Refresh data to see the result.")) })
+                        } else if refreshed {
                             Notice::Imported(tn("Imported {} row.", "Imported {} rows.", rows, &[]))
                         } else {
                             Notice::Imported(tn(
@@ -329,7 +383,7 @@ impl DatabasePage {
                     }
                     Ok(Err(ImportApplyError::Rejected(issue))) => {
                         flow.phase = Phase::Mapping;
-                        issue_notice(issue)
+                        source_import_notice(&flow.file, ImportError::Issue(issue))
                     }
                     Ok(Err(ImportApplyError::OutcomeUnknown)) => {
                         flow.phase = Phase::Unknown;
@@ -353,10 +407,31 @@ fn capture_notice(error: CaptureError) -> Notice {
     if error == CaptureError::Cancelled { Notice::Failed(driver::ProbeError::Cancelled) } else { Notice::ImportIssue(error.label().to_owned()) }
 }
 
+fn source_import_notice(file: &SourceFile, error: ImportError) -> Notice {
+    if file.is_sqlite_snapshot()
+        && let ImportError::Issue(issue) = &error
+    {
+        match issue.code {
+            ImportIssueCode::InvalidMapping => {
+                return Notice::ImportIssue(t("Map each SQLite column to a different PostgreSQL column of the matching type.").to_owned());
+            }
+            ImportIssueCode::Conflict if issue.row.is_none() => {
+                return Notice::ImportIssue(t("The destination contains different rows. Choose an empty table or a table matching the source.").to_owned());
+            }
+            _ => {}
+        }
+    }
+    import_notice(error)
+}
+
 fn import_notice(error: ImportError) -> Notice {
     match error {
         ImportError::Driver(error) => Notice::Failed(error),
         ImportError::Issue(issue) => issue_notice(issue),
+        ImportError::SnapshotColumnType { name, expected, actual } => Notice::ImportIssue(tf(
+            "Column {} requires {} in PostgreSQL. The destination type is {}.",
+            &[&display_text(&name), &expected, &display_text(&actual)],
+        )),
     }
 }
 

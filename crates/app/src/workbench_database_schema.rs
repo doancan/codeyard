@@ -7,6 +7,9 @@ use super::*;
 #[path = "workbench_database_relationships.rs"]
 pub(super) mod relationships;
 
+#[path = "workbench_database_postgres_table_draft.rs"]
+mod postgres_draft;
+
 const DISPLAY_ENTRIES: usize = 128;
 const DISPLAY_DDL: usize = 8192;
 
@@ -20,10 +23,15 @@ pub(super) enum Structure {
 }
 
 pub(super) struct Ready {
+    tab_id: u64,
     relation: SchemaRelation,
+    expanded: Option<(Key, SharedString)>,
+    key_buttons: [Vec<FocusHandle>; 2],
     graph: Option<relationships::Graph>,
     show_diagram: bool,
     diagram_focus: FocusHandle,
+    draft_focus: FocusHandle,
+    draft: Option<postgres_draft::Draft>,
 }
 
 impl Structure {
@@ -31,13 +39,15 @@ impl Structure {
         !matches!(self, Self::Data)
     }
 
-    pub(super) fn render(&self, p: &Palette) -> AnyElement {
+    pub(super) fn render(&self, p: &Palette, cx: &mut Context<DatabasePage>) -> AnyElement {
         match self {
             Self::Data => div().into_any_element(),
             Self::Loading => structure_status(t("Reading schema…"), p, false).into_any_element(),
             Self::Failed(error) => structure_status(error, p, true).into_any_element(),
             Self::Ready(ready) => {
-                if let Some(graph) = ready.graph.as_ref().filter(|_| ready.show_diagram) {
+                if let Some(draft) = &ready.draft {
+                    draft.render(&ready.relation, p, cx)
+                } else if let Some(graph) = ready.graph.as_ref().filter(|_| ready.show_diagram) {
                     div()
                         .id("sqlite-er-scroll")
                         .flex_1()
@@ -48,7 +58,7 @@ impl Structure {
                         .child(relationships::diagram(graph, p))
                         .into_any_element()
                 } else {
-                    render_structure(&ready.relation, p).into_any_element()
+                    render_structure(ready, p, cx).into_any_element()
                 }
             }
         }
@@ -60,13 +70,21 @@ impl DatabasePage {
         self.tabs.active().is_some_and(|tab| tab.state.structure.visible())
     }
 
-    pub(super) fn structure_loading(&self) -> bool {
-        self.tabs.active().is_some_and(|tab| matches!(tab.state.structure, Structure::Loading))
+    pub(super) fn can_toggle_sqlite_structure(&self, cx: &App) -> bool {
+        !self.choosing_file
+            && !self.sqlite_schema_refresh
+            && cx.global::<Settings>().database_enabled
+            && self.tabs.active().is_some_and(|tab| {
+                matches!(tab.kind, TabKind::Data(_))
+                    && !matches!(tab.state.structure, Structure::Loading)
+                    && !self.sqlite_edit_work.is_some_and(|(target, _)| target.tab == tab.id)
+                    && !tab.state.edit.as_ref().is_some_and(|editor| editor.entering_value() || editor.outcome_unknown)
+            })
     }
 
     pub(super) fn active_definition(&self) -> Option<&str> {
         let Structure::Ready(ready) = &self.tabs.active()?.state.structure else { return None };
-        if ready.show_diagram { None } else { ready.relation.ddl.as_deref() }
+        if ready.show_diagram || ready.draft.is_some() { None } else { ready.relation.ddl.as_deref() }
     }
 
     pub(super) fn copy_definition(&mut self, cx: &mut Context<Self>) {
@@ -91,8 +109,9 @@ impl DatabasePage {
             .border_color(c(p.border))
             .child(self.button(ToolbarAction::Structure, p, cx))
             .when(self.active_definition().is_some(), |row| row.child(self.button(ToolbarAction::CopyDefinition, p, cx)))
+            .children(self.draft_buttons(p, cx))
             .children(self.tabs.active().and_then(|tab| match &tab.state.structure {
-                Structure::Ready(ready) if ready.graph.is_some() => Some(self.er_button(ready, p, cx)),
+                Structure::Ready(ready) if ready.graph.is_some() && ready.draft.is_none() => Some(self.er_button(ready, p, cx)),
                 _ => None,
             }))
     }
@@ -143,14 +162,11 @@ impl DatabasePage {
     }
 
     pub(super) fn toggle_structure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.choosing_file || self.sqlite_schema_refresh || !cx.global::<Settings>().database_enabled {
+        if !self.can_toggle_sqlite_structure(cx) {
             return;
         }
         let Some(catalog) = &self.catalog else { return };
         let Some(tab_id) = self.tabs.active().map(|tab| tab.id) else { return };
-        if self.sqlite_edit_tab_blocked(tab_id) {
-            return;
-        }
         let Some(tab) = self.tabs.get_mut(tab_id) else { return };
         let TabKind::Data(relation) = &tab.kind else { return };
         match tab.state.structure {
@@ -188,7 +204,18 @@ impl DatabasePage {
                     && let Some(tab) = page.tabs.get_mut(tab_id)
                 {
                     tab.state.structure = result.map_or_else(Structure::Failed, |(relation, graph)| {
-                        Structure::Ready(Box::new(Ready { relation, graph, show_diagram: false, diagram_focus: cx.focus_handle() }))
+                        Structure::Ready(Box::new(Ready {
+                            key_buttons: [relation.indexes.len(), relation.foreign_keys.len()]
+                                .map(|count| (0..count.min(DISPLAY_ENTRIES)).map(|_| cx.focus_handle()).collect()),
+                            tab_id,
+                            expanded: None,
+                            relation,
+                            graph,
+                            show_diagram: false,
+                            diagram_focus: cx.focus_handle(),
+                            draft_focus: cx.focus_handle(),
+                            draft: None,
+                        }))
                     });
                     cx.notify();
                 }
@@ -209,7 +236,8 @@ fn structure_status(message: &str, p: &Palette, failed: bool) -> impl IntoElemen
         .child(message.to_owned())
 }
 
-fn render_structure(relation: &SchemaRelation, p: &Palette) -> impl IntoElement {
+fn render_structure(ready: &Ready, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
+    let relation = &ready.relation;
     div()
         .id("sqlite-structure")
         .debug_selector(|| "sqlite-structure".into())
@@ -245,48 +273,8 @@ fn render_structure(relation: &SchemaRelation, p: &Palette) -> impl IntoElement 
             }),
             p,
         ))
-        .when(!relation.indexes.is_empty(), |view| {
-            view.child(section(
-                t("Indexes"),
-                relation.indexes.len(),
-                relation.indexes.iter().map(|index| {
-                    let parts = index.parts.iter().filter(|part| part.key).take(16).map(|part| {
-                        let name = match &part.kind {
-                            SchemaIndexPartKind::Column(name) => preview_text(name, 100),
-                            SchemaIndexPartKind::RowId => "rowid".into(),
-                            SchemaIndexPartKind::Expression => t("Expression").into(),
-                        };
-                        if part.descending { format!("{name} DESC") } else { name }
-                    });
-                    let mut detail: Vec<_> = parts.collect();
-                    if index.unique {
-                        detail.push(t("Unique").into());
-                    }
-                    if index.partial {
-                        detail.push(t("Partial index").into());
-                    }
-                    (preview_text(&index.name, 100), detail.join("  ·  "))
-                }),
-                p,
-            ))
-        })
-        .when(!relation.foreign_keys.is_empty(), |view| {
-            view.child(section(
-                t("Foreign keys"),
-                relation.foreign_keys.len(),
-                relation.foreign_keys.iter().map(|key| {
-                    let pairs = key.columns.iter().take(16).map(|pair| {
-                        format!(
-                            "{} → {}",
-                            preview_text(&pair.from, 100),
-                            pair.to.as_deref().map_or_else(|| t("Primary key").into(), |name| preview_text(name, 100))
-                        )
-                    });
-                    (preview_text(&key.target_table, 100), pairs.collect::<Vec<_>>().join(", "))
-                }),
-                p,
-            ))
-        })
+        .when(!relation.indexes.is_empty(), |view| view.child(key_section(ready, true, p, cx)))
+        .when(!relation.foreign_keys.is_empty(), |view| view.child(key_section(ready, false, p, cx)))
         .when(!relation.triggers.is_empty(), |view| {
             view.child(section(
                 t("Triggers"),
@@ -309,6 +297,139 @@ fn render_structure(relation: &SchemaRelation, p: &Palette) -> impl IntoElement 
                     }),
             )
         })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Key {
+    Index(usize),
+    Foreign(usize),
+}
+
+impl Key {
+    fn column_details(self, relation: &SchemaRelation, expanded: bool) -> String {
+        let limit = if expanded { usize::MAX } else { 16 };
+        let mut parts = Vec::new();
+        let mut append = |position, text: String| parts.push(if expanded { format!("{}. {text}", position + 1) } else { text });
+        let mut more = false;
+        match self {
+            Self::Index(i) => {
+                let index = &relation.indexes[i];
+                for (pos, part) in index.parts.iter().filter(|part| part.key).enumerate() {
+                    if pos == limit {
+                        more = true;
+                        break;
+                    }
+                    let name = match &part.kind {
+                        SchemaIndexPartKind::Column(name) => preview_text(name, if expanded { usize::MAX } else { 100 }),
+                        SchemaIndexPartKind::RowId => "rowid".into(),
+                        SchemaIndexPartKind::Expression => t("Expression").into(),
+                    };
+                    append(pos, if part.descending { format!("{name} DESC") } else { name });
+                }
+                if index.unique {
+                    parts.push(t("Unique").into());
+                }
+                if index.partial {
+                    parts.push(t("Partial index").into());
+                }
+                if expanded && let Some(ddl) = &index.ddl {
+                    parts.push(preview_text(ddl, usize::MAX));
+                }
+            }
+            Self::Foreign(i) => {
+                for (pos, pair) in relation.foreign_keys[i].columns.iter().enumerate() {
+                    if pos == limit {
+                        more = true;
+                        break;
+                    }
+                    let max = if expanded { usize::MAX } else { 100 };
+                    append(
+                        pos,
+                        format!(
+                            "{} → {}",
+                            preview_text(&pair.from, max),
+                            pair.to.as_deref().map_or_else(|| t("Primary key").into(), |name| preview_text(name, max))
+                        ),
+                    );
+                }
+            }
+        }
+        if more {
+            parts.push("…".into());
+        }
+        parts.join(if expanded { "\n" } else { "  ·  " })
+    }
+}
+
+fn key_section(ready: &Ready, indexes: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
+    let owner = ready.tab_id;
+    let (title, count, handles, prefix) = if indexes {
+        (t("Indexes"), ready.relation.indexes.len(), &ready.key_buttons[0], "sqlite-structure-index")
+    } else {
+        (t("Foreign keys"), ready.relation.foreign_keys.len(), &ready.key_buttons[1], "sqlite-structure-fk")
+    };
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .child(div().pb(px(4.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+        .children(handles.iter().enumerate().map(|(i, focus)| {
+            let (key, name) =
+                if indexes { (Key::Index(i), &ready.relation.indexes[i].name) } else { (Key::Foreign(i), &ready.relation.foreign_keys[i].target_table) };
+            let full = ready.expanded.as_ref().filter(|(id, _)| *id == key);
+            let expanded = full.is_some();
+            let detail = full.map_or_else(|| SharedString::from(key.column_details(&ready.relation, false)), |(_, text)| text.clone());
+            let button = inspector::inspector_button(
+                format!("{prefix}-{i}"),
+                &format!("{} {}", if expanded { "▾" } else { "▸" }, preview_text(name, 100)),
+                focus,
+                expanded,
+                p,
+                cx,
+                move |page, _, cx| {
+                    if !page.tabs.active().is_some_and(|tab| tab.id == owner) {
+                        return;
+                    }
+                    let Some(tab) = page.tabs.get_mut(owner) else { return };
+                    if let Structure::Ready(ready) = &mut tab.state.structure
+                        && match key {
+                            Key::Index(i) => i < ready.relation.indexes.len(),
+                            Key::Foreign(i) => i < ready.relation.foreign_keys.len(),
+                        }
+                    {
+                        ready.expanded =
+                            (!ready.expanded.as_ref().is_some_and(|(id, _)| *id == key)).then(|| (key, key.column_details(&ready.relation, true).into()));
+                        cx.notify();
+                    }
+                },
+            );
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .py(px(3.))
+                .border_b_1()
+                .border_color(c(p.border))
+                .child(div().flex().min_w_0().overflow_hidden().child(button))
+                .child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .px(px(8.))
+                        .text_color(c(p.text_muted))
+                        .when(!expanded, |el| el.truncate())
+                        .when(expanded, |el| {
+                            el.whitespace_normal().child(control(Control::text(
+                                t("Database Manager"),
+                                format!("{prefix}-{i}-details"),
+                                accesskit::Role::Label,
+                                detail.as_str(),
+                            )))
+                        })
+                        .child(detail),
+                )
+        }))
+        .when(count > DISPLAY_ENTRIES, |section| section.child(tf("Showing {} of {}", &[&DISPLAY_ENTRIES, &count])))
 }
 
 fn section(title: &str, count: usize, entries: impl Iterator<Item = (String, String)>, p: &Palette) -> impl IntoElement {
@@ -346,6 +467,46 @@ mod tests {
     use super::*;
 
     #[gpui::test]
+    fn sqlite_structure_expands_complete_ordered_keys(cx: &mut gpui::TestAppContext) {
+        let path = crate::qa_workbench_tests::fresh("sqlite-wide-key-structure").join("wide.sqlite");
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let names = (1..=19).map(|n| format!("c{n:02}")).collect::<Vec<_>>();
+        let key = names.iter().rev().cloned().collect::<Vec<_>>().join(", ");
+        let columns = names.iter().map(|name| format!("{name} TEXT")).collect::<Vec<_>>().join(", ");
+        connection.execute_batch(&format!("CREATE TABLE parent ({columns}, PRIMARY KEY({key})); CREATE TABLE child ({columns}, FOREIGN KEY ({key}) REFERENCES parent({key})); CREATE INDEX idx ON child ({key} DESC);")).unwrap();
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(2200.)));
+        workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+        let page = workbench.read_with(cx, |workbench, _| match workbench.tabs.page.clone() {
+            Some(Page::Database(page)) => page,
+            _ => panic!("Database Manager did not open"),
+        });
+        page.update_in(cx, |page, window, cx| page.load(path, window, cx));
+        cx.run_until_parked();
+        let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+            let center = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+            cx.simulate_click(center, gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(cx, "sqlite-relation-0");
+        click(cx, "sqlite-show-structure");
+        for (selector, key, last) in [("sqlite-structure-index-0", Key::Index(0), "19. c01 DESC"), ("sqlite-structure-fk-0", Key::Foreign(0), "19. c01 → c01")]
+        {
+            click(cx, selector);
+            page.read_with(cx, |page, _| {
+                let Structure::Ready(ready) = &page.tabs.active().unwrap().state.structure else { panic!("missing structure") };
+                let (selected, details) = ready.expanded.as_ref().expect("key expanded");
+                assert!(*selected == key);
+                assert!(details.starts_with("1. c19"));
+                assert_eq!(details.lines().nth(18), Some(last));
+                assert!(key.column_details(&ready.relation, false).ends_with('…'));
+            });
+            click(cx, selector);
+            page.read_with(cx, |page, _| assert!(matches!(&page.tabs.active().unwrap().state.structure, Structure::Ready(ready) if ready.expanded.is_none())));
+        }
+    }
+
+    #[gpui::test]
     fn sqlite_structure_view_copies_definition_and_preserves_table_results(cx: &mut gpui::TestAppContext) {
         let path = crate::qa_workbench_tests::fresh("native-database-structure").join("schema.sqlite");
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -379,6 +540,35 @@ mod tests {
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(ddl));
         cx.simulate_resize(gpui::size(px(660.), px(780.)));
         cx.run_until_parked();
+        click(cx, "sqlite-pg-draft");
+        click(cx, "sqlite-pg-draft-schema");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+        cx.simulate_input("Warehouse");
+        click(cx, "sqlite-pg-draft-table");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+        cx.simulate_input("Order");
+        cx.run_until_parked();
+        click(cx, "sqlite-pg-draft-copy");
+        let draft = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+        assert_eq!(
+            draft,
+            "CREATE TABLE \"Warehouse\".\"Order\" (\n  \"id\" BIGINT NOT NULL,\n  \"label\" TEXT,\n  \"tenant\" BIGINT,\n  \"parent_id\" BIGINT,\n  PRIMARY KEY (\"id\")\n);"
+        );
+        if let Some(bin) = std::env::var_os("CODEYARD_TEST_NATIVE_PG_RECOVERY_BIN") {
+            let result = std::process::Command::new(std::path::Path::new(&bin).join("psql"))
+                .args(["-XAtq", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-U", "recovery_writer", "-d", "recovery_target", "-p"])
+                .arg(std::env::var("CODEYARD_TEST_NATIVE_PG_RECOVERY_PORT").unwrap())
+                .env("PGSSLMODE", "verify-full")
+                .env("PGSSLROOTCERT", std::env::var_os("CODEYARD_TEST_NATIVE_PG_RECOVERY_CA").unwrap())
+                .env("PGPASSWORD", std::env::var_os("CODEYARD_TEST_NATIVE_PG_RECOVERY_TARGET_PASSWORD").unwrap())
+                .arg("-c").arg(format!("BEGIN; CREATE SCHEMA \"Warehouse\"; {draft}
+                    SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='Warehouse' AND table_name='Order' ORDER BY ordinal_position;
+                    SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='\"Warehouse\".\"Order\"'::regclass; ROLLBACK;"))
+                .output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            assert_eq!(String::from_utf8(result.stdout).unwrap(), "id|bigint|NO\nlabel|text|YES\ntenant|bigint|YES\nparent_id|bigint|YES\nPRIMARY KEY (id)\n");
+        }
+        click(cx, "sqlite-pg-draft");
         click(cx, "sqlite-er-diagram");
         assert!(cx.debug_bounds("database-er-diagram").is_some());
         page.read_with(cx, |page, _| {

@@ -81,6 +81,8 @@ mod schema_view;
 mod search;
 #[path = "workbench_database_split.rs"]
 mod split;
+#[path = "workbench_database_sql_check.rs"]
+mod sql_check;
 #[path = "workbench_database_sql_parameters.rs"]
 mod sql_parameters;
 #[path = "workbench_database_sql_results.rs"]
@@ -132,10 +134,14 @@ pub(crate) use recovery_cli::{BACKGROUND_BACKUPS_ARG, run_database_backups_cli};
 
 const COLUMN_WIDTH: f32 = 152.;
 const ROW_HEIGHT: f32 = 24.;
-const CATALOG_WIDTH: f32 = 236.;
+
 const COMPACT_WORKSPACE_WIDTH: gpui::Pixels = px(720.);
 const TABLE_DESIGNER_SPLIT_WIDTH: gpui::Pixels = px(1050.);
 const FINDER_LABEL_MIN_WIDTH: gpui::Pixels = px(440.);
+
+fn desktop_catalog_width<T: gpui::Styled>(panel: T) -> T {
+    panel.w(gpui::relative(0.17)).min_w(px(236.)).max_w(px(360.))
+}
 
 fn empty_sql_result(p: &Palette) -> impl IntoElement {
     let label = t("The query returned no rows.");
@@ -152,6 +158,7 @@ fn empty_sql_result(p: &Palette) -> impl IntoElement {
 }
 
 struct Catalog {
+    more_relations: bool,
     path: PathBuf,
     identity: SqliteFileIdentity,
     relations: Vec<Relation>,
@@ -300,6 +307,7 @@ enum ToolbarAction {
     DisconnectPostgres,
     Run,
     RunScript,
+    CheckSql,
     Explain,
     Format,
     History,
@@ -329,6 +337,7 @@ enum ToolbarAction {
     Export,
     ExportRemote,
     ImportRemote,
+    TransferSqlite,
     ImportLocal,
     RefreshSchema,
     ToggleCatalog,
@@ -348,6 +357,7 @@ impl ToolbarAction {
             Self::SavePostgres => page.prompt_save_postgres(window, cx),
             Self::DisconnectPostgres => page.disconnect_postgres(window, cx),
             Self::Run => page.run_sql(window, cx),
+            Self::CheckSql => page.check_sqlite_sql(window, cx),
             Self::RunScript => page.run_sql_script(window, cx),
             Self::Explain => page.execute_sql(QueryMode::Plan, window, cx),
             Self::Format => page.format_sql(window, cx),
@@ -378,6 +388,7 @@ impl ToolbarAction {
             Self::Export => page.offer_export(window, cx),
             Self::ExportRemote => page.offer_postgres_export(window, cx),
             Self::ImportRemote => page.offer_postgres_import(window, cx),
+            Self::TransferSqlite => page.offer_sqlite_transfer(window, cx),
             Self::ImportLocal => page.offer_sqlite_import(window, cx),
             Self::RefreshSchema => page.refresh_database_schema(window, cx),
             Self::ToggleCatalog => {
@@ -452,6 +463,7 @@ pub(super) struct DatabasePage {
     error: Option<String>,
     info: Option<String>,
     query_cancel: Option<QueryCancellation>,
+    sql_check: Option<sql_check::Check>,
     query_script_phase: Option<sql_results::ScriptPhase>,
     #[cfg(test)]
     run_sql_off_executor_for_test: bool,
@@ -459,6 +471,7 @@ pub(super) struct DatabasePage {
     export_parameters: Option<export_parameters::Prompt>,
     export_generation: u64,
     inline_picker: Option<browse::InlinePicker>,
+    object_lookup: Option<QueryCancellation>,
     edit_choices: Option<edit_choices::ActiveChoices>,
     column_filter_picker: Option<gpui::EntityId>,
     saved_query_notice: Option<&'static str>,
@@ -553,6 +566,7 @@ impl DatabasePage {
             _settings_subscription: cx.observe_global::<Settings>(|page, cx| {
                 if !cx.global::<Settings>().database_enabled {
                     page.postgres.stop(cx);
+                    page.sql_check = None;
                     for token in [page.query_cancel.as_ref(), page.export_cancel.as_ref()].into_iter().flatten() {
                         token.cancel();
                     }
@@ -579,12 +593,14 @@ impl DatabasePage {
             info: None,
             query_cancel: None,
             query_script_phase: None,
+            sql_check: None,
             #[cfg(test)]
             run_sql_off_executor_for_test: false,
             export_cancel: None,
             export_parameters: None,
             export_generation: 0,
             inline_picker: None,
+            object_lookup: None,
             edit_choices: None,
             column_filter_picker: None,
             saved_query_notice: None,
@@ -829,11 +845,11 @@ impl DatabasePage {
                 std::io::ErrorKind::InvalidInput => t("Choose a regular SQLite file.").to_string(),
                 _ => error.to_string(),
             })?;
-            let relations = database::sqlite_relations(&path).map_err(|error| sqlite_errors::message(&error))?;
+            let (relations, more_relations) = database::sqlite_catalog_page(&path).map_err(|error| sqlite_errors::message(&error))?;
             if SqliteFileIdentity::read(&path).ok().as_ref() != Some(&identity) {
                 return Err(t("The SQLite file changed while opening it. Try again.").to_string());
             }
-            Ok(Catalog { path, identity, relations })
+            Ok(Catalog { path, identity, relations, more_relations })
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -883,11 +899,16 @@ impl DatabasePage {
 
     fn open_relation(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(catalog) = &self.catalog else { return };
-        let Some(relation) = catalog.relations.get(index) else { return };
+        let Some(relation) = catalog.relations.get(index).cloned() else { return };
+        self.open_sqlite_relation(relation, window, cx);
+    }
+
+    fn open_sqlite_relation(&mut self, relation: Relation, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(catalog) = &self.catalog else { return };
         if self.choosing_file || self.sqlite_schema_refresh || self.sqlite_import_blocks_navigation() || !cx.global::<Settings>().database_enabled {
             return;
         }
-        let (path, relation) = (catalog.path.clone(), relation.clone());
+        let path = catalog.path.clone();
         if let Some(existing) = self.tabs.data_id(&relation) {
             self.select_tab(existing, cx);
             if !self.busy
@@ -1054,25 +1075,22 @@ impl DatabasePage {
                                         .child(self.button(ToolbarAction::RunScript, p, cx))
                                         .when(self.query_cancel.is_some(), |row| row.child(self.button(ToolbarAction::Cancel, p, cx)))
                                         .child(self.button(ToolbarAction::Explain, p, cx))
+                                        .child(self.button(ToolbarAction::CheckSql, p, cx))
                                         .child(self.button(ToolbarAction::Format, p, cx))
                                         .child(self.button(ToolbarAction::History, p, cx)),
                                 ),
                         )
                         .child(self.split_handle(p, cx))
+                        .children(self.sql_check_panel(&sql.input, p, cx))
                         .when_some(sql.parameters.as_ref().filter(|_| self.sqlite_sql_available(cx)), |body, parameters| {
                             body.child(parameters.render(tab.id, p, cx))
                         })
-                        .on_mouse_move(cx.listener(|page, event: &gpui::MouseMoveEvent, _, cx| {
-                            if event.pressed_button == Some(MouseButton::Left) && page.results_split.drag_to(event.position.y) {
-                                cx.notify();
-                            }
-                        }))
-                        .capture_any_mouse_up(cx.listener(|page, _: &gpui::MouseUpEvent, _, _| page.results_split.end()));
+                        .child(split::drag_events(cx, |page| Some(&mut page.results_split)));
                 }
                 element.child(
                     body.when(tab.state.sql.is_none(), |body| {
                         if tab.state.structure.visible() {
-                            body.child(self.structure_toolbar(p, cx)).child(tab.state.structure.render(p))
+                            body.child(self.structure_toolbar(p, cx)).child(tab.state.structure.render(p, cx))
                         } else {
                             let edit = self.sqlite_edit_target().zip(tab.state.edit.as_ref()).zip(output).and_then(|((target, editor), output)| {
                                 sqlite_edit_ui::render(
@@ -1091,7 +1109,7 @@ impl DatabasePage {
                     })
                     .when(!tab.state.structure.visible(), |body| {
                         body.when_some(output, |body, output| {
-                            let grid = self.render_sqlite_output(tab.id, output, &tab.state, p, cx);
+                            let grid = self.render_sqlite_output(tab.id, output, &tab.state, window.viewport_size().height, p, cx);
                             body.child(self.edit_choice_workspace(edit_choices::Scope::Local(tab.id), grid, p))
                         })
                     })
@@ -1234,7 +1252,7 @@ impl Render for DatabasePage {
             let narrow = self.workspace_width.get().unwrap_or_else(|| window.viewport_size().width) < TABLE_DESIGNER_SPLIT_WIDTH;
             designer.render(narrow, &p, cx)
         } else if let Some(diagram) = &self.schema_diagram {
-            diagram.render(compact, &p, cx)
+            diagram.render(self, compact, &p, cx)
         } else if let Some(analysis) = &self.result_analysis {
             analysis.render(&p, cx)
         } else if let Some(notebook) = self.notebook.as_ref().filter(|notebook| notebook.visible()) {
@@ -1380,7 +1398,8 @@ impl Render for DatabasePage {
                             && self.schema_diagram.is_none()
                             && self.result_analysis.is_none()
                             && !self.notebook.as_ref().is_some_and(notebook::Notebook::visible)
-                            && !self.postgres.connection_form_is_open(),
+                            && !self.postgres.connection_form_is_open()
+                            && !self.postgres.session_activity_open(),
                         |row| {
                             row.when(connected || postgres_connected, |row| row.child(self.button(ToolbarAction::OpenObject, &p, cx)))
                                 .child(self.button(ToolbarAction::Open, &p, cx))

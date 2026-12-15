@@ -104,9 +104,7 @@ pub(super) fn render(form: &ConnectionForm, page: &DatabasePage, p: &Palette, cx
                 .overflow_y_scroll()
                 .px(px(16.))
                 .py(px(14.))
-                // A column, so the fields take this width: in a row they took their content's, and a typed host pushed Port and
-                // the password button past the right edge.
-                .child(div().w_full().max_w(px(600.)).flex_none().flex().flex_col().child(fields)),
+                .child(fields.w_full().max_w(px(600.)).flex_none()),
         )
         .child(
             div()
@@ -217,8 +215,8 @@ fn general(form: &ConnectionForm, validation: &FieldValidation, actions: &Action
         .gap(px(10.))
         .child(EngineSelector { selected: form.engine, actions: actions.clone() })
         .child(name)
-        .child(div().flex().flex_wrap().gap(px(10.)).child(div().flex_1().min_w(px(180.)).child(host)).child(div().flex_none().w(px(100.)).child(port)))
-        .child(div().flex().flex_wrap().gap(px(10.)).child(div().flex_1().min_w(px(180.)).child(database)).child(div().flex_1().min_w(px(180.)).child(user)))
+        .child(div().flex().flex_wrap().gap(px(10.)).child(host.flex_1().min_w(px(180.))).child(port.flex_none().w(px(100.))))
+        .child(div().flex().flex_wrap().gap(px(10.)).child(database.flex_1().min_w(px(180.))).child(user.flex_1().min_w(px(180.))))
         .child(
             div()
                 .flex()

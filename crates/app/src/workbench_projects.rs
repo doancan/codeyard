@@ -406,6 +406,10 @@ impl Workbench {
     pub(super) fn reload_recent(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &self.persist.state {
             (self.persist.recent, self.persist.pinned) = load_recent(s);
+            if cx.has_global::<super::project_rail::ProjectsOpen>() {
+                cx.global_mut::<super::project_rail::ProjectsOpen>().folders.pinned.clone_from(&self.persist.pinned);
+                cx.refresh_windows();
+            }
             self.sync_dock_menu(cx);
         }
         cx.notify();

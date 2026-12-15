@@ -3,7 +3,7 @@
 use gpui::ScrollHandle;
 
 use super::*;
-use database::{ExportFormat, Preview};
+use database::Preview;
 use postgres::display_text;
 
 #[derive(Clone, Copy)]
@@ -26,6 +26,7 @@ pub(super) struct Field {
 pub(super) struct Form {
     pub(super) source_fields: Vec<String>,
     target_fields: Vec<Field>,
+    expected_types: Option<Arc<std::collections::BTreeMap<String, &'static str>>>,
     pub(super) mapping: Vec<Option<usize>>,
     pub(super) mapping_buttons: Vec<FocusHandle>,
     cancel: FocusHandle,
@@ -36,12 +37,26 @@ pub(super) struct Form {
 }
 
 impl Form {
-    pub(super) fn new(source_fields: Vec<String>, target_fields: Vec<Field>, cx: &mut Context<DatabasePage>) -> Self {
-        let mapping = source_fields.iter().map(|source| target_fields.iter().position(|field| field.name == *source)).collect();
+    pub(super) fn new(
+        source_fields: Vec<String>,
+        target_fields: Vec<Field>,
+        expected_types: Option<Arc<std::collections::BTreeMap<String, &'static str>>>,
+        cx: &mut Context<DatabasePage>,
+    ) -> Self {
+        let mapping = source_fields
+            .iter()
+            .map(|source| {
+                target_fields.iter().position(|field| {
+                    field.name == *source
+                        && expected_types.as_ref().is_none_or(|types| types.get(source).is_some_and(|expected| expected.eq_ignore_ascii_case(&field.data_type)))
+                })
+            })
+            .collect();
         let mapping_buttons = source_fields.iter().map(|_| cx.focus_handle()).collect();
         Self {
             source_fields,
             target_fields,
+            expected_types,
             mapping,
             mapping_buttons,
             cancel: cx.focus_handle(),
@@ -53,7 +68,8 @@ impl Form {
     }
 
     pub(super) fn can_review(&self) -> bool {
-        self.mapping.iter().any(Option::is_some)
+        self.expected_types.as_ref().is_none_or(|_| self.mapping.iter().all(Option::is_some))
+            && self.mapping.iter().any(Option::is_some)
             && self.target_fields.iter().enumerate().all(|(index, field)| !field.required || self.mapping.contains(&Some(index)))
     }
 
@@ -63,11 +79,18 @@ impl Form {
 
     pub(super) fn destination_picker(&self, index: usize, cx: &mut Context<DatabasePage>) -> Option<(Entity<Picker>, Vec<Option<usize>>)> {
         let source = self.source_fields.get(index)?;
-        let mut items = vec![pick_item(t("Skip this field"), None)];
-        let mut options = vec![None];
+        let mut items = Vec::new();
+        let mut options = Vec::new();
+        if self.expected_types.is_none() || self.mapping[index].is_some() {
+            let clear = if self.expected_types.is_some() { t("Clear mapping") } else { t("Skip this field") };
+            items.push(pick_item(clear, None));
+            options.push(None);
+        }
         for (target, field) in self.target_fields.iter().enumerate() {
             let used = self.mapping.iter().enumerate().any(|(row, choice)| row != index && *choice == Some(target));
-            if !used {
+            if !used
+                && self.expected_types.as_ref().is_none_or(|types| types.get(source).is_some_and(|expected| expected.eq_ignore_ascii_case(&field.data_type)))
+            {
                 items.push(pick_item(&display_text(&field.name), Some(display_text(&field.data_type))));
                 options.push(Some(target));
             }
@@ -107,7 +130,9 @@ pub(super) struct Panel<'a> {
     pub(super) id: u64,
     pub(super) form: &'a Form,
     pub(super) phase: Stage<'a>,
-    pub(super) format: ExportFormat,
+    pub(super) source_label: &'static str,
+    pub(super) source_types: Option<&'a std::collections::BTreeMap<String, String>>,
+    pub(super) already_matches: bool,
     pub(super) filename: &'a str,
     pub(super) destination: &'a str,
     pub(super) context: &'a str,
@@ -127,6 +152,7 @@ pub(super) fn render(flow: Panel<'_>, action: Handler, p: &Palette, cx: &mut Con
     let panel_id = flow.key("panel");
     let scroll_id = SharedString::from(flow.key("scroll"));
     let title = match flow.phase {
+        Stage::Mapping if flow.source_types.is_some() => t("SQLite to PostgreSQL column mapping"),
         Stage::Mapping => t("Map import columns"),
         Stage::Reviewed(_) | Stage::Applying => t("Review import"),
         Stage::Unknown => t("Import outcome unconfirmed"),
@@ -167,7 +193,7 @@ pub(super) fn render(flow: Panel<'_>, action: Handler, p: &Palette, cx: &mut Con
                         .when(matches!(flow.phase, Stage::Mapping), |row| {
                             row.child(import_button(&flow, action, Action::Review, available && flow.form.can_review(), p, cx))
                         })
-                        .when(matches!(flow.phase, Stage::Reviewed(_)), |row| {
+                        .when(matches!(flow.phase, Stage::Reviewed(_)) && !flow.already_matches, |row| {
                             row.child(import_button(&flow, action, Action::Apply, available && flow.write_allowed, p, cx))
                         }),
                 ),
@@ -208,11 +234,17 @@ pub(super) fn render(flow: Panel<'_>, action: Handler, p: &Palette, cx: &mut Con
 }
 
 fn import_context(flow: &Panel<'_>, p: &Palette) -> gpui::Div {
-    let format = match flow.format {
-        database::ExportFormat::Csv => t("CSV file"),
-        database::ExportFormat::JsonLines => t("JSON Lines file"),
-    };
+    let context = format!(
+        "{} · {} → {} · {} · {}",
+        flow.source_label,
+        display_text(flow.filename),
+        t("Destination table"),
+        display_text(flow.destination),
+        display_text(flow.context)
+    );
     div()
+        .relative()
+        .child(control(Control::text(t("Database Manager"), flow.key("source-destination"), accesskit::Role::Label, context)))
         .flex()
         .flex_wrap()
         .gap(px(12.))
@@ -228,7 +260,7 @@ fn import_context(flow: &Panel<'_>, p: &Palette) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(format))
+                .child(div().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(flow.source_label))
                 .child(div().min_w_0().truncate().child(display_text(flow.filename))),
         )
         .child(
@@ -255,6 +287,10 @@ fn mapping_view(flow: &Panel<'_>, action: Handler, enabled: bool, p: &Palette, c
             body.child(div().whitespace_normal().text_color(c(p.text_muted)).child(tf("Required destination columns to map: {}", &[&missing_labels])))
         })
         .children(flow.form.source_fields.iter().enumerate().map(|(index, source)| {
+            let source_label = flow
+                .source_types
+                .and_then(|types| types.get(source))
+                .map_or_else(|| display_text(source), |ty| format!("{} ({})", display_text(source), display_text(ty)));
             div()
                 .flex()
                 .items_center()
@@ -262,7 +298,7 @@ fn mapping_view(flow: &Panel<'_>, action: Handler, enabled: bool, p: &Palette, c
                 .py(px(3.))
                 .border_b_1()
                 .border_color(c(p.border))
-                .child(div().min_w_0().flex_1().truncate().child(display_text(source)))
+                .child(div().min_w_0().flex_1().truncate().child(source_label))
                 .child(div().flex_none().text_color(c(p.text_muted)).child("→"))
                 .child(div().min_w_0().flex_1().child(import_button(flow, action, Action::Map(index), enabled, p, cx)))
         }))
@@ -274,12 +310,25 @@ fn review_view(flow: &Panel<'_>, review: Sample<'_>, p: &Palette) -> gpui::Div {
     let rows = review.rows;
     let sample_id = flow.key("sample");
     let mapping = flow.form.selected();
+    let impact = if flow.already_matches {
+        t("The destination already matches the source. No rows will change.").to_owned()
+    } else {
+        tn("{} row ready to import", "{} rows ready to import", rows, &[])
+    };
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tn("{} row ready to import", "{} rows ready to import", rows, &[])))
-        .child(div().text_color(c(p.text_muted)).child(t("Unmapped destination columns use their database defaults.")))
+        .child(
+            div()
+                .relative()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(control(Control::text(t("Database Manager"), flow.key("impact"), accesskit::Role::Label, impact.clone())))
+                .child(impact),
+        )
+        .when(flow.source_types.is_none(), |el| {
+            el.child(div().text_color(c(p.text_muted)).child(t("Unmapped destination columns use their database defaults.")))
+        })
         .child(
             div().flex().flex_wrap().gap(px(8.)).children(
                 mapping.map(|(source, target)| div().text_color(c(p.text_muted)).child(format!("{} → {}", display_text(source), display_text(target)))),
@@ -317,13 +366,31 @@ fn import_button(flow: &Panel<'_>, handler: Handler, action: Action, enabled: bo
         Action::Review => (flow.key("review"), t("Review rows").into(), &flow.form.next, true),
         Action::Apply => (flow.key("apply"), t("Import rows…").into(), &flow.form.next, true),
         Action::Map(index) => {
-            let label =
-                flow.form.mapping[index].map_or_else(|| t("Choose destination…").to_owned(), |target| display_text(&flow.form.target_fields[target].name));
+            let label = flow.form.mapping[index].map_or_else(
+                || t("Choose destination…").to_owned(),
+                |target| {
+                    let field = &flow.form.target_fields[target];
+                    if flow.source_types.is_some() {
+                        format!("{} ({})", display_text(&field.name), display_text(&field.data_type))
+                    } else {
+                        display_text(&field.name)
+                    }
+                },
+            );
             (flow.key(&format!("map-{index}")), label, &flow.form.mapping_buttons[index], false)
         }
     };
     let id = flow.id;
-    let name = if let Action::Map(index) = action { tf("Map {} · {}", &[&display_text(&flow.form.source_fields[index]), &label]) } else { label.clone() };
+    let name = if let Action::Map(index) = action {
+        let source = &flow.form.source_fields[index];
+        if let Some(ty) = flow.source_types.and_then(|types| types.get(source)) {
+            format!("{} ({}) → {}", display_text(source), display_text(ty), label)
+        } else {
+            tf("Map {} · {}", &[&display_text(source), &label])
+        }
+    } else {
+        label.clone()
+    };
     let mut semantic = Control::new(t("Database Manager"), key.clone(), accesskit::Role::Button, name).focus(focus.clone());
     semantic.disabled = !enabled;
     let activate = move |page: &mut DatabasePage, window: &mut Window, cx: &mut Context<DatabasePage>| handler(page, id, action, window, cx);

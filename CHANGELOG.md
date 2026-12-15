@@ -5,6 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.1] - 2026-12-15
+
+### Added
+
+- Open folders from the **+** beside an SSH host in Projects. Browse the path, show hidden folders, create a directory,
+  pin favourites or select several folders to open together. The host menu also opens a terminal or closes that host's projects after confirmation.
+- Switch Projects between detailed, compact and icon views. Choose a display name and colour for each host, see its
+  connection status and round-trip time, and customise project icons. Codeyard recognises common project types from their root files.
+- Search open projects with Cmd+F and reopen the last closed project with Shift+Cmd+T while the list has focus.
+  You can also pin projects, drop folders from Finder and click a Git branch to switch branches.
+- In Database Manager, check SQLite and PostgreSQL statements without running them, search beyond the first
+  1,000 catalog objects and inspect session activity on PostgreSQL, MySQL and MariaDB.
+- On macOS, manage HTTPS trust for local development domains from Networks. The localhost and codeyard.local
+  certificates have independent trust settings.
+
+### Changed
+
+- The detailed project list shows the current branch, changed file count and incoming and outgoing commits.
+  A coloured line groups projects on the same SSH host. Codeyard remembers the selected view and expanded width.
+- Compare a table with its counterpart on another saved database connection and preview the migration SQL.
+  When SQLite data changes before you apply an edit, compare the original, current and draft values before trying again.
+- Local containers skip an unnecessary state write when they are removed on exit. The macOS runtime prepares its
+  template offline.
+
+### Fixed
+
+- Opening another folder on an SSH host now follows the selected host even when a different project's window is in front.
+- Scheduled SQLite backup failures remain visible in recovery history after Database Manager reopens.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added
@@ -2404,6 +2433,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.16.1]: https://github.com/doancan/codeyard/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/doancan/codeyard/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/doancan/codeyard/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/doancan/codeyard/compare/v0.14.0...v0.15.0

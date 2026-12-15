@@ -573,9 +573,16 @@ func runMounted(ctx context.Context, term <-chan struct{}, template []byte, req 
 			}
 		}
 	}
-	cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	exec.CommandContext(cleanup, "/runc", "delete", "--force", id).Run()
+	// A foreground run normally leaves a stopped container. Force deletion
+	// also waits for a kill and is only needed if ordinary cleanup fails.
+	remove := func(args ...string) error {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return exec.CommandContext(cleanup, "/runc", append([]string{"delete"}, args...)...).Run()
+	}
+	if ctx.Err() != nil || remove(id) != nil {
+		_ = remove("--force", id)
+	}
 	if ctx.Err() != nil {
 		return 137, nil
 	}

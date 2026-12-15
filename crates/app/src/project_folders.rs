@@ -28,11 +28,51 @@ const MAX_ALIAS: usize = 255;
 /// The most folded SSH groups.
 const MAX_HOSTS: usize = 64;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    Host(String),
+    Project(ProjectKey),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tint {
+    #[default]
+    Default,
+    Accent,
+    Blue,
+    Green,
+    Amber,
+    Red,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark {
+    Folder,
+    Code,
+    Database,
+    Terminal,
+    Rocket,
+    Book,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Decoration {
+    pub name: Option<String>,
+    pub tint: Tint,
+    pub mark: Option<Mark>,
+}
+
 /// A field missing from a saved value (written before it existed) is read as its default, never as a broken value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Folders {
     pub version: u32,
+    /// Shared with Welcome and the SSH picker. The state store owns these pins.
+    #[serde(skip)]
+    pub pinned: Vec<ProjectKey>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    decorations: Vec<(Target, Decoration)>,
     /// In the order they are shown, above the host groups.
     pub folders: Vec<Folder>,
     /// The order of the projects that are in no folder, within their host group (projects not in it come after, in the
@@ -76,7 +116,16 @@ pub enum Spot {
 
 impl Default for Folders {
     fn default() -> Self {
-        Self { version: VERSION, folders: Vec::new(), order: Vec::new(), folded_hosts: Vec::new(), mute: Vec::new(), hosts: Vec::new() }
+        Self {
+            version: VERSION,
+            decorations: Vec::new(),
+            pinned: Vec::new(),
+            folders: Vec::new(),
+            order: Vec::new(),
+            folded_hosts: Vec::new(),
+            mute: Vec::new(),
+            hosts: Vec::new(),
+        }
     }
 }
 
@@ -127,6 +176,32 @@ fn shift<T>(list: &mut Vec<T>, from: usize, delta: isize) -> bool {
 }
 
 impl Folders {
+    pub fn decoration(&self, target: &Target) -> Decoration {
+        self.decorations.iter().find(|(k, _)| k == target).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    pub fn decorate(&mut self, target: Target, mut style: Decoration) {
+        let valid = match &target {
+            Target::Host(alias) => !alias.is_empty() && alias.len() <= MAX_ALIAS && !alias.chars().any(char::is_control),
+            Target::Project(key) => sane_key(key),
+        };
+        if !valid {
+            return;
+        }
+        style.name = style.name.as_deref().and_then(clean_name);
+        self.decorations.retain(|(k, _)| k != &target);
+        if style != Decoration::default() {
+            if self.decorations.len() >= MAX_KEYS {
+                self.decorations.remove(0);
+            }
+            self.decorations.push((target, style));
+        }
+    }
+
+    pub fn is_pinned(&self, key: Option<&ProjectKey>) -> bool {
+        key.is_some_and(|key| self.pinned.contains(key))
+    }
+
     /// A new folder at the end, named `name` (`clean_name`); its id.
     pub fn create(&mut self, name: &str) -> u64 {
         let id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
@@ -352,6 +427,11 @@ impl Folders {
             rows.push(Row::Host(host.clone()));
             rows.extend(ungrouped.iter().filter(|k| k.0 == host).map(|k| Row::Project(k.clone())));
         }
+        if !self.pinned.is_empty() {
+            for group in rows.split_mut(|row| !matches!(row, Row::Project(_))) {
+                group.sort_by_key(|row| !matches!(row, Row::Project(k) if self.is_pinned(Some(k))));
+            }
+        }
         rows
     }
 
@@ -438,6 +518,9 @@ impl Folders {
 
     fn sanitize(&mut self) {
         self.version = VERSION;
+        for (target, style) in std::mem::take(&mut self.decorations).into_iter().take(MAX_KEYS) {
+            self.decorate(target, style);
+        }
         let mut ids = Vec::new();
         let mut seen: Vec<ProjectKey> = Vec::new();
         self.folders.retain_mut(|f| {

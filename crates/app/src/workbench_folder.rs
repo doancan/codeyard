@@ -36,6 +36,7 @@ pub fn split_query(query: &str, home: &str) -> (String, String) {
     let q = match query.strip_prefix('~') {
         Some("") => format!("{home}/"),
         Some(rest) if rest.starts_with('/') => format!("{home}{rest}"),
+        _ if !query.starts_with('/') => format!("{home}/{query}"),
         _ => query.to_string(),
     };
     match q.rfind('/') {
@@ -54,8 +55,8 @@ pub fn normalize(query: &str, home: &str) -> String {
 }
 
 /// Folders in `dir` that start with `partial` (case-insensitive, the Turkish dotted and dotless i as i; hidden
-/// folders only when the prefix starts with "."), sorted by name.
-pub fn subdirs(host: &dyn Host, dir: &str, partial: &str) -> Result<Vec<String>, String> {
+/// folders when requested or when the prefix starts with "."), sorted by name.
+pub fn subdirs(host: &dyn Host, dir: &str, partial: &str, hidden: bool) -> Result<Vec<String>, String> {
     let entries = host.read_dir(dir).map_err(|e| e.to_string())?;
     // Folded as the explorer's filter folds names, so "ist" finds "İstanbul" and "iz" finds "ızgara".
     let p = crate::tree::matching::folded(partial);
@@ -63,7 +64,7 @@ pub fn subdirs(host: &dyn Host, dir: &str, partial: &str) -> Result<Vec<String>,
         .into_iter()
         .filter(|e| e.is_dir())
         .map(|e| e.name)
-        .filter(|n| (!n.starts_with('.') || p.starts_with('.')) && crate::tree::matching::folded(n).starts_with(&p))
+        .filter(|n| (hidden || !n.starts_with('.') || p.starts_with('.')) && crate::tree::matching::folded(n).starts_with(&p))
         .collect();
     names.sort_by_cached_key(|n| crate::tree::matching::folded(n));
     names.truncate(MAX_DIRS);
@@ -111,6 +112,8 @@ impl Workbench {
             None => Vec::new(),
         };
         let offered = Self::recent_dirs(&recents, &start);
+        let pins = self.remote_pins();
+        let many = new_project && self.root(cx).is_some();
         let picker = cx.new(|cx| {
             let picker = Picker::new(
                 vec![PickSource::Dirs { items: Vec::new(), status: crate::i18n::t("Loading…").into() }],
@@ -119,7 +122,8 @@ impl Workbench {
                 None,
                 cx,
             )
-            .with_message(message);
+            .with_message(message)
+            .with_browser(pins, many);
             match offered {
                 Some(offered) => picker.with_dir_recents(offered),
                 None => picker,
@@ -155,20 +159,38 @@ impl Workbench {
         })
     }
 
+    fn remote_pins(&self) -> Vec<String> {
+        let Some(alias) = self.conn_alias() else { return Vec::new() };
+        self.persist
+            .state
+            .as_ref()
+            .map(|s| s.pinned_workspaces())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(host, path)| (host.as_deref() == Some(&alias) && !crate::workspace_file::is_workspace_file(&path)).then_some(path))
+            .collect()
+    }
+
     /// List the typed path's subfolders after a 100 ms pause, not per keystroke;
     /// a new query drops the old one.
     pub(super) fn list_remote_dirs(&mut self, query: String, cx: &mut Context<Self>) {
-        let Some(picker) = self.overlay.as_ref().map(|o| o.picker.downgrade()) else { return };
+        let Some(Overlay { picker, kind: OverlayKind::RemoteFolder { names, .. }, .. }) = &mut self.overlay else { return };
+        names.clear();
+        let (dir, partial) = split_query(&query, &self.remote.host.info().home);
+        let hidden = picker.update(cx, |p, cx| p.listing(dir.clone(), cx));
+        let picker = picker.downgrade();
         let host: Arc<dyn Host> = self.remote.host.clone();
-        let home = host.info().home.clone();
         self.folder_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(100)).await;
-            let (dir, partial) = split_query(&query, &home);
             let typed_partial = !partial.is_empty();
             let d = dir.clone();
-            let found = cx.background_executor().spawn(async move { subdirs(host.as_ref(), &d, &partial) }).await;
+            let found = cx.background_executor().spawn(async move { subdirs(host.as_ref(), &d, &partial, hidden) }).await;
             this.update(cx, |this, cx| {
-                let Some(Overlay { kind: OverlayKind::RemoteFolder { dir: shown, names, .. }, .. }) = &mut this.overlay else { return };
+                let Some(Overlay { kind: OverlayKind::RemoteFolder { dir: shown, names, .. }, picker: current, .. }) = &mut this.overlay else { return };
+                if current.downgrade() != picker || current.read(cx).query() != query {
+                    return;
+                }
+                let readable = found.is_ok();
                 let (list, status) = match found {
                     Ok(list) if list.is_empty() => (list, crate::i18n::t("No matching folders").to_string()),
                     Ok(list) => (list, String::new()),
@@ -177,7 +199,10 @@ impl Workbench {
                 *shown = dir;
                 *names = list.clone();
                 let items = list.into_iter().map(|n| PickItem { label: format!("{n}/").into(), detail: None, keys: None }).collect();
-                picker.update(cx, |p, cx| p.set_dirs(items, status, typed_partial, cx)).ok();
+                current.update(cx, |p, cx| {
+                    p.listed(readable);
+                    p.set_dirs(items, status, typed_partial, cx)
+                });
             })
             .ok();
         }));
@@ -188,6 +213,47 @@ impl Workbench {
         use crate::picker::PickerEvent;
         let Some(Overlay { kind: OverlayKind::RemoteFolder { dir, names, new_project, recents }, picker, .. }) = &self.overlay else { return false };
         match event {
+            PickerEvent::PinDirectory(path, pin) => {
+                let picker = picker.clone();
+                if let (Some(store), Some(alias)) = (&self.persist.state, self.conn_alias()) {
+                    match store.set_workspace_pinned(Some(&alias), path, *pin) {
+                        Ok(()) => {
+                            self.reload_recent(cx);
+                            let pins = self.remote_pins();
+                            picker.update(cx, |p, cx| p.update_pins(pins, cx));
+                        }
+                        Err(e) => picker.update(cx, |p, cx| p.set_query_message(&crate::i18n::tf("Could not save: {}", &[&e]), cx)),
+                    }
+                }
+            }
+            PickerEvent::Confirm(Pick::Input) if picker.read(cx).naming_folder() => {
+                let Some(path) = picker.update(cx, |p, cx| p.start_create(cx)) else { return true };
+                let picker = picker.downgrade();
+                let host = self.remote.host.clone();
+                let target = host.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { target.create_dir(&path).map_err(|e| crate::i18n::tf("Could not create {0}: {1}", &[&path, &e])).map(|()| path) })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        if Arc::ptr_eq(&this.remote.host, &host)
+                            && let Some(ov) = &this.overlay
+                            && ov.picker.downgrade() == picker
+                        {
+                            ov.picker.update(cx, |p, cx| p.finish_create(result, cx));
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            PickerEvent::ConfirmMany(indices) if *new_project => {
+                let paths: Vec<_> = indices.iter().filter_map(|i| names.get(*i)).map(|name| format!("{dir}{name}")).collect();
+                if !paths.is_empty() {
+                    self.open_remote_batch(paths, window, cx);
+                }
+            }
             PickerEvent::Query(q) => {
                 let q = q.clone();
                 self.list_remote_dirs(q, cx);
@@ -223,6 +289,7 @@ impl Workbench {
                 let (typed, new_project) = (picker.read(cx).query().to_string(), *new_project);
                 self.open_picked(typed, new_project, window, cx);
             }
+            PickerEvent::Dismiss if picker.update(cx, |p, cx| p.cancel_name(cx)) => {}
             PickerEvent::Dismiss => {
                 self.close_overlay(window, cx);
                 // A new project window closed before it had a folder: back to the project it came from.
@@ -231,6 +298,48 @@ impl Workbench {
             _ => {}
         }
         true
+    }
+
+    fn open_remote_batch(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(alias) = self.host_alias() else { return };
+        let all = self.all_projects(window, cx);
+        let additional = paths.iter().filter(|path| !all.iter().any(|p| p.key.as_ref().is_some_and(|(h, r)| h.as_ref() == Some(&alias) && r == *path))).count();
+        if self.rail_projects(window, cx).len() + additional > super::project_rail::MAX_PROJECTS {
+            return self.list_is_full(cx);
+        }
+        let host = self.remote.host.clone();
+        let reader = host.clone();
+        let Some(picker) = self.overlay.as_ref().map(|o| o.picker.downgrade()) else { return };
+        self.folder_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    for path in &paths {
+                        reader.read_dir(path).map_err(|e| crate::i18n::tf("Can't open {0}: {1}", &[path, &e]))?;
+                    }
+                    Ok::<_, String>(paths)
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if !Arc::ptr_eq(&host, &this.remote.host) || !this.connected_to(&alias) || this.overlay.as_ref().is_none_or(|o| o.picker.downgrade() != picker)
+                {
+                    return;
+                }
+                match result {
+                    Ok(paths) => {
+                        this.close_overlay(window, cx);
+                        for path in paths {
+                            this.remember_browsed(&path, cx);
+                            this.open_remote_project(path, window, cx);
+                        }
+                    }
+                    Err(e) => {
+                        picker.update(cx, |p, cx| p.set_query_message(&e, cx)).ok();
+                    }
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Open `path` from the picker: the next picker on this host starts at its parent (its siblings one step away).
@@ -255,14 +364,20 @@ impl Workbench {
         let host: Arc<dyn Host> = self.remote.host.clone();
         let path = normalize(&typed, &host.info().home);
         let p = path.clone();
+        let reader = host.clone();
         self.folder_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let check = cx.background_executor().spawn(async move { host.read_dir(&p).map(|_| ()).map_err(|e| e.to_string()) }).await;
-            this.update_in(cx, |this, window, cx| match check {
-                Ok(()) if new_project && this.root(cx).is_some() => this.open_remote_project(path, window, cx),
-                Ok(()) => this.set_root(path, cx),
-                Err(e) => {
-                    this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Can't open {0}: {1}", &[&path, &e]).into()));
-                    cx.notify();
+            let check = cx.background_executor().spawn(async move { reader.read_dir(&p).map(|_| ()).map_err(|e| e.to_string()) }).await;
+            this.update_in(cx, |this, window, cx| {
+                if !Arc::ptr_eq(&host, &this.remote.host) {
+                    return;
+                }
+                match check {
+                    Ok(()) if new_project && this.root(cx).is_some() => this.open_remote_project(path, window, cx),
+                    Ok(()) => this.set_root(path, cx),
+                    Err(e) => {
+                        this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Can't open {0}: {1}", &[&path, &e]).into()));
+                        cx.notify();
+                    }
                 }
             })
             .ok();
@@ -701,6 +816,7 @@ mod tests {
         assert_eq!(split_query("~", home), ("/home/ada/".into(), String::new()));
         assert_eq!(split_query("~/pro", home), ("/home/ada/".into(), "pro".into()));
         assert_eq!(split_query("~/a/b", "/home/ada/"), ("/home/ada/a/".into(), "b".into()));
+        assert_eq!(split_query("work/sub", home), ("/home/ada/work/".into(), "sub".into()));
         assert_eq!(split_query("work", home), ("/home/ada/".into(), "work".into()));
     }
 
@@ -712,6 +828,7 @@ mod tests {
         assert_eq!(normalize("/", home), "/");
         assert_eq!(normalize("~", home), "/home/ada");
         assert_eq!(normalize("~/code/", home), "/home/ada/code");
+        assert_eq!(normalize("code/sub/", home), "/home/ada/code/sub");
         assert_eq!(normalize("code", home), "/home/ada/code");
     }
 
@@ -725,10 +842,11 @@ mod tests {
         std::fs::write(dir.join("alpha.txt"), "").unwrap();
         let host = host::local();
         let d = format!("{}/", dir.display());
-        assert_eq!(subdirs(&host, &d, "").unwrap(), ["Alpha", "alps", "beta"], "no files or hidden folders");
-        assert_eq!(subdirs(&host, &d, "AL").unwrap(), ["Alpha", "alps"], "case-insensitive");
-        assert_eq!(subdirs(&host, &d, ".").unwrap(), [".hidden"], "a dot shows hidden folders");
-        assert!(subdirs(&host, &format!("{d}missing/"), "").is_err());
+        assert_eq!(subdirs(&host, &d, "", false).unwrap(), ["Alpha", "alps", "beta"], "no files or hidden folders");
+        assert_eq!(subdirs(&host, &d, "AL", false).unwrap(), ["Alpha", "alps"], "case-insensitive");
+        assert_eq!(subdirs(&host, &d, "", true).unwrap(), [".hidden", "Alpha", "alps", "beta"]);
+        assert_eq!(subdirs(&host, &d, ".", false).unwrap(), [".hidden"], "a dot shows hidden folders");
+        assert!(subdirs(&host, &format!("{d}missing/"), "", false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -742,9 +860,9 @@ mod tests {
         }
         let host = host::local();
         let d = format!("{}/", dir.display());
-        assert_eq!(subdirs(&host, &d, "ist").unwrap(), ["İstanbul"]);
-        assert_eq!(subdirs(&host, &d, "IZ").unwrap(), ["ızgara"]);
-        assert_eq!(subdirs(&host, &d, "").unwrap(), ["Ankara", "İstanbul", "ızgara"], "sorted as the alphabet folds them");
+        assert_eq!(subdirs(&host, &d, "ist", false).unwrap(), ["İstanbul"]);
+        assert_eq!(subdirs(&host, &d, "IZ", false).unwrap(), ["ızgara"]);
+        assert_eq!(subdirs(&host, &d, "", false).unwrap(), ["Ankara", "İstanbul", "ızgara"], "sorted as the alphabet folds them");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

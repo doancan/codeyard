@@ -21,6 +21,8 @@ use rail_groups::LastProjects;
 
 #[path = "project_folders.rs"]
 pub(super) mod project_folders;
+#[path = "rail_appearance.rs"]
+mod rail_appearance;
 #[path = "rail_drag.rs"]
 mod rail_drag;
 #[path = "rail_folders.rs"]
@@ -28,10 +30,14 @@ pub(super) mod rail_folders;
 #[path = "rail_groups.rs"]
 pub(crate) mod rail_groups;
 pub(super) use rail_folders::FolderPick;
+#[path = "rail_layout.rs"]
+mod rail_layout;
 #[path = "rail_menu.rs"]
 pub(super) mod rail_menu;
 #[path = "rail_recent.rs"]
 pub(in crate::workbench) mod rail_recent;
+#[path = "rail_shortcuts.rs"]
+mod rail_shortcuts;
 #[path = "rail_view.rs"]
 mod rail_view;
 #[cfg(test)]
@@ -46,6 +52,7 @@ pub(super) const MAX_PROJECTS: usize = 32;
 #[derive(Default)]
 pub(super) struct ProjectsOpen {
     pub open: bool,
+    layout: rail_layout::Layout,
     pub(super) folders: Folders,
     /// The list's width as dragged (`rail_drag::clamp_width`; 0: never dragged), the same in every window.
     width: f32,
@@ -57,6 +64,9 @@ impl gpui::Global for ProjectsOpen {}
 impl ProjectsOpen {
     /// The list's width: as dragged, else the default, within its limits.
     pub(super) fn width(&self) -> f32 {
+        if self.layout.icons {
+            return rail_layout::ICON_WIDTH;
+        }
         if self.width > 0. { rail_drag::clamp_width(self.width) } else { rail_view::RAIL_W }
     }
 }
@@ -336,8 +346,11 @@ pub(super) struct Project {
     pub(super) host: Option<String>,
     /// When its window was opened: the order of the projects no group of the person's orders.
     pub(super) opened: Opened,
+    technology: Option<crate::icon_theme::Technology>,
     branch: Option<String>,
     changes: usize,
+    sync: String,
+    round_trip: Option<Duration>,
     pub(super) status: Status,
     /// What the program that calls for the person said (OSC 9/777), while that call is not seen yet: never the terminal's text.
     osc_message: Option<String>,
@@ -732,7 +745,10 @@ impl Workbench {
             opened: self.chrome.rail.opened,
             mute: Mute::Default,
             folder: None,
+            technology: self.roots.primary.read(cx).technology(),
             branch: self.vcs.branch.as_ref().map(ToString::to_string),
+            round_trip: self.remote.host.round_trip(),
+            sync: self.vcs.status.as_ref().map(|s| crate::git::counts_label(s.ahead, s.behind)).unwrap_or_default(),
             changes: self.vcs.status.as_ref().map_or(0, |s| s.changes.len()),
             status,
             osc_message,
@@ -968,7 +984,9 @@ impl Workbench {
             None => (state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(), None),
         };
         let width = state.and_then(|s| s.get(WIDTH_KEY)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.);
-        cx.set_global(ProjectsOpen { open, folders, width, unreadable });
+        let mut folders = folders;
+        folders.pinned = state.map(|s| s.pinned_workspaces()).unwrap_or_default();
+        cx.set_global(ProjectsOpen { open, folders, width, layout: self.saved_project_layout(), unreadable });
     }
 
     /// Change the folders (`edit`), keep them for the next start and redraw every window's list. Saved folders that could not
@@ -1065,6 +1083,7 @@ impl Workbench {
     /// This window is closing: the next project in the rail (else the one before) takes its place, so closing one project never
     /// leaves an empty screen while others are open behind it.
     pub(crate) fn rail_hand_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_closed(window, cx);
         let me = window.window_handle().window_id();
         let projects = self.rail_projects(window, cx);
         let at = projects.iter().position(|p| p.id == me);
@@ -1117,7 +1136,7 @@ impl Workbench {
     }
 
     /// No project more fits in the list: say so.
-    fn list_is_full(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn list_is_full(&mut self, cx: &mut Context<Self>) {
         self.notify(NoticeSource::App, Notice::Info(tf("The list holds up to {} projects; close one first.", &[&MAX_PROJECTS]).into()));
         cx.notify();
     }
@@ -1252,6 +1271,8 @@ impl Workbench {
     fn remove_closed_project(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         if shown {
             self.rail_hand_over(window, cx);
+        } else {
+            self.remember_closed(window, cx);
         }
         window.remove_window();
     }

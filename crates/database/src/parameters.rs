@@ -172,6 +172,18 @@ pub(super) fn check_values(names: &[&str], values: &BTreeMap<String, SqlParamete
 // Only lex the SQLite tokens that can hide these markers. The SQLite parser
 // checks the rewritten statement and its anonymous bind slots separately.
 pub(super) fn rewrite_parameters(sql: &str) -> Result<(Cow<'_, str>, Vec<&str>), Error> {
+    rewrite_parameter_markers(sql, |output, _| output.push('?'))
+}
+
+/// Preserve UTF-8 byte positions reported by SQLite for the editor.
+pub(super) fn rewrite_parameters_for_check(sql: &str) -> Result<(Cow<'_, str>, Vec<&str>), Error> {
+    rewrite_parameter_markers(sql, |output, size| {
+        output.push('?');
+        output.extend(std::iter::repeat_n(' ', size - 1));
+    })
+}
+
+fn rewrite_parameter_markers(sql: &str, write_marker: impl Fn(&mut String, usize)) -> Result<(Cow<'_, str>, Vec<&str>), Error> {
     if !sql.contains("{{") {
         return Ok((Cow::Borrowed(sql), Vec::new()));
     }
@@ -197,7 +209,7 @@ pub(super) fn rewrite_parameters(sql: &str) -> Result<(Cow<'_, str>, Vec<&str>),
                     output.reserve(sql.len());
                 }
                 output.push_str(&sql[previous..position]);
-                output.push('?');
+                write_marker(&mut output, size);
                 names.push(name);
                 previous = position + size;
                 size

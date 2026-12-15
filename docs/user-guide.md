@@ -2438,15 +2438,23 @@ window's. Your groups, order, mutes and the list's width are the same everywhere
 another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
 a folder, closes again and the project you came from is back.
 
+- **Choose a view.** Open *…* in the Projects header. *Detailed View* shows Git information under the name when
+  available. *Compact View* keeps each project on one line. In *Icons Only*, hover over a project to see its name,
+  path and Git status, click to switch or right-click for actions. The arrow in the header switches between icons
+  and your previous view at the width you chose. Codeyard remembers the view across windows and restarts.
+- **Identify projects.** A coloured line on the left connects an SSH host with its projects. Right-click the host and
+  choose *Customize* to change its colour. The current project uses the theme's selection background.
+  Projects uses the files in the root folder to pick an icon, for example Rust for `Cargo.toml` and TypeScript for
+  `tsconfig.json`. A custom project icon takes precedence. In *Icons Only*, a project without an icon shows its initial.
 - A row that needs a look has a short status pill inside its left edge and an icon in the same colour, so the colour is never
-  the only sign; an idle row has neither. The project you are in has its row highlighted and its name a little heavier. The
+  the only sign. Idle rows can show a pin or a custom icon. The project you are in has its row highlighted and its name a little heavier. The
   signs: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
   a tick (green) when a long command or the agent session finished, a thin turning ring (blue) while something really happens (still with reduced motion): a command that printed in
   the last 5 seconds, or the Agents panel's agent when its screen changed in the last 5 seconds (for Claude Code on this
   computer, also when its conversation or one of its subagents' was written; other agents and SSH projects count only by
   their screen); a command that is only alive, such as `sleep` or a prompt waiting for input, is idle, a dashed circle (grey)
-  while its SSH connection is being made, nothing while idle. The colours come from the theme. A waiting project is in bold.
+  while its SSH connection is being made. An idle project shows its project icon. The colours come from the theme. A waiting project is in bold.
   Rows keep their place: the projects are listed in the order their windows opened, and nothing in a row moves when the pointer
   comes over it or a row is dragged over it. On a narrow list the name keeps its room and what follows it is cut first.
 - At the right of a row: the `×` that closes the project under the pointer; a crossed-out bell for a project whose calls are
@@ -2505,6 +2513,14 @@ a folder, closes again and the project you came from is back.
   Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
+- **Find and organise projects.** Click the magnifier or press *Cmd+F* with the list focused. Search by name, path,
+  host, group or branch and press Enter to switch. Right-click a project and choose *Pin to the top* to keep it above
+  other projects in its group. Pins are shared with Recent Projects. Choose *Customize* to set the project icon and colour.
+- **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
+  With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
+  The same command is in the list's *…* menu.
+- **Git.** In *Detailed View* the branch appears under the project name. A dot and number show how many files have changed. The arrows
+  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Click the branch to choose another one.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2512,13 +2528,23 @@ a folder, closes again and the project you came from is back.
   closes that project where it is (unsaved changes are backed up, or it comes forward to ask). While a command or an agent still
   runs in it, the project comes forward and asks first, since closing it ends them. Closing the project in front shows the next
   one in its place.
-- **Another folder on the same server.** Working in `/mess` on `mess-d` and want `erp` next to it (`/mess-apps/erp`)? *+ ▸ Open
-  Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
-  that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
-  host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
-  its own in this window's list, on the same host, with a terminal. Before you type, the picker lists that host's recent folders
-  first (*Recent on mess-d*, at most five, with how long ago each was opened; one marked *open* is shown where it is), the
-  cursor on the first: Enter opens it. Typing anything hides them.
+- **Another folder on the same server.** Click *+* beside the server name in Projects, or right-click the server name and
+  choose *Open Folder on mess-d…* for a server named `mess-d`. Both options appear while a project in that group is connected,
+  even when another server's project is in front. From a project on `mess-d`, you can also use the list's *+ ▸ Open Folder on
+  mess-d…*, the project's context menu or *Remote: Open Folder on This SSH Host…*. The picker uses the existing connection
+  and starts in the parent of the open folder. Later it remembers where you last browsed on that host. Type a few letters
+  and press Enter to open the first match, or Tab to step into it. The folder opens as a separate project on the same host
+  with its own terminal. The picker shows up to five recent folders under *Recent on mess-d* until you start typing.
+  Press Enter to open the first one. Choosing a folder marked *open* takes you to its existing project.
+- **Browse the server.** Click a directory in the path to go back to it. The up arrow opens the parent directory,
+  the eye shows hidden folders, and the star pins the current directory above the results for that server. Click
+  *New Folder…*, type a name and press Enter to create and enter a folder. When adding projects to an existing
+  SSH project, choose *Select multiple folders*, check folders in the same directory and press Enter to open them.
+- **Manage a server.** Green means connected, amber means connecting or partially connected, and red means the
+  connection was lost. Hover over the host for details, including the latest round-trip time when available.
+  Right-click the host to open a terminal, change the display name or colour, or close its projects. A wide list
+  also has a terminal button beside *+*. Changing the display name keeps the SSH alias intact. Closing all projects
+  asks for confirmation and includes that host's projects in custom groups in this list.
 - **A folder you opened before.** *+ ▸ Recent Projects ▸* lists up to twelve recent folders that are not open in any window:
   this computer's first, then one group per SSH host (in the order of its newest folder, *box (not connected)* when no
   project is connected to it), pinned folders first in each group. Each row shows the folder's name and, dimmed, where it is.
@@ -2597,7 +2623,12 @@ Open **Database Manager** from the left activity bar or the command palette, the
 choose **Open local SQLite…**. Search the catalog to open a table or view in a
 data tab. **Open database object…** (Cmd+Shift+O on macOS, Ctrl+Shift+O on
 Windows and Linux) searches the active connection by object name, schema, or
-kind. Choosing an already open object returns to its tab. In a narrow workspace,
+kind. When the tree contains more than 1,000 tables and views, the picker
+initially filters the first 1,000. Type part of a name and choose **Search entire
+catalog** for up to 100 visible matches. A longer search narrows the results.
+Enter an exact `schema.object` to open it directly, for example `main.orders`
+in SQLite. Double-quote each identifier containing a dot or a space.
+Choosing an already open object returns to its tab. In a narrow workspace,
 use **Tables and views** to fold the catalog and give the data grid more room.
 The workspace header shows the active connection and its current environment.
 In a wide window, the left pane shows saved connections above the active
@@ -2618,7 +2649,11 @@ SQL for the connected database. Enter the table and column names, then choose
 column types and key constraints to update the DDL preview.
 **Schema ER diagram** lists tables in the active schema on SQLite, PostgreSQL,
 MySQL and MariaDB. Search for a table and select a relationship to inspect the
-other table’s columns and foreign keys.
+other table’s columns and foreign keys. **Open table data** opens that table’s rows.
+On PostgreSQL, MySQL and MariaDB, **Compare table schema…** compares the selected
+table with its namesake in a schema on another saved connection for the same engine.
+Choose the target connection and schema, then **Preview migration SQL** to inspect
+supported changes for that table.
 **Analyze results…** groups loaded rows by a column and charts each group’s
 count. It can compare loaded table, view and SQL results with the same columns in the same order.
 The comparison counts duplicate rows and identifies rows skipped because of
@@ -2628,13 +2663,24 @@ one statement per SQL cell against the active connection. **Save notebook as…*
 saves the cell text in a Codeyard `.sqlbook` file. Reopening a notebook restores
 its cells, and each query can be run again when connected.
 In data tabs, a pencil marks a staged update and a minus marks a pending row
-deletion. **Review changes** shows the batch before you apply it.
+deletion. **Review changes** shows the batch before you apply it. In a SQLite
+data tab, you can visit **Structure** and another SQL tab, then return to review
+the same pending edits.
 Tab and Shift+Tab move between controls. Enter or Space activates the focused
 toolbar button. Use **New SQL tab** to keep independent drafts and results. Use
 **Run statement** or Cmd+Enter on macOS and Ctrl+Enter on Windows and Linux to
 run the read-only statement at the cursor. With an explicit selection, the
 button changes to **Run selection** and the same shortcut runs that selection.
 Select a single statement if Codeyard cannot determine its boundaries.
+On SQLite and PostgreSQL, **Check SQL** prepares the selected statement or the
+statement at the cursor without running it. The editor keeps your draft, result
+grid and query history. Use Tab to reach **Check SQL** and Enter or Space to
+activate it. If the engine identifies an error position, **Go to issue** moves
+the caret to its line and column. **Dismiss** returns focus to the editor.
+SQLite checks a single read-only statement that returns columns. PostgreSQL
+checks a single read-only SELECT or WITH statement. For named parameters such
+as `{{customer}}`, the check does not request values. If PostgreSQL cannot
+infer a parameter's type, add a cast such as `{{customer}}::integer`.
 **Explain query** opens an expandable operator outline when the database
 returns a supported plan. Use Up and Down to select a step, and Left and Right
 to collapse or expand its branch. The selected step shows the estimates the
@@ -2703,7 +2749,10 @@ is copied and the status says to use CSV or TSV, where a clipped value ends with
 The SQL editor suggests tables and columns from the active file or connection. Suggestions
 appear as you type. Press Ctrl+Space to show them on demand, use Up or Down to change the
 selection, and press Tab or Enter to insert it. Assistive technology can read the **SQL suggestions**
-list and activate a specific option. Escape or leaving the editor dismisses the list. Choose
+list and activate a specific option. For a predicate such as `WHERE price = NULL`,
+place the caret on the operator or `NULL` and press Ctrl+Space to choose **Use IS
+NULL to test for a missing value**. Undo restores the original predicate.
+Escape or leaving the editor dismisses the list. Choose
 **Refresh schema** after modifying the database from another client to update the
 catalog and SQL suggestions while keeping the current SQL drafts. Use
 **Settings → Modules → Database Manager** to enable or disable the module.
@@ -2724,6 +2773,13 @@ bundle of up to 32 KiB. The default query action uses a read-only connection.
 The connected workspace shows the direct or SSH route and whether TLS used
 the system trust store or a custom CA. Hover over the connection name to
 read the full route if the window is narrow.
+In PostgreSQL, MySQL or MariaDB, open **Database connections… → Session activity…**
+to see other sessions for your login in the current database. PostgreSQL also shows
+**Blocking sessions** beside a lock wait. These IDs belong to visible clients
+with the same login and database. A wait can have an empty blocker field when its
+holder falls outside that scope. **Refresh** requests a new snapshot. **Plan a
+query from my history…** opens the selected local query’s estimated plan in a new SQL tab.
+
 Connection feedback distinguishes rejected credentials, denied database access,
 TLS verification problems and an unreachable server when the driver can
 identify the cause. If a saved connection's credentials are rejected, Codeyard
@@ -3256,6 +3312,20 @@ distinct aliases for JSON Lines. Server CSV uses `\N` for SQL NULL and `\E`
 for empty text. It prefixes text that could be interpreted as a spreadsheet
 formula with an apostrophe.
 
+If the PostgreSQL target table still needs to be created, open the source SQLite
+table and choose **Structure → PostgreSQL table draft**. Set the target schema
+and table name, review the generated `CREATE TABLE`, then use **Copy SQL**.
+Review defaults, constraints, indexes and triggers before creating the target.
+The draft shows which columns need a manual definition.
+
+To copy a SQLite table to PostgreSQL, open the destination table in a saved
+**Development** or **Staging** connection and choose **Data actions… → Transfer
+from SQLite…**. Select the SQLite file and source table. Review the columns,
+destination types, row count and sample before confirming. The transfer supports
+up to 10,000 rows and 16 MiB of encoded source data. A matching destination
+shows zero changes. If a populated destination contains different values or a
+different number of duplicate rows, Codeyard stops the transfer.
+
 On an eligible table in a saved **Development** or **Staging** connection,
 choose **Data actions… → Import…** and select a UTF-8 `.csv` or `.jsonl` file. Match each source
 field to a destination column or skip it. Fields with exact names are matched
@@ -3504,7 +3574,9 @@ changes. Scheduled archives use unique filenames in the selected folder.
 Codeyard posts a notification for a completed or failed scheduled backup
 while the app is open. Background results are recorded in the same history.
 **Recovery run history…** shows recent manual and scheduled runs, timestamps,
-outcomes, and the filename of a completed scheduled backup. A run abandoned
+outcomes, and the filename of a completed scheduled backup. Open a failed
+scheduled run to see the stage and recorded reason. Earlier runs may show
+that the reason was not recorded. A run abandoned
 by an interrupted process is marked **Interrupted** when Codeyard can
 reacquire the lock. The local catalog holds up to 64 definitions and 256
 runs. For each saved job it keeps the latest attempt and the latest
@@ -3564,11 +3636,20 @@ non-NULL primary key for updates and
 deletes. A delete requires a complete row. Tables without a primary key can
 accept staged inserts.
 
+For long SQLite text or BLOB updates, **Review changes** shows the first
+different character or byte, counted from 1. **Inspect full values** opens both
+values on the page containing that difference. Use Left and Right to page
+through them, Home and End to reach either end, and **Go to first difference**
+to return. Escape brings you back to the review.
+
 **Apply changes** uses a single transaction. SQLite rechecks the file,
 table schema, and exact stored values before writing. Codeyard refuses
 tables with triggers or incoming foreign-key actions that could change
-additional rows. If an affected row changed, discard the staged batch and
-choose **Refresh data**. Other data and SQL tabs remain available while a
+additional rows. If another client changes an affected value, the transaction rolls back. The
+conflict panel shows the original value, the current database value, and your draft.
+Choose **Use database value** to remove just that change, or **Keep my change
+for review** to stage it against the value shown. Review and apply again.
+If the row disappeared, you can remove that change and continue with the others. Other data and SQL tabs remain available while a
 draft is staged. Apply or discard edits before closing their tab or opening
 another database file. The SQL editor continues to run read-only statements.
 

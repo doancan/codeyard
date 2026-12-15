@@ -46,6 +46,8 @@ struct NotebookCell {
     _observer: Subscription,
     first: FocusHandle,
     remove: FocusHandle,
+    results_focus: FocusHandle,
+    results_scroll: gpui::ScrollHandle,
     markdown_preview: bool,
     output: Option<CellOutput>,
 }
@@ -69,7 +71,17 @@ impl NotebookCell {
             field
         });
         let observer = cx.observe(&input, |_, _, cx| cx.notify());
-        Self { kind, input, _observer: observer, first: cx.focus_handle(), remove: cx.focus_handle(), markdown_preview: false, output: None }
+        Self {
+            kind,
+            input,
+            _observer: observer,
+            first: cx.focus_handle(),
+            remove: cx.focus_handle(),
+            results_focus: cx.focus_handle(),
+            results_scroll: gpui::ScrollHandle::new(),
+            markdown_preview: false,
+            output: None,
+        }
     }
 
     fn draft(&self, cx: &App) -> Draft {
@@ -278,45 +290,86 @@ impl Notebook {
                             false,
                             p,
                             cx,
-                            move |page, window, cx| {
-                                if let Some(book) = &mut page.notebook {
-                                    book.cells.retain(|cell| cell.input.entity_id() != id);
-                                    window.focus(&book.controls[3]);
-                                    cx.notify();
-                                }
-                            },
+                            move |page, window, cx| page.request_remove_notebook_cell(id, window, cx),
                         ))
                     }),
             )
             .child(content)
             .when_some(output, |panel, output| {
                 panel.child(match &output.result {
-                    Ok(preview) => notebook_preview(index, preview, p),
-                    Err(message) => div().text_color(c(p.danger)).child(message.clone()).into_any_element(),
+                    Ok(preview) => notebook_preview(index, cell, preview, p),
+                    Err(message) => div()
+                        .relative()
+                        .text_color(c(p.danger))
+                        .child(control(Control::live_status(t("Database Manager"), format!("notebook-error-{index}"), message.clone())))
+                        .child(message.clone())
+                        .into_any_element(),
                 })
             })
             .into_any_element()
     }
 }
 
-fn notebook_preview(index: usize, preview: &Preview, p: &Palette) -> AnyElement {
-    let row = |values: Vec<String>, header: bool| div().flex().children(values.into_iter().map(|text| grid_cell_sized(text, !header, 140., p)));
+fn notebook_preview(index: usize, cell: &NotebookCell, preview: &Preview, p: &Palette) -> AnyElement {
+    use accesskit::Role;
+    let table = format!("notebook-table-{index}");
+    let surface = t("Database Manager");
+    let row = |number: usize, values: Vec<String>| {
+        let key = format!("{table}-row-{number}");
+        let label = if number == 0 { t("Columns").to_owned() } else { tf("Row {}", &[&number]) };
+        div().relative().flex().child(control(Control::text(surface, key.clone(), Role::Row, label).child_of(&table))).children(
+            values.into_iter().enumerate().map(|(column, value)| {
+                let cell_key = format!("{key}-{column}");
+                let semantic = if number == 0 {
+                    Control::text(surface, cell_key, Role::ColumnHeader, value.clone())
+                } else {
+                    Control::text(surface, cell_key, Role::Cell, preview.columns[column].clone()).value(value.clone())
+                };
+                grid_cell_sized(value, number > 0, 140., p).relative().child(control(semantic.child_of(&key)))
+            }),
+        )
+    };
     let visible = preview.rows.len().min(20);
+    let count = grid::ResultCount::new(preview).label();
+    let summary = if visible < preview.rows.len() { format!("{} · {}", count, tf("Showing {} loaded rows.", &[&visible])) } else { count };
+    let scroll = cell.results_scroll.clone();
     div()
         .id(("notebook-results", index))
         .debug_selector(move || format!("notebook-results-{index}"))
+        .relative()
         .flex()
         .flex_col()
         .min_w_0()
-        .child(grid::ResultCount::new(preview).label())
+        .child(control(Control::live_status(surface, format!("{table}-count"), summary.clone())))
+        .child(summary)
         .child(
             div()
                 .id(("notebook-result-grid", index))
+                .relative()
                 .overflow_x_scroll()
-                .child(row(preview.columns.clone(), true))
-                .children(preview.rows.iter().take(visible).map(|values| row(values.iter().map(cell_text).collect(), false))),
+                .track_scroll(&scroll)
+                .track_focus(&cell.results_focus.clone().tab_stop(true))
+                .border_1()
+                .border_color(c(p.border))
+                .focus(|area| area.border_color(c(p.accent)))
+                .child(control(Control::text(surface, table.clone(), Role::Table, t("Query results")).focus(cell.results_focus.clone())))
+                .child(row(0, preview.columns.clone()))
+                .children(preview.rows.iter().take(visible).enumerate().map(|(index, values)| row(index + 1, values.iter().map(cell_text).collect())))
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let delta = match event.keystroke.key.as_str() {
+                        "left" => px(140.),
+                        "right" => px(-140.),
+                        _ => return,
+                    };
+                    let offset = scroll.offset();
+                    scroll.set_offset(gpui::point((offset.x + delta).clamp(-scroll.max_offset().width, px(0.)), offset.y));
+                    window.refresh();
+                    cx.stop_propagation();
+                }),
         )
-        .when(visible < preview.rows.len(), |panel| panel.child(tf("Showing {} loaded rows.", &[&visible])))
         .into_any_element()
 }
 
@@ -351,6 +404,39 @@ impl DatabasePage {
             .get_or_insert_with(|| Notebook::new(Document { version: 1, cells: vec![Draft::Markdown(String::new()), Draft::Sql(String::new())] }, cx));
         notebook.visible = true;
         window.focus(&notebook.cells[0].input.focus_handle(cx));
+        cx.notify();
+    }
+
+    fn request_remove_notebook_cell(&mut self, id: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(book) = self.notebook.as_ref().filter(|book| book.visible && book.cells.len() > 1) else { return };
+        let Some((index, cell)) = book.cells.iter().enumerate().find(|(_, cell)| cell.input.entity_id() == id) else { return };
+        let text = cell.input.read(cx).text().to_owned();
+        if text.is_empty() {
+            self.remove_notebook_cell(id, &text, window, cx);
+            return;
+        }
+        let answer = crate::question::Question::new(gpui::PromptLevel::Warning, tf("Remove notebook cell {}?", &[&(index + 1)]))
+            .cancel(t("Cancel"))
+            .button(t("Remove cell"))
+            .ask(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Some(1) {
+                this.update_in(cx, |page, window, cx| page.remove_notebook_cell(id, &text, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn remove_notebook_cell(&mut self, id: gpui::EntityId, expected: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(book) =
+            self.notebook.as_mut().filter(|book| book.visible && book.cells.len() > 1 && !book.running.as_ref().is_some_and(|(owner, _)| *owner == id))
+        else {
+            return;
+        };
+        let Some(index) = book.cells.iter().position(|cell| cell.input.entity_id() == id && cell.input.read(cx).text() == expected) else { return };
+        book.cells.remove(index);
+        let next = &book.cells[index.min(book.cells.len() - 1)];
+        window.focus(&if next.markdown_preview { next.first.clone() } else { next.input.focus_handle(cx) });
         cx.notify();
     }
 
@@ -544,4 +630,79 @@ fn read_notebook(path: &Path) -> Result<Document, String> {
         return Err(error());
     }
     Ok(notebook)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn notebook_announces_results_and_errors_and_confirms_cell_removal(cx: &mut gpui::TestAppContext) {
+        use accesskit::Role;
+        let _english = crate::i18n::LangGuard::set("en");
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("notebook.sqlite");
+        rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE notes(id INTEGER)").unwrap();
+        let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+        workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+        cx.run_until_parked();
+        let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+            let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        let page = workbench.read_with(cx, |workbench, _| match workbench.tabs.page.clone() {
+            Some(Page::Database(page)) => page,
+            _ => panic!("missing database page"),
+        });
+        click(cx, "sqlite-open");
+        cx.simulate_path_selection(Some(vec![path]));
+        cx.run_until_parked();
+        click(cx, "database-notebook");
+        click(cx, "notebook-input-1");
+        cx.simulate_input("SELECT 'Istanbul' AS city, 42 AS count");
+        click(cx, "notebook-cell-primary-1");
+        let tree = workbench.update_in(cx, |wb, window, cx| wb.a11y_snapshot(window, cx)).to_tree();
+        let (_, table) = tree.nodes.iter().find(|(_, node)| node.role() == Role::Table && node.label() == Some("Query results")).expect("notebook table");
+        let get_row = |label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(id, node)| table.children().contains(id) && node.role() == Role::Row && node.label() == Some(label))
+                .expect("notebook result row")
+                .1
+                .clone()
+        };
+        let header = get_row("Columns");
+        let first = get_row("Row 1");
+        assert!(tree.nodes.iter().any(|(id, node)| header.children().contains(id) && node.role() == Role::ColumnHeader && node.label() == Some("city")));
+        assert!(
+            tree.nodes.iter().any(|(id, node)| first.children().contains(id)
+                && node.role() == Role::Cell
+                && node.label() == Some("city")
+                && node.value() == Some("Istanbul"))
+        );
+        let invalid = "SELECT * FROM missing_notebook_table";
+        page.update_in(cx, |page, _, cx| page.notebook.as_ref().unwrap().cells[1].input.update(cx, |input, cx| input.set_text_at_end(invalid, cx)));
+        cx.run_until_parked();
+        click(cx, "notebook-cell-primary-1");
+        let tree = workbench.update_in(cx, |wb, window, cx| wb.a11y_snapshot(window, cx)).to_tree();
+        assert!(tree.nodes.iter().any(|(_, node)| node.role() == Role::Status
+            && node.label().is_some_and(|label| label.contains("missing_notebook_table"))
+            && node.live() == Some(accesskit::Live::Polite)));
+        page.update_in(cx, |page, window, _| window.focus(&page.notebook.as_ref().unwrap().cells[1].remove));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        crate::question::cancel_keeps_focus(&workbench, cx, "Cancel");
+        page.read_with(cx, |page, cx| assert_eq!(page.notebook.as_ref().unwrap().cells[1].input.read(cx).text(), invalid));
+        cx.simulate_keystrokes("space");
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Remove cell");
+        cx.run_until_parked();
+        page.update_in(cx, |page, window, cx| {
+            let cells = &page.notebook.as_ref().unwrap().cells;
+            assert_eq!(cells.len(), 1);
+            assert!(cells[0].input.focus_handle(cx).is_focused(window));
+        });
+    }
 }

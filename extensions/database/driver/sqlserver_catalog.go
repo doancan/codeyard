@@ -40,6 +40,18 @@ var errSQLServerUnorderedPage = errors.New("This SQL Server object needs a reada
 
 func dispatchSQLServerRead(ctx context.Context, db queryer, req *request) (response, error) {
 	switch req.Operation {
+	case "search-objects":
+		if req.ObjectSearch.After != nil || req.ObjectSearch.Schema != nil || req.ObjectSearch.Query == "" || len(req.ObjectSearch.Query) > objectSearchQueryLimit || strings.ContainsRune(req.ObjectSearch.Query, 0) {
+			return response{}, errSQLServerRequest
+		}
+		statement := fmt.Sprintf("SELECT TOP (%d) s.name,o.name,CASE WHEN o.type='V' THEN 'view' ELSE 'table' END", objectSearchPageSize+1) +
+			sqlServerRelationJoin + sqlServerUserRelations + sqlServerReadableRelation +
+			" AND CHARINDEX(LOWER(@term) COLLATE Latin1_General_100_BIN2, LOWER(s.name+N'.'+o.name) COLLATE Latin1_General_100_BIN2)>0 ORDER BY CONVERT(varbinary(256),s.name),CONVERT(varbinary(256),o.name)"
+		objects, more, err := sqlServerObjectRows(ctx, db, statement, objectSearchPageSize, sql.Named("term", req.ObjectSearch.Query))
+		return response{Objects: objects, MoreObjects: more}, err
+	case "lookup-object":
+		objects, err := lookupObject(ctx, db, req.Source.Engine, req.Object)
+		return response{Objects: objects}, err
 	case "objects":
 		objects, more, err := sqlServerObjects(ctx, db)
 		return response{Objects: objects, MoreObjects: more}, err
@@ -66,7 +78,10 @@ func dispatchSQLServerRead(ctx context.Context, db queryer, req *request) (respo
 func sqlServerObjects(ctx context.Context, db queryer) ([]object, bool, error) {
 	statement := fmt.Sprintf(`SELECT TOP (%d) s.name,o.name,CASE WHEN o.type='V' THEN 'view' ELSE 'table' END`, objectLimit+1) +
 		sqlServerRelationJoin + sqlServerUserRelations + sqlServerReadableRelation + ` ORDER BY CONVERT(varbinary(256),s.name),CONVERT(varbinary(256),o.name),o.object_id`
-	rows, err := db.QueryContext(ctx, statement)
+	return sqlServerObjectRows(ctx, db, statement, objectLimit)
+}
+func sqlServerObjectRows(ctx context.Context, db queryer, statement string, limit int, args ...any) ([]object, bool, error) {
+	rows, err := db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -74,7 +89,7 @@ func sqlServerObjects(ctx context.Context, db queryer) ([]object, bool, error) {
 	objects := make([]object, 0)
 	more := false
 	for rows.Next() {
-		if len(objects) == objectLimit {
+		if len(objects) == limit {
 			more = true
 			break
 		}

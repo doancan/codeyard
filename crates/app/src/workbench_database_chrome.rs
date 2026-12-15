@@ -94,16 +94,18 @@ impl DatabasePage {
             }
             ToolbarAction::SavePostgres => !self.postgres.can_save(),
             ToolbarAction::DisconnectPostgres => !self.postgres.connected() || self.postgres.navigation_blocked(),
-            ToolbarAction::Structure => {
-                self.choosing_file || self.structure_loading() || self.tabs.active().is_some_and(|tab| self.sqlite_edit_tab_blocked(tab.id))
-            }
+            ToolbarAction::Structure => !self.can_toggle_sqlite_structure(cx),
             ToolbarAction::EditData => self.busy || self.choosing_file || self.saved_query_picker_open() || self.sqlite_edit_target().is_none(),
             ToolbarAction::RefreshData => self.busy || self.choosing_file || self.tabs.active().is_none_or(|tab| self.sqlite_edit_tab_blocked(tab.id)),
             ToolbarAction::RefreshSchema => !self.can_refresh_database_schema(cx),
             ToolbarAction::CopyDefinition => self.active_definition().is_none(),
             ToolbarAction::ExportRemote => !self.can_export_postgres(cx),
             ToolbarAction::ImportRemote => !self.can_start_postgres_import(cx),
+            ToolbarAction::TransferSqlite => !self.can_start_sqlite_transfer(cx),
             ToolbarAction::ImportLocal => !self.can_start_sqlite_import(cx),
+            ToolbarAction::CheckSql => {
+                !self.sqlite_sql_available(cx) || self.catalog.is_none() || self.active_sql().is_none_or(|field| field.read(cx).text().trim().is_empty())
+            }
             ToolbarAction::CancelServerQuery => !self.postgres.can_cancel(),
             ToolbarAction::CompareData => !self.can_compare_remote_data(cx),
             ToolbarAction::DesignTable => !self.can_design_table(cx),
@@ -182,6 +184,7 @@ impl DatabasePage {
             ToolbarAction::RunScript => ("sqlite-run-script", t("Run script")),
             ToolbarAction::Explain => ("sqlite-explain", sql_scope::explain_label(self.active_sql().map(|field| field.read(cx)))),
             ToolbarAction::Format => ("sqlite-format", t("Format SQL")),
+            ToolbarAction::CheckSql => ("sqlite-check-sql", t("Check SQL")),
             ToolbarAction::History => ("sqlite-history", t("SQL history…")),
             ToolbarAction::SavedQueries => ("database-saved-queries", t("Saved queries…")),
             ToolbarAction::CompareSchemas if self.can_compare_remote_data(cx) => ("database-compare-schemas", t("Compare…")),
@@ -215,6 +218,7 @@ impl DatabasePage {
             ToolbarAction::Export => ("sqlite-export", t("Export…")),
             ToolbarAction::ExportRemote => ("postgres-export", t("Export…")),
             ToolbarAction::ImportRemote => ("postgres-import", t("Import…")),
+            ToolbarAction::TransferSqlite => ("postgres-transfer-sqlite", t("Transfer from SQLite…")),
             ToolbarAction::ImportLocal => ("sqlite-import", t("Import…")),
             ToolbarAction::Cancel if self.sqlite_import_work.is_some() => ("sqlite-cancel-import", t("Cancel import")),
             ToolbarAction::Cancel => (
@@ -247,7 +251,13 @@ impl DatabasePage {
         if !disabled {
             semantic = semantic.on_entity(cx.entity().downgrade(), move |page, window, cx| action.activate(page, window, cx));
         }
+        let row_inspector_open = self.tabs.active().and_then(|tab| tab.state.displayed_output()).is_some_and(|output| output.row_inspector.is_some());
+        if matches!(action, ToolbarAction::InspectRow) {
+            semantic = semantic.expanded(row_inspector_open);
+        }
         let icon = match action {
+            ToolbarAction::Inspect if row_inspector_open => Some("eye"),
+            ToolbarAction::InspectRow if row_inspector_open => Some("panel-right"),
             ToolbarAction::NewConnectionForm => Some("plus"),
             ToolbarAction::Notebook => Some("book-open"),
             ToolbarAction::SchemaDiagram => Some("list-tree"),
@@ -266,7 +276,8 @@ impl DatabasePage {
         let icon = if connection_menu { Some("ellipsis") } else { icon };
         let object_finder = matches!(action, ToolbarAction::OpenObject);
         let show_finder_label = object_finder && self.workspace_width.get().is_none_or(|width| width >= FINDER_LABEL_MIN_WIDTH);
-        let icon_only = icon.is_some() && !show_finder_label && !matches!(action, ToolbarAction::Filter | ToolbarAction::SearchRows);
+        let show_connection_label = matches!(action, ToolbarAction::NewConnectionForm) && self.catalog.is_none() && !self.postgres.connected();
+        let icon_only = icon.is_some() && !show_connection_label && !show_finder_label && !matches!(action, ToolbarAction::Filter | ToolbarAction::SearchRows);
         let primary = matches!(action, ToolbarAction::Run)
             && !disabled
             && self.tabs.active().and_then(|tab| tab.state.sql.as_ref()).is_none_or(|sql| sql.parameters.is_none());
@@ -325,7 +336,7 @@ impl DatabasePage {
                     .key_context("DatabaseToolbar")
                     .cursor_pointer()
                     .hover(|element| if primary { element.border_color(c(p.on_accent)) } else { element.bg(c(p.surface_hover)) })
-                    .when(matches!(action, ToolbarAction::Run | ToolbarAction::Explain), |element| {
+                    .when(matches!(action, ToolbarAction::Run | ToolbarAction::Explain | ToolbarAction::CheckSql), |element| {
                         // Keep the editor's caret and selection until the click captures the statement.
                         element.block_mouse_except_scroll().on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
                     })
@@ -403,7 +414,7 @@ impl DatabasePage {
             .flex_col()
             .min_h_0()
             .border_color(c(p.border))
-            .when_else(compact, |element| element.w_full().border_b_1(), |element| element.w(px(CATALOG_WIDTH)).h_full().border_r_1())
+            .when_else(compact, |element| element.w_full().border_b_1(), |element| desktop_catalog_width(element).h_full().border_r_1())
             .flex_none()
             .bg(c(p.surface))
             .when(!compact, |panel| {
@@ -421,6 +432,9 @@ impl DatabasePage {
                     ))
                     .child(self.filter.clone()),
             )
+            .when(self.catalog.as_ref().is_some_and(|catalog| catalog.more_relations), |panel| {
+                panel.child(div().px(px(8.)).text_color(c(p.text_muted)).child(t("Showing the first 1,000 tables and views.")))
+            })
             .when_else(
                 count == 0,
                 |element| element.child(catalog_empty("sqlite-catalog-empty", self.filter.read(cx).text(), p)),

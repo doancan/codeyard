@@ -24,6 +24,9 @@ const BACKUP_TIMEOUT: Duration = Duration::from_secs(305);
 const BACKUP_NO_TOOLS_EXIT: i32 = 21;
 const BACKUP_TOO_LARGE_EXIT: i32 = 22;
 const BACKUP_UNSUPPORTED_EXIT: i32 = 23;
+const BACKUP_VERIFICATION_EXIT: i32 = 25;
+const BACKUP_SETUP_EXIT: i32 = 26;
+const BACKUP_TIMEOUT_EXIT: i32 = 27;
 const EXPORT_TIME_ZONE_EXIT: i32 = 24;
 const MAX_FRAME: usize = 65_536;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
@@ -199,6 +202,9 @@ fn run_with_export_driver(
                     Some(BACKUP_NO_TOOLS_EXIT) => Err(ProbeError::BackupToolsUnavailable),
                     Some(BACKUP_TOO_LARGE_EXIT) => Err(ProbeError::BackupTooLarge),
                     Some(BACKUP_UNSUPPORTED_EXIT) => Err(ProbeError::BackupUnsupported),
+                    Some(BACKUP_VERIFICATION_EXIT) => Err(ProbeError::BackupVerificationFailed),
+                    Some(BACKUP_SETUP_EXIT) => Err(ProbeError::BackupSetupFailed),
+                    Some(BACKUP_TIMEOUT_EXIT) => Err(ProbeError::TimedOut),
                     _ => Err(ProbeError::DriverFailed),
                 }
             } else {
@@ -652,6 +658,9 @@ exit 1
             (21, ProbeError::BackupToolsUnavailable),
             (22, ProbeError::BackupTooLarge),
             (23, ProbeError::BackupUnsupported),
+            (25, ProbeError::BackupVerificationFailed),
+            (26, ProbeError::BackupSetupFailed),
+            (27, ProbeError::TimedOut),
             (1, ProbeError::DriverFailed),
             (0, ProbeError::InvalidResponse),
         ] {

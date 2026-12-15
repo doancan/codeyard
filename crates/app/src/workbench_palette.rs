@@ -103,6 +103,15 @@ impl Workbench {
             Command::action("Projects: Move Project Down", MoveProjectDown),
             Command::action("Projects: Notify When Waiting…", ProjectNotifyWhenWaiting),
             Command::action("Projects: Focus Project List", FocusProjectList),
+            Command::action("Projects: Toggle Icons Only", ToggleProjectIcons),
+            Command::action("Projects: Detailed View", DetailedProjectList),
+            Command::action("Projects: Compact View", CompactProjectList),
+            Command::action("Projects: Customize Host…", CustomizeHost),
+            Command::action("Projects: Customize Project…", CustomizeProject),
+            Command::action("Projects: Reopen Closed Project", ReopenClosedProject),
+            Command::action("Projects: Toggle Project Pin", ToggleProjectPin),
+            Command::action("Projects: Search Projects…", SearchProjects),
+            Command::action("Projects: Close Projects on This Host…", CloseHostProjects),
             // Both labels are keys of the tables on every system (`tr` marks them), whichever one this system shows.
             Command::action(
                 if cfg!(target_os = "macos") {

@@ -11,6 +11,7 @@ use crate::input::{FieldEvent, TextField};
 #[derive(Clone, Debug)]
 pub(in crate::workbench) enum FolderPick {
     Rename(u64),
+    Appearance(super::project_folders::Target, super::rail_appearance::Change),
     Delete(u64),
     MoveUp(u64),
     MoveDown(u64),
@@ -261,6 +262,7 @@ impl Workbench {
     pub(in crate::workbench) fn rail_folder_pick(&mut self, pick: FolderPick, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.rail_key_here(cx);
         match pick {
+            FolderPick::Appearance(target, change) => self.change_appearance(target, change, window, cx),
             FolderPick::Rename(id) => self.ask_folder_name(Some(id), None, window, cx),
             FolderPick::Delete(id) => self.delete_group(id, cx),
             FolderPick::MoveUp(id) => drop(self.edit_folders(cx, |f| f.move_folder(id, -1))),
@@ -306,6 +308,9 @@ impl Workbench {
     /// (one that cleans to nothing keeps the old); Escape keeps the old.
     pub(in crate::workbench) fn start_folder_rename(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, name)) = self.rail_folders(cx).into_iter().find(|(f, _)| *f == id) else { return };
+        if cx.global::<ProjectsOpen>().layout.icons {
+            self.toggle_project_icons(&ToggleProjectIcons, window, cx);
+        }
         let field = cx.new(|cx| {
             let mut field = TextField::new(t("Name of the group"), cx);
             field.set_text(&name, cx);

@@ -762,8 +762,11 @@ func (e *engine) finish(c *container, code int) {
 	if err := e.updatePeerHosts(c); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
-	if err := e.save(c); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	autoRemove := c.Spec.HostConfig.AutoRemove && !c.restarting
+	if !autoRemove {
+		if err := e.save(c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
 	}
 	if wasStarted {
 		e.workloadResourceEvents(c, false)
@@ -790,9 +793,15 @@ func (e *engine) finish(c *container, code int) {
 	}
 	close(c.changed)
 	c.changed = make(chan struct{})
-	if c.Spec.HostConfig.AutoRemove && !c.restarting {
+	if autoRemove {
 		if err := e.remove(c, true); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			// Persist the exit if removal left the container in the store.
+			if e.containers[c.ID] == c {
+				if err := e.save(c); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			}
 		}
 	}
 }

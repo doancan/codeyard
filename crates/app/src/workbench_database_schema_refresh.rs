@@ -103,7 +103,7 @@ impl DatabasePage {
     }
 
     fn apply_sqlite_schema_refresh(&mut self, catalog: database::CatalogRefresh, window: &mut Window, cx: &mut Context<Self>) {
-        let database::CatalogRefresh { relations, completion, completion_complete } = catalog;
+        let database::CatalogRefresh { relations, more_relations, completion, completion_complete } = catalog;
         let active_structure = self.tabs.active().filter(|tab| tab.state.structure.visible()).map(|tab| tab.id);
         let tab_count = self.tabs.tabs().len();
         let open = self
@@ -116,7 +116,7 @@ impl DatabasePage {
             })
             .collect::<Vec<_>>();
         for (id, relation) in open {
-            if !relations.contains(&relation) {
+            if !more_relations && !relations.contains(&relation) {
                 self.tabs.close(id);
             } else if let Some(tab) = self.tabs.get_mut(id) {
                 if completion_complete && let Some(entry) = completion.iter().find(|entry| entry.name == relation.name) {
@@ -132,6 +132,7 @@ impl DatabasePage {
         self.catalog_revision = self.catalog_revision.wrapping_add(1);
         if let Some(catalog) = &mut self.catalog {
             catalog.relations = relations;
+            catalog.more_relations = more_relations;
         }
         self.set_completion_catalog(completion.into(), cx);
         self.filter_relations(cx);

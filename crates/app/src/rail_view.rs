@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use super::project_folders::{Folder, Folders, Row};
 use super::rail_drag::{DropCtx, RailDrag, drag_source};
-use super::rail_menu::{RailItem, more_menu, plus_menu, walk_items};
+use super::rail_menu::{RailItem, more_menu, on_host_label, plus_menu, walk_items};
 use super::*;
-use crate::a11y_controls::{Control, button_on, control};
+use crate::a11y_controls::{Control, button_on, control, press_on};
 
 /// The list's width: room for a project name next to its status.
 pub(super) const RAIL_W: f32 = 200.;
@@ -96,6 +96,9 @@ pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
 /// state · a shortcut.
 pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) -> String {
     let mut lines: Vec<String> = vec![project.name.clone()];
+    if let Some(tech) = project.technology {
+        lines.push(tech.name.to_owned());
+    }
     lines.push(match &project.link {
         Some(Link::Connecting) => t("Connecting…").to_string(),
         // "Connection lost: …" says it already (in the language it was said in); anything else (a connection that never came up)
@@ -111,6 +114,9 @@ pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) 
             0 => branch.clone(),
             n => format!("{branch} · {}", tf("{} changes", &[&n])),
         });
+    }
+    if !project.sync.is_empty() {
+        lines.push(project.sync.clone());
     }
     if let Some((_, path)) = &project.key {
         lines.push(match &project.host {
@@ -134,6 +140,16 @@ pub(super) fn row_label(project: &Project, hint: Option<&str>, current: bool) ->
     };
     let mut parts = vec![project.name.clone()];
     parts.extend(hint.map(str::to_string));
+    parts.extend(project.technology.map(|tech| tech.name.to_string()));
+    if let Some(branch) = &project.branch {
+        parts.push(branch.clone());
+        if project.changes > 0 {
+            parts.push(tf("{} changes", &[&project.changes]));
+        }
+        if !project.sync.is_empty() {
+            parts.push(project.sync.clone());
+        }
+    }
     parts.push(state);
     if current {
         parts.push(t("current project").to_string());
@@ -160,14 +176,31 @@ pub(super) fn ring_color(p: &Palette) -> u32 {
     (0..=10).map(|step| ui::mix(p.focus_ring, p.text, step as f32 / 10.)).find(|ring| reads(*ring)).unwrap_or(p.text)
 }
 
+fn row_height(project: &Project, layout: rail_layout::Layout) -> f32 {
+    if layout.icons {
+        36.
+    } else if !layout.detailed() {
+        24.
+    } else if project.branch.is_some() {
+        44.
+    } else {
+        ROW_H
+    }
+}
+
+/// This stripe sits in the gutter, outside the row's own status and focus indicators.
+fn host_stripe(color: u32) -> gpui::Div {
+    div().absolute().left(px(-4.)).top_0().bottom_0().w(px(2.)).bg(c(color))
+}
+
 /// Where line `at` of `lines` is drawn in the list, as the list lays them out: its top (from the list's top) and its height.
-fn line_box(lines: &[Drawn], at: usize) -> (f32, f32) {
+fn line_box(lines: &[Drawn], projects: &[Project], at: usize, layout: rail_layout::Layout) -> (f32, f32) {
     let mut top = theme::SPACE[2];
     for (ix, line) in lines.iter().enumerate() {
         let (margin, height) = match line {
             Drawn::Folder(_) | Drawn::Host(..) => (if ix == 0 { 0. } else { theme::SPACE[4] }, GROUP_H),
             Drawn::Hint(_) => (theme::SPACE[1], ROW_H - 4.),
-            Drawn::Row(_) => (0., ROW_H),
+            Drawn::Row(row) => (0., row_height(&projects[*row], layout)),
         };
         if ix == at {
             return (top + margin, height);
@@ -337,13 +370,16 @@ impl Workbench {
             // Its place among the lines drawn (the hints are not walked).
             lines.iter().enumerate().filter(|(_, l)| !matches!(l, Drawn::Hint(_))).nth(walked).map(|(at, _)| at)
         });
-        let ring_box = ring_at.map(|at| line_box(&lines, at));
+        let layout = cx.global::<ProjectsOpen>().layout;
+        let ring_box = ring_at.map(|at| line_box(&lines, &projects, at, layout));
+        let mut stripe = None;
         let mut rows = Vec::with_capacity(projects.len() + 5);
         // A running row's sign is drawn: the list draws again at its next step.
         let mut turning = false;
         for (at, line) in lines.into_iter().enumerate() {
             let (element, item, label, expanded) = match line {
                 Drawn::Folder(id) => {
+                    stripe = None;
                     let Some(folder) = folders.folder(id) else { continue };
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder == Some(id)).collect();
                     let mut header = Self::drop_target(self.rail_folder(folder, &members, at == 0, p, cx), Row::Folder(id), false, &drops, p, cx);
@@ -354,21 +390,18 @@ impl Workbench {
                     (header, RailItem::Folder(id), folder.name.clone(), Some(!folder.folded))
                 }
                 Drawn::Hint(id) => {
-                    rows.push(Self::drop_target(Self::rail_folder_hint(id, p), Row::Folder(id), true, &drops, p, cx).into_any_element());
+                    rows.push(Self::drop_target(Self::rail_folder_hint(id, layout.icons, p), Row::Folder(id), true, &drops, p, cx).into_any_element());
                     continue;
                 }
                 Drawn::Host(host, _) => {
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
                     let folded = folders.host_folded(&host);
-                    let label = host.clone().unwrap_or_else(|| t("This computer").to_string());
-                    let header = Self::drop_target(
-                        Self::rail_group(&host, &members, folded, at == 0, self.menu.is_none(), p, cx),
-                        Row::Host(host.clone()),
-                        false,
-                        &drops,
-                        p,
-                        cx,
-                    );
+                    let summary = host.as_deref().map(|h| super::rail_appearance::host_summary(h, &members, &folders, p));
+                    stripe = summary.as_ref().map(|s| s.stripe);
+                    let label = summary.as_ref().map(|s| s.description.clone()).unwrap_or_else(|| t("This computer").to_string());
+                    let group = Self::rail_group(&host, &members, summary, folded, at == 0, self.menu.is_none(), p, cx)
+                        .when_some(stripe, |d, color| d.child(host_stripe(color).debug_selector(|| "rail-host-stripe".into())));
+                    let header = Self::drop_target(group, Row::Host(host.clone()), false, &drops, p, cx);
                     (header, RailItem::Host(host), label, Some(!folded))
                 }
                 Drawn::Row(ix) => {
@@ -377,7 +410,7 @@ impl Workbench {
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
                     let detail = row_detail_shown(q, &projects);
                     let hints: Vec<String> = detail.clone().into_iter().chain(q.twin.clone()).collect();
-                    let mut row = self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx);
+                    let mut row = self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color)));
                     let label = row_label(q, (!hints.is_empty()).then(|| hints.join(", ")).as_deref(), q.id == me);
                     // A window without a folder has no place of its own to move to.
                     if let Some(key) = &q.key {
@@ -395,8 +428,9 @@ impl Workbench {
             self.turn_rail_spinners(cx);
         }
         list = list.relative().children(rows).children(ring_box.map(|(top, height)| focus_ring(top, height, p)));
+        let drop_color = p.surface_active;
         let header = self.rail_header(p, cx);
-        let sash = self.rail_sash(p, cx);
+        let sash = (!layout.icons).then(|| self.rail_sash(p, cx));
         Some(
             div()
                 .id("project-rail")
@@ -410,9 +444,14 @@ impl Workbench {
                 .bg(c(p.surface))
                 .border_l_1()
                 .border_color(c(p.border))
+                .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(c(drop_color)))
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    cx.stop_propagation();
+                    this.rail_drop_paths(paths.paths(), window, cx);
+                }))
                 .child(header)
                 .child(list)
-                .child(sash)
+                .children(sash)
                 .into_any_element(),
         )
     }
@@ -434,31 +473,47 @@ impl Workbench {
         }));
     }
 
-    /// The list's header: its name, New Folder, "+" (open a folder, connect to a host, clone a repository) and "…" (the
-    /// notifications, reopen the last projects, fold or unfold every group).
+    /// The header actions form a vertical toolbar when only icons are visible.
     fn rail_header(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui::Div {
         let button =
             |id: &'static str, glyph: &'static str, label: &'static str| ui::icon_button(id, glyph, label, p).debug_selector(move || id.into()).relative();
+        let state = cx.global::<ProjectsOpen>();
+        let icons = state.layout.icons;
+        let show_title = state.width() >= 192.;
+        let (chevron, label) = if icons { ("chevron-left", t("Expand Projects")) } else { ("chevron-right", t("Collapse Projects")) };
         div()
             .debug_selector(|| "project-rail-header".into())
             .flex_none()
-            .h(px(HEADER_H))
             .flex()
             .items_center()
             .gap(px(theme::SPACE[1]))
-            .pl(px(theme::SPACE[4]))
-            .pr(px(theme::SPACE[2]))
+            .when(icons, |d| d.flex_col().py(px(6.)).border_b_1().border_color(c(p.border)))
+            .when(!icons, |d| d.h(px(HEADER_H)).px(px(theme::SPACE[2])).justify_between())
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(px(text::XS.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(c(p.text_muted))
-                    .child(t("Projects")),
+                button("project-rail-collapse", chevron, label)
+                    .child(button_on(cx, t(SURFACE), "collapse-projects".into(), label, |this, w, cx| this.toggle_project_icons(&ToggleProjectIcons, w, cx)))
+                    .on_click(cx.listener(|this, _, w, cx| this.toggle_project_icons(&ToggleProjectIcons, w, cx))),
+            )
+            .when(show_title, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(px(text::XS.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(c(p.text_muted))
+                        .child(t("Projects")),
+                )
+            })
+            .child(
+                button("project-rail-search", "search", t("Search projects…"))
+                    .child(button_on(cx, t(SURFACE), "search-projects".into(), t("Search projects…"), |this, w, cx| {
+                        this.search_projects(&SearchProjects, w, cx)
+                    }))
+                    .on_click(cx.listener(|this, _, w, cx| this.search_projects(&SearchProjects, w, cx))),
             )
             .child(
                 button("project-rail-new-folder", "list-plus", t("New Group…"))
@@ -487,7 +542,7 @@ impl Workbench {
             let recents = !self.recent_lines(window, cx).is_empty();
             plus_menu(self.host_alias().as_deref(), recents)
         } else {
-            more_menu()
+            more_menu(cx.global::<ProjectsOpen>().layout)
         };
         self.show_rail_menu(menu, RailItem::Header, at, window, cx);
     }
@@ -548,23 +603,51 @@ impl Workbench {
     fn rail_group(
         host: &Option<String>,
         members: &[&Project],
+        summary: Option<super::rail_appearance::HostSummary>,
         is_folded: bool,
         first: bool,
         tips: bool,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let label: SharedString = match host {
-            None => t("This computer").into(),
-            Some(h) => h.clone().into(),
-        };
+        let label = summary.as_ref().map_or_else(|| t("This computer").to_string(), |s| s.label.clone());
+        let tip: SharedString = header_tip(summary.as_ref().map_or(&label, |s| &s.description), is_folded, false).into();
         let key = host.clone();
-        let tip: SharedString = header_tip(&label, is_folded, false).into();
+        let icons = cx.global::<ProjectsOpen>().layout.icons;
+        let tint = summary.as_ref().map_or(p.text_muted, |s| s.tint);
+        let latency = summary.as_ref().and_then(|s| s.latency.clone()).filter(|_| cx.global::<ProjectsOpen>().width() >= 195.);
         // By its host, so it keeps its place in the element tree (and its hover) when the groups are reordered.
         let id = match host {
             None => "rail-group-host".to_string(),
             Some(alias) => format!("rail-group-host-{alias}"),
         };
+        let connected = host.as_deref().filter(|_| !icons && members.iter().any(|p| p.link.is_none()));
+        let host_button = |alias: &str, key: &str, label: String, glyph: &'static str, command: super::rail_menu::RailCmd| {
+            let item = RailItem::Host(Some(alias.to_owned()));
+            let action = Control::button(t(SURFACE), format!("{key}-host-{alias}"), label.clone(), |_, _| {}).child_of(&item.control_key());
+            let id = format!("rail-host-{key}-{alias}");
+            let button = div()
+                .id(gpui::ElementId::Name(id.clone().into()))
+                .debug_selector(move || id.clone())
+                .size(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::radius::SM))
+                .hover(|d| d.bg(c(p.surface_active)))
+                .child(ui::icon(glyph, 14., p.text_muted))
+                .when(tips, |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(label.clone().into())).into()));
+            press_on(button, action, cx, move |this, window, cx| {
+                cx.stop_propagation();
+                let projects = this.rail_projects(window, cx);
+                this.rail_host_action(&item, &projects, command, window, cx);
+            })
+        };
+        let terminal = connected
+            .filter(|_| cx.global::<ProjectsOpen>().width() >= 240.)
+            .map(|alias| host_button(alias, "terminal", t("New Terminal").into(), "terminal", super::rail_menu::RailCmd::HostTerminal));
+        let add = connected.map(|alias| host_button(alias, "add", on_host_label(alias), "plus", super::rail_menu::RailCmd::OpenFolderOnHost));
         div()
             .id(gpui::ElementId::Name(id.clone().into()))
             .debug_selector(move || id.clone())
@@ -573,12 +656,20 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[2]))
             .mx(px(GUTTER))
-            .pl(px(theme::SPACE[5]))
-            .pr(px(theme::SPACE[2]))
+            .when(!icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[2])))
+            .when(icons, |d| d.justify_center().gap(px(2.)))
             .map(|d| header_frame(d, first, is_folded, members, p))
-            .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, 11., p.text_muted))
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-            .child(header_count(members, p))
+            .when_some(summary, |d, s| {
+                d.child(div().flex_none().size(px(7.)).rounded(px(4.)).bg(c(s.status)).when(icons, |dot| dot.absolute().right_0().top(px(1.))))
+            })
+            .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, if icons { 14. } else { 11. }, tint))
+            .when(!icons, |d| {
+                d.child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(c(tint)).child(label))
+                    .when_some(latency, |d, ms| d.child(tabular(div().flex_none()).text_size(px(text::XXS.0)).child(ms)))
+                    .child(header_count(members, p))
+            })
+            .children(terminal)
+            .children(add)
             // None over an open menu (it opens from here).
             .when(tips, |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -591,6 +682,7 @@ impl Workbench {
     /// The header of a folder of the person's with its open projects (`members`): a click folds it (and never switches), a double
     /// click renames it there.
     fn rail_folder(&self, folder: &Folder, members: &[&Project], first: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let icons = cx.global::<ProjectsOpen>().layout.icons;
         let id = folder.id;
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
         let tip: SharedString = header_tip(&folder.name, folder.folded, true).into();
@@ -603,15 +695,17 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[2]))
             .mx(px(GUTTER))
-            .pl(px(theme::SPACE[5]))
-            .pr(px(theme::SPACE[2]))
+            .when(!icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[2])))
+            .when(icons, |d| d.justify_center().gap(px(2.)))
             .map(|d| header_frame(d, first, folder.folded, members, p))
-            .child(ui::icon("list", 11., p.text_muted))
-            .child(match renaming {
-                Some(field) => name.text_size(px(text::XS.0)).font_weight(gpui::FontWeight::NORMAL).text_color(c(p.text)).child(field),
-                None => name.child(folder.name.clone()),
+            .child(ui::icon("list", if icons { 14. } else { 11. }, p.text_muted))
+            .when(!icons, |d| {
+                d.child(match renaming {
+                    Some(field) => name.text_size(px(text::XS.0)).font_weight(gpui::FontWeight::NORMAL).text_color(c(p.text)).child(field),
+                    None => name.child(folder.name.clone()),
+                })
+                .child(header_count(members, p))
             })
-            .child(header_count(members, p))
             // None over an open menu (it opens from here).
             .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -635,7 +729,7 @@ impl Workbench {
     }
 
     /// Where the projects of a folder would be while none of them is open.
-    fn rail_folder_hint(id: u64, p: &Palette) -> gpui::Div {
+    fn rail_folder_hint(id: u64, icons: bool, p: &Palette) -> gpui::Div {
         div()
             .debug_selector(move || format!("rail-folder-hint-{id}"))
             .relative()
@@ -655,7 +749,8 @@ impl Workbench {
             .text_color(c(p.text_muted))
             .overflow_hidden()
             // Cut short on a narrow list (Turkish says it at length), never past the list's edge.
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(t("Drag projects here")))
+            .when(icons, |d| d.justify_center().child(ui::icon("plus", 12., p.text_muted)))
+            .when(!icons, |d| d.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(t("Drag projects here"))))
     }
 
     /// One project: its status pill, its glyph, its name and the right slot. Under the pointer or the keyboard's
@@ -674,6 +769,9 @@ impl Workbench {
         let project = &projects[ix];
         let id = project.id;
         let status = project.status;
+        let layout = cx.global::<ProjectsOpen>().layout;
+        let height = row_height(project, layout);
+        let pinned = cx.global::<ProjectsOpen>().folders.is_pinned(project.key.as_ref());
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|sign| match sign {
             RowSign::Icon(g) => ui::icon(g, 12., color).into_any_element(),
@@ -681,8 +779,39 @@ impl Workbench {
                 div().debug_selector(move || format!("rail-running-{}", id.as_u64())).child(ui::activity_spinner(RUNNING_SIZE, color, cx)).into_any_element()
             }
         });
-        let badge = div().size(px(14.)).flex_none().flex().items_center().justify_center().children(glyph);
-        let closing = right_slot(project, ring || self.chrome.rail.hovered == Some(id)) == RightSlot::Close;
+        let decoration =
+            project.key.as_ref().map(|key| cx.global::<ProjectsOpen>().folders.decoration(&project_folders::Target::Project(key.clone()))).unwrap_or_default();
+        let custom = decoration.tint != project_folders::Tint::Default;
+        let size = if layout.icons { 20. } else { 15. };
+        let tint = if custom { decoration.tint.color(p) } else { p.accent };
+        let identity = || {
+            if let Some(mark) = decoration.mark {
+                return ui::icon(mark.icon(), size, tint).into_any_element();
+            }
+            if let Some(tech) = project.technology.filter(|_| crate::icon_theme::current() != crate::icon_theme::IconTheme::None) {
+                return div()
+                    .debug_selector(move || format!("rail-tech-{}", id.as_u64()))
+                    .child(crate::icon_theme::file_icon_el(tech.icon_file, size, p))
+                    .into_any_element();
+            }
+            if layout.icons {
+                let letter = project.name.chars().next().unwrap_or('?').to_uppercase().to_string();
+                return div()
+                    .text_size(px(text::LG.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(c(if custom { tint } else { p.text }))
+                    .child(letter)
+                    .into_any_element();
+            }
+            ui::icon("folder", 14., if custom { tint } else { p.text_muted }).into_any_element()
+        };
+        let badge = div().size(px(size)).flex_none().flex().items_center().justify_center();
+        let badge = if layout.icons {
+            badge.child(identity()).when_some(glyph, |d, sign| d.child(div().absolute().bottom_0().right_0().rounded(px(7.)).bg(c(p.surface)).child(sign)))
+        } else {
+            badge.child(glyph.unwrap_or_else(identity))
+        };
+        let closing = !layout.icons && right_slot(project, ring || self.chrome.rail.hovered == Some(id)) == RightSlot::Close;
         let slot = match right_slot(project, false) {
             RightSlot::Muted => Some(ui::icon("bell-off", 12., p.text_muted).into_any_element()),
             RightSlot::Twin(twin) => Some(
@@ -705,7 +834,7 @@ impl Workbench {
                 .debug_selector(move || format!("rail-close-{}", id.as_u64()))
                 .absolute()
                 .right(px(theme::SPACE[3] - (CLOSE_HIT - 16.) / 2.))
-                .top(px((ROW_H - CLOSE_HIT) / 2.))
+                .top(px((height - CLOSE_HIT) / 2.))
                 .size(px(CLOSE_HIT))
                 .child(control(
                     Control::button(t(SURFACE), format!("row-{}-close", id.as_u64()), t("Close Project"), |_, _| {})
@@ -734,9 +863,9 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[3]))
             .mx(px(GUTTER))
-            .pl(px(theme::SPACE[5]))
-            .pr(px(theme::SPACE[3]))
-            .h(px(ROW_H))
+            .when(layout.icons, |d| d.justify_center())
+            .when(!layout.icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[3])))
+            .h(px(height))
             .rounded(px(theme::radius::MD))
             .cursor_pointer()
             .text_size(px(text::SM.0))
@@ -752,48 +881,82 @@ impl Workbench {
             .when(current, |d| d.bg(c(p.surface_active)))
             .when(!current, |d| d.hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text))))
             .when_some(status_pill(status, project.link.as_ref(), p), |d, color| {
-                d.child(pill(ROW_H, color).debug_selector(move || format!("rail-pill-{}", id.as_u64())))
+                d.child(pill(height, color).debug_selector(move || format!("rail-pill-{}", id.as_u64())))
             })
             .child(badge)
-            .child(
-                div()
-                    .debug_selector(move || format!("rail-name-{}", id.as_u64()))
-                    .flex_1()
-                    .min_w(px(NAME_MIN))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(project.name.clone()),
-            )
-            // Shrinks before the name does, down to nothing on a narrow list (the tooltip says it too).
-            .when_some(detail, |d, detail| {
+            .when(pinned, |d| d.child(div().when(layout.icons, |star| star.absolute().top_0().left_0()).flex_none().child(ui::icon("star", 10., p.warning))))
+            .when(!layout.icons, |d| {
                 d.child(
                     div()
-                        .flex_shrink()
-                        .min_w_0()
-                        .max_w(px(72.))
+                        .debug_selector(move || format!("rail-name-{}", id.as_u64()))
+                        .flex_1()
+                        .min_w(px(if pinned { NAME_MIN - 16. } else { NAME_MIN }))
                         .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(text::XS.0))
-                        .text_color(c(p.text_muted))
-                        .child(detail),
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().when(custom, |d| d.text_color(c(decoration.tint.color(p)))).child(project.name.clone()))
+                        .when_some(project.branch.as_ref().filter(|_| layout.detailed()).cloned(), |d, branch| {
+                            let changes = project.changes;
+                            let sync = project.sync.clone();
+                            let tip = branch.clone();
+                            d.child(
+                                div()
+                                    .id(("rail-checkout", id.as_u64()))
+                                    .debug_selector(move || format!("rail-checkout-{}", id.as_u64()))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .min_w_0()
+                                    .h(px(17.))
+                                    .text_size(px(text::XS.0))
+                                    .font_weight(gpui::FontWeight::NORMAL)
+                                    .text_color(c(p.text_muted))
+                                    .child(ui::icon("git-branch", 11., p.text_muted))
+                                    .child(div().min_w_0().truncate().child(branch))
+                                    .when(changes > 0, |d| d.child(div().flex_none().text_color(c(p.warning)).child(format!("● {changes}"))))
+                                    .when(!sync.is_empty(), |d| d.child(div().flex_none().child(sync)))
+                                    .when(project.link.is_none(), |d| {
+                                        d.hover(|d| d.text_color(c(p.accent)))
+                                            .tooltip(move |_, cx| cx.new(|_| Tooltip(format!("{} · {}", tip, t("Checkout to…")).into())).into())
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                let projects = this.rail_projects(window, cx);
+                                                this.rail_host_action(&RailItem::Project(id), &projects, super::rail_menu::RailCmd::Checkout, window, cx);
+                                            }))
+                                    }),
+                            )
+                        }),
                 )
+                // Shrinks before the name does, down to nothing on a narrow list (the tooltip says it too).
+                .when_some(detail, |d, detail| {
+                    d.child(
+                        div()
+                            .flex_shrink()
+                            .min_w_0()
+                            .max_w(px(72.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(text::XS.0))
+                            .text_color(c(p.text_muted))
+                            .child(detail),
+                    )
+                })
+                // The right slot keeps its room whatever it shows, and the close button's under it.
+                .child(
+                    div()
+                        .flex_shrink()
+                        .min_w(px(CLOSE_HIT - (CLOSE_HIT - 16.) / 2.))
+                        .h(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .overflow_hidden()
+                        .when(closing, |d| d.invisible())
+                        .children(slot),
+                )
+                .children(close)
             })
-            // The right slot keeps its room whatever it shows, and the close button's under it.
-            .child(
-                div()
-                    .flex_shrink()
-                    .min_w(px(CLOSE_HIT - (CLOSE_HIT - 16.) / 2.))
-                    .h(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .overflow_hidden()
-                    .when(closing, |d| d.invisible())
-                    .children(slot),
-            )
-            .children(close)
             // Built when it shows, not at every frame; none over an open menu (the row's own opens from it).
             .when(self.menu.is_none(), |d| {
                 d.tooltip(move |_, cx| {

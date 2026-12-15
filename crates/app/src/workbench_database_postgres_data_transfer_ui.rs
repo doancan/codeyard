@@ -436,11 +436,8 @@ fn transfer_review(
     let deleted = plan.deleted();
     let inserts = tn("{} insert", "{} inserts", plan.inserted(), &[]);
     let updates = tn("{} update", "{} updates", plan.updated(), &[]);
-    let mut counts = format!("{inserts} · {updates}");
-    if deleted != 0 {
-        counts.push_str(" · ");
-        counts.push_str(&tn("{} delete", "{} deletes", deleted, &[]));
-    }
+    let deletes = tn("{} delete", "{} deletes", deleted, &[]);
+    let counts = format!("{inserts} · {updates} · {deletes}");
     div()
         .flex()
         .flex_col()
@@ -454,7 +451,13 @@ fn transfer_review(
                 .gap(px(5.))
                 .px(px(10.))
                 .pb(px(8.))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(counts))
+                .child(
+                    div()
+                        .relative()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(control(Control::text(t("Database Manager"), "postgres-transfer-counts", accesskit::Role::Status, &counts)))
+                        .child(counts),
+                )
                 .child(div().text_color(c(p.text_muted)).child(t("The target is updated only if all selected rows still match this comparison.")))
                 .when(deleted != 0, |summary| {
                     summary

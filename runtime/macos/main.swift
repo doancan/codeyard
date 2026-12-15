@@ -248,7 +248,7 @@ do {
     }
     if environment["CODEYARD_RUNTIME_DEFAULT_NAT"] == "1" { try archive.write(contentsOf: entry("codeyard-default-nat", Data())) }
     let projectPorts = environment["CODEYARD_RUNTIME_PROJECT_PORTS"]
-    let offline = (environment["CODEYARD_RUNTIME_NETWORK_NONE"] == "1" && projectPorts == nil) || shared
+    let offline = preparingTemplate || shared || (environment["CODEYARD_RUNTIME_NETWORK_NONE"] == "1" && projectPorts == nil)
     if offline { try archive.write(contentsOf: entry("codeyard-offline", Data())) }
     if let ports = projectPorts, let hosts = ProcessInfo.processInfo.environment["CODEYARD_RUNTIME_HOSTS"] {
         try archive.write(contentsOf: entry("codeyard-project-hosts", Data()))

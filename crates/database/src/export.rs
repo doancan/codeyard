@@ -107,7 +107,7 @@ fn export(
         validate_preview_sql(sql)?;
     }
     let deadline = Instant::now() + EXPORT_TIMEOUT;
-    let mut output = BoundedOutput { writer, cancellation, deadline, remaining: MAX_BYTES, exceeded: false };
+    let mut output = BoundedOutput::new(writer, cancellation, deadline, MAX_BYTES);
     let result = stream_source(path, source, format, &mut output);
     if cancellation.is_cancelled() {
         return Err(Error::Cancelled);
@@ -303,11 +303,11 @@ pub fn csv_requires_formula_escape(value: &str) -> bool {
             .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
 }
 
-fn json_scalar(writer: &mut dyn Write, value: &(impl serde::Serialize + ?Sized)) -> Result<(), Error> {
+pub(super) fn json_scalar(writer: &mut dyn Write, value: &(impl serde::Serialize + ?Sized)) -> Result<(), Error> {
     serde_json::to_writer(writer, value).map_err(|error| Error::ExportIo(io::Error::other(error)))
 }
 
-fn json_cell(writer: &mut dyn Write, cell: ValueRef<'_>) -> Result<(), Error> {
+pub(super) fn json_cell(writer: &mut dyn Write, cell: ValueRef<'_>) -> Result<(), Error> {
     match cell {
         ValueRef::Null => writer.write_all(b"null")?,
         ValueRef::Integer(number) => json_scalar(writer, &number)?,
@@ -327,7 +327,7 @@ fn json_cell(writer: &mut dyn Write, cell: ValueRef<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-struct BoundedOutput<'a> {
+pub(super) struct BoundedOutput<'a> {
     writer: &'a mut dyn Write,
     cancellation: &'a QueryCancellation,
     deadline: Instant,
@@ -335,7 +335,15 @@ struct BoundedOutput<'a> {
     exceeded: bool,
 }
 
-impl BoundedOutput<'_> {
+impl<'a> BoundedOutput<'a> {
+    pub(super) fn new(writer: &'a mut dyn Write, cancellation: &'a QueryCancellation, deadline: Instant, limit: usize) -> Self {
+        Self { writer, cancellation, deadline, remaining: limit, exceeded: false }
+    }
+
+    pub(super) fn exceeded(&self) -> bool {
+        self.exceeded
+    }
+
     fn check(&self) -> io::Result<()> {
         if self.cancellation.is_cancelled() {
             return Err(io::Error::other("The SQLite export was cancelled."));

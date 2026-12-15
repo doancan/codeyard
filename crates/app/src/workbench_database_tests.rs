@@ -922,7 +922,13 @@ fn native_sqlite_follows_a_composite_foreign_key_from_the_row_inspector(cx: &mut
     let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
     assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Heading && node.label() == Some("\"main\".\"parents\"")));
     assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some(r#"← "main"."children""#)));
-    click(cx, "database-schema-er-close");
+    click(cx, "database-schema-er-open-data");
+    page.read_with(cx, |page, _| {
+        assert!(page.schema_diagram.is_none());
+        let tab = page.tabs.active().unwrap();
+        assert!(matches!(&tab.kind, tabs::TabKind::Data(relation) if relation.name == "parents"));
+        assert_eq!(tab.state.output.as_ref().unwrap().snapshot.preview.rows.len(), 2);
+    });
 }
 
 #[gpui::test]
@@ -1198,8 +1204,8 @@ pub(super) fn exercise_dense_grid(cx: &mut gpui::VisualTestContext, engine: &str
             })
             .collect::<Vec<_>>()
     };
-    for width in [660., 1280.] {
-        cx.simulate_resize(gpui::size(px(width), px(780.)));
+    for (width, height) in [(660., 780.), (1280., 780.), (1920., 1080.), (3840., 2160.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
         cx.run_until_parked();
         let budget = (f32::from(viewport(cx).size.width) / COLUMN_WIDTH).ceil() as usize + 3;
         let left = materialized(cx, &first_row, 0);
@@ -1430,6 +1436,11 @@ fn native_database_completion_follows_the_selected_sqlite_schema(cx: &mut gpui::
         page.read_with(cx, |page, cx| page.active_sql().unwrap().read(cx).text().replace('"', ""))
     };
     assert_eq!(complete(cx, "SELECT * FROM inv", ""), "SELECT * FROM inventory");
+    let null_predicate = "SELECT * FROM inventory WHERE quantity=NULL";
+    assert_eq!(complete(cx, null_predicate, ""), "SELECT * FROM inventory WHERE quantity IS NULL");
+    page.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(crate::input::FieldUndo), cx));
+    cx.run_until_parked();
+    assert_eq!(page.read_with(cx, |page, cx| page.active_sql().unwrap().read(cx).text().to_owned()), null_predicate);
     assert_eq!(complete(cx, "SELECT i.quant", " FROM inventory AS i"), "SELECT i.quantity FROM inventory AS i");
     assert_eq!(complete(cx, "SELECT strf", ""), "SELECT STRFTIME(");
     assert_eq!(complete(cx, "SELECT strf", "lime('%Y', '2026-01-01')"), "SELECT STRFTIME('%Y', '2026-01-01')");
@@ -1566,7 +1577,15 @@ fn native_database_inspects_original_text_and_blob_through_row_and_column_positi
     click(cx, "sqlite-cell-0-0");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("sqlite-inspector").is_some());
+    for (width, height) in [(1920., 1080.), (3840., 2160.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        cx.run_until_parked();
+        let detail = cx.debug_bounds("sqlite-inspector").expect("cell details");
+        let grid = cx.debug_bounds("sqlite-grid-scroll").expect("table");
+        assert!(detail.size.height > px(220.) && detail.size.height <= px(420.));
+        assert!(grid.bottom() <= detail.top() && grid.size.height > detail.size.height);
+        eprintln!("{width}×{height}: cell detail height {:?}, table height {:?}", detail.size.height, grid.size.height);
+    }
     click(cx, "sqlite-inspector-copy");
     assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(text.as_str()));
 

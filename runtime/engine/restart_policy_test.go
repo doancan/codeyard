@@ -103,3 +103,22 @@ func TestWaitKeepsExitCodeAcrossManualRuns(t *testing.T) {
 		t.Fatalf("wait for first run: code=%d err=%v", result.StatusCode, err)
 	}
 }
+
+func TestFailedAutoRemovePersistsExit(t *testing.T) {
+	c := &container{ID: "job", Status: "running", done: make(chan struct{}), changed: make(chan struct{})}
+	c.Spec.HostConfig.AutoRemove = true
+	e := &engine{root: t.TempDir(), containers: map[string]*container{c.ID: c}}
+	if err := os.MkdirAll(e.path(c, ""), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// An active archive operation prevents removal.
+	c.archiveDone = make(chan struct{})
+	e.finish(c, 23)
+	restored := &engine{root: e.root, containers: map[string]*container{}}
+	if err := restored.load(); err != nil {
+		t.Fatal(err)
+	}
+	if job := restored.containers[c.ID]; job == nil || job.Status != "exited" || job.ExitCode != 23 {
+		t.Fatalf("unexpected restored container: %+v", job)
+	}
+}

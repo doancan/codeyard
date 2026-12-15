@@ -9,8 +9,8 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::ValueRef;
 use rusqlite::{Batch, Connection, OpenFlags};
 pub use sql_format::{
-    Engine as SqlDialect, MAX_SCRIPT_STATEMENTS, builtin_function_candidates, common_function_candidates, statement_at as sql_statement_at,
-    statement_spans as sql_statement_spans,
+    Engine as SqlDialect, MAX_SCRIPT_STATEMENTS, builtin_function_candidates, common_function_candidates, null_comparison_fix,
+    statement_at as sql_statement_at, statement_spans as sql_statement_spans,
 };
 
 /// Format a SQLite editor draft without executing it. Returns `None` when it is already formatted.
@@ -30,17 +30,19 @@ mod import_source;
 mod import_sqlite;
 mod inspection;
 mod parameters;
+mod postgres_snapshot;
 mod recovery;
 mod schema;
 mod script;
+mod statement_check;
 pub use browse::{
     BrowseFilter, BrowseRequest, BrowseSort, DEFAULT_RELATION_PAGE_SIZE, MAX_RELATION_FILTER_BYTES, MAX_RELATION_FILTERS, MAX_RELATION_PAGE,
     MAX_RELATION_SORTS, SortDirection, sqlite_inspectable_relation_page, sqlite_relation_page,
 };
 pub use cancel::QueryCancellation;
 pub use edits::{
-    EditCapabilities, EditColumn, EditError, EditValue, ReviewedEdits, ReviewedStatement, RowEdit, sqlite_apply_edits, sqlite_edit_capabilities,
-    sqlite_edit_capabilities_from_identity, sqlite_plan_edits, sqlite_plan_edits_from_identity,
+    ConflictRow, EditCapabilities, EditColumn, EditConflict, EditError, EditValue, ReviewedEdits, ReviewedStatement, RowEdit, sqlite_apply_edits,
+    sqlite_edit_capabilities, sqlite_edit_capabilities_from_identity, sqlite_plan_edits, sqlite_plan_edits_from_identity,
 };
 pub use export::{ExportFormat, ExportSource, ExportSummary, csv_requires_formula_escape, sqlite_export, sqlite_export_with_parameters};
 pub use file_identity::SqliteFileIdentity;
@@ -52,6 +54,7 @@ pub use import_sqlite::{
 use inspection::RetainedCells;
 pub use inspection::{ExactCell, InspectablePreview};
 pub use parameters::{SqlParameter, SqlReadMode, SqlReadOutcome, sqlite_read_with_parameters};
+pub use postgres_snapshot::{SqlitePostgresColumn, SqlitePostgresSnapshot, SqliteTransferIssue, sqlite_postgres_snapshot, sqlite_postgres_type};
 pub use recovery::{SqliteRecoveryError, sqlite_recovery_copy, sqlite_recovery_copy_from_identity};
 pub use rusqlite::ErrorCode as SqliteErrorCode;
 pub use schema::{
@@ -61,6 +64,7 @@ pub use schema::{
 pub use script::{
     SqlScriptOutcome, SqlScriptPreview, sqlite_inspectable_script_cancellable, sqlite_script_with_parameters, sqlite_script_with_parameters_and_started,
 };
+pub use statement_check::{SqliteStatementDiagnostic, sqlite_check_statement};
 
 const MAX_OBJECTS: u16 = 1_000;
 const MAX_COMPLETION_COLUMNS: usize = 4_096;
@@ -138,6 +142,7 @@ pub enum Error {
     RelationUnavailable,
     InvalidBrowse(&'static str),
     InvalidExport(&'static str),
+    InvalidTransfer(SqliteTransferIssue),
     ExportIo(std::io::Error),
     SchemaLimit,
     InvalidSchema(&'static str),
@@ -157,6 +162,7 @@ impl std::fmt::Display for Error {
             Self::RelationUnavailable => formatter.write_str("The SQLite table or view is no longer available."),
             Self::InvalidBrowse(message) => formatter.write_str(message),
             Self::InvalidExport(message) => formatter.write_str(message),
+            Self::InvalidTransfer(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::ExportIo(error) => error.fmt(formatter),
             Self::SchemaLimit => formatter.write_str("The SQLite schema exceeds the inventory limits."),
             Self::InvalidSchema(message) => formatter.write_str(message),
@@ -178,6 +184,7 @@ impl std::error::Error for Error {
             | Self::RelationUnavailable
             | Self::InvalidBrowse(_)
             | Self::InvalidExport(_)
+            | Self::InvalidTransfer(_)
             | Self::SchemaLimit
             | Self::InvalidSchema(_)
             | Self::TimedOut(_) => None,
@@ -217,10 +224,54 @@ impl From<rusqlite::Error> for Error {
 ///
 /// Returns an error for unreadable databases or catalogs above the object limit.
 pub fn sqlite_relations(path: &Path) -> Result<Vec<Relation>, Error> {
-    name_deadline(open_read_only(path).and_then(|connection| relations_on_connection(&connection, None)), QUERY_TIMEOUT)
+    let (relations, more) = sqlite_catalog_page(path)?;
+    if more { Err(Error::CatalogLimit) } else { Ok(relations) }
 }
 
-fn relations_on_connection(connection: &Connection, name_length_limit: Option<i64>) -> Result<Vec<Relation>, Error> {
+/// Read the first page of visible SQLite tables and views for the browser.
+pub fn sqlite_catalog_page(path: &Path) -> Result<(Vec<Relation>, bool), Error> {
+    name_deadline(open_read_only(path).and_then(|connection| sqlite_relation_page_on(&connection, None)), QUERY_TIMEOUT)
+}
+
+/// Look up one exact user relation in the main schema without scanning table rows.
+pub fn sqlite_lookup_relation(path: &Path, name: &str) -> Result<Option<Relation>, Error> {
+    use rusqlite::OptionalExtension;
+    let db = open_read_only(path)?;
+    Ok(db
+        .query_row(
+            "SELECT name,type FROM main.sqlite_schema WHERE name=?1 COLLATE BINARY AND type IN ('table','view') AND name NOT GLOB 'sqlite_*' LIMIT 1",
+            [name],
+            |row| Ok(Relation { name: row.get(0)?, kind: if row.get::<_, String>(1)? == "table" { RelationKind::Table } else { RelationKind::View } }),
+        )
+        .optional()?)
+}
+
+/// Search names across the main schema, returning up to 100 matching tables and views.
+/// The boolean indicates further matches. Wildcards in the search term are literal.
+///
+/// # Errors
+/// Rejects empty, oversized or NUL-containing terms and reports cancellation or SQLite errors.
+pub fn sqlite_search_relations(path: &Path, query: &str, cancel: &QueryCancellation) -> Result<(Vec<Relation>, bool), Error> {
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    if query.is_empty() || query.len() > 1024 || query.contains('\0') {
+        return Err(Error::InvalidBrowse("Object search requires 1 to 1,024 bytes without NUL characters."));
+    }
+    const PAGE: usize = 100;
+    let connection = open_read_only_with_cancel(path, Some(cancel))?;
+    let mut statement = connection.prepare(
+        "SELECT name,type FROM main.sqlite_schema
+         WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*'
+         AND instr(lower('main.' || name),lower(?1)) > 0
+         ORDER BY name COLLATE NOCASE, name LIMIT ?2",
+    )?;
+    let rows = statement.query(rusqlite::params![query, PAGE as i64 + 1])?;
+    let result = read_relation_page(rows, PAGE);
+    if cancel.is_cancelled() { Err(Error::Cancelled) } else { result }
+}
+
+fn sqlite_relation_page_on(connection: &Connection, name_length_limit: Option<i64>) -> Result<(Vec<Relation>, bool), Error> {
     let mut statement = connection.prepare(
         "SELECT name, type FROM main.sqlite_schema
          WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'
@@ -228,16 +279,19 @@ fn relations_on_connection(connection: &Connection, name_length_limit: Option<i6
          ORDER BY name COLLATE NOCASE, name
          LIMIT ?2",
     )?;
-    let mut rows = statement.query(rusqlite::params![name_length_limit, MAX_OBJECTS + 1])?;
+    read_relation_page(statement.query(rusqlite::params![name_length_limit, MAX_OBJECTS + 1])?, usize::from(MAX_OBJECTS))
+}
+
+fn read_relation_page(mut rows: rusqlite::Rows<'_>, limit: usize) -> Result<(Vec<Relation>, bool), Error> {
     let mut relations = Vec::new();
     while let Some(row) = rows.next()? {
-        if relations.len() == usize::from(MAX_OBJECTS) {
-            return Err(Error::CatalogLimit);
+        if relations.len() == limit {
+            return Ok((relations, true));
         }
         let kind = if row.get::<_, String>(1)? == "table" { RelationKind::Table } else { RelationKind::View };
         relations.push(Relation { name: row.get(0)?, kind });
     }
-    Ok(relations)
+    Ok((relations, false))
 }
 
 /// Read the main schema's table, view, and column names without reading table rows.
@@ -246,15 +300,16 @@ fn relations_on_connection(connection: &Connection, name_length_limit: Option<i6
 ///
 /// # Errors
 ///
-/// Returns an error for unreadable databases or catalogs above the relation limit.
+/// Returns an error for unreadable databases. Completion metadata is bounded.
 pub fn sqlite_completion_catalog(path: &Path) -> Result<Vec<CompletionRelation>, Error> {
     let mut connection = open_read_only(path)?;
-    let relations = relations_on_connection(&connection, Some(MAX_COMPLETION_IDENTIFIER_BYTES as i64))?;
+    let (relations, _) = sqlite_relation_page_on(&connection, Some(MAX_COMPLETION_IDENTIFIER_BYTES as i64))?;
     completion_on_connection(&mut connection, &relations).map(|(completion, _)| completion)
 }
 
 /// The relation tree and bounded SQL completion metadata from one read snapshot.
 pub struct CatalogRefresh {
+    pub more_relations: bool,
     pub relations: Vec<Relation>,
     pub completion: Vec<CompletionRelation>,
     pub completion_complete: bool,
@@ -264,7 +319,7 @@ pub struct CatalogRefresh {
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be read or its relation tree exceeds the catalog budget.
+/// Returns an error if the file cannot be read. Larger relation trees return the first catalog page.
 pub fn sqlite_relations_and_completion(path: &Path) -> Result<CatalogRefresh, Error> {
     let mut connection = open_read_only(path)?;
     // Keep the schema snapshot pinned until all PRAGMA table_xinfo reads finish.
@@ -274,9 +329,9 @@ pub fn sqlite_relations_and_completion(path: &Path) -> Result<CatalogRefresh, Er
         _ => authorize_read(context),
     }))?;
     connection.execute_batch("BEGIN")?;
-    let relations = relations_on_connection(&connection, None)?;
+    let (relations, more_relations) = sqlite_relation_page_on(&connection, None)?;
     let (completion, completion_complete) = completion_on_connection(&mut connection, &relations)?;
-    Ok(CatalogRefresh { relations, completion, completion_complete })
+    Ok(CatalogRefresh { relations, more_relations, completion, completion_complete: completion_complete && !more_relations })
 }
 
 fn completion_on_connection(connection: &mut Connection, relations: &[Relation]) -> Result<(Vec<CompletionRelation>, bool), Error> {
@@ -610,6 +665,30 @@ mod tests {
         let error = sqlite_relations(file.path()).unwrap_err();
         assert_eq!(error.sqlite_code(), Some(rusqlite::ErrorCode::NotADatabase));
         assert_eq!(Error::InvalidQuery.sqlite_code(), None);
+    }
+
+    #[test]
+    fn partial_catalog_search_filters_before_limiting_results() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut db = Connection::open(file.path()).unwrap();
+        let transaction = db.transaction().unwrap();
+        for i in 0..1001 {
+            transaction.execute_batch(&format!("CREATE TABLE alpha_{i:04}(id INTEGER)")).unwrap();
+        }
+        transaction.execute_batch(r#"CREATE VIEW "z%_Last" AS SELECT 1"#).unwrap();
+        transaction.commit().unwrap();
+        let cancel = QueryCancellation::default();
+        let (first, more) = sqlite_catalog_page(file.path()).unwrap();
+        assert!(more && !first.iter().any(|r| r.name.starts_with('z')));
+        let (matches, more) = sqlite_search_relations(file.path(), "%_last", &cancel).unwrap();
+        assert!(!more);
+        assert_eq!(matches, [Relation { name: "z%_Last".into(), kind: RelationKind::View }]);
+        let (matches, more) = sqlite_search_relations(file.path(), "main.alpha_", &cancel).unwrap();
+        assert!(more);
+        assert_eq!(matches.len(), 100);
+        assert_eq!(matches[99].name, "alpha_0099");
+        cancel.cancel();
+        assert!(matches!(sqlite_search_relations(file.path(), "last", &cancel), Err(Error::Cancelled)));
     }
 
     #[test]

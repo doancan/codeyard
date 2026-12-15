@@ -21,20 +21,7 @@ pub(super) fn container(editor: &Editor, cx: &mut Context<DatabasePage>) -> gpui
         .min_h_0()
         .min_w_0()
         .child(editor.split.body_probe(cx))
-        .on_mouse_move(cx.listener(move |page, event: &gpui::MouseMoveEvent, window, cx| {
-            if event.pressed_button == Some(MouseButton::Left)
-                && let Some(split) = active_split(page, identity)
-                && split.focus().is_focused(window)
-                && split.drag_to(event.position.y)
-            {
-                cx.notify();
-            }
-        }))
-        .capture_any_mouse_up(cx.listener(move |page, _: &gpui::MouseUpEvent, _, _| {
-            if let Some(split) = active_split(page, identity) {
-                split.end();
-            }
-        }))
+        .child(crate::workbench::database_glue::split::drag_events(cx, move |page| active_split(page, identity)))
 }
 
 pub(super) fn handle(editor: &Editor, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {

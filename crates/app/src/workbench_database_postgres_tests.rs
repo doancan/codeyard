@@ -230,7 +230,7 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     let cell = |value: &str| Cell::Text { value: value.into(), complete: true };
     let mut data_selector: Option<&'static str> = None;
     let finder_shortcut = if cfg!(target_os = "macos") { "cmd-shift-o" } else { "ctrl-shift-o" };
-    for (width, height) in [(660., 780.), (900., 600.), (1280., 800.)] {
+    for (width, height) in [(660., 780.), (900., 600.), (1280., 800.), (1920., 1080.), (3840., 2160.)] {
         cx.simulate_resize(gpui::size(px(width), px(height)));
         cx.run_until_parked();
         cx.simulate_keystrokes(finder_shortcut);
@@ -243,6 +243,16 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         });
         let data_selector = *data_selector.get_or_insert_with(|| Box::leak(format!("postgres-document-{table_id}").into_boxed_str()));
         assert!(cx.debug_bounds("postgres-grid").is_some());
+        if width >= 1920. {
+            click(cx, "postgres-inspect-row");
+            click(cx, "database-row-json");
+            let panel = cx.debug_bounds("database-row-inspector").expect("row details");
+            let grid = cx.debug_bounds("postgres-grid").expect("table next to details");
+            assert!(panel.size.width > px(400.) && panel.size.width <= px(600.));
+            assert!(grid.right() <= panel.left() + px(1.) && grid.size.width >= panel.size.width * 2., "grid {grid:?}, panel {panel:?}");
+            eprintln!("{width}×{height}: row detail width {:?}, table width {:?}", panel.size.width, grid.size.width);
+            click(cx, "database-row-close");
+        }
         let resized_table_width = (width == 1280.).then(|| {
             let before = cx.debug_bounds("postgres-cell-0-0").unwrap().size.width;
             click(cx, "database-column-width-0");
@@ -324,6 +334,15 @@ fn native_database_preview_server_keyboard_smoke(cx: &mut gpui::TestAppContext) 
             assert_eq!(preview.rows, ["alpha", "beta", "gamma"].map(|value| vec![cell(value)]));
         });
         assert!(cx.debug_bounds("postgres-sql-grid").is_some());
+        if width >= 1920. {
+            let catalog = cx.debug_bounds("postgres-catalog").expect("catalog");
+            let editor = cx.debug_bounds("postgres-sql-editor-pane").expect("SQL editor");
+            let results = cx.debug_bounds("postgres-sql-grid").expect("result grid");
+            assert!(catalog.size.width > px(250.) && catalog.size.width <= px(360.));
+            assert!(editor.size.height >= px(if height == 1080. { 230. } else { 500. }));
+            assert!(catalog.right() <= editor.left() && editor.bottom() <= results.top());
+            eprintln!("{width}×{height}: catalog {:?}, editor {:?}, result grid {:?}", catalog.size, editor.size, results.size);
+        }
         if width == 1280. {
             let before = cx.debug_bounds("postgres-cell-0-0").unwrap().size.width;
             click(cx, "database-column-width-0");
@@ -1304,8 +1323,17 @@ fn native_server_document_tabs_preserve_live_browse_and_sql(cx: &mut gpui::TestA
     });
     click(cx, "database-schema-diagram");
     assert!(cx.debug_bounds("database-schema-er").is_some());
-    assert!(cx.debug_bounds("database-schema-er-detail").is_some());
-    click(cx, "database-schema-er-close");
+    assert!(cx.debug_bounds("database-schema-er-open-data").is_some());
+    cx.simulate_input(name);
+    cx.run_until_parked();
+    click(cx, "database-schema-er-open-data");
+    page.read_with(cx, |page, _| {
+        let session = page.postgres.session.as_ref().unwrap();
+        assert!(session.data_active());
+        assert_eq!(session.data_identity(), (identity, data_id));
+        assert_eq!(session.data.selected.as_ref(), Some(&target));
+        assert!(page.schema_diagram.is_none());
+    });
     click(cx, "database-notebook");
     click(cx, "notebook-input-1");
     cx.simulate_input("SELECT 27 AS notebook_value");
@@ -2076,4 +2104,39 @@ fn native_sql_completion_is_dismissed_on_blur_and_uses_the_new_connection(cx: &m
     assert!(
         page.read_with(cx, |page, cx| { page.postgres.session.as_ref().unwrap().sql.field.read(cx).text() == DRAFT.replace("Gross.Tail", "Gross.Target") })
     );
+}
+
+#[gpui::test]
+fn native_postgres_checks_selected_sql_without_running_it(cx: &mut gpui::TestAppContext) {
+    use super::super::sql_check::tests::{check_selection, click};
+    let Ok(address) = std::env::var("CODEYARD_TEST_NATIVE_PG_RECOVERY_SOURCE") else {
+        crate::test_sshd::skip_missing("native-database-preview-fixture");
+        return;
+    };
+    let _english = crate::i18n::LangGuard::set("en");
+    assert!(std::env::var_os("CODEYARD_STATE_DIR").is_some());
+    let fixture = |name| std::env::var(format!("CODEYARD_TEST_NATIVE_PG_RECOVERY_{name}")).unwrap();
+    let endpoint = Endpoint::parse_for(Engine::Postgres, &address).unwrap();
+    let ca = read_ca(Path::new(&fixture("CA"))).unwrap();
+    let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(850.)));
+    workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+    cx.run_until_parked();
+    let page = workbench.read_with(cx, |workbench, _| match workbench.tabs.page.clone() {
+        Some(Page::Database(page)) => page,
+        _ => panic!("missing database manager"),
+    });
+    page.update_in(cx, |page, window, cx| page.connect_postgres(endpoint, Some(ca), None, fixture("SOURCE_PASSWORD"), window, cx));
+    cx.run_until_parked();
+    click(cx, "postgres-new-sql");
+    let field = page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().sql.field.clone());
+    field.update(cx, |field, cx| field.set_text_at_end("SELECT 7", cx));
+    cx.run_until_parked();
+    click(cx, "postgres-run");
+    check_selection(&page, &field, "postgres-check-sql", cx);
+    page.read_with(cx, |page, _| {
+        let session = page.postgres.session.as_ref().unwrap();
+        assert_eq!(session.history.entries(), ["SELECT 7"]);
+        assert_eq!(session.sql.preview_for_test().unwrap().1.rows, [vec![Cell::Text { value: "7".into(), complete: true }]]);
+    });
 }

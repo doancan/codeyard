@@ -58,6 +58,47 @@ fn native_workspace_reviews_and_applies_supported_postgres_schema_changes(cx: &m
         cx.run_until_parked();
         enter(cx);
     };
+    // Start on another table so that the comparison must follow the ER selection.
+    page.update_in(cx, |page, window, cx| {
+        page.open_postgres_relation(driver::RemoteRelation { schema: "cmp_source".into(), name: "quota".into(), kind: "table".into() }, window, cx);
+    });
+    cx.run_until_parked();
+    click(cx, "database-schema-diagram");
+    cx.simulate_input("items");
+    cx.run_until_parked();
+    let mut focused = false;
+    for _ in 0..12 {
+        let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+        if tree.nodes.iter().any(|(id, node)| *id == tree.focus && node.role() == accesskit::Role::Button && node.label() == Some("Compare table schema…")) {
+            focused = true;
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    assert!(focused, "schema comparison must be keyboard reachable from the ER search");
+    enter(cx);
+    enter(cx);
+    submit(cx, &target_password);
+    submit(cx, "cmp_target");
+    page.read_with(cx, |page, _| {
+        let report = page.postgres.schema_report.as_ref().expect("ER table comparison report");
+        assert!(report.source.contains("cmp_source") && report.source.ends_with("items"));
+        assert!(report.target.contains("cmp_target") && report.target.ends_with("items"));
+        assert_eq!((report.comparison.source_objects, report.comparison.target_objects), (1, 1));
+        assert!(report.comparison.differences.iter().any(|diff| diff.object == "items" && diff.name == "tag"));
+        assert!(report.comparison.differences.iter().all(|diff| diff.object == "items"));
+    });
+    click(cx, "postgres-preview-migration");
+    click(cx, "postgres-copy-migration-sql");
+    let scoped_sql = "BEGIN;\n\nALTER TABLE ONLY \"cmp_target\".\"items\" ADD COLUMN \"tag\" pg_catalog.int4;\n\nCOMMIT;";
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(scoped_sql));
+    click(cx, "postgres-review-migration");
+    let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+    assert_eq!(tree.nodes.iter().find(|(_, node)| node.label() == Some("Reviewed SQL")).and_then(|(_, node)| node.value()), Some(scoped_sql));
+    verify_fixture(&fixture, "--verify-pending");
+    click(cx, "postgres-close-schema-comparison");
+    click(cx, "postgres-document-1");
     click(cx, "database-compare-schemas");
     enter(cx);
     submit(cx, &target_password);

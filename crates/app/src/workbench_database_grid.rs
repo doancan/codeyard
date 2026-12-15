@@ -405,6 +405,7 @@ pub(super) fn row_selector(
     id: &'static str,
     row: usize,
     selected: bool,
+    inspected: bool,
     p: &Palette,
     cx: &mut Context<DatabasePage>,
     activate: impl Fn(&mut DatabasePage, RowSelect, &mut Window, &mut Context<DatabasePage>) + Copy + 'static,
@@ -413,6 +414,7 @@ pub(super) fn row_selector(
     let semantic = Control::text(t("Database Manager"), format!("{id}-{row}"), accesskit::Role::Button, &label)
         .selected(selected)
         .on_entity(cx.entity().downgrade(), move |page, window, cx| activate(page, RowSelect::Replace, window, cx));
+    let semantic = if inspected { semantic.description(t("Shown in row inspector")) } else { semantic };
     div()
         .id((id, row))
         .debug_selector(move || format!("{id}-{row}"))
@@ -427,7 +429,8 @@ pub(super) fn row_selector(
         .border_b_1()
         .border_color(c(p.border))
         .bg(c(if selected { p.surface_active } else { p.surface }))
-        .text_color(c(if selected { p.accent } else { p.text_muted }))
+        .text_color(c(if selected || inspected { p.accent } else { p.text_muted }))
+        .when(inspected, |cell| cell.border_l_2().border_color(c(p.accent)).font_weight(gpui::FontWeight::SEMIBOLD))
         .cursor_pointer()
         .hover(|selector| selector.bg(c(p.surface_hover)))
         .child(control(semantic))

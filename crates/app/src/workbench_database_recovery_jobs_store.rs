@@ -155,6 +155,90 @@ pub(super) enum Outcome {
     Unknown,
 }
 
+/// A stable, non-sensitive diagnostic. The code identifies both the failing stage
+/// and its cause; never persist paths, server responses or subprocess output here.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum BackupFailure {
+    ProfileUnavailable,
+    CredentialUnavailable,
+    SourceUnavailable,
+    SourceChanged,
+    SourceInvalid,
+    DestinationUnavailable,
+    DestinationExists,
+    WriteFailed,
+    ToolsUnavailable,
+    DriverUnavailable,
+    CertificateRequired,
+    ConnectionSetup,
+    AuthenticationFailed,
+    PermissionDenied,
+    PolicyDenied,
+    RequestRejected,
+    ConnectionFailed,
+    TlsFailed,
+    TimedOut,
+    SizeLimit,
+    Unsupported,
+    CopyFailed,
+    FileIo,
+    VerificationFailed,
+}
+
+impl BackupFailure {
+    pub(super) fn stage(self) -> &'static str {
+        use crate::i18n::t;
+        match self {
+            Self::ProfileUnavailable | Self::CredentialUnavailable | Self::SourceUnavailable | Self::SourceChanged | Self::SourceInvalid => {
+                t("Check backup source")
+            }
+            Self::DestinationUnavailable | Self::DestinationExists | Self::WriteFailed => t("Prepare or write backup destination"),
+            Self::ToolsUnavailable | Self::DriverUnavailable | Self::CertificateRequired | Self::ConnectionSetup => t("Check backup prerequisites"),
+            Self::AuthenticationFailed | Self::ConnectionFailed | Self::TlsFailed => t("Connect to backup source"),
+            Self::VerificationFailed => t("Verify backup"),
+            Self::PolicyDenied
+            | Self::RequestRejected
+            | Self::PermissionDenied
+            | Self::TimedOut
+            | Self::SizeLimit
+            | Self::Unsupported
+            | Self::CopyFailed
+            | Self::FileIo => t("Create backup"),
+        }
+    }
+
+    pub(super) fn reason(self) -> &'static str {
+        use crate::i18n::t;
+        match self {
+            Self::ProfileUnavailable => t("The saved backup connection is unavailable or has changed."),
+            Self::CredentialUnavailable => t("The saved backup credentials are unavailable."),
+            Self::SourceUnavailable => t("The SQLite backup source could not be opened."),
+            Self::SourceChanged => t("The SQLite backup source changed or could not be verified. Select the source again in Recovery jobs."),
+            Self::SourceInvalid => t("The selected file is not a valid SQLite database."),
+            Self::DestinationUnavailable => t("The backup destination folder is missing or unavailable."),
+            Self::DestinationExists => t("The backup destination file already exists."),
+            Self::WriteFailed => t("Could not save the backup. Check the destination and available space."),
+            Self::ToolsUnavailable => t("Install the database client tools to create a backup."),
+            Self::DriverUnavailable => t("The backup driver is unavailable or incompatible."),
+            Self::ConnectionSetup => t("Could not prepare the backup connection."),
+            Self::CertificateRequired => t("Add a CA certificate to use PostgreSQL backup and restore on Windows."),
+            Self::AuthenticationFailed => t("The database rejected the credentials. Check the username and password."),
+            Self::PolicyDenied => t("Managed database policy blocked the backup."),
+            Self::RequestRejected => t("The server rejected the request. Check the connection and database permissions."),
+            Self::PermissionDenied => t("The database account lacks permission to back up the selected objects."),
+            Self::ConnectionFailed => t("Could not reach the database server. Check the address and network connection."),
+            Self::TlsFailed => t("Could not establish verified database TLS. Check the server name and trusted CA."),
+            Self::TimedOut => t("Database operation timed out."),
+            Self::SizeLimit => t("The backup exceeds the supported size or verification limit."),
+            Self::Unsupported => t("Some database objects are outside the supported backup scope."),
+            Self::CopyFailed => t("The database could not complete the backup."),
+            Self::FileIo => t("File access failed while creating the backup."),
+            Self::VerificationFailed => t("The backup did not pass database verification."),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Run {
@@ -165,11 +249,14 @@ pub(super) struct Run {
     pub(super) started_at: u64,
     pub(super) finished_at: Option<u64>,
     pub(super) outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) failure: Option<BackupFailure>,
 }
 
 impl Run {
     fn valid(&self) -> bool {
         lower_hex(&self.id, 32)
+            && (self.failure.is_none() || self.job_id.is_some() && self.operation == Operation::Backup && self.outcome == Outcome::Failed)
             && self.job_id.as_ref().is_none_or(|id| lower_hex(id, 32) && self.operation == Operation::Backup)
             && match (self.outcome, self.finished_at) {
                 (Outcome::Running, None) => true,
@@ -254,7 +341,7 @@ impl Snapshot {
 
     fn start(&mut self, job_id: Option<String>, source: RunSource, operation: Operation, now: u64) -> io::Result<String> {
         let id = self.new_id()?;
-        self.runs.insert(0, Run { id: id.clone(), job_id, source, operation, started_at: now, finished_at: None, outcome: Outcome::Running });
+        self.runs.insert(0, Run { id: id.clone(), job_id, source, operation, started_at: now, finished_at: None, outcome: Outcome::Running, failure: None });
         if self.runs.len() > MAX_RUNS {
             let Some(oldest) = self.oldest_evictable_run() else {
                 self.runs.remove(0);
@@ -325,6 +412,10 @@ impl RunLease {
 
     /// Publish the terminal outcome while the execution lock remains held.
     pub(super) fn finish(self, outcome: Outcome, now: u64) -> io::Result<()> {
+        self.finish_with_failure(outcome, None, now)
+    }
+
+    pub(super) fn finish_with_failure(self, outcome: Outcome, failure: Option<BackupFailure>, now: u64) -> io::Result<()> {
         if matches!(outcome, Outcome::Running | Outcome::Interrupted) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Choose a terminal recovery outcome."));
         }
@@ -332,6 +423,7 @@ impl RunLease {
         let mut catalog = self.store.load()?;
         let run = catalog.running_mut().filter(|run| run.id == self.id).ok_or_else(invalid_catalog)?;
         run.finish(outcome, now);
+        run.failure = failure;
         self.store.save(&catalog)
     }
 }

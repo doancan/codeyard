@@ -29,6 +29,7 @@ type nativeImportInput struct {
 	Format      string                `json:"format"`
 	Contents    string                `json:"contents"`
 	Environment string                `json:"environment"`
+	SourceTypes map[string]string     `json:"source_types,omitempty"`
 	Mapping     []nativeImportMapping `json:"mapping,omitempty"`
 	Digest      string                `json:"digest,omitempty"`
 }
@@ -39,11 +40,12 @@ type nativeImportMapping struct {
 }
 
 type nativeImportReceipt struct {
-	Rows         int                       `json:"rows"`
-	SourceFields []string                  `json:"source_fields"`
-	TargetFields []nativeImportTargetField `json:"target_fields"`
-	Preview      *grid                     `json:"preview,omitempty"`
-	Digest       string                    `json:"digest,omitempty"`
+	AlreadyMatches bool                      `json:"already_matches,omitempty"`
+	Rows           int                       `json:"rows"`
+	SourceFields   []string                  `json:"source_fields"`
+	TargetFields   []nativeImportTargetField `json:"target_fields"`
+	Preview        *grid                     `json:"preview,omitempty"`
+	Digest         string                    `json:"digest,omitempty"`
 }
 
 type nativeImportTargetField struct {
@@ -78,13 +80,16 @@ func validateNativeImport(req request) ([]byte, *nativeImportIssue) {
 	if in == nil || !isNativeImportOperation(req.Operation) || req.Object.Kind != "table" ||
 		!validBrowseColumnName(req.Object.Schema) || !validBrowseColumnName(req.Object.Name) ||
 		(req.Source.Engine != "postgres" && req.Source.Engine != "mysql") || req.Source.Path != "" ||
-		req.Source.ReadOnly == apply || (in.Format != "csv" && in.Format != "jsonl") ||
+		req.Source.ReadOnly == apply || (in.Format != "csv" && in.Format != "jsonl" && !(in.Format == sqliteCopyFormat && req.Source.Engine == "postgres")) ||
 		(in.Environment != "development" && in.Environment != "staging") ||
 		req.Transfer.Path != "" || req.Transfer.ReviewedDigest != "" || len(req.Transfer.Columns) != 0 ||
 		req.NativeReview != nil || req.QueryTimeoutSeconds != nil || req.SQL != "" || req.Browse != nil ||
 		req.Parameters != nil || len(req.Changes) != 0 || req.SQLCursor != nil || req.SQLSpan != nil || req.SchemaName != nil ||
 		req.QueryRowLimit != nil || req.Page != 0 || req.Filters != nil || req.Sorts != nil {
 		return nil, &nativeImportIssue{Code: "invalid_request"}
+	}
+	if in.SourceTypes != nil && (in.Format != sqliteCopyFormat || len(in.SourceTypes) == 0 || len(in.SourceTypes) > transferMaxFields) {
+		return nil, &nativeImportIssue{Code: "invalid_mapping"}
 	}
 	if req.Operation == nativeImportInspect {
 		if in.Mapping != nil || in.Digest != "" {
@@ -163,6 +168,12 @@ func nativeImportOnDatabase(ctx context.Context, db *sql.DB, req request, data [
 	if err != nil {
 		return nil, err
 	}
+	copying := req.NativeImport.Format == sqliteCopyFormat
+	if copying {
+		if err := checkSQLiteCopyColumns(columns); err != nil {
+			return nil, err
+		}
+	}
 	result := &nativeImportReceipt{TargetFields: targetFields}
 	if req.Operation == nativeImportInspect {
 		result.SourceFields, result.Rows, err = walkNativeImport(ctx, req.NativeImport.Format, data, nil, nil)
@@ -173,14 +184,23 @@ func nativeImportOnDatabase(ctx context.Context, db *sql.DB, req request, data [
 	if err != nil {
 		return nil, err
 	}
-	if apply && digest != req.NativeImport.Digest {
+	if apply && digest != req.NativeImport.Digest && !(copying && matchedSQLiteCopyDigest(digest) == req.NativeImport.Digest) {
 		return nil, &nativeImportIssue{Code: "review_changed"}
+	}
+	var expected sqliteCopyRows
+	if copying {
+		expected = make(sqliteCopyRows)
 	}
 	var binding nativeImportBinding
 	resolve := func(names []string) error {
 		binding, err = resolveNativeImportMapping(req.Source.Engine, req.NativeImport.Mapping, names, columns)
 		if err != nil {
 			return err
+		}
+		if copying {
+			if err := checkSQLiteCopyMapping(req.NativeImport, names, binding.fields, len(columns)); err != nil {
+				return err
+			}
 		}
 		binding.timestampZone = target.timestampZone
 		if !apply {
@@ -194,9 +214,12 @@ func nativeImportOnDatabase(ctx context.Context, db *sql.DB, req request, data [
 		return nil
 	}
 	validate := func(row int, fields []any) error {
-		_, samples, err := binding.bind(req.NativeImport.Format, row, fields, !apply && row <= nativeImportSampleLimit)
+		args, samples, err := binding.bind(req.NativeImport.Format, row, fields, !apply && row <= nativeImportSampleLimit)
 		if err == nil && samples != nil {
 			result.Preview.Rows = append(result.Preview.Rows, samples)
+		}
+		if err == nil && copying {
+			err = expected.add(binding, args)
 		}
 		return err
 	}
@@ -204,12 +227,28 @@ func nativeImportOnDatabase(ctx context.Context, db *sql.DB, req request, data [
 	if err != nil {
 		return nil, err
 	}
+	if copying {
+		matches, err := expected.matches(ctx, tx, req.Object, binding.fields)
+		if err != nil {
+			return nil, err
+		}
+		if matches {
+			if apply {
+				return &nativeImportReceipt{Rows: result.Rows, SourceFields: []string{}, TargetFields: []nativeImportTargetField{}}, nil
+			}
+			result.AlreadyMatches = true
+			digest = matchedSQLiteCopyDigest(digest)
+		} else if apply && digest != req.NativeImport.Digest {
+			// A preview showing zero writes cannot authorize filling a newly emptied table.
+			return nil, &nativeImportIssue{Code: "review_changed"}
+		}
+	}
 	if !apply {
 		result.Digest = digest
 		result.Preview.MoreRows = result.Rows > len(result.Preview.Rows)
 		return result, nil
 	}
-	if err := applyNativeImport(ctx, tx, req, data, binding, columns); err != nil {
+	if err := applyNativeImport(ctx, tx, req, data, binding, columns, expected); err != nil {
 		return nil, err
 	}
 	return &nativeImportReceipt{Rows: result.Rows, SourceFields: []string{}, TargetFields: []nativeImportTargetField{}}, nil
@@ -231,9 +270,10 @@ func nativeImportDigest(req request, data []byte, identity string, columns []col
 		Format      string
 		Environment string
 		Mapping     []nativeImportMapping
+		SourceTypes map[string]string `json:",omitempty"`
 		Identity    string
 		Columns     []column
-	}{target, req.Object, req.NativeImport.Format, req.NativeImport.Environment, req.NativeImport.Mapping, identity, columns})
+	}{target, req.Object, req.NativeImport.Format, req.NativeImport.Environment, req.NativeImport.Mapping, req.NativeImport.SourceTypes, identity, columns})
 	if err != nil {
 		return "", err
 	}
@@ -245,7 +285,7 @@ func nativeImportDigest(req request, data []byte, identity string, columns []col
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func applyNativeImport(ctx context.Context, tx *sql.Tx, req request, data []byte, binding nativeImportBinding, columns []column) error {
+func applyNativeImport(ctx context.Context, tx *sql.Tx, req request, data []byte, binding nativeImportBinding, columns []column, expected sqliteCopyRows) error {
 	engine := req.Source.Engine
 	if engine == "mysql" {
 		if _, err := tx.ExecContext(ctx, "SET SESSION foreign_key_checks=1, unique_checks=1"); err != nil {
@@ -310,6 +350,15 @@ func applyNativeImport(ctx context.Context, tx *sql.Tx, req request, data []byte
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if expected != nil {
+		matches, err := expected.matches(ctx, tx, req.Object, binding.fields)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return &nativeImportIssue{Code: "conflict"}
+		}
 	}
 	if err := enforceClassifiedDatabaseCommit(req, classified || engine == "mysql"); err != nil {
 		return err

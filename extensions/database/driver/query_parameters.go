@@ -70,6 +70,10 @@ func bindQueryParameters(engine, mysqlMode, statement string, values map[string]
 			return "", nil, nil, err
 		}
 	}
+	return bindQueryParameterSites(engine, statement, sites, values)
+}
+
+func bindQueryParameterSites(engine, statement string, sites []queryParameterSite, values map[string]queryParameter) (string, []any, []string, error) {
 	if len(sites) == 0 {
 		if len(values) > 0 {
 			return "", nil, nil, errors.New("This query has no SQL parameters.")
@@ -141,8 +145,7 @@ func rewriteQueryParameters(engine, statement string, sites []queryParameterSite
 			if cast != "" {
 				sql.WriteByte('(')
 			}
-			sql.WriteByte('$')
-			sql.WriteString(strconv.Itoa(index + 1))
+			sql.WriteString(postgresParameterMarker(index))
 			if cast != "" {
 				sql.WriteString(cast)
 				sql.WriteByte(')')
@@ -157,6 +160,10 @@ func rewriteQueryParameters(engine, statement string, sites []queryParameterSite
 	}
 	sql.WriteString(statement[previous:])
 	return sql.String(), args
+}
+
+func postgresParameterMarker(index int) string {
+	return "$" + strconv.Itoa(index+1)
 }
 
 func queryParameterSites(engine, mysqlMode, statement string) ([]queryParameterSite, error) {
@@ -186,7 +193,7 @@ func scanQueryParameterSites(engine, mysqlMode, statement string, rejectNativeBi
 		case strings.HasPrefix(rest, "/*"):
 			end := blockCommentEnd(rest, engine == "postgres")
 			if end < 0 {
-				return nil, errors.New("Close the SQL comment before running the query.")
+				return nil, readSQLLexError("Close the SQL comment before running the query.")
 			}
 			index += end
 		case char == '\'' || char == '"' || char == '`' && engine != "postgres":
@@ -207,7 +214,7 @@ func scanQueryParameterSites(engine, mysqlMode, statement string, rejectNativeBi
 			}
 			end := strings.Index(rest[len(delimiter):], delimiter)
 			if end < 0 {
-				return nil, errors.New("Close the dollar-quoted SQL string before running the query.")
+				return nil, readSQLLexError("Close the dollar-quoted SQL string before running the query.")
 			}
 			index += len(delimiter)*2 + end
 		case strings.HasPrefix(rest, "{{"):
@@ -239,7 +246,7 @@ func scanQueryParameterSites(engine, mysqlMode, statement string, rejectNativeBi
 			index++
 		}
 		if index < 0 {
-			return nil, errors.New("Close the quoted SQL text before running the query.")
+			return nil, readSQLLexError("Close the quoted SQL text before running the query.")
 		}
 	}
 	if nativeBind && (rejectNativeBind || len(sites) > 0) {

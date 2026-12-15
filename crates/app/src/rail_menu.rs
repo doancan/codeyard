@@ -24,6 +24,15 @@ gpui::actions!(
         ProjectListMoveUp,
         ProjectListMoveDown,
         FocusProjectList,
+        CompactProjectList,
+        DetailedProjectList,
+        ToggleProjectIcons,
+        CustomizeHost,
+        CustomizeProject,
+        ReopenClosedProject,
+        ToggleProjectPin,
+        SearchProjects,
+        CloseHostProjects,
         RevealProject,
         CopyProjectPath,
         CloseProject,
@@ -45,9 +54,11 @@ pub struct GoToProjectAt {
 }
 
 /// The list's own keys (the arrows, Home, End and Enter are `ROW_LIST`'s).
-pub fn project_list_keys() -> [KeyBinding; 5] {
+pub fn project_list_keys() -> [KeyBinding; 7] {
     let list = Some(PROJECT_LIST);
     [
+        KeyBinding::new("secondary-f", SearchProjects, list),
+        KeyBinding::new("secondary-shift-t", ReopenClosedProject, list),
         KeyBinding::new("left", ProjectListFold, list),
         KeyBinding::new("right", ProjectListUnfold, list),
         KeyBinding::new("f2", ProjectListRename, list),
@@ -111,8 +122,17 @@ pub(in crate::workbench) enum RailCmd {
     Fold,
     DeleteFolder,
     OpenFolder,
-    /// The folder picker on the SSH host of the project the menu is on (this one for the header's "+").
+    /// The folder picker for a connected SSH project or host group, or this project for the list's "+".
     OpenFolderOnHost,
+    HostTerminal,
+    Customize,
+    Checkout,
+    CloseHost,
+    Pin,
+    ReopenClosed,
+    Compact,
+    Detailed,
+    Icons,
     /// A project whose connection was lost connects again to the same folder.
     Reconnect,
     /// Every project of the host group whose connection was lost.
@@ -149,6 +169,16 @@ impl RailCmd {
             (MoveUp, _) => Box::new(MoveProjectUp),
             (MoveDown, _) => Box::new(MoveProjectDown),
             (NotifyWhenWaiting | Mute(_), _) => Box::new(ProjectNotifyWhenWaiting),
+            (Checkout, _) => Box::new(GitCheckout),
+            (Customize, RailItem::Host(_)) => Box::new(CustomizeHost),
+            (Customize, _) => Box::new(CustomizeProject),
+            (HostTerminal, _) => Box::new(NewTerminal),
+            (Pin, _) => Box::new(ToggleProjectPin),
+            (Compact, _) => Box::new(CompactProjectList),
+            (Detailed, _) => Box::new(DetailedProjectList),
+            (Icons, _) => Box::new(ToggleProjectIcons),
+            (ReopenClosed, _) => Box::new(ReopenClosedProject),
+            (CloseHost, _) => Box::new(CloseHostProjects),
             (Close, _) => Box::new(CloseProject),
             (RenameFolder, _) => Box::new(RenameProjectFolder),
             (Fold, _) => Box::new(FoldProjectGroup),
@@ -176,23 +206,26 @@ fn reveal_label() -> &'static str {
 }
 
 /// "Open Folder on <host>…".
-fn on_host_label(host: &str) -> String {
+pub(super) fn on_host_label(host: &str) -> String {
     tf("Open Folder on {}…", &[&host])
 }
 
 /// A project's menu. A window without a folder has nothing to move, copy or reveal; an SSH project nothing to reveal here, and
 /// while it is connected, another folder of its host to open.
-pub(in crate::workbench) fn project_menu(project: &Project, _folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
+pub(in crate::workbench) fn project_menu(project: &Project, folders: &Folders) -> Vec<(MenuItem, RailCmd)> {
     let keyed = project.key.is_some();
     let on_host = project.host.as_deref().filter(|_| project.link.is_none());
     let lost = matches!(project.link, Some(Link::Lost(_)));
     vec![(MenuItem::new(t("Switch to Project")), RailCmd::Switch)]
         .into_iter()
         .chain(lost.then(|| (MenuItem::new(t("Reconnect")), RailCmd::Reconnect)))
+        .chain((project.branch.is_some() && project.link.is_none()).then(|| (MenuItem::new(t("Checkout to…")), RailCmd::Checkout)))
         .chain(on_host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost)))
         .chain([
             (MenuItem::new(reveal_label()).enabled(keyed && project.host.is_none()).separator(), RailCmd::Reveal),
             (MenuItem::new(t("Copy Path")).enabled(keyed), RailCmd::CopyPath),
+            (MenuItem::new(if folders.is_pinned(project.key.as_ref()) { t("Unpin") } else { t("Pin to the top") }).enabled(keyed), RailCmd::Pin),
+            (MenuItem::new(t("Customize")).enabled(keyed), RailCmd::Customize),
             (submenu(t("Move to Group")).enabled(keyed).separator(), RailCmd::MoveToFolder),
             (MenuItem::new(t("Move Up")).enabled(keyed), RailCmd::MoveUp),
             (MenuItem::new(t("Move Down")).enabled(keyed), RailCmd::MoveDown),
@@ -231,15 +264,32 @@ pub(in crate::workbench) fn folder_menu(folder: &Folder) -> Vec<(MenuItem, RailC
     ]
 }
 
-/// A host group's menu; `lost`: how many of its projects lost their connection (*Reconnect All on <host>* then).
-pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, lost: usize) -> Vec<(MenuItem, RailCmd)> {
-    let reconnect = host.as_deref().filter(|_| lost > 0).map(|h| (MenuItem::new(&tf("Reconnect All on {}", &[&h])), RailCmd::ReconnectAll));
+/// A host group may have both a connection available to browse and others to reconnect.
+pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, projects: &[Project]) -> Vec<(MenuItem, RailCmd)> {
+    let reconnect = host
+        .as_deref()
+        .filter(|_| !lost_in_host_group(projects, host).is_empty())
+        .map(|h| (MenuItem::new(&tf("Reconnect All on {}", &[&h])), RailCmd::ReconnectAll));
+    let open = host
+        .as_deref()
+        .filter(|h| connected_in_host_group(projects, h).next().is_some())
+        .map(|h| (MenuItem::new(&on_host_label(h)), RailCmd::OpenFolderOnHost));
+    let terminal = open.as_ref().map(|_| (MenuItem::new(t("New Terminal")), RailCmd::HostTerminal));
+    let close = host.as_deref().map(|h| (MenuItem::new(&tf("Close All Projects on {}…", &[&h])).separator(), RailCmd::CloseHost));
     let fold = MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") });
-    let fold = if reconnect.is_some() { fold.separator() } else { fold };
+    let fold = if reconnect.is_some() || open.is_some() { fold.separator() } else { fold };
     reconnect
         .into_iter()
+        .chain(open)
+        .chain(terminal)
+        .chain(host.as_ref().map(|_| (MenuItem::new(t("Customize")), RailCmd::Customize)))
         .chain([(fold, RailCmd::Fold), (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp), (MenuItem::new(t("Move Down")), RailCmd::MoveDown)])
+        .chain(close)
         .collect()
+}
+
+fn connected_in_host_group<'a>(projects: &'a [Project], alias: &'a str) -> impl Iterator<Item = &'a Project> {
+    projects.iter().filter(move |p| p.folder.is_none() && p.host.as_deref() == Some(alias) && p.link.is_none())
 }
 
 /// The projects of `host`'s group (not those in a group of the person's) whose connection was lost.
@@ -304,10 +354,14 @@ pub(in crate::workbench) fn plus_menu(host: Option<&str>, recents: bool) -> Vec<
 }
 
 /// The header's "…".
-pub(in crate::workbench) fn more_menu() -> Vec<(MenuItem, RailCmd)> {
+pub(in crate::workbench) fn more_menu(layout: rail_layout::Layout) -> Vec<(MenuItem, RailCmd)> {
     vec![
-        (submenu(t("Notifications")), RailCmd::Notifications),
-        (MenuItem::new(t("Reopen Last Projects")).separator(), RailCmd::ReopenLast),
+        (MenuItem::new(t("Detailed View")).checked(layout.detailed()), RailCmd::Detailed),
+        (MenuItem::new(t("Compact View")).checked(!layout.icons && !layout.detailed()), RailCmd::Compact),
+        (MenuItem::new(t("Icons Only")).checked(layout.icons), RailCmd::Icons),
+        (submenu(t("Notifications")).separator(), RailCmd::Notifications),
+        (MenuItem::new(t("Reopen Closed Project")).separator(), RailCmd::ReopenClosed),
+        (MenuItem::new(t("Reopen Last Projects")), RailCmd::ReopenLast),
         (MenuItem::new(t("Fold All")).separator(), RailCmd::FoldAll),
         (MenuItem::new(t("Unfold All")), RailCmd::UnfoldAll),
     ]
@@ -572,7 +626,7 @@ impl Workbench {
             RailItem::Host(host) => {
                 let among: Vec<Option<String>> =
                     self.rail_groups(window, cx).into_iter().filter_map(|(item, _)| if let RailItem::Host(h) = item { Some(h) } else { None }).collect();
-                Some(with_place(host_menu(host, &folders, lost_in_host_group(&projects, host).len()), false, ends_of(&among, host)))
+                Some(with_place(host_menu(host, &folders, &projects), false, ends_of(&among, host)))
             }
             RailItem::Header => None,
         };
@@ -679,19 +733,31 @@ impl Workbench {
                     self.rail_reconnect(&lost_in_host_group(&projects, host), window, cx);
                 }
             }
-            RailCmd::OpenFolderOnHost => match project {
-                // Another project's row: that project comes forward and its picker opens there.
-                Some(p) if p.id != window.window_handle().window_id() => {
-                    let id = p.id;
-                    self.switch_to_project(id, window, cx);
-                    cx.defer(move |cx| {
-                        if let Some(handle) = Self::rail_handle(id, cx) {
-                            handle.update(cx, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).ok();
-                        }
-                    });
+            RailCmd::Checkout | RailCmd::OpenFolderOnHost | RailCmd::HostTerminal => self.rail_host_action(&on, &projects, cmd, window, cx),
+            RailCmd::Customize => {
+                let target = match on {
+                    RailItem::Host(Some(alias)) => Some(project_folders::Target::Host(alias)),
+                    RailItem::Project(_) => key.map(project_folders::Target::Project),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    self.choose_appearance(target, window, cx);
                 }
-                _ => self.open_folder_on_host(&OpenFolderOnHost, window, cx),
-            },
+            }
+            RailCmd::Pin => {
+                if let Some(key) = key {
+                    self.rail_pin(key, cx);
+                }
+            }
+            RailCmd::Compact => self.compact_project_list(&CompactProjectList, window, cx),
+            RailCmd::Detailed => self.detailed_project_list(&DetailedProjectList, window, cx),
+            RailCmd::Icons => self.toggle_project_icons(&ToggleProjectIcons, window, cx),
+            RailCmd::ReopenClosed => self.reopen_closed_project(&ReopenClosedProject, window, cx),
+            RailCmd::CloseHost => {
+                if let RailItem::Host(Some(alias)) = on {
+                    self.confirm_host_close(alias, window, cx);
+                }
+            }
             // The palette's own commands: the same thing, by the same path.
             RailCmd::ConnectSsh | RailCmd::CloneRepo | RailCmd::ReopenLast | RailCmd::FoldAll | RailCmd::UnfoldAll => {
                 window.dispatch_action(cmd.palette_action(&on), cx)
@@ -713,6 +779,77 @@ impl Workbench {
             RailCmd::AllRecent => self.show_project_switcher(window, cx),
             RailCmd::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
         }
+    }
+
+    /// Browse through a live project of the chosen host, preferring the current window. Recheck the
+    /// connection on activation since a project may have closed or disconnected while the menu was up.
+    pub(super) fn rail_host_action(&mut self, on: &RailItem, projects: &[Project], cmd: RailCmd, window: &mut Window, cx: &mut Context<Self>) {
+        let me = window.window_handle().window_id();
+        let run = move |wb: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| match cmd {
+            RailCmd::Checkout => wb.show_branch_picker(window, cx),
+            RailCmd::HostTerminal => wb.open_terminal(window, cx),
+            _ => wb.open_folder_on_host(&OpenFolderOnHost, window, cx),
+        };
+        let target = match on {
+            RailItem::Host(Some(alias)) => connected_in_host_group(projects, alias).min_by_key(|p| p.id != me),
+            RailItem::Project(id) => projects.iter().find(|p| p.id == *id && p.link.is_none()),
+            RailItem::Header => return self.open_folder_on_host(&OpenFolderOnHost, window, cx),
+            _ => None,
+        };
+        let Some(Project { id, host: alias, .. }) = target else { return };
+        if *id == me {
+            return run(self, window, cx);
+        }
+        let (id, alias) = (*id, alias.clone());
+        self.switch_to_project(id, window, cx);
+        cx.defer(move |cx| {
+            if let Some(handle) = Self::rail_handle(id, cx) {
+                handle
+                    .update(cx, |wb, window, cx| {
+                        if alias.as_deref().map_or_else(|| matches!(wb.remote.conn, Conn::Local), |h| wb.connected_to(h)) {
+                            run(wb, window, cx);
+                        }
+                    })
+                    .ok();
+            }
+        });
+    }
+
+    pub(in crate::workbench) fn close_host_projects(&mut self, _: &CloseHostProjects, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(alias) = self.conn_alias() {
+            self.confirm_host_close(alias, window, cx);
+        } else {
+            self.notify(NoticeSource::App, Notice::Info(t("This project is not on a connected SSH host.").into()));
+            cx.notify();
+        }
+    }
+
+    fn confirm_host_close(&mut self, alias: String, window: &mut Window, cx: &mut Context<Self>) {
+        let mut ids: Vec<_> = self.rail_projects(window, cx).into_iter().filter(|p| p.host.as_ref() == Some(&alias)).map(|p| p.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        ids.sort_by_key(|id| *id == window.window_handle().window_id());
+        let answer = crate::question::Question::new(gpui::PromptLevel::Warning, tf("Close all projects on {}?", &[&alias]))
+            .detail(tf("Projects in this list, including custom groups: {}", &[&ids.len()]))
+            .button(t("Close"))
+            .cancel(t("Cancel"))
+            .ask(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Some(0) {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                let current = this.rail_projects(window, cx);
+                for id in ids {
+                    if current.iter().any(|p| p.id == id && p.host.as_ref() == Some(&alias)) {
+                        this.rail_close(id, window, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Projects `ids` whose connection was lost connect again, each to its own folder (no folder picker), where they are.

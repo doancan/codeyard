@@ -44,7 +44,12 @@ fn native_workspace_maps_previews_and_commits_server_imports(cx: &mut gpui::Test
         cx.run_until_parked();
     };
     click(cx, "postgres-data-actions");
-    assert_eq!(page.read_with(cx, |page, cx| page.postgres.picker.as_ref().unwrap().picker.read(cx).labels()), ["Export…", "Import…", "Compare data…"]);
+    let mut expected = vec!["Export…", "Import…"];
+    if engine == Engine::Postgres {
+        expected.push("Transfer from SQLite…");
+    }
+    expected.push("Compare data…");
+    assert_eq!(page.read_with(cx, |page, cx| page.postgres.picker.as_ref().unwrap().picker.read(cx).labels()), expected);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     let notice = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, _| page.postgres.notice.as_ref().map(|entry| entry.label().to_owned()));
@@ -141,4 +146,128 @@ fn native_workspace_maps_previews_and_commits_server_imports(cx: &mut gpui::Test
     assert_eq!(ids(), ["1", "2", "3", "4", "5"]);
     click(cx, "postgres-import-close");
     assert!(page.read_with(cx, |page, _| page.postgres.import.is_none()));
+}
+
+#[gpui::test]
+fn native_workspace_transfers_sqlite_table_to_postgres_and_detects_existing_copy(cx: &mut gpui::TestAppContext) {
+    let Ok(address) = std::env::var("CODEYARD_TEST_SQLITE_TRANSFER_TARGET") else {
+        crate::test_sshd::skip_missing("native-sqlite-postgres-transfer-fixture");
+        return;
+    };
+    let _english = crate::i18n::LangGuard::set("en");
+    assert!(std::env::var_os("CODEYARD_STATE_DIR").is_some(), "use disposable state and an empty fixture target");
+    let endpoint = Endpoint::parse_for(Engine::Postgres, &address).unwrap();
+    let password = std::env::var("CODEYARD_TEST_SQLITE_TRANSFER_PASSWORD").unwrap();
+    let ca = read_ca(Path::new(&std::env::var("CODEYARD_TEST_SQLITE_TRANSFER_CA").unwrap())).unwrap();
+    let relation = RemoteRelation { schema: "public".into(), name: "sqlite_transfer_target".into(), kind: "table".into() };
+    let profile = Profile::new("SQLite transfer test target", endpoint.clone(), Some(ca.clone()), Environment::Staging).unwrap();
+    profiles::Store::open_default().unwrap().save(&profile).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("transfer.sqlite");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE items(id INTEGER, [local label] TEXT, cost REAL, payload BLOB);
+         INSERT INTO items VALUES (1,'İstanbul',2.5,x'00ff'), (2,NULL,0,x'');
+         CREATE VIEW visible_items AS SELECT * FROM items;",
+        )
+        .unwrap();
+
+    let (workbench, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.simulate_resize(gpui::size(px(660.), px(780.)));
+    workbench.update_in(cx, |_, window, cx| window.dispatch_action(Box::new(OpenDatabaseManager), cx));
+    let page = workbench.read_with(cx, |workbench, _| match &workbench.tabs.page {
+        Some(Page::Database(page)) => page.clone(),
+        _ => panic!("Database Manager did not open"),
+    });
+    page.update_in(cx, |page, window, cx| page.connect_postgres(endpoint.clone(), Some(ca.clone()), Some(profile), password.clone(), window, cx));
+    cx.run_until_parked();
+    page.update_in(cx, |page, window, cx| page.open_postgres_relation(relation, window, cx));
+    cx.run_until_parked();
+
+    let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        let point = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}")).center();
+        cx.simulate_click(point, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let notice = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, _| page.postgres.notice.as_ref().map(|n| n.label().to_owned()));
+    let read = || {
+        driver::query(
+            endpoint.clone(),
+            password.clone(),
+            Some(&ca),
+            "SELECT id, name, cost, payload FROM public.sqlite_transfer_target ORDER BY id",
+            &QueryCancellation::default(),
+        )
+        .unwrap()
+        .rows
+    };
+    assert!(read().is_empty());
+    let begin_review = |cx: &mut gpui::VisualTestContext, renamed: bool| {
+        click(cx, "postgres-data-actions");
+        cx.simulate_input("Transfer from SQLite");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.simulate_path_selection(Some(vec![path.clone()]));
+        cx.run_until_parked();
+        assert_eq!(page.read_with(cx, |page, cx| page.postgres.picker.as_ref().unwrap().picker.read(cx).labels()), ["items"]);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            page.read_with(cx, |page, _| page.postgres.import.as_ref().is_some_and(|flow| flow
+                .source_types
+                .as_ref()
+                .is_some_and(|types| types["cost"] == "REAL")
+                && flow.form.selected().count() == if renamed { 3 } else { 4 })),
+            "{:?}",
+            notice(cx)
+        );
+        if renamed {
+            assert!(!page.read_with(cx, |page, _| page.postgres.import.as_ref().unwrap().form.can_review()));
+            let index =
+                page.read_with(cx, |page, _| page.postgres.import.as_ref().unwrap().form.source_fields.iter().position(|s| s == "local label").unwrap());
+            let selector = format!("postgres-import-map-{index}");
+            let bounds = cx.debug_bounds(Box::leak(selector.into_boxed_str())).expect("source column mapping button");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(page.read_with(cx, |page, cx| page.postgres.picker.as_ref().unwrap().picker.read(cx).labels()), ["name"]);
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            assert!(page.read_with(cx, |page, _| page.postgres.import.as_ref().unwrap().form.selected().any(|pair| pair == ("local label", "name"))));
+        }
+        cx.update(|window, cx| window.draw(cx).clear());
+        let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label().is_some_and(|label| label.contains("public.sqlite_transfer_target") && label.contains("transfer.sqlite")))
+        );
+        assert!(tree.nodes.iter().any(|(_, node)| node.label().is_some_and(|label| label.eq_ignore_ascii_case("cost (real) → cost (double precision)"))));
+        click(cx, "postgres-import-review");
+        cx.update(|window, cx| window.draw(cx).clear());
+    };
+    begin_review(cx, true);
+    assert!(cx.debug_bounds("postgres-import-sample").is_some(), "{:?}", notice(cx));
+    assert!(read().is_empty(), "preview must leave the target empty");
+    click(cx, "postgres-import-apply");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    let rows = read();
+    assert_eq!(rows.len(), 2, "{:?}", notice(cx));
+    assert_eq!(cell_text(&rows[0][1]), "İstanbul");
+    assert_eq!(cell_text(&rows[0][2]), "2.5");
+    assert!(matches!(&rows[0][3], Cell::Blob { prefix, length: 2 } if prefix == &[0, 255]));
+    assert_eq!(rows[1][1], Cell::Null);
+    rusqlite::Connection::open(&path).unwrap().execute_batch(r#"ALTER TABLE items RENAME COLUMN "local label" TO name"#).unwrap();
+    begin_review(cx, false);
+    assert!(page.read_with(cx, |page, _| matches!(&page.postgres.import.as_ref().unwrap().phase, Phase::Reviewed(review) if review.already_matches())));
+    let tree = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx)).to_tree();
+    assert!(tree.nodes.iter().any(|(_, node)| node.label() == Some("The destination already matches the source. No rows will change.")));
+    assert!(tree.nodes.iter().all(|(_, node)| node.label() != Some("Import rows…")));
+    click(cx, "postgres-import-close");
+    assert_eq!(read(), rows);
+    rusqlite::Connection::open(&path).unwrap().execute("UPDATE items SET name = 'changed' WHERE id = 1", []).unwrap();
+    begin_review(cx, false);
+    assert!(notice(cx).is_some_and(|message| message.contains("destination contains different rows")));
+    assert_eq!(read(), rows);
 }

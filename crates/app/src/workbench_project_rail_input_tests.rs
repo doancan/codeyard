@@ -32,7 +32,7 @@ fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "→ unfolds it");
     visual.simulate_keystrokes("shift-f10");
     visual.run_until_parked();
-    let expected: Vec<String> = host_menu(&None, &Folders::default(), 0).into_iter().map(|(item, _)| item.label.to_string()).collect();
+    let expected: Vec<String> = host_menu(&None, &Folders::default(), &[]).into_iter().map(|(item, _)| item.label.to_string()).collect();
     assert_eq!(menu_labels(first, cx), expected, "the header's menu");
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -126,14 +126,14 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Project(p.id), folder_choices(&p, &folders)),
         (RailItem::Project(p.id), mute_choices(Mute::Default)),
         (RailItem::Folder(id), folder_menu(&folder)),
-        (RailItem::Host(None), host_menu(&None, &folders, 0)),
-        (RailItem::Host(Some("box".into())), host_menu(&Some("box".into()), &folders, 2)),
+        (RailItem::Host(None), host_menu(&None, &folders, &[])),
+        (RailItem::Host(Some("box".into())), host_menu(&Some("box".into()), &folders, &[project(2, Some("box"), Status::Idle)])),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), link: Some(Link::Lost("x".into())), ..p.clone() }, &folders)),
         (RailItem::Header, plus_menu(None, true)),
         (RailItem::Header, plus_menu(Some("box"), false)),
         (RailItem::Header, recent_submenu_for_test()),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), ..p.clone() }, &folders)),
-        (RailItem::Header, more_menu()),
+        (RailItem::Header, more_menu(Default::default())),
         (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
     ];
     let commands = w.read_with(cx, |wb, _| wb.commands()).unwrap();
@@ -175,7 +175,7 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     let more = visual.debug_bounds("project-rail-more").expect("drawn").center();
     visual.simulate_click(more, gpui::Modifiers::none());
     visual.run_until_parked();
-    assert_eq!(menu_labels(w[0], cx), more_menu().into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
+    assert_eq!(menu_labels(w[0], cx), more_menu(Default::default()).into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
     // Its entries run the palette's commands.
     let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None));
     for (label, want) in [(t("Fold All"), true), (t("Unfold All"), false)] {
@@ -204,6 +204,62 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     visual.simulate_click(new_folder, gpui::Modifiers::none());
     visual.run_until_parked();
     assert!(w[0].read_with(cx, |wb, _| wb.overlay.is_some()).unwrap(), "New Folder asks for its name");
+}
+
+#[gpui::test]
+fn ssh_header_add_opens_a_sibling_on_the_chosen_host(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-add"));
+    for name in ["first", "second"] {
+        std::fs::create_dir_all(format!("{base}/{name}")).unwrap();
+    }
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    let remote = window_on(cx, "build", &format!("{base}/first"));
+    let other = window_on(cx, "other", &format!("{base}/first"));
+    other.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(other.into(), cx);
+    visual.run_until_parked();
+    let label = tf("Open Folder on {}…", &[&"build"]);
+    assert!(rail_controls(&mut visual).iter().any(|c| c.label == label && c.pressable));
+    let add = visual.debug_bounds("rail-host-add-build").expect("the SSH header's plus").center();
+    visual.simulate_click(add, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&Some("build".into()))));
+    assert!(!other.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
+    assert!(remote.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
+    let mut on_host = VisualTestContext::from_window(remote.into(), cx);
+    remote.update(&mut on_host, |wb, _, cx| wb.set_overlay_query_for_test(format!("{base}/second"), cx)).unwrap();
+    on_host.simulate_keystrokes("enter");
+    on_host.run_until_parked();
+    let projects = remote.update(cx, |wb, window, cx| wb.rail_projects(window, cx)).unwrap();
+    assert_eq!(projects.len(), 3);
+    assert!(projects.iter().any(|p| p.key == Some((Some("build".into()), format!("{base}/second")))));
+    assert_eq!(remote.read_with(cx, |wb, cx| wb.root(cx)).unwrap(), Some(format!("{base}/first")));
+}
+
+#[gpui::test]
+fn ssh_header_menu_uses_the_connected_project_in_its_group(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-menu"));
+    let lost = window_on(cx, "box", &base);
+    lost.update(cx, |wb, _, _| wb.remote.conn = Conn::Failed { alias: "box".into(), message: "lost".into() }).unwrap();
+    std::fs::create_dir_all(format!("{base}/live")).unwrap();
+    let live = window_on(cx, "box", &format!("{base}/live"));
+    let local = open_window(cx);
+    local.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(local.into(), cx);
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host-box").unwrap().center();
+    visual.simulate_mouse_down(header, gpui::MouseButton::Right, gpui::Modifiers::none());
+    visual.run_until_parked();
+    let labels = menu_labels(local, cx);
+    assert!(labels.contains(&tf("Reconnect All on {}", &[&"box"])));
+    let index = labels.iter().position(|s| s == &tf("Open Folder on {}…", &[&"box"])).expect("open on box");
+    local.update(cx, |wb, _, cx| wb.menu.as_ref().unwrap().menu.update(cx, |m, cx| m.activate(index, cx))).unwrap();
+    visual.run_until_parked();
+    assert!(live.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
+    assert!(!lost.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
+    assert!(!local.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
 }
 
 /// A row's menu acts on its own project, not on the one in front: *Move to Folder ▸* opens the folders there, and the one
@@ -610,4 +666,253 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let shown = tip(w[2], cx);
     assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
+}
+
+#[gpui::test]
+fn remote_browser_browses_pins_creates_and_opens_multiple_siblings(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let base = ui::local_path(&crate::qa_workbench_tests::fresh("remote-browser"));
+    for name in ["first", ".private", "second"] {
+        std::fs::create_dir_all(format!("{base}/{name}")).unwrap();
+    }
+    cx.update(|cx| cx.set_global(crate::workbench::connect_glue::TestSsh(crate::container_monitor::tests::FixtureHost::new())));
+    let w = window_on(cx, "build", &format!("{base}/first"));
+    w.update(cx, |wb, window, cx| wb.open_folder_on_host(&OpenFolderOnHost, window, cx)).unwrap();
+    let mut v = VisualTestContext::from_window(w.into(), cx);
+    let tick = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.executor().advance_clock(std::time::Duration::from_millis(150));
+        v.run_until_parked();
+    };
+    let click = |v: &mut VisualTestContext, key: &'static str| {
+        let point = v.debug_bounds(key).unwrap_or_else(|| panic!("missing {key}")).center();
+        v.simulate_click(point, gpui::Modifiers::none());
+        tick(v);
+    };
+    tick(&mut v);
+    click(&mut v, "dir-hidden");
+    assert!(w.read_with(cx, |wb, cx| wb.overlay_labels(cx).unwrap()).unwrap().contains(&".private/".into()));
+    click(&mut v, "dir-pin");
+    assert!(w.read_with(cx, |wb, _| wb.persist.pinned.contains(&(Some("build".into()), base.clone()))).unwrap());
+    click(&mut v, "dir-create");
+    v.simulate_input("new");
+    v.simulate_keystrokes("enter");
+    tick(&mut v);
+    assert!(std::path::Path::new(&format!("{base}/new")).is_dir());
+    assert_eq!(w.read_with(cx, |wb, cx| wb.overlay_query(cx)).unwrap(), Some(format!("{base}/new/")));
+    click(&mut v, "dir-up");
+    click(&mut v, "dir-many");
+    for label in ["new/", "second/"] {
+        w.update(cx, |wb, _, cx| {
+            let ix = wb.overlay_labels(cx).unwrap().iter().position(|l| l == label).unwrap();
+            wb.overlay.as_ref().unwrap().picker.update(cx, |p, cx| p.a11y_choose(ix, true, cx));
+        })
+        .unwrap();
+    }
+    v.simulate_keystrokes("enter");
+    v.run_until_parked();
+    assert_eq!(ids(w, cx).len(), 3);
+}
+
+#[gpui::test]
+fn host_commands_open_a_remote_terminal_and_confirm_closing_only_that_host(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-commands"));
+    let remote = window_on(cx, "build", &dir);
+    let local = open_window(cx);
+    let run = |cx: &mut TestAppContext, cmd| {
+        local
+            .update(cx, |wb, window, cx| {
+                wb.chrome.rail.menu_on = Some((RailItem::Host(Some("build".into())), gpui::point(px(0.), px(0.))));
+                wb.run_rail_menu(cmd, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    run(cx, RailCmd::HostTerminal);
+    assert_eq!(remote.read_with(cx, |wb, _| wb.terminals.len()).unwrap(), 1);
+    assert!(local.read_with(cx, |wb, _| wb.terminals.is_empty()).unwrap());
+    run(cx, RailCmd::CloseHost);
+    cx.simulate_prompt_answer(t("Cancel"));
+    cx.run_until_parked();
+    assert_eq!(ids(local, cx).len(), 2);
+    run(cx, RailCmd::CloseHost);
+    cx.simulate_prompt_answer(t("Close"));
+    cx.run_until_parked();
+    assert_eq!(ids(local, cx), [local.window_id()]);
+}
+
+#[gpui::test]
+fn search_pin_drop_and_reopen_in_the_project_list(cx: &mut TestAppContext) {
+    let (windows, mut v) = rail_open_on(cx, &["rail-apple", "rail-banana"]);
+    let (a, b) = (windows[0], windows[1]);
+    let key = key_of(b, cx);
+    a.update(cx, |wb, w, cx| {
+        wb.rail_pin(key.clone(), cx);
+        wb.focus_project_list(&FocusProjectList, w, cx);
+    })
+    .unwrap();
+    v.run_until_parked();
+    assert_eq!(ids(a, cx), [b.window_id(), a.window_id()]);
+    v.simulate_keystrokes("secondary-f");
+    v.run_until_parked();
+    v.simulate_input("banana");
+    v.run_until_parked();
+    assert_eq!(a.read_with(cx, |wb, cx| wb.overlay_labels(cx).unwrap().len()).unwrap(), 1);
+    v.simulate_keystrokes("escape");
+    a.update(cx, |wb, w, cx| wb.rail_close(b.window_id(), w, cx)).unwrap();
+    v.run_until_parked();
+    assert_eq!(ids(a, cx).len(), 1);
+    a.update(cx, |wb, w, cx| wb.focus_project_list(&FocusProjectList, w, cx)).unwrap();
+    v.run_until_parked();
+    assert!(list_state(a, cx).1);
+    v.simulate_keystrokes("secondary-shift-t");
+    v.run_until_parked();
+    assert_eq!(ids(a, cx).len(), 2);
+    let folder = crate::qa_workbench_tests::project("rail-dropped");
+    a.update(cx, |wb, w, cx| wb.rail_drop_paths(&[folder.clone(), folder], w, cx)).unwrap();
+    v.run_until_parked();
+    assert_eq!(ids(a, cx).len(), 3);
+}
+
+#[gpui::test]
+fn branch_details_use_existing_status_and_offer_checkout(cx: &mut TestAppContext) {
+    let (ws, mut v) = rail_open_on(cx, &["rail-git"]);
+    let w = ws[0];
+    w.update(cx, |wb, _, cx| {
+        wb.vcs.branch = Some("feature/test".into());
+        wb.vcs.status = Some(std::sync::Arc::new(crate::git::Status { ahead: 2, behind: 3, ..Default::default() }));
+        cx.notify();
+    })
+    .unwrap();
+    v.run_until_parked();
+    let controls = rail_controls(&mut v);
+    assert!(controls.iter().any(|c| c.label.contains("feature/test") && c.label.contains("↓3 ↑2")));
+    let project = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
+    assert!(project_menu(&project, &Folders::default()).iter().any(|(_, cmd)| *cmd == RailCmd::Checkout));
+}
+
+#[gpui::test]
+fn custom_host_header_keeps_its_ssh_target_and_opens_the_terminal(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-custom-host"));
+    let w = window_on(cx, "build", &dir);
+    w.update(cx, |wb, window, cx| {
+        wb.toggle_project_rail(&ToggleProjectRail, window, cx);
+        cx.global_mut::<ProjectsOpen>().width = 270.;
+        wb.chrome.rail.menu_on = Some((RailItem::Host(Some("build".into())), gpui::point(px(0.), px(0.))));
+        wb.run_rail_menu(RailCmd::Customize, window, cx);
+    })
+    .unwrap();
+    let mut v = VisualTestContext::from_window(w.into(), cx);
+    v.run_until_parked();
+    v.simulate_keystrokes("enter");
+    v.run_until_parked();
+    w.update(cx, |wb, _, cx| wb.set_overlay_query_for_test("Production".into(), cx)).unwrap();
+    v.simulate_keystrokes("enter");
+    v.run_until_parked();
+    let target = project_folders::Target::Host("build".into());
+    assert_eq!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.decoration(&target).name).as_deref(), Some("Production"));
+    assert_eq!(key_of(w, cx).0.as_deref(), Some("build"));
+    let terminal = v.debug_bounds("rail-host-terminal-build").unwrap().center();
+    v.simulate_click(terminal, gpui::Modifiers::none());
+    v.run_until_parked();
+    assert_eq!(w.read_with(cx, |wb, _| wb.terminals.len()).unwrap(), 1);
+    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&Some("build".into()))));
+}
+
+#[gpui::test]
+fn view_menu_and_collapse_keep_density_width_and_keyboard_navigation(cx: &mut TestAppContext) {
+    let (ws, mut visual) = rail_open_on(cx, &["view-a", "view-b"]);
+    let w = ws[0];
+    let row: &'static str = format!("rail-row-{}", w.window_id().as_u64()).leak();
+    let click = |v: &mut VisualTestContext, key: &'static str| {
+        let pos = v.debug_bounds(key).unwrap_or_else(|| panic!("missing {key}")).center();
+        v.simulate_click(pos, gpui::Modifiers::none());
+        v.run_until_parked();
+    };
+    w.update(cx, |wb, _, cx| {
+        cx.global_mut::<ProjectsOpen>().width = 276.;
+        wb.persist.state.as_ref().unwrap().set("projects_width", "276").unwrap();
+        wb.vcs.branch = Some("main".into());
+        cx.notify();
+    })
+    .unwrap();
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(44.));
+    assert!(rail_controls(&mut visual).iter().any(|c| c.selected == Some(true) && c.label.starts_with("view-a")));
+    click(&mut visual, "project-rail-more");
+    w.update(cx, |wb, _, cx| {
+        let menu = wb.menu.as_ref().unwrap().menu.clone();
+        let ix = menu.read(cx).labels().iter().position(|l| l == t("Compact View")).unwrap();
+        menu.update(cx, |m, cx| m.activate(ix, cx));
+    })
+    .unwrap();
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(24.));
+    click(&mut visual, "project-rail-collapse");
+    assert_eq!(visual.debug_bounds("project-rail").unwrap().size.width, px(rail_layout::ICON_WIDTH));
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(36.));
+    for button in ["collapse", "search", "new-folder", "add", "more"] {
+        let bounds = visual.debug_bounds(format!("project-rail-{button}").leak()).unwrap();
+        assert!(visual.debug_bounds("project-rail-header").unwrap().contains(&bounds.center()));
+    }
+    cx.update(|cx| cx.remove_global::<ProjectsOpen>());
+    w.update(cx, |wb, window, cx| {
+        wb.load_projects_state(cx);
+        assert!(cx.global::<ProjectsOpen>().layout.icons);
+        wb.focus_project_list(&FocusProjectList, window, cx);
+    })
+    .unwrap();
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    let b = row_at(&mut visual, ws[1]);
+    assert_eq!(visual.debug_bounds("project-rail-ring").unwrap().center(), b);
+    click(&mut visual, "project-rail-collapse");
+    assert_eq!(visual.debug_bounds("project-rail").unwrap().size.width, px(276.));
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(24.));
+    w.update(cx, |wb, window, cx| wb.detailed_project_list(&DetailedProjectList, window, cx)).unwrap();
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(row).unwrap().size.height, px(44.));
+    click(&mut visual, "project-rail-collapse");
+    let b = row_at(&mut visual, ws[1]);
+    visual.simulate_mouse_move(b, None, gpui::Modifiers::none());
+    visual.simulate_click(b, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(ws[1].window_id()));
+    assert_eq!(ids(ws[1], cx).len(), 2);
+}
+
+#[gpui::test]
+fn remote_project_technology_follows_root_reloads_and_host_stripe_is_visible(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let dir = crate::qa_workbench_tests::fresh("rail-technology");
+    std::fs::write(dir.join("package.json"), "{}").unwrap();
+    std::fs::write(dir.join("tsconfig.json"), "{}").unwrap();
+    let path = ui::local_path(&dir);
+    let w = window_on(cx, "build", &path);
+    w.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut v = VisualTestContext::from_window(w.into(), cx);
+    v.run_until_parked();
+    let technology = |cx: &mut TestAppContext| w.read_with(cx, |wb, cx| wb.rail_project(w.window_id(), cx).technology.map(|t| t.name)).unwrap();
+    assert_eq!(technology(cx), Some("TypeScript"));
+    assert!(rail_controls(&mut v).iter().any(|c| c.label.contains("TypeScript")));
+    let icon = v.debug_bounds(format!("rail-tech-{}", w.window_id().as_u64()).leak()).expect("the automatic project icon");
+    assert!(icon.size.width > px(0.));
+    let header = v.debug_bounds("rail-group-host-build").unwrap();
+    let stripe = v.debug_bounds("rail-host-stripe").unwrap();
+    assert!(stripe.right() <= header.left() && stripe.size.height == header.size.height);
+    let reload = |cx: &mut TestAppContext| {
+        w.update(cx, |wb, _, cx| wb.roots.primary.update(cx, |tree, cx| tree.reload(&path, cx))).unwrap();
+        cx.run_until_parked();
+    };
+    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+    reload(cx);
+    assert_eq!(technology(cx), Some("Rust"));
+    for file in ["Cargo.toml", "package.json", "tsconfig.json"] {
+        std::fs::remove_file(dir.join(file)).unwrap();
+    }
+    std::fs::create_dir(dir.join("package.json")).unwrap();
+    reload(cx);
+    assert_eq!(technology(cx), None, "a directory alone is not a manifest");
 }

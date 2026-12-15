@@ -306,6 +306,19 @@ column**, scroll to the right, and check that the first header and its cells
 stay aligned on the left. Check that the scrollable cells stay to the right of
 the pinned column and that toggling the pin off restores ordinary scrolling.
 
+Run the large-catalog object finder regression with
+`cargo test --offline --locked -p app --bin codeyard --features gpui/runtime_shaders native_database_object_finder_opens_beyond_catalog_page`.
+The default test creates an isolated SQLite database. To exercise a TLS server through the same desktop test,
+place the matching `codeyard-database-driver` beside the Cargo test executable and set
+`CODEYARD_TEST_OBJECT_LOOKUP_ENGINE` (`postgres`, `mysql`, `mariadb` or `sqlserver`),
+`CODEYARD_TEST_OBJECT_LOOKUP_ADDRESS` (`user@host:port database`), `CODEYARD_TEST_OBJECT_LOOKUP_SCHEMA`,
+`CODEYARD_TEST_OBJECT_LOOKUP_CA` (PEM file) and `CODEYARD_TEST_OBJECT_LOOKUP_PASSWORD`.
+Use a disposable database with 1,000 readable tables named `a_0000` through `a_0999`,
+a readable `zzz_lookup_target` table containing a single integer `42`, and a `zzz_lookup_hidden` table
+in the same schema without metadata or read access for this login. The test checks exact lookup,
+partial results, the 100-match limit, permission scope and stale responses.
+
+
 To check SQL suggestions with a screen reader, open a new SQLite SQL tab and type
 `SELECT id FROM demo_ord`. Press Control+Space followed by Down and Up. Check that
 each arrow announces the active suggestion once and keeps keyboard input in the
@@ -346,10 +359,28 @@ scripts/test-native-database-preview.sh mysql path/to/codeyard-test-executable
 scripts/test-native-database-preview.sh mariadb path/to/codeyard-test-executable
 ```
 
+The SQLite and PostgreSQL runners also exercise **Check SQL** in the editor. They check the selected statement against the fixture schema and verify that the previous result and query history survive diagnosis.
+
+Use the same app test executable and companion to check **Database connections → Session activity** on a disposable TLS server.
+Choose the engine installed on the machine, or run all three commands to cover the supported servers.
+
+```bash
+python3 scripts/test-native-session-activity.py postgres path/to/codeyard-test-executable
+python3 scripts/test-native-session-activity.py mysql path/to/codeyard-test-executable
+python3 scripts/test-native-session-activity.py mariadb path/to/codeyard-test-executable
+```
+
+The runner checks the empty view and then keeps a second login session open in the fixture database. On PostgreSQL it also establishes two advisory-lock waits. It checks the blocking session ID for a same-login holder and an empty blocker field for a holder using a different login.
+The 660 px GPUI test refreshes the report, simulates a connection failure, and checks that the last snapshot and SQL draft survive.
+It runs a query, selects it from this connection’s local history, and checks that its estimated plan opens in a new tab with the previous query result preserved.
+Use `CODEYARD_TEST_PG_BIN` or `CODEYARD_TEST_MYSQL_BIN` to select the matching server and client tools when they are outside PATH.
+
 The runner uses a temporary SQLite file or a disposable TLS server. Choose the PostgreSQL, Oracle MySQL or MariaDB
-installation using the corresponding [fixture settings](environment.md). The three simulated window sizes cover
+installation using the corresponding [fixture settings](environment.md). The five simulated window sizes
+(660×780, 900×600, 1280×800, 1920×1080 and 3840×2160) cover
 opening a connection, finding a qualified table with the keyboard object finder, applying a filter, accepting a SQL
-completion, running the query, and returning to the filtered table. At a narrow width, the runner verifies that
+completion, running the query, and returning to the filtered table. At the two largest sizes the runner measures the
+catalog, editor and result grid and checks that their bounds stay separate. At a narrow width, the runner verifies that
 folding **Tables and views** increases the grid area. The SQLite test checks that opening the File Explorer can
 trigger the compact layout inside a 900 px window. It uses Tab to move from the disclosure to the search field and
 Shift+Tab followed by Enter to fold the list again. It sends both press and release events for Enter and Space to
@@ -376,8 +407,8 @@ Reopening suggestions for a different token invalidates an action from the previ
 MySQL, and MariaDB preview runner checks suggestion exposure around its live column-completion flow.
 
 The cancellation case uses a 260-row, 40-column query. It checks the 200-row and 32-column preview limits,
-the eight-column overflow indicator, and the exact values at the first and last visible cells. At 660 and
-1280 px, the runner checks that rendered body cells stay within the horizontal viewport and its small
+the eight-column overflow indicator, and the exact values at the first and last visible cells. At 660, 1280,
+1920 and 3840 px, the runner checks that rendered body cells stay within the horizontal viewport and its small
 adjacent buffer. It verifies both axes through keyboard navigation and compares the full previous preview
 after cancelling a second query.
 

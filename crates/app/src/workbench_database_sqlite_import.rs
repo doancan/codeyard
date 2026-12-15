@@ -187,7 +187,7 @@ impl DatabasePage {
                             .iter()
                             .map(|field| Field { name: field.name.clone(), data_type: field.data_type.clone(), required: field.required })
                             .collect();
-                        let form = Form::new(prepared.document.field_names().to_vec(), fields, cx);
+                        let form = Form::new(prepared.document.field_names().to_vec(), fields, None, cx);
                         window.focus(&form.scroll_focus);
                         page.sqlite_import = Some(Flow {
                             id,
@@ -232,7 +232,12 @@ impl DatabasePage {
                     id: flow.id,
                     form: &flow.form,
                     phase,
-                    format: flow.format,
+                    source_label: match flow.format {
+                        ExportFormat::Csv => t("CSV file"),
+                        ExportFormat::JsonLines => t("JSON Lines file"),
+                    },
+                    source_types: None,
+                    already_matches: false,
                     filename: &flow.filename,
                     destination: &flow.target.relation.name,
                     context: &context,
