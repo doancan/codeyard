@@ -13,8 +13,8 @@ pub(super) const EDITOR_GAP: Pixels = px(5.);
 const DEFAULT_EDITOR: Pixels = px(184.);
 const DEFAULT_BODY: Pixels = px(440.);
 const MIN_EDITOR: Pixels = px(96.);
-const MIN_RESULTS: Pixels = px(132.);
-const MIN_COMPACT_RESULTS: Pixels = px(40.);
+const MIN_RESULTS: Pixels = px(172.);
+const MIN_COMPACT_RESULTS: Pixels = px(96.);
 const STEP: Pixels = px(16.);
 
 pub(super) struct ResultsSplit {
@@ -171,7 +171,9 @@ fn editor_limits(body: Pixels, toolbar: Pixels) -> (Pixels, Pixels) {
     if available >= min_editor + MIN_RESULTS {
         (min_editor, available - MIN_RESULTS)
     } else {
-        let reserve = MIN_COMPACT_RESULTS.min(available * 0.6);
+        // Preserve the editable line plus the toolbar before reducing either pane further.
+        let line = toolbar + EDITOR_PADDING * 2. + EDITOR_GAP + px(crate::input::DATABASE_SQL_MIN_VIEW_HEIGHT);
+        let reserve = MIN_COMPACT_RESULTS.min((available - line).max(px(0.)));
         let editor = min_editor.min(available - reserve);
         (editor, editor)
     }
@@ -183,10 +185,10 @@ mod tests {
 
     #[test]
     fn divider_reserves_room_for_results_and_adapts_to_short_windows() {
-        assert_eq!(editor_limits(px(440.), px(24.)), (px(96.), px(299.)));
-        assert_eq!(editor_limits(px(440.), px(84.)), (px(147.), px(299.)));
+        assert_eq!(editor_limits(px(440.), px(24.)), (px(96.), px(259.)));
+        assert_eq!(editor_limits(px(440.), px(84.)), (px(147.), px(259.)));
         assert_eq!(editor_limits(px(220.), px(84.)), (px(147.), px(147.)));
-        assert_eq!(editor_limits(px(109.), px(84.)), (px(60.), px(60.)));
+        assert_eq!(editor_limits(px(109.), px(84.)), (px(100.), px(100.)));
         assert_eq!(editor_limits(px(1.), px(84.)), (px(0.), px(0.)));
     }
 }

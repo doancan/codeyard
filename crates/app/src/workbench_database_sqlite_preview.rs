@@ -63,7 +63,7 @@ fn run_query(
 }
 
 impl DatabasePage {
-    pub(super) fn select_sql_script_result(&mut self, tab_id: u64, revision: u64, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn change_sql_result(&mut self, tab_id: u64, revision: u64, action: sql_results::Action, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy
             || self.choosing_file
             || self.inline_picker.is_some()
@@ -72,11 +72,16 @@ impl DatabasePage {
         {
             return;
         }
-        if let Some(script) = self.tabs.get_mut(tab_id).and_then(|tab| tab.state.script.as_mut())
-            && index < script.results.len()
-            && script.results.get(script.active).is_some_and(|result| result.output.revision == revision)
+        if let Some(tab) = self.tabs.get_mut(tab_id)
+            && let Some(results) = &mut tab.state.results
+            && results.active().output.revision == revision
+            && results.apply(action)
         {
-            script.active = index;
+            if results.selection(true).count == 1
+                && let Some(sql) = &tab.state.sql
+            {
+                window.focus(&sql.input.focus_handle(cx));
+            }
             cx.notify();
         }
     }
@@ -126,8 +131,10 @@ impl DatabasePage {
             }
             let result = match job {
                 PreviewJob::Query(attempt, token, bindings) => run_query(&path, attempt, &token, bindings, || {
-                    if let Some(signal) = on_start {
-                        let _ = signal.send(());
+                    if let Some(signal) = on_start
+                        && signal.send(()).is_err()
+                    {
+                        crate::diagnostics::log::debug("database", format_args!("SQL script progress receiver closed before execution"));
                     }
                 }),
                 PreviewJob::Browse(relation, request) => {
@@ -199,30 +206,33 @@ impl DatabasePage {
                                     }) {
                                         tab.state.plan = None;
                                     }
-                                    tab.state.replace_output(result);
+                                    if let Some(previous) = tab.state.results.as_ref().filter(|group| !group.is_script()).map(|group| &group.active().output)
+                                        && previous.snapshot.preview.columns == result.snapshot.preview.columns
+                                    {
+                                        result.column_widths = previous.column_widths.clone();
+                                    }
+                                    sql_results::Results::run(&mut tab.state.results, GridOutput::new(result));
+                                    tab.state.showing_plan = false;
                                 }
                             }
                         }
                         Ok(PreviewResult::FileChanged) => tab.state.error = Some(t("The SQLite file changed. Open it again.").into()),
                         Ok(PreviewResult::Parameters(attempt, names)) => this.show_sqlite_parameters(tab_id, attempt, names, window, cx),
                         Ok(PreviewResult::Script(previews)) => {
-                            let mut previous = tab.state.script.take().into_iter().flat_map(|script| script.results);
-                            let results = previews
-                                .into_iter()
-                                .map(|ScriptPreview { statement, preview, parameters }| {
-                                    this.history.record(&statement);
-                                    let mut result = output(title.clone(), preview, Some(statement));
-                                    result.parameters = parameters;
-                                    // The script ran as one read, so each result shows the time of the whole script.
-                                    result.elapsed = elapsed;
-                                    if let Some(mut old) = previous.next() {
-                                        result.inherit_column_widths(&mut old.output);
-                                    }
-                                    GridOutput::new(result)
-                                })
-                                .collect();
-                            tab.state.script = Some(ScriptOutput { results, active: 0 });
-                            tab.state.output = None;
+                            let mut old_results = tab.state.results.take().filter(|group| group.is_script());
+                            let mut previous = old_results.iter_mut().flat_map(|group| group.iter_mut());
+                            let results = previews.into_iter().map(|ScriptPreview { statement, preview, parameters }| {
+                                this.history.record(&statement);
+                                let mut result = output(title.clone(), preview, Some(statement));
+                                result.parameters = parameters;
+                                // The script ran as one read, so each result shows the time of the whole script.
+                                result.elapsed = elapsed;
+                                if let Some(old) = previous.next() {
+                                    result.inherit_column_widths(&mut old.output);
+                                }
+                                GridOutput::new(result)
+                            });
+                            tab.state.results = sql_results::Results::script(results);
                             tab.state.plan = None;
                             tab.state.showing_plan = false;
                         }

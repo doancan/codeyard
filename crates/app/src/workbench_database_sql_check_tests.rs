@@ -87,6 +87,6 @@ fn native_sqlite_checks_selected_sql_without_running_it(cx: &mut gpui::TestAppCo
     check_selection(&page, &field, "sqlite-check-sql", cx);
     page.read_with(cx, |page, _| {
         assert_eq!(page.history.entries(), ["SELECT 7"]);
-        assert_eq!(page.tabs.active().unwrap().state.output.as_ref().unwrap().snapshot.preview.rows, [vec![Cell::Integer(7)]]);
+        assert_eq!(page.tabs.active().unwrap().state.rows_output().unwrap().snapshot.preview.rows, [vec![Cell::Integer(7)]]);
     });
 }

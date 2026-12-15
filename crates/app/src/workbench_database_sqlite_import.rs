@@ -143,7 +143,7 @@ impl DatabasePage {
             this.update_in(cx, |page, window, cx| {
                 page.choosing_file = false;
                 if page.can_start_sqlite_import(cx) && target.matches(page) {
-                    window.focus(&page.toolbar_focus[ToolbarAction::ImportLocal as usize]);
+                    window.focus(&page.toolbar_focus[ToolbarAction::DataActions as usize]);
                     match reply {
                         Ok(Ok(Some(paths))) => {
                             if let Some(source) = paths.into_iter().next() {
@@ -201,7 +201,7 @@ impl DatabasePage {
                         });
                     }
                     Err(error) => {
-                        window.focus(&page.toolbar_focus[ToolbarAction::ImportLocal as usize]);
+                        window.focus(&page.toolbar_focus[ToolbarAction::DataActions as usize]);
                         page.report_sqlite_import_preparation(error);
                     }
                 }
@@ -267,7 +267,7 @@ impl DatabasePage {
                 if !unknown {
                     self.error = None;
                 }
-                window.focus(&self.toolbar_focus[ToolbarAction::ImportLocal as usize]);
+                window.focus(&self.toolbar_focus[ToolbarAction::DataActions as usize]);
                 cx.notify();
             }
             Action::Back => {
@@ -402,7 +402,7 @@ impl DatabasePage {
                             Some(tn("Imported {} row. Refresh data to see the result.", "Imported {} rows. Refresh data to see the result.", rows, &[]));
                     }
                 }
-                window.focus(&self.toolbar_focus[ToolbarAction::ImportLocal as usize]);
+                window.focus(&self.toolbar_focus[ToolbarAction::DataActions as usize]);
             }
             Err(error) => {
                 flow.phase = if matches!(error, SqliteImportError::OutcomeUnknown) { Phase::Unknown } else { Phase::Mapping };

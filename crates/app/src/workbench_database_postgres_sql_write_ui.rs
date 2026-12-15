@@ -8,13 +8,12 @@ impl DatabasePage {
         self.sql_write_button(editor, Action::Review, ready, p, cx)
     }
 
-    pub(in super::super) fn render_sql_write(&self, session: &Session, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(in super::super) fn render_sql_write(&self, session: &Session, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let editor = &session.sql;
         let scope = match &editor.write.stage {
             Stage::Review { attempt, plan } => Some(Scope { profile: attempt.profile.clone(), table: plan.object.clone() }),
             Stage::Applying(scope) | Stage::Result { scope, .. } => Some(scope.clone()),
-            Stage::Parameters { .. } => None,
-            Stage::Editing => unreachable!("editing uses the SQL editor"),
+            Stage::Parameters { .. } | Stage::Editing => None,
         };
         let mut actions = div().flex().flex_wrap().gap(px(6.)).items_center();
         let (title, body) = match &editor.write.stage {
@@ -66,42 +65,45 @@ impl DatabasePage {
                         .into_any_element(),
                 )
             }
-            Stage::Editing => unreachable!("editing uses the SQL editor"),
+            Stage::Editing => return None,
         };
         let identity = editor.field.entity_id();
-        div()
-            .id("postgres-sql-write-panel")
-            .debug_selector(|| "postgres-sql-write-panel".into())
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    page.activate_sql_write(identity, Action::Back, window, cx);
-                }
-            }))
-            .child(control(Control::text(t("Database Manager"), "postgres-sql-write-panel", accesskit::Role::Group, title)))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_b_1()
-                    .border_color(c(p.border))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(actions),
-            )
-            .when_some(scope, |panel, scope| panel.child(render_scope(&scope, p)))
-            .child(body)
+        Some(
+            div()
+                .id("postgres-sql-write-panel")
+                .debug_selector(|| "postgres-sql-write-panel".into())
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .on_key_down(cx.listener(move |page, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        page.activate_sql_write(identity, Action::Back, window, cx);
+                    }
+                }))
+                .child(control(Control::text(t("Database Manager"), "postgres-sql-write-panel", accesskit::Role::Group, title)))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(c(p.border))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                        .child(actions),
+                )
+                .when_some(scope, |panel, scope| panel.child(render_scope(&scope, p)))
+                .child(body)
+                .into_any_element(),
+        )
     }
 
     fn sql_write_button(&self, editor: &Editor, action: Action, ready: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -133,7 +135,7 @@ impl DatabasePage {
             .flex_none()
             .items_center()
             .h(px(26.))
-            .px(px(9.))
+            .when_else(matches!(action, Action::Review), |b| b.w(px(26.)).justify_center(), |b| b.px(px(9.)))
             .rounded(px(theme::radius::SM))
             .border_1()
             .border_color(c(p.border))
@@ -141,7 +143,11 @@ impl DatabasePage {
             .focus(|item| item.border_color(c(p.accent)))
             .when(matches!(action, Action::Confirm), |item| item.font_weight(gpui::FontWeight::SEMIBOLD))
             .child(control(semantic))
-            .child(label)
+            .when_else(
+                matches!(action, Action::Review),
+                |b| b.child(ui::icon("pencil", 14., if ready { p.text } else { p.text_muted })).tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into()),
+                |b| b.child(label),
+            )
             .when(ready, |item| {
                 item.cursor_pointer()
                     .hover(|item| item.bg(c(p.surface_hover)))

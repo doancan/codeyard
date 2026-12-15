@@ -36,7 +36,8 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     };
     let catalog_disclosure = |cx: &mut gpui::VisualTestContext| {
         let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
-        let (_, node) = snapshot.to_tree().nodes.into_iter().find(|(_, node)| node.label() == Some("Tables and views"))?;
+        let (_, node) =
+            snapshot.to_tree().nodes.into_iter().find(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some("Tables and views"))?;
         let expanded = node.is_expanded()?;
         assert_eq!(node.description(), Some(if expanded { "Hide tables and views" } else { "Show tables and views" }));
         Some(expanded)
@@ -162,19 +163,20 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
             click(cx, "database-toggle-catalog");
             assert_eq!(catalog_disclosure(cx), Some(false));
             let expanded_grid = cx.debug_bounds("sqlite-grid-scroll").expect("table grid without the catalog");
-            assert!(expanded_grid.size.height > grid.size.height);
+            assert!(expanded_grid.size.width > grid.size.width);
             cx.simulate_keystrokes("space");
             release(cx, "space");
             assert_eq!(catalog_disclosure(cx), Some(true), "Space should open the catalog from its toggle");
-            cx.simulate_keystrokes("tab");
+            // New connection, connection actions and the connection splitter precede the search field.
+            cx.simulate_keystrokes("tab tab tab tab");
             cx.run_until_parked();
             assert!(page.update_in(cx, |page, window, cx| page.filter.focus_handle(cx).is_focused(window)), "Tab should reach the object search field");
-            cx.simulate_keystrokes("shift-tab enter");
+            cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab enter");
             release(cx, "enter");
             assert_eq!(catalog_disclosure(cx), Some(false), "Shift+Tab and Enter should close the catalog from its search field");
             click(cx, "database-toggle-catalog");
         } else {
-            assert_eq!(catalog_disclosure(cx), None);
+            assert_eq!(catalog_disclosure(cx), Some(true));
             assert!(cx.debug_bounds("sqlite-catalog").is_some());
         }
         if width >= 1920. {
@@ -211,7 +213,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" });
         cx.run_until_parked();
         page.read_with(cx, |page, _| {
-            let output = page.tabs.active().unwrap().state.output.as_ref().expect("query result");
+            let output = page.tabs.active().unwrap().state.rows_output().expect("query result");
             assert_eq!(output.snapshot.preview.columns, ["code"]);
             assert_eq!(output.snapshot.preview.rows, ["alpha", "beta", "gamma"].map(|value| vec![cell(value)]));
         });
@@ -245,7 +247,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
                     let state = &page.tabs.active().unwrap().state;
                     assert!(state.error.is_none());
                     if selector == "sqlite-run" {
-                        let output = state.output.as_ref().unwrap();
+                        let output = state.rows_output().unwrap();
                         assert_eq!(output.statement.as_deref(), Some(selected));
                         assert_eq!(output.snapshot.preview.rows, [vec![cell("picked")]]);
                     } else {
@@ -259,7 +261,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
         assert_eq!(
             page.read_with(cx, |page, _| {
                 let tab = page.tabs.active().expect("returned data tab");
-                (tab.id, tab.state.browse.clone(), tab.state.output.as_ref().unwrap().cell)
+                (tab.id, tab.state.browse.clone(), tab.state.rows_output().unwrap().cell)
             }),
             filtered,
             "browse and selected cell after returning at {width} px"
@@ -291,14 +293,14 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     cx.simulate_keystrokes(&format!("home {submit}"));
     cx.run_until_parked();
     page.read_with(cx, |page, _| {
-        let output = page.tabs.active().unwrap().state.output.as_ref().unwrap();
+        let output = page.tabs.active().unwrap().state.rows_output().unwrap();
         assert_eq!(output.snapshot.preview.rows, [vec![cell("first;row")]]);
         assert_eq!(output.statement.as_deref(), Some(first));
     });
     cx.simulate_keystrokes(&format!("end {submit}"));
     cx.run_until_parked();
     page.read_with(cx, |page, cx| {
-        let output = page.tabs.active().unwrap().state.output.as_ref().unwrap();
+        let output = page.tabs.active().unwrap().state.rows_output().unwrap();
         assert_eq!(output.snapshot.preview.rows, [vec![cell("second")]]);
         assert_eq!(output.statement.as_deref(), Some(second));
         assert_eq!(page.history.entries()[..2], [second, first]);
@@ -309,7 +311,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     page.read_with(cx, |page, _| {
         let state = &page.tabs.active().unwrap().state;
         assert!(state.error.is_some(), "an explicit selection containing two statements is rejected");
-        assert_eq!(state.output.as_ref().unwrap().statement.as_deref(), Some(second));
+        assert_eq!(state.rows_output().unwrap().statement.as_deref(), Some(second));
     });
 
     cx.simulate_resize(gpui::size(px(900.), px(780.)));
@@ -324,7 +326,14 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     cx.simulate_resize(gpui::size(px(1280.), px(800.)));
     cx.run_until_parked();
     select_tab(cx, "accounts");
-    click(cx, "sqlite-browse-build-select");
+    let grid_center = cx.debug_bounds("sqlite-grid-scroll").unwrap().center();
+    cx.simulate_mouse_down(grid_center, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, cx| page.a11y_picker().is_some_and(|picker| picker.read(cx).is_action_menu())));
+    cx.simulate_input("Open as SQL");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     page.update_in(cx, |page, _, cx| {
         page.a11y_picker().unwrap().update(cx, |picker, cx| {
             picker.a11y_choose(0, true, cx);
@@ -335,7 +344,7 @@ fn native_database_preview_sqlite_keyboard_smoke(cx: &mut gpui::TestAppContext) 
     page.read_with(cx, |page, _| {
         let state = &page.tabs.active().unwrap().state;
         assert!(state.error.is_none(), "{:?}", state.error);
-        let output = state.output.as_ref().unwrap();
+        let output = state.rows_output().unwrap();
         assert_eq!(output.snapshot.preview.columns, ["code"]);
         assert_eq!(output.snapshot.preview.rows, [vec![cell("alpha")]]);
         assert_eq!(output.parameters, ["filter_1"]);

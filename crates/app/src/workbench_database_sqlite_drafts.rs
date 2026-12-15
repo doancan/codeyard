@@ -50,7 +50,7 @@ impl DatabasePage {
         if same_file {
             for tab in self.tabs.retain_sql() {
                 tab.state.output = None;
-                tab.state.script = None;
+                tab.state.results = None;
                 tab.state.plan = None;
                 tab.state.showing_plan = false;
                 tab.state.error = None;
@@ -61,6 +61,7 @@ impl DatabasePage {
                 tab.state.grid_y = UniformListScrollHandle::new();
             }
         } else {
+            self.sidebar.sqlite_collapsed = false;
             self.park_sqlite_drafts(cx);
             self.tabs.clear();
             self.next_sql_number = 1;

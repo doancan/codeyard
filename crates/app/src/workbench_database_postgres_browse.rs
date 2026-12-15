@@ -47,7 +47,6 @@ enum Toolbar {
     Next,
     Search,
     Columns,
-    BuildSelect,
     Filter,
     Sort,
     Refresh,
@@ -60,7 +59,6 @@ impl Toolbar {
             Self::Next => ("postgres-page-next", t("Next page")),
             Self::Search => ("postgres-browse-search", t("Search rows…")),
             Self::Columns => ("postgres-browse-columns", t("Columns…")),
-            Self::BuildSelect => ("postgres-browse-build-select", t("Open as SQL…")),
             Self::Filter => ("postgres-browse-filter", t("Filter…")),
             Self::Sort => ("postgres-browse-sort", t("Sort…")),
             Self::Refresh => ("postgres-browse-refresh", t("Refresh data")),
@@ -121,15 +119,7 @@ impl BrowseIntent {
     }
 }
 
-pub(super) fn toolbar(
-    target: Target,
-    state: &State,
-    preview: &Preview,
-    available: bool,
-    can_build_select: bool,
-    p: &Palette,
-    cx: &mut Context<DatabasePage>,
-) -> impl IntoElement {
+pub(super) fn toolbar(target: Target, state: &State, preview: &Preview, available: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
     let request = &state.request;
     let page = tf("Page {}", &[&(request.page + 1)]);
     let toolbar = div().id("postgres-browse-toolbar").flex().flex_col().flex_none().gap(px(4.)).px(px(8.)).py(px(2.)).border_b_1().border_color(c(p.border));
@@ -154,7 +144,6 @@ pub(super) fn toolbar(
                 .child(button(Toolbar::Next, preview.more_rows && request.page < MAX_PAGE))
                 .child(button(Toolbar::Search, !preview.columns.is_empty() || request.search.is_some()))
                 .child(button(Toolbar::Columns, preview.columns.len() > 1))
-                .when(can_build_select, |row| row.child(button(Toolbar::BuildSelect, !preview.columns.is_empty())))
                 .child(button(Toolbar::Sort, !preview.columns.is_empty() || !request.sorts.is_empty()))
                 .child(button(Toolbar::Filter, !preview.columns.is_empty() || !request.filters.is_empty())),
         )
@@ -248,6 +237,15 @@ pub(in crate::workbench::database_glue) fn remove_rule_button(
 
 fn browse_button(target: Target, state: &State, action: Toolbar, enabled: bool, p: &Palette, cx: &mut Context<DatabasePage>) -> impl IntoElement {
     let (id, label) = action.label();
+    let glyph = match action {
+        Toolbar::Refresh => "refresh-cw",
+        Toolbar::Previous => "arrow-left",
+        Toolbar::Next => "arrow-right",
+        Toolbar::Search => "search",
+        Toolbar::Columns => "sliders",
+        Toolbar::Sort => "arrow-down",
+        Toolbar::Filter => "list-filter",
+    };
     let focus = &state.buttons[action as usize];
     let intent = BrowseIntent { target: BrowseTarget::Server(target), applied: state.request.clone(), focus: focus.clone() };
     let activate = move |page: &mut DatabasePage, window: &mut Window, cx: &mut Context<DatabasePage>| {
@@ -264,7 +262,8 @@ fn browse_button(target: Target, state: &State, action: Toolbar, enabled: bool, 
         .relative()
         .track_focus(&focus.clone().tab_stop(enabled))
         .h(px(26.))
-        .px(px(9.))
+        .w(px(26.))
+        .justify_center()
         .flex()
         .flex_none()
         .items_center()
@@ -273,7 +272,8 @@ fn browse_button(target: Target, state: &State, action: Toolbar, enabled: bool, 
         .rounded(px(theme::radius::SM))
         .focus(|button| button.border_color(c(p.accent)))
         .child(control(semantic))
-        .child(label)
+        .child(ui::icon(glyph, 14., if enabled { p.text } else { p.text_muted }))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into())
         .when_else(
             enabled,
             |button| {
@@ -526,6 +526,17 @@ impl DatabasePage {
         Some(BrowseIntent { target: BrowseTarget::Sqlite(tab_id), applied: sqlite_rules(request), focus })
     }
 
+    pub(super) fn open_server_select(&mut self, owner: (EntityId, u64), window: &mut Window, cx: &mut Context<Self>) {
+        let target = Target { identity: owner.0, tab_id: owner.1 };
+        let Some((request, _)) = self.ready_browse(target, cx) else { return };
+        let intent = BrowseIntent {
+            target: BrowseTarget::Server(target),
+            applied: request.clone(),
+            focus: self.toolbar_focus[ToolbarAction::ExportRemote as usize].clone(),
+        };
+        self.edit_browse_columns(intent, ColumnEdit::Select, window, cx);
+    }
+
     fn ready_browse(&self, target: Target, cx: &App) -> Option<(&BrowseRequest, &Preview)> {
         if self.choosing_file || self.postgres.running() || !cx.global::<Settings>().database_enabled {
             return None;
@@ -553,7 +564,6 @@ impl DatabasePage {
             Toolbar::Filter => self.choose_browse_rule(intent, Edit::Filter, window, cx),
             Toolbar::Search => self.edit_browse_search(intent, window, cx),
             Toolbar::Columns => self.edit_browse_columns(intent, ColumnEdit::Visibility, window, cx),
-            Toolbar::BuildSelect => self.edit_browse_columns(intent, ColumnEdit::Select, window, cx),
             Toolbar::Sort => self.choose_browse_rule(intent, Edit::Sort, window, cx),
             Toolbar::Refresh => {
                 if let BrowseTarget::Server(target) = intent.target {

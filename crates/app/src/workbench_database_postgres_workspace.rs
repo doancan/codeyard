@@ -611,12 +611,18 @@ impl DatabasePage {
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
+                .on_mouse_down(MouseButton::Right, {
+                    let owner = session.data_identity();
+                    cx.listener(move |page, event: &gpui::MouseDownEvent, window, cx| {
+                        page.pick_postgres_data_action(owner, Some(event.position), window, cx);
+                        cx.stop_propagation();
+                    })
+                })
                 .child(postgres_browse::toolbar(
                     postgres_browse::Target { identity: session.connection_id(), tab_id: session.data.id },
                     &session.data.browse,
                     preview,
                     available && !session.data.edit.has_pending(),
-                    session.endpoint.engine.supports_full_workspace() && session.can_open_sql(),
                     p,
                     cx,
                 ))
@@ -659,9 +665,11 @@ impl DatabasePage {
                 )
             })
             .child(view);
-        body.when(compact, |body| body.flex_col())
-            .when(!compact || self.compact_catalog_open, |body| body.child(self.postgres_catalog(session, compact, available, p, cx)))
-            .child(contents)
+        body.when(self.catalog_visible(), |body| {
+            body.child(self.postgres_catalog(session, available, p, cx))
+                .when(!self.catalog_only(), |body| body.child(self.sidebar_handle(sidebar::Axis::Width, p, cx)))
+        })
+        .when(!self.catalog_only(), |body| body.child(contents))
     }
 
     fn postgres_document_strip(&self, session: &Session, available: bool, compact: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -717,6 +725,7 @@ impl DatabasePage {
             .flex()
             .flex_none()
             .min_w_0()
+            .debug_selector(|| "postgres-tab-strip".into())
             .border_b_1()
             .border_color(c(p.border))
             .bg(c(p.surface))
@@ -759,22 +768,25 @@ impl DatabasePage {
         if available {
             close_semantic = close_semantic.on_entity(cx.entity().downgrade(), close);
         }
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(30.))
+        crate::workbench::database_glue::tab_strip::document_tab(selected, p)
             .max_w(max_width)
-            .min_w_0()
-            .border_r_1()
-            .border_color(c(p.border))
-            .when(selected, |tab| tab.bg(c(p.bg)))
+            .min_w(px(94.))
+            .when(closable && available, |tab| {
+                tab.on_mouse_up(
+                    gpui::MouseButton::Middle,
+                    cx.listener(move |page, _, window, cx| {
+                        cx.stop_propagation();
+                        close(page, window, cx);
+                    }),
+                )
+            })
             .child(
                 div()
                     .id(("postgres-document", id))
                     .debug_selector(move || key.clone())
                     .relative()
                     .flex()
+                    .flex_grow()
                     .min_w_0()
                     .h_full()
                     .items_center()
@@ -784,7 +796,7 @@ impl DatabasePage {
                     .focus(|button| button.bg(c(p.surface_active)))
                     .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(control(semantic))
-                    .child(icon(if kind == DocumentKind::Sql { "code" } else { "file-data" }, 13., if selected { p.accent } else { p.text_muted }))
+                    .child(icon(if kind == DocumentKind::Sql { "code" } else { "table" }, 13., if selected { p.accent } else { p.text_muted }))
                     .child(div().min_w_0().truncate().child(label.clone()))
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(label.clone().into())).into())
                     .when(pending, |tab| tab.child(div().ml(px(5.)).text_color(c(p.accent)).child("•")))
@@ -1010,7 +1022,7 @@ impl DatabasePage {
         cx.notify();
     }
 
-    fn postgres_catalog(&self, session: &Session, compact: bool, available: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn postgres_catalog(&self, session: &Session, available: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let count = session.catalog_rows.len();
         let palette = *p;
         let identity = session.filter.entity_id();
@@ -1022,11 +1034,14 @@ impl DatabasePage {
             .flex_col()
             .min_h_0()
             .border_color(c(p.border))
-            .when_else(compact, |panel| panel.w_full().border_b_1(), |panel| desktop_catalog_width(panel).h_full().border_r_1())
+            .relative()
+            .h_full()
+            .w(self.catalog_width())
+            .child(self.sidebar_size_probe(cx))
             .bg(c(p.surface))
-            .when(!compact, |panel| {
-                panel.child(self.database_connection_tree(p, cx)).child(chrome::catalog_heading("postgres-catalog-heading", t("Tables and views"), p))
-            })
+            .child(self.database_connection_tree(p, cx))
+            .child(self.sidebar_handle(sidebar::Axis::Height, p, cx))
+            .child(chrome::catalog_heading("postgres-catalog-heading", t("Tables and views"), p))
             .child(
                 div()
                     .flex()
@@ -1034,12 +1049,12 @@ impl DatabasePage {
                     .min_w_0()
                     .gap(px(6.))
                     .p(px(6.))
-                    .when_else(compact, |header| header.flex_wrap().items_center(), |header| header.flex_col())
+                    .flex_col()
                     .child(
                         div()
                             .debug_selector(|| "postgres-catalog-search".into())
                             .relative()
-                            .when_else(compact, |search| search.flex_1().min_w(px(128.)), |search| search.min_w_0())
+                            .min_w_0()
                             .child(control(
                                 Control::new(t("Database Manager"), "postgres-filter", accesskit::Role::SearchInput, t("Find tables and views"))
                                     .focus(session.filter.focus_handle(cx))
@@ -1067,7 +1082,7 @@ impl DatabasePage {
                 count > 0,
                 |panel| {
                     panel.child(
-                        chrome::catalog_rows(compact, count, RELATION_HEIGHT)
+                        chrome::catalog_rows()
                             .track_focus(&session.list_focus.clone().tab_stop(true))
                             .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, window, cx| {
                                 match event.keystroke.key.as_str() {
@@ -1101,7 +1116,6 @@ impl DatabasePage {
                 },
                 |panel| panel.child(chrome::catalog_empty("postgres-catalog-empty", session.filter.read(cx).text(), p)),
             )
-            .when(compact, |panel| panel.child(self.database_connection_tree(p, cx)))
     }
 
     fn postgres_catalog_row(
@@ -1128,6 +1142,7 @@ impl DatabasePage {
             _ => t("Table"),
         };
         let selected = session.data.selected.as_ref() == Some(relation);
+        let tooltip = format!("{schema}.{name}");
         let key = format!("postgres-relation-{index}");
         let mut semantic = Control::new(t("Database Manager"), key, accesskit::Role::Button, format!("{schema}.{name}")).description(kind).selected(selected);
         semantic.disabled = !available;
@@ -1147,7 +1162,7 @@ impl DatabasePage {
                 .items_center()
                 .gap(px(5.))
                 .pr(px(8.))
-                .pl(px(if session.catalog_searching { 8. } else { 22. }))
+                .pl(px(if session.catalog_searching { 8. } else { 27. }))
                 .border_l_2()
                 .border_color(c(if focused && session.cursor == position { p.accent } else { p.bg }))
                 .when(selected, |row| row.bg(c(p.surface_active)))
@@ -1158,6 +1173,7 @@ impl DatabasePage {
                 })
                 .child(control(semantic))
                 .child(icon(if relation.kind == "table" { "table" } else { "list" }, 13., if selected { p.accent } else { p.text_muted }))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone().into())).into())
                 .child(div().min_w_0().flex_1().truncate().child(name))
                 .when(session.catalog_searching, |row| {
                     row.child(div().max_w(px(76.)).truncate().text_size(px(text::XXS.0)).text_color(c(p.text_muted)).child(schema))
@@ -1197,7 +1213,9 @@ impl DatabasePage {
                 })
                 .child(control(semantic))
                 .child(icon(if schema.expanded { "chevron-down" } else { "chevron-right" }, 13., p.text_muted))
-                .child(div().min_w_0().truncate().child(name))
+                .child(icon("database", 13., p.text_muted))
+                .child(div().min_w_0().flex_1().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
+                .child(div().text_color(c(p.text_muted)).text_size(px(text::XS.0)).child(schema.relations.len().to_string()))
                 .into_any_element(),
         )
     }
@@ -1270,6 +1288,7 @@ impl DatabasePage {
         let Some(relation) = session.catalog.relations.get(index).cloned() else { return };
         self.postgres.schema_report = None;
         self.postgres.data_report = None;
+        self.sidebar.drawer = false;
         session.cursor = position;
         session.list_scroll.scroll_to_item(position, ScrollStrategy::Top);
         window.focus(&session.list_focus);
@@ -1294,7 +1313,7 @@ impl DatabasePage {
         let focus = &self.toolbar_focus[ToolbarAction::ExportRemote as usize];
         let owner = session.data_identity();
         let enabled = self.can_export_postgres(cx);
-        let activate = move |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| page.pick_postgres_data_action(owner, window, cx);
+        let activate = move |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| page.pick_postgres_data_action(owner, None, window, cx);
         let mut semantic = Control::new(t("Database Manager"), id, accesskit::Role::Button, label).focus(focus.clone());
         semantic.disabled = !enabled;
         if enabled {
@@ -1338,7 +1357,7 @@ impl DatabasePage {
             )
     }
 
-    fn pick_postgres_data_action(&mut self, owner: (EntityId, u64), window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_postgres_data_action(&mut self, owner: (EntityId, u64), at: Option<gpui::Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         let is_current = move |page: &Self| page.postgres.session.as_ref().is_some_and(|session| session.data_active() && session.data_identity() == owner);
         if !is_current(self) || !self.can_export_postgres(cx) {
             return;
@@ -1353,8 +1372,17 @@ impl DatabasePage {
         if self.can_compare_remote_data(cx) {
             actions.push((ToolbarAction::CompareData, t("Compare data…")));
         }
+        if self.postgres.session.as_ref().is_some_and(|s| {
+            s.endpoint.engine.supports_full_workspace() && s.can_open_sql() && s.data.preview.as_ref().is_some_and(|preview| !preview.columns.is_empty())
+        }) {
+            actions.push((ToolbarAction::BuildSelect, t("Open as SQL…")));
+        }
         let items = actions.iter().map(|(_, label)| pick_item(label, None)).collect();
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Data actions"), "", None, cx));
+        let picker = cx.new(|cx| {
+            let picker = Picker::new(vec![Source::List { prefix: "", items }], t("Data actions"), "", None, cx);
+            if at.is_some() { picker.with_action_menu([actions.len(), 0, 0, 0]) } else { picker }
+        });
+        self.action_menu_position = at.map(|point| (picker.entity_id(), point));
         let focus = self.toolbar_focus[ToolbarAction::ExportRemote as usize].clone();
         self.set_postgres_picker_with_focus(
             picker,
@@ -1365,7 +1393,11 @@ impl DatabasePage {
                 page.postgres.picker = None;
                 window.focus(&focus);
                 if is_current(page) {
-                    action.activate(page, window, cx);
+                    if matches!(action, ToolbarAction::BuildSelect) {
+                        page.open_server_select(owner, window, cx);
+                    } else {
+                        action.activate(page, window, cx);
+                    }
                 }
                 cx.notify();
             },

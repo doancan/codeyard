@@ -95,7 +95,7 @@ impl DatabasePage {
             }
             Action::Run => {
                 let Some(bindings) = prompt.form.bindings(cx) else { return };
-                let prompt = sql.parameter_prompt.take().expect("active SQL parameter form");
+                let Some(prompt) = sql.parameter_prompt.take() else { return };
                 window.focus(&sql.field.focus_handle(cx));
                 match prompt.execution {
                     Execution::Statement(attempt) if attempt.matches_editor(sql, session.endpoint.engine, cx) => {
@@ -153,7 +153,7 @@ impl DatabasePage {
                     Ok(driver::SqlOutcome::Preview(preview)) => {
                         session.set_sql_result(owner, attempt.mode, preview, attempt.input.statement().to_owned(), parameters);
                         if let Some(editor) = session.sql_editor_mut(owner).filter(|_| attempt.mode == SqlMode::Run) {
-                            editor.elapsed = Some(started.elapsed());
+                            editor.set_elapsed(started.elapsed());
                         }
                     }
                     Ok(driver::SqlOutcome::Parameters(names)) => {

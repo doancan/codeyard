@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::super::split::{EDITOR_GAP, EDITOR_PADDING, ResultsSplit};
+use super::super::super::sql_results;
 use super::{GridNavigation, Preview, Session, *};
 use crate::database_sql_completion::PostgresCompletion;
 
@@ -84,32 +85,17 @@ impl Session {
 
 pub(super) struct ResultPreview {
     pub(super) preview: Preview,
+    pub(super) elapsed: Option<std::time::Duration>,
+    scroll: (gpui::ScrollHandle, gpui::UniformListScrollHandle),
+    cursor: usize,
+    pub(super) row_inspector: Option<crate::workbench::database_glue::inspector::RowMode>,
     pub(super) widths: ColumnWidths,
     mode: SqlMode,
     statement: String,
     parameters: Vec<String>,
 }
 
-pub(super) enum Results {
-    Single(ResultPreview),
-    Script(script::Results),
-}
-
-impl Results {
-    pub(super) fn active(&self) -> &ResultPreview {
-        match self {
-            Self::Single(result) => result,
-            Self::Script(script) => script.active(),
-        }
-    }
-
-    pub(super) fn active_mut(&mut self) -> &mut ResultPreview {
-        match self {
-            Self::Single(result) => result,
-            Self::Script(script) => script.active_mut(),
-        }
-    }
-}
+pub(super) type Results = sql_results::Results<ResultPreview>;
 
 #[derive(Clone, Copy)]
 enum SqlAction {
@@ -129,14 +115,12 @@ pub(in crate::workbench::database_glue::postgres) struct Editor {
     result_revision: u64,
     pub(super) grid: GridNavigation,
     split: ResultsSplit,
-    /// How long the last successful run took, measured from the request to its result.
-    pub(super) elapsed: Option<std::time::Duration>,
     error: Option<String>,
     run_focus: FocusHandle,
     explain_focus: FocusHandle,
     check_focus: FocusHandle,
     script_focus: FocusHandle,
-    script_controls: super::super::sql_results::Controls,
+    result_controls: sql_results::Controls,
     write: write::Flow,
     parameter_prompt: Option<read::Prompt>,
 }
@@ -179,13 +163,12 @@ impl Editor {
             result_revision: 0,
             grid: GridNavigation::new(cx),
             split: ResultsSplit::new(cx),
-            elapsed: None,
             error: None,
             run_focus: cx.focus_handle(),
             explain_focus: cx.focus_handle(),
             check_focus: cx.focus_handle(),
             script_focus: cx.focus_handle(),
-            script_controls: super::super::sql_results::Controls::new(cx),
+            result_controls: sql_results::Controls::new(cx),
             write: write::Flow::new(cx),
             parameter_prompt: None,
         }
@@ -216,17 +199,42 @@ impl Editor {
     }
 
     pub(in crate::workbench::database_glue::postgres) fn set_result(&mut self, mode: SqlMode, preview: Preview, statement: String, parameters: Vec<String>) {
-        let widths = match self.result.as_mut() {
-            Some(Results::Single(previous)) if mode == SqlMode::Run && previous.mode == mode && previous.preview.columns == preview.columns => {
-                std::mem::take(&mut previous.widths)
-            }
-            _ => ColumnWidths::default(),
-        };
-        self.result = Some(Results::Single(ResultPreview { preview, widths, mode, statement, parameters }));
+        // Plans have their own renderer and cannot be mixed into a row result strip.
+        if mode == SqlMode::Explain || !self.has_query_result() {
+            self.result = None;
+        }
+        let widths = self
+            .result
+            .as_ref()
+            .filter(|group| !group.is_script())
+            .map(Results::active)
+            .filter(|previous| previous.preview.columns == preview.columns)
+            .map(|previous| previous.widths.clone())
+            .unwrap_or_default();
+        if let Some(results) = &mut self.result {
+            results.active_mut().cursor = self.grid.cursor;
+        }
+        Results::run(
+            &mut self.result,
+            ResultPreview { preview, widths, mode, statement, parameters, elapsed: None, scroll: Default::default(), cursor: 0, row_inspector: None },
+        );
+        self.reset_result_grid();
+        self.error = None;
+    }
+
+    fn reset_result_grid(&mut self) {
         self.result_revision = self.result_revision.wrapping_add(1);
         self.grid.reset();
-        self.elapsed = None;
-        self.error = None;
+        if let Some(group) = &self.result {
+            (self.grid.x, self.grid.y) = group.active().scroll.clone();
+            self.grid.cursor = group.active().cursor;
+        }
+    }
+
+    pub(in crate::workbench::database_glue::postgres) fn set_elapsed(&mut self, elapsed: std::time::Duration) {
+        if let Some(group) = &mut self.result {
+            group.active_mut().elapsed = Some(elapsed);
+        }
     }
 
     pub(in crate::workbench::database_glue::postgres) fn set_error(&mut self, error: String) {
@@ -280,17 +288,63 @@ fn dialect(engine: Engine) -> Option<database::SqlDialect> {
 }
 
 impl DatabasePage {
+    pub(in crate::workbench::database_glue::postgres) fn postgres_result_selector(
+        &self,
+        session: &Session,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let editor = &session.sql;
+        let results = editor.result.as_ref()?;
+        let owner = editor.field.entity_id();
+        let revision = editor.result_revision;
+        editor.result_controls.render(
+            results,
+            self.document_switch_allowed(cx),
+            |result| &result.statement,
+            p,
+            cx,
+            move |page, action, window, cx| {
+                if !page.document_switch_allowed(cx) {
+                    return;
+                }
+                let Some(session) = page.postgres.session.as_mut().filter(|session| session.sql_active() && session.sql.field.entity_id() == owner) else {
+                    return;
+                };
+                let editor = &mut session.sql;
+                if editor.result_revision == revision
+                    && let Some(group) = &mut editor.result
+                {
+                    group.active_mut().cursor = editor.grid.cursor;
+                    if !group.apply(action) {
+                        return;
+                    }
+                    if group.selection(true).count == 1 {
+                        window.focus(&editor.field.focus_handle(cx));
+                    }
+                    editor.reset_result_grid();
+                    cx.notify();
+                }
+            },
+        )
+    }
+}
+
+impl DatabasePage {
     pub(super) fn postgres_sql_editor(&self, session: &Session, available: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = &session.sql;
-        if editor.write_panel_open() {
-            return self.render_sql_write(session, p, cx).into_any_element();
+        if let Some(panel) = self.render_sql_write(session, p, cx) {
+            return panel;
         }
         let field = editor.field.read(cx);
         let draft = field.text();
         let can_execute = available && !draft.trim().is_empty();
         let full_sql = session.endpoint.engine.supports_full_workspace();
         let result_title = editor.result.as_ref().map(|results| {
-            let Results::Single(result) = results else { return t("Script results") };
+            if results.is_script() {
+                return t("Script results");
+            }
+            let result = results.active();
             if result.statement == draft.trim() {
                 result.mode.title()
             } else {
@@ -321,7 +375,7 @@ impl DatabasePage {
                     .gap(EDITOR_GAP)
                     .p(EDITOR_PADDING)
                     .overflow_hidden()
-                    .child(div().relative().flex_1().min_h_0().min_w_0().child(editor.field.clone()))
+                    .child(div().relative().flex().flex_1().min_h_0().min_w_0().child(editor.field.clone()))
                     .child(
                         div()
                             .relative()
@@ -448,6 +502,12 @@ impl DatabasePage {
             SqlAction::Check => ("postgres-check-sql", t("Check SQL"), &editor.check_focus),
             SqlAction::Script => ("postgres-run-script", t("Run script"), &editor.script_focus),
         };
+        let icon = match action {
+            SqlAction::Read(SqlMode::Run) => "play",
+            SqlAction::Read(SqlMode::Explain) => "list-tree",
+            SqlAction::Script => "file-text",
+            SqlAction::Check => "circle-check",
+        };
         let primary = matches!(action, SqlAction::Read(SqlMode::Run)) && enabled && editor.parameter_prompt.is_none();
         let identity = editor.field.entity_id();
         let activate = move |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -474,13 +534,25 @@ impl DatabasePage {
             .when(primary, |button| button.bg(c(p.accent)).text_color(c(p.on_accent)))
             .focus(|button| button.border_color(c(if primary { p.on_accent } else { p.accent })))
             .rounded(px(theme::radius::SM))
-            .px(px(9.))
+            .w(px(26.))
+            .justify_center()
             .h(px(26.))
             .flex_none()
             .flex()
             .items_center()
             .child(control(semantic))
-            .child(label)
+            .child(ui::icon(
+                icon,
+                14.,
+                if primary {
+                    p.on_accent
+                } else if enabled {
+                    p.text
+                } else {
+                    p.text_muted
+                },
+            ))
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into())).into())
             .when_else(
                 enabled,
                 |button| {

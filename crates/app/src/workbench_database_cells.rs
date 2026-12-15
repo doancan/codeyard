@@ -149,7 +149,7 @@ impl DatabasePage {
     }
 
     pub(super) fn toggle_sqlite_row_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.active().filter(|tab| matches!(tab.kind, TabKind::Data(_)) && !tab.state.structure.visible()) else { return };
+        let Some(tab) = self.tabs.active().filter(|tab| tab.state.shown_plan().is_none() && !tab.state.structure.visible()) else { return };
         let Some(output) = tab.state.displayed_output().filter(|output| !output.snapshot.preview.rows.is_empty()) else { return };
         let action = if output.row_inspector.is_some() { RowAction::Close } else { RowAction::Show(RowMode::Form) };
         self.apply_sqlite_row_action(GridKey { tab: tab.id, revision: output.revision }, action, window, cx);
@@ -363,74 +363,32 @@ impl DatabasePage {
         };
         let count_label = grid::ResultCount::new(&output.snapshot.preview);
         let count_text = count_label.timed_label(output.elapsed.filter(|_| !is_plan));
-        let count_status = Control::live_status(t("Database Manager"), count_id, count_text.clone());
-        let selector = state.sql.as_ref().zip(state.script.as_ref()).filter(|_| !is_plan).and_then(|(sql, script)| {
+        let selector = state.sql.as_ref().zip(state.results.as_ref()).filter(|_| !is_plan).and_then(|(sql, results)| {
             sql.results.render(
-                sql_results::Selection {
-                    active: script.active,
-                    count: script.results.len(),
-                    enabled: !self.busy && !self.choosing_file && self.inline_picker.is_none(),
-                },
+                results,
+                !self.busy && !self.choosing_file && self.inline_picker.is_none(),
+                |grid| grid.output.statement.as_deref().unwrap_or_default(),
                 p,
                 cx,
-                move |page, index, _, cx| page.select_sql_script_result(tab_id, grid_key.revision, index, cx),
+                move |page, action, window, cx| page.change_sql_result(tab_id, grid_key.revision, action, window, cx),
             )
         });
-        let toolbar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(5.))
-            .px(px(10.))
-            .py(px(3.))
-            .flex_none()
-            .when(data, |bar| bar.border_t_1().border_color(c(p.border)).bg(c(p.surface)))
-            .when(!data && selector.is_none(), |header| {
-                header.child(
-                    div()
-                        .id("sqlite-output-title")
-                        .truncate()
-                        .min_w_0()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(output.title.clone())
-                        .when_some(output.statement.clone(), |label, statement| {
-                            label.tooltip(move |_, cx| cx.new(|_| Tooltip(statement.clone().into())).into())
-                        }),
-                )
-            })
-            .children(selector)
-            .child(
-                div()
-                    .id(count_id)
-                    .debug_selector(move || count_id.into())
-                    .relative()
-                    .flex_none()
-                    .flex_grow()
-                    .text_size(px(text::XS.0))
-                    .text_color(c(p.text_muted))
-                    .child(control(count_status))
-                    .child(match output.elapsed.filter(|_| !is_plan) {
-                        Some(elapsed) => format!("{} · {}", count_label.rows, grid::elapsed_label(elapsed)),
-                        None => count_label.rows.clone(),
-                    }),
-            )
-            .children(output.row_selection.summary().map(|summary| div().text_color(c(p.text_muted)).child(summary)))
-            .when_some(count_label.hidden_columns, |el, columns| el.child(div().flex_none().text_color(c(p.text_muted)).child(columns)))
+        let toolbar = grid::result_bar(count_id, count_text, indices.len(), output.statement.as_deref().or(Some(&output.title)), p)
+            .children(output.row_selection.summary().map(|summary| div().min_w_0().truncate().text_color(c(p.text)).child(summary)))
             .when(state.plan.is_some() && state.rows_output().is_some(), |row| row.child(self.button(ToolbarAction::SwitchOutput, p, cx)))
             .when(!is_plan && column_widths.len() > 1, |row| row.child(grid_pin::toggle(grid_key, pinned, active_pin, p, cx, Self::pin_sqlite_column)))
             .when(count > 0, |row| row.child(self.button(ToolbarAction::Inspect, p, cx)))
-            .when(data && count > 0, |row| row.child(self.button(ToolbarAction::InspectRow, p, cx)))
+            .when(!is_plan && count > 0, |row| row.child(self.button(ToolbarAction::InspectRow, p, cx)))
             .when(!is_plan && !output.snapshot.preview.columns.is_empty(), |row| row.child(self.button(ToolbarAction::AnalyzeResult, p, cx)))
             .child(self.button(ToolbarAction::CopyCsv, p, cx))
             .when(plan.is_none(), |row| row.child(self.button(ToolbarAction::Export, p, cx)));
-        let (top, bottom) = if data { (None, Some(toolbar)) } else { (Some(toolbar), None) };
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children(top)
+            .children(selector.map(|tabs| grid::result_strip(tabs, p)))
             .child(
                 div()
                     .id((grid_id, key))
@@ -496,7 +454,7 @@ impl DatabasePage {
                             ),
                     ),
             )
-            .children(bottom)
+            .child(toolbar)
             .when_some(output.inspection().filter(|_| output.inspector_open), |grid, inspection| {
                 grid.child(inspector::render(self, &inspection, viewport_height, p, cx))
             })

@@ -22,7 +22,9 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 fn choose_sqlite_import_file(cx: &mut VisualTestContext, path: &Path, columns: &[&str]) {
-    click(cx, "sqlite-import");
+    click(cx, "sqlite-data-actions");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     cx.simulate_path_selection(Some(vec![path.to_owned()]));
     cx.run_until_parked();
     assert!(cx.debug_bounds("sqlite-import-panel").is_some());
@@ -76,7 +78,9 @@ fn native_sqlite_import_rejects_replaced_open_database_until_reopened(cx: &mut T
         click(cx, "sqlite-relation-0");
     };
     open_table(cx);
-    click(cx, "sqlite-import");
+    click(cx, "sqlite-data-actions");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     std::fs::rename(&selected, &original).unwrap();
     create(&selected, 99);
     cx.simulate_path_selection(Some(vec![csv.clone()]));
@@ -87,7 +91,9 @@ fn native_sqlite_import_rejects_replaced_open_database_until_reopened(cx: &mut T
     });
 
     open_table(cx);
-    click(cx, "sqlite-import");
+    click(cx, "sqlite-data-actions");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     cx.simulate_path_selection(Some(vec![csv]));
     cx.run_until_parked();
     assert!(page.read_with(cx, |page, _| matches!(page.sqlite_import.as_ref().map(|flow| &flow.phase), Some(Phase::Mapping))));
@@ -117,7 +123,9 @@ fn native_sqlite_import_mapping_and_review_are_keyboard_reachable(cx: &mut TestA
     cx.simulate_path_selection(Some(vec![sqlite_path]));
     cx.run_until_parked();
     click(cx, "sqlite-relation-0");
-    click(cx, "sqlite-import");
+    click(cx, "sqlite-data-actions");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     cx.simulate_path_selection(Some(vec![csv_path]));
     cx.run_until_parked();
     let (mapping, review) = page.read_with(cx, |page, _| {
@@ -235,7 +243,9 @@ fn native_sqlite_import_maps_reviews_and_applies_typed_csv_and_jsonl(cx: &mut Te
     cx.run_until_parked();
     click(cx, "sqlite-relation-0");
 
-    click(cx, "sqlite-import");
+    click(cx, "sqlite-data-actions");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     cx.simulate_path_selection(None);
     cx.run_until_parked();
     assert!(cx.debug_bounds("sqlite-import-panel").is_none());

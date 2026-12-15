@@ -1,5 +1,16 @@
 use super::*;
 
+/// Run long queries outside the test executor so the UI can still dispatch cancellation.
+pub(super) fn spawn_sql_worker<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static, cx: &App) -> gpui::Task<T> {
+    let (send, receive) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        if send.send(run()).is_err() {
+            crate::diagnostics::log::debug("database", format_args!("SQL test ended before its worker returned"));
+        }
+    });
+    cx.background_spawn(async move { receive.await.expect("SQL read test worker completed") })
+}
+
 fn set_sqlite_grid_column_width(workbench: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, column: &str, width: f64) {
     let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
     let tree = snapshot.to_tree();
@@ -101,7 +112,7 @@ fn database_catalog_releases_explorer_space_without_changing_the_editor_layout(c
 }
 
 #[gpui::test]
-fn native_sqlite_split_keeps_wrapped_turkish_actions_and_editor_visible(cx: &mut gpui::TestAppContext) {
+fn native_sqlite_split_keeps_turkish_actions_on_one_row_and_editor_visible(cx: &mut gpui::TestAppContext) {
     let _turkish = crate::i18n::LangGuard::set("tr");
     let fixture = tempfile::tempdir().unwrap();
     let path = fixture.path().join("inventory.sqlite");
@@ -144,13 +155,14 @@ fn native_sqlite_split_keeps_wrapped_turkish_actions_and_editor_visible(cx: &mut
         let toolbar = cx.debug_bounds("sqlite-sql-actions").unwrap();
         let editor = control(cx, &field_key).unwrap();
         let viewport = cx.debug_bounds("extension-code-viewport").unwrap();
-        assert!(editor.size.height >= px(crate::input::DATABASE_SQL_MIN_VIEW_HEIGHT), "SQL text height at {width} px");
+        assert!(
+            editor.size.height >= px(crate::input::DATABASE_SQL_MIN_VIEW_HEIGHT),
+            "SQL text height at {width} px: {editor:?} viewport={viewport:?} pane={pane:?} toolbar={toolbar:?}"
+        );
         assert_eq!(editor.size.height, viewport.size.height);
         assert!(editor.bottom() <= toolbar.top() && toolbar.bottom() <= pane.bottom());
-        if width == 660. {
-            assert!(cx.debug_bounds("sqlite-history").unwrap().top() > cx.debug_bounds("sqlite-run").unwrap().top());
-        }
-        for key in ["sqlite-run", "sqlite-run-script", "sqlite-explain", "sqlite-format", "sqlite-history"] {
+        assert_eq!(toolbar.size.height, px(26.));
+        for key in ["sqlite-run", "sqlite-run-script", "sqlite-explain", "sqlite-check-sql", "sqlite-sql-actions-menu"] {
             let bounds = cx.debug_bounds(key).unwrap();
             let visible = control(cx, key).unwrap_or_else(|| panic!("missing action {key} at {width} px"));
             // The accessibility child sits inside the button's one-pixel border.
@@ -162,7 +174,7 @@ fn native_sqlite_split_keeps_wrapped_turkish_actions_and_editor_visible(cx: &mut
     }
     click(cx, "sqlite-run");
     page.read_with(cx, |page, _| {
-        assert_eq!(page.tabs.active().unwrap().state.output.as_ref().unwrap().snapshot.preview.rows, [vec![Cell::Integer(42)]]);
+        assert_eq!(page.tabs.active().unwrap().state.rows_output().unwrap().snapshot.preview.rows, [vec![Cell::Integer(42)]]);
     });
 }
 
@@ -206,7 +218,7 @@ fn native_sqlite_reveals_active_document_in_an_overflowing_tab_strip(cx: &mut gp
         let strip = cx.debug_bounds("sqlite-tab-strip").unwrap();
         let close = workbench.update_in(cx, |_, window, cx| crate::a11y_controls::bounds_of(cx, window, "Database Manager", &format!("sqlite-close-{active}")));
         assert!(tab.size.width >= px(minimum_width), "active tab must not be clipped");
-        assert!(close.is_some_and(|close| close.size.width >= px(17.)), "the active tab's close button must not be clipped");
+        assert!(close.is_some_and(|close| close.size.width >= px(17.)), "closed tab clipped id={active:?}, strip={strip:?} tab={tab:?} close={close:?}");
         assert!(tab.left() >= strip.left() && tab.right() <= add.left() && add.right() <= strip.right());
     };
     assert_revealed(cx, last, 155.);
@@ -560,7 +572,7 @@ fn native_sqlite_browse_rejects_replacement_of_the_open_database(cx: &mut gpui::
     let rendered = |cx: &mut gpui::VisualTestContext| {
         page.read_with(cx, |page, _| {
             let state = &page.tabs.active().unwrap().state;
-            let output = state.output.as_ref().unwrap();
+            let output = state.rows_output().unwrap();
             (output.revision, output.snapshot.preview.rows.clone(), state.error.clone())
         })
     };
@@ -711,9 +723,9 @@ fn native_sqlite_runs_read_only_scripts_and_keeps_independent_results(cx: &mut g
     let result = |cx: &gpui::VisualTestContext| {
         page.read_with(cx, |page, _| {
             let state = &page.tabs.active().unwrap().state;
-            let script = state.script.as_ref().unwrap();
+            let script = state.results.as_ref().unwrap().selection(true);
             let output = state.displayed_output().unwrap();
-            (script.active, script.results.len(), output.snapshot.preview.rows.clone(), output.revision, output.cell)
+            (script.active, script.count, output.snapshot.preview.rows.clone(), output.revision, output.cell)
         })
     };
     let script_status = |cx: &mut gpui::VisualTestContext, label: &str| {
@@ -731,14 +743,21 @@ fn native_sqlite_runs_read_only_scripts_and_keeps_independent_results(cx: &mut g
     let (initial, count, rows, first, _) = result(cx);
     assert_eq!((initial, count, rows), (0, 3, vec![vec![Cell::Integer(42)]]));
     page.read_with(cx, |page, _| {
-        let script = page.tabs.active().unwrap().state.script.as_ref().unwrap();
-        let statements = script.results.iter().rev().map(|result| result.output.statement.as_ref().unwrap()).collect::<Vec<_>>();
+        let script = page.tabs.active().unwrap().state.results.as_ref().unwrap();
+        let statements = script.iter().rev().map(|result| result.output.statement.as_ref().unwrap()).collect::<Vec<_>>();
         assert_eq!(page.history.entries().iter().collect::<Vec<_>>(), statements);
     });
     let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
     let tree = snapshot.to_tree();
     assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Status && node.label() == Some("Result 1 of 3")));
     assert!(tree.nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Button && node.label() == Some("Previous result") && node.is_disabled()));
+    let strip = cx.debug_bounds("sql-results-selector").unwrap();
+    let third = cx.debug_bounds("sql-result-tab-2").unwrap();
+    assert!(third.right() <= strip.right() - px(52.), "third tab {third:?} must fit in {strip:?}");
+    click(cx, "sql-result-tab-2");
+    assert_eq!(result(cx).2, vec![vec![Cell::Integer(126)]]);
+    click(cx, "sql-result-tab-0");
+    assert_eq!(result(cx).2, vec![vec![Cell::Integer(42)]]);
     assert_eq!(first_sqlite_grid_cell_width(cx), px(COLUMN_WIDTH));
     set_sqlite_grid_column_width(&workbench, cx, "first_value", 236.);
     assert_eq!(first_sqlite_grid_cell_width(cx), px(236.));
@@ -836,7 +855,7 @@ fn native_sqlite_script_binds_one_form_and_reprompts_for_the_exported_statement(
     }
     click(cx, "sqlite-sql-parameters-run");
     page.read_with(cx, |page, cx| {
-        let results = &page.tabs.active().unwrap().state.script.as_ref().unwrap().results;
+        let results: Vec<_> = page.tabs.active().unwrap().state.results.as_ref().unwrap().iter().collect();
         let text = |value: &str| Cell::Text { value: value.into(), complete: true };
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].output.parameters, ["shared"]);
@@ -905,7 +924,7 @@ fn native_sqlite_follows_a_composite_foreign_key_from_the_row_inspector(cx: &mut
     page.read_with(cx, |page, _| {
         let state = &page.tabs.active().unwrap().state;
         assert!(state.error.is_none(), "{:?}", state.error);
-        let output = state.output.as_ref().expect("related record result");
+        let output = state.rows_output().expect("related record result");
         assert_eq!(
             output.snapshot.preview.rows,
             [vec![Cell::Integer(2), Cell::Text { value: "A%_".into(), complete: true }, Cell::Text { value: "matched parent".into(), complete: true },]]
@@ -927,7 +946,7 @@ fn native_sqlite_follows_a_composite_foreign_key_from_the_row_inspector(cx: &mut
         assert!(page.schema_diagram.is_none());
         let tab = page.tabs.active().unwrap();
         assert!(matches!(&tab.kind, tabs::TabKind::Data(relation) if relation.name == "parents"));
-        assert_eq!(tab.state.output.as_ref().unwrap().snapshot.preview.rows.len(), 2);
+        assert_eq!(tab.state.rows_output().unwrap().snapshot.preview.rows.len(), 2);
     });
 }
 
@@ -962,7 +981,7 @@ fn native_sqlite_compact_catalog_follows_visible_rows_and_keeps_keyboard_focus(c
         let catalog = cx.debug_bounds("sqlite-catalog").expect("compact catalog");
         let tabs = cx.debug_bounds("sqlite-tab-strip").expect("document tabs");
         let grid = cx.debug_bounds("sqlite-grid-scroll").expect("data grid");
-        assert!(catalog.bottom() <= tabs.top() + px(1.), "the compact catalog overlaps the document tabs");
+        assert!(catalog.right() <= tabs.left() + px(1.), "the compact catalog overlaps the document tabs");
         (catalog.size.height, grid.size.height)
     };
     let search_focused = |cx: &mut gpui::VisualTestContext| page.update_in(cx, |page, window, cx| page.filter.focus_handle(cx).is_focused(window));
@@ -1001,8 +1020,8 @@ fn native_sqlite_compact_catalog_follows_visible_rows_and_keeps_keyboard_focus(c
     cx.run_until_parked();
     search(cx, "main.\"target_only\"", 1);
     let (one_height, one_grid) = layout(cx);
-    assert!((many_height - one_height - px(2. * ROW_HEIGHT)).abs() <= px(1.), "the compact list should cap at three rows");
-    assert!(one_grid > many_grid, "the active data grid should recover the released space");
+    assert_eq!(one_height, many_height, "filtering keeps the sidebar stable");
+    assert_eq!(one_grid, many_grid, "filtering must not move the grid");
     search(cx, "no_matching_object", 0);
     let (empty_height, empty_grid) = layout(cx);
     assert!(empty_height <= one_height, "the empty message should fit in one row");
@@ -1010,10 +1029,10 @@ fn native_sqlite_compact_catalog_follows_visible_rows_and_keeps_keyboard_focus(c
     let snapshot = workbench.update_in(cx, |workbench, window, cx| workbench.a11y_snapshot(window, cx));
     assert!(snapshot.to_tree().nodes.iter().any(|(_, node)| node.role() == accesskit::Role::Status && node.label() == Some("No matching tables or views")));
 
-    cx.simulate_keystrokes("shift-tab enter");
+    cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab enter");
     cx.run_until_parked();
-    assert!(page.read_with(cx, |page, _| !page.compact_catalog_open), "Shift+Tab should reach the disclosure even when there are no matches");
-    cx.simulate_keystrokes("space tab");
+    assert!(page.read_with(cx, |page, _| !page.catalog_visible()), "Shift+Tab should reach the disclosure even when there are no matches");
+    cx.simulate_keystrokes("space tab tab tab tab");
     cx.run_until_parked();
     search(cx, "target_only", 1);
     cx.simulate_keystrokes("enter");
@@ -1021,7 +1040,7 @@ fn native_sqlite_compact_catalog_follows_visible_rows_and_keeps_keyboard_focus(c
     page.read_with(cx, |page, _| {
         let tab = page.tabs.active().expect("opened data tab");
         assert!(matches!(&tab.kind, TabKind::Data(relation) if relation.name == "target_only"));
-        assert_eq!(tab.state.output.as_ref().unwrap().snapshot.preview.rows, [vec![Cell::Integer(42)]]);
+        assert_eq!(tab.state.rows_output().unwrap().snapshot.preview.rows, [vec![Cell::Integer(42)]]);
     });
 }
 
@@ -1123,7 +1142,7 @@ fn native_database_object_finder_follows_sqlite_schema_refresh_and_connection(cx
         let tab = page.tabs.active().expect("original SQL tab");
         let editor = page.active_sql().expect("original SQL editor");
         assert_eq!(editor.read(cx).text(), prior_sql);
-        let output = tab.state.output.as_ref().expect("SQL result retained after schema refresh");
+        let output = tab.state.rows_output().expect("SQL result retained after schema refresh");
         assert_eq!(output.snapshot.preview.rows, [vec![Cell::Text { value: "retained".into(), complete: true }]]);
         editor.update(cx, |field, cx| field.set_text(&format!("SELECT latest.va{completion_suffix}"), cx));
         window.focus(&editor.focus_handle(cx));
@@ -1284,7 +1303,7 @@ fn native_sqlite_cancellation_retains_result_and_drafts_belong_to_their_file(cx:
         page.read_with(cx, |page, cx| {
             let tab = page.tabs.active().expect("active SQL tab");
             let editor = page.active_sql().expect("active SQLite editor");
-            let output = tab.state.output.as_ref().map(|output| (output.statement.clone(), output.snapshot.preview.clone()));
+            let output = tab.state.rows_output().map(|output| (output.statement.clone(), output.snapshot.preview.clone()));
             (editor.read(cx).text().to_owned(), output)
         })
     };
@@ -1515,7 +1534,7 @@ fn native_database_completion_follows_the_selected_sqlite_schema(cx: &mut gpui::
     };
     accept(cx);
     assert!(page.read_with(cx, |page, cx| {
-        page.active_sql().unwrap().read(cx).text() == r#"SELECT i."quote" FROM inventory AS i"# && page.tabs.active().unwrap().state.output.is_none()
+        page.active_sql().unwrap().read(cx).text() == r#"SELECT i."quote" FROM inventory AS i"# && page.tabs.active().unwrap().state.rows_output().is_none()
     }));
     let suggestions_hidden =
         |cx: &mut gpui::VisualTestContext| snapshot(cx).to_tree().nodes.iter().all(|(id, node)| *id != status && node.label() != Some("SQL suggestions"));
@@ -1539,7 +1558,7 @@ fn native_database_completion_follows_the_selected_sqlite_schema(cx: &mut gpui::
     cx.simulate_click(run_button, gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(suggestions_hidden(cx));
-    assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.is_some()));
+    assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.rows_output().is_some()));
 
     page.update_in(cx, |page, window, cx| page.load(second, window, cx));
     cx.run_until_parked();
@@ -1741,7 +1760,9 @@ fn native_database_formats_explains_and_restores_sql_history(cx: &mut gpui::Test
         cx.simulate_click(center, gpui::Modifiers::none());
         cx.run_until_parked();
     };
-    click(cx, "sqlite-format");
+    click(cx, "sqlite-sql-actions-menu");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     assert!(field.read_with(cx, |field, _| field.text().contains('\n')));
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" });
     assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), original);
@@ -1755,20 +1776,22 @@ fn native_database_formats_explains_and_restores_sql_history(cx: &mut gpui::Test
         let plan = &state.shown_plan().unwrap().output.snapshot.preview;
         assert!(plan.columns.iter().any(|column| column == "detail"));
         assert!(plan.rows.iter().flatten().any(|cell| matches!(cell, Cell::Text { value, .. } if value.contains("inventory"))));
-        assert_eq!(state.output.as_ref().unwrap().snapshot.preview.rows, [vec![Cell::Integer(42)]]);
+        assert_eq!(state.rows_output().unwrap().snapshot.preview.rows, [vec![Cell::Integer(42)]]);
     });
     click(cx, "sqlite-switch-output");
     assert!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.shown_plan().is_none()));
 
     field.update(cx, |field, cx| field.set_text("select 123;", cx));
     cx.run_until_parked();
-    click(cx, "sqlite-history");
+    click(cx, "sqlite-sql-actions-menu");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     page.read_with(cx, |page, cx| {
         assert_ne!(page.tabs.active().unwrap().id, original_tab);
         assert_eq!(page.active_sql().unwrap().read(cx).text(), original);
-        assert!(page.tabs.active().unwrap().state.output.is_none());
+        assert!(page.tabs.active().unwrap().state.rows_output().is_none());
     });
     assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), "select 123;");
 }
@@ -1808,7 +1831,7 @@ fn native_database_pages_filters_sorts_and_copies_the_current_preview(cx: &mut g
     let page_contents = |cx: &gpui::VisualTestContext| {
         page.read_with(cx, |page, _| {
             let state = &page.tabs.active().unwrap().state;
-            let rows = &state.output.as_ref().unwrap().snapshot.preview.rows;
+            let rows = &state.rows_output().unwrap().snapshot.preview.rows;
             (state.browse.page, rows.first().map(|row| row[0].clone()), rows.len())
         })
     };
@@ -2131,7 +2154,7 @@ fn native_database_page_browses_sqlite_and_preserves_results_after_a_failed_quer
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
-        page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().map(|output| output.snapshot.preview.rows.clone())),
+        page.read_with(cx, |page, _| page.tabs.active().unwrap().state.rows_output().map(|output| output.snapshot.preview.rows.clone())),
         Some(vec![vec![Cell::Integer(42)]])
     );
 
@@ -2162,7 +2185,7 @@ fn native_database_page_browses_sqlite_and_preserves_results_after_a_failed_quer
     };
     query(cx, "SELECT quantity * 2 FROM inventory;");
     assert_eq!(
-        page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().map(|output| output.snapshot.preview.rows.clone())),
+        page.read_with(cx, |page, _| page.tabs.active().unwrap().state.rows_output().map(|output| output.snapshot.preview.rows.clone())),
         Some(vec![vec![Cell::Integer(84)]])
     );
     page.update_in(cx, |page, window, cx| {
@@ -2173,18 +2196,15 @@ fn native_database_page_browses_sqlite_and_preserves_results_after_a_failed_quer
     cx.run_until_parked();
     page.read_with(cx, |page, _| {
         assert_eq!(page.info.as_deref(), Some(t("Query cancelled.")));
-        assert_eq!(page.tabs.active().unwrap().state.output.as_ref().unwrap().snapshot.preview.rows, [vec![Cell::Integer(84)]]);
+        assert_eq!(page.tabs.active().unwrap().state.rows_output().unwrap().snapshot.preview.rows, [vec![Cell::Integer(84)]]);
     });
     query(cx, "UPDATE inventory SET quantity = 0 RETURNING quantity;");
     page.read_with(cx, |page, _| {
         assert!(page.tabs.active().unwrap().state.error.is_some(), "the rejected write must be reported");
-        assert_eq!(page.tabs.active().unwrap().state.output.as_ref().unwrap().snapshot.preview.rows, [vec![Cell::Integer(84)]]);
+        assert_eq!(page.tabs.active().unwrap().state.rows_output().unwrap().snapshot.preview.rows, [vec![Cell::Integer(84)]]);
     });
     page.update(cx, |page, cx| page.select_tab(data_tab, cx));
-    assert_eq!(
-        page.read_with(cx, |page, _| page.tabs.active().unwrap().state.output.as_ref().unwrap().snapshot.preview.rows.clone()),
-        [vec![Cell::Integer(42)]]
-    );
+    assert_eq!(page.read_with(cx, |page, _| page.tabs.active().unwrap().state.rows_output().unwrap().snapshot.preview.rows.clone()), [vec![Cell::Integer(42)]]);
     page.update(cx, |page, cx| page.select_tab(sql_tab, cx));
     assert!(page.read_with(cx, |page, cx| page.active_sql().unwrap().read(cx).text().starts_with("UPDATE inventory")));
     let quantity = connection.query_row("SELECT quantity FROM inventory", [], |row| row.get::<_, i64>(0)).unwrap();
@@ -2194,7 +2214,7 @@ fn native_database_page_browses_sqlite_and_preserves_results_after_a_failed_quer
     assert!(cx.debug_bounds("sqlite-grid-scroll").is_some());
     let catalog = cx.debug_bounds("sqlite-catalog").unwrap();
     let tabs = cx.debug_bounds("sqlite-tab-strip").unwrap();
-    assert!(catalog.bottom() <= tabs.top() + px(1.));
+    assert!(catalog.right() <= tabs.left() + px(1.));
 
     let add_sql = cx.debug_bounds("sqlite-new-sql").unwrap().center();
     cx.simulate_click(add_sql, gpui::Modifiers::none());

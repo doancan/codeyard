@@ -34,6 +34,19 @@ impl GridKey {
     }
 }
 
+impl Session {
+    fn inspectable_grid(&mut self) -> Option<(&Preview, &mut GridNavigation, &mut Option<RowMode>)> {
+        match self.view {
+            WorkspaceView::Data => Some((self.data.preview.as_ref()?, &mut self.data.data_grid, &mut self.data.row_inspector)),
+            WorkspaceView::Sql if self.sql.has_query_result() => {
+                let result = self.sql.result.as_mut()?.active_mut();
+                Some((&result.preview, &mut self.sql.grid, &mut result.row_inspector))
+            }
+            _ => None,
+        }
+    }
+}
+
 impl DatabasePage {
     pub(super) fn postgres_grid(&self, session: &Session, title: &str, preview: &Preview, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let identity = session.filter.entity_id();
@@ -47,7 +60,7 @@ impl DatabasePage {
                 ("postgres-sql-result", "postgres-sql-grid", "postgres-sql-grid-rows", "postgres-plan-row-count", &session.sql.grid)
             }
             WorkspaceView::Sql => ("postgres-sql-result", "postgres-sql-grid", "postgres-sql-grid-rows", "postgres-sql-row-count", &session.sql.grid),
-            WorkspaceView::Structure => unreachable!("structure does not render a data grid"),
+            WorkspaceView::Structure => return gpui::Empty.into_any_element(),
         };
         let palette = *p;
         let rows = preview.rows.len();
@@ -116,42 +129,23 @@ impl DatabasePage {
         } else {
             strip.into_any_element()
         };
-        let elapsed = if query_result { session.sql.elapsed } else { None };
+        let elapsed = if query_result { session.sql.result.as_ref().and_then(|results| results.active().elapsed) } else { None };
+        let selector = if query_result { self.postgres_result_selector(session, p, cx) } else { None };
         let count = ResultCount::new(preview).timed_label(elapsed);
-        let announced_count = if query_plan { format!("{title} · {count}") } else { count.clone() };
-        let row_mode = (data && rows > 0).then_some(session.data.row_inspector).flatten();
-        let toolbar = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .px(px(10.))
-            .py(px(3.))
-            .flex_none()
-            .when(data, |bar| bar.border_t_1().border_color(c(p.border)).bg(c(p.surface)))
-            .gap(px(8.))
+        let announced_count = if query_plan { format!("{title} · {count}") } else { count };
+        let row_mode = if rows == 0 || query_plan {
+            None
+        } else if data {
+            session.data.row_inspector
+        } else {
+            session.sql.result.as_ref().and_then(|group| group.active().row_inspector)
+        };
+        let inspected_row = row_mode.map(|_| navigation.cursor);
+        let toolbar = grid::result_bar(count_id, announced_count, indices.len(), Some(title), p)
             .when(!data, |bar| {
-                bar.child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .when(view == WorkspaceView::Sql, |heading| {
-                            heading.child(control(Control::text(t("Database Manager"), "postgres-sql-result-title", accesskit::Role::Heading, title)))
-                        })
-                        .child(title.to_owned()),
-                )
+                bar.relative().child(control(Control::text(t("Database Manager"), "postgres-sql-result-title", accesskit::Role::Heading, title)))
             })
-            .child(
-                div()
-                    .relative()
-                    .when(data, |count| count.flex_1())
-                    .text_color(c(p.text_muted))
-                    .child(control(Control::live_status(t("Database Manager"), count_id, announced_count)))
-                    .child(count),
-            )
-            .children(navigation.row_selection.summary().map(|summary| div().text_color(c(p.text_muted)).child(summary)))
+            .children(navigation.row_selection.summary().map(|summary| div().min_w_0().truncate().text_color(c(p.text)).child(summary)))
             .when(
                 view == WorkspaceView::Data
                     && (session.endpoint.engine.supports_full_workspace() || session.data.selected.as_ref().is_some_and(|relation| relation.kind == "table")),
@@ -159,7 +153,7 @@ impl DatabasePage {
             )
             .when(query_result, |row| row.child(self.button(ToolbarAction::ExportRemote, p, cx)))
             .when(!query_plan && !preview.columns.is_empty(), |row| row.child(self.button(ToolbarAction::AnalyzeResult, p, cx)))
-            .when(data && rows > 0, |row| {
+            .when(!query_plan && rows > 0, |row| {
                 row.child(inspector::inspector_button(
                     "postgres-inspect-row",
                     t("Inspect row"),
@@ -173,9 +167,7 @@ impl DatabasePage {
                     },
                 ))
             })
-            .when(pin_available, |row| row.child(grid_pin::toggle(key, pinned, effective, p, cx, Self::pin_postgres_first_column)))
-            .when(view == WorkspaceView::Sql, |row| row.children(self.postgres_script_selector(session, p, cx)));
-        let (top, bottom) = if data { (None, Some(toolbar)) } else { (Some(toolbar), None) };
+            .when(pin_available, |row| row.child(grid_pin::toggle(key, pinned, effective, p, cx, Self::pin_postgres_first_column)));
         let grid = div()
             .id(pane_id)
             .debug_selector(move || pane_id.into())
@@ -184,7 +176,7 @@ impl DatabasePage {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .children(top)
+            .children(selector.map(|tabs| grid::result_strip(tabs, p)))
             .when(view == WorkspaceView::Data && rows == 0, |pane| {
                 let request = &session.data.browse.request;
                 let message = if request.page > 0 {
@@ -237,12 +229,12 @@ impl DatabasePage {
                             cx.stop_propagation();
                             return;
                         }
-                        if data && event.keystroke.key == "escape" && row_mode.is_some() {
+                        if event.keystroke.key == "escape" && row_mode.is_some() {
                             page.apply_postgres_row_action(key, RowAction::Close, window, cx);
                             cx.stop_propagation();
                             return;
                         }
-                        if data && event.keystroke.key == "enter" && row_mode.is_none() {
+                        if !query_plan && rows > 0 && event.keystroke.key == "enter" && row_mode.is_none() {
                             page.apply_postgres_row_action(key, RowAction::Show(RowMode::Form), window, cx);
                             cx.stop_propagation();
                             return;
@@ -294,13 +286,13 @@ impl DatabasePage {
                                             palette: &palette,
                                             staged,
                                             edit: (data && session.data.edit.armed).then_some((key, session.data.edit.revision)),
-                                            inspected_row: row_mode.map(|_| session.data.data_grid.cursor),
+                                            inspected_row,
                                             row_selection: data.then_some((key, &session.data.data_grid.row_selection)),
                                         };
                                         range
                                             .filter_map(|index| {
                                                 let row = postgres_grid_row(preview, index, &layout, cx)?;
-                                                Some(row.when(data, |row| {
+                                                Some(row.when(!query_plan, |row| {
                                                     row.on_click(cx.listener(move |page, event: &gpui::ClickEvent, window, cx| {
                                                         page.select_postgres_record(key, index, event.click_count() > 1, window, cx);
                                                     }))
@@ -315,7 +307,7 @@ impl DatabasePage {
                             ),
                     ),
             )
-            .children(bottom)
+            .child(toolbar)
             .children(pin_probe)
             .into_any_element();
         let Some(mode) = row_mode else { return grid };
@@ -329,17 +321,16 @@ impl DatabasePage {
     }
 
     fn select_postgres_record(&mut self, key: GridKey, row: usize, inspect: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.postgres.session.as_mut().filter(|session| key.view == WorkspaceView::Data && key.is_current(session)) else {
-            return;
-        };
-        if session.data.preview.as_ref().is_none_or(|preview| row >= preview.rows.len()) {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.is_current(session)) else { return };
+        let Some((preview, grid, mode)) = session.inspectable_grid() else { return };
+        if row >= preview.rows.len() {
             return;
         }
-        session.data.data_grid.cursor = row;
-        session.data.data_grid.row_selection.clear();
-        window.focus(&session.data.data_grid.focus);
+        grid.cursor = row;
+        grid.row_selection.clear();
+        window.focus(&grid.focus);
         if inspect {
-            session.data.row_inspector = Some(RowMode::Form);
+            *mode = Some(RowMode::Form);
         }
         cx.notify();
     }
@@ -361,19 +352,20 @@ impl DatabasePage {
             self.follow_postgres_foreign_key(key, window, cx);
             return;
         }
-        let Some(session) = self.postgres.session.as_mut().filter(|session| key.view == WorkspaceView::Data && key.is_current(session)) else {
+        let Some(session) = self.postgres.session.as_mut().filter(|session| key.is_current(session)) else { return };
+        let Some((preview, grid, mode)) = session.inspectable_grid() else { return };
+        if grid.cursor >= preview.rows.len() {
             return;
-        };
-        let Some(preview) = session.data.preview.as_ref().filter(|preview| !preview.rows.is_empty()) else { return };
+        }
         match action {
-            RowAction::Show(mode) => session.data.row_inspector = Some(mode),
-            RowAction::Copy if session.data.row_inspector == Some(RowMode::Json) => {
-                let record = RowRecord { row: session.data.data_grid.cursor, preview, snapshot: None };
+            RowAction::Show(next) => *mode = Some(next),
+            RowAction::Copy if *mode == Some(RowMode::Json) => {
+                let record = RowRecord { row: grid.cursor, preview, snapshot: None };
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(record.json(true)));
             }
             RowAction::Close => {
-                session.data.row_inspector = None;
-                window.focus(&session.data.data_grid.focus);
+                *mode = None;
+                window.focus(&grid.focus);
             }
             _ => return,
         }
@@ -542,7 +534,13 @@ impl DatabasePage {
                 let indices = widths.map_or_else(|| (0..preview.columns.len()).collect(), |layout| layout.visible(&preview.columns));
                 let pinned = indices.len() > 1 && widths.is_some_and(|layout| layout.first_pinned(&preview.columns));
                 let all_widths = widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |widths| widths.widths(&preview.columns, |_| COLUMN_WIDTH));
-                let widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
+                let mut widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
+                // The row selector scrolls and pins with the first data column.
+                if grid_key.view == WorkspaceView::Data
+                    && let Some(first) = widths.first_mut()
+                {
+                    *first += grid::ROW_SELECTOR_WIDTH;
+                }
                 let direction = if key == "left" { -1 } else { 1 };
                 if pinned {
                     step_unpinned_column(&navigation.x, &widths, direction);
@@ -909,6 +907,32 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(width(cx), px(COLUMN_WIDTH), "different SQL result columns start at their default widths");
+        let last = cx.debug_bounds("sql-result-tab-2").unwrap();
+        let strip = cx.debug_bounds("sql-results-selector").unwrap();
+        assert!(strip.contains(&last.center()), "last result {last:?} in {strip:?}");
+        cx.simulate_click(last.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+        assert_eq!(width(cx), resized);
+        let statement =
+            |cx: &gpui::VisualTestContext| page.read_with(cx, |page, _| page.postgres.session.as_ref().unwrap().sql.export_statement().unwrap().to_owned());
+        assert_eq!(statement(cx), "SELECT 1");
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        assert_eq!(statement(cx), "SELECT 3");
+        assert_eq!(width(cx), px(COLUMN_WIDTH));
+        let click = |cx: &mut gpui::VisualTestContext, id| {
+            let center = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(center, gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(cx, "postgres-inspect-row");
+        click(cx, "database-row-json");
+        click(cx, "database-row-copy");
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()).unwrap());
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&copied).unwrap()["renamed"], 1);
+        click(cx, "database-row-close");
         let divider = cx.debug_bounds("database-column-width-0").unwrap().center();
         cx.simulate_click(divider, gpui::Modifiers::none());
         cx.simulate_keystrokes("enter");
