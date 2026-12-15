@@ -283,6 +283,7 @@ pub(super) enum InputPurpose {
     RuntimeCommand,
     /// *Terminal: Save Command…*: a command for `terminal.commands`.
     SaveCommand,
+    HostLabel(String),
     /// The name of a folder of the projects list: a new one (with `put`, a project, in it) or folder `rename`.
     ProjectFolder {
         rename: Option<u64>,

@@ -14,6 +14,8 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::fuzzy;
+#[path = "picker_dirs.rs"]
+mod dirs;
 use crate::ui::{c, ca, layout, palette, text};
 
 #[cfg(test)]
@@ -142,6 +144,7 @@ pub enum PickerEvent {
     Query(String),
     /// Tab in a folder input (`Source::Dirs`): complete the typed path with the row under the cursor.
     Complete(Pick),
+    PinDirectory(String, bool),
 }
 
 /// What the accessibility tree (a11y.rs) shows of a picker.
@@ -210,6 +213,7 @@ pub struct Picker {
     sources: Vec<Source>,
     /// Description above the query box (e.g. ssh's prompt).
     message: Option<SharedString>,
+    query_message: Option<SharedString>,
     stacked_details: bool,
     action_groups: Option<[usize; 4]>,
     /// Extra search text per source (in item order): checked if the label doesn't match (e.g. the English name of a translated command).
@@ -217,6 +221,7 @@ pub struct Picker {
     /// Leading actions in one list source that stay available while searching.
     pinned_items: Option<PinnedItems>,
     dir_recents: Option<DirRecents>,
+    browser: Option<Box<dirs::Browser>>,
     placeholder: SharedString,
     query: String,
     /// UTF-8 boundaries. `anchor` stays fixed while Shift extends the query selection.
@@ -259,11 +264,13 @@ impl Picker {
         let mut p = Picker {
             sources,
             message: None,
+            query_message: None,
             stacked_details: false,
             action_groups: None,
             aliases: std::collections::HashMap::new(),
             pinned_items: None,
             dir_recents: None,
+            browser: None,
             placeholder: placeholder.to_string().into(),
             query: query.to_string(),
             cursor: query.len(),
@@ -338,6 +345,11 @@ impl Picker {
         self
     }
 
+    pub fn set_query_message(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.query_message = Some(message.to_owned().into());
+        cx.notify();
+    }
+
     /// Keep the first `count` items of a list source above its filtered matches.
     pub fn with_pinned_items(mut self, source: usize, count: usize, no_matches: &str) -> Self {
         let initial = if self.query.is_empty() { self.rows.get(self.selected).and_then(|row| row.pick) } else { None };
@@ -403,7 +415,8 @@ impl Picker {
             *items = new_items;
             *status = new_status.into();
             self.refilter();
-            self.selected = if partial { 1.min(self.rows.len().saturating_sub(1)) } else { keep.min(self.rows.len().saturating_sub(1)) };
+            self.selected =
+                if partial && self.checked.is_none() { 1.min(self.rows.len().saturating_sub(1)) } else { keep.min(self.rows.len().saturating_sub(1)) };
             self.skip_heading(true);
             cx.notify();
         }
@@ -493,7 +506,7 @@ impl Picker {
             apply: frame(PickFrame::Apply),
             frames: (0..self.rows.len().min(limit)).map(|i| frame(PickFrame::Row(i))).collect(),
             placeholder: self.placeholder.to_string(),
-            message: match (&self.message, self.checked.is_some()) {
+            message: match (self.query_message.as_ref().or(self.message.as_ref()), self.checked.is_some()) {
                 (Some(message), true) => Some(format!("{message}. {}", crate::i18n::t(MANY_HELP))),
                 (None, true) => Some(crate::i18n::t(MANY_HELP).into()),
                 (message, false) => message.as_ref().map(ToString::to_string),
@@ -704,7 +717,7 @@ impl Picker {
             }
             Source::Dirs { items, status } => {
                 let path = self.query.trim();
-                let recents = self.dir_recents.as_ref().filter(|r| r.query == self.query && !r.items.is_empty());
+                let recents = self.dir_recents.as_ref().filter(|r| self.checked.is_none() && r.query == self.query && !r.items.is_empty());
                 if let Some(recents) = recents {
                     self.rows.push(Row::heading(recents.title.clone()));
                     self.rows.extend(recents.items.iter().enumerate().map(|(i, r)| Row {
@@ -719,7 +732,7 @@ impl Picker {
                     }));
                     self.rows.push(Row::heading(recents.list_title.clone()));
                 }
-                if !path.is_empty() {
+                if self.checked.is_none() && !path.is_empty() {
                     self.rows.push(Row {
                         pick: Some(Pick::Input),
                         label: crate::i18n::tf("Open “{}”", &[&path]).into(),
@@ -880,6 +893,7 @@ impl Picker {
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
+        self.query_message = None;
         self.refilter();
         if let Some(q) = self.remote_query() {
             cx.emit(PickerEvent::Query(q));
@@ -1146,7 +1160,13 @@ impl Render for Picker {
         self.painted.begin(window);
         let focus = self.focus_handle.clone();
         let action_menu = self.is_action_menu();
-        let max_rows = if action_menu { ((f32::from(window.viewport_size().height) - 76.) / ROW_H).floor().clamp(1., 14.) as usize } else { MAX_ROWS };
+        let max_rows = if self.browser.is_some() {
+            ((f32::from(window.viewport_size().height) - 265.) / ROW_H).floor().clamp(2., 12.) as usize
+        } else if action_menu {
+            ((f32::from(window.viewport_size().height) - 76.) / ROW_H).floor().clamp(1., 14.) as usize
+        } else {
+            MAX_ROWS
+        };
         let rows = self.rows.len().min(max_rows);
         let show_query = !action_menu || !self.query.is_empty();
         let stacked = self.stacked_details;
@@ -1163,7 +1183,7 @@ impl Render for Picker {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .when(many, |d| d.on_key_down(cx.listener(Self::toggle_key)))
-            .when(matches!(self.sources.first(), Some(Source::Dirs { .. })), |d| d.on_key_down(cx.listener(Self::complete_key)))
+            .when(!many && matches!(self.sources.first(), Some(Source::Dirs { .. })), |d| d.on_key_down(cx.listener(Self::complete_key)))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(|this, _: &PickLeft, _, cx| this.move_query(QueryMove::Left, false, cx)))
@@ -1197,7 +1217,10 @@ impl Render for Picker {
                 spread_radius: px(0.),
             }])
             .text_size(px(text::SM.0))
-            .when_some(self.message.clone(), |d, m| d.child(div().px(px(theme::SPACE[2])).text_color(c(p.text)).whitespace_normal().child(m)))
+            .when_some(self.query_message.clone().or_else(|| self.message.clone()), |d, m| {
+                d.child(div().px(px(theme::SPACE[2])).text_color(c(p.text)).whitespace_normal().child(m))
+            })
+            .children(self.directory_bar(&p, cx))
             .when(!show_query, |menu| {
                 menu.child(
                     canvas(|_, _, _| {}, {
@@ -1314,6 +1337,9 @@ impl Render for Picker {
                                                 .border_color(c(if checked { p.accent } else { p.border }))
                                                 .when(checked, |d| d.bg(c(p.accent)).child(crate::ui::icon("check", 11., p.on_accent))),
                                         )
+                                    })
+                                    .when(this.browser.is_some() && matches!(row.pick, Some(Pick::Item { .. })), |d| {
+                                        d.child(crate::ui::icon("folder", 15., p.accent))
                                     })
                                     .when(row.file, |d| d.child(crate::icon_theme::file_icon_el(&row.label, 14., &p)))
                                     .when(matches!(row.pick, Some(Pick::Recent(_))), |d| d.child(crate::ui::icon("history", 14., p.text_muted)));

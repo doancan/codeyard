@@ -360,6 +360,7 @@ impl Workbench {
             }
             InputPurpose::Setting { key } => self.finish_setting_input(key, name, window, cx),
             InputPurpose::SaveCommand => self.finish_save_command(name, window, cx),
+            InputPurpose::HostLabel(alias) => self.set_host_label(alias, name, cx),
             InputPurpose::ProjectFolder { rename, put } => self.finish_folder_input(rename, put, name, window, cx),
             InputPurpose::Profile(purpose) => self.finish_profile_input(purpose, name, window, cx),
             InputPurpose::Rename { path } => {

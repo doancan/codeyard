@@ -78,6 +78,7 @@ Aborting merge…
 Aborting rebase…	
 Aborting…	
 About Codeyard	
+Accent	
 Accept All Current	
 Accept All Incoming	
 Accept Both	
@@ -178,6 +179,7 @@ Also every folder inside “{}”, now and later.
 Also get its pre-releases, at once and before others get them	
 Also used by {}	
 Always open *.{0} as {1}	
+Amber	
 Amend	
 Amend a commit that is already pushed?	
 Amended {}	
@@ -304,7 +306,9 @@ Binary file deleted ({})
 Binary file: not changed.	
 Bisect in progress	
 Blame Line	
+Blue	
 Bold filled pages, one color and glyph for each kind of file	
+Book	
 Bookmarks: Clear in File	
 Bookmarks: Jump to Next	
 Bookmarks: Jump to Previous	
@@ -587,6 +591,7 @@ Cloned into {}.
 Cloning {}…	
 Close	
 Close (Esc)	
+Close All Projects on {}…	
 Close Editor	
 Close Folder	
 Close Others	
@@ -596,6 +601,7 @@ Close Saved
 Close a data tab before opening another table or view.	
 Close a data tab before opening another.	
 Close a terminal first: at most {} can be open.	
+Close all projects on {}?	
 Close details	
 Close inspector	
 Close schema comparison	
@@ -645,6 +651,7 @@ Collapse All Inside
 Collapse Folders	
 Collapse all results	
 Collapse unchanged lines	
+Color	
 Color Theme	
 Color Theme…	
 Color matching brackets by nesting depth	
@@ -1324,6 +1331,7 @@ Draw programming ligatures (=>, !=, …) in the editor font
 Draw the folder hierarchy lines in the explorer	
 Drop	
 Drop Stash…	
+Drop folders here to open projects.	
 Dropped {}	
 Duplicate	
 Duplicate key	
@@ -1706,6 +1714,7 @@ Fold line {}
 Fold or unfold which group?	
 Fold this group	
 Folded {0} fixup commit|Folded {0} fixup commits	
+Folder	
 Folder for build output (empty: the project's own target folder)	
 Folder to clone into	
 Follow	
@@ -1882,6 +1891,7 @@ Good signature{}, but it or its key has expired
 Good signature{}, from a key that is not trusted (for SSH: not in gpg.ssh.allowedSignersFile)	
 Graph	
 Graph starts with every branch	
+Green	
 Group by	
 HEAD is detached, not on a branch: check out a branch, or create one at this commit, before pulling or pushing.	
 HEAD ↔ Staged	
@@ -1919,6 +1929,7 @@ Hide Codeyard
 Hide Merge Commits	
 Hide Others	
 Hide Panel (⌘J)	
+Hide hidden folders	
 Hide tables and views	
 High risk: this extension can read private data and send it elsewhere.	
 High risk: this extension can run programs as you.	
@@ -1931,12 +1942,14 @@ Hold Shift or ⌥ to select text
 Homepage: {}	
 Host	
 Host and client id of your {} server, such as git.example.com 3f2a9c	
+Host display name	
 Host name (from ~/.ssh/config) or user@host	
 Host name of the server {} may connect to, such as github.example.com	
 Hover	
 Hover an option to preview the result.	
 How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit	
 Hue	
+Icon	
 Identical	
 Identity	
 Idle	
@@ -2430,6 +2443,7 @@ No changes in this file
 No changes to discard	
 No changes.	
 No cherry-pick or revert is in progress.	
+No closed project to reopen.	
 No code extension is installed and enabled.	
 No code lens on this line	
 No columns reported.	
@@ -2818,6 +2832,7 @@ Parameter type for {}
 Parent folder	
 Parents: {}	
 Partial index	
+Partially connected	
 Passphrase	
 Password	
 Password entered	
@@ -2977,9 +2992,13 @@ Project lifecycle commands will run. Rebuild replaces the container; persistent 
 Project name	
 Project settings that start programs	
 Projects	
+Projects in this list, including custom groups: {}	
 Projects: Add Folder to Projects…	
 Projects: Close Project	
+Projects: Close Projects on This Host…	
 Projects: Copy Project Path	
+Projects: Customize Host…	
+Projects: Customize Project…	
 Projects: Delete Group…	
 Projects: Edit Projects	
 Projects: Focus Project List	
@@ -3001,10 +3020,13 @@ Projects: Notify When Waiting…
 Projects: Previous Project	
 Projects: Remove from Recent…	
 Projects: Rename Group…	
+Projects: Reopen Closed Project	
 Projects: Reopen Last Projects	
 Projects: Reveal Project in File Manager	
 Projects: Reveal Project in Finder	
+Projects: Search Projects…	
 Projects: Switch Project… (Open Recent)	
+Projects: Toggle Project Pin	
 Projects: Undo Delete Group	
 Projects: Unfold All Groups	
 Proposed: {0} {1}, {2}.	
@@ -3149,6 +3171,7 @@ Recovery jobs…
 Recovery run	
 Recovery run history	
 Recovery run history…	
+Red	
 Redo	
 Refactor Preview	
 Refresh	
@@ -3297,6 +3320,7 @@ Renamed {0} to {1}
 Rename…	
 Renaming {}…	
 Reopen Closed Editor	
+Reopen Closed Project	
 Reopen Last Projects	
 Reopen the active file with encoding…	
 Reopen with Encoding…	
@@ -3450,6 +3474,7 @@ Rewriting more than {} commits is refused
 Right is writable	
 Right-click a commit in the Source Control graph to branch, tag, cherry-pick, revert or reset.	
 Right-click a folder and choose Find in Folder… to search only inside it.	
+Rocket	
 Roll Back	
 Row edit	
 Row editing is unavailable for this SQLite table or file.	
@@ -3658,6 +3683,7 @@ Search in:
 Search installed extensions	
 Search is not available for this project's registry	
 Search log messages or timestamps…	
+Search projects…	
 Search results	
 Search results are incomplete; rerun before replacing.	
 Search rows…	
@@ -3700,6 +3726,7 @@ Select a word and press ⌘D to add the next match as another cursor.
 Select all matches (⌥↵)	
 Select at most 20 timestamps	
 Select for Compare	
+Select multiple folders	
 Select one SQL statement or place the cursor in a complete statement.	
 Select row for transfer	
 Select row {}	
@@ -3784,6 +3811,7 @@ Show every change before anything is written (↵ in the field)
 Show file icons on tabs	
 Show fold arrows in the gutter	
 Show folders that only hold one folder as one row	
+Show hidden folders	
 Show identical	
 Show in Folder	
 Show in the Explorer	

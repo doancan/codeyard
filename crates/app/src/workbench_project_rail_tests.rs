@@ -156,6 +156,8 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         opened: Opened(id),
         branch: None,
         changes: 0,
+        sync: String::new(),
+        round_trip: None,
         status,
         osc_message: None,
         mute: Mute::Default,
@@ -1351,8 +1353,10 @@ fn a_lost_project_reconnects_to_its_folder_from_the_list(cx: &mut TestAppContext
     let p = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
     let labels: Vec<String> = project_menu(&p, &Folders::default()).into_iter().map(|(i, _)| i.label.to_string()).collect();
     assert!(labels.contains(&t("Reconnect").to_string()), "{labels:?}");
-    let header: Vec<String> = host_menu(&Some("mess-d".into()), &Folders::default(), 1).into_iter().map(|(i, _)| i.label.to_string()).collect();
+    let header: Vec<String> =
+        host_menu(&Some("mess-d".into()), &Folders::default(), std::slice::from_ref(&p)).into_iter().map(|(i, _)| i.label.to_string()).collect();
     assert_eq!(header[0], tf("Reconnect All on {}", &[&"mess-d"]));
+    assert!(!header.contains(&tf("Open Folder on {}…", &[&"mess-d"])));
     w.update(cx, |wb, window, cx| {
         wb.chrome.rail.menu_on = Some((RailItem::Project(id), gpui::point(px(10.), px(10.))));
         wb.run_rail_menu(RailCmd::Reconnect, window, cx);
@@ -2141,7 +2145,7 @@ fn entries_that_would_do_nothing_are_off() {
     assert_eq!(enabled(&menu, RailCmd::Switch), Some(false));
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(false));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(true));
-    let menu = with_place(host_menu(&None, &Folders::default(), 0), false, Ends { first: false, last: true });
+    let menu = with_place(host_menu(&None, &Folders::default(), &[]), false, Ends { first: false, last: true });
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(true));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(false));
 }
@@ -2382,4 +2386,30 @@ fn an_agent_with_a_still_screen_works_while_a_subagent_writes(cx: &mut TestAppCo
     assert_eq!(status(cx), Status::Idle, "and then nothing for a minute");
     std::fs::File::options().write(true).open(&subagent).unwrap().set_modified(SystemTime::now() + Span::from_secs(3600)).unwrap();
     assert_eq!(status(cx), Status::Idle, "a time ahead of the clock (the clock was set back) says nothing");
+}
+
+#[test]
+fn host_appearance_keeps_the_alias_and_reports_live_connections() {
+    use super::project_folders::{Decoration, Mark, Target, Tint};
+    let p = theme::DARK;
+    let host = Target::Host("build".into());
+    let project_key = Target::Project((Some("build".into()), "/app".into()));
+    let mut folders = Folders::default();
+    folders.decorate(host, Decoration { name: Some("Production".into()), tint: Tint::Blue, mark: None });
+    folders.decorate(project_key.clone(), Decoration { mark: Some(Mark::Rocket), tint: Tint::Amber, name: None });
+    let folders = Folders::parse(&folders.to_json().unwrap()).unwrap();
+    assert_eq!(folders.decoration(&project_key).mark, Some(Mark::Rocket));
+    let live = Project { round_trip: Some(Duration::from_millis(23)), ..project(1, Some("build"), Status::Idle) };
+    let lost = Project { link: Some(Link::Lost("lost".into())), ..live.clone() };
+    let connecting = Project { link: Some(Link::Connecting), ..live.clone() };
+    let summary = |members: &[&Project]| super::rail_appearance::host_summary("build", members, &folders, &p);
+    let details = summary(&[&live]);
+    assert_eq!(details.label, "Production");
+    assert!(details.description.contains("build"));
+    assert_eq!(details.latency.as_deref(), Some("23 ms"));
+    assert_eq!(details.status, p.success);
+    assert_eq!(summary(&[&lost]).latency, None);
+    assert_eq!(summary(&[&lost]).status, p.danger);
+    assert_eq!(summary(&[&connecting]).status, p.warning);
+    assert_eq!(summary(&[&lost, &live]).status, p.warning);
 }

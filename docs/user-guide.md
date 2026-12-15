@@ -2439,7 +2439,7 @@ another window's list is not shown. A new project whose SSH connection fails, or
 a folder, closes again and the project you came from is back.
 
 - A row that needs a look has a short status pill inside its left edge and an icon in the same colour, so the colour is never
-  the only sign; an idle row has neither. The project you are in has its row highlighted and its name a little heavier. The
+  the only sign. Idle rows can show a pin or a custom icon. The project you are in has its row highlighted and its name a little heavier. The
   signs: a bell (yellow) when a program waits for an answer (Claude Code and Codex ring when they wait), a gauge (yellow) when the
   agent's account hit its limit, a cross (red) when something failed out of sight, a plug (red) when the SSH connection was lost,
   a tick (green) when a long command or the agent session finished, a thin turning ring (blue) while something really happens (still with reduced motion): a command that printed in
@@ -2505,6 +2505,14 @@ a folder, closes again and the project you came from is back.
   Without `args` it goes to the first project; an `index` that is not a whole number is reported as a problem in the file and
   that entry is left out. The Keyboard Shortcuts page lists it, and removing such an entry there warns that
   its `args` go with it.
+- **Find and organise projects.** Click the magnifier or press *Cmd+F* with the list focused. Search by name, path,
+  host, group or branch and press Enter to switch. Right-click a project and choose *Pin to the top* to keep it above
+  other projects in its group. Pins are shared with Recent Projects. Choose *Customize* to set the project icon and colour.
+- **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
+  With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
+  The same command is in the list's *…* menu.
+- **Git.** The branch appears under the project name. A dot and number show how many files have changed. The arrows
+  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Click the branch to choose another one.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2512,13 +2520,23 @@ a folder, closes again and the project you came from is back.
   closes that project where it is (unsaved changes are backed up, or it comes forward to ask). While a command or an agent still
   runs in it, the project comes forward and asks first, since closing it ends them. Closing the project in front shows the next
   one in its place.
-- **Another folder on the same server.** Working in `/mess` on `mess-d` and want `erp` next to it (`/mess-apps/erp`)? *+ ▸ Open
-  Folder on mess-d…* (or right-click an SSH project's row, or *Remote: Open Folder on This SSH Host…*) opens the folder picker on
-  that host, over the connection you already have, at the parent of the folder open (later, where you last opened one on that
-  host). Type a few letters and press Enter to open the first match, or Tab to step into it; the folder opens as a project of
-  its own in this window's list, on the same host, with a terminal. Before you type, the picker lists that host's recent folders
-  first (*Recent on mess-d*, at most five, with how long ago each was opened; one marked *open* is shown where it is), the
-  cursor on the first: Enter opens it. Typing anything hides them.
+- **Another folder on the same server.** Click *+* beside the server name in Projects, or right-click the server name and
+  choose *Open Folder on mess-d…* for a server named `mess-d`. Both options appear while a project in that group is connected,
+  even when another server's project is in front. From a project on `mess-d`, you can also use the list's *+ ▸ Open Folder on
+  mess-d…*, the project's context menu or *Remote: Open Folder on This SSH Host…*. The picker uses the existing connection
+  and starts in the parent of the open folder. Later it remembers where you last browsed on that host. Type a few letters
+  and press Enter to open the first match, or Tab to step into it. The folder opens as a separate project on the same host
+  with its own terminal. The picker shows up to five recent folders under *Recent on mess-d* until you start typing.
+  Press Enter to open the first one. Choosing a folder marked *open* takes you to its existing project.
+- **Browse the server.** Click a directory in the path to go back to it. The up arrow opens the parent directory,
+  the eye shows hidden folders, and the star pins the current directory above the results for that server. Click
+  *New Folder…*, type a name and press Enter to create and enter a folder. When adding projects to an existing
+  SSH project, choose *Select multiple folders*, check folders in the same directory and press Enter to open them.
+- **Manage a server.** Green means connected, amber means connecting or partially connected, and red means the
+  connection was lost. Hover over the host for details, including the latest round-trip time when available.
+  Right-click the host to open a terminal, change the display name or colour, or close its projects. A wide list
+  also has a terminal button beside *+*. Changing the display name keeps the SSH alias intact. Closing all projects
+  asks for confirmation and includes that host's projects in custom groups in this list.
 - **A folder you opened before.** *+ ▸ Recent Projects ▸* lists up to twelve recent folders that are not open in any window:
   this computer's first, then one group per SSH host (in the order of its newest folder, *box (not connected)* when no
   project is connected to it), pinned folders first in each group. Each row shows the folder's name and, dimmed, where it is.

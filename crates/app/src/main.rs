@@ -528,7 +528,7 @@ fn bind_keys(cx: &mut App) {
         // macOS: ⌃- / ⌃⇧-. Elsewhere Ctrl+- is zoom out: like VS Code, Ctrl+Alt+-.
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl--" } else { "ctrl-alt--" }, GoBack, None),
         KeyBinding::new("ctrl-shift--", GoForward, None),
-        KeyBinding::new("secondary-shift-t", ReopenClosedEditor, None),
+        KeyBinding::new("secondary-shift-t", ReopenClosedEditor, Some("!ProjectList")),
         KeyBinding::new("secondary-n", NewFile, None),
         KeyBinding::new("secondary-shift-n", NewWindow, None),
         // Off macOS Ctrl+R is also the database tab's Refresh (`secondary-r`); with equal context depth the later binding
