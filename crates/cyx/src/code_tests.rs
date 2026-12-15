@@ -569,6 +569,10 @@ fn the_typescript_examples_build_package_and_pass_cyx_test() {
             interfaces.iter().map(String::as_str).filter(|i| ext_api::interface(i).is_some_and(|i| i.need != ext_api::Need::Nothing)).collect();
         assert_eq!(with_permission.join(","), needs, "{name}: {interfaces:?}");
         assert!(pkg.files.contains_key(typescript::SOURCE_MAP), "{name}: the source map is packaged");
+        let map: serde_json::Value = serde_json::from_slice(&pkg.files[typescript::SOURCE_MAP].data).unwrap();
+        let sources = map["sources"].as_array().unwrap();
+        assert!(sources.iter().any(|s| s == "src/extension.ts"), "{name}: missing relative entry in {sources:?}");
+        assert!(sources.iter().all(|s| !s.as_str().unwrap().contains(':')), "{name}: URL or drive in {sources:?}");
         let manifest = build::manifest(&dir).unwrap();
         let fixtures = crate::fixtures::Fixtures::load(&dir, None).unwrap();
         let run = harness::run(&dir, &manifest, &exthost, &fixtures).unwrap();
