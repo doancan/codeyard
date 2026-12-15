@@ -582,6 +582,8 @@ Settings: `extensions.autoUpdate` (`off | notify | install`, default `install`),
 
 ## 14. Roadmap
 
+See the [extension verification record](extension-verification.md) for test revisions, historical measurements and open release checks.
+
 | Phase | Scope | Exit | Status |
 | --- | --- | --- | --- |
 | **0: Measure, then declarative** (5 wk) | Week 1: spans, `scripts/perf/*`, baseline of today's editor. Then `ext-manifest`, `ext-pkg`, `ext-core`, lock, declarative contributions, Extensions view, `--no-extensions`, `cyx new/dev/check/package`, `import-vscode` for themes and snippets, quickstart. Extension language servers count as `run` from the start | A/A run shows no false regression; startup and idle-memory rows green; theme check ≤ 10 s; fuzz green | Shipped in 0.7.0, Windows included |
