@@ -1,7 +1,7 @@
 //! Run-time guards of code extensions in a window, end to end with the probe extension (a real component in
 //! codeyard-exthost): the first clipboard read and the first remote process per session ask (§6.3), the resident-memory
 //! cap stops an exthost that grows past it (macOS and Linux), and 100 installed code extensions start nothing at
-//! startup. Skipped when codeyard-exthost is not built (`cargo build -p ext-host`).
+//! startup. Tests that run guest code need codeyard-exthost (`cargo build -p ext-host`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,13 +86,27 @@ fn install(cfg: &Path, manifest: &str) {
 }
 
 fn setup<'a>(cx: &'a mut TestAppContext, cfg: &Path) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    setup_with_transport(cx, cfg, None)
+}
+
+fn setup_with_transport<'a>(
+    cx: &'a mut TestAppContext,
+    cfg: &Path,
+    transport: Option<Arc<dyn crate::ext_fetch::Transport>>,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         crate::bind_keys(cx);
         cx.set_global(ActiveTheme(theme::DARK));
         cx.set_global(crate::settings::Settings { lsp_enabled: false, ..Default::default() });
     });
     let dir = cfg.to_path_buf();
-    let (wb, cx) = cx.add_window_view(move |window, cx| Workbench::with_state(state::State::in_memory().ok(), Some(dir), window, cx));
+    let (wb, cx) = cx.add_window_view(move |window, cx| {
+        let mut wb = Workbench::with_state(state::State::in_memory().ok(), Some(dir), window, cx);
+        if let Some(t) = transport {
+            wb.set_ext_transport_for_test(t);
+        }
+        wb
+    });
     wb.update_in(cx, |wb, window, cx| wb.reload_config_for_test(window, cx));
     cx.run_until_parked();
     (wb, cx)
@@ -471,16 +485,36 @@ fn an_exthost_over_its_memory_cap_is_stopped_as_a_crash(cx: &mut TestAppContext)
     assert!(wb.read_with(cx, |wb, _| wb.extension_disabled_for_test("you.probe")));
 }
 
+#[derive(Default)]
+struct RequestCount(std::sync::atomic::AtomicUsize);
+
+impl crate::ext_fetch::Transport for RequestCount {
+    fn send(
+        &self,
+        _hosts: &[String],
+        _req: &ext_api::value::HttpRequest,
+        _authorization: Option<&str>,
+        _sink: &dyn crate::ext_broker::Sink,
+        _cancel: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<(), ext_api::value::Error> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Err(ext_api::value::Error::Other("unexpected extension request during startup".into()))
+    }
+}
+
 /// §10: installed, inactive code extensions start no process and send nothing at startup. Every install rewrites the
 /// store's index, so the setup grows with the square of the count: the default is a handful, enough to show that the
 /// number does not matter (the same few lines run for each); `CODEYARD_QA_EXTENSIONS=100` runs the full case.
 #[gpui::test]
 fn many_installed_code_extensions_start_nothing(cx: &mut TestAppContext) {
-    if skip() {
-        return;
-    }
+    // Loading the manifests needs no guest execution, including on Windows test runners.
+    let _offline = skip().then(crate::ext_runtime::load_without_exthost_for_test);
     let count: usize = std::env::var("CODEYARD_QA_EXTENSIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
     let cfg = config_dir("many");
+    let registry = ext_core::testing::TestRegistry::new(&cfg.join("yard"), "inactive-startup", crate::ext_registry::now());
+    let fetch = Arc::new(ext_core::testing::DirFetch::new(&registry));
+    crate::ext_registry::add_fetch_for_test(fetch.clone());
+    std::fs::write(cfg.join("settings.jsonc"), serde_json::json!({ "extensions.registries": [registry.setting()] }).to_string()).unwrap();
     // Making the packages is independent work; installing them (one index file) is not.
     let packages: Vec<Vec<u8>> = std::thread::scope(|scope| {
         let makers: Vec<_> =
@@ -490,11 +524,14 @@ fn many_installed_code_extensions_start_nothing(cx: &mut TestAppContext) {
     for bytes in &packages {
         install_package(&cfg, bytes);
     }
-    let (wb, cx) = setup(cx, &cfg);
+    let requests = Arc::new(RequestCount::default());
+    let (wb, cx) = setup_with_transport(cx, &cfg, Some(requests.clone()));
     cx.executor().advance_clock(Duration::from_secs(5));
     cx.run_until_parked();
     let active = crate::ext::current().active.iter().filter(|e| e.manifest.code.is_some()).count();
     assert_eq!(active, count);
+    assert_eq!(fetch.count(), 0, "registry requests: {:?}", fetch.requests.lock().unwrap());
+    assert_eq!(requests.0.load(std::sync::atomic::Ordering::Relaxed), 0, "extension HTTP requests");
     assert_eq!(wb.read_with(cx, |wb, _| wb.extension_processes_for_test()), 0);
     // Nothing was compiled either: compiling is the first step of a start.
     assert!(!crate::ext::data_root(&cfg).join("compiled").exists());
