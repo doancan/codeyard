@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Time Alpine's complete container lifecycle over a Unix socket and the Docker CLI."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import math
@@ -105,13 +106,23 @@ def benchmark(args, sock, env):
         flags = [] if args.mode == "default" else ["--network", "none"]
         if args.mode != "default":
             flags += ["--label", "io.codeyard.runtime=" + ("shared" if args.mode == "shared" else "dedicated")]
-        for index in range(args.warmup + args.runs):
-            start = time.perf_counter_ns()
-            subprocess.run(client + ["run", "--rm", *flags, args.image, "true"], env=env,
-                           check=True, timeout=90, stdout=subprocess.DEVNULL)
-            elapsed = (time.perf_counter_ns() - start) / 1e6
-            if index >= args.warmup:
-                cli_samples.append(elapsed)
+        command = client + ["run", "--rm", *flags, args.image, "true"]
+        # On older macOS Python versions, wait(timeout) polls with increasing
+        # sleeps. Apply the timeout to a blocking wait so it cannot inflate CLI latency.
+        with ThreadPoolExecutor(max_workers=1) as waiter:
+            for index in range(args.warmup + args.runs):
+                start = time.perf_counter_ns()
+                with subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL) as proc:
+                    try:
+                        status = waiter.submit(proc.wait).result(timeout=90)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                    if status:
+                        raise subprocess.CalledProcessError(status, command)
+                elapsed = (time.perf_counter_ns() - start) / 1e6
+                if index >= args.warmup:
+                    cli_samples.append(elapsed)
         idle = {}
         if args.idle:
             # Only measure our private engine. The VM retires after 60 seconds.
@@ -131,7 +142,7 @@ def benchmark(args, sock, env):
     finally:
         connection.close()
     return {**idle, "engine": version.get("Platform", {}).get("Name"), "version": version["Version"],
-            "api_version": prefix, "cli": cli_version, "macos": platform.mac_ver()[0],
+            "api_version": prefix, "cli": cli_version, "cli_timer": "blocking_wait", "macos": platform.mac_ver()[0],
             "chip": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
             "image": args.image, "warmup_per_path": args.warmup, "runs_per_path": args.runs,
             "mode": args.mode, "first_api_sample": first_api, "unit": "ms", "api": summary([s["total"] for s in api_samples]),

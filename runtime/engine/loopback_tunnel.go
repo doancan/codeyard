@@ -85,6 +85,13 @@ func tunnelLoopbackPorts(ctx context.Context, network string, known map[string]u
 }
 
 func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge bool, gateway6 string) {
+	// The guest cannot forward anything before its first port inventory.
+	// Take that inventory before starting the guest-side relay.
+	known := map[string]uint16{}
+	ports, err := tunnelLoopbackPorts(ctx, network, known, bridge)
+	if err != nil {
+		return
+	}
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return
@@ -167,9 +174,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge
 	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	known := map[string]uint16{}
 	for {
-		ports, err := tunnelLoopbackPorts(ctx, network, known, bridge)
 		if err == nil {
 			mu.Lock()
 			allowed = ports
@@ -185,6 +190,7 @@ func serveLoopbackTunnel(ctx context.Context, socket, id, network string, bridge
 		case <-session.CloseChan():
 			return
 		case <-ticker.C:
+			ports, err = tunnelLoopbackPorts(ctx, network, known, bridge)
 		}
 	}
 }

@@ -480,6 +480,9 @@ engine's default networking. Engine startup and image pulls precede the
 measurements. Each path has three warm-ups and 30 sequential timed runs by
 default. The JSON includes all samples in milliseconds, per-request API timings,
 the median and nearest-rank p95 and p99. With 30 timed runs, p99 is the slowest sample.
+The `cli_timer` value `blocking_wait` marks runs that time the Docker process with a
+blocking wait. Older CLI results include the Python interpreter's timed-wait polling
+delay. Use the same benchmark revision for both engines when comparing CLI latency.
 
 Pass `--idle` with a private app bundle to record the socket owner’s resident memory after the shared guest retires and the first lifecycle that wakes it. The [December 2 M4 Pro baseline](../perf/runtime-codeyard-shared-idle-macos.json) includes one fresh-store sample, one wake-up and 30 warm runs per path.
 
