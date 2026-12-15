@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-15
+
+### Added
+
+- In SQLite, choose **SQL actions… → Copy from SQL history…** to copy a full query
+  even when all eight SQL tabs are open.
+- Click a SQL result's row number or press Shift+Space in the grid to inspect the row.
+- Compare two results from the same SQL editor without rerunning either query.
+  Middle-click a result tab to close it without switching away from the current result.
+
+### Changed
+
+- **Analyze results…** now starts with a column that has repeated values and fits
+  in the chart when one is available. You can still group by any column.
+- Rows in the detailed view of Projects are one line high. Rest the pointer on a project to see its branch, changed files
+  and incoming and outgoing commits.
+- Projects have a little space between them, so the highlight under the pointer no longer touches the current project's.
+
+### Removed
+
+- **Checkout to…** is no longer in a project's right-click menu. Switch branches from the status bar or with
+  **Git: Checkout to…** in the command palette.
+
+### Fixed
+
+- A project takes what you type again when you come back to it after the Projects list had the keyboard, for example after
+  a click on the project's own row. Its terminal seemed frozen until you clicked in it.
+
 ## [0.16.2] - 2026-12-15
 
 ### Added
@@ -2462,6 +2490,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.16.3]: https://github.com/doancan/codeyard/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/doancan/codeyard/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/doancan/codeyard/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/doancan/codeyard/compare/v0.15.1...v0.16.0

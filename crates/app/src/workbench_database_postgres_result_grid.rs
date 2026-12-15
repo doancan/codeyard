@@ -7,7 +7,7 @@ use crate::workbench::database_glue::{
     copy_rows,
     grid::{
         self, ColumnWindow, ResizeHeader, ResultCount, StagedCell, fitted_width, pin_first_column, pin_fits, resizable_header, step_column,
-        step_unpinned_column, visible_columns, visible_unpinned_columns,
+        step_unpinned_column, visible_columns,
     },
     grid_pin,
     inspector::{self, RowAction, RowMode, RowRecord},
@@ -75,7 +75,7 @@ impl DatabasePage {
         let all_widths = column_widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |layout| layout.widths(&preview.columns, |_| COLUMN_WIDTH));
         let widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
         let data = view == WorkspaceView::Data;
-        let gutter = if data { grid::ROW_SELECTOR_WIDTH } else { 0. };
+        let gutter = if query_plan { 0. } else { grid::ROW_SELECTOR_WIDTH };
         let width = px(widths.iter().sum::<f32>() + gutter);
         let scroll_x = navigation.x.clone();
         let pin_available = !query_plan && widths.len() >= 2;
@@ -121,10 +121,10 @@ impl DatabasePage {
             .flex()
             .bg(c(p.surface))
             .when(pinned, |strip| strip.child(div().w(px(pinned_width)).flex_none()))
-            .when(data && !pinned, |strip| strip.child(grid::row_selector_header(p)))
+            .when(!query_plan && !pinned, |strip| strip.child(grid::row_selector_header(p)))
             .children(headers);
         let headers = if let Some(first) = first {
-            let pinned_header = div().size_full().flex().bg(c(p.surface)).when(data, |row| row.child(grid::row_selector_header(p))).child(first);
+            let pinned_header = div().size_full().flex().bg(c(p.surface)).when(!query_plan, |row| row.child(grid::row_selector_header(p))).child(first);
             pin_first_column(strip, pinned_header, &scroll_x, pinned_width).size_full().into_any_element()
         } else {
             strip.into_any_element()
@@ -234,7 +234,8 @@ impl DatabasePage {
                             cx.stop_propagation();
                             return;
                         }
-                        if !query_plan && rows > 0 && event.keystroke.key == "enter" && row_mode.is_none() {
+                        let inspect = keys.key == "enter" || (query_result && keys.key == "space" && keys.modifiers.shift);
+                        if !query_plan && rows > 0 && inspect && row_mode.is_none() {
                             page.apply_postgres_row_action(key, RowAction::Show(RowMode::Form), window, cx);
                             cx.stop_propagation();
                             return;
@@ -273,7 +274,7 @@ impl DatabasePage {
                                         if preview.columns.len() != all_widths.len() {
                                             return Vec::new();
                                         }
-                                        let columns = if pinned { visible_unpinned_columns(&scroll_x, &widths) } else { visible_columns(&scroll_x, &widths) };
+                                        let columns = visible_columns(&scroll_x, &widths, pinned, gutter);
                                         let names: Vec<_> = indices[columns.range.clone()].iter().map(|&index| display_text(&preview.columns[index])).collect();
                                         let first = pinned.then(|| display_text(&preview.columns[indices[0]]));
                                         let layout = RowLayout {
@@ -287,7 +288,8 @@ impl DatabasePage {
                                             staged,
                                             edit: (data && session.data.edit.armed).then_some((key, session.data.edit.revision)),
                                             inspected_row,
-                                            row_selection: data.then_some((key, &session.data.data_grid.row_selection)),
+                                            row_selection: (!query_plan)
+                                                .then_some((key, if data { &session.data.data_grid.row_selection } else { &session.sql.grid.row_selection })),
                                         };
                                         range
                                             .filter_map(|index| {
@@ -330,7 +332,7 @@ impl DatabasePage {
         grid.row_selection.clear();
         window.focus(&grid.focus);
         if inspect {
-            *mode = Some(RowMode::Form);
+            mode.get_or_insert(RowMode::Form);
         }
         cx.notify();
     }
@@ -536,7 +538,7 @@ impl DatabasePage {
                 let all_widths = widths.map_or_else(|| vec![COLUMN_WIDTH; preview.columns.len()], |widths| widths.widths(&preview.columns, |_| COLUMN_WIDTH));
                 let mut widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
                 // The row selector scrolls and pins with the first data column.
-                if grid_key.view == WorkspaceView::Data
+                if (grid_key.view == WorkspaceView::Data || query_result)
                     && let Some(first) = widths.first_mut()
                 {
                     *first += grid::ROW_SELECTOR_WIDTH;
@@ -594,9 +596,15 @@ fn postgres_grid_row(preview: &Preview, index: usize, layout: &RowLayout<'_>, cx
     let inspected = inspected_row == Some(index);
     let selected = row_selection.is_some_and(|(_, selection)| selection.rows().contains(&index));
     let selector = row_selection.map(|(key, _)| {
-        grid::row_selector("postgres-row-selector", index, selected, inspected, p, cx, move |page, mode, window, cx| {
-            page.select_postgres_grid_row(key, index, mode, window, cx)
-        })
+        if key.view == WorkspaceView::Sql {
+            grid::row_selector("postgres-result-row", index, grid::RowNumber::Inspect, inspected, p, cx, move |page, _, window, cx| {
+                page.select_postgres_record(key, index, true, window, cx)
+            })
+        } else {
+            grid::row_selector("postgres-row-selector", index, grid::RowNumber::Select(selected), inspected, p, cx, move |page, mode, window, cx| {
+                page.select_postgres_grid_row(key, index, mode, window, cx)
+            })
+        }
     });
     let row = preview.rows.get(index)?;
     let render_cell = |position: usize, column: usize, cell: &Cell, name: &str| {
@@ -927,12 +935,22 @@ mod tests {
             cx.simulate_click(center, gpui::Modifiers::none());
             cx.run_until_parked();
         };
-        click(cx, "postgres-inspect-row");
+        click(cx, "postgres-result-row-0");
         click(cx, "database-row-json");
         click(cx, "database-row-copy");
         let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()).unwrap());
         assert_eq!(serde_json::from_str::<serde_json::Value>(&copied).unwrap()["renamed"], 1);
         click(cx, "database-row-close");
+        cx.simulate_keystrokes("shift-space");
+        cx.run_until_parked();
+        click(cx, "database-row-close");
+        page.read_with(cx, |page, _| {
+            let (source, targets) = page.postgres.analysis_sources().unwrap();
+            assert!(source.title.ends_with(" · Result 3"));
+            assert!(targets[0].title.ends_with(" · Result 1"));
+            assert!(targets[1].title.ends_with(" · Result 2"));
+            assert_eq!(targets[0].preview.columns, ["id", "quantity"]);
+        });
         let divider = cx.debug_bounds("database-column-width-0").unwrap().center();
         cx.simulate_click(divider, gpui::Modifiers::none());
         cx.simulate_keystrokes("enter");
@@ -1051,7 +1069,9 @@ mod tests {
             assert!(result.widths.set(&result.preview.columns, 0, first_width, COLUMN_WIDTH));
             cx.notify();
         });
-        let fits = |cx: &VisualTestContext| page.read_with(cx, |page, _| pin_fits(&page.postgres.session.as_ref().unwrap().sql.grid.x, first_width));
+        let fits = |cx: &VisualTestContext| {
+            page.read_with(cx, |page, _| pin_fits(&page.postgres.session.as_ref().unwrap().sql.grid.x, first_width + grid::ROW_SELECTOR_WIDTH))
+        };
         cx.run_until_parked();
         assert!(fits(cx), "the wide viewport accommodates the resized pinned column");
         assert_eq!(state(cx), pinned);
@@ -1086,10 +1106,10 @@ mod tests {
             let result = session.sql.result.as_ref().unwrap().active();
             let fitted = result.widths.widths(&result.preview.columns, |_| COLUMN_WIDTH)[0];
             let scroll = &session.sql.grid.x;
-            let edge = px(fitted) + scroll.offset().x;
+            let edge = px(fitted + grid::ROW_SELECTOR_WIDTH) + scroll.offset().x;
             let viewport = scroll.bounds().size.width;
             assert_eq!(fitted, 640.);
-            assert!(!pin_fits(scroll, fitted));
+            assert!(!pin_fits(scroll, fitted + grid::ROW_SELECTOR_WIDTH));
             assert!(edge >= px(8.) && edge <= viewport + px(1.), "the focused divider moved outside the viewport: {edge:?} / {viewport:?}");
         });
 

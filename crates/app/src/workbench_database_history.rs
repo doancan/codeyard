@@ -73,35 +73,49 @@ pub(super) fn history_detail(sql: &str) -> Option<String> {
     (lines > 1).then(|| tn("{} line", "{} lines", lines, &[]))
 }
 
+pub(super) enum Destination {
+    NewTab,
+    Clipboard,
+}
+
 impl DatabasePage {
-    pub(super) fn show_sql_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tabs.can_open_sql() || self.history.entries().is_empty() {
+    pub(super) fn show_sql_history(&mut self, destination: Destination, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sqlite_sql_available(cx) || self.history.entries().is_empty() {
             return;
         }
+        let Some(owner) = self.saved_query_owner(cx) else { return };
+        let title = match destination {
+            Destination::NewTab => t("Choose a previous query"),
+            Destination::Clipboard => t("Copy from SQL history…"),
+        };
         let entries = self.history.entries().to_vec();
         let items = entries.iter().map(|sql| PickItem { label: history_label(sql).into(), detail: history_detail(sql).map(Into::into), keys: None }).collect();
-        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], t("Choose a previous query"), "", None, cx));
-        let subscription = cx.subscribe_in(&picker, window, move |this, _, event: &PickerEvent, window, cx| match event {
-            PickerEvent::Confirm(Pick::Item { index, .. }) => {
-                this.inline_picker = None;
-                if let Some(query) = entries.get(*index)
-                    && this.tabs.can_open_sql()
-                {
-                    this.new_sql(window, cx);
-                    if let Some(field) = this.active_sql() {
-                        field.update(cx, |field, cx| field.set_text(query, cx));
+        let picker = cx.new(|cx| Picker::new(vec![Source::List { prefix: "", items }], title, "", None, cx));
+        let subscription = cx.subscribe_in(&picker, window, move |page, picker, event: &PickerEvent, window, cx| {
+            if page.inline_picker.as_ref().is_none_or(|active| &active.picker != picker) {
+                return;
+            }
+            let query = match event {
+                PickerEvent::Confirm(Pick::Item { source: 0, index }) => entries.get(*index),
+                PickerEvent::Dismiss => None,
+                _ => return,
+            };
+            page.inline_picker = None;
+            if let Some(query) = query
+                && page.saved_query_owner(cx).as_ref() == Some(&owner)
+            {
+                match destination {
+                    Destination::NewTab => page.open_saved_query_draft(&owner, query, window, cx),
+                    Destination::Clipboard => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(query.clone()));
+                        page.info = Some(t("Copied to clipboard.").into());
                     }
                 }
-                cx.notify();
             }
-            PickerEvent::Dismiss => {
-                this.inline_picker = None;
-                if let Some(field) = this.active_sql() {
-                    window.focus(&field.focus_handle(cx));
-                }
-                cx.notify();
+            if let Some(field) = page.active_sql() {
+                window.focus(&field.focus_handle(cx));
             }
-            _ => {}
+            cx.notify();
         });
         window.focus(&picker.focus_handle(cx));
         self.inline_picker = Some(browse::InlinePicker { picker, _subscription: subscription });

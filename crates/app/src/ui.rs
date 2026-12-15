@@ -456,7 +456,7 @@ pub fn file_name(path: &str) -> &str {
     }
 }
 
-fn windows_path(path: &str) -> bool {
+pub(crate) fn windows_path(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with("\\\\") || bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\')
 }

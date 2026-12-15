@@ -339,7 +339,12 @@ fn install(from: &From, id: &ExtId, l: &Locked, current: &Manifest, release: &Re
 /// the same checks as an update.
 fn roll_back(from: &From, id: &ExtId, l: &Locked, current: &Manifest, target: &Release) -> Result<Option<Offer>, String> {
     if l.previous.is_some_and(|p| p.hex() == target.digest || target.targets.values().any(|t| t.digest == p.hex())) {
-        return crate::ext::store(from.cfg_dir).rollback_from(id, l.digest).map(|_| None).map_err(|e| e.to_string());
+        match crate::ext::store(from.cfg_dir).rollback_from(id, l.digest) {
+            Ok(_) => return Ok(None),
+            // Repair a missing or damaged cached version through the usual verified download.
+            Err(ext_core::Error::NoPrevious(_)) => {}
+            Err(e) => return Err(e.to_string()),
+        }
     }
     install(from, id, l, current, target, None)
 }

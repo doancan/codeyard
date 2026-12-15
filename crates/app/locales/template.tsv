@@ -895,6 +895,7 @@ Copy container ID
 Copy context and open {}…	
 Copy definition	
 Copy fix	
+Copy from SQL history…	
 Copy hex	
 Copy it to the other disk, then delete the original.	
 Copy kubeconfig path	
@@ -1981,6 +1982,7 @@ Hide Merge Commits
 Hide Others	
 Hide Panel (⌘J)	
 Hide hidden folders	
+Hide registry status	
 Hide tables and views	
 High risk: this extension can read private data and send it elsewhere.	
 High risk: this extension can run programs as you.	
@@ -2077,6 +2079,7 @@ Insert · {}
 Inspect cell	
 Inspect full values	
 Inspect row	
+Inspect row {}	
 Install	
 Install Language Services	
 Install PostgreSQL client tools (pg_dump and pg_restore). Use version 16 or later for system trust, or add the issuer’s CA certificate when using older tools.	
@@ -2762,6 +2765,7 @@ Only on the left
 Only on the right	
 Only right	
 Only send it if you trust this file.	
+Only the columns loaded in both previews are compared.	
 Only the connection is removed; the remote repository itself is untouched.	
 Only the file's metadata changed: the pixels are the same.	
 Only the first 1,000 visible catalog objects are listed.	
@@ -3274,6 +3278,7 @@ Regex, Match Case
 Registries allowed to use unverified TLS or HTTP	
 Registry mirrors (in order)	
 Registry settings	
+Registry status	
 Regular expression	
 Regular expression (⌥R)	
 Reinstall	
@@ -3965,8 +3970,12 @@ Sign in to view usage
 Signature help	
 Signature not verified: the token is only decoded, not checked	
 Signed	
+Signed index {0} expired on {1}	
+Signed index {0} expires on {1}	
 Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	
 Signed{} with a revoked key	
+Signing key expired on {}	
+Signing key expires on {}	
 Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.	
 Signing the commit failed: gpg is not installed or not on PATH. Install it, point gpg.program at it, sign with SSH (gpg.format ssh), or turn commit.gpgsign off.	
 Signing the commit failed: ssh-keygen could not use the SSH key. Add the key to ssh-agent (on macOS: ssh-add --apple-use-keychain with the private key) so its passphrase is not asked for, and check that user.signingkey names that key.	

@@ -15,8 +15,9 @@
 // Errors go to stderr in cyx's format (`error: …` with a `= fix:` line) and exit with 1.
 
 import { builtinModules } from "node:module";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const job = JSON.parse(await readFile(process.argv[2], "utf8"));
 const builtins = new Set(builtinModules.flatMap((m) => [m, `node:${m}`]));
@@ -36,9 +37,15 @@ const { build } = await import("esbuild");
 // granted interfaces, wired into the guest exports, and the `events` export.
 const imports = job.interfaces.map((name, i) => `import * as i${i} from "codeyard:api/${name}@${job.api}";`);
 const table = job.interfaces.map((name, i) => `${camel(name)}: i${i}`).join(", ");
+// resolveDir is the extension folder. An absolute Windows verbatim path becomes //?/C:/…
+// after slash conversion, which esbuild treats as an external URL in browser mode.
+const entryModule = "./" + slash(path.relative(job.dir, job.entry));
+// Use Node's native spelling for esbuild's working directory and source-map paths.
+// Otherwise a verbatim drive prefix can be encoded into a file URL in the map.
+const projectDir = process.platform === "win32" ? await realpath(job.dir) : job.dir;
 const entry = [
   `import "@codeyard/extension/globals";`,
-  `import * as extension from ${JSON.stringify(slash(job.entry))};`,
+  `import * as extension from ${JSON.stringify(entryModule)};`,
   `import { start, events as watchEvents } from "@codeyard/extension/guest";`,
   ...imports,
   `export const guest = start(extension, { ${table} });`,
@@ -68,8 +75,8 @@ const codeyard = {
 let result;
 try {
   result = await build({
-    stdin: { contents: entry, resolveDir: job.dir, sourcefile: "codeyard-entry.js", loader: "js" },
-    absWorkingDir: job.dir,
+    stdin: { contents: entry, resolveDir: projectDir, sourcefile: "codeyard-entry.js", loader: "js" },
+    absWorkingDir: projectDir,
     bundle: true,
     format: "esm",
     // Packages' browser builds use `fetch` and no Node built-ins.
@@ -121,10 +128,10 @@ await writeFile(job.bundle, js.contents);
 // Sources relative to the extension's folder; the SDK's as @codeyard/extension/….
 const sourceMap = JSON.parse(map.text);
 sourceMap.sources = sourceMap.sources.map((s) => {
-  const abs = path.resolve(path.dirname(job.bundle), s);
+  const abs = s.startsWith("file://") ? fileURLToPath(s) : path.resolve(path.dirname(job.bundle), s);
   const inSdk = path.relative(job.sdk, abs);
   if (!inSdk.startsWith("..") && !path.isAbsolute(inSdk)) return `@codeyard/extension/src/${slash(inSdk)}`;
-  const inExt = path.relative(job.dir, abs);
+  const inExt = path.relative(projectDir, abs);
   return slash(inExt.startsWith("..") ? abs : inExt);
 });
 sourceMap.file = path.basename(job.bundle);

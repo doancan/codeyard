@@ -215,7 +215,10 @@ impl DatabasePage {
         let Some(visible_index) = indices.iter().position(|column| *column == position.column) else { return };
         let old = output.cell.unwrap_or_default();
         let all_widths = tab.state.column_widths(output);
-        let widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
+        let mut widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
+        if tab.state.shown_plan().is_none() {
+            widths[0] += grid::ROW_SELECTOR_WIDTH;
+        }
         let (grid_x, grid_y) = tab.state.grid_scroll();
         grid_y.scroll_to_item(position.row, if position.row < old.row { ScrollStrategy::Top } else { ScrollStrategy::Bottom });
         if indices.len() > 1 && tab.state.first_column_pinned(output) {
@@ -276,6 +279,9 @@ impl DatabasePage {
         let mut next = output.cell.unwrap_or(CellPosition { row: 0, column: columns[0] });
         let index = columns.iter().position(|column| *column == next.column).unwrap_or_default();
         match keys.key.as_str() {
+            "space" if keys.modifiers.shift && tab.state.sql.is_some() && tab.state.shown_plan().is_none() => {
+                self.apply_sqlite_row_action(key, RowAction::Show(output.row_inspector.unwrap_or(RowMode::Form)), window, cx);
+            }
             "space" if keys.modifiers.shift && tab.state.sql.is_none() => self.select_sqlite_row(key, next.row, grid::RowSelect::Replace, window, cx),
             "escape" if !output.row_selection.rows().is_empty() => {
                 if let Some(output) = self.tabs.get_mut(key.tab).and_then(|tab| tab.state.output.as_mut()) {
@@ -340,14 +346,14 @@ impl DatabasePage {
         let column_widths: Vec<_> = indices.iter().map(|&index| all_widths[index]).collect();
         let pinned = column_widths.len() > 1 && state.first_column_pinned(output);
         let data = state.sql.is_none();
-        let gutter = if data { grid::ROW_SELECTOR_WIDTH } else { 0. };
+        let gutter = if is_plan { 0. } else { grid::ROW_SELECTOR_WIDTH };
         let active_pin = pinned && column_widths.first().is_some_and(|width| grid::pin_fits(scroll_x, *width + gutter));
         let pin_probe = pinned.then(|| grid_pin::viewport_probe(scroll_x, column_widths[0] + gutter, active_pin, cx));
         let header = self.sqlite_grid_header(
             grid_key,
             output,
             state,
-            GridLayout { indices: &indices, widths: &column_widths, scroll: scroll_x, pinned, row_selectors: data },
+            GridLayout { indices: &indices, widths: &column_widths, scroll: scroll_x, pinned, row_selectors: !is_plan },
             p,
             cx,
         );
@@ -437,13 +443,9 @@ impl DatabasePage {
                                         let Some(output) = tab.state.displayed_output().filter(|output| output.revision == grid_key.revision) else {
                                             return Vec::new();
                                         };
-                                        let columns = if pinned {
-                                            grid::visible_unpinned_columns(&row_scroll_x, &column_widths)
-                                        } else {
-                                            grid::visible_columns(&row_scroll_x, &column_widths)
-                                        };
+                                        let columns = grid::visible_columns(&row_scroll_x, &column_widths, pinned, gutter);
                                         let layout =
-                                            GridLayout { indices: &indices, widths: &column_widths, scroll: &row_scroll_x, pinned, row_selectors: data };
+                                            GridLayout { indices: &indices, widths: &column_widths, scroll: &row_scroll_x, pinned, row_selectors: !is_plan };
                                         let editor = tab.state.edit.as_ref();
                                         range.map(|index| Self::grid_row(grid_key, output, index, &layout, &columns, editor, &palette, cx)).collect::<Vec<_>>()
                                     }),
@@ -529,9 +531,18 @@ impl DatabasePage {
         let selected_row = output.row_selection.rows().contains(&row);
         let inspected = output.row_inspector.is_some() && output.cell.map_or(0, |cell| cell.row) == row;
         let selector = layout.row_selectors.then(|| {
-            grid::row_selector("sqlite-row-selector", row, selected_row, inspected, p, cx, move |page, mode, window, cx| {
-                page.select_sqlite_row(key, row, mode, window, cx)
-            })
+            if output.statement.is_some() {
+                let column = output.cell.unwrap_or_default().column;
+                let mode = output.row_inspector.unwrap_or(RowMode::Form);
+                grid::row_selector("sqlite-result-row", row, grid::RowNumber::Inspect, inspected, p, cx, move |page, _, window, cx| {
+                    page.select_cell(key, CellPosition { row, column }, false, window, cx);
+                    page.apply_sqlite_row_action(key, RowAction::Show(mode), window, cx);
+                })
+            } else {
+                grid::row_selector("sqlite-row-selector", row, grid::RowNumber::Select(selected_row), inspected, p, cx, move |page, mode, window, cx| {
+                    page.select_sqlite_row(key, row, mode, window, cx)
+                })
+            }
         });
         let staged = editor.map_or_else(Vec::new, |editor| editor.staged_row(&output.snapshot, row));
         let cell = |(visible_index, &column): (usize, &usize)| {

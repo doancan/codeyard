@@ -261,6 +261,9 @@ for i in $(seq 1 "$runs"); do
     # The Market with 10 000 extensions: keystroke to the results, and to the frame that shows them; 40 keys.
     : > "$TMP/market.jsonl"
     CODEYARD_PERF="$TMP/market.jsonl" CODEYARD_PERF_MARKET=40 PROFILE_FROM="$MARKET_PROFILE" run_scripted "$OUT/codeyard-${names[$k]}"
+    if has_hook "$k" market.catalog_size; then
+      python3 -I scripts/perf/market.py --check "$TMP/market.jsonl"
+    fi
     if has_hook "$k" CODEYARD_PERF_MARKET && [ "$(count market.search_ms "$TMP/market.jsonl")" != 40 ]; then
       echo "perf: the Market run of ${names[$k]} did not show results for 40 keys; is the window visible and the fixture served?" >&2
       exit 1

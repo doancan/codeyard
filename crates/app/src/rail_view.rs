@@ -13,6 +13,8 @@ use crate::a11y_controls::{Control, button_on, control, press_on};
 pub(super) const RAIL_W: f32 = 200.;
 /// A row's height; rows touch (their pills are shorter, so pills never do).
 const ROW_H: f32 = 28.;
+/// Above every project, so the fills of the current row and of the one under the pointer do not touch.
+const ROW_SPACE: f32 = theme::SPACE[1];
 /// A group header's height.
 const GROUP_H: f32 = 24.;
 /// The room at the list's left and right edges: a row and a header start this far in, so the focus ring has its place
@@ -176,31 +178,30 @@ pub(super) fn ring_color(p: &Palette) -> u32 {
     (0..=10).map(|step| ui::mix(p.focus_ring, p.text, step as f32 / 10.)).find(|ring| reads(*ring)).unwrap_or(p.text)
 }
 
-fn row_height(project: &Project, layout: rail_layout::Layout) -> f32 {
+fn row_height(layout: rail_layout::Layout) -> f32 {
     if layout.icons {
         36.
-    } else if !layout.detailed() {
-        24.
-    } else if project.branch.is_some() {
-        44.
-    } else {
+    } else if layout.detailed() {
         ROW_H
+    } else {
+        24.
     }
 }
 
 /// This stripe sits in the gutter, outside the row's own status and focus indicators.
-fn host_stripe(color: u32) -> gpui::Div {
-    div().absolute().left(px(-4.)).top_0().bottom_0().w(px(2.)).bg(c(color))
+/// `above` is the space over the element it also covers, so the stripe of a host is one line.
+fn host_stripe(color: u32, above: f32) -> gpui::Div {
+    div().absolute().left(px(-4.)).top(px(-above)).bottom_0().w(px(2.)).bg(c(color))
 }
 
 /// Where line `at` of `lines` is drawn in the list, as the list lays them out: its top (from the list's top) and its height.
-fn line_box(lines: &[Drawn], projects: &[Project], at: usize, layout: rail_layout::Layout) -> (f32, f32) {
+fn line_box(lines: &[Drawn], at: usize, layout: rail_layout::Layout) -> (f32, f32) {
     let mut top = theme::SPACE[2];
     for (ix, line) in lines.iter().enumerate() {
         let (margin, height) = match line {
             Drawn::Folder(_) | Drawn::Host(..) => (if ix == 0 { 0. } else { theme::SPACE[4] }, GROUP_H),
             Drawn::Hint(_) => (theme::SPACE[1], ROW_H - 4.),
-            Drawn::Row(row) => (0., row_height(&projects[*row], layout)),
+            Drawn::Row(_) => (ROW_SPACE, row_height(layout)),
         };
         if ix == at {
             return (top + margin, height);
@@ -364,6 +365,7 @@ impl Workbench {
         let items = walk_items(&lines, &projects);
         let cursor = self.chrome.rail.cursor.clone().filter(|c| items.contains(c)).unwrap_or(RailItem::Project(me));
         // The screen reader's focus is on the cursor's item while the list has the keyboard; the ring only when keys were used.
+        self.rail_note_keys(window, cx);
         let focus = self.rail_has_keys(window).then(|| self.rail_focus(cx));
         let ring = self.rail_ring_shown(window, cx).then(|| cursor.clone());
         let ring_at = ring.as_ref().and_then(|item| items.iter().position(|i| i == item)).and_then(|walked| {
@@ -371,7 +373,7 @@ impl Workbench {
             lines.iter().enumerate().filter(|(_, l)| !matches!(l, Drawn::Hint(_))).nth(walked).map(|(at, _)| at)
         });
         let layout = cx.global::<ProjectsOpen>().layout;
-        let ring_box = ring_at.map(|at| line_box(&lines, &projects, at, layout));
+        let ring_box = ring_at.map(|at| line_box(&lines, at, layout));
         let mut stripe = None;
         let mut rows = Vec::with_capacity(projects.len() + 5);
         // A running row's sign is drawn: the list draws again at its next step.
@@ -400,7 +402,7 @@ impl Workbench {
                     stripe = summary.as_ref().map(|s| s.stripe);
                     let label = summary.as_ref().map(|s| s.description.clone()).unwrap_or_else(|| t("This computer").to_string());
                     let group = Self::rail_group(&host, &members, summary, folded, at == 0, self.menu.is_none(), p, cx)
-                        .when_some(stripe, |d, color| d.child(host_stripe(color).debug_selector(|| "rail-host-stripe".into())));
+                        .when_some(stripe, |d, color| d.child(host_stripe(color, 0.).debug_selector(|| "rail-host-stripe".into())));
                     let header = Self::drop_target(group, Row::Host(host.clone()), false, &drops, p, cx);
                     (header, RailItem::Host(host), label, Some(!folded))
                 }
@@ -410,7 +412,8 @@ impl Workbench {
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
                     let detail = row_detail_shown(q, &projects);
                     let hints: Vec<String> = detail.clone().into_iter().chain(q.twin.clone()).collect();
-                    let mut row = self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color)));
+                    let mut row =
+                        self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color, ROW_SPACE)));
                     let label = row_label(q, (!hints.is_empty()).then(|| hints.join(", ")).as_deref(), q.id == me);
                     // A window without a folder has no place of its own to move to.
                     if let Some(key) = &q.key {
@@ -770,7 +773,7 @@ impl Workbench {
         let id = project.id;
         let status = project.status;
         let layout = cx.global::<ProjectsOpen>().layout;
-        let height = row_height(project, layout);
+        let height = row_height(layout);
         let pinned = cx.global::<ProjectsOpen>().folders.is_pinned(project.key.as_ref());
         let color = stripe_color(status, project.link.as_ref(), p);
         let glyph = row_glyph(status, project.link.as_ref()).map(|sign| match sign {
@@ -863,6 +866,7 @@ impl Workbench {
             .items_center()
             .gap(px(theme::SPACE[3]))
             .mx(px(GUTTER))
+            .mt(px(ROW_SPACE))
             .when(layout.icons, |d| d.justify_center())
             .when(!layout.icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[3])))
             .h(px(height))
@@ -894,27 +898,7 @@ impl Workbench {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().when(custom, |d| d.text_color(c(decoration.tint.color(p)))).child(project.name.clone()))
-                        .when_some(project.branch.as_ref().filter(|_| layout.detailed()).cloned(), |d, branch| {
-                            let changes = project.changes;
-                            let sync = project.sync.clone();
-                            d.child(
-                                div()
-                                    .debug_selector(move || format!("rail-git-{}", id.as_u64()))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .min_w_0()
-                                    .h(px(17.))
-                                    .text_size(px(text::XS.0))
-                                    .font_weight(gpui::FontWeight::NORMAL)
-                                    .text_color(c(p.text_muted))
-                                    .child(ui::icon("git-branch", 11., p.text_muted))
-                                    .child(div().min_w_0().truncate().child(branch))
-                                    .when(changes > 0, |d| d.child(div().flex_none().text_color(c(p.warning)).child(format!("● {changes}"))))
-                                    .when(!sync.is_empty(), |d| d.child(div().flex_none().child(sync))),
-                            )
-                        }),
+                        .child(div().truncate().when(custom, |d| d.text_color(c(decoration.tint.color(p)))).child(project.name.clone())),
                 )
                 // Shrinks before the name does, down to nothing on a narrow list (the tooltip says it too).
                 .when_some(detail, |d, detail| {

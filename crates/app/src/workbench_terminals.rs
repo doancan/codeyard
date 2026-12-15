@@ -292,7 +292,7 @@ impl TermRow {
 
 /// The window is in the background: flash its taskbar button until it is brought forward (Windows). Elsewhere GPUI has
 /// no way to ask yet; the terminal tabs and the panel's Terminal tab still show it. Test windows have no platform window.
-fn request_attention(window: &Window) {
+pub(super) fn request_attention(window: &Window) {
     #[cfg(all(windows, not(test)))]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1230,7 +1230,7 @@ impl Workbench {
 
     /// Whether terminal `t` is on screen now: the panel shows the terminals and it is the active one or beside it, or it is in
     /// front of the focused editor group.
-    fn terminal_on_screen(&self, t: &Entity<TerminalView>) -> bool {
+    pub(super) fn terminal_on_screen(&self, t: &Entity<TerminalView>) -> bool {
         let panel = self.chrome.panel_open
             && self.chrome.bottom == Bottom::Terminal
             && (self.terminals.get(self.active_terminal) == Some(t) || self.shown_split().is_some_and(|(l, r)| &l == t || &r == t));

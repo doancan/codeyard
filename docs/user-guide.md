@@ -1196,6 +1196,10 @@ you confirm its address), its versions with their dates and status (withdrawn, r
 permissions in plain words, who publishes it and how often it was downloaded, updates included. There are no ratings.
 *Install* opens the same consent sheet as above.
 
+Open *Registry status* in Market to see each verified registry's extension count, signed index version,
+index expiry and signing key expiry in UTC. The panel uses the current catalogue. Use the Extensions
+toolbar's refresh button to request new indexes. Errors stay visible even when the panel is closed.
+
 Codeyard asks a registry nothing until you install from it or open the Market. After that it fetches the registry's
 whole list at most once a day, unless you explicitly refresh it. The same file is used for everyone, so the registry never learns what you have installed.
 The Extensions toolbar's Refresh button refreshes the current tab. In the Market it retries failed registries and checks for new releases, keeping your search.
@@ -2523,9 +2527,8 @@ a folder, closes again and the project you came from is back.
 - **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
   With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
   The same command is in the list's *…* menu.
-- **Git.** In *Detailed View* the branch appears under the project name. A dot and number show how many files have changed. The arrows
-  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Clicking the branch selects the project.
-  To switch branches, right-click the project and choose *Checkout to…*.
+- **Git.** Rest the pointer on a project to see its branch, how many files have changed, and how many commits it is behind (↓)
+  and ahead (↑) of the upstream branch.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2557,7 +2560,7 @@ a folder, closes again and the project you came from is back.
   exists asks whether to remove it from Recent. *All Recent Projects…* (*Ctrl+R*) opens the project switcher with every
   recent folder. When every recent folder is open, *Recent Projects* is dimmed. From the palette, *Projects: Switch
   Project… (Open Recent)* does the same.
-- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *New Terminal*, *Checkout to…*, *Open Folder on <host>…* (an
+- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *New Terminal*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
   the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of the
@@ -2647,7 +2650,10 @@ Search runs before pagination, combines with column filters, and applies to
 table exports. Clear the search field and apply it to restore the full view.
 Use **Columns…** to choose the columns shown in the current data tab.
 Use **Inspect row** below a table or query result to see the selected record
-as a form or as JSON. Select another row to update the inspector. It opens
+as a form or as JSON. In a SQL result, click a row number or focus the grid and
+press Shift+Space to inspect the current row. Select another row to update the
+inspector while keeping the form or JSON view. In a table, row numbers and
+Shift+Space still select rows for bulk actions. The inspector opens
 on the right in a wide workspace and below the grid in a narrow one.
 Choose **Copy JSON** to copy the record. JSON identifies values that are
 only available as previews. In a table, choose **Follow foreign key…** to
@@ -2667,9 +2673,17 @@ table with its namesake in a schema on another saved connection for the same eng
 Choose the target connection and schema, then **Preview migration SQL** to inspect
 supported changes for that table.
 **Analyze results…** groups loaded rows by a column and charts each group’s
-count. It can compare loaded table, view and SQL results with the same columns in the same order.
-The comparison counts duplicate rows and identifies rows skipped because of
-clipped values.
+count. It starts with the column that has the fewest distinct values among
+columns with repeated values, 2 to 24 groups and no clipped cells. If none
+qualify, it starts with the first column. Choose another column under **Group by**
+to change the chart. You can also compare loaded table, view and SQL results
+with the same columns in the same order. **Compare results…** lists the other
+results in the current SQL editor first, followed by the active previews in
+other documents. Comparing two runs leaves the draft and selected result intact.
+The comparison shows up to 24 distinct rows whose counts differ, with one
+count column per result. The summary includes all loaded rows with complete
+values and reports how many rows were skipped because of clipped values.
+Columns outside the loaded previews are excluded.
 **SQL notebook** keeps Markdown notes and read-only SQL cells together. Run
 one statement per SQL cell against the active connection. **Save notebook as…**
 saves the cell text in a Codeyard `.sqlbook` file. Reopening a notebook restores
@@ -2704,7 +2718,8 @@ preview without running the query or replacing your draft. Hover over a tab
 to see the start of its SQL. With the tabs focused, use Left and Right to
 move between results or Home and End to reach the first or last one.
 Use the close button or Delete to remove the current result while several
-are open. A ninth result drops the oldest preview.
+are open. Middle-click any result tab to close it without selecting it first.
+The remaining tabs keep their original numbers. A ninth result drops the oldest preview.
 
 Choose **Run script** to execute up to eight read-only statements from the
 entire draft on SQLite, PostgreSQL, MySQL or MariaDB. Codeyard validates every
@@ -3722,6 +3737,9 @@ Formatting changes the draft in one undoable edit. The history holds
 the last 50 unique successful queries for the open database in memory. Each entry
 shows the whole statement on one line, with its start and end when it is long, and
 how many lines it has. Pick an entry to open a new SQL tab with that text, then run it when ready.
+To copy the full statement, including its original line breaks, choose
+**SQL actions… → Copy from SQL history…** and select a query. This works even
+when all eight SQL tabs are open and leaves your current draft and results intact.
 
 ## Remote (SSH)
 

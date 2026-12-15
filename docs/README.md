@@ -31,6 +31,7 @@ code they describe.
 | [database-audit-delivery.md](database-audit-delivery.md) | Managed database audit collector, client enrollment and outage behavior |
 | [plugin-architecture.md](plugin-architecture.md) | the extension platform design (runtime, permissions, registry, performance targets, roadmap) |
 | [extensions-spike.md](extensions-spike.md) | the Phase 2 exthost spike: cold start, memory and hot reload measured, and the decisions taken from them |
+| [extension-verification.md](extension-verification.md) | the extension verification record: which exit criteria were tested on which revision, and the checks still outstanding |
 | [registry.md](registry.md) | the extension registry: signed index format, client verification, operator commands, running the public registry (hosting, keys, backups, canary, runbook) |
 | [registry-setup-checklist.md](registry-setup-checklist.md) | what the owner buys, creates and sends back to put the public registry online, and the go-live order |
 | [extensions/README.md](extensions/README.md) | the extension author documentation: guides, SDKs, `cyx` and the generated references |

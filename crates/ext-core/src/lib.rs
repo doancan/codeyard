@@ -511,6 +511,10 @@ impl Store {
             return Err(Error::Changed(id.clone()));
         }
         let prev = cur.previous.ok_or_else(|| Error::NoPrevious(id.clone()))?;
+        // A damaged cached package is no longer a usable rollback target. Keep the current lock intact.
+        if !self.intact(&prev) {
+            return Err(Error::NoPrevious(id.clone()));
+        }
         let text = std::fs::read_to_string(self.store_dir(&prev).join(ext_manifest::FILE_NAME)).map_err(|_| Error::NoPrevious(id.clone()))?;
         let m = ext_manifest::parse(&text).map_err(|_| Error::NoPrevious(id.clone()))?;
         // The other platforms belonged to the version being left; the previous one keeps only its own.

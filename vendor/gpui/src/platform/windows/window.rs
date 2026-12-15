@@ -687,6 +687,68 @@ impl PlatformWindow for WindowsWindow {
         Some(done_rx)
     }
 
+    // WINDOWPLACEMENT uses workspace coordinates for both reading and writing.
+    // Keep the restore rectangle even when the project is maximized. The fifth
+    // slot is platform-specific, and on Windows carries the maximized flag.
+    fn platform_frame(&self) -> Option<[f64; 5]> {
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        unsafe { GetWindowPlacement(self.0.hwnd, &mut placement) }.ok()?;
+        let rect = placement.rcNormalPosition;
+        let maximized = placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+            || placement.flags.contains(WPF_RESTORETOMAXIMIZED);
+        Some([
+            rect.left as f64,
+            rect.top as f64,
+            rect.right as f64,
+            rect.bottom as f64,
+            u8::from(maximized) as f64,
+        ])
+    }
+
+    fn place_at(&self, [left, top, right, bottom, maximized]: [f64; 5]) {
+        // Applying the placement shows the HWND. Stage it until activate so
+        // a superseded switch cannot steal focus or flash a hidden project.
+        let placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: if maximized != 0.0 {
+                SW_SHOWMAXIMIZED
+            } else {
+                SW_SHOWNORMAL
+            }
+            .0 as u32,
+            rcNormalPosition: RECT {
+                left: left as i32,
+                top: top as i32,
+                right: right as i32,
+                bottom: bottom as i32,
+            },
+            ptMaxPosition: POINT { x: -1, y: -1 },
+            ptMinPosition: POINT { x: -1, y: -1 },
+            ..Default::default()
+        };
+        self.0.state.borrow_mut().initial_placement = Some(WindowOpenStatus {
+            placement,
+            state: WindowOpenState::Windowed,
+        });
+    }
+
+    fn order_out(&self) {
+        // Queue behind activate on the same UI executor. ShowWindow can
+        // dispatch focus callbacks, so never hold the window state borrow here.
+        let this = self.0.clone();
+        self.0
+            .executor
+            .spawn(async move {
+                unsafe {
+                    let _ = ShowWindow(this.hwnd, SW_HIDE);
+                }
+            })
+            .detach();
+    }
+
     fn activate(&self) {
         let hwnd = self.0.hwnd;
         let this = self.0.clone();
@@ -696,6 +758,10 @@ impl PlatformWindow for WindowsWindow {
                 this.set_window_placement().log_err();
 
                 unsafe {
+                    // A previously hidden project may have no pending placement.
+                    if !IsWindowVisible(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
                     // If the window is minimized, restore it.
                     if IsIconic(hwnd).as_bool() {
                         ShowWindowAsync(hwnd, SW_RESTORE).ok().log_err();

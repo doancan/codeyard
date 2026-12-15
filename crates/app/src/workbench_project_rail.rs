@@ -109,12 +109,22 @@ fn saved_names(path: Option<std::path::PathBuf>, check: bool, cx: &mut App) -> s
 
 /// A path of projects.jsonc as the list's keys have it: no trailing `/`, and on this computer (`local`) `~` is the home folder.
 fn saved_path(path: &str, local: bool) -> String {
+    let normalized;
+    let path = if local {
+        normalized = ui::local_path(std::path::Path::new(path));
+        normalized.as_str()
+    } else {
+        path
+    };
     let expanded = match (local, path.strip_prefix('~')) {
         (true, Some(rest)) if rest.is_empty() || rest.starts_with('/') => {
-            dirs::home_dir().map_or_else(|| path.to_string(), |home| format!("{}{rest}", home.to_string_lossy().trim_end_matches('/')))
+            dirs::home_dir().map_or_else(|| path.to_string(), |home| format!("{}{rest}", ui::local_path(&home).trim_end_matches('/')))
         }
         _ => path.to_string(),
     };
+    if local && cfg!(windows) && expanded.ends_with('/') && std::path::Path::new(&expanded).parent().is_none() {
+        return expanded;
+    }
     let trimmed = expanded.trim_end_matches('/');
     if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
 }
@@ -239,6 +249,8 @@ pub(super) struct RailState {
     /// The list's keyboard: its focus and the header or row under its cursor.
     focus: Option<gpui::FocusHandle>,
     cursor: Option<rail_menu::RailItem>,
+    /// What had the keyboard before the list took it (`rail_give_back_keys`).
+    keys_from: Option<gpui::WeakFocusHandle>,
     /// What was typed in the list to jump to a name (`rail_menu::jump_to`), and when the last letter came.
     typed: Option<(String, std::time::Instant)>,
     /// A click on a folder's header that folds it once no second click made it a double click (which renames it).
@@ -909,6 +921,7 @@ impl Workbench {
             cx.defer(move |cx| show_project(id, cx));
             return;
         }
+        self.rail_give_back_keys(window, cx);
         let frame = (!window.is_fullscreen()).then(|| window.platform_frame()).flatten();
         let layout = self.layout();
         set_shown(id, cx);
@@ -1114,7 +1127,7 @@ impl Workbench {
     /// Opens the folder `path` as a project: the window that already holds it if there is one, else a new one with a terminal.
     pub(super) fn rail_open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(dir) = std::fs::canonicalize(path)
-            .map(|dir| dir.to_string_lossy().into_owned())
+            .map(|dir| ui::local_path(&dir))
             .and_then(|dir| std::fs::metadata(&dir).and_then(|meta| if meta.is_dir() { Ok(dir) } else { Err(std::io::ErrorKind::NotADirectory.into()) }))
         else {
             self.notify(NoticeSource::App, Notice::Info(tf("{} is not a folder, or it no longer exists.", &[&tilde(path)]).into()));
@@ -1313,6 +1326,9 @@ impl Workbench {
     }
 
     fn rail_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A minimized window may not render when a system banner is clicked.
+        #[cfg(windows)]
+        self.open_clicked_banner(window, cx);
         let projects = self.look_at_projects(window, cx);
         // What was kept of windows that closed since.
         let open: Vec<gpui::WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
@@ -1354,7 +1370,10 @@ impl Workbench {
         }
         let seen = cx.default_global::<Seen>();
         seen.1 = by_group;
+        #[cfg(all(windows, not(test)))]
+        crate::windows_attention::badge(window, needs);
         if needs != seen.2 {
+            #[cfg(not(windows))]
             crate::dock_attention::set_badge(needs);
             seen.2 = needs;
         }
@@ -1374,6 +1393,9 @@ impl Workbench {
         }
         seen.0.retain(|id, _| projects.iter().any(|p| p.id == *id));
         if bounce {
+            #[cfg(windows)]
+            super::terminals_glue::request_attention(window);
+            #[cfg(not(windows))]
             crate::dock_attention::bounce();
         }
         let mut chime = false;
@@ -1386,6 +1408,9 @@ impl Workbench {
         }
         // One sound for the look, unless every project that called for it had a banner that carries it.
         if chime {
+            #[cfg(all(windows, not(test)))]
+            crate::windows_attention::chime();
+            #[cfg(not(all(windows, not(test))))]
             crate::dock_attention::chime();
         }
     }
@@ -1406,7 +1431,12 @@ impl Workbench {
     /// A banner of Notification Center was clicked: the project it names, here.
     pub(super) fn open_clicked_banner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for project in crate::system_notifications::take_opened() {
-            self.switch_to_project(gpui::WindowId::from(project), window, cx);
+            let id = gpui::WindowId::from(project);
+            if id == window.window_handle().window_id() {
+                window.activate_window();
+            } else {
+                self.switch_to_project(id, window, cx);
+            }
         }
     }
 }

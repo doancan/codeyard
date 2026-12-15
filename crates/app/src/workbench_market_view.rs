@@ -12,6 +12,33 @@ use super::*;
 /// Height of a Market row: name and version, then the description.
 const ROW_H: f32 = 48.;
 
+pub(super) fn registry_status(verified: &ext_core::yard::Verified) -> String {
+    let index = &verified.index;
+    let expires = crate::texttools::iso_datetime(index.expires);
+    if verified.stale || index.expires <= crate::ext_registry::now() {
+        crate::i18n::tf("Signed index {0} expired on {1}", &[&index.version, &expires])
+    } else {
+        crate::i18n::tf("Signed index {0} expires on {1}", &[&index.version, &expires])
+    }
+}
+
+/// A snapshot of the last verified indexes. Expanding it never starts a refresh.
+pub(super) fn registry_details(m: &super::market_glue::MarketState) -> Vec<(String, bool)> {
+    let now = crate::ext_registry::now();
+    let mut rows = Vec::new();
+    for listing in m.listings.iter() {
+        let v = &listing.verified;
+        let count = crate::i18n::tn("{} extension", "{} extensions", v.index.extensions.len(), &[]);
+        rows.push((format!("{} · {count}", listing.registry.name), false));
+        rows.push((registry_status(v), v.stale || v.index.expires <= now));
+        let expires = crate::texttools::iso_datetime(v.root.online.expires);
+        let expired = v.root.online.expires <= now;
+        let key = if expired { crate::i18n::tf("Signing key expired on {}", &[&expires]) } else { crate::i18n::tf("Signing key expires on {}", &[&expires]) };
+        rows.push((key, expired));
+    }
+    rows
+}
+
 /// The text a screen reader says about the result list, also shown above it.
 pub(super) fn market_status(m: &super::market_glue::MarketState) -> (String, bool) {
     if m.loading && m.catalog.is_none() {
@@ -99,6 +126,24 @@ impl Workbench {
         );
         if m.catalog.is_some() {
             col = col.children(stale.into_iter().map(|s| line(s, p.warning)));
+        }
+        if !m.listings.is_empty() {
+            let label = if m.show_registries { crate::i18n::t("Hide registry status") } else { crate::i18n::t("Registry status") };
+            let toggle = ring_button("market-registries", label, p, ui::keyboard_focus(cx))
+                .relative()
+                .child(a11y::part_frame(a11y::Part::ExtControl(4), cx))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_registry_status(cx)));
+            col = col.child(div().flex().px(px(theme::SPACE[4])).pb(px(theme::SPACE[1])).child(toggle));
+            if m.show_registries {
+                col = col.child(
+                    div()
+                        .id("market-registry-details")
+                        .max_h(px(152.))
+                        .overflow_y_scroll()
+                        .bg(c(p.surface_active))
+                        .children(registry_details(m).into_iter().map(|(s, warning)| line(s, if warning { p.warning } else { p.text }))),
+                );
+            }
         }
         let n = m.results.len();
         if n > 0 && m.catalog.is_some() {
@@ -205,6 +250,7 @@ impl Workbench {
                     .text_color(c(p.text_muted))
                     .child(crate::i18n::tf("From the {0} registry, published by {1}", &[&listing.registry.name, &entry.publisher])),
             )
+            .child(div().text_color(c(if listing.verified.stale { p.warning } else { p.text_muted })).child(registry_status(&listing.verified)))
             .child(div().text_color(c(p.text_muted)).child(crate::i18n::tn(
                 "{} download, including updates",
                 "{} downloads, including updates",

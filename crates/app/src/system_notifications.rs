@@ -1,4 +1,4 @@
-//! Banners in macOS's Notification Center: a project that waits, hits a limit or finishes out of sight says so (when, the rail
+//! Windows notifications use windows_attention. Banners in macOS's Notification Center: a project that waits, hits a limit or finishes out of sight says so (when, the rail
 //! decides: `rail_notify.rs`), also while Codeyard is in front, and a click on the banner brings that project up (`take_opened`,
 //! asked by the window that draws next). Looking at a project removes its banners from Notification Center (`clear_project`).
 //!
@@ -59,8 +59,8 @@ pub fn project_of(identifier: &str) -> Option<u64> {
 }
 
 /// A banner was clicked.
-#[cfg(any(target_os = "macos", test))]
-fn opened(project: u64) {
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) fn opened(project: u64) {
     if let Ok(mut list) = OPENED.lock() {
         list.push(project);
     }
@@ -186,7 +186,10 @@ pub fn post(title: &str, body: Option<&str>, project: u64, sound: bool) -> bool 
     mac::post(title, body, project, sound)
 }
 
-#[cfg(not(all(target_os = "macos", not(test))))]
+#[cfg(all(windows, not(test)))]
+pub use crate::windows_attention::{clear_project, post};
+
+#[cfg(not(all(any(windows, target_os = "macos"), not(test))))]
 pub fn post(_: &str, _: Option<&str>, _: u64, _: bool) -> bool {
     false
 }
@@ -197,7 +200,7 @@ pub fn clear_project(project: u64) {
     mac::clear_project(project);
 }
 
-#[cfg(not(all(target_os = "macos", not(test))))]
+#[cfg(not(all(any(windows, target_os = "macos"), not(test))))]
 pub fn clear_project(_: u64) {}
 
 #[cfg(test)]
