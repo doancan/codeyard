@@ -1,6 +1,38 @@
 //! The list by keyboard and pointer: focus and its ring, the menus, typing to a name, dragging, and the width.
 use super::*;
 
+#[gpui::test]
+fn project_round_trip_preserves_editor_and_terminal_focus(cx: &mut TestAppContext) {
+    let (windows, mut first) = rail_open_on(cx, &["rail-return-editor", "rail-return-terminal"]);
+    let (a, b) = (windows[0], windows[1]);
+    let path = format!("{}/src/main.rs", key_of(a, cx).1);
+    a.update(cx, |wb, window, cx| wb.open_path(&path, window, cx)).unwrap();
+    b.update(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx)).unwrap();
+    let mut second = VisualTestContext::from_window(b.into(), cx);
+    second.simulate_resize(gpui::size(px(1000.), px(700.)));
+    second.run_until_parked();
+    let editor_focused = |cx: &mut TestAppContext| a.update(cx, |wb, window, cx| wb.active_editor().unwrap().focus_handle(cx).is_focused(window)).unwrap();
+    let terminal_focused =
+        |cx: &mut TestAppContext| b.update(cx, |wb, window, cx| wb.terminals[wb.active_terminal].focus_handle(cx).is_focused(window)).unwrap();
+    assert!(editor_focused(cx));
+    assert!(terminal_focused(cx));
+    for _ in 0..2 {
+        let at = row_at(&mut first, b);
+        first.simulate_click(at, gpui::Modifiers::none());
+        first.run_until_parked();
+        assert_eq!(front(cx), Some(b.window_id()));
+        assert!(terminal_focused(cx), "returning to the terminal should leave it ready for typing");
+        let at = row_at(&mut second, a);
+        second.simulate_click(at, gpui::Modifiers::none());
+        second.run_until_parked();
+        assert_eq!(front(cx), Some(a.window_id()));
+        assert!(editor_focused(cx), "returning to the editor should leave it ready for typing");
+    }
+    first.simulate_input("roundtrip");
+    first.run_until_parked();
+    assert!(a.read_with(cx, |wb, cx| wb.active_editor().unwrap().read(cx).text().contains("roundtrip")).unwrap());
+}
+
 /// *Projects: Focus Project List* gives the list the keyboard on this project; ↑/↓ walk the headers and rows shown, ← and
 /// → fold and unfold a group, Shift+F10 opens the menu of the row under the cursor, the ring follows the cursor, and Enter on
 /// a row shows its project.
@@ -715,6 +747,73 @@ fn remote_browser_browses_pins_creates_and_opens_multiple_siblings(cx: &mut Test
 }
 
 #[gpui::test]
+fn project_menu_opens_a_terminal_in_the_selected_local_or_ssh_folder(cx: &mut TestAppContext) {
+    let windows = projects_on(cx, &["rail-source", "rail-terminal"]);
+    let source = windows[0];
+    let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-ssh-terminal"));
+    let remote = window_on(cx, "build", &dir);
+    for target in [windows[1], remote, source] {
+        source
+            .update(cx, |wb, window, cx| {
+                window.activate_window();
+                wb.open_rail_menu(RailItem::Project(target.window_id()), None, window, cx);
+            })
+            .unwrap();
+        let ix = menu_labels(source, cx).iter().position(|label| label == t("New Terminal")).unwrap();
+        source.update(cx, |wb, _, cx| wb.menu.as_ref().unwrap().menu.update(cx, |m, cx| m.activate(ix, cx))).unwrap();
+        cx.run_until_parked();
+        assert_eq!(front(cx), Some(target.window_id()));
+        target
+            .read_with(cx, |wb, cx| {
+                assert_eq!(wb.terminals.len(), 1);
+                assert_eq!(wb.terminals[0].read(cx).cwd_for_test(), wb.root(cx));
+            })
+            .unwrap();
+    }
+    let lost = Project { key: Some(key_of(remote, cx)), link: Some(Link::Lost("lost".into())), ..project(1, Some("build"), Status::Idle) };
+    assert!(!project_menu(&lost, &Folders::default()).iter().any(|(item, _)| item.label == t("New Terminal")));
+}
+
+#[gpui::test]
+fn project_menu_display_name_survives_reload_and_clears_without_changing_the_path(cx: &mut TestAppContext) {
+    let source = projects_on(cx, &["rail-alias"])[0];
+    let dir = key_of(source, cx).1;
+    let remote = window_on(cx, "build", &dir);
+    let key = key_of(remote, cx);
+    let mut v = VisualTestContext::from_window(source.into(), cx);
+    let rename = |name: &str, cx: &mut TestAppContext, v: &mut VisualTestContext| {
+        source
+            .update(cx, |wb, window, cx| {
+                wb.chrome.rail.menu_on = Some((RailItem::Project(remote.window_id()), gpui::point(px(0.), px(0.))));
+                wb.run_rail_menu(RailCmd::Customize, window, cx);
+            })
+            .unwrap();
+        v.run_until_parked();
+        v.simulate_keystrokes("enter");
+        v.run_until_parked();
+        source.update(cx, |wb, _, cx| wb.set_overlay_query_for_test(name.into(), cx)).unwrap();
+        v.simulate_keystrokes("enter");
+        v.run_until_parked();
+    };
+    rename("  Firma API  ", cx, &mut v);
+    source
+        .update(cx, |wb, window, cx| {
+            cx.remove_global::<ProjectsOpen>();
+            let projects = wb.rail_projects(window, cx);
+            assert_eq!(projects.iter().find(|p| p.id == remote.window_id()).unwrap().name, "Firma API");
+            assert_eq!(projects.iter().find(|p| p.id == source.window_id()).unwrap().name, "rail-alias");
+            wb.search_projects(&SearchProjects, window, cx);
+            assert!(wb.overlay_labels(cx).unwrap().contains(&"Firma API".into()));
+            wb.close_overlay(window, cx);
+        })
+        .unwrap();
+    assert_eq!(key_of(remote, cx), key);
+    rename("", cx, &mut v);
+    let name = source.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == remote.window_id()).unwrap().name).unwrap();
+    assert_eq!(name, "rail-alias");
+}
+
+#[gpui::test]
 fn host_commands_open_a_remote_terminal_and_confirm_closing_only_that_host(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
     let dir = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-commands"));
@@ -729,7 +828,7 @@ fn host_commands_open_a_remote_terminal_and_confirm_closing_only_that_host(cx: &
             .unwrap();
         cx.run_until_parked();
     };
-    run(cx, RailCmd::HostTerminal);
+    run(cx, RailCmd::Terminal);
     assert_eq!(remote.read_with(cx, |wb, _| wb.terminals.len()).unwrap(), 1);
     assert!(local.read_with(cx, |wb, _| wb.terminals.is_empty()).unwrap());
     run(cx, RailCmd::CloseHost);
@@ -790,6 +889,40 @@ fn branch_details_use_existing_status_and_offer_checkout(cx: &mut TestAppContext
     assert!(controls.iter().any(|c| c.label.contains("feature/test") && c.label.contains("↓3 ↑2")));
     let project = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
     assert!(project_menu(&project, &Folders::default()).iter().any(|(_, cmd)| *cmd == RailCmd::Checkout));
+}
+
+#[gpui::test]
+fn git_line_selects_the_project_and_checkout_requires_the_menu(cx: &mut TestAppContext) {
+    let Some(repo) = crate::tests::git_repo("rail-branch-click") else { return };
+    let first = projects_on(cx, &["rail-first"])[0];
+    let git = open_window(cx);
+    git.update(cx, |wb, window, cx| wb.open_path(&ui::local_path(&repo), window, cx)).unwrap();
+    cx.run_until_parked();
+    first
+        .update(cx, |wb, window, cx| {
+            window.activate_window();
+            wb.toggle_project_rail(&ToggleProjectRail, window, cx);
+        })
+        .unwrap();
+    let line: &'static str = format!("rail-git-{}", git.window_id().as_u64()).leak();
+    for current in [first, git] {
+        let mut v = VisualTestContext::from_window(current.into(), cx);
+        v.run_until_parked();
+        let pos = v.debug_bounds(line).expect("Git details").center();
+        v.simulate_click(pos, gpui::Modifiers::none());
+        v.run_until_parked();
+        assert_eq!(front(cx), Some(git.window_id()));
+        assert!(git.read_with(cx, |wb, _| wb.overlay.is_none()).unwrap());
+    }
+    let mut v = VisualTestContext::from_window(git.into(), cx);
+    v.run_until_parked();
+    let pos = v.debug_bounds(line).unwrap().center();
+    v.simulate_mouse_down(pos, gpui::MouseButton::Right, gpui::Modifiers::none());
+    v.run_until_parked();
+    let ix = menu_labels(git, cx).iter().position(|label| label == t("Checkout to…")).unwrap();
+    git.update(cx, |wb, _, cx| wb.menu.as_ref().unwrap().menu.update(cx, |m, cx| m.activate(ix, cx))).unwrap();
+    v.run_until_parked();
+    assert!(git.read_with(cx, |wb, _| matches!(wb.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::Branches { .. }))).unwrap());
 }
 
 #[gpui::test]

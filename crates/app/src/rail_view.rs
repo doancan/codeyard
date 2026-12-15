@@ -646,7 +646,7 @@ impl Workbench {
         };
         let terminal = connected
             .filter(|_| cx.global::<ProjectsOpen>().width() >= 240.)
-            .map(|alias| host_button(alias, "terminal", t("New Terminal").into(), "terminal", super::rail_menu::RailCmd::HostTerminal));
+            .map(|alias| host_button(alias, "terminal", t("New Terminal").into(), "terminal", super::rail_menu::RailCmd::Terminal));
         let add = connected.map(|alias| host_button(alias, "add", on_host_label(alias), "plus", super::rail_menu::RailCmd::OpenFolderOnHost));
         div()
             .id(gpui::ElementId::Name(id.clone().into()))
@@ -898,11 +898,9 @@ impl Workbench {
                         .when_some(project.branch.as_ref().filter(|_| layout.detailed()).cloned(), |d, branch| {
                             let changes = project.changes;
                             let sync = project.sync.clone();
-                            let tip = branch.clone();
                             d.child(
                                 div()
-                                    .id(("rail-checkout", id.as_u64()))
-                                    .debug_selector(move || format!("rail-checkout-{}", id.as_u64()))
+                                    .debug_selector(move || format!("rail-git-{}", id.as_u64()))
                                     .flex()
                                     .items_center()
                                     .gap(px(4.))
@@ -914,16 +912,7 @@ impl Workbench {
                                     .child(ui::icon("git-branch", 11., p.text_muted))
                                     .child(div().min_w_0().truncate().child(branch))
                                     .when(changes > 0, |d| d.child(div().flex_none().text_color(c(p.warning)).child(format!("● {changes}"))))
-                                    .when(!sync.is_empty(), |d| d.child(div().flex_none().child(sync)))
-                                    .when(project.link.is_none(), |d| {
-                                        d.hover(|d| d.text_color(c(p.accent)))
-                                            .tooltip(move |_, cx| cx.new(|_| Tooltip(format!("{} · {}", tip, t("Checkout to…")).into())).into())
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                let projects = this.rail_projects(window, cx);
-                                                this.rail_host_action(&RailItem::Project(id), &projects, super::rail_menu::RailCmd::Checkout, window, cx);
-                                            }))
-                                    }),
+                                    .when(!sync.is_empty(), |d| d.child(div().flex_none().child(sync))),
                             )
                         }),
                 )
@@ -977,6 +966,9 @@ impl Workbench {
                     cx.notify();
                 }
             }))
+            // Switching hides this window with its focus intact. Keep the list's default
+            // mouse-down focus from taking the keyboard away from the current editor or terminal.
+            .when(!current, |row| row.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default()))
             // On the click, not the press, so a drag never switches.
             .on_click(cx.listener(move |this, _, window, cx| {
                 if id != window.window_handle().window_id() {

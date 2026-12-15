@@ -124,7 +124,7 @@ pub(in crate::workbench) enum RailCmd {
     OpenFolder,
     /// The folder picker for a connected SSH project or host group, or this project for the list's "+".
     OpenFolderOnHost,
-    HostTerminal,
+    Terminal,
     Customize,
     Checkout,
     CloseHost,
@@ -172,7 +172,7 @@ impl RailCmd {
             (Checkout, _) => Box::new(GitCheckout),
             (Customize, RailItem::Host(_)) => Box::new(CustomizeHost),
             (Customize, _) => Box::new(CustomizeProject),
-            (HostTerminal, _) => Box::new(NewTerminal),
+            (Terminal, _) => Box::new(NewTerminal),
             (Pin, _) => Box::new(ToggleProjectPin),
             (Compact, _) => Box::new(CompactProjectList),
             (Detailed, _) => Box::new(DetailedProjectList),
@@ -219,6 +219,7 @@ pub(in crate::workbench) fn project_menu(project: &Project, folders: &Folders) -
     vec![(MenuItem::new(t("Switch to Project")), RailCmd::Switch)]
         .into_iter()
         .chain(lost.then(|| (MenuItem::new(t("Reconnect")), RailCmd::Reconnect)))
+        .chain((keyed && project.link.is_none()).then(|| (MenuItem::new(t("New Terminal")), RailCmd::Terminal)))
         .chain((project.branch.is_some() && project.link.is_none()).then(|| (MenuItem::new(t("Checkout to…")), RailCmd::Checkout)))
         .chain(on_host.map(|host| (MenuItem::new(&on_host_label(host)), RailCmd::OpenFolderOnHost)))
         .chain([
@@ -274,7 +275,7 @@ pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, 
         .as_deref()
         .filter(|h| connected_in_host_group(projects, h).next().is_some())
         .map(|h| (MenuItem::new(&on_host_label(h)), RailCmd::OpenFolderOnHost));
-    let terminal = open.as_ref().map(|_| (MenuItem::new(t("New Terminal")), RailCmd::HostTerminal));
+    let terminal = open.as_ref().map(|_| (MenuItem::new(t("New Terminal")), RailCmd::Terminal));
     let close = host.as_deref().map(|h| (MenuItem::new(&tf("Close All Projects on {}…", &[&h])).separator(), RailCmd::CloseHost));
     let fold = MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") });
     let fold = if reconnect.is_some() || open.is_some() { fold.separator() } else { fold };
@@ -733,7 +734,7 @@ impl Workbench {
                     self.rail_reconnect(&lost_in_host_group(&projects, host), window, cx);
                 }
             }
-            RailCmd::Checkout | RailCmd::OpenFolderOnHost | RailCmd::HostTerminal => self.rail_host_action(&on, &projects, cmd, window, cx),
+            RailCmd::Checkout | RailCmd::OpenFolderOnHost | RailCmd::Terminal => self.rail_host_action(&on, &projects, cmd, window, cx),
             RailCmd::Customize => {
                 let target = match on {
                     RailItem::Host(Some(alias)) => Some(project_folders::Target::Host(alias)),
@@ -781,13 +782,13 @@ impl Workbench {
         }
     }
 
-    /// Browse through a live project of the chosen host, preferring the current window. Recheck the
+    /// Run in the chosen project, or a live project of the chosen host, preferring the current window. Recheck the
     /// connection on activation since a project may have closed or disconnected while the menu was up.
     pub(super) fn rail_host_action(&mut self, on: &RailItem, projects: &[Project], cmd: RailCmd, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle().window_id();
         let run = move |wb: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| match cmd {
             RailCmd::Checkout => wb.show_branch_picker(window, cx),
-            RailCmd::HostTerminal => wb.open_terminal(window, cx),
+            RailCmd::Terminal => wb.open_terminal(window, cx),
             _ => wb.open_folder_on_host(&OpenFolderOnHost, window, cx),
         };
         let target = match on {

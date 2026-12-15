@@ -30,7 +30,7 @@ impl Mark {
 
 #[derive(Clone, Debug)]
 pub(in crate::workbench) enum Change {
-    Rename,
+    Rename(String),
     Tint(Tint),
     Mark(Mark),
     Reset,
@@ -60,9 +60,19 @@ impl Workbench {
             items.push(PickItem { label: label.into(), detail: Some(detail.to_owned().into()), keys: None });
             picks.push(FolderPick::Appearance(target.clone(), change));
         };
-        if let Target::Host(alias) = &target {
-            add(t("Rename…"), current.name.as_deref().unwrap_or(alias), false, Change::Rename);
-        }
+        let (label, name) = match &target {
+            Target::Host(alias) => (t("Rename…"), current.name.unwrap_or_else(|| alias.clone())),
+            Target::Project(key) => {
+                let name = current.name.unwrap_or_else(|| {
+                    saved_names(self.projects_path(), false, cx)
+                        .iter()
+                        .find(|(saved, _)| saved == key)
+                        .map_or_else(|| ui::file_name(&key.1).to_string(), |(_, name)| name.clone())
+                });
+                (t("Project display name"), name)
+            }
+        };
+        add(label, &name, false, Change::Rename(name.clone()));
         for (color, label) in [
             (Tint::Default, t("Default")),
             (Tint::Accent, t("Accent")),
@@ -90,18 +100,12 @@ impl Workbench {
     }
 
     pub(super) fn change_appearance(&mut self, target: Target, change: Change, window: &mut Window, cx: &mut Context<Self>) {
-        if let Change::Rename = change {
-            if let Target::Host(alias) = &target {
-                let current = cx.global::<ProjectsOpen>().folders.decoration(&target);
-                self.show_input(
-                    InputPurpose::HostLabel(alias.clone()),
-                    t("Rename to"),
-                    t("Host display name"),
-                    current.name.as_deref().unwrap_or(alias),
-                    window,
-                    cx,
-                );
-            }
+        if let Change::Rename(name) = change {
+            let hint = match &target {
+                Target::Host(_) => t("Host display name"),
+                Target::Project(_) => t("Leave blank to use the default name"),
+            };
+            self.show_input(InputPurpose::RailLabel(target), t("Rename to"), hint, &name, window, cx);
             return;
         }
         self.edit_folders(cx, |folders| {
@@ -110,14 +114,13 @@ impl Workbench {
                 Change::Tint(tint) => style.tint = tint,
                 Change::Mark(mark) => style.mark = Some(mark),
                 Change::Reset => style = Decoration::default(),
-                Change::Rename => return,
+                Change::Rename(_) => return,
             }
             folders.decorate(target, style);
         });
     }
 
-    pub(in crate::workbench) fn set_host_label(&mut self, alias: String, name: String, cx: &mut Context<Self>) {
-        let target = Target::Host(alias);
+    pub(in crate::workbench) fn set_rail_label(&mut self, target: Target, name: String, cx: &mut Context<Self>) {
         self.edit_folders(cx, |folders| {
             let mut style = folders.decoration(&target);
             style.name = clean_name(&name);

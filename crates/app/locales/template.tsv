@@ -2209,6 +2209,7 @@ Launch Profile…
 Launch configuration	
 Layer {}	
 Learn	
+Leave blank to use the default name	
 Leave out animations: the blinking cursor, spinners and sliding panels (auto: follow the system setting)	
 Left is writable	
 Left ↔ Right	
@@ -3062,6 +3063,7 @@ Profiles: Duplicate Current…
 Profiles: Rename…	
 Profiles: Switch…	
 Progress	
+Project display name	
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
 Project name	
 Project settings that start programs	

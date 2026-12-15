@@ -68,8 +68,11 @@ impl Workbench {
     }
 
     pub(super) fn finish_ask(&mut self, answer: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Overlay { kind: OverlayKind::Ask { reply, .. }, .. }) = self.close_overlay(window, cx) {
-            let _ = reply.send(answer);
+        if let Some(Overlay { kind: OverlayKind::Ask { reply, .. }, .. }) = self.close_overlay(window, cx)
+            && reply.send(answer).is_err()
+        {
+            // A disconnected receiver is normal on cancellation. The send error contains the answer.
+            crate::diagnostics::log::debug("ssh", format_args!("SSH prompt closed after the requester disconnected"));
         }
         self.next_ask(window, cx);
     }
@@ -125,7 +128,7 @@ impl Workbench {
             )
             .then(|| super::types::InputContext::Workspace { host: self.remote.host.clone(), root: self.root(cx) })
         });
-        let kind = if matches!(purpose, InputPurpose::ExtInput { .. }) {
+        let kind = if matches!(purpose, InputPurpose::ExtInput { .. } | InputPurpose::RailLabel(project_rail::project_folders::Target::Project(_))) {
             InputKind::Text
         } else if path {
             InputKind::Path
@@ -360,7 +363,7 @@ impl Workbench {
             }
             InputPurpose::Setting { key } => self.finish_setting_input(key, name, window, cx),
             InputPurpose::SaveCommand => self.finish_save_command(name, window, cx),
-            InputPurpose::HostLabel(alias) => self.set_host_label(alias, name, cx),
+            InputPurpose::RailLabel(target) => self.set_rail_label(target, name, cx),
             InputPurpose::ProjectFolder { rename, put } => self.finish_folder_input(rename, put, name, window, cx),
             InputPurpose::Profile(purpose) => self.finish_profile_input(purpose, name, window, cx),
             InputPurpose::Rename { path } => {

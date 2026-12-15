@@ -6161,6 +6161,8 @@ Folder	Klasör
 Green	Yeşil
 Hide hidden folders	Gizli klasörleri gizle
 Host display name	Sunucunun görünen adı
+Project display name	Projenin görünen adı
+Leave blank to use the default name	Varsayılan adı kullanmak için boş bırakın
 Icon	Simge
 No closed project to reopen.	Yeniden açılacak kapalı proje yok.
 Partially connected	Kısmen bağlı

@@ -176,6 +176,13 @@ fn shift<T>(list: &mut Vec<T>, from: usize, delta: isize) -> bool {
 }
 
 impl Folders {
+    pub fn project_label(&self, key: &ProjectKey) -> Option<&str> {
+        self.decorations.iter().find_map(|(target, style)| match target {
+            Target::Project(k) if k == key => style.name.as_deref(),
+            _ => None,
+        })
+    }
+
     pub fn decoration(&self, target: &Target) -> Decoration {
         self.decorations.iter().find(|(k, _)| k == target).map(|(_, v)| v.clone()).unwrap_or_default()
     }

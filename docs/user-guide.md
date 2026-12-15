@@ -2515,12 +2515,17 @@ a folder, closes again and the project you came from is back.
   its `args` go with it.
 - **Find and organise projects.** Click the magnifier or press *Cmd+F* with the list focused. Search by name, path,
   host, group or branch and press Enter to switch. Right-click a project and choose *Pin to the top* to keep it above
-  other projects in its group. Pins are shared with Recent Projects. Choose *Customize* to set the project icon and colour.
+  other projects in its group. Pins are shared with Recent Projects. Choose *Customize* to set the project icon, colour
+  or *Project display name*. The name appears in the list and project search. It is saved separately for each host and
+  folder path. Leave it blank and press Enter to restore the original name. The folder itself keeps its name.
+- **Project terminal.** Right-click a local or connected SSH project and choose *New Terminal*. Codeyard switches
+  to that project and opens a terminal in its folder, using its SSH connection for a remote project.
 - **Open and reopen.** Drop one or more local folders from Finder onto Projects. Each folder opens as a project.
   With the list focused, *Shift+Cmd+T* reopens the most recently closed project in this list during this session.
   The same command is in the list's *…* menu.
 - **Git.** In *Detailed View* the branch appears under the project name. A dot and number show how many files have changed. The arrows
-  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Click the branch to choose another one.
+  show how many commits are behind (↓) and ahead (↑) of the upstream branch. Clicking the branch selects the project.
+  To switch branches, right-click the project and choose *Checkout to…*.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
@@ -2552,7 +2557,7 @@ a folder, closes again and the project you came from is back.
   exists asks whether to remove it from Recent. *All Recent Projects…* (*Ctrl+R*) opens the project switcher with every
   recent folder. When every recent folder is open, *Recent Projects* is dimmed. From the palette, *Projects: Switch
   Project… (Open Recent)* does the same.
-- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *Open Folder on <host>…* (an
+- Right-click a row or a group header for its menu. A project's: *Switch to Project*, *New Terminal*, *Checkout to…*, *Open Folder on <host>…* (an
   SSH project while connected), *Reveal in Finder*, *Copy
   Path*, *Move to Group ▸*, *Move Up / Down*, *Notify When Waiting ▸*, *Close Project*; it acts on that row's project, not
   the one in front. A group of your own: *Rename…*, *Move Up / Down*, *Fold*, *Delete Group*. A host group's: *Reconnect All on <host>* (while any of the
