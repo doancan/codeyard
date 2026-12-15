@@ -161,6 +161,26 @@ fn a_yanked_version_goes_back_without_a_restart(cx: &mut TestAppContext) {
     assert_eq!((y.installed(), status(&wb, cx).offer), ("1.0.0".to_string(), None));
 }
 
+#[gpui::test]
+fn a_yank_repairs_a_damaged_previous_package_before_switching(cx: &mut TestAppContext) {
+    let root = dir("repair-yank");
+    let mut y = Yard::new(&root, "repair-yank", &["1.0.0", "1.1.0"], None);
+    y.install("you.night@1.1.0");
+    let store = crate::ext::store(&y.cfg);
+    let id = ext_manifest::ExtId::parse("you.night").unwrap();
+    let previous = store.locked().unwrap()[&id].previous.unwrap();
+    let file = store.store_dir(&previous).join("t.json");
+    std::fs::rename(&file, root.join("lost.json")).unwrap();
+    let (wb, cx) = setup(cx, &y.cfg);
+    y.r.set_status("you.night", "1.1.0", Status::Yanked, crate::ext_registry::now());
+    y.a_day_later();
+    let downloads = y.packages().len();
+    check(&wb, cx);
+    assert_eq!(y.packages().len(), downloads + 1);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), THEME);
+    assert_eq!(active_version().as_deref(), Some("1.0.0"));
+}
+
 /// AC3: an update that asks for more is not applied until the user agrees on the card, which lists only what is new;
 /// the package is not even downloaded before that.
 #[gpui::test]

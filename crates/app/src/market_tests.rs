@@ -225,6 +225,7 @@ fn a_market_page_shows_the_readme_without_images_and_everything_the_index_says(c
     cx.run_until_parked();
     let (title, lines, install, readme) = wb.read_with(cx, |wb, _| wb.market_page_for_test()).expect("the page is in front");
     assert_eq!(title, "Night Owl");
+    assert!(lines.iter().any(|line| line.starts_with("Signed index ") && line.contains(" expires on ") && line.ends_with('Z')));
     assert_eq!(install.as_deref(), Some("Install"));
     let readme = readme.unwrap().expect("a README");
     assert!(readme.contains("A theme for late hours.") && readme.contains("the site"), "{readme}");

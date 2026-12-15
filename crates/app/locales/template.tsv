@@ -3968,6 +3968,8 @@ Sign in to view usage
 Signature help	
 Signature not verified: the token is only decoded, not checked	
 Signed	
+Signed index {0} expired on {1}	
+Signed index {0} expires on {1}	
 Signed, but it cannot be checked here: the key is missing (for SSH, set gpg.ssh.allowedSignersFile)	
 Signed{} with a revoked key	
 Signing the commit failed: gpg could not sign it. Check that the key is available and that gpg-agent can ask for its passphrase, or turn commit.gpgsign off.	

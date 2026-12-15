@@ -4,6 +4,21 @@ Every release is compared with the previous one on the same Mac. A metric blocks
 its budget allows and the change is larger than the noise of the measurement. There is no app binary size budget; the
 memory limits in `scripts/memcheck.sh` and the agent size limit stay.
 
+## Market only (Windows and macOS)
+
+From the repository root, run the standalone scenario with Python 3 and a visible desktop.
+
+```sh
+cargo build --release --locked -p app --bin codeyard -p cyx --bin cyx
+python -I scripts/perf/market.py
+```
+
+The script starts a loopback server for a signed 10,000-extension fixture and opens a temporary profile.
+The built-in public registry can also contribute entries. The check rejects a smaller catalogue or missing
+samples for any of the 40 keystrokes. Compare the p95 of `market.search_ms` with the 16 ms ceiling in
+`docs/plugin-architecture.md`. The separate frame measurement includes display refreshes.
+Use the full benchmark below for release comparisons.
+
 ## Run it
 
 ```sh

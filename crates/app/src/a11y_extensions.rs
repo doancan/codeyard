@@ -185,6 +185,7 @@ impl Workbench {
         let mut lines = vec![
             tf("{0} · version {1}", &[&page.id, &release.version]),
             tf("From the {0} registry, published by {1}", &[&listing.registry.name, &entry.publisher]),
+            super::market_view_glue::registry_status(&listing.verified),
             tn("{} download, including updates", "{} downloads, including updates", downloads as usize, &[]),
         ];
         if !entry.description.is_empty() {
@@ -196,7 +197,7 @@ impl Workbench {
             lines.push(if perms.is_empty() { t("Permissions: none.").to_string() } else { tf("Permissions: {}", &[&perms.join("; ")]) });
         }
         lines.extend(entry.versions.iter().rev().map(super::market_view_glue::version_line));
-        let installable = listing.verified.index.latest(&page.id, false).is_some() && !release.code;
+        let installable = listing.verified.index.latest(&page.id, false).is_some() && (!release.code || crate::ext_runtime::code_runs_here(&page.id).is_ok());
         let install = installable.then(|| match self.installed_version(&page.id) {
             Some(v) if v == release.version.to_string() => t("Reinstall").to_string(),
             Some(_) => t("Update").to_string(),

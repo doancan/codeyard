@@ -371,7 +371,8 @@ pub fn first_window(handle: WindowHandle<Workbench>, cx: &mut App) {
                         cx.update_window(handle.into(), |_, window, cx| window.dispatch_action(Box::new(crate::workbench::ShowMarket), cx)).ok();
                         // The catalogue is read in the background; up to 30 s for a cold disk and a first fetch.
                         for _ in 0..300 {
-                            if handle.read_with(cx, |wb, _| wb.market_ready_for_perf()).unwrap_or(true) {
+                            if let Ok(Some(size)) = handle.read_with(cx, |wb, _| wb.market_size_for_perf()) {
+                                sample("market.catalog_size", size as f64);
                                 break;
                             }
                             cx.background_executor().timer(Duration::from_millis(100)).await;

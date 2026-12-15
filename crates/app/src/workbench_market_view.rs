@@ -12,6 +12,16 @@ use super::*;
 /// Height of a Market row: name and version, then the description.
 const ROW_H: f32 = 48.;
 
+pub(super) fn registry_status(verified: &ext_core::yard::Verified) -> String {
+    let index = &verified.index;
+    let expires = crate::texttools::iso_datetime(index.expires);
+    if verified.stale {
+        crate::i18n::tf("Signed index {0} expired on {1}", &[&index.version, &expires])
+    } else {
+        crate::i18n::tf("Signed index {0} expires on {1}", &[&index.version, &expires])
+    }
+}
+
 /// The text a screen reader says about the result list, also shown above it.
 pub(super) fn market_status(m: &super::market_glue::MarketState) -> (String, bool) {
     if m.loading && m.catalog.is_none() {
@@ -205,6 +215,7 @@ impl Workbench {
                     .text_color(c(p.text_muted))
                     .child(crate::i18n::tf("From the {0} registry, published by {1}", &[&listing.registry.name, &entry.publisher])),
             )
+            .child(div().text_color(c(if listing.verified.stale { p.warning } else { p.text_muted })).child(registry_status(&listing.verified)))
             .child(div().text_color(c(p.text_muted)).child(crate::i18n::tn(
                 "{} download, including updates",
                 "{} downloads, including updates",

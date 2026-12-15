@@ -271,7 +271,8 @@ when fetched, the index's ETag) are kept in `<data>/extensions/registries/<name>
     again before anything is written. `notify` and `off` download nothing (not even the details file) and show the
     version. **Update Now** is the same without the wait; the card's **Update** accepts exactly the lines it showed.
   - One check runs at a time per process, so two windows do not download the same update.
-- **Registries.** The public registry (its root keys arrive with the key ceremony, #70) and `extensions.registries`
+- **Registries.** The built-in public registry at `https://market.yardcode.app` (two of three root signatures)
+  and additional registries configured via `extensions.registries`
   in the user's settings (never a project's): `{ "name", "url", "root-keys", "threshold" }`.
 
 ## Root key commands
@@ -495,7 +496,9 @@ number of extensions, versions, revoked versions and reviews waiting (Prometheus
 `yard-canary` runs weekly: it publishes `codeyard.canary` 0.0.<run> (`deploy/canary`, a snippet nobody should
 install), revokes it on the server through the canary key (which can revoke that extension and nothing else), and
 polls the signed index with `cyx yard check --revoked` (the client's own verification) until the revocation is there.
-It fails after 2 hours. Each run adds a line to `canary.tsv` on the `yard-canary-log` branch: run, version, when it was
+Before publishing, the workflow checks that `YARD_SSH_HOST`, `YARD_SSH_KNOWN_HOSTS`, `YARD_ROOT_KEYS` and the
+`YARD_CANARY_SSH_KEY` secret are present. A missing setting stops the run before it publishes a version.
+Polling times out after 2 hours. Completed measurements add a line to `canary.tsv` on the `yard-canary-log` branch: run, version, when it was
 published, revoked and seen in the index, the minutes, pass or fail. Clients fetch the index at most once a day, so an
 online client stops a revoked version within 24 h of the time seen. For the release notes:
 

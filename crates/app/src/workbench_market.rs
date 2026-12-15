@@ -312,9 +312,10 @@ impl Workbench {
     }
 
     /// The Market's catalogue is read and its first results are on screen (`CODEYARD_PERF_MARKET`).
-    pub fn market_ready_for_perf(&self) -> bool {
+    pub fn market_size_for_perf(&self) -> Option<usize> {
         let m = &self.cfg.exts.market;
-        m.catalog.is_some() && m.answered.is_some()
+        m.answered.as_ref()?;
+        Some(m.catalog.as_ref()?.len())
     }
 
     /// The installed version of `id`, if any.

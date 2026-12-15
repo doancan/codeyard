@@ -237,6 +237,20 @@ fn missing_or_damaged_store_folders_are_reported_not_fatal() {
 }
 
 #[test]
+fn a_damaged_rollback_target_leaves_the_current_lock_unchanged() {
+    let d = Dir::new("rollback-damaged");
+    let s = d.store();
+    let old = s.install(&theme("a.one", "1.0.0"), src()).unwrap();
+    let current = s.install(&theme("a.one", "2.0.0"), src()).unwrap();
+    let file = s.store_dir(&old.digest).join("themes/t.json");
+    std::fs::rename(&file, file.with_extension("lost")).unwrap();
+    let before = std::fs::read(&s.lock_path).unwrap();
+    assert!(matches!(s.rollback_from(&id("a.one"), current.digest), Err(Error::NoPrevious(_))));
+    assert_eq!(std::fs::read(&s.lock_path).unwrap(), before);
+    assert_eq!(s.load().unwrap().extensions[0].digest, current.digest);
+}
+
+#[test]
 fn verify_finds_changed_files() {
     let d = Dir::new("verify");
     let s = d.store();

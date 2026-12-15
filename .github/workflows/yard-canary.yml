@@ -24,6 +24,25 @@ jobs:
       contents: write # canary.tsv on the yard-canary-log branch
       id-token: write # the keyless publisher signature (Sigstore) for codeyard.canary
     steps:
+      - name: Check revocation and verification settings before publishing
+        env:
+          YARD_SSH_HOST: ${{ vars.YARD_SSH_HOST }}
+          YARD_SSH_KNOWN_HOSTS: ${{ vars.YARD_SSH_KNOWN_HOSTS }}
+          YARD_ROOT_KEYS: ${{ vars.YARD_ROOT_KEYS }}
+          HAS_CANARY_KEY: ${{ secrets.YARD_CANARY_SSH_KEY != '' }}
+        run: |
+          missing=0
+          for name in YARD_SSH_HOST YARD_SSH_KNOWN_HOSTS YARD_ROOT_KEYS; do
+            if [[ -z "${!name//[[:space:]]/}" ]]; then
+              echo "::error::Missing Yard variable $name"
+              missing=1
+            fi
+          done
+          if [[ "$HAS_CANARY_KEY" != true ]]; then
+            echo "::error::Missing Yard secret YARD_CANARY_SSH_KEY"
+            missing=1
+          fi
+          exit "$missing"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
         with:
