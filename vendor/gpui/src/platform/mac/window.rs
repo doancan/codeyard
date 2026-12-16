@@ -473,28 +473,33 @@ impl MacWindowState {
         }
     }
 
-    fn start_display_link(&mut self) {
-        self.stop_display_link();
-        unsafe {
-            if !self
-                .native_window
-                .occlusionState()
-                .contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
-            {
+    // AppKit can deliver the key notification before the new occlusion state when
+    // swapping two windows with identical frames. Keep the key window ticking even
+    // while it is still reported as covered. Repeated notifications reuse the link.
+    fn sync_display_link(&mut self) {
+        // SAFETY: Called on AppKit's main thread while the native window is alive.
+        let screen = unsafe {
+            let window = self.native_window;
+            let ordered_in: BOOL = msg_send![window, isVisible];
+            let visible = window.occlusionState()
+                .contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible);
+            if ordered_in != YES || (!visible && window.isKeyWindow() != YES) {
+                self.display_link = None;
                 return;
             }
+            window.screen()
+        };
+        if self.display_link.is_some() || screen == nil {
+            return;
         }
-        let display_id = unsafe { display_id_for_screen(self.native_window.screen()) };
+        // SAFETY: The screen came from the live NSWindow on this same main-thread turn.
+        let display_id = unsafe { display_id_for_screen(screen) };
         if let Some(mut display_link) =
             DisplayLink::new(display_id, self.native_view.as_ptr() as *mut c_void, step).log_err()
+            && display_link.start().log_err().is_some()
         {
-            display_link.start().log_err();
             self.display_link = Some(display_link);
         }
-    }
-
-    fn stop_display_link(&mut self) {
-        self.display_link = None;
     }
 
     fn is_maximized(&self) -> bool {
@@ -1944,17 +1949,9 @@ extern "C" fn handle_view_event(this: &Object, _: Sel, native_event: id) {
 extern "C" fn window_did_change_occlusion_state(this: &Object, _: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
     let lock = &mut *window_state.lock();
-    unsafe {
-        if lock
-            .native_window
-            .occlusionState()
-            .contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
-        {
-            lock.move_traffic_light();
-            lock.start_display_link();
-        } else {
-            lock.stop_display_link();
-        }
+    lock.sync_display_link();
+    if lock.display_link.is_some() {
+        lock.move_traffic_light();
     }
 }
 
@@ -2007,7 +2004,8 @@ extern "C" fn window_did_move(this: &Object, _: Sel, _: id) {
 extern "C" fn window_did_change_screen(this: &Object, _: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
-    lock.start_display_link();
+    lock.display_link = None;
+    lock.sync_display_link();
 }
 
 extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) {
@@ -2048,15 +2046,16 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
             if let Some(mut callback) = lock.request_frame_callback.take() {
                 #[cfg(not(feature = "macos-blade"))]
                 lock.renderer.set_presents_with_transaction(true);
-                lock.stop_display_link();
                 drop(lock);
-                callback(Default::default());
+                callback(RequestFrameOptions {
+                    force_render: true,
+                    require_presentation: true,
+                });
 
                 let mut lock = window_state.lock();
                 lock.request_frame_callback = Some(callback);
                 #[cfg(not(feature = "macos-blade"))]
                 lock.renderer.set_presents_with_transaction(false);
-                lock.start_display_link();
             }
         } else {
             lock.activated_least_once = true;
@@ -2066,6 +2065,12 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
     executor
         .spawn(async move {
             let mut lock = window_state.as_ref().lock();
+            lock.sync_display_link();
+            // SAFETY: This task runs on the main thread with the window state retained.
+            // Another project may have taken the keyboard before this task ran.
+            if is_active != unsafe { lock.native_window.isKeyWindow() == YES } {
+                return;
+            }
             if is_active {
                 lock.move_traffic_light();
             }
@@ -2176,7 +2181,6 @@ extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
     if let Some(mut callback) = lock.request_frame_callback.take() {
         #[cfg(not(feature = "macos-blade"))]
         lock.renderer.set_presents_with_transaction(true);
-        lock.stop_display_link();
         drop(lock);
         callback(Default::default());
 
@@ -2184,7 +2188,7 @@ extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
         lock.request_frame_callback = Some(callback);
         #[cfg(not(feature = "macos-blade"))]
         lock.renderer.set_presents_with_transaction(false);
-        lock.start_display_link();
+        lock.sync_display_link();
     }
 }
 

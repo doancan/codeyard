@@ -382,3 +382,16 @@ fn the_prompt_state_follows_shell_integration(cx: &mut gpui::TestAppContext) {
         assert_eq!(t.prompt_state(), PromptState::AtPrompt, "a clear keeps it");
     });
 }
+
+// A terminal that records writes on its normal pre-attachment path without starting a shell.
+impl TerminalView {
+    pub(crate) fn input_probe(cx: &mut Context<Self>) -> Self {
+        let mut term = Self::output_only(Arc::new(host::local()), "input probe".into(), cx);
+        term.starting = true;
+        term
+    }
+
+    pub(crate) fn recorded_input(&self) -> &[u8] {
+        &self.pending_input
+    }
+}

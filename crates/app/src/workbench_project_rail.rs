@@ -1,8 +1,7 @@
 //! Projects: a list at the right of the window (the secondary side bar's place, its toggle in the title bar) of every open
 //! project, this computer first, then one group per SSH host, each with what it needs from the person (read from its
-//! terminals). Choosing one shows that project's window exactly where this one is, with this window's layout, drawn behind it
-//! before it comes forward, and this one steps back: the person sees one window whose content changes; nothing stops on a switch
-//! (docs/user-guide.md, "Projects").
+//! terminals). Choosing one brings its window forward with this window's layout. When it takes the keyboard the old window
+//! steps back. Terminal processes continue running throughout the switch (docs/user-guide.md, "Projects").
 
 use std::time::Duration;
 
@@ -38,6 +37,9 @@ pub(super) mod rail_menu;
 pub(in crate::workbench) mod rail_recent;
 #[path = "rail_shortcuts.rs"]
 mod rail_shortcuts;
+#[path = "rail_switch.rs"]
+mod rail_switch;
+pub(crate) use rail_switch::switching_terminal_input;
 #[path = "rail_view.rs"]
 mod rail_view;
 #[cfg(test)]
@@ -186,8 +188,12 @@ pub(crate) fn show_project(id: gpui::WindowId, cx: &mut App) {
     let there = shown_in_group(rail_groups::group_of(id, cx), cx).filter(|v| *v != id).and_then(|v| Workbench::rail_handle(v, cx));
     let shown = there.is_some_and(|there| there.update(cx, |wb, window, cx| wb.switch_to_project(id, window, cx)).is_ok());
     if !shown && let Some(handle) = Workbench::rail_handle(id, cx) {
-        set_shown(id, cx);
-        handle.update(cx, |_, window, _| window.activate_window()).ok();
+        handle
+            .update(cx, |_, window, cx| {
+                rail_switch::cancel_switch(window, cx);
+                window.activate_window();
+            })
+            .ok();
     }
 }
 
@@ -375,8 +381,8 @@ pub(super) struct Project {
     /// The SSH alias of the connection whatever its state (`conn_alias`) and the folder the window holds, `None` while it holds
     /// none: what the person's folders, order and mutes know it by.
     pub(super) key: Option<ProjectKey>,
-    /// The panel terminal that asks for the person, to show when walking to the project.
-    urgent_tab: Option<usize>,
+    /// The terminal that asks for the person, to show when walking to the project.
+    urgent_terminal: Option<gpui::EntityId>,
     /// A limit message on the agent session's screen: its account (provider key, profile) and when it resets.
     limit: Option<(String, u32, Option<String>)>,
     /// The SSH connection when it is not up: being made, being made again, or failed (with why).
@@ -539,60 +545,6 @@ pub(super) fn step_from(list: &[Project], from: gpui::WindowId, step: isize, urg
     (1..n).map(|k| &list[(at as isize + step * k).rem_euclid(n) as usize]).find(|p| !urgent || p.status.needs_you()).map(|p| p.id)
 }
 
-/// The last switch begun in each group (`begin_switch`).
-#[derive(Default)]
-struct Switches(std::collections::HashMap<u64, u64>);
-impl gpui::Global for Switches {}
-
-/// A switch begins in `group`: the earlier ones of the group no longer bring their window forward. Its number.
-fn begin_switch(group: u64, cx: &mut App) -> u64 {
-    let last = cx.default_global::<Switches>().0.entry(group).or_default();
-    *last += 1;
-    *last
-}
-
-/// Whether switch `number` is still the last one begun in `group`.
-fn switch_is_current(group: u64, number: u64, cx: &App) -> bool {
-    cx.try_global::<Switches>().and_then(|s| s.0.get(&group)) == Some(&number)
-}
-
-/// Bring `target` forward once it has drawn where it was put (behind the window in front), and hide `previous` then; a window
-/// that does not draw within a moment comes forward anyway. A switch of its group begun since wins: this one's window, which
-/// one that drew sooner or came forward late, steps back instead.
-pub(crate) fn bring_forward_when_drawn(target: &mut Window, previous: Option<gpui::AnyWindowHandle>, cx: &mut App) {
-    let group = rail_groups::group_of(target.window_handle().window_id(), cx);
-    let number = begin_switch(group, cx);
-    let done = std::rc::Rc::new(std::cell::Cell::new(false));
-    let finish = {
-        let done = done.clone();
-        move |target: &mut Window, cx: &mut App| {
-            if done.replace(true) {
-                return;
-            }
-            if !switch_is_current(group, number, cx) {
-                let id = target.window_handle().window_id();
-                if shown_in_group(group, cx) != Some(id) {
-                    target.hide_window();
-                }
-                return;
-            }
-            target.activate_window();
-            if let Some(previous) = previous {
-                previous.update(cx, |_, window, _| window.hide_window()).ok();
-            }
-        }
-    };
-    let late = finish.clone();
-    let handle = target.window_handle();
-    target.on_next_frame(finish);
-    target.refresh();
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_millis(250)).await;
-        cx.update_window(handle, |_, window, cx| late(window, cx)).ok();
-    })
-    .detach();
-}
-
 /// The projects open when Codeyard last quit, set by set (`rail_groups::LastProjects`), for *Reopen Last Projects* and a start
 /// with `window.restoreSession` or `window.startup: continue`.
 const LAST_KEY: &str = "projects_last";
@@ -730,19 +682,23 @@ impl Workbench {
             Conn::Failed { message, .. } => Some(Link::Lost(message.to_string())),
             Conn::Local | Conn::Connected { .. } => None,
         };
-        // Every terminal counts, a dev server or a watcher in another tab as much as the agent, and those in the editor area or
-        // a window of their own as much as the panel's. Those and the launcher's session come after the panel's tabs, so an
-        // urgent index past them is not a tab to show.
-        let moved = self.editor_terminals().chain(self.chrome.detached.iter().map(|d| &d.term)).filter(|t| launcher.as_ref() != Some(*t));
-        let terms: Vec<TermSnapshot> = self
-            .terminals
-            .iter()
-            .map(|t| snapshot(t.read(cx), false, None))
-            .chain(moved.map(|t| snapshot(t.read(cx), false, None)))
-            .chain(launcher.as_ref().map(|t| snapshot(t.read(cx), true, written)))
+        // Keep the requesting terminal's identity across panel, editor and detached windows.
+        let terminals = || {
+            self.terminals
+                .iter()
+                .chain(self.editor_terminals())
+                .chain(self.chrome.detached.iter().map(|d| &d.term))
+                .filter(|t| launcher.as_ref() != Some(*t))
+                .chain(launcher.iter())
+        };
+        let terms: Vec<_> = terminals()
+            .map(|term| {
+                let agent = launcher.as_ref() == Some(term);
+                snapshot(term.read(cx), agent, if agent { written } else { None })
+            })
             .collect();
         let (status, urgent) = project_status(&terms, link.as_ref(), limited);
-        let urgent_tab = urgent.filter(|ix| *ix < self.terminals.len());
+        let urgent_terminal = urgent.and_then(|ix| terminals().nth(ix)).map(|term| term.entity_id());
         let osc_message = self
             .chrome
             .rail
@@ -772,7 +728,7 @@ impl Workbench {
             // The connection's alias in every state of the link (`folder_alias` has none while a link is first made), so the
             // project keeps its folder, order and mute.
             key: self.rail_key_here(cx),
-            urgent_tab,
+            urgent_terminal,
             limit,
             link,
         }
@@ -906,12 +862,12 @@ impl Workbench {
         (c.panel, c.sidebar_w, c.panel_h, c.panel_dock) = (l.panel, l.sidebar_w, l.panel_h, l.panel_dock);
     }
 
-    /// Show project `id` where this window is: it takes this window's layout, is put just behind it without animation, and once
-    /// it has drawn there it comes forward and this one steps back, so nothing on screen but the content changes. Its waiting
+    /// Show project `id` with this window's layout. This window steps back when the other takes the keyboard. Its waiting
     /// terminal, if any, gets the keyboard. In native fullscreen (a Space of its own) the other window is only brought forward.
     pub(crate) fn switch_to_project(&mut self, id: gpui::WindowId, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle();
         if id == me.window_id() {
+            rail_switch::cancel_switch(window, cx);
             return;
         }
         let Some(handle) = Self::rail_handle(id, cx) else { return };
@@ -924,23 +880,11 @@ impl Workbench {
         self.rail_give_back_keys(window, cx);
         let frame = (!window.is_fullscreen()).then(|| window.platform_frame()).flatten();
         let layout = self.layout();
-        set_shown(id, cx);
         handle
             .update(cx, |wb, target, cx| {
                 wb.take_layout(layout);
-                if let Some(ix) = wb.rail_project(id, cx).urgent_tab {
-                    wb.chrome.panel_open = true;
-                    wb.chrome.bottom = Bottom::Terminal;
-                    wb.select_terminal(ix, target, cx);
-                }
+                wb.begin_project_switch(me, frame, target, cx);
                 cx.notify();
-                match frame {
-                    Some(frame) => {
-                        target.place_window_at(frame);
-                        bring_forward_when_drawn(target, Some(me), cx);
-                    }
-                    None => target.activate_window(),
-                }
             })
             .ok();
     }
@@ -948,7 +892,7 @@ impl Workbench {
     fn rail_step(&mut self, step: isize, urgent: bool, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.rail_projects(window, cx);
         // Nobody waits: nothing to say while the person moves around.
-        if let Some(id) = step_from(&projects, window.window_handle().window_id(), step, urgent) {
+        if let Some(id) = step_from(&projects, rail_switch::step_origin(window.window_handle().window_id(), cx), step, urgent) {
             self.switch_to_project(id, window, cx);
         }
     }

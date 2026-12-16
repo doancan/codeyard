@@ -1,8 +1,6 @@
 //! The projects list drawn: its groups and rows, each with a short status pill inside its left edge while it needs a look,
 //! its glyph in the same colour, and one slot at the right (the model and the commands are in `workbench_project_rail.rs`).
 
-use std::rc::Rc;
-
 use super::project_folders::{Folder, Folders, Row};
 use super::rail_drag::{DropCtx, RailDrag, drag_source};
 use super::rail_menu::{RailItem, more_menu, on_host_label, plus_menu, walk_items};
@@ -94,9 +92,9 @@ pub(super) fn right_slot(project: &Project, hovered: bool) -> RightSlot {
     }
 }
 
-/// The row's tooltip: name · status · branch and changes · path and host · what the program said · the notification
+/// The description of the project's More Actions button: name · status · branch and changes · path and host · what the program said · the notification
 /// state · a shortcut.
-pub(super) fn tooltip_text(project: &Project, notify: &str, hint: Option<&str>) -> String {
+pub(super) fn project_description(project: &Project, notify: &str, hint: Option<&str>) -> String {
     let mut lines: Vec<String> = vec![project.name.clone()];
     if let Some(tech) = project.technology {
         lines.push(tech.name.to_owned());
@@ -165,7 +163,7 @@ fn row_detail_shown(project: &Project, all: &[Project]) -> Option<String> {
     if project.twin.is_some() { host_detail(project, all) } else { row_detail(project, all) }
 }
 
-/// A group header's tooltip: its whole name (cut short in the list when it is long), then what a click does.
+/// Host tooltip and accessible folder description, including the full name and available actions.
 pub(super) fn header_tip(name: &str, folded: bool, renames: bool) -> String {
     let fold = if folded { t("Show the projects of this group") } else { t("Fold this group") };
     if renames { format!("{name}\n{fold} · {}", t("double-click to rename")) } else { format!("{name}\n{fold}") }
@@ -352,10 +350,8 @@ impl Workbench {
         if self.chrome.zen.is_some() || !Self::projects_open(cx) {
             return None;
         }
-        // From what was read of every window (`rail_view_model`), not read again at every frame. Shared with the rows' tooltips,
-        // which build their text only when they show.
         let (projects, folders, lines) = self.rail_view_model(window, cx);
-        let projects: Rc<[Project]> = projects.into();
+        let shortcut = shortcut_hint(cx);
         let me = window.window_handle().window_id();
         let list = div().id("project-rail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().py(px(theme::SPACE[2]));
         let mut list = self.rail_keys(list, cx);
@@ -379,7 +375,7 @@ impl Workbench {
         // A running row's sign is drawn: the list draws again at its next step.
         let mut turning = false;
         for (at, line) in lines.into_iter().enumerate() {
-            let (element, item, label, expanded) = match line {
+            let (element, item, label, expanded, details) = match line {
                 Drawn::Folder(id) => {
                     stripe = None;
                     let Some(folder) = folders.folder(id) else { continue };
@@ -389,7 +385,8 @@ impl Workbench {
                     if self.chrome.rail.renaming.as_ref().is_none_or(|r| r.id != id) {
                         header = drag_source(header, RailDrag::new(Row::Folder(id), RailItem::Folder(id), folder.name.clone()));
                     }
-                    (header, RailItem::Folder(id), folder.name.clone(), Some(!folder.folded))
+                    let details = header_tip(&folder.name, folder.folded, true);
+                    (header, RailItem::Folder(id), folder.name.clone(), Some(!folder.folded), Some(details))
                 }
                 Drawn::Hint(id) => {
                     rows.push(Self::drop_target(Self::rail_folder_hint(id, layout.icons, p), Row::Folder(id), true, &drops, p, cx).into_any_element());
@@ -404,7 +401,7 @@ impl Workbench {
                     let group = Self::rail_group(&host, &members, summary, folded, at == 0, self.menu.is_none(), p, cx)
                         .when_some(stripe, |d, color| d.child(host_stripe(color, 0.).debug_selector(|| "rail-host-stripe".into())));
                     let header = Self::drop_target(group, Row::Host(host.clone()), false, &drops, p, cx);
-                    (header, RailItem::Host(host), label, Some(!folded))
+                    (header, RailItem::Host(host), label, Some(!folded), None)
                 }
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
@@ -412,20 +409,20 @@ impl Workbench {
                     let ringed = ring.as_ref() == Some(&RailItem::Project(q.id));
                     let detail = row_detail_shown(q, &projects);
                     let hints: Vec<String> = detail.clone().into_iter().chain(q.twin.clone()).collect();
-                    let mut row =
-                        self.rail_row(&projects, ix, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color, ROW_SPACE)));
+                    let mut row = self.rail_row(q, detail, q.id == me, ringed, p, cx).when_some(stripe, |d, color| d.child(host_stripe(color, ROW_SPACE)));
                     let label = row_label(q, (!hints.is_empty()).then(|| hints.join(", ")).as_deref(), q.id == me);
                     // A window without a folder has no place of its own to move to.
                     if let Some(key) = &q.key {
                         row = Self::drop_target(row, Row::Project(key.clone()), false, &drops, p, cx);
                         row = drag_source(row, RailDrag::new(Row::Project(key.clone()), RailItem::Project(q.id), q.name.clone()));
                     }
-                    (row, RailItem::Project(q.id), label, None)
+                    let details = project_description(q, &notify_state(q.mute, cx), shortcut.as_deref());
+                    (row, RailItem::Project(q.id), label, None, Some(details))
                 }
             };
             let current = item == RailItem::Project(me);
             let focus = focus.clone().filter(|_| item == cursor);
-            rows.push(self.rail_line(element, item, label, current, focus, expanded, cx));
+            rows.push(self.rail_line(element, item, label, details, current, focus, expanded, cx));
         }
         if turning {
             self.turn_rail_spinners(cx);
@@ -559,6 +556,7 @@ impl Workbench {
         element: gpui::Stateful<gpui::Div>,
         item: RailItem,
         label: String,
+        details: Option<String>,
         current: bool,
         focus: Option<gpui::FocusHandle>,
         expanded: Option<bool>,
@@ -567,15 +565,15 @@ impl Workbench {
         let key = item.control_key();
         let weak = cx.entity().downgrade();
         let (press, menu, right) = (item.clone(), item.clone(), item);
-        let mut row =
-            Control::new(t(SURFACE), key.clone(), if expanded.is_some() { accesskit::Role::Button } else { accesskit::Role::ListItem }, label.clone())
-                .selected(current)
-                .on_entity(weak.clone(), move |this, window, cx| match &press {
-                    RailItem::Project(id) => this.switch_to_project(*id, window, cx),
-                    RailItem::Folder(id) => this.edit_folders(cx, |f| f.toggle_folder(*id)),
-                    RailItem::Host(host) => this.edit_folders(cx, |f| f.toggle_host(host.clone())),
-                    RailItem::Header => {}
-                });
+        let details = details.unwrap_or_else(|| label.clone());
+        let mut row = Control::new(t(SURFACE), key.clone(), if expanded.is_some() { accesskit::Role::Button } else { accesskit::Role::ListItem }, label)
+            .selected(current)
+            .on_entity(weak.clone(), move |this, window, cx| match &press {
+                RailItem::Project(id) => this.switch_to_project(*id, window, cx),
+                RailItem::Folder(id) => this.edit_folders(cx, |f| f.toggle_folder(*id)),
+                RailItem::Host(host) => this.edit_folders(cx, |f| f.toggle_host(host.clone())),
+                RailItem::Header => {}
+            });
         if let Some(open) = expanded {
             row = row.expanded(open);
         }
@@ -583,7 +581,7 @@ impl Workbench {
             row = row.focus(focus);
         }
         let more = Control::button(t(SURFACE), format!("{key}-more"), t("More Actions…"), |_, _| {})
-            .description(label)
+            .description(details)
             .child_of(&key)
             .on_entity(weak, move |this, window, cx| this.open_rail_menu(menu.clone(), None, window, cx));
         element
@@ -618,7 +616,6 @@ impl Workbench {
         let key = host.clone();
         let icons = cx.global::<ProjectsOpen>().layout.icons;
         let tint = summary.as_ref().map_or(p.text_muted, |s| s.tint);
-        let latency = summary.as_ref().and_then(|s| s.latency.clone()).filter(|_| cx.global::<ProjectsOpen>().width() >= 195.);
         // By its host, so it keeps its place in the element tree (and its hover) when the groups are reordered.
         let id = match host {
             None => "rail-group-host".to_string(),
@@ -668,7 +665,6 @@ impl Workbench {
             .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, if icons { 14. } else { 11. }, tint))
             .when(!icons, |d| {
                 d.child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(c(tint)).child(label))
-                    .when_some(latency, |d, ms| d.child(tabular(div().flex_none()).text_size(px(text::XXS.0)).child(ms)))
                     .child(header_count(members, p))
             })
             .children(terminal)
@@ -688,7 +684,6 @@ impl Workbench {
         let icons = cx.global::<ProjectsOpen>().layout.icons;
         let id = folder.id;
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
-        let tip: SharedString = header_tip(&folder.name, folder.folded, true).into();
         let name = div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap();
         div()
             .id(gpui::ElementId::Name(format!("rail-folder-{id}").into()))
@@ -709,8 +704,6 @@ impl Workbench {
                 })
                 .child(header_count(members, p))
             })
-            // None over an open menu (it opens from here).
-            .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // A click in its name being edited is the field's.
                 if this.chrome.rail.renaming.as_ref().is_some_and(|r| r.id == id) {
@@ -758,18 +751,7 @@ impl Workbench {
 
     /// One project: its status pill, its glyph, its name and the right slot. Under the pointer or the keyboard's
     /// cursor the close button comes over the right slot, which keeps its room, so nothing in the row moves.
-    #[allow(clippy::too_many_arguments)]
-    fn rail_row(
-        &self,
-        projects: &Rc<[Project]>,
-        ix: usize,
-        detail: Option<String>,
-        current: bool,
-        ring: bool,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let project = &projects[ix];
+    fn rail_row(&self, project: &Project, detail: Option<String>, current: bool, ring: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let id = project.id;
         let status = project.status;
         let layout = cx.global::<ProjectsOpen>().layout;
@@ -850,13 +832,11 @@ impl Workbench {
                 .rounded(px(theme::radius::SM))
                 .hover(|d| d.bg(c(p.surface_active)))
                 .child(ui::icon("x", 12., p.text_muted))
-                .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(t("Close Project").into())).into())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.rail_close(id, window, cx);
                 }))
         });
-        let tip_rows = projects.clone();
         div()
             .id(gpui::ElementId::Name(format!("rail-row-{}", id.as_u64()).into()))
             .debug_selector(|| format!("rail-row-{}", id.as_u64()))
@@ -900,7 +880,7 @@ impl Workbench {
                         .flex_col()
                         .child(div().truncate().when(custom, |d| d.text_color(c(decoration.tint.color(p)))).child(project.name.clone())),
                 )
-                // Shrinks before the name does, down to nothing on a narrow list (the tooltip says it too).
+                // Shrinks before the name does, down to nothing on a narrow list.
                 .when_some(detail, |d, detail| {
                     d.child(
                         div()
@@ -930,14 +910,6 @@ impl Workbench {
                 )
                 .children(close)
             })
-            // Built when it shows, not at every frame; none over an open menu (the row's own opens from it).
-            .when(self.menu.is_none(), |d| {
-                d.tooltip(move |_, cx| {
-                    let project = &tip_rows[ix];
-                    let text = tooltip_text(project, &notify_state(project.mute, cx), shortcut_hint(cx).as_deref());
-                    cx.new(|_| crate::workbench::Tooltip(text.into())).into()
-                })
-            })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let rail = &mut this.chrome.rail;
                 let now = match *hovered {
@@ -955,14 +927,7 @@ impl Workbench {
             .when(!current, |row| row.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default()))
             // On the click, not the press, so a drag never switches.
             .on_click(cx.listener(move |this, _, window, cx| {
-                if id != window.window_handle().window_id() {
-                    this.switch_to_project(id, window, cx);
-                }
+                this.switch_to_project(id, window, cx);
             }))
     }
-}
-
-#[cfg(test)]
-pub(super) fn row_tip_for_test(project: &Project, cx: &App) -> String {
-    tooltip_text(project, &notify_state(project.mute, cx), shortcut_hint(cx).as_deref())
 }

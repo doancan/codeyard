@@ -271,7 +271,7 @@ impl TermRow {
         }
     }
 
-    fn tooltip(&self) -> String {
+    fn accessible_description(&self) -> String {
         use crate::terminal::Activity;
         let mut lines = vec![self.label.clone()];
         if let Some(cwd) = &self.cwd {
@@ -833,7 +833,6 @@ impl Workbench {
             (false, true) => (p.text, row.mark.as_deref().map_or(p.text, |m| mark_color(Some(m), p))),
             (false, false) => (p.text_muted, row.mark.as_deref().map_or(p.text_muted, |m| mark_color(Some(m), p))),
         };
-        let tip: SharedString = row.tooltip().into();
         let accent = p.accent;
         let dragged = DraggedStripTab { term: term.clone(), from: i, title: row.label.clone().into() };
         // Where a dragged tab lands: the tab, half the gap on each side and the strip's band above it (the first tab also
@@ -868,7 +867,7 @@ impl Workbench {
                     accesskit::Role::Tab,
                     row.label.to_string(),
                 )
-                .description(tip.to_string())
+                .description(row.accessible_description())
                 .selected(active)
                 .on_entity(cx.entity().downgrade(), move |this, window, cx| this.select_terminal(i, window, cx)),
             ))
@@ -927,7 +926,6 @@ impl Workbench {
                     .group_hover(group, |s| s.opacity(1.))
                     .hover(|d| d.bg(c(p.surface_hover)))
                     .child(icon("tb-close", 14., p.text_muted))
-                    .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Kill Terminal").into())).into())
                     .on_click(cx.listener({
                         let term = term.clone();
                         move |this, _, window, cx| {
@@ -937,7 +935,6 @@ impl Workbench {
                     })),
             )
             .child(drop_target)
-            .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into())
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {

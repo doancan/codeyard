@@ -168,7 +168,7 @@ pub(crate) mod rail_notify;
 mod saved_commands;
 pub(crate) use project_rail::rail_groups::{group_of, join as join_group, join_window as join_group_of};
 pub use project_rail::rail_menu::*;
-pub(crate) use project_rail::{bring_forward_when_drawn, remember_open_projects, show_project, shown_project};
+pub(crate) use project_rail::{remember_open_projects, show_project, shown_project, switching_terminal_input};
 pub(crate) use saved_commands::MAX_SAVED_COMMANDS;
 #[path = "workbench_window_title.rs"]
 mod window_title;
@@ -1194,7 +1194,7 @@ impl Workbench {
                 // Back in this window: commands act on its tabs again, not on an editor's own window.
                 if window.is_window_active() {
                     this.leave_editor_window();
-                    project_rail::set_shown(window.window_handle().window_id(), cx);
+                    this.project_activated(window, cx);
                 }
                 // Reduce motion / Increase contrast may have changed in System Settings meanwhile.
                 if window.is_window_active() && crate::system_prefs::refresh(cx) {

@@ -691,9 +691,15 @@ impl TerminalView {
         if self.find_has_focus(window, cx) {
             return;
         }
+        let k = &ev.keystroke;
+        let bytes = key_to_bytes(k, *self.term.mode());
+        let printable = bytes.as_deref().and_then(|data| std::str::from_utf8(data).ok());
+        if crate::workbench::switching_terminal_input(window, printable, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // On Windows and Linux, Ctrl+C copies selected terminal text. Without a
         // selection it must still reach the program as the interrupt character.
-        let k = &ev.keystroke;
         if !cfg!(target_os = "macos")
             && k.key == "c"
             && k.modifiers.control
@@ -732,7 +738,7 @@ impl TerminalView {
             self.paste_image(image, cx);
             return;
         }
-        let Some(bytes) = key_to_bytes(&ev.keystroke, *self.term.mode()) else { return };
+        let Some(bytes) = bytes else { return };
         // Ctrl+C with a selection inside the program copies it there (Claude Code), over SSH through OSC 52.
         if k.key == "c" && k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
             self.program_mouse.note_copy_key();
@@ -949,7 +955,11 @@ impl TerminalView {
         .detach();
     }
 
-    fn paste(&mut self, _: &TermPaste, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &TermPaste, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::workbench::switching_terminal_input(window, None, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(item) = cx.read_from_clipboard() else { return };
         // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text. A picture alone
         // (a screenshot) is saved to a private temporary file and its path is pasted, which is how programs such as Claude Code
@@ -985,7 +995,11 @@ impl TerminalView {
         }
     }
 
-    fn clear(&mut self, _: &TermClear, _: &mut Window, cx: &mut Context<Self>) {
+    fn clear(&mut self, _: &TermClear, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::workbench::switching_terminal_input(window, None, cx) {
+            cx.stop_propagation();
+            return;
+        }
         self.clear_all(cx);
     }
 

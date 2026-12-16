@@ -666,19 +666,14 @@ fn the_pointer_never_shows_the_ring(cx: &mut TestAppContext) {
     assert!(!ring(cx), "a drag hides it");
 }
 
-/// A row's tooltip does not show over the list's menu: while a menu of the list is open, the rows give none (and without a
-/// menu, one does).
 #[gpui::test]
-fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
+fn project_rows_stay_free_of_tooltips_with_or_without_a_menu(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton};
     let (w, mut visual) = rail_open_on(cx, &["rail-tip-menu-a", "rail-tip-menu-b", "rail-tip-menu-c"]);
-    let tip = |row: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| -> &'static str {
-        let id = row.window_id();
-        w[0].update(cx, |wb, window, cx| {
-            let project = wb.rail_projects(window, cx).into_iter().find(|p| p.id == id).expect("listed");
-            format!("tooltip:{}", super::rail_view::row_tip_for_test(&project, cx)).leak() as &'static str
-        })
-        .unwrap()
+    let controls = rail_controls(&mut visual);
+    let tip = |name: &str| -> &'static str {
+        let description = controls.iter().filter_map(|c| c.description.as_deref()).find(|s| s.starts_with(name) && s.contains('\n')).unwrap();
+        format!("tooltip:{description}").leak()
     };
     let row = row_at(&mut visual, w[1]);
     visual.simulate_mouse_move(row, None, Modifiers::none());
@@ -688,7 +683,7 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     assert!(w[0].read_with(cx, |wb, _| wb.menu.is_some()).unwrap(), "the menu is open");
     cx.executor().advance_clock(Duration::from_secs(3));
     visual.run_until_parked();
-    let over_menu = tip(w[1], cx);
+    let over_menu = tip("rail-tip-menu-b");
     assert_eq!(visual.debug_bounds(over_menu), None, "no tooltip over the menu");
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -696,8 +691,25 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     visual.simulate_mouse_move(other, None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(3));
     visual.run_until_parked();
-    let shown = tip(w[2], cx);
-    assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
+    assert!(visual.debug_bounds(tip("rail-tip-menu-c")).is_none(), "no project tooltip after closing the menu");
+}
+
+#[gpui::test]
+fn hovering_an_ssh_host_still_shows_connection_details(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let path = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-hover"));
+    let w = window_on(cx, "build", &path);
+    w.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w.into(), cx);
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host-build").unwrap();
+    let controls = rail_controls(&mut visual);
+    let host = controls.iter().find(|c| c.expanded == Some(true) && c.label.contains("build")).unwrap();
+    let tip = format!("tooltip:{}", super::rail_view::header_tip(&host.label, false, false)).leak();
+    visual.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(3));
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(tip).is_some());
 }
 
 #[gpui::test]
@@ -875,7 +887,7 @@ fn search_pin_drop_and_reopen_in_the_project_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn branch_details_are_in_the_tip_and_the_label_not_in_the_row(cx: &mut TestAppContext) {
+fn branch_details_remain_accessible_in_one_line_rows(cx: &mut TestAppContext) {
     let (ws, mut v) = rail_open_on(cx, &["rail-git"]);
     let w = ws[0];
     w.update(cx, |wb, _, cx| {
@@ -887,8 +899,7 @@ fn branch_details_are_in_the_tip_and_the_label_not_in_the_row(cx: &mut TestAppCo
     v.run_until_parked();
     let controls = rail_controls(&mut v);
     assert!(controls.iter().any(|c| c.label.contains("feature/test") && c.label.contains("↓3 ↑2")));
-    let project = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
-    assert!(cx.update(|cx| super::rail_view::row_tip_for_test(&project, cx)).contains("feature/test"));
+    assert!(controls.iter().any(|c| c.description.as_deref().is_some_and(|d| d.contains("feature/test"))));
     let row: &'static str = format!("rail-row-{}", w.window_id().as_u64()).leak();
     assert_eq!(v.debug_bounds(row).unwrap().size.height, px(28.), "a branch does not make the row taller");
 }
@@ -1117,4 +1128,153 @@ fn projects_have_a_space_between_them_in_every_view(cx: &mut TestAppContext) {
         boxes.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
         assert!(boxes.windows(2).all(|two| two[1].top() - two[0].bottom() == px(theme::SPACE[1])), "{boxes:?}");
     }
+}
+
+fn typing_probe(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> Entity<TerminalView> {
+    let term = cx.new(TerminalView::input_probe);
+    w.update(cx, |wb, window, cx| {
+        wb.terminals.push(term.clone());
+        wb.chrome.panel_open = true;
+        wb.select_terminal(wb.terminals.len() - 1, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    term
+}
+
+// TestWindow changes its native active handle immediately, but activation observers run on the
+// next foreground turn. Dispatch directly so that no simulated event waits for that turn.
+fn type_before_activation(w: gpui::WindowHandle<Workbench>, key: &str, cx: &mut TestAppContext) {
+    let handle: gpui::AnyWindowHandle = w.into();
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                assert!(window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx), "{key}");
+            })
+            .unwrap()
+    });
+}
+
+#[gpui::test]
+fn only_printable_text_follows_the_same_terminal_on_activation(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-input-a", "rail-input-b"]);
+    let a = typing_probe(w[0], cx);
+    let b = typing_probe(w[1], cx);
+    cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("not for either shell".into())));
+    w[0].update(cx, |wb, window, cx| wb.next_project(&NextProject, window, cx)).unwrap();
+    for key in ["x", "enter", "ctrl-c", "space", "y"] {
+        type_before_activation(w[0], key, cx);
+    }
+    let handle: gpui::AnyWindowHandle = w[0].into();
+    cx.update(|cx| handle.update(cx, |_, window, cx| window.dispatch_action(Box::new(crate::terminal::TermPaste), cx)).unwrap());
+    assert!(a.read_with(cx, |t, _| t.recorded_input().is_empty()));
+    assert!(b.read_with(cx, |t, _| t.recorded_input().is_empty()));
+    cx.run_until_parked();
+    assert!(a.read_with(cx, |t, _| t.recorded_input().is_empty()));
+    assert_eq!(b.read_with(cx, |t, _| t.recorded_input().to_vec()), b"x y");
+    type_before_activation(w[1], "z", cx);
+    assert_eq!(b.read_with(cx, |t, _| t.recorded_input().to_vec()), b"x yz");
+}
+
+#[gpui::test]
+fn superseded_and_refocused_switches_do_not_replay_text(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-skip-a", "rail-skip-b", "rail-skip-c"]);
+    let probes: Vec<_> = w.iter().map(|w| typing_probe(*w, cx)).collect();
+    w[0].update(cx, |wb, window, cx| wb.next_project(&NextProject, window, cx)).unwrap();
+    type_before_activation(w[0], "x", cx);
+    w[0].update(cx, |wb, window, cx| wb.next_project(&NextProject, window, cx)).unwrap();
+    type_before_activation(w[0], "y", cx);
+    w[2].update(cx, |wb, window, _| window.focus(&wb.focus_handle)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(w[2].window_id()));
+    for term in probes {
+        assert!(term.read_with(cx, |t, _| t.recorded_input().is_empty()));
+    }
+}
+
+#[gpui::test]
+fn a_call_in_another_editor_group_reveals_its_terminal(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-editor-a", "rail-editor-b"]);
+    let term = typing_probe(w[1], cx);
+    let home = w[1]
+        .update(cx, |wb, window, cx| {
+            wb.move_terminal_into_editor(window, cx);
+            let home = wb.tabs.current_key();
+            wb.tabs.split(crate::editor_layout::Direction::Right).unwrap();
+            wb.sync_slots(cx);
+            window.focus(&wb.focus_handle);
+            home
+        })
+        .unwrap();
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Please respond\x07", cx));
+    cx.run_until_parked();
+    w[0].update(cx, |wb, window, cx| wb.switch_to_project(w[1].window_id(), window, cx)).unwrap();
+    cx.run_until_parked();
+    w[1].update(cx, |wb, window, cx| {
+        assert_eq!(wb.tabs.current_key(), home);
+        assert_eq!(wb.front_editor_terminal(), Some(term.clone()));
+        assert!(term.focus_handle(cx).is_focused(window));
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+fn a_detached_call_brings_its_own_window_forward(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-detached-a", "rail-detached-b"]);
+    let term = typing_probe(w[1], cx);
+    let detached = w[1]
+        .update(cx, |wb, window, cx| {
+            wb.detach_terminal(window, cx);
+            wb.chrome.detached[0].window
+        })
+        .unwrap();
+    cx.run_until_parked();
+    w[0].update(cx, |_, window, _| window.activate_window()).unwrap();
+    cx.run_until_parked();
+    term.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Please respond\x07", cx));
+    cx.run_until_parked();
+    w[0].update(cx, |wb, window, cx| wb.switch_to_project(w[1].window_id(), window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(detached.window_id()));
+    assert!(detached.update(cx, |_, window, cx| term.focus_handle(cx).is_focused(window)).unwrap());
+    let mut visual = VisualTestContext::from_window(detached.into(), cx);
+    assert!(visual.simulate_close());
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui::test]
+fn closing_the_requested_project_drops_text_and_releases_the_source(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-close-source", "rail-close-target"]);
+    let a = typing_probe(w[0], cx);
+    let b = typing_probe(w[1], cx);
+    w[0].update(cx, |wb, window, cx| wb.next_project(&NextProject, window, cx)).unwrap();
+    type_before_activation(w[0], "x", cx);
+    w[1].update(cx, |_, window, _| window.remove_window()).unwrap();
+    type_before_activation(w[0], "y", cx);
+    cx.run_until_parked();
+    assert_eq!(a.read_with(cx, |t, _| t.recorded_input().to_vec()), b"y");
+    assert!(b.read_with(cx, |t, _| t.recorded_input().is_empty()));
+}
+
+#[gpui::test]
+fn pending_steps_and_cancellation_are_local_to_their_window_group(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-set-a", "rail-set-b", "rail-set-c", "rail-set-d"]);
+    cx.update(|cx| {
+        rail_groups::join(w[2].window_id(), SET + 1, cx);
+        rail_groups::join(w[3].window_id(), SET + 1, cx);
+    });
+    let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
+    w[0].update(cx, |wb, window, cx| wb.switch_to_project(ids[1], window, cx)).unwrap();
+    w[2].update(cx, |wb, window, cx| wb.switch_to_project(ids[3], window, cx)).unwrap();
+    cx.update(|cx| {
+        assert_eq!(rail_switch::step_origin(ids[0], cx), ids[1]);
+        assert_eq!(rail_switch::step_origin(ids[2], cx), ids[3]);
+    });
+    w[0].update(cx, |wb, window, cx| wb.switch_to_project(ids[0], window, cx)).unwrap();
+    cx.update(|cx| {
+        assert_eq!(rail_switch::step_origin(ids[0], cx), ids[0]);
+        assert_eq!(rail_switch::step_origin(ids[2], cx), ids[3]);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shown_in_group(SET + 1, cx)), Some(ids[3]));
 }

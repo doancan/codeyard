@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-16
+
+### Changed
+
+- Tooltips no longer appear over terminal tabs or over folders and project names in **Projects**.
+- The latest round-trip time appears only when you hover over an SSH server in **Projects**.
+
+### Fixed
+
+- Repeated Next Project and Previous Project shortcuts now follow the last selection, even during a switch.
+- Switching projects keeps keystrokes out of the terminal you just left. Text follows the selected terminal
+  once it has focus. Enter and paste are ignored during the handoff.
+- Opening a project that needs attention also finds the calling terminal in another editor group or a separate window.
+- On macOS, keep the active project's terminal updating when the previous window still covers it during a switch.
+
 ## [0.16.3] - 2026-12-15
 
 ### Added
@@ -2490,6 +2505,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.16.4]: https://github.com/doancan/codeyard/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/doancan/codeyard/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/doancan/codeyard/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/doancan/codeyard/compare/v0.16.0...v0.16.1
