@@ -1,6 +1,6 @@
 use super::project_folders::Folders;
 use super::rail_menu::{RailCmd, RailItem, folder_choices, folder_menu, host_menu, mode_choices, more_menu, mute_choices, plus_menu, project_menu};
-use super::rail_view::{Drawn, RAIL_W, RightSlot, RowSign, right_slot, row_glyph, shown_lines, stripe_color, tooltip_text};
+use super::rail_view::{Drawn, RAIL_W, RightSlot, RowSign, project_description, right_slot, row_glyph, shown_lines, stripe_color};
 use super::*;
 use crate::picker::{Pick, PickerEvent};
 use crate::workbench::rail_notify::Mute;
@@ -237,21 +237,21 @@ fn the_close_button_wins_the_right_slot_on_hover() {
     assert_eq!(right_slot(&project(2, None, Status::Idle), false), RightSlot::None);
 }
 
-/// No row shows a clock: whatever runs or waits, the right slot is the twin hint (or nothing), and the tooltip says the status
+/// No row shows a clock: whatever runs or waits, the right slot is the twin hint (or nothing), and the description says the status
 /// alone.
 #[test]
 fn no_row_shows_how_long_its_project_has_run_or_waited() {
     let with = |status| Project { twin: Some("main".into()), ..project(1, None, status) };
     for status in [Status::Running, Status::Attention, Status::Idle, Status::Done, Status::Failed, Status::Limit] {
         assert_eq!(right_slot(&with(status), false), RightSlot::Twin("main".into()), "{status:?}");
-        assert_eq!(tooltip_text(&with(status), "n", None).lines().nth(1), Some(&*status.label().to_string()), "{status:?}");
+        assert_eq!(project_description(&with(status), "n", None).lines().nth(1), Some(&*status.label().to_string()), "{status:?}");
     }
 }
 
-/// The tooltip, in its order: name, status, branch and changes, path and host, what the program said (never the
+/// The accessible description, in its order: name, status, branch and changes, path and host, what the program said (never the
 /// terminal's text), the notification state, a shortcut.
 #[test]
-fn the_tooltip_says_the_rest_in_order() {
+fn the_project_description_says_the_rest_in_order() {
     let p = Project {
         branch: Some("main".into()),
         changes: 3,
@@ -259,7 +259,7 @@ fn the_tooltip_says_the_rest_in_order() {
         key: Some((Some("box".into()), "/srv/api".into())),
         ..project(1, Some("box"), Status::Attention)
     };
-    let tip = tooltip_text(&p, "Notifications: always", Some("⌥⌘A: next project that needs you"));
+    let tip = project_description(&p, "Notifications: always", Some("⌥⌘A: next project that needs you"));
     let lines: Vec<&str> = tip.lines().collect();
     assert_eq!(
         lines,
@@ -274,11 +274,11 @@ fn the_tooltip_says_the_rest_in_order() {
         ]
     );
     let lost = Project { link: Some(Link::Lost("timeout".into())), ..project(2, Some("box"), Status::Failed) };
-    assert_eq!(tooltip_text(&lost, "n", None).lines().nth(1), Some(&*tf("Not connected: {}", &[&"timeout"])));
+    assert_eq!(project_description(&lost, "n", None).lines().nth(1), Some(&*tf("Not connected: {}", &[&"timeout"])));
     // A lost connection's own words already say so: not "Not connected: Connection lost: …".
     let why = tf("Connection lost: {}", &[&"broken pipe"]);
     let dropped = Project { link: Some(Link::Lost(why.clone())), ..project(3, Some("box"), Status::Failed) };
-    assert_eq!(tooltip_text(&dropped, "n", None).lines().nth(1), Some(why.as_str()));
+    assert_eq!(project_description(&dropped, "n", None).lines().nth(1), Some(why.as_str()));
 }
 
 #[test]
@@ -2214,7 +2214,7 @@ fn a_lost_connection_is_not_prefixed_twice() {
     let why = tf("Connection lost: {}", &[&"broken pipe"]);
     let _tr = crate::i18n::LangGuard::set("tr");
     let p = Project { link: Some(Link::Lost(why.clone())), ..project(1, Some("box"), Status::Failed) };
-    let tip = tooltip_text(&p, "", None);
+    let tip = project_description(&p, "", None);
     assert_eq!(tip.lines().nth(1), Some(why.as_str()), "{tip}");
 }
 
@@ -2436,9 +2436,10 @@ fn host_appearance_keeps_the_alias_and_reports_live_connections() {
     assert_eq!(details.label, "Production");
     assert_eq!(details.stripe, p.info, "the configured host colour also marks the whole group");
     assert!(details.description.contains("build"));
-    assert_eq!(details.latency.as_deref(), Some("23 ms"));
+    assert!(details.description.ends_with(" · 23 ms"));
+    assert!(super::rail_view::header_tip(&details.description, false, false).contains("23 ms"));
     assert_eq!(details.status, p.success);
-    assert_eq!(summary(&[&lost]).latency, None);
+    assert!(!summary(&[&lost]).description.contains(" ms"));
     assert_eq!(summary(&[&lost]).status, p.danger);
     assert_eq!(summary(&[&connecting]).status, p.warning);
     assert_eq!(summary(&[&lost, &live]).status, p.warning);

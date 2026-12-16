@@ -132,7 +132,6 @@ impl Workbench {
 pub(super) struct HostSummary {
     pub label: String,
     pub description: String,
-    pub latency: Option<String>,
     pub status: u32,
     pub tint: u32,
     pub stripe: u32,
@@ -169,5 +168,5 @@ pub(super) fn host_summary(alias: &str, members: &[&Project], folders: &Folders,
     } else {
         tint
     };
-    HostSummary { label, description, latency, status, tint, stripe }
+    HostSummary { label, description, status, tint, stripe }
 }

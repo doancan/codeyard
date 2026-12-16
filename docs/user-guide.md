@@ -2349,7 +2349,7 @@ both halves of a split:
   answer) leaves a yellow dot, and the Terminal tab counts such terminals while they are out of sight. A message it sent
   shows as a notice. When the Codeyard window is in the background its taskbar button flashes (Windows). Turn the notice
   and the flashing off with `terminal.notifications`; the yellow dot and the project's bell still show.
-- Hover a tab for its folder and what it runs. Double-click renames it, middle-click closes it, right-click opens the
+- Double-click a terminal tab to rename it, middle-click to close it or right-click to open the
   terminal menu (Split, Move into Editor Area, Rename, Change Color, Kill and the rest).
 - Drag a tab to reorder the strip (a line shows where it lands), or use **Terminal: Move Terminal Left / Right**.
 - Tabs never shrink below a readable width. When they do not fit, the strip scrolls sideways (wheel or trackpad), the tab
@@ -2445,8 +2445,8 @@ another window's list is not shown. A new project whose SSH connection fails, or
 a folder, closes again and the project you came from is back.
 
 - **Choose a view.** Open *…* in the Projects header. *Detailed View* shows Git information under the name when
-  available. *Compact View* keeps each project on one line. In *Icons Only*, hover over a project to see its name,
-  path and Git status, click to switch or right-click for actions. The arrow in the header switches between icons
+  available. *Compact View* keeps each project on one line. In *Icons Only*, click a project icon to switch
+  or right-click for actions. The arrow in the header switches between icons
   and your previous view at the width you chose. Codeyard remembers the view across windows and restarts.
 - **Identify projects.** A coloured line on the left connects an SSH host with its projects. Right-click the host and
   choose *Customize* to change its colour. The current project uses the theme's selection background.
@@ -2465,9 +2465,8 @@ a folder, closes again and the project you came from is back.
   comes over it or a row is dragged over it. On a narrow list the name keeps its room and what follows it is cut first.
 - At the right of a row: the `×` that closes the project under the pointer; a crossed-out bell for a project whose calls are
   muted; for two projects of a group with the same name, their branch when the branches differ, else their parent folder.
-- The tooltip has the name, the status, the branch and the number of changes, the path and host, what the program
-  said when it called for you (never the terminal's text), whether its calls notify you out of sight, and the shortcut to the
-  next project that waits.
+- Screen readers can read project details from *More Actions…*, including the path, host, Git status and
+  notification settings.
 - When a project waits for you, a bell with the count appears in the title bar, list open or not; a click goes there. Out of
   sight, a change (it waits, hit a limit, failed or finished) gets a notice with *Open Project*, and on macOS a banner in
   Notification Center (a click opens the project). `terminal.systemNotifications` says when banners show: `whenInactive` (the

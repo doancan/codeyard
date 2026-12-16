@@ -1,4 +1,4 @@
-//! Tests for the terminal strip: launch menu, tab labels, overflow and tooltips.
+//! Tests for the terminal strip, launch menu, tab labels, overflow and accessible descriptions.
 
 use super::*;
 
@@ -121,8 +121,8 @@ fn a_row_shows_what_its_terminal_is_doing() {
         Some(Urgency::Waiting),
         "an agent asking for the user shows the waiting dot, not the running one"
     );
-    assert_eq!(row(Activity::Running("$ make".into()), None).tooltip(), "zsh\n/srv/app\nRunning: $ make");
-    assert_eq!(row(Activity::Failed(2), None).tooltip(), "zsh\n/srv/app\nThe last command exited with code 2");
+    assert_eq!(row(Activity::Running("$ make".into()), None).accessible_description(), "zsh\n/srv/app\nRunning: $ make");
+    assert_eq!(row(Activity::Failed(2), None).accessible_description(), "zsh\n/srv/app\nThe last command exited with code 2");
     let gone = TermRow { exited: true, ..row(Activity::Idle, None) };
-    assert_eq!(gone.tooltip(), "zsh\n/srv/app\nThe shell has exited", "a closed shell says so, not only by its colour");
+    assert_eq!(gone.accessible_description(), "zsh\n/srv/app\nThe shell has exited", "a closed shell says so, not only by its colour");
 }

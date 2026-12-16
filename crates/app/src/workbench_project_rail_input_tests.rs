@@ -666,19 +666,14 @@ fn the_pointer_never_shows_the_ring(cx: &mut TestAppContext) {
     assert!(!ring(cx), "a drag hides it");
 }
 
-/// A row's tooltip does not show over the list's menu: while a menu of the list is open, the rows give none (and without a
-/// menu, one does).
 #[gpui::test]
-fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
+fn project_rows_stay_free_of_tooltips_with_or_without_a_menu(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton};
     let (w, mut visual) = rail_open_on(cx, &["rail-tip-menu-a", "rail-tip-menu-b", "rail-tip-menu-c"]);
-    let tip = |row: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext| -> &'static str {
-        let id = row.window_id();
-        w[0].update(cx, |wb, window, cx| {
-            let project = wb.rail_projects(window, cx).into_iter().find(|p| p.id == id).expect("listed");
-            format!("tooltip:{}", super::rail_view::row_tip_for_test(&project, cx)).leak() as &'static str
-        })
-        .unwrap()
+    let controls = rail_controls(&mut visual);
+    let tip = |name: &str| -> &'static str {
+        let description = controls.iter().filter_map(|c| c.description.as_deref()).find(|s| s.starts_with(name) && s.contains('\n')).unwrap();
+        format!("tooltip:{description}").leak()
     };
     let row = row_at(&mut visual, w[1]);
     visual.simulate_mouse_move(row, None, Modifiers::none());
@@ -688,7 +683,7 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     assert!(w[0].read_with(cx, |wb, _| wb.menu.is_some()).unwrap(), "the menu is open");
     cx.executor().advance_clock(Duration::from_secs(3));
     visual.run_until_parked();
-    let over_menu = tip(w[1], cx);
+    let over_menu = tip("rail-tip-menu-b");
     assert_eq!(visual.debug_bounds(over_menu), None, "no tooltip over the menu");
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -696,8 +691,25 @@ fn no_row_tooltip_over_an_open_menu(cx: &mut TestAppContext) {
     visual.simulate_mouse_move(other, None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(3));
     visual.run_until_parked();
-    let shown = tip(w[2], cx);
-    assert!(visual.debug_bounds(shown).is_some(), "a row gives its tooltip without a menu");
+    assert!(visual.debug_bounds(tip("rail-tip-menu-c")).is_none(), "no project tooltip after closing the menu");
+}
+
+#[gpui::test]
+fn hovering_an_ssh_host_still_shows_connection_details(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let path = ui::local_path(&crate::qa_workbench_tests::fresh("rail-host-hover"));
+    let w = window_on(cx, "build", &path);
+    w.update(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx)).unwrap();
+    let mut visual = VisualTestContext::from_window(w.into(), cx);
+    visual.run_until_parked();
+    let header = visual.debug_bounds("rail-group-host-build").unwrap();
+    let controls = rail_controls(&mut visual);
+    let host = controls.iter().find(|c| c.expanded == Some(true) && c.label.contains("build")).unwrap();
+    let tip = format!("tooltip:{}", super::rail_view::header_tip(&host.label, false, false)).leak();
+    visual.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(3));
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(tip).is_some());
 }
 
 #[gpui::test]
@@ -875,7 +887,7 @@ fn search_pin_drop_and_reopen_in_the_project_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn branch_details_are_in_the_tip_and_the_label_not_in_the_row(cx: &mut TestAppContext) {
+fn branch_details_remain_accessible_in_one_line_rows(cx: &mut TestAppContext) {
     let (ws, mut v) = rail_open_on(cx, &["rail-git"]);
     let w = ws[0];
     w.update(cx, |wb, _, cx| {
@@ -887,8 +899,7 @@ fn branch_details_are_in_the_tip_and_the_label_not_in_the_row(cx: &mut TestAppCo
     v.run_until_parked();
     let controls = rail_controls(&mut v);
     assert!(controls.iter().any(|c| c.label.contains("feature/test") && c.label.contains("↓3 ↑2")));
-    let project = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
-    assert!(cx.update(|cx| super::rail_view::row_tip_for_test(&project, cx)).contains("feature/test"));
+    assert!(controls.iter().any(|c| c.description.as_deref().is_some_and(|d| d.contains("feature/test"))));
     let row: &'static str = format!("rail-row-{}", w.window_id().as_u64()).leak();
     assert_eq!(v.debug_bounds(row).unwrap().size.height, px(28.), "a branch does not make the row taller");
 }
