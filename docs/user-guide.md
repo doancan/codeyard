@@ -2428,8 +2428,10 @@ left it at the next start. Projects on this computer come first, then one group 
 projects it has (or a bell and how many wait for you) and folds the group with a click. Choose a project and the window shows it:
 its files, Git, editors and its own terminals, as you left them, in the same place, with the same side bar view and sizes; whether
 its panel is open or full size stays with each project. Nothing stops when you switch; the terminals of every project keep
-running. (Each project keeps a window of its own behind the scenes; the one you choose draws behind the one you leave before it
-comes forward.) A project opened from a window (its list's *+*, *Open Folder…*, the `codeyard` command, a recent project)
+running. The previous project's window steps back when the selected window takes the keyboard. During the switch, Codeyard
+holds typed text for the selected terminal and sends it only if that same terminal gets focus. Changing your selection
+discards the held text. Wait for the new terminal to take focus before pressing Enter or pasting.
+A project opened from a window (its list's *+*, *Open Folder…*, the `codeyard` command, a recent project)
 joins that window's list and takes the same place too.
 
 Each window has a list of its own. *Shift+Cmd+N* (*New Window*), the Dock's *Open Folder in New Window…* and Remote Explorer's *Connect in New
@@ -2474,7 +2476,7 @@ a folder, closes again and the project you came from is back.
   terminal's text, since banners can show on the lock screen. Going to a project removes its banners from Notification Center.
   The Dock icon counts the projects that wait and bounces once when one more starts while Codeyard is in the background.
   `terminal.notificationSound` (off by default) gives banners a sound, or plays one when no banner shows.
-- Going to a project that waits opens its terminal panel on the terminal that asked.
+- Going to a project that waits brings the terminal that asked to the front, in its panel, editor group or separate window.
 - Groups of your own come above the host groups: *Projects: New Group…* makes one, *Projects: Move to Group…* puts the
   project in front in a group (or a new one, or back in its host's group with *Remove from Group*), *Projects: Rename
   Group…*, *Delete Group…* and *Move Group Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in

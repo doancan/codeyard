@@ -1048,7 +1048,7 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
                 }),
                 window_min_size: Some(size(px(480.), px(320.))),
                 // Windows: the UI Automation adapter must be attached before the window is first shown.
-                // A window that takes another's place is shown only once it is there and has drawn (no zoom from nowhere).
+                // Place a replacement at its final bounds before asking the platform to activate it.
                 show: show && !cfg!(windows) && !replaces,
                 focus: show && !replaces,
                 ..Default::default()
@@ -1061,20 +1061,19 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
         (NewWindow::Behind(group), _) => workbench::join_group(window.window_id(), group, cx),
         _ => {}
     }
+    #[cfg(any(target_os = "macos", windows))]
+    workbench::a11y::attach(window, cx);
     // Exactly where the window in front is (its bounds above are only close: the platform frame is exact), and that one hides.
     if let (true, Some(front_window), Some((_, Some(frame), false))) = (replaces, front_window, front_place) {
         front_window.update(cx, |wb, window, cx| wb.rail_give_back_keys(window, cx)).ok();
         window
-            .update(cx, |_, window, cx| {
-                window.place_window_at(frame);
-                workbench::bring_forward_when_drawn(window, Some(front_window.into()), cx);
+            .update(cx, |wb, window, cx| {
+                wb.begin_project_switch(front_window.into(), Some(frame), window, cx);
             })
             .ok();
     }
-    #[cfg(any(target_os = "macos", windows))]
-    workbench::a11y::attach(window, cx);
     // Background session members stay hidden. A replacement is activated by
-    // bring_forward_when_drawn after the accessibility adapter is attached.
+    // begin_project_switch after the accessibility adapter is attached.
     #[cfg(windows)]
     if show && !replaces {
         window.update(cx, |_, window, _| window.activate_window()).ok();

@@ -955,9 +955,7 @@ impl Workbench {
             .when(!current, |row| row.on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default()))
             // On the click, not the press, so a drag never switches.
             .on_click(cx.listener(move |this, _, window, cx| {
-                if id != window.window_handle().window_id() {
-                    this.switch_to_project(id, window, cx);
-                }
+                this.switch_to_project(id, window, cx);
             }))
     }
 }

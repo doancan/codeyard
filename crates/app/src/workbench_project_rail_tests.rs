@@ -45,7 +45,7 @@ fn the_rail_lists_every_project_and_walks_to_the_one_that_needs_you(cx: &mut Tes
             assert_eq!(projects.len(), 2, "both windows are listed");
             let other = projects.iter().find(|p| p.id == second_id).expect("the other window is read");
             assert_eq!(other.status, Status::Attention);
-            assert_eq!(other.urgent_tab, Some(0));
+            assert_eq!(other.urgent_terminal, Some(term.entity_id()));
             assert_eq!(projects[0].id, window.window_handle().window_id(), "in the order they were opened");
         })
         .unwrap();
@@ -138,11 +138,11 @@ fn a_terminal_moved_into_the_editor_area_that_rings_flags_its_project(cx: &mut T
     let id = second.window_id();
     let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
     assert_eq!(other.status, Status::Attention);
-    assert_eq!(other.urgent_tab, None, "not a tab of the panel");
+    assert_eq!(other.urgent_terminal, Some(term.entity_id()));
     let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
     assert!(notice.contains(&tf("{} needs you", &[&other.name])), "and it is said: {notice:?}");
     // Brought to the front of its group, it has been looked at: the project no longer waits.
-    second.update(cx, |wb, window, cx| wb.show_editor_terminal(term.clone(), window, cx)).unwrap();
+    first.update(cx, |wb, window, cx| wb.switch_to_project(id, window, cx)).unwrap();
     cx.run_until_parked();
     let other = first.update(cx, |wb, window, cx| wb.rail_projects(window, cx).into_iter().find(|p| p.id == id)).unwrap().expect("read");
     assert_ne!(other.status, Status::Attention);
@@ -165,7 +165,7 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         twin: None,
         folder: None,
         key: None,
-        urgent_tab: None,
+        urgent_terminal: None,
         limit: None,
         link: None,
     }
@@ -2058,17 +2058,27 @@ fn the_last_of_two_quick_switches_wins(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shown_project(cx)), Some(c.window_id()));
 }
 
-/// Only the last switch of a group may bring its window forward; a switch in another group's list cancels nothing.
 #[gpui::test]
-fn a_later_switch_of_the_group_supersedes_an_earlier_one(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        let first = begin_switch(1, cx);
-        let second = begin_switch(1, cx);
-        let elsewhere = begin_switch(2, cx);
-        assert!(!switch_is_current(1, first, cx), "superseded");
-        assert!(switch_is_current(1, second, cx));
-        assert!(switch_is_current(2, elsewhere, cx), "another group's switch stands");
-    });
+fn rapid_steps_start_at_the_requested_project_and_reverse_cancels(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-repeat-a", "rail-repeat-b", "rail-repeat-c"]);
+    let (a, c) = (w[0], w[2]);
+    a.update(cx, |wb, window, cx| {
+        wb.next_project(&NextProject, window, cx);
+        wb.next_project(&NextProject, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(c.window_id()));
+    c.update(cx, |wb, window, cx| {
+        wb.next_project(&NextProject, window, cx);
+        wb.previous_project(&PreviousProject, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(front(cx), Some(c.window_id()));
+    assert_eq!(cx.update(|cx| shown_project(cx)), Some(c.window_id()));
 }
 
 /// The list's focus ring reads at 3:1 or more in every built-in theme against the list and the rows it may touch (the theme's

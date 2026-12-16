@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Repeated Next Project and Previous Project shortcuts now follow the last selection, even during a switch.
+- Switching projects keeps keystrokes out of the terminal you just left. Text follows the selected terminal
+  once it has focus. Enter and paste are ignored during the handoff.
+- Opening a project that needs attention also finds the calling terminal in another editor group or a separate window.
+- On macOS, keep the active project's terminal updating when the previous window still covers it during a switch.
+
 ## [0.16.3] - 2026-12-15
 
 ### Added
