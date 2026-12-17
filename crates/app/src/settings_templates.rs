@@ -30,8 +30,6 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // everforest-dark, kanagawa-wave, high-contrast-dark, high-contrast-light,
   // user:<file name>
   "theme": "auto",
-  // Native database editor (user settings only).
-  "modules.database.enabled": true,
   // Optional HTML/CSS/JS preview. No server runs until explicitly started.
   "modules.webPreview.enabled": false,
   // Web Preview options (user settings only). A running preview restarts when changed.

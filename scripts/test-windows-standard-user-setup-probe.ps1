@@ -4,7 +4,7 @@
 param([Parameter(Mandatory)][string]$Manifest)
 
 $ErrorActionPreference = 'Stop'
-$payloadNames = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe', 'codeyard-database-driver.exe')
+$payloadNames = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe')
 $uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1F3B0E-5B7D-4E4F-9B52-7D2A8C0E1A41}_is1'
 $digestPattern = '\A[0-9a-f]{64}\z'
 
@@ -66,7 +66,7 @@ function Get-StandardUserLocalAppData([string]$Sid) {
     try {
         $principal = [Security.Principal.WindowsPrincipal]::new($identity)
         $groups = @($identity.Groups | ForEach-Object Value)
-        $accountPattern = '\A' + [regex]::Escape([Environment]::MachineName) + '\\cydb[0-9a-f]{16}\z'
+        $accountPattern = '\A' + [regex]::Escape([Environment]::MachineName) + '\\cysu[0-9a-f]{16}\z'
         if ($identity.User.Value -cne $Sid -or $identity.Name -notmatch $accountPattern -or
             $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
             'S-1-5-32-544' -in $groups -or 'S-1-5-32-545' -notin $groups) { throw 'Expected the disposable standard user.' }
@@ -210,12 +210,10 @@ try {
                 $payload[$name] = [IO.File]::OpenRead($file)
                 if ((Get-StreamDigest $payload[$name]) -cne $fixture.Payload[$name]) { throw 'Installed bytes differ from the signed ZIP payload.' }
             }
-            $stage = 'installed executable and companion'
+            $stage = 'installed executable'
             $app = Join-Path $installed 'Codeyard.exe'
             $version = Invoke-SetupProbeProcess $app @('--version') $scratch 15000
             if ($version.Stderr -cne '' -or $version.Stdout -cnotin @("codeyard $($fixture.Version)`n", "codeyard $($fixture.Version)`r`n")) { throw 'Unexpected installed application version.' }
-            $companion = Invoke-SetupProbeProcess $app @('--check-database-driver') $scratch 15000
-            if ($companion.Stdout -cne '' -or $companion.Stderr -cne '') { throw 'Unexpected installed companion output.' }
         } finally {
             foreach ($file in $payload.Values) { $file.Dispose() }
         }

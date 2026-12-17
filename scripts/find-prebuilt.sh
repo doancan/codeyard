@@ -4,8 +4,8 @@
 # nearly always finished sooner than a new build would be. "The same sources" is the same git tree, whatever the commit: the
 # merge of develop into main has the tree of develop's last commit. For signed candidates, --exact-revision accepts only
 # builds of HEAD because the application embeds the build commit. Successful runs without all live release artifacts are skipped.
-# --signed accepts only a signed rehearsal: a run that signed and notarized the macOS files and kept every piece of release
-# evidence, so a tag can publish its files without building or verifying anything again.
+# --signed accepts only a signed rehearsal: a run that signed and notarized the macOS files and kept every release
+# artifact, so a tag can publish its files without building or verifying anything again.
 #   scripts/find-prebuilt.sh [--exact-revision] [--signed] [--wait-minutes N]
 # Exit status 3: a build of these sources exists but its full CI run failed (the release must stop).
 # Needs `gh` signed in (GH_TOKEN), `jq`, and the recent history of develop (`git fetch --depth 100 origin develop`): the head of a
@@ -36,10 +36,9 @@ if [ "$exact_revision" = true ]; then list_args+=(--event push); fi
 
 required_artifacts='["prebuilt-macos", "agents-linux", "agents-macos", "release-windows"]'
 if [ "$signed" = true ]; then
-  # What publishing takes from the rehearsal: the signed and notarized macOS files, the agents, the Windows packages,
-  # the release notes and every verification report the release binds to the archives.
-  required_artifacts='["release-macos", "release-ssh-agents", "release-windows", "release-notes", "macos-database-verification",
-    "macos-machine-audit-verification", "macos-database-upgrade-verification", "sqlserver-database-verification"]'
+  # What publishing takes from the rehearsal: the signed and notarized macOS files, the agents, the Windows packages and
+  # the release notes.
+  required_artifacts='["release-macos", "release-ssh-agents", "release-windows", "release-notes"]'
 fi
 
 has_release_artifacts() {

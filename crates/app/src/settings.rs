@@ -44,8 +44,6 @@ pub enum AutoSave {
 pub struct Settings {
     /// Optional Docker / Dev Container module; user settings only.
     pub docker_enabled: bool,
-    /// Native Database Manager; user settings only.
-    pub database_enabled: bool,
     /// Optional static web preview server; user settings only.
     pub web_preview_enabled: bool,
     pub web_preview: crate::web_preview_config::Config,
@@ -344,7 +342,6 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             docker_enabled: false,
-            database_enabled: true,
             web_preview_enabled: false,
             web_preview: crate::web_preview_config::Config::default(),
             theme: "auto".into(),
@@ -1056,9 +1053,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("modules.containers.enabled") {
         s.docker_enabled = v;
     }
-    if let Some(v) = r.bool("modules.database.enabled") {
-        s.database_enabled = v;
-    }
     if let Some(v) = r.bool("lsp.enabled") {
         s.lsp_enabled = v;
     }
@@ -1221,7 +1215,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "window.startup",
         "lsp.enabled",
         "modules.containers.enabled",
-        "modules.database.enabled",
         "modules.webPreview.enabled",
         "webPreview.port",
         "webPreview.host",

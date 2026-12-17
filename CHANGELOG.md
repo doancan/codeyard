@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Selecting another tab or opening a preview clears the previous file's error. A late read error can no longer cover the new tab.
 
+### Removed
+
+- Database Manager (SQLite, PostgreSQL, MySQL, MariaDB and SQL Server), its database companion, scheduled database
+  backups and the `modules.database.enabled` setting. It continues as a separate application.
+
 ## [0.16.4] - 2026-12-16
 
 ### Changed

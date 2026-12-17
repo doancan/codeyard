@@ -76,15 +76,6 @@ impl Workbench {
             Command::action("Search: Structural Search…", crate::search::StructuralSearch),
             Command::action("Search: Structural Replace…", crate::search::StructuralReplace),
             Command::action("View: Switch Editor…", SwitchEditor),
-            Command::action("Database Manager", OpenDatabaseManager),
-            Command::action("Database: Cancel Running Query", database_keys::CancelDatabaseWork),
-            Command::action("Database: Refresh Data", database_keys::RefreshDatabaseData),
-            Command::action("Database: Refresh Schema", database_keys::RefreshDatabaseSchema),
-            Command::action("Database: Search Rows…", database_keys::SearchDatabaseRows),
-            Command::action("Database: Filter Rows…", database_keys::FilterDatabaseRows),
-            Command::action("Database: Clear Filters", database_keys::ClearDatabaseFilters),
-            Command::action("Database: Copy Selected Rows", database_keys::CopyDatabaseRows),
-            Command::action("Database: Copy Selected Rows As…", database_keys::CopyDatabaseRowsAs),
             Command::action("View: Toggle Zen Mode", ToggleZenMode),
             Command::action("View: Toggle Projects", ToggleProjectRail),
             Command::action("Projects: Next Project", NextProject),
@@ -641,9 +632,6 @@ impl Workbench {
         let mut commands = self.commands();
         if !cx.global::<Settings>().docker_enabled {
             commands.retain(|c| !docker_glue::is_command(&c.label));
-        }
-        if !cx.global::<Settings>().database_enabled {
-            commands.retain(|c| c.label != "Database Manager");
         }
         if !cx.global::<Settings>().web_preview_enabled {
             commands.retain(|c| !c.label.starts_with("Web Preview:"));

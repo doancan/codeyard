@@ -302,31 +302,23 @@ impl Workbench {
         };
         let d = &h.decl;
         let sidebar = d.location == ViewLocation::Sidebar;
-        let show_identity = d.shows_identity_header();
         let title_menu = self.ext_view_title_menu(id, p, cx);
-        let header =
-            (show_identity || title_menu.is_some()).then(|| {
-                div()
-                    .h(px(layout::VIEW_HEADER_H))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE[2]))
-                    .px(px(theme::SPACE[6]))
-                    .text_size(px(text::XXS.0))
-                    .text_color(c(p.text_muted))
-                    .children(show_identity.then(|| {
-                        div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(if sidebar {
-                            crate::i18n::heading(&d.title)
-                        } else {
-                            d.title.clone()
-                        })
-                    }))
-                    .children(show_identity.then(|| {
-                        div().flex_none().debug_selector(move || format!("ext-view-publisher-{tag}")).child(crate::i18n::tf("by {}", &[&d.publisher()]))
-                    }))
-                    .children(title_menu)
-            });
+        let header = div()
+            .h(px(layout::VIEW_HEADER_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE[2]))
+            .px(px(theme::SPACE[6]))
+            .text_size(px(text::XXS.0))
+            .text_color(c(p.text_muted))
+            .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(if sidebar {
+                crate::i18n::heading(&d.title)
+            } else {
+                d.title.clone()
+            }))
+            .child(div().flex_none().debug_selector(move || format!("ext-view-publisher-{tag}")).child(crate::i18n::tf("by {}", &[&d.publisher()])))
+            .children(title_menu);
         let draw = Draw { id, tag, h, p: *p };
         let body: AnyElement = match (&h.error, &h.tree) {
             (Some(e), _) => {
@@ -409,7 +401,7 @@ impl Workbench {
                     }
                 }
             }))
-            .children(header)
+            .child(header)
             .child(body)
             .into_any_element()
     }

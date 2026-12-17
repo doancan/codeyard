@@ -203,27 +203,16 @@ impl Row {
     }
 }
 
-struct PinnedItems {
-    source: usize,
-    count: usize,
-    no_matches: SharedString,
-}
-
 pub struct Picker {
     sources: Vec<Source>,
     /// Description above the query box (e.g. ssh's prompt).
     message: Option<SharedString>,
     query_message: Option<SharedString>,
     stacked_details: bool,
-    action_groups: Option<[usize; 4]>,
     /// Extra search text per source (in item order): checked if the label doesn't match (e.g. the English name of a translated command).
     aliases: std::collections::HashMap<usize, Vec<SharedString>>,
-    /// Leading actions in one list source that stay available while searching.
-    pinned_items: Option<PinnedItems>,
     dir_recents: Option<DirRecents>,
     browser: Option<Box<dirs::Browser>>,
-    catalog_lookup: Option<SharedString>,
-    query_revision: u64,
     placeholder: SharedString,
     query: String,
     /// UTF-8 boundaries. `anchor` stays fixed while Shift extends the query selection.
@@ -268,13 +257,9 @@ impl Picker {
             message: None,
             query_message: None,
             stacked_details: false,
-            action_groups: None,
             aliases: std::collections::HashMap::new(),
-            pinned_items: None,
             dir_recents: None,
             browser: None,
-            catalog_lookup: None,
-            query_revision: 0,
             placeholder: placeholder.to_string().into(),
             query: query.to_string(),
             cursor: query.len(),
@@ -305,27 +290,11 @@ impl Picker {
         self
     }
 
-    /// Replace the message under the input, e.g. to say why the typed value was not accepted.
-    pub fn set_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.message = Some(message.into());
-        cx.notify();
-    }
-
     /// Recent folders above a folder input's list, the cursor on the first of them (`DirRecents`).
     pub fn with_dir_recents(mut self, recents: DirRecents) -> Self {
         self.dir_recents = Some(recents);
         self.refilter();
         self
-    }
-
-    /// Present related actions as a compact menu with keyboard typeahead.
-    pub(crate) fn with_action_menu(mut self, groups: [usize; 4]) -> Self {
-        self.action_groups = Some(groups);
-        self
-    }
-
-    pub(crate) fn is_action_menu(&self) -> bool {
-        self.action_groups.is_some()
     }
 
     /// Use a second line for status or metadata that needs the row's full width.
@@ -349,35 +318,9 @@ impl Picker {
         self
     }
 
-    /// Offer a catalog lookup alongside the matches in a partial object list.
-    pub fn with_catalog_lookup(mut self, label: &str) -> Self {
-        self.catalog_lookup = Some(label.to_owned().into());
-        self
-    }
-
     pub fn set_query_message(&mut self, message: &str, cx: &mut Context<Self>) {
         self.query_message = Some(message.to_owned().into());
         cx.notify();
-    }
-
-    /// Keep the first `count` items of a list source above its filtered matches.
-    pub fn with_pinned_items(mut self, source: usize, count: usize, no_matches: &str) -> Self {
-        let initial = if self.query.is_empty() { self.rows.get(self.selected).and_then(|row| row.pick) } else { None };
-        self.pinned_items = Some(PinnedItems { source, count, no_matches: no_matches.to_owned().into() });
-        self.refilter();
-        if let Some(initial) = initial.and_then(|pick| self.rows.iter().position(|row| row.pick == Some(pick))) {
-            self.selected = initial;
-        }
-        self.scroll.scroll_to_item(self.selected, ScrollStrategy::Center);
-        self
-    }
-
-    /// Original item indices for this source in the displayed order, including scrolled rows.
-    pub fn visible_items(&self, source: usize) -> impl Iterator<Item = usize> + '_ {
-        self.rows.iter().filter_map(move |row| match row.pick {
-            Some(Pick::Item { source: row_source, index }) if row_source == source => Some(index),
-            _ => None,
-        })
     }
 
     fn masked(&self) -> bool {
@@ -497,10 +440,6 @@ impl Picker {
         self.rows.iter().map(|r| r.detail.as_ref().map_or(String::new(), |d| d.to_string())).collect()
     }
 
-    pub fn query_revision(&self) -> u64 {
-        self.query_revision
-    }
-
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -596,12 +535,9 @@ impl Picker {
         match &self.sources[si] {
             Source::List { items, .. } => {
                 let alias = self.aliases.get(&si);
-                let pin = self.pinned_items.as_ref().filter(|pin| pin.source == si);
-                let pinned = pin.map_or(0, |pin| pin.count.min(items.len()));
                 let mut scored: Vec<(i32, usize, Vec<usize>)> = items
                     .iter()
                     .enumerate()
-                    .skip(pinned)
                     .filter_map(|(i, it)| match fuzzy::score(&q, &it.label) {
                         Some((s, hits)) => Some((s, i, hits)),
                         None => alias.and_then(|a| a.get(i)).and_then(|a| fuzzy::score(&q, a)).map(|(s, _)| (s, i, Vec::new())),
@@ -610,9 +546,8 @@ impl Picker {
                 if !q.is_empty() {
                     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
                 }
-                self.rows = (0..pinned)
-                    .map(|i| (0, i, Vec::new()))
-                    .chain(scored)
+                self.rows = scored
+                    .into_iter()
                     .map(|(_, i, hits)| Row {
                         pick: Some(Pick::Item { source: si, index: i }),
                         label: items[i].label.clone(),
@@ -624,41 +559,6 @@ impl Picker {
                         tag: None,
                     })
                     .collect();
-                if let Some(label) = &self.catalog_lookup
-                    && !q.is_empty()
-                    && !items.iter().any(|item| item.label.as_ref() == q)
-                {
-                    self.rows.insert(
-                        0,
-                        Row {
-                            pick: Some(Pick::Input),
-                            label: label.clone(),
-                            detail: Some(q.clone().into()),
-                            hits: Vec::new(),
-                            file: false,
-                            keys: None,
-                            heading: false,
-                            tag: None,
-                        },
-                    );
-                }
-                if !q.is_empty()
-                    && let Some(pin) = pin
-                {
-                    self.selected = pinned;
-                    if self.rows.len() == pinned {
-                        self.rows.push(Row {
-                            pick: None,
-                            label: pin.no_matches.clone(),
-                            detail: None,
-                            hits: Vec::new(),
-                            file: false,
-                            keys: None,
-                            heading: false,
-                            tag: None,
-                        });
-                    }
-                }
             }
             Source::Paths { paths, folded, .. } => {
                 let (paths, folded) = (paths.clone(), folded.clone());
@@ -925,7 +825,6 @@ impl Picker {
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
-        self.query_revision = self.query_revision.wrapping_add(1);
         self.query_message = None;
         self.refilter();
         if let Some(q) = self.remote_query() {
@@ -1192,16 +1091,9 @@ impl Render for Picker {
         let entity = cx.entity();
         self.painted.begin(window);
         let focus = self.focus_handle.clone();
-        let action_menu = self.is_action_menu();
-        let max_rows = if self.browser.is_some() {
-            ((f32::from(window.viewport_size().height) - 265.) / ROW_H).floor().clamp(2., 12.) as usize
-        } else if action_menu {
-            ((f32::from(window.viewport_size().height) - 76.) / ROW_H).floor().clamp(1., 14.) as usize
-        } else {
-            MAX_ROWS
-        };
+        let max_rows =
+            if self.browser.is_some() { ((f32::from(window.viewport_size().height) - 265.) / ROW_H).floor().clamp(2., 12.) as usize } else { MAX_ROWS };
         let rows = self.rows.len().min(max_rows);
-        let show_query = !action_menu || !self.query.is_empty();
         let stacked = self.stacked_details;
         let row_height = if stacked { STACKED_ROW_H } else { ROW_H };
         let selected = self.selected;
@@ -1237,81 +1129,63 @@ impl Render for Picker {
             .max_w(px(layout::PALETTE_W))
             .flex()
             .flex_col()
-            .p(px(if action_menu { 5. } else { theme::SPACE[3] }))
+            .p(px(theme::SPACE[3]))
             .gap(px(theme::SPACE[2]))
             .bg(c(p.surface_raised))
             .border_1()
             .border_color(c(p.border))
-            .rounded(px(if action_menu { theme::radius::MD } else { theme::radius::LG }))
-            .shadow(vec![BoxShadow {
-                color: ca(0x000000, if action_menu { 0.24 } else { 0.45 }).into(),
-                offset: point(px(0.), px(if action_menu { 4. } else { 6. })),
-                blur_radius: px(if action_menu { 14. } else { 20. }),
-                spread_radius: px(0.),
-            }])
+            .rounded(px(theme::radius::LG))
+            .shadow(vec![BoxShadow { color: ca(0x000000, 0.45).into(), offset: point(px(0.), px(6.)), blur_radius: px(20.), spread_radius: px(0.) }])
             .text_size(px(text::SM.0))
             .when_some(self.query_message.clone().or_else(|| self.message.clone()), |d, m| {
                 d.child(div().px(px(theme::SPACE[2])).text_color(c(p.text)).whitespace_normal().child(m))
             })
             .children(self.directory_bar(&p, cx))
-            .when(!show_query, |menu| {
-                menu.child(
-                    canvas(|_, _, _| {}, {
-                        let focus = focus.clone();
-                        let entity = entity.clone();
-                        move |bounds, _, window, cx| window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx)
-                    })
-                    .absolute()
-                    .size_full(),
-                )
-            })
-            .when(show_query, |menu| {
-                menu.child(
-                    div()
-                        .relative()
-                        .h(px(32.))
-                        .px(px(theme::SPACE[3]))
-                        .flex()
-                        .items_center()
-                        .bg(c(p.bg))
-                        .border_1()
-                        .border_color(c(p.accent))
-                        .rounded(px(theme::radius::SM))
-                        .map(|d| {
-                            let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
-                            if self.query.is_empty() {
-                                // Cursor at the start, placeholder dimmed.
-                                d.child(caret).child(div().text_color(c(p.text_muted)).child(self.placeholder.clone()))
+            .child(
+                div()
+                    .relative()
+                    .h(px(32.))
+                    .px(px(theme::SPACE[3]))
+                    .flex()
+                    .items_center()
+                    .bg(c(p.bg))
+                    .border_1()
+                    .border_color(c(p.accent))
+                    .rounded(px(theme::radius::SM))
+                    .map(|d| {
+                        let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
+                        if self.query.is_empty() {
+                            // Cursor at the start, placeholder dimmed.
+                            d.child(caret).child(div().text_color(c(p.text_muted)).child(self.placeholder.clone()))
+                        } else {
+                            let selection = self.query_selection();
+                            let before = self.shown_part(0..selection.start);
+                            let after = self.shown_part(selection.end..self.query.len());
+                            let d = d.text_color(c(p.text)).child(before);
+                            if selection.is_empty() {
+                                d.child(caret).child(after)
                             } else {
-                                let selection = self.query_selection();
-                                let before = self.shown_part(0..selection.start);
-                                let after = self.shown_part(selection.end..self.query.len());
-                                let d = d.text_color(c(p.text)).child(before);
-                                if selection.is_empty() {
-                                    d.child(caret).child(after)
+                                let selected = div().bg(c(p.selection)).child(self.shown_part(selection.clone()));
+                                if self.cursor == selection.start {
+                                    d.child(caret).child(selected).child(after)
                                 } else {
-                                    let selected = div().bg(c(p.selection)).child(self.shown_part(selection.clone()));
-                                    if self.cursor == selection.start {
-                                        d.child(caret).child(selected).child(after)
-                                    } else {
-                                        d.child(selected).child(caret).child(after)
-                                    }
+                                    d.child(selected).child(caret).child(after)
                                 }
                             }
-                        })
-                        .child(self.painted.probe(PickFrame::Input))
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, cx| {
-                                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
-                                },
-                            )
-                            .absolute()
-                            .size_full(),
-                        ),
-                )
-            })
+                        }
+                    })
+                    .child(self.painted.probe(PickFrame::Input))
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, cx| {
+                                window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, entity), cx);
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            )
             .child(if self.rows.is_empty() {
                 div()
                     .px(px(theme::SPACE[4]))
@@ -1351,9 +1225,6 @@ impl Render for Picker {
                                     .gap(px(theme::SPACE[4]))
                                     .px(px(theme::SPACE[4]))
                                     .rounded(px(theme::radius::SM))
-                                    .when(this.query.is_empty() && ix > 0 && this.action_groups.is_some_and(|groups| groups.contains(&ix)), |item| {
-                                        item.border_t_1().border_color(c(p.border))
-                                    })
                                     .text_color(c(if row.pick.is_some() { p.text } else { p.text_muted }))
                                     .when(ix == selected, |d| d.bg(c(p.surface_active)))
                                     .hover(|d| d.bg(c(p.surface_hover)))
@@ -1379,12 +1250,8 @@ impl Render for Picker {
                                 let item = if stacked {
                                     item.child(div().min_w_0().flex_1().flex().flex_col().child(label.truncate()).children(detail.map(gpui::Div::truncate)))
                                 } else {
-                                    if action_menu {
-                                        item.child(label.min_w_0().flex_1().truncate()).children(detail.map(|detail| detail.max_w(px(92.)).truncate()))
-                                    } else {
-                                        item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6)).truncate())
-                                            .children(detail.map(|detail| detail.min_w_0().flex_1().truncate()))
-                                    }
+                                    item.child(label.flex_none().max_w(px(layout::PALETTE_W * 0.6)).truncate())
+                                        .children(detail.map(|detail| detail.min_w_0().flex_1().truncate()))
                                 };
                                 let item = item.when_some(row.tag.clone(), |d, tag| {
                                     d.child(div().flex_1()).child(div().flex_none().text_size(px(text::XS.0)).text_color(c(p.text_muted)).child(tag))

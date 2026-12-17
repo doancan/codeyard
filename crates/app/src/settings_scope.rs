@@ -21,7 +21,6 @@ pub const RESTRICTED_KEYS: &[&str] = &[
 pub const USER_ONLY_KEYS: &[&str] = &[
     "window.stopRuntimeOnQuit",
     "modules.containers.enabled",
-    "modules.database.enabled",
     "modules.webPreview.enabled",
     "webPreview.port",
     "webPreview.host",

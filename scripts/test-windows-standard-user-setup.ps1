@@ -1,7 +1,6 @@
 #Requires -Version 7.2
 # Dot-source from the signed Windows package verifier.
-. (Join-Path $PSScriptRoot 'test-windows-machine-database-standard-user.ps1')
-. (Join-Path $PSScriptRoot 'test-windows-machine-database-install.ps1')
+. (Join-Path $PSScriptRoot 'test-windows-standard-user-fixture.ps1')
 . (Join-Path $PSScriptRoot 'verify-windows-authenticode.ps1')
 . (Join-Path $PSScriptRoot 'windows-package-version.ps1')
 
@@ -20,7 +19,7 @@ function Test-WindowsStandardUserSetup {
         throw 'The standard-user Setup fixture requires a verified installer digest and application version.'
     }
     $payload = [ordered]@{}
-    $names = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe', 'codeyard-database-driver.exe')
+    $names = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe')
     if ($PayloadSha256.Count -ne $names.Count) { throw 'The standard-user Setup fixture requires the exact verified portable payload.' }
     foreach ($name in $names) {
         if ($PayloadSha256.Keys -cnotcontains $name -or
@@ -33,7 +32,7 @@ function Test-WindowsStandardUserSetup {
     $sourceSetup = Get-CodeyardStandardUserFixturePath $Installer $false
     $sourceProbe = Get-CodeyardStandardUserFixturePath $script:CodeyardStandardUserSetupProbe $false
     $programData = Get-CodeyardStandardUserFixturePath ([Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)) $true
-    Initialize-WindowsMachineDatabaseNative
+    Initialize-WindowsFixtureFiles
     $stage = Join-Path $programData ('Codeyard-SetupProbe-' + [Guid]::NewGuid().ToString('N'))
     $ancestors = [Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]::new()
     $parents = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
@@ -50,7 +49,7 @@ function Test-WindowsStandardUserSetup {
         [Codeyard.Test.MachineFiles]::ReserveDirectory($stage)
         $stageHandle = [Codeyard.Test.MachineFiles]::Open($stage, $true, $false)
         $stageId = [Codeyard.Test.MachineFiles]::Identity($stageHandle)
-        Assert-WindowsMachineDatabaseAcl $stage
+        Assert-WindowsFixtureAcl $stage
         $user = New-CodeyardStandardUserFixture
 
         $manifest = [ordered]@{
@@ -72,7 +71,7 @@ function Test-WindowsStandardUserSetup {
         )) {
             $inputFile = $null
             try {
-                if ($entry.Source) { $inputFile = Open-WindowsMachineDatabaseInput $entry.Source }
+                if ($entry.Source) { $inputFile = Open-WindowsFixtureInput $entry.Source }
                 $output = [IO.FileSystemAclExtensions]::Create([IO.FileInfo]::new($entry.Path), [IO.FileMode]::CreateNew,
                     [Security.AccessControl.FileSystemRights]::WriteData, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $acl)
                 try {
@@ -90,7 +89,7 @@ function Test-WindowsStandardUserSetup {
                 } finally { $output.Dispose() }
             } finally { if ($inputFile) { $inputFile.Dispose() } }
         }
-        $null = Get-WindowsMachineDatabaseFile $setup 512MB $InstallerSha256
+        $null = Get-WindowsFixtureFile $setup 512MB $InstallerSha256
         Assert-WindowsAuthenticode -Path $setup -ExpectedPublisher $ExpectedPublisher
         $process = Start-CodeyardStandardUserFixtureProcess -Fixture $user -Executable (Join-Path $PSHOME 'pwsh.exe') `
             -Script $probe -Manifest $manifestPath -WorkingDirectory $stage
@@ -107,7 +106,7 @@ function Test-WindowsStandardUserSetup {
         } finally {
             try {
                 foreach ($file in $files) {
-                    Assert-WindowsMachineDatabaseAcl $file.Path
+                    Assert-WindowsFixtureAcl $file.Path
                     $handle = [Codeyard.Test.MachineFiles]::Open($file.Path, $false, $true)
                     try {
                         if ([Codeyard.Test.MachineFiles]::Identity($handle) -cne $file.Id) {
@@ -119,7 +118,7 @@ function Test-WindowsStandardUserSetup {
             } finally {
                 try {
                     if ($stageHandle) { $stageHandle.Dispose() }
-                    if ($stageId) { Remove-WindowsMachineDatabaseDirectory $stage $stageId }
+                    if ($stageId) { Remove-WindowsFixtureDirectory $stage $stageId }
                 } finally { foreach ($handle in $ancestors) { $handle.Dispose() } }
             }
         }

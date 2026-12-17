@@ -141,9 +141,6 @@ impl Workbench {
             }
             self.chrome.in_secondary.retain(|v| *v != view);
             self.chrome.panel = Some(view);
-            if self.database_page_active() {
-                self.chrome.database_explorer_open = view == Panel::Explorer;
-            }
         }
         self.place_views();
         self.save_views();

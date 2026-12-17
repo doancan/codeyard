@@ -135,7 +135,6 @@ fn beta_note() -> &'static str {
 /// Keys of the "Commonly Used" category.
 const COMMON: &[&str] = &[
     "modules.containers.enabled",
-    "modules.database.enabled",
     "modules.webPreview.enabled",
     "theme",
     "editor.fontSize",
@@ -292,7 +291,6 @@ pub fn source_note(key: &str, cx: &App) -> Option<&'static str> {
 fn row_title(key: &str) -> String {
     match key {
         "modules.containers.enabled" => crate::i18n::t("Container Environments").to_string(),
-        "modules.database.enabled" => crate::i18n::t("Database Manager").to_string(),
         "modules.webPreview.enabled" => crate::i18n::t("Web Preview").to_string(),
         _ => title_of(key),
     }

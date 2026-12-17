@@ -508,7 +508,6 @@ impl Workbench {
             .on_action(cx.listener(Self::data_decode))
             .on_action(cx.listener(Self::clone_repository))
             .on_action(cx.listener(Self::open_settings_page))
-            .on_action(cx.listener(|this, _: &OpenDatabaseManager, window, cx| this.open_database_manager(window, cx)))
             .on_action(cx.listener(Self::quick_open))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::go_to_line))

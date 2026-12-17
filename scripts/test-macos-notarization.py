@@ -55,67 +55,6 @@ if name == 'security':
     if args[0] == 'delete-keychain':
         pathlib.Path(args[-1]).unlink()
 '''
-RECOVERY_MOCK = r'''#!/usr/bin/env python3
-import argparse, hashlib, json, os, pathlib, subprocess, sys
-name = pathlib.Path(sys.argv[0]).name
-with open(os.environ['MOCK_EVENTS'], 'a') as events:
-    events.write(json.dumps(sys.argv) + '\n')
-if name == 'test-native-mysql-recovery.sh':
-    flavor, *command = sys.argv[1:]
-    assert flavor in ('mysql', 'mariadb')
-    assert pathlib.Path(os.environ['CODEYARD_TEST_MYSQL_BIN']).name == flavor
-    sys.exit(subprocess.run(command, env=dict(os.environ, MOCK_FIXTURE_FLAVOR=flavor)).returncode)
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-parser = argparse.ArgumentParser()
-if name == 'test-native-database-client-connection.py':
-    parser.add_argument('--fixture', required=True)
-    parser.add_argument('--output', type=pathlib.Path, required=True)
-    parser.add_argument('app', type=pathlib.Path)
-    args = parser.parse_args()
-    assert args.fixture == os.environ['MOCK_FIXTURE_FLAVOR']
-    driver_digest = digest(args.app.with_name('codeyard-database-driver'))
-    args.output.write_text(json.dumps(dict(version=1, flavor=args.fixture, protocol=32, app_sha256=digest(args.app),
-                                           driver_sha256=os.environ.get('MOCK_TLS_DRIVER_DIGEST', driver_digest),
-                                           verified=True, state_untouched=True,
-                                           rejected=['wrong_ca', 'wrong_server_name', 'wrong_password', 'wrong_private_key', 'missing_private_key'])))
-    sys.exit(0)
-
-if name == 'test-macos-sqlserver-connection-cancellation.py':
-    parser.add_argument('--app', type=pathlib.Path, required=True)
-    args = parser.parse_args()
-    print(json.dumps(dict(version=1, app_sha256=digest(args.app), driver_sha256=digest(args.app.with_name('codeyard-database-driver')), protocol=32,
-                          encrypted_prelogin=True, cancelled_without_login=True, retry_reached_server=True)))
-    sys.exit(0)
-
-parser.add_argument('--driver', type=pathlib.Path, required=True)
-if name == 'test-packaged-postgres-recovery.py':
-    parser.add_argument('--app', type=pathlib.Path, required=True)
-    parser.add_argument('--postgres-bin', type=pathlib.Path, required=True)
-    parser.add_argument('--exercise-cancellation', action='store_true', required=True)
-    args = parser.parse_args()
-    assert args.postgres_bin.name == 'postgres'
-    assert args.app.parent == args.driver.parent
-    print(json.dumps(dict(platform='posix', driver_sha256=digest(args.driver), protocol=32,
-                          cancellation=dict(signal='SIGTERM', outcome='unknown', private_empty_destination=True),
-                          client_tls=dict(verified=True, app_sha256=digest(args.app),
-                                          rejected=['missing_private_key', 'wrong_private_key', 'wrong_password',
-                                                    'wrong_ca', 'wrong_server_name']))))
-else:
-    assert name == 'test-packaged-mysql-recovery.py'
-    parser.add_argument('--output', type=pathlib.Path, required=True)
-    args = parser.parse_args()
-    verified = ['schema', 'rows', 'constraints', 'source_preserved', 'adjacent_preserved']
-    if not os.environ.get('MOCK_DROP_TEMPORAL'):
-        verified.insert(3, 'temporal_values')
-    args.output.write_text(json.dumps(dict(version=1, platform='darwin', flavor=os.environ['MOCK_FIXTURE_FLAVOR'],
-                                           driver_sha256=digest(args.driver), protocol=32, outcome='restored', restored_tables=2,
-                                           verified=verified,
-                                           rejected=['occupied', 'policy_denied', 'replay', 'truncated_archive'])))
-'''
-
 
 class NotarizationTests(unittest.TestCase):
     def setUp(self):
@@ -130,10 +69,9 @@ class NotarizationTests(unittest.TestCase):
             path.chmod(0o755)
         for folder in ['portable', 'Codeyard.app', 'runner-temp']:
             (self.root / folder).mkdir()
-        for name in ['codeyard', 'codeyard-database-driver']:
-            executable = self.root / 'portable' / name
-            executable.write_text(f'portable/{name}\n')
-            executable.chmod(0o755)
+        executable = self.root / 'portable' / 'codeyard'
+        executable.write_text('portable/codeyard\n')
+        executable.chmod(0o755)
         (self.root / 'Codeyard.dmg').touch()
         self.events = self.root / 'events.jsonl'
         self.witness = self.root / 'portable-notarization.json'
@@ -144,11 +82,8 @@ class NotarizationTests(unittest.TestCase):
         self.env.pop('MACOS_SIGNING_DIRECTORY', None)
 
     def expected_witness(self):
-        def digest(name):
-            return hashlib.sha256((self.root / 'portable' / name).read_bytes()).hexdigest()
-
         return dict(version=1, status='accepted', submission_id=SUBMISSION_ID,
-                    app_sha256=digest('codeyard'), driver_sha256=digest('codeyard-database-driver'))
+                    app_sha256=hashlib.sha256((self.root / 'portable' / 'codeyard').read_bytes()).hexdigest())
 
     def calls(self):
         return [json.loads(line) for line in self.events.read_text().splitlines()] if self.events.exists() else []
@@ -238,51 +173,24 @@ class NotarizationTests(unittest.TestCase):
 
         image = self.root / 'mounted-image'
         contents = image / 'Codeyard.app/Contents'
-        for path in [image / 'Licenses', contents / 'Resources/licenses', self.root / 'portable/licenses']:
-            fixture_file(path / 'database-driver-licenses.txt')
         for directory, version in ((contents / 'MacOS', dmg_version), (self.root / 'portable', portable_version)):
             fixture_file(directory / 'codeyard', executable=True,
                          content=f"#!/bin/sh\n# {directory.name}\nprintf '%s\\n' 'codeyard {version}'\n")
-            fixture_file(directory / 'codeyard-database-driver', executable=True,
-                         content=f'{directory.name}/codeyard-database-driver\n')
         if not self.witness.exists():
             self.witness.write_text(json.dumps(self.expected_witness()))
         if tamper_portable:
-            fixture_file(self.root / 'portable' / tamper_portable, executable=True, content='different signed build\n')
+            fixture_file(self.root / 'portable' / tamper_portable, executable=True,
+                         content=f"#!/bin/sh\n# different signed build\nprintf '%s\\n' 'codeyard {portable_version}'\n")
         with tarfile.open(self.root / 'portable.tar.gz', 'w:gz') as archive:
             archive.add(self.root / 'portable', arcname='codeyard-macos-arm64')
 
-        verifier = self.root / 'scripts/verify-macos-database-package.sh'
-        verifier.parent.mkdir()
-        verifier.write_bytes((SCRIPTS / verifier.name).read_bytes())
-        for path in ['extensions/database/scripts/verify-package.py', 'scripts/verify-database-background.py']:
-            stub = self.root / path
-            stub.parent.mkdir(parents=True, exist_ok=True)
-            stub.write_text('import json, os, sys\nwith open(os.environ["MOCK_EVENTS"], "a") as events:\n'
-                            '    events.write(json.dumps(sys.argv) + "\\n")\n')
-        for name in ['test-packaged-postgres-recovery.py', 'test-native-mysql-recovery.sh',
-                     'test-packaged-mysql-recovery.py', 'test-native-database-client-connection.py',
-                     'test-macos-sqlserver-connection-cancellation.py']:
-            fixture_file(verifier.with_name(name), executable=True, content=RECOVERY_MOCK)
-        validator = verifier.with_name('verify-database-release-evidence.py')
-        validator.write_bytes((SCRIPTS / validator.name).read_bytes())
         env = dict(self.env, MOCK_MOUNTED_IMAGE=str(image), NOTARIZE_RELEASE='true',
-                   CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION='0.13.3',
-                   CODEYARD_MACOS_PACKAGE_VERIFICATION_REPORT=str(self.root / 'package-verification.json'))
-        for engine, binaries in {
-            'postgres': ['initdb', 'pg_ctl'],
-            'mysql': ['mysqld', 'mysqldump', 'mysql'],
-            'mariadb': ['mariadbd', 'mariadb-dump', 'mariadb', 'mariadb-install-db'],
-        }.items():
-            directory = self.root / 'fixture-bins' / engine
-            for binary in binaries:
-                fixture_file(directory / binary, executable=True, content='#!/bin/sh\nexit 99\n')
-            env[f'CODEYARD_MACOS_PACKAGE_{engine.upper()}_BIN'] = str(directory)
+                   CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION='0.13.3')
         env.update(overrides)
-        return subprocess.run(['bash', str(verifier), 'Codeyard.dmg', 'portable.tar.gz'], cwd=self.root,
-                              env=env, capture_output=True, text=True)
+        return subprocess.run(['bash', str(SCRIPTS / 'verify-macos-package.sh'), 'Codeyard.dmg', 'portable.tar.gz'],
+                              cwd=self.root, env=env, capture_output=True, text=True)
 
-    def test_packaged_dmg_and_both_portable_binaries_must_match_apple_team(self):
+    def test_packaged_dmg_and_portable_binary_must_match_apple_team(self):
         result = self.verify_distribution()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
@@ -292,66 +200,25 @@ class NotarizationTests(unittest.TestCase):
         self.assertEqual(len(checks), 2)
         self.assertTrue(all(call[3].endswith('subject.OU] = "MOCKTEAM01"') for call in checks))
         self.assertEqual(checks[0][4], 'Codeyard.dmg')
-        self.assertTrue(checks[0][-1].endswith('Codeyard.app/Contents/MacOS/codeyard-database-driver'))
-        self.assertTrue(checks[1][-2].endswith('/codeyard-macos-arm64/codeyard'))
-        self.assertTrue(checks[1][-1].endswith('/codeyard-macos-arm64/codeyard-database-driver'))
-        recovery_runs = [i for i, call in enumerate(calls) if Path(call[0]).name.startswith('test-packaged-')]
-        self.assertEqual(len(recovery_runs), 6)
-        self.assertGreater(min(recovery_runs), calls.index(checks[1]))
-        client_checks = [call[1:3] for call in calls if Path(call[0]).name == 'test-native-database-client-connection.py']
-        self.assertEqual(client_checks, [['--fixture', 'mysql']] * 2 + [['--fixture', 'mariadb']] * 2)
-        report = json.loads((self.root / 'package-verification.json').read_bytes())
-        self.assertTrue(report['notarization_verified'])
-        self.assertEqual(report['portable']['notarization'], self.expected_witness())
-        self.assertNotIn('notarization', report['dmg'])
-        for archive in ('dmg', 'portable'):
-            recovery = report[archive]
-            digest = recovery['postgres_recovery']['driver_sha256']
-            for flavor in ('mysql', 'mariadb'):
-                self.assertEqual(recovery[f'{flavor}_recovery']['driver_sha256'], digest)
-                self.assertIn('temporal_values', recovery[f'{flavor}_recovery']['verified'])
-                self.assertEqual(recovery[f'{flavor}_client_tls']['driver_sha256'], digest)
-                self.assertEqual(recovery[f'{flavor}_client_tls']['app_sha256'],
-                                 recovery['postgres_recovery']['client_tls']['app_sha256'])
-        self.assertNotEqual(report['dmg']['postgres_recovery']['driver_sha256'], report['portable']['postgres_recovery']['driver_sha256'])
+        self.assertTrue(checks[0][-1].endswith('/volume/Codeyard.app'))
+        self.assertTrue(checks[1][-1].endswith('/codeyard-macos-arm64/codeyard'))
 
-    def test_package_report_rejects_vendor_recovery_without_temporal_values(self):
-        result = self.verify_distribution(MOCK_DROP_TEMPORAL='1')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('The live mysql result did not verify this packaged driver.', result.stderr)
-        self.assertFalse((self.root / 'package-verification.json').exists())
-
-    def test_package_report_rejects_a_different_vendor_client_tls_driver(self):
-        result = self.verify_distribution(MOCK_TLS_DRIVER_DIGEST='0' * 64)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('client TLS result did not verify driver_sha256', result.stderr)
-        self.assertFalse((self.root / 'package-verification.json').exists())
-
-    def test_missing_mariadb_binaries_fail_before_mounting_or_signing_checks(self):
-        result = self.verify_distribution(CODEYARD_MACOS_PACKAGE_MARIADB_BIN=str(self.root / 'missing-fixture'))
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn('The live MariaDB fixture requires', result.stderr)
-        self.assertEqual(self.calls(), [])
-        self.assertFalse((self.root / 'package-verification.json').exists())
-
-    def test_missing_dmg_ticket_fails_before_mounting_or_running_bundle(self):
+    def test_missing_dmg_ticket_fails_before_mounting(self):
         result = self.verify_distribution(MOCK_STAPLE_EXIT='1')
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(call[0] == 'hdiutil' or call[0].endswith('.py') for call in self.calls()))
+        self.assertFalse(any(call[0] == 'hdiutil' for call in self.calls()))
 
-    def test_wrong_portable_cli_signature_stops_before_running_portable_files(self):
+    def test_wrong_portable_cli_signature_stops_before_the_witness_check(self):
         result = self.verify_distribution(MOCK_REJECT_PACKED_CLI='1')
         self.assertNotEqual(result.returncode, 0)
-        executed = [call for call in self.calls() if call[0].endswith('.py')]
-        self.assertEqual(len(executed), 2)
-        self.assertTrue(all(any('/volume/Codeyard.app/' in arg for arg in call[1:]) for call in executed))
+        self.assertNotIn('notarization witness', result.stderr)
+        codesign = [call for call in self.calls() if call[0] == 'codesign']
+        self.assertTrue(codesign[-1][-1].endswith('/codeyard-macos-arm64/codeyard'))
 
-    def test_signed_packaging_rejects_another_notarized_driver(self):
-        result = self.verify_distribution(tamper_portable='codeyard-database-driver')
+    def test_signed_packaging_rejects_another_notarized_executable(self):
+        result = self.verify_distribution(tamper_portable='codeyard')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('notarization witness does not match', result.stderr)
-        self.assertFalse((self.root / 'package-verification.json').exists())
-        self.assertTrue(all(any('/volume/Codeyard.app/' in arg for arg in call[1:]) for call in self.calls() if call[0].endswith('.py')))
 
     def test_signed_packaging_requires_witness_before_mounting(self):
         result = self.verify_distribution(CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS='')
@@ -369,21 +236,17 @@ class NotarizationTests(unittest.TestCase):
         result = self.verify_distribution(dmg_version='0.13.2')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('DMG executable did not report the expected Codeyard version', result.stderr)
-        self.assertFalse((self.root / 'package-verification.json').exists())
 
     def test_signed_packaging_rejects_stale_portable_executable_with_matching_witness(self):
         result = self.verify_distribution(portable_version='0.13.2')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('portable executable did not report the expected Codeyard version', result.stderr)
-        self.assertFalse((self.root / 'package-verification.json').exists())
 
     def test_unsigned_packaging_needs_no_witness(self):
         result = self.verify_distribution(NOTARIZE_RELEASE='false', CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS='',
                                           CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION='')
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads((self.root / 'package-verification.json').read_bytes())
-        self.assertFalse(report['notarization_verified'])
-        self.assertNotIn('notarization', report['portable'])
+        self.assertFalse(any(call[0] == 'spctl' for call in self.calls()))
 
     def test_failed_credential_setup_still_removes_p12_and_can_be_cleaned(self):
         env = dict(self.env, MACOS_CERTIFICATE_P12=base64.b64encode(b'fake-p12').decode(),

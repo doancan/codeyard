@@ -233,7 +233,6 @@ secondary-n
 secondary-o
 secondary-p
 secondary-q
-secondary-r
 secondary-s
 secondary-shift-1
 secondary-shift-2
