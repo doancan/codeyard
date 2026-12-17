@@ -377,6 +377,55 @@ impl EditorView {
         self.after_edit(cx);
     }
 
+    /// Change the number under (or touching) each cursor, and on each line of a selection, by `tenths` tenths. One undo step;
+    /// nothing happens (and nothing is recorded) when no number is found.
+    fn step_numbers(&mut self, tenths: i64, cx: &mut Context<Self>) {
+        let mut parts: Vec<(Range<usize>, String)> = Vec::new();
+        for sel in self.buffer.selections() {
+            let last = self.buffer.char_to_line(sel.end);
+            // A selection ending at a line start does not include that line.
+            let last = if sel.end > sel.start && self.buffer.line_to_char(last) == sel.end { last - 1 } else { last };
+            for line in self.buffer.char_to_line(sel.start)..=last {
+                let from = self.buffer.line_to_char(line);
+                let touch = sel.start.max(from) - from..sel.end.min(from + self.buffer.line_len_chars(line)) - from;
+                let Some((range, text)) = crate::number_step::step_number(&self.buffer.line(line), touch, tenths) else { continue };
+                let range = from + range.start..from + range.end;
+                if parts.last().is_none_or(|(prev, _)| prev.end <= range.start) {
+                    parts.push((range, text));
+                }
+            }
+        }
+        if parts.is_empty() {
+            return;
+        }
+        self.buffer.apply_edits(parts);
+        self.after_edit(cx);
+    }
+
+    pub(super) fn increment_number(&mut self, _: &IncrementNumber, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_numbers(crate::number_step::STEP_ONE, cx);
+    }
+
+    pub(super) fn increment_number_by_tenth(&mut self, _: &IncrementNumberByTenth, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_numbers(crate::number_step::STEP_TENTH, cx);
+    }
+
+    pub(super) fn increment_number_by_ten(&mut self, _: &IncrementNumberByTen, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_numbers(crate::number_step::STEP_TEN, cx);
+    }
+
+    pub(super) fn decrement_number(&mut self, _: &DecrementNumber, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_numbers(-crate::number_step::STEP_ONE, cx);
+    }
+
+    pub(super) fn decrement_number_by_tenth(&mut self, _: &DecrementNumberByTenth, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_numbers(-crate::number_step::STEP_TENTH, cx);
+    }
+
+    pub(super) fn decrement_number_by_ten(&mut self, _: &DecrementNumberByTen, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_numbers(-crate::number_step::STEP_TEN, cx);
+    }
+
     pub(super) fn duplicate_selection(&mut self, _: &DuplicateSelection, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.duplicate_selection();
         self.after_edit(cx);
@@ -647,5 +696,18 @@ impl EditorView {
             "options": { "tabSize": self.indent_unit(), "insertSpaces": self.indent != "\t" },
         });
         self.apply_lsp_format("textDocument/onTypeFormatting", client, params, cx);
+    }
+}
+
+#[cfg(test)]
+impl EditorView {
+    /// Select the given character ranges (several: several cursors; empty ranges are plain cursors).
+    pub fn set_selections_for_test(&mut self, ranges: &[Range<usize>], cx: &mut Context<Self>) {
+        self.buffer.set_selections(ranges);
+        cx.notify();
+    }
+
+    pub fn cursors_for_test(&self) -> Vec<usize> {
+        self.buffer.cursors()
     }
 }

@@ -69,6 +69,8 @@ mod editor_keystroke_tests;
 mod editor_layout;
 mod editor_overlay;
 #[cfg(test)]
+mod editor_text_commands_tests;
+#[cfg(test)]
 mod editor_title_tests;
 mod editor_zoom;
 mod editorconfig;
@@ -251,6 +253,7 @@ mod web_preview_config;
 // --- structural ---
 mod agent_usage_snapshot;
 mod explorer_image_paste;
+mod number_step;
 mod shell_quote;
 #[cfg(test)]
 mod ssh_error_tests;

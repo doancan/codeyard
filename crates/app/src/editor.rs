@@ -180,6 +180,12 @@ actions!(
         InsertDate,
         InsertDateTime,
         InsertUuid,
+        IncrementNumber,
+        IncrementNumberByTenth,
+        IncrementNumberByTen,
+        DecrementNumber,
+        DecrementNumberByTenth,
+        DecrementNumberByTen,
     ]
 );
 

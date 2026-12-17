@@ -1038,6 +1038,9 @@ Editor: Collapse Blank Lines
 Editor: Convert Indentation to Spaces	
 Editor: Convert Indentation to Tabs	
 Editor: Copy Line Down	
+Editor: Decrement Number by 0.1	
+Editor: Decrement Number by 1	
+Editor: Decrement Number by 10	
 Editor: Delete All Right	
 Editor: Delete Duplicate Lines	
 Editor: Delete Line	
@@ -1062,6 +1065,9 @@ Editor: Go to Implementations
 Editor: Go to Type Definition	
 Editor: HTML Escape	
 Editor: HTML Unescape	
+Editor: Increment Number by 0.1	
+Editor: Increment Number by 1	
+Editor: Increment Number by 10	
 Editor: Insert Date	
 Editor: Insert Date and Time (UTC)	
 Editor: Insert UUID	
