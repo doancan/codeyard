@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Format only the lines you changed when you save. Set `editor.formatOnSaveMode` to `modifications` or
+  `modificationsIfAvailable`; the default `file` keeps formatting the whole file.
+- Typing `>` at the end of an opening tag adds the closing tag, and `</` completes the nearest open one, in HTML, XML, SVG,
+  Vue, Svelte, JSX and TSX. Turn it off with `editor.autoClosingTags`.
+- Centered Layout (View menu) centers the editor in a column of `workbench.editor.centeredLayoutWidth` while one editor group is open.
+- Emmet: Wrap with Abbreviation wraps each selection, or the current line, with an abbreviation such as `ul>li*`.
+- Help: Toggle Keystroke Display shows the shortcuts you press, for presentations and recordings. Passwords, secret prompts and
+  terminal typing are never shown. See `screencast.mode` and `screencast.duration`.
+
 ## [0.18.0] - 2026-12-17
 
 ### Changed
