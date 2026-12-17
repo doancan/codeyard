@@ -92,6 +92,12 @@ pub const DEFAULT_LIGHT: &str = "codeyard-light";
 
 /// Embedded themes: Midnight/Daylight from the design tokens + themes/*.json.
 pub fn builtin() -> Vec<Theme> {
+    // Only the embedded files are immutable. Each window extends its own list with user and extension themes.
+    static THEMES: std::sync::OnceLock<Vec<Theme>> = std::sync::OnceLock::new();
+    THEMES.get_or_init(load_builtin).clone()
+}
+
+fn load_builtin() -> Vec<Theme> {
     let mut out = vec![
         Theme { id: "midnight".into(), name: "Midnight".into(), dark: true, palette: guard_contrast(DARK), source: Source::Builtin },
         Theme { id: "daylight".into(), name: "Daylight".into(), dark: false, palette: guard_contrast(LIGHT), source: Source::Builtin },
@@ -465,6 +471,14 @@ mod tests {
         assert_eq!(parse_color("#102030", 0), Some(0x102030));
         assert!(parse_color("#10203080", 0x000000).is_some());
         assert_eq!(parse_color("fff", 0), None);
+    }
+
+    #[test]
+    fn modifying_one_windows_themes_does_not_change_another() {
+        let mut themes = builtin();
+        let original = themes[0].name.clone();
+        themes[0].name.clear();
+        assert_eq!(builtin()[0].name, original);
     }
 
     #[test]

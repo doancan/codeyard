@@ -1234,6 +1234,30 @@ fn only_printable_text_follows_the_same_terminal_on_activation(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn repeated_project_switches_keep_input_in_each_projects_selected_terminal(cx: &mut TestAppContext) {
+    let windows = projects_on(cx, &["typing-a", "typing-b", "typing-c"]);
+    let tabs: Vec<_> = windows.iter().map(|w| [typing_probe(*w, cx), typing_probe(*w, cx)]).collect();
+    let mut expected = vec![[Vec::new(), Vec::new()]; windows.len()];
+    for step in 0..30 {
+        let from = step % windows.len();
+        let to = (step + 1) % windows.len();
+        let tab = step % 2;
+        windows[to].update(cx, |wb, window, cx| wb.select_terminal(tab, window, cx)).unwrap();
+        windows[from].update(cx, |wb, window, cx| wb.next_project(&NextProject, window, cx)).unwrap();
+        type_before_activation(windows[from], "x", cx);
+        cx.run_until_parked();
+        assert_eq!(front(cx), Some(windows[to].window_id()));
+        type_before_activation(windows[to], "y", cx);
+        expected[to][tab].extend_from_slice(b"xy");
+    }
+    for (pair, wanted) in tabs.iter().zip(expected) {
+        for (terminal, bytes) in pair.iter().zip(wanted) {
+            assert_eq!(terminal.read_with(cx, |t, _| t.recorded_input().to_vec()), bytes);
+        }
+    }
+}
+
+#[gpui::test]
 fn superseded_and_refocused_switches_do_not_replay_text(cx: &mut TestAppContext) {
     let w = projects_on(cx, &["rail-skip-a", "rail-skip-b", "rail-skip-c"]);
     let probes: Vec<_> = w.iter().map(|w| typing_probe(*w, cx)).collect();
