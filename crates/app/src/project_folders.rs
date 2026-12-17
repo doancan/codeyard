@@ -361,8 +361,8 @@ impl Folders {
         }
     }
 
-    /// Drop `row` on `target` as `drop_spot` says; whether anything moved.
-    pub fn drop(&mut self, row: &Row, target: &Row, open: &[ProjectKey]) -> bool {
+    /// Recheck the live group on release. A project row has two edges, while headers use their default spot.
+    pub fn drop_at(&mut self, row: &Row, target: &Row, open: &[ProjectKey], edge: Option<Spot>) -> bool {
         let Some(spot) = self.drop_spot(row, target, open) else { return false };
         match (row, target) {
             (Row::Project(key), Row::Folder(id)) => self.put(key.clone(), Some(*id), open),
@@ -373,7 +373,8 @@ impl Folders {
                 if moved {
                     self.put(key.clone(), to, open);
                 }
-                // Its place among the projects shown next to it now: the target's, after it when it comes from above.
+                // Remove the source from the index calculation before inserting on the chosen edge.
+                let spot = edge.unwrap_or(spot);
                 let siblings = self.siblings(key, open);
                 let (Some(at), Some(on_at)) = (siblings.iter().position(|k| k == key), siblings.iter().position(|k| k == on)) else { return moved };
                 let to = if at < on_at { on_at - 1 } else { on_at } + usize::from(spot == Spot::After);
@@ -809,33 +810,33 @@ mod tests {
         assert_eq!(f.drop_spot(&p(&a), &p(&s), &open), None, "not into another host's group");
         assert_eq!(f.drop_spot(&p(&a), &Row::Host(Some("box".into())), &open), None);
         assert_eq!(f.drop_spot(&p(&a), &Row::Host(None), &open), None, "already in its host's group");
-        assert!(f.drop(&p(&c), &p(&a), &open));
+        assert!(f.drop_at(&p(&c), &p(&a), &open, None));
         assert_eq!(projects(&f.display_order(&open)), ["F", "F", "H:local", "/c", "/a", "/b", "H:ssh", "/srv"]);
-        assert!(f.drop(&p(&c), &p(&b), &open));
+        assert!(f.drop_at(&p(&c), &p(&b), &open, None));
         assert_eq!(projects(&f.display_order(&open))[3..6], ["/a", "/b", "/c"]);
         // Into a folder by its header, and from another host too (a folder may hold several).
         assert_eq!(f.drop_spot(&p(&b), &Row::Folder(work), &open), Some(Spot::Into));
-        assert!(f.drop(&p(&b), &Row::Folder(work), &open) && f.drop(&p(&s), &Row::Folder(work), &open));
+        assert!(f.drop_at(&p(&b), &Row::Folder(work), &open, None) && f.drop_at(&p(&s), &Row::Folder(work), &open, None));
         assert_eq!(f.folder(work).unwrap().members, [b.clone(), s.clone()]);
         assert_eq!(f.drop_spot(&p(&b), &Row::Folder(work), &open), None, "already in it");
         // Onto a member of another folder: into that folder, in its place.
-        assert!(f.drop(&p(&a), &p(&s), &open));
+        assert!(f.drop_at(&p(&a), &p(&s), &open, None));
         assert_eq!(f.folder(work).unwrap().members, [b.clone(), a.clone(), s.clone()]);
         // Out again by its host's header, or onto a project of its own host's group; never another host's.
         assert_eq!(f.drop_spot(&p(&s), &Row::Host(None), &open), None, "this computer's group is not box's");
         assert_eq!(f.drop_spot(&p(&a), &Row::Host(None), &open), Some(Spot::Into));
-        assert!(f.drop(&p(&a), &Row::Host(None), &open));
+        assert!(f.drop_at(&p(&a), &Row::Host(None), &open, None));
         assert_eq!(f.folder_of(&a), None);
-        assert!(f.drop(&p(&b), &p(&a), &open), "from a folder above: after it in the host's group");
+        assert!(f.drop_at(&p(&b), &p(&a), &open, None), "from a folder above: after it in the host's group");
         assert_eq!(projects(&f.display_order(&open))[1..], ["/srv", "F", "H:local", "/c", "/a", "/b"], "back at the end of its group");
         assert_eq!(f.drop_spot(&p(&s), &p(&a), &open), None);
         // Folders reorder among themselves; a folder never goes into a group or onto a project.
         assert_eq!(f.drop_spot(&Row::Folder(play), &Row::Folder(work), &open), Some(Spot::Before));
-        assert!(f.drop(&Row::Folder(play), &Row::Folder(work), &open));
+        assert!(f.drop_at(&Row::Folder(play), &Row::Folder(work), &open, None));
         assert_eq!(f.folders.iter().map(|f| f.id).collect::<Vec<_>>(), [play, work]);
         assert_eq!(f.drop_spot(&Row::Folder(play), &p(&a), &open), None);
         assert_eq!(f.drop_spot(&Row::Folder(play), &Row::Host(None), &open), None);
-        assert!(!f.drop(&p(&s), &p(&a), &open), "a refused drop changes nothing");
+        assert!(!f.drop_at(&p(&s), &p(&a), &open, None), "a refused drop changes nothing");
     }
 
     #[test]

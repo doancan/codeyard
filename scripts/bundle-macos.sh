@@ -10,8 +10,7 @@
 # AGENTS_DIR=<dir>: the codeyard-agent-<triple> files whose SHA-256 the app records (crates/app/build.rs). The agents are
 # not put into the bundle: a server downloads them from the release of this version (or the app does and copies them over
 # ssh), so a release must publish these same files (release.yml, publish job).
-# PREBUILT=1: use the app, helpers and database-driver notices from target/release.
-# The database companion requires macOS 13 or newer. The rest of the app retains its deployment target.
+# PREBUILT=1: use the app and helpers from target/release.
 # Licence texts (scripts/licenses.sh) go into Contents/Resources/licenses/ and the DMG's Licenses/ folder.
 # Icon source: crates/app/assets/macos/codeyard.svg (1024x1024, transparent corners).
 # BETA=1: build "Codeyard Beta.app" (own bundle id com.codeyard.app.beta, black tile, white logo, BETA badge from
@@ -23,22 +22,11 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
 release_dir="${CARGO_TARGET_DIR:-target}/release"
 scripts/licenses.sh
 if [ "${PREBUILT:-0}" = 1 ]; then
-  for f in codeyard cyx codeyard-exthost codeyard-database-driver; do
+  for f in codeyard cyx codeyard-exthost; do
     [ -x "$release_dir/$f" ] || { echo "bundle-macos: PREBUILT=1 but target/release/$f is missing" >&2; exit 1; }
   done
-  [ -s "$release_dir/database-driver-licenses.txt" ] || {
-    echo "bundle-macos: PREBUILT=1 but database-driver notices are missing" >&2; exit 1;
-  }
 else
   cargo build --release -q -p app -p cyx -p ext-host
-  if [ "${BETA:-0}" = 1 ] && ! command -v go >/dev/null; then
-    # A beta for the developer's own Mac does not need Go: Database Manager's companion is left out (and says so when used).
-    NO_DB_DRIVER=1
-    echo "bundle-macos: BETA=1 and Go is not installed: building without the database companion" >&2
-  else
-    scripts/build-database-driver.sh "$release_dir"
-    python3 scripts/database-driver-licenses.py "$release_dir/database-driver-licenses.txt"
-  fi
 fi
 runtime_dir="$release_dir/runtime-build"
 scripts/build-macos-runtime.sh "$runtime_dir"
@@ -95,11 +83,9 @@ cp "$release_dir/cyx" "$APP/Contents/MacOS/cyx"
 # `codeyard-exthost`, which runs code extensions: the only binary with wasmtime, and the only one with a
 # hardened-runtime exception (crates/ext-host/exthost.entitlements).
 cp "$release_dir/codeyard-exthost" "$APP/Contents/MacOS/codeyard-exthost"
-[ "${NO_DB_DRIVER:-0}" = 1 ] || cp "$release_dir/codeyard-database-driver" "$APP/Contents/MacOS/codeyard-database-driver"
 cp "$TMP/Codeyard.icns" "$APP/Contents/Resources/Codeyard.icns"
 # Licence texts: inside the bundle (before signing, so the seal covers them) and again at the DMG root.
 scripts/licenses.sh copy "$APP/Contents/Resources/licenses"
-[ "${NO_DB_DRIVER:-0}" = 1 ] || cp "$release_dir/database-driver-licenses.txt" "$APP/Contents/Resources/licenses/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -168,7 +154,6 @@ codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-runtime-engine"
 codesign "${sign_args[@]}" --entitlements runtime/macos/virtualization.entitlements "$APP/Contents/MacOS/codeyard-runtime"
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/cyx"
 codesign "${sign_args[@]}" --entitlements crates/ext-host/exthost.entitlements "$APP/Contents/MacOS/codeyard-exthost"
-[ "${NO_DB_DRIVER:-0}" = 1 ] || codesign "${sign_args[@]}" --identifier com.codeyard.database-driver "$APP/Contents/MacOS/codeyard-database-driver"
 codesign "${sign_args[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 
@@ -179,7 +164,6 @@ mkdir "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 scripts/licenses.sh copy "$STAGE/Licenses"
-[ "${NO_DB_DRIVER:-0}" = 1 ] || cp "$release_dir/database-driver-licenses.txt" "$STAGE/Licenses/"
 rm -f "$DMG"
 hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 [ -n "${SIGN_IDENTITY:-}" ] && codesign --timestamp --sign "$SIGN_IDENTITY" "$DMG"

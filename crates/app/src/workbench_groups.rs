@@ -145,6 +145,12 @@ impl state_glue::TabsState {
 }
 
 impl Group {
+    /// Once a tab takes the foreground, a previous read may no longer cover it, even if it finishes later.
+    pub(super) fn dismiss_file_open(&mut self) {
+        self.opening = None;
+        self.open_error = None;
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.editors.is_empty()
             && self.diff.is_none()
@@ -224,7 +230,9 @@ impl Workbench {
         }
         self.sync_slots(cx);
         self.refresh_active_flags(cx);
-        if self.tabs.diff_active {
+        if self.tabs.open_error.is_some() {
+            window.focus(&self.focus_handle);
+        } else if self.tabs.diff_active {
             if let Some(view) = &self.tabs.diff {
                 window.focus(&view.focus_handle(cx));
             }
@@ -241,7 +249,6 @@ impl Workbench {
         } else {
             let handle = match &self.tabs.page {
                 Some(Page::Settings(view)) => view.focus_handle(cx),
-                Some(Page::Database(view)) => view.focus_handle(cx),
                 Some(Page::Markdown(view)) => view.focus_handle(cx),
                 Some(Page::Shortcuts(view)) => view.focus_handle(cx),
                 Some(Page::LanguageServices(view)) => view.focus_handle(cx),
@@ -369,8 +376,7 @@ impl Workbench {
     pub(super) fn close_empty_editor_group(&mut self, _: &CloseEmptyEditorGroup, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.tabs.current_key();
         if self.tabs.editors.is_empty() && self.tabs.diff.is_none() && self.tabs.large.is_none() && self.tabs.page.is_none() {
-            self.tabs.opening = None;
-            self.tabs.open_error = None;
+            self.tabs.dismiss_file_open();
         }
         if self.tabs.remove_empty(key) {
             self.focus_group_key(self.tabs.current_key(), window, cx);

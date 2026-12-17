@@ -35,7 +35,7 @@ fn open<'a>(cx: &'a mut gpui::TestAppContext, path: &str, format: ImageFormat) -
     crate::qa_workbench_tests::globals(cx);
     cx.update(|cx| cx.bind_keys(key_bindings()));
     let path = path.to_string();
-    let (view, cx) = cx.add_window_view(move |_, cx| LargeFileView::new_image(Arc::new(host::local()), path, format, cx));
+    let (view, cx) = cx.add_window_view(move |_, cx| LargeFileView::new_preview(Arc::new(host::local()), path, PreviewKind::Image(format), cx));
     settle(&view, cx, |v| v.error.is_some() || v.image_loaded());
     if view.read_with(cx, |v, _| v.image_loaded()) {
         quiet(&view, cx);
@@ -351,4 +351,77 @@ fn the_summary_names_size_format_and_bytes(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open(cx, &file("info", "a.svg", SVG_400X300.as_bytes()), ImageFormat::Svg);
     let description = view.read_with(cx, |v, _| v.image_description());
     assert!(description.starts_with("400 × 300 pixels, SVG, "), "{description}");
+}
+
+/// A real cross-reference table, two pages of different widths, red artwork on the first.
+fn two_page_pdf() -> String {
+    use std::fmt::Write;
+    let paint = "1 0 0 rg 0 0 60 60 re f";
+    let mut doc = "%PDF-1.4\n".to_owned();
+    let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
+    for (i, object) in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [0 0 60 60] /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [0 0 120 60] >>",
+        &format!("<< /Length {} >>\nstream\n{paint}\nendstream", paint.len()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        writeln!(xref, "{:010} 00000 n ", doc.len()).unwrap();
+        writeln!(doc, "{} 0 obj\n{object}\nendobj", i + 1).unwrap();
+    }
+    format!("{doc}{xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", doc.len())
+}
+
+#[gpui::test]
+fn pdf_preview_draws_pages_and_respects_navigation_limits(cx: &mut gpui::TestAppContext) {
+    let path = file("pdf-pages", "slides.PDF", two_page_pdf().as_bytes());
+    let kind = PreviewKind::for_path(&path).unwrap();
+    crate::qa_workbench_tests::globals(cx);
+    cx.update(|cx| cx.bind_keys(key_bindings()));
+    let (view, cx) = cx.add_window_view(move |_, cx| LargeFileView::new_preview(Arc::new(host::local()), path, kind, cx));
+    settle(&view, cx, |v| v.error.is_some() || v.image_loaded());
+    assert!(error(&view, cx).is_empty(), "{}", error(&view, cx));
+    let page = |cx: &gpui::VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let doc = v.pic.pdf.as_ref().unwrap();
+            let loaded = v.pic.loaded.as_ref().unwrap();
+            (doc.page, doc.count, has_red(&loaded.picture), loaded.size)
+        })
+    };
+    assert_eq!(page(cx), (0, 2, true, (80., 80.)));
+    view.update_in(cx, |v, window, _| window.focus(&v.focus_handle));
+    let next = cx.debug_bounds("pdf-next").unwrap().center();
+    cx.simulate_click(next, Modifiers::none());
+    settle(&view, cx, |v| v.image_loaded());
+    assert_eq!(page(cx), (1, 2, false, (160., 80.)));
+    let previous = cx.debug_bounds("pdf-previous").unwrap().center();
+    cx.simulate_click(previous, Modifiers::none());
+    settle(&view, cx, |v| v.image_loaded());
+    assert_eq!(page(cx), (0, 2, true, (80., 80.)));
+    cx.simulate_keystrokes("pagedown pagedown");
+    settle(&view, cx, |v| v.image_loaded());
+    assert_eq!(page(cx), (1, 2, false, (160., 80.)));
+    cx.simulate_keystrokes("pageup pageup");
+    settle(&view, cx, |v| v.image_loaded());
+    assert_eq!(page(cx), (0, 2, true, (80., 80.)));
+    view.update(cx, |v, cx| {
+        v.change_pdf_page(1, cx);
+        v.change_pdf_page(-1, cx);
+    });
+    settle(&view, cx, |v| v.image_loaded());
+    assert_eq!(page(cx), (0, 2, true, (80., 80.)));
+}
+
+#[gpui::test]
+fn pdf_preview_rejects_oversized_files_before_rendering(cx: &mut gpui::TestAppContext) {
+    let path = file("pdf-oversize", "large.pdf", b"%PDF-1.4");
+    std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(crate::image_size::MAX_BYTES + 1).unwrap();
+    crate::qa_workbench_tests::globals(cx);
+    let (view, cx) = cx.add_window_view(move |_, cx| LargeFileView::new_preview(Arc::new(host::local()), path, PreviewKind::Pdf, cx));
+    settle(&view, cx, |v| v.error.is_some() || v.image_loaded());
+    assert!(error(&view, cx).contains("20 MB"));
+    assert!(view.read_with(cx, |v, _| v.pic.pdf.is_none() && !v.image_loaded()));
 }

@@ -217,16 +217,6 @@ mod replace_glue;
 #[path = "workbench_rewrite.rs"]
 mod rewrite_glue;
 // --- structural ---
-#[path = "workbench_database.rs"]
-mod database_glue;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use database_glue::launchagent_upgrade_continuity;
-pub(crate) use database_glue::{
-    BACKGROUND_BACKUPS_ARG, CHECK_DATABASE_AUDIT_ENROLLMENT_ARG, CHECK_DATABASE_CLIENT_CONNECTION_ARG, CHECK_DATABASE_DRIVER_ARG,
-    CHECK_DATABASE_WRITE_POLICY_ARG, SEND_DATABASE_AUDIT_HEARTBEAT_ARG, check_database_audit_enrollment, check_database_driver_cli,
-    check_database_write_policy_cli, keys as database_keys, run_database_backups_cli, run_database_client_check, send_database_audit_heartbeat,
-    start_database_audit_heartbeat, start_database_recovery_jobs,
-};
 #[path = "workbench_schema.rs"]
 mod schema_glue;
 #[path = "workbench_search_editor.rs"]
@@ -618,11 +608,6 @@ actions!(
         ShowShortcutsPage,
         ShowWelcome,
         OpenSettingsPage,
-        OpenDatabaseManager,
-        OpenDatabaseObject,
-        DatabaseFocusNext,
-        DatabaseFocusPrevious,
-        ActivateDatabaseToolbarControl,
         CloneRepository,
         GitInitRepository,
         OpenMarkdownPreview,
@@ -693,7 +678,6 @@ enum Page {
     /// **Developer: Extension Inspector** (workbench_ext_inspector.rs).
     ExtensionInspector,
     Settings(Entity<crate::settings_page::SettingsPage>),
-    Database(Entity<database_glue::DatabasePage>),
     Markdown(Entity<crate::markdown::MarkdownPreview>),
     Shortcuts(Entity<crate::shortcuts_page::ShortcutsPage>),
     /// A language server's refactoring under review (workbench_refactor.rs).
@@ -729,6 +713,10 @@ pub use host::askpass::{AskKind, AskRequest};
 pub use inspector_glue::ShowExtensionInspector;
 pub use market_glue::{MarketNext, MarketPrevious, ShowMarket};
 pub use providers_glue::RunExtensionCommand;
+
+#[path = "workbench_number_keys.rs"]
+mod number_keys;
+pub(crate) use number_keys::numbered_keys;
 
 /// Go to the tab at `index` (0-based) of the front group; an index past the last one means the last tab.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -1326,7 +1314,6 @@ impl Workbench {
                 row_nav: row_nav_glue::RowNav::new(cx),
                 web_preview: Default::default(),
                 panel: Some(Panel::Explorer),
-                database_explorer_open: false,
                 bottom: Bottom::Terminal,
                 agents: Default::default(),
                 problems: Default::default(),
@@ -2120,7 +2107,6 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            self.tabs.open_error = None;
             self.reveal_location(ed.clone(), (line, col), fix, window, cx);
             self.select_for_extension(&ed, cx);
             self.persist_session(cx);
@@ -2132,7 +2118,6 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            self.tabs.open_error = None;
             ed.update(cx, |e, cx| e.reveal(line as usize, col as usize, len as usize, window, cx));
             self.persist_session(cx);
             cx.notify();
@@ -2141,7 +2126,6 @@ impl Workbench {
         // Only front tabs hold a syntax tree.
         self.refresh_active_flags(cx);
         self.tabs.tab_scroll.scroll_to_item(ix);
-        self.tabs.open_error = None;
         let handle = self.tabs.editors[ix].focus_handle(cx);
         window.focus(&handle);
         self.persist_session(cx);
@@ -2189,6 +2173,10 @@ impl Workbench {
     }
 
     fn close_editor(&mut self, _: &CloseEditor, window: &mut Window, cx: &mut Context<Self>) {
+        // Dismiss the error without closing the document behind it.
+        if self.tabs.open_error.take().is_some() {
+            return self.focus_group_key(self.tabs.current_key(), window, cx);
+        }
         if let Some(Page::Search(ed)) = self.tabs.page.clone().filter(|_| self.tabs.page_active) {
             return self.close_search_editor(&ed, cx);
         }
@@ -2290,24 +2278,12 @@ impl Workbench {
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
-        if self.uses_database_explorer_layout() {
-            self.chrome.database_explorer_open = !self.chrome.database_explorer_open;
-        } else {
-            self.chrome.panel = if self.chrome.panel.is_some() { None } else { Some(Panel::Explorer) };
-            if self.database_page_active() {
-                self.chrome.database_explorer_open = self.chrome.panel == Some(Panel::Explorer);
-            }
-        }
+        self.chrome.panel = if self.chrome.panel.is_some() { None } else { Some(Panel::Explorer) };
         cx.notify();
     }
 
     fn show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.uses_database_explorer_layout() {
-            self.chrome.panel = Some(Panel::Explorer);
-        }
-        if self.database_page_active() {
-            self.chrome.database_explorer_open = true;
-        }
+        self.chrome.panel = Some(Panel::Explorer);
         window.focus(&self.roots.primary.focus_handle(cx));
         cx.notify();
     }

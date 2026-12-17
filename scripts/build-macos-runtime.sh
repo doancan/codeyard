@@ -125,11 +125,11 @@ else
     echo "Install the Go toolchain specified by runtime/go.mod" >&2; exit 1
 fi
 (cd runtime/guest && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$tmp/codeyard-agent" .)
-PATH="$(dirname "$go_bin"):$PATH" python3 scripts/database-driver-licenses.py --runtime "$out/guest/guest-agent-notices.txt"
+PATH="$(dirname "$go_bin"):$PATH" python3 scripts/go-licenses.py --runtime "$out/guest/guest-agent-notices.txt"
 tar -xOf "$out/cache/$root" ./lib/apk/db/installed > "$out/guest/alpine-package-manifest"
 cp runtime/macos/SOURCES "$out/guest/SOURCES"
 (cd runtime/engine && CGO_ENABLED=0 GOOS="$target_os" GOARCH="${CODEYARD_RUNTIME_ARCH:-arm64}" "$go_bin" build -mod=readonly -trimpath -ldflags="-s -w" -o "$out/codeyard-runtime-engine" .)
-PATH="$(dirname "$go_bin"):$PATH" python3 scripts/database-driver-licenses.py --runtime-engine "$out/guest/engine-notices.txt"
+PATH="$(dirname "$go_bin"):$PATH" python3 scripts/go-licenses.py --runtime-engine "$out/guest/engine-notices.txt"
 mkdir -p "$tmp/mkfs"
 for pkg in e2fsprogs-1.47.2-r2 e2fsprogs-libs-1.47.2-r2 libcom_err-1.47.2-r2 libblkid-2.41.6-r1 libuuid-2.41.6-r1; do
     "$archive_tool" -xOf "$out/cache/$iso" "apks/aarch64/$pkg.apk" | "$archive_tool" -xf - -C "$tmp/mkfs" --exclude '.*'

@@ -759,17 +759,8 @@ impl Snapshot {
 }
 
 impl Workbench {
-    fn a11y_picker(&self, cx: &App) -> Option<Entity<crate::picker::Picker>> {
-        if let Some(overlay) = &self.overlay {
-            return Some(overlay.picker.clone());
-        }
-        if self.tabs.page_active
-            && cx.global::<Settings>().database_enabled
-            && let Some(Page::Database(page)) = &self.tabs.page
-        {
-            return page.read(cx).a11y_picker().cloned();
-        }
-        None
+    fn a11y_picker(&self, _cx: &App) -> Option<Entity<crate::picker::Picker>> {
+        self.overlay.as_ref().map(|overlay| overlay.picker.clone())
     }
 
     /// Flat summary of the current view (the tree is only built while AT is active).

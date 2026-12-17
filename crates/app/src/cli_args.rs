@@ -1,6 +1,6 @@
 //! Startup arguments and command-line help.
 
-use crate::{update_restart, workbench};
+use crate::update_restart;
 
 pub(super) struct Args {
     pub(super) path: Option<String>,
@@ -121,7 +121,6 @@ fn parse_args_from(argv: impl Iterator<Item = String>, dev: bool) -> Args {
                 println!(
                     "usage: codeyard [FOLDER | FILE] [-w|--wait] [-n|--new-window] [-g|--goto FILE[:LINE[:COLUMN]]] [--connect HOST] [--theme ID] [--terminal] [--search TEXT] [--panel explorer|search|scm|debug|testing|remote|welcome|settings] [--no-extensions] [--extension-dev FOLDER] [--install-extension FILE.cyx|FOLDER|ID[@VERSION] [--accept-permissions]] [--update-extensions]"
                 );
-                println!("       codeyard {} [--state-dir ABSOLUTE_PATH] [--config-dir ABSOLUTE_PATH]", workbench::BACKGROUND_BACKUPS_ARG);
                 std::process::exit(0);
             }
             _ if a.trim().is_empty() => {} // a launcher's "" is no folder (it showed "not found:" and a trust question)
@@ -197,7 +196,7 @@ pub(super) fn forward_to_running_app(args: &Args) -> Option<i32> {
     if !opens_in_running_app(args) {
         return None;
     }
-    let socket = workbench::state_path().and_then(|p| p.parent().and_then(cli_open::socket_path))?;
+    let socket = crate::workbench::state_path().and_then(|p| p.parent().and_then(cli_open::socket_path))?;
     let cwd = std::env::current_dir().ok()?;
     let request = OpenRequest { path: cli_open::absolute(args.path.as_deref()?, &cwd), goto: args.goto, wait: args.wait };
     let mut result = cli_open::forward(&socket, &request);

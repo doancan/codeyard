@@ -46,16 +46,25 @@ fn the_keys_table_in_the_user_guide_matches_the_real_key_bindings(cx: &mut TestA
         let cells: Vec<&str> = row.trim_matches('|').split(" | ").map(str::trim).collect();
         let Some(mac) = cells.get(1) else { continue };
         // "⌘P", "⌥⌘↑ / ⌥⌘↓", "↵ / ⇧↵, ⌘G / ⇧⌘G", "⌃\\` / ⌃⇧\\`", "F5, ⇧F5, ⇧⌘F5"
-        for token in mac.split(" / ").flat_map(|t| t.split(", ")).map(|t| t.trim().replace("\\`", "`")) {
+        for token in mac.split(" / ").flat_map(|t| t.split(", ")).flat_map(|t| t.split(" or ")).map(|t| t.trim().replace("\\`", "`")) {
             let token = token.split(" (").next().unwrap_or(&token).trim().to_string();
             let has_modifier = token.chars().any(|c| "⌘⌥⌃⇧".contains(c));
             let is_fkey = token.starts_with('F') && token[1..].chars().all(|c| c.is_ascii_digit()) && token.len() > 1;
             if token.is_empty() || !(has_modifier || is_fkey) || token.contains("click") || token.contains("wheel") || token.contains("rebind") {
                 continue;
             }
-            checked += 1;
-            if !bound.contains(&canon(&token)) {
-                missing.push(format!("{token} (row: {})", cells[0]));
+            let mut check = |key: &str| {
+                checked += 1;
+                if !bound.contains(&canon(key)) {
+                    missing.push(format!("{key} (row: {})", cells[0]));
+                }
+            };
+            if let Some(modifiers) = token.strip_suffix("1–9") {
+                for digit in 1..=9 {
+                    check(&format!("{modifiers}{digit}"));
+                }
+            } else {
+                check(&token);
             }
         }
     }

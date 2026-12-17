@@ -11,11 +11,30 @@ use super::info::{self, Motion};
 use super::zoom::{self, ViewState};
 use super::*;
 
-actions!(image_view, [ImageZoomIn, ImageZoomOut, ImageFit, ImageActualSize, ImagePanLeft, ImagePanRight, ImagePanUp, ImagePanDown, ImageTogglePlay]);
+#[path = "large_pdf.rs"]
+mod pdf;
+pub(super) use pdf::spawn_pdf;
+
+actions!(
+    image_view,
+    [
+        PdfPreviousPage,
+        PdfNextPage,
+        ImageZoomIn,
+        ImageZoomOut,
+        ImageFit,
+        ImageActualSize,
+        ImagePanLeft,
+        ImagePanRight,
+        ImagePanUp,
+        ImagePanDown,
+        ImageTogglePlay
+    ]
+);
 
 /// Keys of the image viewer (its view has the key context `ImageView`). `cyx` lists them as built-in keys too (its
 /// `BINDING_SOURCES`).
-pub fn key_bindings() -> [KeyBinding; 14] {
+pub fn key_bindings() -> [KeyBinding; 16] {
     let at = Some("ImageView");
     [
         KeyBinding::new("=", ImageZoomIn, at),
@@ -32,6 +51,8 @@ pub fn key_bindings() -> [KeyBinding; 14] {
         KeyBinding::new("shift-left", ImagePanLeft, at),
         KeyBinding::new("shift-right", ImagePanRight, at),
         KeyBinding::new("escape", ImageFit, at),
+        KeyBinding::new("pageup", PdfPreviousPage, Some("PdfView")),
+        KeyBinding::new("pagedown", PdfNextPage, Some("PdfView")),
     ]
 }
 
@@ -50,20 +71,26 @@ const MAX_VECTOR_PIXELS: u64 = 16_000_000;
 
 /// A picture that was read and decoded.
 pub(super) struct Loaded {
-    /// The file as it was read (an SVG is drawn from it again at the zoom asked for).
-    source: Arc<gpui::Image>,
+    /// Image bytes for the decoder and SVG zoom. PDF pages keep their source in the shared document.
+    source: Option<Arc<gpui::Image>>,
     picture: Arc<RenderImage>,
     /// The first frame of an animation, made while it is paused and dropped when it plays.
     still: Option<Arc<RenderImage>>,
-    /// Size of the picture in pixels as the file states it.
+    /// Logical size at 100% zoom, independent of the PDF raster density.
     size: zoom::Size,
-    format: gpui::ImageFormat,
     bytes: u64,
     motion: Motion,
 }
 
+impl Loaded {
+    fn format_name(&self) -> &'static str {
+        self.source.as_ref().map_or("PDF", |s| info::format_name(s.format))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
+    pdf: Option<pdf::Document>,
     loaded: Option<Loaded>,
     /// What is known of a file that could not be shown: its format and size.
     failed: Option<(gpui::ImageFormat, u64)>,
@@ -131,7 +158,7 @@ fn read(host: &dyn Host, path: &str, format: gpui::ImageFormat, svg: SvgRenderer
         (gpui::ImageFormat::Svg, Some((w, h))) => (w as f32, h as f32),
         _ => (i32::from(decoded.width) as f32, i32::from(decoded.height) as f32),
     };
-    Ok(Loaded { source, picture, still: None, size, format, bytes, motion })
+    Ok(Loaded { source: Some(source), picture, still: None, size, bytes, motion })
 }
 
 /// A copy of the first frame of a (decoded, animated) picture, for showing it paused.
@@ -288,7 +315,10 @@ impl LargeFileView {
     /// The raster scale an SVG should be drawn at for the zoom now: a power of two covering the pixels the screen shows, lowered
     /// until the drawing is within the pixel and side limits.
     fn wanted_vector_scale(&self) -> Option<u32> {
-        let loaded = self.pic.loaded.as_ref().filter(|l| l.format == gpui::ImageFormat::Svg)?;
+        let loaded = self.pic.loaded.as_ref()?;
+        if loaded.source.as_ref()?.format != gpui::ImageFormat::Svg {
+            return None;
+        }
         let on_screen = self.pic.view.scale(loaded.size, self.viewport_size()) * self.pic.scale_factor.max(1.);
         let mut step = 1;
         while (step as f32) < on_screen && step < MAX_VECTOR_SCALE {
@@ -311,8 +341,8 @@ impl LargeFileView {
         if step <= self.pic.vector_step.max(1) || self.pic.vector_pending.is_some() {
             return;
         }
-        let Some(loaded) = self.pic.loaded.as_ref() else { return };
-        let (source, renderer) = (loaded.source.clone(), cx.svg_renderer().restricted());
+        let Some(source) = self.pic.loaded.as_ref().and_then(|l| l.source.clone()) else { return };
+        let renderer = cx.svg_renderer().restricted();
         self.pic.vector_pending = Some(step);
         #[cfg(test)]
         {
@@ -364,6 +394,7 @@ impl LargeFileView {
         let me = cx.entity().downgrade();
         let button = |id: &'static str, glyph: &'static str, tip: &'static str, enabled: bool, cx: &mut Context<Self>| {
             ui::icon_button(id, glyph, tip, &p)
+                .debug_selector(move || id.to_string())
                 .relative()
                 .when(!enabled, |d| d.opacity(0.4))
                 .child(crate::a11y_controls::control(crate::a11y_controls::Control::button(surface.clone(), id, tip, |_, _| {}).on_entity(
@@ -393,7 +424,20 @@ impl LargeFileView {
             .px(px(theme::SPACE[4]))
             .border_b_1()
             .border_color(c(p.border))
-            .child(icon("file-image", 14., p.text_muted))
+            .child(icon(self.preview_icon(), 14., p.text_muted))
+            .when_some(self.pic.pdf.as_ref(), |d, doc| {
+                let pages = format!("{} / {}", doc.page + 1, doc.count);
+                d.child(button("pdf-previous", "chevron-left", crate::i18n::t("Previous page"), doc.page > 0, cx))
+                    .child(
+                        div()
+                            .text_size(px(text::XS.0))
+                            .text_color(c(p.text))
+                            .whitespace_nowrap()
+                            .child(crate::a11y_controls::said(self.path.clone(), "pdf-page", accesskit::Role::Label, pages.clone()))
+                            .child(pages),
+                    )
+                    .child(button("pdf-next", "chevron-right", crate::i18n::t("Next page"), doc.page + 1 < doc.count, cx))
+            })
             .child(div().flex_1())
             .when(animated, |d| {
                 let (glyph, tip) =
@@ -431,7 +475,9 @@ impl LargeFileView {
         let viewport_el = self.image_viewport(&p, pannable, cx);
         let bar = self.image_info_bar(&p);
         div()
-            .key_context("LargeFile ImageView")
+            .key_context(if self.pic.pdf.is_some() { "LargeFile ImageView PdfView" } else { "LargeFile ImageView" })
+            .on_action(cx.listener(|this, _: &PdfPreviousPage, _, cx| this.change_pdf_page(-1, cx)))
+            .on_action(cx.listener(|this, _: &PdfNextPage, _, cx| this.change_pdf_page(1, cx)))
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::image_zoom_in))
             .on_action(cx.listener(Self::image_zoom_out))
@@ -454,6 +500,8 @@ impl LargeFileView {
 
     fn image_button(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
+            "pdf-previous" => self.change_pdf_page(-1, cx),
+            "pdf-next" => self.change_pdf_page(1, cx),
             "image-zoom-in" => self.image_zoom_in(&ImageZoomIn, window, cx),
             "image-zoom-out" => self.image_zoom_out(&ImageZoomOut, window, cx),
             "image-fit" => self.image_fit(&ImageFit, window, cx),
@@ -487,8 +535,8 @@ impl LargeFileView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.pic.drag = None));
         let Some(loaded) = &self.pic.loaded else {
             let (glyph, text, color) = match &self.error {
-                Some(e) => ("file-image", e.to_string(), p.text),
-                None => ("file-image", crate::i18n::t("Loading…").to_string(), p.text_muted),
+                Some(e) => (self.preview_icon(), e.to_string(), p.text),
+                None => (self.preview_icon(), crate::i18n::t("Loading…").to_string(), p.text_muted),
             };
             return area
                 .flex()
@@ -561,7 +609,10 @@ impl LargeFileView {
     /// "800 × 600 pixels, PNG, 5.4 KB" for the accessibility tree.
     fn image_description(&self) -> String {
         let Some(l) = &self.pic.loaded else { return String::new() };
-        crate::i18n::tf("{0} × {1} pixels, {2}, {3}", &[&l.size.0, &l.size.1, &info::format_name(l.format), &info::size_label(l.bytes)])
+        if let Some(doc) = &self.pic.pdf {
+            return format!("PDF, {} / {}, {}", doc.page + 1, doc.count, info::size_label(l.bytes));
+        }
+        crate::i18n::tf("{0} × {1} pixels, {2}, {3}", &[&l.size.0, &l.size.1, &l.format_name(), &info::size_label(l.bytes)])
     }
 
     /// Pixel size, format and file size, and a word about animation.
@@ -570,8 +621,10 @@ impl LargeFileView {
         let mut parts: Vec<String> = Vec::new();
         match (&self.pic.loaded, self.pic.failed) {
             (Some(l), _) => {
-                parts.push(format!("{} × {}", l.size.0 as u64, l.size.1 as u64));
-                parts.push(info::format_name(l.format).to_string());
+                if self.pic.pdf.is_none() {
+                    parts.push(format!("{} × {}", l.size.0 as u64, l.size.1 as u64));
+                }
+                parts.push(l.format_name().to_string());
                 parts.push(info::size_label(l.bytes));
                 match l.motion {
                     Motion::Frames(n) => parts.push(crate::i18n::tn("animated, {} frame", "animated, {} frames", n as usize, &[])),

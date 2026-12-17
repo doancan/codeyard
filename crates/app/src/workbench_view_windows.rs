@@ -433,9 +433,6 @@ impl Workbench {
             self.chrome.secondary_last = Some(panel);
         } else {
             self.chrome.panel = Some(panel);
-            if self.database_page_active() {
-                self.chrome.database_explorer_open = panel == Panel::Explorer;
-            }
         }
         self.save_views();
         self.persist_view_windows();

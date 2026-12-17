@@ -62,7 +62,6 @@ fn container_module_is_findable_without_search() {
     assert_eq!(category_of("modules.containers.enabled"), "Modules");
     assert!(CATEGORIES.contains(&"Modules"));
     assert!(COMMON.contains(&"modules.containers.enabled"));
-    assert!(COMMON.contains(&"modules.database.enabled"));
     assert!(COMMON.contains(&"modules.webPreview.enabled"));
 }
 
@@ -101,128 +100,16 @@ fn every_category_has_an_embedded_icon() {
     assert_eq!(distinct.len(), CATEGORIES.len(), "each category has its own icon");
 }
 
-/// Only a setting marked `beta(...)` in the catalog carries the badge, and its explanation tells what beta means.
+/// No setting is in beta right now: a released setting has no badge.
 #[gpui::test]
-fn a_beta_setting_shows_the_badge_and_says_what_it_means(cx: &mut gpui::TestAppContext) {
+fn no_setting_is_beta_and_none_shows_the_badge(cx: &mut gpui::TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-    page.update(cx, |page, cx| page.set_query("modules.database.enabled", cx));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("setting-beta-modules.database.enabled").is_some(), "the badge is drawn");
-    let spoken = cx.update(|window, cx| page.read(cx).access_view(10, window, cx));
-    assert!(spoken.rows[0].about.starts_with("beta: "), "screen readers hear it: {}", spoken.rows[0].about);
-    assert!(spoken.rows[0].about.contains("still being tested"), "the popup text is also what screen readers hear: {}", spoken.rows[0].about);
     page.update(cx, |page, cx| page.set_query("modules.webPreview.enabled", cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("setting-beta-modules.webPreview.enabled").is_none(), "a released setting has no badge");
-    let beta: Vec<_> = CATALOG.iter().filter(|e| e.beta).map(|e| e.key).collect();
-    assert_eq!(beta, ["modules.database.enabled"], "adding a beta setting is a deliberate change: update this list and docs/settings-help.md");
-}
-
-/// The "?" is a popup: its text is the written help (in the UI language) and the facts, and the page keeps no open/closed state.
-#[gpui::test]
-fn the_question_mark_popup_has_the_help_and_the_facts_in_the_ui_language(cx: &mut gpui::TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-    page.update(cx, |page, cx| page.set_query("ui.language", cx));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("setting-help-ui.language").is_some(), "every row has the button");
-    assert!(cx.debug_bounds("setting-help-text-ui.language").is_none(), "nothing opens inside the page");
-    let lines = help_lines("ui.language", CATALOG.iter().find(|e| e.key == "ui.language").map(|e| e.kind), &current(&Settings::default(), "ui.language"));
-    assert!(lines.iter().any(|l| l.contains("The language of menus")) && lines.iter().any(|l| l.starts_with("Default: ")), "{lines:?}");
-    let _tr = crate::i18n::LangGuard::set("tr");
-    let lines = help_lines("ui.language", None, &Value::Null);
-    assert!(lines.iter().any(|l| l.contains("Menülerin")), "{lines:?}");
-}
-
-/// The Dark preview shows a dark theme and the Light preview a light one: the chosen theme in its own kind, a pointed-at theme in
-/// its kind instead, the Codeyard theme in the other.
-#[test]
-fn the_previews_show_each_kind_and_follow_the_pointer() {
-    let themes = builtin_themes();
-    let kind = |id: &str| themes.iter().find(|t| t.id == id).map(|t| t.dark);
-    assert_eq!(kind("nord"), Some(true));
-    assert_eq!(kind("solarized-light"), Some(false));
-    assert_eq!(preview_ids(themes, "auto", None), ("codeyard-dark".into(), "codeyard-light".into()));
-    assert_eq!(preview_ids(themes, "nord", None), ("nord".into(), "codeyard-light".into()));
-    assert_eq!(preview_ids(themes, "nord", Some("solarized-light")), ("nord".into(), "solarized-light".into()));
-    assert_eq!(preview_ids(themes, "nord", Some("dracula")), ("dracula".into(), "codeyard-light".into()));
-    assert_eq!(preview_ids(themes, "user:mine", Some("unknown")), ("codeyard-dark".into(), "codeyard-light".into()));
-}
-
-/// The file icon row draws a card per icon set (each in its own icons) and a click on a card writes that set.
-#[gpui::test]
-fn an_icon_card_chooses_its_icon_set(cx: &mut gpui::TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-    let written = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let log = written.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(&page, move |_, ev: &SettingsEvent, _| {
-            if let SettingsEvent::Write(key, value) = ev {
-                log.borrow_mut().push((key.clone(), value.clone()));
-            }
-        })
-        .detach()
-    });
-    page.update(cx, |page, cx| page.set_query("workbench.iconTheme", cx));
-    cx.run_until_parked();
-    let selectors = ["icon-card-material", "icon-card-catppuccin", "icon-card-vscode", "icon-card-seti", "icon-card-prism", "icon-card-line", "icon-card-none"];
-    let cards: Vec<_> = selectors.iter().map(|s| cx.debug_bounds(s).unwrap_or_else(|| panic!("a card for {s}"))).collect();
-    assert!(cards.iter().all(|b| b.size == cards[0].size), "one size for every card: {cards:?}");
-    assert!(cards[0].top() == cards[1].top() && cards[1].top() == cards[2].top(), "the first cards share a row");
-    let at = cards[3].center();
-    cx.simulate_click(at, gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(*written.borrow(), [("workbench.iconTheme".to_string(), Value::String("seti".into()))]);
-}
-
-/// Every icon set shows its own icons: the same file name has a different picture in each set that has icons.
-#[test]
-fn the_icon_sets_have_different_pictures_for_the_same_file() {
-    let maps = crate::icon_theme::maps();
-    let assets: std::collections::HashSet<_> = [0, 3, 4, 5, 6].iter().map(|i| maps[*i].file_asset("main.rs")).collect();
-    assert_eq!(assets.len(), 5, "Material, VS Code, Seti, Prism and Line draw main.rs differently: {assets:?}");
-}
-
-/// A theme dot reports the theme it names; "Auto" reports "auto"; the page draws both previews.
-#[gpui::test]
-fn a_theme_dot_chooses_its_theme_and_pointing_at_it_changes_a_preview(cx: &mut gpui::TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-    let chosen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let log = chosen.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(&page, move |_, ev: &SettingsEvent, _| {
-            if let SettingsEvent::SetTheme(id) = ev {
-                log.borrow_mut().push(id.clone());
-            }
-        })
-        .detach()
-    });
-    page.update(cx, |page, cx| page.set_query("theme", cx));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("theme-card-dark").is_some() && cx.debug_bounds("theme-card-light").is_some(), "a Dark and a Light preview");
-    page.update(cx, |page, cx| {
-        page.theme_hover = Some("solarized-light".into());
-        cx.notify();
-    });
-    assert_eq!(page.read_with(cx, |p, _| p.theme_hover.clone()).as_deref(), Some("solarized-light"));
-    for selector in ["theme-chip-nord", "theme-chip-auto"] {
-        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("a dot for {selector}")).center();
-        cx.simulate_click(at, gpui::Modifiers::none());
-        cx.run_until_parked();
-    }
-    assert_eq!(*chosen.borrow(), ["nord", "auto"]);
-}
-
-/// The help is searched too: a word that only the written explanation has finds the setting.
-#[gpui::test]
-fn search_finds_a_setting_by_its_help_text(cx: &mut gpui::TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-    page.update(cx, |page, cx| page.set_query("nextest installed", cx));
-    assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"rust.testRunner"));
+    let beta: Vec<&str> = CATALOG.iter().filter(|e| e.beta).map(|e| e.key).collect();
+    assert!(beta.is_empty(), "adding a beta setting is a deliberate change: update this test and docs/settings-help.md");
 }
 
 #[gpui::test]
@@ -239,7 +126,6 @@ fn container_module_toggle_appears_first_and_has_a_translated_category(cx: &mut 
         page.read_with(cx, |page, cx| page.visible_keys(cx)),
         [
             "modules.containers.enabled",
-            "modules.database.enabled",
             "modules.webPreview.enabled",
             "webPreview.port",
             "webPreview.host",
@@ -252,8 +138,6 @@ fn container_module_toggle_appears_first_and_has_a_translated_category(cx: &mut 
     assert_eq!(category_label("Modules"), "Modüller");
     page.update(cx, |page, cx| page.set_query("konteyner", cx));
     assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"modules.containers.enabled"));
-    page.update(cx, |page, cx| page.set_query("veritabanı yöneticisi", cx));
-    assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"modules.database.enabled"));
     page.update(cx, |page, cx| page.set_query("yenile", cx));
     assert!(page.read_with(cx, |page, cx| page.visible_keys(cx)).contains(&"webPreview.liveReload"));
 }

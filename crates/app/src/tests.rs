@@ -4207,6 +4207,65 @@ fn git_branches_push_pull_against_a_local_remote(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn preview_replaces_failed_or_pending_file_open(cx: &mut TestAppContext) {
+    let dir = crate::ui::canonical_for_test(project("preview-after-error"));
+    std::fs::write(dir.join("blob.bin"), b"abc\0xyz").unwrap();
+    std::fs::write(dir.join("icon.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#).unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let show = |name: &str, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(crate::ui::local_path(&dir.join(name)), window, cx));
+    };
+    show("blob.bin", cx);
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_some());
+    show("icon.svg", cx);
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_none(), "the image replaces the binary error");
+    show("missing.txt", cx);
+    show("icon.svg", cx);
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_none(), "a late failure cannot hide the preview");
+    assert!(wb.read_with(cx, |wb, _| wb.large_view()).is_some());
+}
+
+#[gpui::test]
+fn pdf_preview_errors_stay_in_their_tab_and_normal_tabs_remain_usable(cx: &mut TestAppContext) {
+    let dir = crate::ui::canonical_for_test(project("pdf-after-error"));
+    std::fs::write(dir.join("unknown"), b"a\0b").unwrap();
+    std::fs::write(dir.join("broken.PDF"), b"not a PDF").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let show = |name: &str, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(crate::ui::local_path(&dir.join(name)), window, cx));
+        cx.run_until_parked();
+    };
+    show("README.md", cx);
+    show("unknown", cx);
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_some());
+    show("broken.PDF", cx);
+    let preview = wb.read_with(cx, |wb, _| wb.large_view()).expect("PDF preview tab");
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_none());
+    assert!(preview.read_with(cx, |v, _| v.error_for_test()).is_some_and(|e| e.contains("PDF")));
+    show("unknown", cx);
+    let tab = cx.debug_bounds("tab-0-0").expect("the text tab remains available").center();
+    cx.simulate_click(tab, Modifiers::none());
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text().is_none() && wb.large_view().is_none()));
+    assert!(wb.read_with(cx, |wb, cx| wb.active_path(cx)).is_some_and(|p| p.ends_with("README.md")));
+    show("missing.txt", cx);
+    cx.simulate_keystrokes("secondary-w");
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_none(), "close dismisses the error");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.open_state()).0, 1, "the hidden editor stays open");
+    show("missing.txt", cx);
+    wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Preferences: Open Settings", window, cx));
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.open_error_text()).is_none());
+    assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("settings", true)));
+}
+
+#[gpui::test]
 fn images_open_in_a_preview(cx: &mut TestAppContext) {
     // 1×1 PNG.
     const PNG: &[u8] = &[
@@ -4221,7 +4280,7 @@ fn images_open_in_a_preview(cx: &mut TestAppContext) {
     wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(p, window, cx));
     cx.run_until_parked();
     let view = wb.read_with(cx, |wb, _| wb.large_view()).expect("preview opened");
-    assert!(view.read_with(cx, |v, _| v.is_image() && v.image_loaded()));
+    assert!(view.read_with(cx, |v, _| v.is_preview() && v.image_loaded()));
     assert_eq!(wb.read_with(cx, |wb, _| wb.open_state()).1, None, "no binary-file error");
 }
 
