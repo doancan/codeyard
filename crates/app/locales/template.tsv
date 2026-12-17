@@ -3385,6 +3385,7 @@ The input “{0}” is of type “{1}”, which would run a command; use promptS
 The input “{}” would run an editor command; use promptString or pickString.	
 The jump host or proxy command failed. Check ProxyJump and ProxyCommand for this host.	
 The key needs its passphrase. Add it to the agent with ssh-add.	
+The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	
 The language server proposed no changes.	
 The language server sent a documentation link that is not a web page or a local HTML file, so it was not opened	
 The language server's refactoring is too large to review ({0} files, {1} changes; the limit is {2} files and {3} changes). Nothing was changed.	

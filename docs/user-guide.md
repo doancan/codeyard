@@ -68,7 +68,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Focus left / right group when the corresponding terminal is absent | ⌘1 / ⌘2 | Ctrl+1 / Ctrl+2 |
 | Source control | ⌃⇧G | Ctrl+Shift+G |
 | Problems | ⇧⌘M | Ctrl+Shift+M |
-| Go to definition | F12 or ⌘-click | F12 or Ctrl+click |
+| Go to definition | F12 or ⌘-click (⌥-click with `ctrlCmd`) | F12 or Ctrl+click (Alt+click with `ctrlCmd`) |
 | Suggestions / hover | ⌃Space / ⌘K ⌘I | Ctrl+Space / Ctrl+K Ctrl+I |
 | Next / previous change (diff) | F7 / ⇧F7 | F7 / Shift+F7 |
 | Pick the change / stage or unstage the picked lines (diff) | Space / ↵ | Space / Enter |
@@ -76,7 +76,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Word left / right (+Shift selects) | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
 | Delete word left / right | ⌥⌫ / ⌥⌦ | Ctrl+Backspace / Ctrl+Delete |
 | Select word / line | double / triple click | double / triple click |
-| Add cursor (click) | ⌥-click | Alt+click |
+| Add cursor (click) | ⌥-click (⌘-click with `ctrlCmd`) | Alt+click (Ctrl+click with `ctrlCmd`) |
 | Add cursor above / below | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Select next occurrence | ⌘D | Ctrl+D |
 | Back to one cursor | Esc | Esc |
@@ -257,6 +257,11 @@ been used for the first time. The layout is not used while the window shows more
 group, and in an area narrower than the column the editor fills the area; the choice is kept and applies again at one group.
 Diffs, large files and pages (Settings, Markdown preview…) always use the full width. It works together with Zen mode and
 the interface scale (the width is in scaled px).
+
+**Multi-cursor modifier.** `editor.multiCursorModifier` chooses the key that adds a cursor when you click. `alt` (default):
+Alt-click adds or removes a cursor and Cmd-click (Ctrl-click on Windows and Linux) goes to the definition or opens the
+link. `ctrlCmd`: Cmd/Ctrl-click adds or removes a cursor and Alt-click goes to the definition. Alt+Shift+drag selects a
+column with either value, and a plain or Shift click is unchanged.
 
 **Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
 default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in

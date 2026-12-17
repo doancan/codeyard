@@ -4938,3 +4938,4 @@ View: Editor Font Zoom In	Görünüm: Düzenleyici Yazı Boyutunu Büyüt
 View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
 View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
 Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)
+The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	Tıklayınca imleç ekleyen tuş: alt (Cmd/Ctrl-tıklama tanıma gider) veya ctrlCmd (Alt-tıklama tanıma gider)

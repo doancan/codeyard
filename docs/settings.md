@@ -65,6 +65,7 @@ status bar reports it.
 | `editor.matchBrackets` | `true` / `false` | `true` | Highlight the matching bracket |
 | `editor.minimap.enabled` | `true` / `false` | `true` | Show the minimap |
 | `editor.mouseWheelZoom` | `true` / `false` | `false` | Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved) |
+| `editor.multiCursorModifier` | `alt`, `ctrlCmd` | `alt` | The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition) |
 | `editor.quickSuggestions` | `true` / `false` | `true` | Suggestions pop up while typing (off: only Ctrl+Space) |
 | `editor.refactorPreview` | `auto`, `always`, `never` | `auto` | Review a language server's rename or quick fix before it is applied: auto (when it changes several files or moves, creates or deletes files), always or never (file operations are always reviewed) |
 | `editor.renderLineHighlight` | `line`, `none` | `line` | Highlight the line with the cursor |

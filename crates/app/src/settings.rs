@@ -174,6 +174,8 @@ pub struct Settings {
     pub cursor_blinking: bool,
     /// Cmd/Ctrl + mouse wheel over an editor zooms its text (`editor.mouseWheelZoom`; editor_zoom.rs).
     pub mouse_wheel_zoom: bool,
+    /// The key a click holds to add a cursor (`editor.multiCursorModifier`): "alt" or "ctrlCmd" (then Alt-click goes to the definition).
+    pub multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier,
     /// Format with the language server on save.
     pub format_on_save: bool,
     /// What a save formats: the whole file or only the lines changed against source control (`editor.formatOnSaveMode`).
@@ -461,6 +463,7 @@ impl Default for Settings {
             auto_reveal: true,
             cursor_blinking: true,
             mouse_wheel_zoom: false,
+            multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier::Alt,
             word_based_suggestions: true,
             enable_trash: false,
             ports_auto_forward: true,
@@ -780,6 +783,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.mouseWheelZoom") {
         s.mouse_wheel_zoom = v;
+    }
+    if let Some(v) = r.choice("editor.multiCursorModifier", &crate::multi_cursor::MultiCursorModifier::CHOICES) {
+        s.multi_cursor_modifier = crate::multi_cursor::MultiCursorModifier::parse(&v).unwrap_or_default();
     }
     let wrap_column = r.integer("editor.wordWrapColumn", 1, 1000).map_or(80, |v| v as usize);
     if let Some(v) = r.string("editor.wordWrap") {
@@ -1311,6 +1317,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "files.fallbackEncoding",
         "editor.cursorBlinking",
         "editor.mouseWheelZoom",
+        "editor.multiCursorModifier",
         "files.enableTrash",
         "editor.wordBasedSuggestions",
         "explorer.compactFolders",

@@ -182,6 +182,7 @@ mod market_tests;
 mod menu;
 mod menus;
 mod merge;
+mod multi_cursor;
 mod outline;
 mod painted;
 mod perf;
@@ -209,6 +210,8 @@ mod qa_lsp_rust_commands_tests;
 mod qa_lsp_settings_tests;
 #[cfg(test)]
 mod qa_lsp_sync_tests;
+#[cfg(test)]
+mod qa_multi_cursor_tests;
 #[cfg(test)]
 mod qa_workbench_tests;
 #[cfg(test)]

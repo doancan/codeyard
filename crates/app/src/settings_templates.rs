@@ -59,6 +59,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   "editor.cursorBlinking": "blink",
   // Cmd/Ctrl + mouse wheel zooms the editor text (View: Editor Font Zoom In / Out / Reset do the same; a zoom is not saved).
   "editor.mouseWheelZoom": false,
+  // "alt": Alt-click adds a cursor, Cmd/Ctrl-click goes to the definition. "ctrlCmd": the other way round.
+  "editor.multiCursorModifier": "alt",
   // Files without a language server suggest words from the file (after two letters).
   "editor.wordBasedSuggestions": true,
   // Vertical rulers at these columns, e.g. [80, 120].
