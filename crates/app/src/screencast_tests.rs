@@ -70,6 +70,19 @@ fn a_terminal_does_not_reveal_how_long_a_password_is() {
 }
 
 #[test]
+fn a_terminal_hides_the_control_keys_that_edit_like_enter_and_backspace() {
+    for mode in [Mode::Shortcuts, Mode::All] {
+        for spec in ["ctrl-h", "ctrl-m", "ctrl-j", "ctrl-w", "ctrl-shift-w"] {
+            assert!(!shown(mode, Focus::Terminal, spec), "{mode:?} {spec}");
+        }
+        for spec in ["ctrl-c", "ctrl-r", "alt-w", "cmd-h"] {
+            assert!(shown(mode, Focus::Terminal, spec), "{mode:?} {spec} stays a shortcut");
+        }
+    }
+    assert!(shown(Mode::Shortcuts, Focus::Other, "ctrl-h"), "outside a terminal it is an ordinary shortcut");
+}
+
+#[test]
 fn alt_that_types_a_character_is_text_not_a_shortcut() {
     // ⌥Q is "@" on a Turkish keyboard, ⌥E gives a dead key.
     assert!(!is_shown(Mode::Shortcuts, Focus::Other, &typed("q", "@", true)));

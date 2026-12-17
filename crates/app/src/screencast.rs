@@ -74,7 +74,8 @@ pub fn is_shown(mode: Mode, focus: Focus, key: &Keystroke) -> bool {
     }
     match focus {
         Focus::Secret => false,
-        // Enter, Backspace and Delete would also tell the length of a password typed in a shell.
+        // Enter, Backspace and Delete (and the control keys that send the same) would also tell the length of a password
+        // typed in a shell.
         Focus::Terminal => is_shortcut(key) && !is_edit_key(key),
         Focus::Other => mode == Mode::All || is_shortcut(key),
     }
@@ -105,8 +106,12 @@ fn is_named_key(key: &str) -> bool {
         || key.strip_prefix('f').is_some_and(|n| !n.is_empty() && n.chars().all(|d| d.is_ascii_digit()))
 }
 
+/// Ctrl-H is Backspace, Ctrl-M and Ctrl-J are Enter, Ctrl-W erases a word: in a terminal they show what the keys above do.
 fn is_edit_key(key: &Keystroke) -> bool {
     let m = &key.modifiers;
+    if m.control && !m.alt && !m.platform {
+        return matches!(key.key.as_str(), "h" | "m" | "j" | "w");
+    }
     !(m.control || m.alt || m.platform) && matches!(key.key.as_str(), "enter" | "backspace" | "delete")
 }
 

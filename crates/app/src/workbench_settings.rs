@@ -82,9 +82,13 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr(
             "Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)",
         ),
-        Kind::Choice(&["shortcuts", "all"]),
+        Kind::Choice(&crate::screencast::Mode::CHOICES),
     ),
-    e("screencast.duration", crate::i18n::tr("Keystroke display: how long keys stay on screen (ms)"), Kind::Number { min: 500., max: 10_000. }),
+    e(
+        "screencast.duration",
+        crate::i18n::tr("Keystroke display: how long keys stay on screen (ms)"),
+        Kind::Number { min: crate::screencast::MIN_DURATION_MS as f64, max: crate::screencast::MAX_DURATION_MS as f64 },
+    ),
     e("files.hotExit", crate::i18n::tr("Keep unsaved changes across restarts"), Kind::Bool),
     e("localHistory.enabled", crate::i18n::tr("Keep a copy of a file on every save (Local History)"), Kind::Bool),
     e("localHistory.remote", crate::i18n::tr("Keep Local History of files on servers"), Kind::Choice(&["ask", "keep", "off"])),

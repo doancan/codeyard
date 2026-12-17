@@ -195,6 +195,19 @@ fn modifications_outside_a_repository_does_not_format(cx: &mut TestAppContext) {
     assert!(notice(&p.wb, p.cx).contains("no original of this file"), "{}", notice(&p.wb, p.cx));
 }
 
+/// The same notice on every save of one file would only nag: it is said once.
+#[gpui::test]
+fn the_no_original_notice_is_said_once_per_file(cx: &mut TestAppContext) {
+    let Some(mut p) = project(cx, "norepo-once", ORIGINAL, Place::NoRepository, FormatOnSaveMode::Modifications, true) else { return };
+    p.change_two_lines();
+    p.save();
+    assert!(notice(&p.wb, p.cx).contains("no original of this file"), "{}", notice(&p.wb, p.cx));
+    p.wb.update(p.cx, |wb, _| wb.dismiss_notice());
+    p.ed.update(p.cx, |e, cx| e.apply_buffer_edits(|b| vec![(b.len_chars()..b.len_chars(), "// more\n".to_string())], cx));
+    p.save();
+    assert!(!notice(&p.wb, p.cx).contains("no original of this file"), "{}", notice(&p.wb, p.cx));
+}
+
 /// Saving an unchanged file asks the formatter for nothing.
 #[gpui::test]
 fn an_unchanged_file_is_not_formatted(cx: &mut TestAppContext) {
