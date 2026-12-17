@@ -2529,6 +2529,7 @@ Recent messages copied.
 Recent on {}	
 Reconnect	
 Reconnect All on {}	
+Reconnect to this container using Docker on your Mac.	
 Reconnect to {}	
 Reconnected to terminal session	
 Reconnected, but the server session had expired: terminals were closed.	
@@ -3138,6 +3139,7 @@ Still staging the previous change…
 Stop	
 Stop (⇧F5)	
 Stop All Forwards	
+Stop Codeyard Runtime and its containers when quitting on Linux	
 Stop Compose Project	
 Stop Debugging	
 Stop Forwarding	
@@ -3146,7 +3148,6 @@ Stop Web Preview
 Stop a search after this many matches	
 Stop cluster	
 Stop selected	
-Stop the local container runtime and its running containers when Codeyard quits	
 Stopped	
 Stopped.	
 Stopping installation and cleaning temporary files…	
@@ -3715,6 +3716,7 @@ Uploading is not possible in this workspace.
 Uploading needs the connection to {}, which failed: use Reconnect first.	
 Uploading works with a connected SSH host: connect first (⌃R).	
 Usage unavailable	
+Use Docker installed on this Mac. Start Docker before connecting to a container.	
 Use a name without special characters.	
 Use a shorter name or a shallower folder.	
 Use tcp or udp for the port protocol.	

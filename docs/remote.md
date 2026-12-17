@@ -15,11 +15,12 @@ files, search, terminals, git and language servers goes through that one interfa
   POSIX shells, `exec $argv` in fish, and `/bin/sh` for any other shell; the program and its arguments are passed as
   arguments, never inside the script.
 - Agent install: on first connect the app detects the architecture (`uname -sm`) and installs the static agent
-  (`codeyard-agent-<triple>`) as `~/.cache/codeyard/agent-v<VERSION>-<sha12>`. Release apps (Windows and macOS) carry only the
-  agents' SHA-256: the server downloads the agent from the app's own release with `curl` or `wget`, and when it cannot (no
+  (`codeyard-agent-<triple>`) as `~/.cache/codeyard/agent-v<VERSION>-<sha12>`. Release apps record the agents' SHA-256
+  hashes and use a matching local copy when available. The macOS DMG includes a Linux ARM64 copy for offline use.
+  Otherwise the server downloads the agent from the app's own release with `curl` or `wget`, and when it cannot (no
   internet access, no downloader), the app downloads it, keeps it in its cache folder (`codeyard/agents`) and copies it over
   ssh. Source builds and `CODEYARD_AGENT_DIR` copy a local file. Either way the server verifies the SHA-256 before
-  running it, so a server without internet access still works (the app's computer needs it once per agent version,
+  running it, so a server without internet access still works (the app's computer needs it once per missing agent version,
   then the cache serves every server). `CODEYARD_AGENT_BASE_URL` downloads from a mirror instead of GitHub. The version
   in the path lets agents of different protocol versions coexist; `proto::VERSION` is checked in the `Hello` handshake.
 - Published agents take precedence over old sidecar files; an explicit `CODEYARD_AGENT_DIR` overrides them for

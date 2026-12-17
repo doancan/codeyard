@@ -1215,13 +1215,13 @@ fn main() {
                     wb.use_theme(id, window, cx);
                 }
                 if let Some(path) = &args.path {
-                    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+                    #[cfg(target_os = "linux")]
                     if let Some(id) = sysopen::runtime_link(path) {
                         wb.open_runtime_link(id, cx);
                     } else {
                         wb.open_path_at(path, args.goto, window, cx);
                     }
-                    #[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
+                    #[cfg(not(target_os = "linux"))]
                     wb.open_path_at(path, args.goto, window, cx);
                 } else if args.connect.is_none() && reopen.is_none() {
                     wb.restore_last(window, cx);
@@ -1382,7 +1382,7 @@ fn main() {
         }
         // All ssh ControlMasters are closed on every exit, including ⌘Q and the last window closing.
         cx.on_app_quit(|cx| {
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(target_os = "linux")]
             if cx.global::<settings::Settings>().stop_runtime_on_quit
                 && let Err(err) = workbench::local_containers::shutdown_on_quit()
             {

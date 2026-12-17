@@ -11,9 +11,8 @@
 
 - **Bundle layout** (`scripts/bundle-macos.sh`): `Contents/MacOS/codeyard`, `cyx` and `codeyard-exthost`, icon,
   `Info.plist` (linted with `plutil`; document types for text, source code and folders; developer-tools category). The
-  SSH agents are not in the bundle: the app records their SHA-256 and a server downloads them from the release
-  (`releasing.md`). An older or hand-made bundle with `Contents/Resources/agents/`, `MacOS/agents/` or an `agents/` folder
-  next to a bare binary still works.
+  app records the published SSH agents’ SHA-256 hashes and carries a Linux ARM64 copy under
+  `Contents/Resources/agents/` for offline use. Other targets can fetch their matching agent from the release.
 - **Signing and notarization.** GitHub tag releases use Developer ID signing and Apple notarization, with credentials in
   Actions Secrets. `scripts/notarize-macos.sh` notarizes the signed DMG and portable binaries, staples the DMG and runs
   `spctl`. A live signed dry run passed on 2026-10-26: Apple accepted both submissions and Gatekeeper reported

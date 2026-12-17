@@ -240,7 +240,7 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr("What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)"),
         Kind::Choice(&["welcome", "continue", "blank"]),
     ),
-    e("window.stopRuntimeOnQuit", crate::i18n::tr("Stop the local container runtime and its running containers when Codeyard quits"), Kind::Bool),
+    e("window.stopRuntimeOnQuit", crate::i18n::tr("Stop Codeyard Runtime and its containers when quitting on Linux"), Kind::Bool),
     e("window.restoreSession", crate::i18n::tr("Bring a folder's tabs and unsaved changes back when you open it"), Kind::Bool),
     e("ports.autoForward", crate::i18n::tr("Forward ports opened on SSH hosts"), Kind::Bool),
     e("ports.localBind", crate::i18n::tr("Where forwarded ports listen: this computer only, or every network interface"), Kind::Choice(&["loopback", "all"])),
@@ -354,6 +354,11 @@ pub const CATALOG: &[Entry] = &[
     e("webPreview.reloadInterval", crate::i18n::tr("Milliseconds between live preview checks"), Kind::Number { min: 250., max: 60000. }),
     e("webPreview.root", crate::i18n::tr("Served folder (empty: automatic; relative to the workspace, or an absolute path on the active host)"), Kind::Text),
 ];
+
+/// The settings reference covers every platform. The page and picker share the same visible order.
+pub fn platform_entries() -> impl Iterator<Item = &'static Entry> {
+    CATALOG.iter().filter(|entry| cfg!(target_os = "linux") || entry.key != "window.stopRuntimeOnQuit")
+}
 
 pub fn entry(key: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.key == key)
@@ -608,7 +613,7 @@ impl Workbench {
             detail: Some(crate::i18n::tf("{} · Color theme (opens the theme picker)", &[&s.theme]).into()),
             keys: None,
         }];
-        items.extend(CATALOG.iter().map(|e| {
+        items.extend(platform_entries().map(|e| {
             let v = current(&s, e.key);
             PickItem { label: e.key.into(), detail: Some(format!("{} · {}", show(&v), crate::i18n::t(e.about)).into()), keys: None }
         }));
@@ -626,7 +631,7 @@ impl Workbench {
         if index == 0 {
             return self.select_theme(&super::SelectTheme, window, cx);
         }
-        let Some(entry) = CATALOG.get(index - 1) else {
+        let Some(entry) = platform_entries().nth(index - 1) else {
             return self.open_settings(&super::OpenSettings, window, cx);
         };
         let now = current(cx.global::<Settings>(), entry.key);

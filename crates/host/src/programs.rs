@@ -3,7 +3,7 @@
 #[cfg(target_os = "linux")]
 pub(crate) const LINUX_RUNTIME_DIR: &str = "/usr/lib/codeyard-runtime";
 
-/// Runtime helpers ship alongside the editor on macOS and in a separate package on Linux.
+/// Linux runtime helpers can be built beside the editor or installed as a separate package.
 pub fn codeyard_runtime_helper(name: &str) -> std::path::PathBuf {
     let beside = std::env::current_exe().map(|path| path.with_file_name(name));
     #[cfg(target_os = "linux")]

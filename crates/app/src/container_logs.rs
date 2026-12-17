@@ -71,7 +71,7 @@ fn level(text: &str) -> Level {
 pub fn parse(text: &str) -> Vec<Line> {
     parse_lines(text, false)
 }
-#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(target_os = "linux")]
 pub fn parse_local(text: &str) -> Vec<Line> {
     parse_lines(text, true)
 }

@@ -81,6 +81,52 @@ impl Workbench {
             .child(div().min_w_0().truncate().child(status))
     }
 
+    #[cfg(target_os = "macos")]
+    fn local_docker_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        use crate::a11y_controls::{Control, click_on};
+        use crate::i18n::t;
+        let actions = t("Container actions…");
+        let mut buttons = div().flex().flex_wrap().gap(px(theme::SPACE[2]));
+        for (id, label, command) in [
+            ("docker-connect", t("Connect to a Container…"), 0),
+            ("docker-create", t("Create Dev Container…"), 1),
+            ("docker-logs", t("Containers and Service Logs…"), 3),
+        ] {
+            let item = button(id, label, p).when(command == 0, |b| b.bg(c(p.accent)).text_color(c(p.bg)));
+            buttons = buttons.child(click_on(item, Control::button(t("Containers"), id, label, |_, _| {}), cx, move |w, _, window, cx| {
+                w.run_container_tool(command, window, cx)
+            }));
+        }
+        div()
+            .id("container-dashboard")
+            .debug_selector(|| "container-dashboard".into())
+            .size_full()
+            .bg(c(p.bg))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(theme::SPACE[4]))
+            .p(px(theme::SPACE[6]))
+            .text_color(c(p.text))
+            .text_size(px(text::SM.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .w_full()
+                    .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child("Docker")) // i18n-keep: product name
+                    .child(click_on(
+                        button("container-tools", actions, p),
+                        Control::button(t("Containers"), "container-tools", actions, |_, _| {}),
+                        cx,
+                        |w, _, window, cx| w.open_container_tools(window, cx),
+                    )),
+            )
+            .child(div().text_color(c(p.text_muted)).child(t("Use Docker installed on this Mac. Start Docker before connecting to a container.")))
+            .child(buttons)
+            .into_any_element()
+    }
+
     pub(super) fn container_dashboard_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.remote.docker.monitor;
         if !cx.global::<Settings>().docker_enabled {
@@ -106,7 +152,11 @@ impl Workbench {
                 ))
                 .into_any_element();
         }
-        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+        #[cfg(target_os = "macos")]
+        if m.host.is_none() && !self.remote.host.is_remote() && matches!(self.remote.conn, Conn::Local) {
+            return self.local_docker_view(p, cx);
+        }
+        #[cfg(target_os = "linux")]
         if self.local_runtime_page() {
             return self.local_container_view(p, cx);
         }

@@ -56,8 +56,6 @@ permissions:
 # The app and codeyard-exthost of one build must recognise each other (crates/ext-proto: BUILD).
 env:
   CODEYARD_BUILD_ID: ${{ github.sha }}
-  GO_VERSION: '1.27.4'
-  GOTOOLCHAIN: local
   # A tag signs the Windows packages with Authenticode unless the repository variable WINDOWS_AUTHENTICODE is 'false' (no
   # certificate yet): then they ship unsigned, as the prebuild made them, and macOS is still signed and notarized.
   WINDOWS_AUTHENTICODE: ${{ ((github.ref_type == 'tag' && vars.WINDOWS_AUTHENTICODE != 'false') || inputs.authenticode == true) }}
@@ -371,12 +369,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
         with:
           toolchain: stable
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        # The container runtime (scripts/build-macos-runtime.sh, run by bundle-macos.sh) builds Go binaries.
-        if: env.PREBUILT_RUN == '' || env.NOTARIZE_RELEASE == 'true'
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: runtime/go.sum
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.PREBUILT_RUN == ''
         with:
@@ -390,8 +382,7 @@ jobs:
           fi
           xcrun -sdk macosx metal --version || { echo "::error::The Metal compiler is not available: GPUI cannot compile its shaders"; exit 1; }
 
-      # SSH agents: only their SHA-256 goes into the app. Servers download them from this release (the publish job
-      # attaches them), so they are not put into the DMG or the tar.gz.
+      # Record the published SSH agent hashes. The DMG also includes the Linux ARM64 agent for offline use.
       - name: Download the SSH agents
         if: env.PREBUILT_RUN == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node.js 24

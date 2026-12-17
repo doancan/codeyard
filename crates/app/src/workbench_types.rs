@@ -279,7 +279,7 @@ impl InputContext {
 }
 
 pub(super) enum InputPurpose {
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     RuntimeCommand,
     /// *Terminal: Save Command…*: a command for `terminal.commands`.
     SaveCommand,

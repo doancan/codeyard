@@ -179,7 +179,8 @@ fn modified_means_different_from_the_default() {
 fn category_counts_add_up_to_the_catalog() {
     let s = Settings::default();
     let total: usize = CATEGORIES.iter().filter(|c| **c != "Commonly Used" && **c != "Modified").map(|c| SettingsPage::category_count(c, &s)).sum();
-    assert_eq!(total, CATALOG.len() + 1, "every setting (and the theme) is in exactly one category");
+    assert_eq!(total, platform_entries().count() + 1, "every visible setting and the theme are in exactly one category");
+    assert_eq!(SettingsPage::all_entries().iter().any(|(key, _)| *key == "window.stopRuntimeOnQuit"), cfg!(target_os = "linux"));
     assert_eq!(SettingsPage::category_count("Commonly Used", &s), COMMON.len());
 }
 
