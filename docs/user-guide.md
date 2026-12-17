@@ -974,7 +974,7 @@ saved) used to replace each other and vanish. Now every one is kept.
   only report progress (an extension's "Indexing… 40%") are shown as they tick but are not kept in the list. The
   palette has *Notifications: Show*, *Notifications: Clear* and *Notifications: Toggle Do Not Disturb*.
 
-## Keystroke display
+### Keystroke display
 
 For a talk or a screen recording, *Help: Toggle Keystroke Display* shows the keys you press in a small box at the bottom
 centre of the window, for example `⌘K  ⌘S`. Keys pressed within `screencast.duration` of each other (default 1500 ms,
