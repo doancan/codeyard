@@ -98,6 +98,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // UI font for the whole window (the editor has its own "editor.fontFamily").
   // "workbench.fontFamily": "Inter",
   "workbench.editor.showTabs": true,
+  // Center the editor while one editor group is shown; the width of the column (400-3000 px).
+  "workbench.editor.centeredLayout": false,
+  "workbench.editor.centeredLayoutWidth": 900,
   "workbench.tabs.showIcons": true,
   // "hover" (the x shows on the active tab or on hover), "always", "off"
   "workbench.tabs.closeButton": "hover",

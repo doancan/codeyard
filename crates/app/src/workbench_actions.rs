@@ -14,6 +14,7 @@ impl Workbench {
             .on_action(cx.listener(Self::show_explorer))
             .on_action(cx.listener(Self::switch_editor))
             .on_action(cx.listener(Self::toggle_zen))
+            .on_action(cx.listener(Self::toggle_centered_layout))
             .on_action(cx.listener(Self::focus_terminal_at))
             .on_action(cx.listener(Self::open_project_at))
             .on_action(cx.listener(Self::next_project))

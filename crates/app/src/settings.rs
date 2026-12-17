@@ -315,6 +315,10 @@ pub struct Settings {
     /// UI font (`workbench.fontFamily`).
     pub ui_font: Option<String>,
     pub show_tabs: bool,
+    /// `workbench.editor.centeredLayout`: the starting choice of a window without a saved one; `centered_layout_width` is the
+    /// column's width in logical px, within `centered_layout::MIN_WIDTH..=MAX_WIDTH`.
+    pub centered_layout: bool,
+    pub centered_layout_width: f32,
     pub tab_icons: bool,
     /// "hover", "always", "off".
     pub tab_close: String,
@@ -501,6 +505,8 @@ impl Default for Settings {
             color_overrides: Vec::new(),
             ui_font: None,
             show_tabs: true,
+            centered_layout: false,
+            centered_layout_width: crate::centered_layout::DEFAULT_WIDTH,
             tab_icons: true,
             tab_close: "hover".into(),
             reduce_motion: None,
@@ -948,6 +954,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("workbench.editor.showTabs") {
         s.show_tabs = v;
     }
+    if let Some(v) = r.bool("workbench.editor.centeredLayout") {
+        s.centered_layout = v;
+    }
+    if let Some(v) = r.number("workbench.editor.centeredLayoutWidth", crate::centered_layout::MIN_WIDTH as f64, crate::centered_layout::MAX_WIDTH as f64) {
+        s.centered_layout_width = v as f32;
+    }
     if let Some(v) = r.bool("workbench.tabs.showIcons") {
         s.tab_icons = v;
     }
@@ -1283,6 +1295,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "extensions.autoUpdate",
         "extensions.registries",
         "workbench.editor.showTabs",
+        "workbench.editor.centeredLayout",
+        "workbench.editor.centeredLayoutWidth",
         "workbench.tabs.showIcons",
         "workbench.tabs.closeButton",
         "workbench.reduceMotion",

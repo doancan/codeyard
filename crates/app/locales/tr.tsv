@@ -4911,3 +4911,7 @@ This PDF is encrypted and cannot be previewed.	Bu PDF şifreli olduğu için ön
 Could not read this PDF.	Bu PDF okunamadı.
 This PDF has no pages.	Bu PDF'de sayfa yok.
 Could not display this PDF page.	Bu PDF sayfası görüntülenemedi.
+View: Toggle Centered Layout	Görünüm: Ortalanmış Düzeni Aç/Kapat
+Centered Layout	Ortalanmış Düzen
+Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)	Bir pencere tek düzenleyici grubu gösterirken düzenleyiciyi yan boşluklarla ortala (Görünüm: Ortalanmış Düzeni Aç/Kapat bunu pencere başına değiştirir)
+Width of the centered editor column (px)	Ortalanmış düzenleyici sütununun genişliği (px)

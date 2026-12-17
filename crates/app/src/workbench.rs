@@ -14,6 +14,7 @@ use host::ssh::{AgentBundle, SshHost, Step};
 use state::{RecentWorkspace, State};
 use theme::themes::{self as themes, Source, Theme};
 
+use crate::centered_layout;
 use crate::commands::{Command, Run};
 use crate::editor::{self, EditorEvent, EditorView, button};
 use crate::menu::{ContextMenu, MenuEvent, MenuItem};
@@ -271,11 +272,14 @@ pub use patch_glue::{ApplyPatchFromClipboard, CopyChangesAsPatch};
 #[path = "workbench_permalink.rs"]
 mod permalink_glue;
 pub use permalink_glue::{CopyGitPermalink, OpenOnGitRemote};
+#[path = "workbench_centered.rs"]
+mod centered_glue;
 #[cfg(test)]
 #[path = "workbench_feature_tests.rs"]
 mod feature_tests;
 #[path = "workbench_terminals.rs"]
 mod terminals_glue;
+pub use centered_glue::ToggleCenteredLayout;
 #[path = "workbench_toggles.rs"]
 mod toggles_glue;
 pub use toggles_glue::{
@@ -1215,6 +1219,7 @@ impl Workbench {
             .clamp(layout::SIDEBAR_MIN, layout::SIDEBAR_MAX);
         let panel_h = state.as_ref().and_then(|s| s.get("panel_h")).and_then(|v| v.parse::<f32>().ok()).unwrap_or(layout::PANEL_H).max(PANEL_MIN);
         let panel_dock = docks_glue::PanelDock::load(state.as_ref());
+        let settings_centered = cx.global::<Settings>().centered_layout;
         let in_secondary = state.as_ref().and_then(|s| s.get("secondary_views")).map(|v| views_glue::parse_secondary(&v)).unwrap_or_default();
         let secondary = state
             .as_ref()
@@ -1345,6 +1350,7 @@ impl Workbench {
                 activity_scroll: gpui::ScrollHandle::new(),
                 activity_hints: Default::default(),
                 zen: None,
+                centered_layout: centered_layout::load(state.as_ref().and_then(|s| s.get(centered_layout::STATE_KEY)).as_deref(), settings_centered),
                 rail: Default::default(),
                 window_bounds: None,
             },

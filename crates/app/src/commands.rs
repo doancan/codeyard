@@ -142,6 +142,7 @@ registry! {
     "workbench.openFolder" => wb::OpenFolder,
     "workbench.switchEditor" => wb::SwitchEditor,
     "workbench.toggleZenMode" => wb::ToggleZenMode,
+    "workbench.toggleCenteredLayout" => wb::ToggleCenteredLayout,
     "workbench.nextProject" => wb::NextProject,
     "workbench.previousProject" => wb::PreviousProject,
     "workbench.nextProjectNeedingMe" => wb::NextProjectNeedingMe,

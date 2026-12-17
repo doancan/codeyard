@@ -321,6 +321,8 @@ Cargo: Update All Dependencies in This File (Compatible)
 Cargo: Update All Dependencies in This File to Latest	
 Cargo: Update Dependency at Cursor to Latest	
 Categories	
+Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)	
+Centered Layout	
 Change	
 Change All Occurrences	
 Change Color…	
@@ -3795,6 +3797,7 @@ View: Switch Editor…
 View: Testing	
 View: Toggle Activity Bar Visibility	
 View: Toggle Breadcrumbs	
+View: Toggle Centered Layout	
 View: Toggle Full Screen	
 View: Toggle Indent Guides	
 View: Toggle Inlay Hints	
@@ -3860,6 +3863,7 @@ Whitespace differences are shown. Click to ignore trailing whitespace
 Whole word	
 Whole word (⌥W)	
 Why: {}	
+Width of the centered editor column (px)	
 Width of the line cursor (px)	
 Window	
 Windows on a server reconnect, which can ask for a password.	

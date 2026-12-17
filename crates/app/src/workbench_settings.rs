@@ -119,6 +119,16 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("keymap.preset", crate::i18n::tr("Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)"), Kind::Text),
     e("workbench.editor.showTabs", crate::i18n::tr("Show the editor tab bar"), Kind::Bool),
+    e(
+        "workbench.editor.centeredLayout",
+        crate::i18n::tr("Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)"),
+        Kind::Bool,
+    ),
+    e(
+        "workbench.editor.centeredLayoutWidth",
+        crate::i18n::tr("Width of the centered editor column (px)"),
+        Kind::Number { min: crate::centered_layout::MIN_WIDTH as f64, max: crate::centered_layout::MAX_WIDTH as f64 },
+    ),
     e("workbench.tabs.showIcons", crate::i18n::tr("Show file icons on tabs"), Kind::Bool),
     e("workbench.tabs.closeButton", crate::i18n::tr("When the close button of a tab shows"), Kind::Choice(&["hover", "always", "off"])),
     e(
@@ -457,6 +467,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
             ext_core::update::AutoUpdate::Install => "install",
         }),
         "workbench.editor.showTabs" => json!(s.show_tabs),
+        "workbench.editor.centeredLayout" => json!(s.centered_layout),
+        "workbench.editor.centeredLayoutWidth" => json!(s.centered_layout_width),
         "workbench.tabs.showIcons" => json!(s.tab_icons),
         "workbench.tabs.closeButton" => json!(s.tab_close),
         "workbench.reduceMotion" => json!(match s.reduce_motion {

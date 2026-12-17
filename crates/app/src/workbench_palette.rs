@@ -77,6 +77,7 @@ impl Workbench {
             Command::action("Search: Structural Replace…", crate::search::StructuralReplace),
             Command::action("View: Switch Editor…", SwitchEditor),
             Command::action("View: Toggle Zen Mode", ToggleZenMode),
+            Command::action("View: Toggle Centered Layout", ToggleCenteredLayout),
             Command::action("View: Toggle Projects", ToggleProjectRail),
             Command::action("Projects: Next Project", NextProject),
             Command::action("Projects: Previous Project", PreviousProject),

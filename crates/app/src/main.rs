@@ -17,6 +17,7 @@ mod auto_close_tag;
 mod bundled_agents;
 mod cargo_args;
 mod cargo_project;
+mod centered_layout;
 mod cli_args;
 mod cli_extensions;
 mod cli_open;

@@ -283,6 +283,8 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `workbench.activityBar.visible` | `true` / `false` | `true` | Show the activity bar |
 | `workbench.breadcrumbs.enabled` | `true` / `false` | `true` | Show the file path above the editor |
+| `workbench.editor.centeredLayout` | `true` / `false` | `false` | Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window) |
+| `workbench.editor.centeredLayoutWidth` | number 400–3000 | `900.0` | Width of the centered editor column (px) |
 | `workbench.editor.showTabs` | `true` / `false` | `true` | Show the editor tab bar |
 | `workbench.fontFamily` | text | empty | UI font of the whole window (empty: system font) |
 | `workbench.iconTheme` | `material`, `catppuccin`, `vscode`, `seti`, `prism`, `line`, `none` | `material` | File and folder icons |

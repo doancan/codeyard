@@ -241,6 +241,16 @@ Palette commands: Transform to Title Case, Duplicate Selection, Trim Trailing Wh
 Transpose Characters, Reverse Lines, Delete Duplicate Lines, "Search: Find TODO Comments"
 (TODO, FIXME, HACK, XXX, BUG), "View: Switch Editor…" and "View: Toggle Zen Mode".
 
+**Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
+`workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
+`workbench.editor.centeredLayoutWidth` px (400 to 3000, default 900) in the middle of the window, with equal margins on both
+sides. Word wrap wraps at the column, and the minimap, scrollbars and sticky scroll sit at its edges; the tab bar and
+breadcrumbs keep the full width. The choice is saved per window; `workbench.editor.centeredLayout` (default `false`) is
+what a window starts with when it has no saved choice. The layout is not used while the window shows more than one editor
+group, and in an area narrower than the column the editor fills the area; the choice is kept and applies again at one group.
+Diffs, large files and pages (Settings, Markdown preview…) always use the full width. It works together with Zen mode and
+the interface scale (the width is in scaled px).
+
 The cursor blinks for a few seconds after you stop typing, then stays solid: an idle window
 draws nothing, so the GPU gives its frame buffers back (about 110 MB on a Retina Mac).
 `"editor.cursorBlinking": "solid"` turns blinking off.
@@ -585,7 +595,8 @@ Make it yours:
   file icon otherwise. The old values `glyphs`, `minimal`, `codeyard`, `badges`, `colorful` and `apple` still load and mean Material.
   The icon files and how they are chosen: [file-icons.md](file-icons.md).
 - **Layout:** `workbench.fontFamily` (UI font), `workbench.activityBar.visible`,
-  `workbench.statusBar.visible`, `workbench.editor.showTabs`, `workbench.tabs.closeButton`,
+  `workbench.statusBar.visible`, `workbench.editor.showTabs`, `workbench.editor.centeredLayout`,
+  `workbench.editor.centeredLayoutWidth`, `workbench.tabs.closeButton`,
   `workbench.tabs.showIcons`, `workbench.breadcrumbs.enabled`, `workbench.tree.indent`.
   Sidebar sections (Open Editors, Outline, Timeline, Graph…) fold when you click their title and
   resize when you drag their edge; the layout is remembered.
