@@ -54,6 +54,7 @@ impl EditorView {
             return;
         }
         self.git_root = root.clone();
+        self.git_base_unknown = false;
         self.blame = None;
         self.schedule_blame(cx);
         let rel = root.as_deref().and_then(|r| self.path.strip_prefix(&format!("{}/", r.trim_end_matches('/'))).map(str::to_string));
@@ -70,15 +71,18 @@ impl EditorView {
             return;
         }
         let host = self.host.clone();
-        let task = cx.background_executor().spawn(async move { crate::git::show(host.as_ref(), &root, "HEAD", &rel) });
+        let task = cx.background_executor().spawn(async move { crate::git::show_checked(host.as_ref(), &root, "HEAD", &rel) });
+        self.git_base_unknown = true;
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let base = task.await;
             this.update(cx, |e, cx| {
+                // Git could not read HEAD (a lock, a lost connection): that is not an untracked file.
+                e.git_base_unknown = base.is_err();
                 if e.scm_owned {
                     return;
                 }
                 // Untracked or new file: not in HEAD, so no marker (as VS Code does).
-                e.git_base = base.map(|b| buffer::Rope::from_str(&b));
+                e.git_base = base.ok().flatten().map(|b| buffer::Rope::from_str(&b));
                 e.git_marks.clear();
                 e.schedule_git_marks(0, Some(cx));
             })
@@ -111,6 +115,7 @@ impl EditorView {
             self.scm_owned = true;
             self.git_root = None;
             self.git_task = None;
+            self.git_base_unknown = false;
             self.schedule_blame(cx);
         }
     }

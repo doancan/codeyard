@@ -77,6 +77,7 @@ impl Workbench {
             Command::action("Search: Structural Replace…", crate::search::StructuralReplace),
             Command::action("View: Switch Editor…", SwitchEditor),
             Command::action("View: Toggle Zen Mode", ToggleZenMode),
+            Command::action("View: Toggle Centered Layout", ToggleCenteredLayout),
             Command::action("View: Toggle Projects", ToggleProjectRail),
             Command::action("Projects: Next Project", NextProject),
             Command::action("Projects: Previous Project", PreviousProject),
@@ -200,6 +201,7 @@ impl Workbench {
             Command::action("Help: Report Issue…", ReportIssue),
             Command::action("Help: Open Crash Reports Folder", OpenCrashReportsFolder),
             Command::action("Help: Copy Diagnostics", panels_glue::CopyDiagnostics),
+            Command::action("Help: Toggle Keystroke Display", ToggleKeystrokeDisplay),
             Command::action("Help: Open Log File", panels_glue::OpenLogFile),
             Command::action("Help: Reveal Log Folder", panels_glue::RevealLogFolder),
             Command::action("View: Toggle Render Whitespace", ToggleRenderWhitespace),
@@ -395,6 +397,7 @@ impl Workbench {
             Command::action("JSON: Minify Document", MinifyJson),
             Command::action("Help: Keyboard Shortcuts Reference", ShowShortcutsPage),
             Command::action("Snippets: Insert Snippet…", InsertSnippet),
+            Command::action("Emmet: Wrap with Abbreviation…", WrapWithEmmet),
             Command::action("Preferences: Configure User Snippets", ConfigureSnippets),
             Command::action("Markdown: Open Preview", OpenMarkdownPreview),
             Command::action("File: Compare Active File with Clipboard", CompareWithClipboard),
@@ -1288,6 +1291,7 @@ impl Workbench {
                 let index = *index;
                 self.on_compare_pick(index, window, cx);
             }
+            (OverlayKind::Input { purpose: InputPurpose::EmmetWrap, .. }, PickerEvent::Confirm(Pick::Input)) => self.finish_emmet_wrap(window, cx),
             (OverlayKind::Input { .. }, PickerEvent::Confirm(Pick::Input)) => {
                 let query = ov.picker.read(cx).query();
                 let name = if matches!(&ov.kind, OverlayKind::Input { purpose: InputPurpose::SetRemoteUrl { .. }, .. }) {

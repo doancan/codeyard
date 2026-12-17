@@ -94,10 +94,24 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 }
                 None => false,
             },
+            "editor.formatOnSaveMode" => match v.as_str().filter(|m| crate::save_format::FormatOnSaveMode::parse(m).is_some()) {
+                Some(mode) => {
+                    set(key, json!(mode));
+                    true
+                }
+                None => false,
+            },
             "editor.autoClosingBrackets" => {
                 set(key, json!(v.as_str() != Some("never")));
                 true
             }
+            "html.autoClosingTags" => match v.as_bool() {
+                Some(on) => {
+                    set("editor.autoClosingTags", json!(on));
+                    true
+                }
+                None => false,
+            },
             "editor.occurrencesHighlight" => {
                 set("editor.wordHighlight", json!(v.as_bool().unwrap_or(v.as_str() != Some("off"))));
                 true
@@ -305,6 +319,7 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.action.smartSelect.expand" => "editor.expandSelection",
         "editor.action.smartSelect.shrink" => "editor.shrinkSelection",
         "editor.action.joinLines" => "editor.joinLines",
+        "editor.emmet.action.wrapWithAbbreviation" => "emmet.wrapWithAbbreviation",
         "editor.action.sortLinesAscending" => "editor.sortLinesAscending",
         "editor.action.sortLinesDescending" => "editor.sortLinesDescending",
         "editor.action.transformToUppercase" => "editor.transformToUppercase",
@@ -527,13 +542,21 @@ mod tests {
     }
 
     #[test]
+    fn converts_the_closing_tag_setting() {
+        let c = convert_settings(r#"{"html.autoClosingTags": false}"#, &[]);
+        assert_eq!(c.settings, vec![("editor.autoClosingTags".to_string(), json!(false))]);
+        let c = convert_settings(r#"{"html.autoClosingTags": "yes"}"#, &[]);
+        assert!(c.settings.is_empty() && c.skipped == 1);
+    }
+
+    #[test]
     fn converts_settings() {
         let vs = r#"{
             // yorum
             "editor.fontSize": 15, "editor.fontFamily": "'JetBrains Mono', Menlo, monospace",
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
-            "terminal.integrated.fontSize": 12,
+            "terminal.integrated.fontSize": 12, "editor.formatOnSaveMode": "modificationsIfAvailable",
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
         let c = convert_settings(vs, &themes);
@@ -546,7 +569,10 @@ mod tests {
         assert_eq!(get("theme"), Some(json!("studio-dark")));
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
+        assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
         assert_eq!(c.skipped, 1, "gitlens");
+        let c = convert_settings(r#"{"editor.formatOnSaveMode": "everything"}"#, &themes);
+        assert!(c.settings.is_empty() && c.skipped == 1, "an unknown mode is not carried over");
         let c = convert_settings(r#"{"workbench.colorTheme": "Monokai"}"#, &themes);
         assert!(c.settings.is_empty() && c.notes[0].contains("Monokai"));
     }

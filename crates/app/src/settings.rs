@@ -61,6 +61,9 @@ pub struct Settings {
     /// Remove the blank lines at the end of a file when saving (`files.trimFinalNewlines`).
     pub trim_final_newlines: bool,
     pub auto_save: AutoSave,
+    /// Which keys the keystroke display shows and for how long (`screencast.mode`, `screencast.duration` in ms).
+    pub screencast_mode: crate::screencast::Mode,
+    pub screencast_duration: u32,
     /// Names/globs hidden in the tree and skipped by search and quick open.
     pub files_exclude: Vec<String>,
     pub search_max_results: u32,
@@ -166,6 +169,8 @@ pub struct Settings {
     pub cursor_blinking: bool,
     /// Format with the language server on save.
     pub format_on_save: bool,
+    /// What a save formats: the whole file or only the lines changed against source control (`editor.formatOnSaveMode`).
+    pub format_on_save_mode: crate::save_format::FormatOnSaveMode,
     /// Code actions run on save (`editor.codeActionsOnSave`), e.g. `source.organizeImports`.
     pub code_actions_on_save: Vec<String>,
     /// `editor.formatters`: (language id, `lsp` or the id of an extension that formats it).
@@ -200,6 +205,8 @@ pub struct Settings {
     pub diff_inline: bool,
     /// Auto-close brackets and quotes.
     pub auto_close_brackets: bool,
+    /// Write the closing tag when `>` ends an opening tag, and complete a tag name after `</` (`editor.autoClosingTags`).
+    pub auto_close_tags: bool,
     /// Whether ports opened later over SSH are forwarded automatically.
     pub ports_auto_forward: bool,
     /// Local addresses forwarded ports listen on (`ports.localBind`: this computer only, or every interface).
@@ -311,6 +318,10 @@ pub struct Settings {
     /// UI font (`workbench.fontFamily`).
     pub ui_font: Option<String>,
     pub show_tabs: bool,
+    /// `workbench.editor.centeredLayout`: the starting choice, used until the toggle has been used once (its last choice is then shared by all windows); `centered_layout_width` is the
+    /// column's width in logical px, within `centered_layout::MIN_WIDTH..=MAX_WIDTH`.
+    pub centered_layout: bool,
+    pub centered_layout_width: f32,
     pub tab_icons: bool,
     /// "hover", "always", "off".
     pub tab_close: String,
@@ -356,6 +367,8 @@ impl Default for Settings {
             insert_final_newline: false,
             trim_final_newlines: false,
             auto_save: AutoSave::Off,
+            screencast_mode: Default::default(),
+            screencast_duration: crate::screencast::DEFAULT_DURATION_MS,
             files_exclude: vec![".git".into(), ".DS_Store".into()],
             search_max_results: 2000,
             // --- git-sync ---
@@ -407,7 +420,9 @@ impl Default for Settings {
             local_history_exclude: Vec::new(),
             local_history_remote: crate::history::Remote::default(),
             auto_close_brackets: true,
+            auto_close_tags: true,
             format_on_save: false,
+            format_on_save_mode: crate::save_format::FormatOnSaveMode::File,
             code_actions_on_save: Vec::new(),
             formatters: Vec::new(),
             format_on_paste: false,
@@ -495,6 +510,8 @@ impl Default for Settings {
             color_overrides: Vec::new(),
             ui_font: None,
             show_tabs: true,
+            centered_layout: false,
+            centered_layout_width: crate::centered_layout::DEFAULT_WIDTH,
             tab_icons: true,
             tab_close: "hover".into(),
             reduce_motion: None,
@@ -788,6 +805,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("editor.formatOnSave") {
         s.format_on_save = v;
     }
+    if let Some(v) = r.choice("editor.formatOnSaveMode", &crate::save_format::FormatOnSaveMode::CHOICES) {
+        s.format_on_save_mode = crate::save_format::FormatOnSaveMode::parse(&v).unwrap_or_default();
+    }
     if let Some(v) = r.bool("editor.formatOnPaste") {
         s.format_on_paste = v;
     }
@@ -799,6 +819,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.autoClosingBrackets") {
         s.auto_close_brackets = v;
+    }
+    if let Some(v) = r.bool("editor.autoClosingTags") {
+        s.auto_close_tags = v;
     }
     if let Some(v) = r.string("files.fallbackEncoding").and_then(|n| crate::encoding::Encoding::from_setting(&n)) {
         s.fallback_encoding = v;
@@ -935,6 +958,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("workbench.editor.showTabs") {
         s.show_tabs = v;
+    }
+    if let Some(v) = r.bool("workbench.editor.centeredLayout") {
+        s.centered_layout = v;
+    }
+    if let Some(v) = r.number("workbench.editor.centeredLayoutWidth", crate::centered_layout::MIN_WIDTH as f64, crate::centered_layout::MAX_WIDTH as f64) {
+        s.centered_layout_width = v as f32;
     }
     if let Some(v) = r.bool("workbench.tabs.showIcons") {
         s.tab_icons = v;
@@ -1226,7 +1255,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "ports.localBind",
         "ports.rules",
         "editor.autoClosingBrackets",
+        "editor.autoClosingTags",
         "editor.formatOnSave",
+        "editor.formatOnSaveMode",
         "editor.formatOnPaste",
         "editor.formatOnType",
         "editor.codeActionsOnSave",
@@ -1269,6 +1300,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "extensions.autoUpdate",
         "extensions.registries",
         "workbench.editor.showTabs",
+        "workbench.editor.centeredLayout",
+        "workbench.editor.centeredLayoutWidth",
         "workbench.tabs.showIcons",
         "workbench.tabs.closeButton",
         "workbench.reduceMotion",

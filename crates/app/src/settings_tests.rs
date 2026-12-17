@@ -213,6 +213,25 @@ fn auto_save_with_delay() {
 }
 
 #[test]
+fn keystroke_display_settings_default_to_shortcuts_and_a_short_time() {
+    let s = Settings::default();
+    assert_eq!((s.screencast_mode, s.screencast_duration), (crate::screencast::Mode::Shortcuts, 1500));
+    let (s, w) = parse(r#"{ "screencast.mode": "all", "screencast.duration": 3000 }"#);
+    assert_eq!((s.screencast_mode, s.screencast_duration), (crate::screencast::Mode::All, 3000));
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn keystroke_display_duration_is_clamped_and_a_bad_mode_is_refused() {
+    assert_eq!(parse(r#"{ "screencast.duration": 10 }"#).0.screencast_duration, 500);
+    assert_eq!(parse(r#"{ "screencast.duration": 99999999 }"#).0.screencast_duration, 10_000);
+    assert_eq!(parse(r#"{ "screencast.duration": -5 }"#).0.screencast_duration, 1500, "a negative number is not a duration");
+    let (s, w) = parse(r#"{ "screencast.mode": "everything", "screencast.duration": "long" }"#);
+    assert_eq!((s.screencast_mode, s.screencast_duration), (crate::screencast::Mode::Shortcuts, 1500));
+    assert_eq!(w.len(), 2, "{w:?}");
+}
+
+#[test]
 fn set_string_keeps_comments_and_other_lines() {
     let text = "{\n  // \"theme\": \"eski yorum\"\n  \"theme\": \"auto\", // seçim\n  \"x\": 1,\n}\n";
     let out = set_string_in(text, "theme", "nord").unwrap();
@@ -623,4 +642,13 @@ fn stopping_the_runtime_on_quit_requires_a_user_preference() {
         let (settings, _) = parse_layers_trusted(enabled, &[("project", disabled, false)], trusted).unwrap();
         assert!(settings.stop_runtime_on_quit);
     }
+}
+
+#[test]
+fn auto_closing_tags_defaults_on_and_can_be_turned_off() {
+    assert!(Settings::default().auto_close_tags);
+    let (s, w) = parse_layers(r#"{ "editor.autoClosingTags": false }"#, &[]).unwrap();
+    assert!(w.is_empty() && !s.auto_close_tags, "{w:?}");
+    let (_, w) = parse_layers(r#"{ "editor.autoClosingTags": "never" }"#, &[]).unwrap();
+    assert_eq!(w.len(), 1, "{w:?}");
 }

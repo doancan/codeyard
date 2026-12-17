@@ -308,6 +308,36 @@ impl Workbench {
         self.show_overlay(picker, super::OverlayKind::Snippets(list), window, cx);
     }
 
+    /// "Emmet: Wrap with Abbreviation…": asks for the abbreviation (or says why the file cannot take one).
+    pub(super) fn start_emmet_wrap(&mut self, _: &super::WrapWithEmmet, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor().cloned() else { return };
+        if let Some(reason) = editor.read(cx).emmet_wrap_unavailable() {
+            self.notify(NoticeSource::Language, Notice::Info(reason.into()));
+            return cx.notify();
+        }
+        self.show_input(
+            super::InputPurpose::EmmetWrap,
+            crate::i18n::t("Wrap"),
+            crate::i18n::t("Emmet abbreviation (ul>li*: one item per line, $# places the text)"),
+            "",
+            window,
+            cx,
+        );
+    }
+
+    /// Enter in the abbreviation prompt: wrap the selections; an invalid abbreviation is shown in the prompt and nothing changes.
+    pub(super) fn finish_emmet_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(super::Overlay { picker, .. }), Some(editor)) = (&self.overlay, self.active_editor().cloned()) else { return };
+        let picker = picker.clone();
+        let abbreviation = picker.read(cx).query().trim().to_string();
+        match editor.update(cx, |e, cx| e.wrap_with_emmet(&abbreviation, cx)) {
+            Ok(()) => {
+                self.close_overlay(window, cx);
+            }
+            Err(reason) => picker.update(cx, |p, cx| p.set_query_message(&reason, cx)),
+        }
+    }
+
     /// Open the user snippet file for the active file's language (from the template if missing).
     pub(super) fn configure_snippets(&mut self, _: &ConfigureSnippets, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.snippets_dir() else { return };

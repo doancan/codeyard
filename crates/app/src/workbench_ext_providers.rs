@@ -285,21 +285,30 @@ impl Workbench {
         }
     }
 
-    /// Ask the chosen extension to format `job`: `None` when no extension formats this file.
+    /// Ask the chosen extension to format `job`, one request per range (one for the whole document when it has none):
+    /// `None` when no extension formats this file.
     fn ask_formatter(
         &mut self,
         job: FormatJob,
         has_lsp: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(String, oneshot::Receiver<Result<Response, v::Error>>)> {
+    ) -> Option<(String, Vec<oneshot::Receiver<Result<Response, v::Error>>>)> {
         let language = language_id(&job.path);
         let active = self.formatter_for(&language, has_lsp, cx)?;
         let document = v::Document { uri: ext_broker::uri(&job.path), language: language.clone(), version: job.version as u32, text: job.text };
         let options = v::FormatOptions { tab_size: job.tab_size, insert_spaces: job.insert_spaces };
-        let request = Request::Format { document, range: None, options };
-        let answer = self.ask_provider(&active, &format!("language:{language}"), request, Some(job.path), window, cx);
-        Some((active.id().to_string(), answer))
+        let pos = |(line, character): (u32, u32)| v::Position { line, character };
+        let ranges: Vec<Option<v::Range>> =
+            if job.ranges.is_empty() { vec![None] } else { job.ranges.iter().map(|r| Some(v::Range { start: pos(r.0), end: pos(r.1) })).collect() };
+        let answers = ranges
+            .into_iter()
+            .map(|range| {
+                let request = Request::Format { document: document.clone(), range, options };
+                self.ask_provider(&active, &format!("language:{language}"), request, Some(job.path.clone()), window, cx)
+            })
+            .collect();
+        Some((active.id().to_string(), answers))
     }
 
     /// Format Document with an extension; `false` when none formats this file (the language server path runs).
@@ -309,7 +318,8 @@ impl Workbench {
             (e.format_job(), e.lsp_client().is_some())
         };
         let version = job.version;
-        let Some((ext, answer)) = self.ask_formatter(job, has_lsp, window, cx) else { return false };
+        let Some((ext, mut answers)) = self.ask_formatter(job, has_lsp, window, cx) else { return false };
+        let Some(answer) = answers.pop() else { return false };
         let ed = ed.downgrade();
         cx.spawn(async move |this, cx| {
             let result = answer.await.unwrap_or(Err(v::Error::Cancelled));
@@ -352,25 +362,31 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<oneshot::Receiver<Vec<(crate::lsp::Range16, String)>>> {
         let has_lsp = self.all_editors().iter().find(|e| e.read(cx).path == job.path).is_some_and(|e| e.read(cx).lsp_client().is_some());
-        let (ext, answer) = self.ask_formatter(job, has_lsp, window, cx)?;
+        let (ext, answers) = self.ask_formatter(job, has_lsp, window, cx)?;
         let (tx, out) = oneshot::channel();
         cx.spawn(async move |this, cx| {
-            match answer.await.unwrap_or(Err(v::Error::Cancelled)) {
-                Ok(Response::Edits(edits)) => {
-                    let _ = tx.send(to_edits(&edits));
+            // Every range has to answer: the edits apply together, or the file is saved as it is.
+            let mut per_range = Vec::with_capacity(answers.len());
+            for answer in answers {
+                match answer.await.unwrap_or(Err(v::Error::Cancelled)) {
+                    Ok(Response::Edits(edits)) => per_range.push(to_edits(&edits)),
+                    // Saved as it is: the file is written in every case.
+                    Ok(_) | Err(v::Error::Cancelled) => return,
+                    Err(e) => {
+                        this.update(cx, |this, cx| {
+                            this.notify(
+                                NoticeSource::Extensions,
+                                Notice::Error(crate::i18n::tf("Saved without formatting: {0}: {1}", &[&ext, &super::code_glue::explain(&e)]).into()),
+                            );
+                            cx.notify();
+                        })
+                        .ok();
+                        return;
+                    }
                 }
-                // Saved as it is: the file is written in every case.
-                Ok(_) | Err(v::Error::Cancelled) => {}
-                Err(e) => {
-                    this.update(cx, |this, cx| {
-                        this.notify(
-                            NoticeSource::Extensions,
-                            Notice::Error(crate::i18n::tf("Saved without formatting: {0}: {1}", &[&ext, &super::code_glue::explain(&e)]).into()),
-                        );
-                        cx.notify();
-                    })
-                    .ok();
-                }
+            }
+            if let Some(edits) = crate::save_format::combine_range_edits(per_range) {
+                let _ = tx.send(edits);
             }
         })
         .detach();

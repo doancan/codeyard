@@ -1022,10 +1022,7 @@ impl Workbench {
             params,
             cx,
             move |this, v, _, cx| {
-                let edits: Vec<(lsp::Range16, String)> = v
-                    .as_array()
-                    .map(|a| a.iter().map(|e| (lsp::parse_range(&e["range"]), e["newText"].as_str().unwrap_or_default().to_string())).collect())
-                    .unwrap_or_default();
+                let edits = lsp::parse_text_edits(&v);
                 if edits.is_empty() {
                     this.notify(NoticeSource::Language, Notice::Info(t("Already formatted").into()));
                     cx.notify();

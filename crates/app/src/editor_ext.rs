@@ -24,6 +24,8 @@ pub struct FormatJob {
     pub version: u64,
     pub tab_size: u32,
     pub insert_spaces: bool,
+    /// Format only these ranges (`editor.formatOnSaveMode`), each asked on its own; empty: the whole document.
+    pub ranges: Vec<crate::lsp::Range16>,
 }
 
 /// Asks an extension to format the document before it is written: `None` when no extension formats this file (the
@@ -271,6 +273,7 @@ impl EditorView {
             version: self.buffer.version(),
             tab_size: self.indent_unit() as u32,
             insert_spaces: self.indent != "\t",
+            ranges: Vec::new(),
         }
     }
 }

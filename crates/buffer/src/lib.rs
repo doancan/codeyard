@@ -1540,6 +1540,18 @@ impl Buffer {
         self.set_marks(AUTO_CLOSERS, auto);
     }
 
+    /// Typed `ch` with text the caller worked out for each selection: `extra[i] = (typed, after)`. `typed` goes
+    /// in right after `ch` and the cursor lands behind it; `after` follows the cursor. A single undo step, joining
+    /// the typing group like `type_char`. Without one entry per selection it is plain typing.
+    pub fn type_char_around(&mut self, ch: char, extra: &[(String, String)]) {
+        if extra.len() != self.sels.len() {
+            return self.insert(&ch.to_string());
+        }
+        let parts: Vec<(Range<usize>, String)> = self.sels.iter().zip(extra).map(|(s, (typed, after))| (s.range(), format!("{ch}{typed}{after}"))).collect();
+        let place = |i: usize, start: usize| Sel::at(start + 1 + extra[i].0.chars().count());
+        self.edit_parts(parts, Place::Custom(&place), true);
+    }
+
     /// Delete backwards; inside an empty pair (`(|)`) both at once.
     pub fn backspace_pair(&mut self) {
         const PAIRS: [(char, char); 6] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\''), ('`', '`')];

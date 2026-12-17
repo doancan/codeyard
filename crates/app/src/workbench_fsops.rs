@@ -128,7 +128,10 @@ impl Workbench {
             )
             .then(|| super::types::InputContext::Workspace { host: self.remote.host.clone(), root: self.root(cx) })
         });
-        let kind = if matches!(purpose, InputPurpose::ExtInput { .. } | InputPurpose::RailLabel(project_rail::project_folders::Target::Project(_))) {
+        let kind = if matches!(
+            purpose,
+            InputPurpose::ExtInput { .. } | InputPurpose::EmmetWrap | InputPurpose::RailLabel(project_rail::project_folders::Target::Project(_))
+        ) {
             InputKind::Text
         } else if path {
             InputKind::Path
@@ -228,6 +231,8 @@ impl Workbench {
         match purpose {
             // Answered in on_extension_overlay_event before it gets here.
             InputPurpose::ExtInput { .. } => {}
+            // Applied in on_overlay_event, which keeps the prompt open on an invalid abbreviation.
+            InputPurpose::EmmetWrap => {}
             InputPurpose::RenameSymbol { client, path, pos } => self.rename_symbol_to(client, path, pos, name, cx),
             InputPurpose::EditBreakpoint { path, line } => self.finish_edit_breakpoint(path, line, name, cx),
             InputPurpose::AddWatch => self.finish_add_watch(name, cx),

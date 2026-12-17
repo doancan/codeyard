@@ -56,6 +56,13 @@ pub const CATALOG: &[Entry] = &[
     e("editor.indentGuides", crate::i18n::tr("Show indent guides"), Kind::Bool),
     e("editor.formatOnSave", crate::i18n::tr("Format with the language server when saving"), Kind::Bool),
     e(
+        "editor.formatOnSaveMode",
+        crate::i18n::tr(
+            "What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)",
+        ),
+        Kind::Choice(&crate::save_format::FormatOnSaveMode::CHOICES),
+    ),
+    e(
         "editor.refactorPreview",
         crate::i18n::tr(
             "Review a language server's rename or quick fix before it is applied: auto (when it changes several files or moves, creates or deletes files), always or never (file operations are always reviewed)",
@@ -63,12 +70,25 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["auto", "always", "never"]),
     ),
     e("editor.autoClosingBrackets", crate::i18n::tr("Insert the closing bracket or quote"), Kind::Bool),
+    e("editor.autoClosingTags", crate::i18n::tr("Insert the closing tag when an HTML/XML/JSX tag is opened"), Kind::Bool),
     e("editor.wordBasedSuggestions", crate::i18n::tr("Suggest words from the file when there is no language server"), Kind::Bool),
     e("files.autoSave", crate::i18n::tr("Save files automatically"), Kind::Choice(&["off", "afterDelay", "onFocusChange"])),
     e("files.autoSaveDelay", crate::i18n::tr("Delay for afterDelay (ms)"), Kind::Number { min: 100., max: 600_000. }),
     e("files.trimTrailingWhitespace", crate::i18n::tr("Remove trailing spaces when saving"), Kind::Bool),
     e("files.insertFinalNewline", crate::i18n::tr("End files with a newline when saving"), Kind::Bool),
     e("files.trimFinalNewlines", crate::i18n::tr("Remove blank lines at the end of a file when saving"), Kind::Bool),
+    e(
+        "screencast.mode",
+        crate::i18n::tr(
+            "Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)",
+        ),
+        Kind::Choice(&crate::screencast::Mode::CHOICES),
+    ),
+    e(
+        "screencast.duration",
+        crate::i18n::tr("Keystroke display: how long keys stay on screen (ms)"),
+        Kind::Number { min: crate::screencast::MIN_DURATION_MS as f64, max: crate::screencast::MAX_DURATION_MS as f64 },
+    ),
     e("files.hotExit", crate::i18n::tr("Keep unsaved changes across restarts"), Kind::Bool),
     e("localHistory.enabled", crate::i18n::tr("Keep a copy of a file on every save (Local History)"), Kind::Bool),
     e("localHistory.remote", crate::i18n::tr("Keep Local History of files on servers"), Kind::Choice(&["ask", "keep", "off"])),
@@ -111,6 +131,18 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("keymap.preset", crate::i18n::tr("Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)"), Kind::Text),
     e("workbench.editor.showTabs", crate::i18n::tr("Show the editor tab bar"), Kind::Bool),
+    e(
+        "workbench.editor.centeredLayout",
+        crate::i18n::tr(
+            "Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)",
+        ),
+        Kind::Bool,
+    ),
+    e(
+        "workbench.editor.centeredLayoutWidth",
+        crate::i18n::tr("Width of the centered editor column (px)"),
+        Kind::Number { min: crate::centered_layout::MIN_WIDTH as f64, max: crate::centered_layout::MAX_WIDTH as f64 },
+    ),
     e("workbench.tabs.showIcons", crate::i18n::tr("Show file icons on tabs"), Kind::Bool),
     e("workbench.tabs.closeButton", crate::i18n::tr("When the close button of a tab shows"), Kind::Choice(&["hover", "always", "off"])),
     e(
@@ -385,6 +417,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "editor.wordHighlight" => json!(s.word_highlight),
         "editor.indentGuides" => json!(s.indent_guides),
         "editor.formatOnSave" => json!(s.format_on_save),
+        "editor.formatOnSaveMode" => json!(s.format_on_save_mode.as_str()),
         "editor.refactorPreview" => json!(s.refactor_preview.as_str()),
         "editor.formatOnPaste" => json!(s.format_on_paste),
         "editor.formatOnType" => json!(s.format_on_type),
@@ -408,6 +441,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "editor.fontLigatures" => json!(s.font_ligatures),
         "diffEditor.renderSideBySide" => json!(!s.diff_inline),
         "editor.autoClosingBrackets" => json!(s.auto_close_brackets),
+        "editor.autoClosingTags" => json!(s.auto_close_tags),
         "editor.wordBasedSuggestions" => json!(s.word_based_suggestions),
         "files.autoSave" => json!(match s.auto_save {
             AutoSave::Off => "off",
@@ -421,6 +455,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "files.trimTrailingWhitespace" => json!(s.trim_trailing_whitespace),
         "files.insertFinalNewline" => json!(s.insert_final_newline),
         "files.trimFinalNewlines" => json!(s.trim_final_newlines),
+        "screencast.mode" => json!(s.screencast_mode.as_str()),
+        "screencast.duration" => json!(s.screencast_duration),
         "files.hotExit" => json!(s.hot_exit),
         "localHistory.enabled" => json!(s.local_history),
         "localHistory.remote" => json!(s.local_history_remote.as_str()),
@@ -447,6 +483,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
             ext_core::update::AutoUpdate::Install => "install",
         }),
         "workbench.editor.showTabs" => json!(s.show_tabs),
+        "workbench.editor.centeredLayout" => json!(s.centered_layout),
+        "workbench.editor.centeredLayoutWidth" => json!(s.centered_layout_width),
         "workbench.tabs.showIcons" => json!(s.tab_icons),
         "workbench.tabs.closeButton" => json!(s.tab_close),
         "workbench.reduceMotion" => json!(match s.reduce_motion {

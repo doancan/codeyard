@@ -124,4 +124,5 @@ default, is filtered in the app the same way (Rust's `regex`, case-insensitive; 
 - **Import from another editor** (`vscode.rs`): converts settings and keybindings it understands, reports what it skipped;
   the other editor's files are never modified.
 - **EditorConfig, Emmet, linked tags, hex view, snippets**: pure functions with budgets (Emmet: 2000 nodes, 256 KB of
-  output; EditorConfig: bounded globs and sections).
+  output; EditorConfig: bounded globs and sections). Emmet wrapping (`wrap_html`) shares the expander and its budgets and
+  adds one for the wrapped text: it may appear at most 64 times in the result.

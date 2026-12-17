@@ -1205,7 +1205,9 @@ Show the minimap	Mini haritayı göster
 Highlight other uses of the word under the cursor	İmlecin altındaki sözcüğün diğer kullanımlarını vurgula
 Show indent guides	Girinti kılavuzlarını göster
 Format with the language server when saving	Kaydederken dil sunucusuyla biçimlendir
+What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)	Kaydederken neyin biçimlendirileceği: tüm dosya, yalnızca son commit'ten beri değişen satırlar (modifications) ya da dosya bir depodaysa bu satırlar, değilse tüm dosya (modificationsIfAvailable)
 Insert the closing bracket or quote	Kapanış parantezini ya da tırnağını ekle
+Insert the closing tag when an HTML/XML/JSX tag is opened	HTML/XML/JSX etiketi açıldığında kapanış etiketini ekle
 Suggest words from the file when there is no language server	Dil sunucusu yokken dosyadaki sözcükleri öner
 Save files automatically	Dosyaları otomatik kaydet
 Delay for afterDelay (ms)	afterDelay için gecikme (ms)
@@ -3253,6 +3255,9 @@ the extension was reloaded	eklenti yeniden yüklendi
 {0}, from {1}	{0}, kaynak: {1}
 Formatted by {}	{} tarafından biçimlendirildi
 Saved without formatting: {0}: {1}	Biçimlendirmeden kaydedildi: {0}: {1}
+Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: kaynak denetiminde bu dosyanın değişen satırlarını bulmak için özgün hali yok (editor.formatOnSaveMode)
+Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: biçimlendirici yalnızca değişen satırları biçimlendiremiyor (editor.formatOnSaveMode)
+Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: tek tek biçimlendirilemeyecek kadar çok değişiklik var (editor.formatOnSaveMode)
 editor.formatters.{}: expected “lsp” or an extension id	editor.formatters.{}: “lsp” ya da bir eklenti kimliği bekleniyordu
 {}: the formatter returned no edits	{}: biçimlendirici hiçbir düzenleme döndürmedi
 “{}” is not the command of an active extension	“{}” etkin bir eklentinin komutu değil
@@ -4907,3 +4912,21 @@ This PDF is encrypted and cannot be previewed.	Bu PDF şifreli olduğu için ön
 Could not read this PDF.	Bu PDF okunamadı.
 This PDF has no pages.	Bu PDF'de sayfa yok.
 Could not display this PDF page.	Bu PDF sayfası görüntülenemedi.
+View: Toggle Centered Layout	Görünüm: Ortalanmış Düzeni Aç/Kapat
+Centered Layout	Ortalanmış Düzen
+Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)	Bir pencere tek düzenleyici grubu gösterirken düzenleyiciyi yan boşluklarla ortala (başlangıç değeri: Görünüm: Ortalanmış Düzeni Aç/Kapat kullanıldıktan sonra onun son seçimi tüm pencereler için hatırlanır)
+Width of the centered editor column (px)	Ortalanmış düzenleyici sütununun genişliği (px)
+Emmet: Wrap with Abbreviation…	Emmet: Kısaltmayla Sar…
+Wrap	Sar
+Emmet abbreviation (ul>li*: one item per line, $# places the text)	Emmet kısaltması (ul>li*: her satır için bir öğe, $# metnin yerini belirler)
+Emmet wrapping does not apply to style sheets: it wraps text in tags.	Emmet ile sarma stil sayfalarında geçerli değildir: metni etiketlerle sarar.
+Emmet wrapping works in HTML, XML, Vue, Svelte, PHP, JSX and TSX files.	Emmet ile sarma HTML, XML, Vue, Svelte, PHP, JSX ve TSX dosyalarında çalışır.
+Type an abbreviation	Bir kısaltma yazın
+Not a valid Emmet abbreviation.	Geçerli bir Emmet kısaltması değil.
+The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	Metnin gidecek yeri yok: son öğe metin alamaz (img, br…). Yerini $# ile belirleyin.
+The result would be too large.	Sonuç çok büyük olurdu.
+Help: Toggle Keystroke Display	Yardım: Tuş Gösterimini Aç/Kapat
+Keystroke display is off	Tuş gösterimi kapalı
+Keystroke display is on	Tuş gösterimi açık
+Keystroke display: how long keys stay on screen (ms)	Tuş gösterimi: tuşların ekranda kalma süresi (ms)
+Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)	Tuş gösterimi: shortcuts (tuş kombinasyonları ve Esc, Enter gibi tuşlar) veya all (her tuş; terminalde yalnızca kısayollar, gizli girişlerde hiçbir şey gösterilmez)

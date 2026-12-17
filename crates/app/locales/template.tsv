@@ -321,6 +321,8 @@ Cargo: Update All Dependencies in This File (Compatible)
 Cargo: Update All Dependencies in This File to Latest	
 Cargo: Update Dependency at Cursor to Latest	
 Categories	
+Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)	
+Centered Layout	
 Change	
 Change All Occurrences	
 Change Color…	
@@ -1110,6 +1112,10 @@ Editor: Unfold
 Editor: Unfold All	
 Editor: Unfold Recursively	
 Edits overlap, so the server's answer cannot be trusted. Nothing in this file is changed.	
+Emmet abbreviation (ul>li*: one item per line, $# places the text)	
+Emmet wrapping does not apply to style sheets: it wraps text in tags.	
+Emmet wrapping works in HTML, XML, Vue, Svelte, PHP, JSX and TSX files.	
+Emmet: Wrap with Abbreviation…	
 Empty folder	
 Empty group: ⌘P opens a file here	
 Empty the folder first, or delete its contents too.	
@@ -1485,6 +1491,7 @@ Help: Open Log File
 Help: Release Notes	
 Help: Report Issue…	
 Help: Reveal Log Folder	
+Help: Toggle Keystroke Display	
 Help: Welcome	
 Hex dump (read-only copy)	
 Hide	
@@ -1564,6 +1571,7 @@ Initializing repository…
 Inline	
 Insert a snippet (or type its prefix in the editor and press Tab)	
 Insert the closing bracket or quote	
+Insert the closing tag when an HTML/XML/JSX tag is opened	
 Install	
 Install Language Services	
 Install and Restart	
@@ -1644,6 +1652,10 @@ Keyboard Shortcuts
 Keymap preset	
 Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)	
 Keymap preset: {}	
+Keystroke display is off	
+Keystroke display is on	
+Keystroke display: how long keys stay on screen (ms)	
+Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)	
 Kill All Terminals	
 Kill Terminal	
 Killed by the memory limit	
@@ -2060,6 +2072,7 @@ None yet
 None: it only adds data to Codeyard.	
 Not Now	
 Not a file: {}	
+Not a valid Emmet abbreviation.	
 Not activated in this window yet	
 Not breaking on exceptions.	
 Not changed (cancelled): {}	
@@ -2845,6 +2858,9 @@ Saved project “{}” (⌃R to switch)
 Saved terminal history cleared	
 Saved to ~/.ssh/config. Connecting uses your SSH keys and ssh-agent; a password prompt appears in this window if needed.	
 Saved vCPU count	
+Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	
+Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	
+Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	
 Saved without formatting: {0}: {1}	
 Saved {} (edit the colors in that file)	
 Saved · {}	
@@ -3414,6 +3430,7 @@ The repeated string would be too long
 The request failed.	
 The response could not be saved (curl write error).	
 The response is larger than {} and was not downloaded.	
+The result would be too large.	
 The result would not parse in {0} file: {1}|The result would not parse in {0} files: {1}	
 The rewritten commits would end with different files. Nothing was changed.	
 The running terminal will stop. Antigravity will use the selected Google account for its next session.	
@@ -3457,6 +3474,7 @@ The task file is not valid JSON.
 The task file is too large or has too many tasks.	
 The terminal could not move to a new window: {}	
 The test runner stopped without reporting this test. See Test Results for build or runner errors.	
+The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	
 The text is not a patch.	
 The token has no signature.	
 The two sides differ only in whitespace	
@@ -3629,6 +3647,7 @@ Type a name for the profile.
 Type a name from ~/.ssh/config or user@host	
 Type a query and press Enter to search.	
 Type a query. Esc closes the bar.	
+Type an abbreviation	
 Type into terminals	
 Type the command to keep, e.g. claude	
 Type the folder to clone into.	
@@ -3792,6 +3811,7 @@ View: Switch Editor…
 View: Testing	
 View: Toggle Activity Bar Visibility	
 View: Toggle Breadcrumbs	
+View: Toggle Centered Layout	
 View: Toggle Full Screen	
 View: Toggle Indent Guides	
 View: Toggle Inlay Hints	
@@ -3835,6 +3855,7 @@ Web Preview: {}
 Wednesday	
 Welcome	
 Welcome (no recent folders yet)	
+What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)	
 What kind of extension?	
 What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)	
 What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it	
@@ -3856,6 +3877,7 @@ Whitespace differences are shown. Click to ignore trailing whitespace
 Whole word	
 Whole word (⌥W)	
 Why: {}	
+Width of the centered editor column (px)	
 Width of the line cursor (px)	
 Window	
 Windows on a server reconnect, which can ask for a password.	
@@ -3882,6 +3904,7 @@ Workspace: Trust This Folder
 Workspace: {} folder in the Explorer.|Workspace: {} folders in the Explorer.	
 Worktree locked: {}	
 Worktrees	
+Wrap	
 Wrap long lines: at the window edge (on), at a column (wordWrapColumn) or at whichever comes first (bounded)	
 Wrapped lines	
 Write the selected changes; nothing else is touched ({}Enter)	

@@ -49,8 +49,9 @@ impl EditorView {
 
     /// Save. With a language server, first the `editor.codeActionsOnSave` actions (one request per
     /// kind, syncing the document in between), then `editor.formatOnSave` runs: with the extension chosen to format
-    /// the file (`editor.formatters`), else with the language server. Each step is skipped if it does not answer in
-    /// time (2 s for a server, the provider deadline for an extension): the file is saved in every case.
+    /// the file (`editor.formatters`), else with the language server, on the part `editor.formatOnSaveMode` names
+    /// (editor_save_format.rs). Each step is skipped if it does not answer in time (2 s for a server, the provider
+    /// deadline for an extension): the file is saved in every case.
     pub fn save_now(&mut self, cx: &mut Context<Self>) {
         // The watcher can raise the banner an instant before a habitual Cmd+S lands; only a press after the user had time to read it overwrites.
         if self.conflict && self.conflict_at.is_some_and(|at| at.elapsed() < CONFLICT_GRACE) {
@@ -58,11 +59,12 @@ impl EditorView {
         }
         // Cmd+S again while the conflict banner is open: overwrite on purpose.
         let force = self.conflict;
-        let (kinds, format_on_save) = {
+        let (kinds, format_on_save, mode) = {
             let s = cx.global::<Settings>();
             (
                 self.folder.as_ref().and_then(|f| f.code_actions_on_save.clone()).unwrap_or_else(|| s.code_actions_on_save.clone()),
                 self.scoped(|f| f.format_on_save, s.format_on_save),
+                self.format_on_save_mode(s.format_on_save_mode),
             )
         };
         let ext_format = self.ext.save_formatter.clone().filter(|_| format_on_save);
@@ -87,32 +89,8 @@ impl EditorView {
                 })
                 .ok();
             }
-            let asked = match &ext_format {
-                Some(f) => this.update(cx, |e, _| e.format_job()).ok().and_then(|job| {
-                    let version = job.version;
-                    f(job, cx).map(|answer| (version, answer))
-                }),
-                None => None,
-            };
-            if let Some((version, answer)) = asked {
-                if let Ok(edits) = answer.await {
-                    this.update(cx, |e, cx| e.apply_lsp_edits_if_unchanged(version, &edits, cx)).ok();
-                }
-            } else if format_on_save {
-                let format = this.update(cx, |e, _| e.format_request().map(|(c, p)| (c, p, e.lsp_buffer_version()))).ok().flatten();
-                if let Some((client, params, version)) = format {
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { client.request("textDocument/formatting", params, std::time::Duration::from_secs(2)) })
-                        .await;
-                    if let Ok(v) = result {
-                        let edits: Vec<(crate::lsp::Range16, String)> = v
-                            .as_array()
-                            .map(|a| a.iter().map(|x| (crate::lsp::parse_range(&x["range"]), x["newText"].as_str().unwrap_or_default().to_string())).collect())
-                            .unwrap_or_default();
-                        this.update(cx, |e, cx| e.apply_lsp_edits_if_unchanged(version, &edits, cx)).ok();
-                    }
-                }
+            if format_on_save {
+                super::save_format_glue::format_for_save(&this, mode, ext_format, cx).await;
             }
             this.update(cx, |e, cx| e.write_to_disk(force, cx)).ok();
         })
