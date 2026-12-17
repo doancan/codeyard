@@ -6202,3 +6202,8 @@ Registry status	Kayıt deposu durumu
 Hide registry status	Kayıt deposu durumunu gizle
 Signing key expired on {}	İmzalama anahtarının süresi {} tarihinde doldu
 Signing key expires on {}	İmzalama anahtarının süresi {} tarihinde dolacak
+PDF exceeds 20 MB.	PDF 20 MB sınırını aşıyor.
+This PDF is encrypted and cannot be previewed.	Bu PDF şifreli olduğu için önizlenemiyor.
+Could not read this PDF.	Bu PDF okunamadı.
+This PDF has no pages.	Bu PDF'de sayfa yok.
+Could not display this PDF page.	Bu PDF sayfası görüntülenemedi.

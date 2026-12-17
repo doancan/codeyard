@@ -5,10 +5,11 @@ field of each crate's `Cargo.toml`. `cargo deny check` (see `deny.toml`) enforce
 allowed licence. This list covers all target platforms, including crates that a given build does not compile.
 Crates marked vendored live in `vendor/`.
 
-905 crates.
+940 crates.
 
 | Crate | Version | Licence | |
 | --- | --- | --- | --- |
+| ab_glyph_rasterizer | 0.1.10 | Apache-2.0 |  |
 | accesskit | 0.25.2 | MIT OR Apache-2.0 |  |
 | accesskit_consumer | 0.39.2 | MIT OR Apache-2.0 |  |
 | accesskit_macos | 0.27.1 | MIT OR Apache-2.0 |  |
@@ -22,6 +23,8 @@ Crates marked vendored live in `vendor/`.
 | alacritty_terminal | 0.26.0 | Apache-2.0 |  |
 | aligned | 0.4.3 | MIT OR Apache-2.0 |  |
 | aligned-vec | 0.6.4 | MIT |  |
+| alloc-no-stdlib | 2.0.4 | BSD-3-Clause |  |
+| alloc-stdlib | 0.2.4 | BSD-3-Clause |  |
 | allocator-api2 | 0.2.21 | MIT OR Apache-2.0 |  |
 | ambient-authority | 0.0.2 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |
 | anyhow | 1.0.104 | MIT OR Apache-2.0 |  |
@@ -82,6 +85,8 @@ Crates marked vendored live in `vendor/`.
 | block2 | 0.6.2 | MIT |  |
 | blocking | 1.7.0 | Apache-2.0 OR MIT |  |
 | borrow-or-share | 0.2.4 | MIT-0 |  |
+| brotli | 8.0.4 | BSD-3-Clause AND MIT |  |
+| brotli-decompressor | 5.0.3 | BSD-3-Clause/MIT |  |
 | bstr | 1.13.1 | MIT OR Apache-2.0 |  |
 | built | 0.8.1 | MIT |  |
 | bumpalo | 3.20.3 | MIT OR Apache-2.0 |  |
@@ -114,6 +119,7 @@ Crates marked vendored live in `vendor/`.
 | cocoa-foundation | 0.1.2 | MIT OR Apache-2.0 |  |
 | cocoa-foundation | 0.2.0 | MIT OR Apache-2.0 |  |
 | codespan-reporting | 0.12.0 | Apache-2.0 |  |
+| color | 0.3.3 | Apache-2.0 OR MIT |  |
 | color_quant | 1.1.0 | MIT |  |
 | command-fds | 0.3.3 | Apache-2.0 |  |
 | compression-codecs | 0.4.46 | MIT OR Apache-2.0 |  |
@@ -216,6 +222,8 @@ Crates marked vendored live in `vendor/`.
 | fastrand | 2.5.0 | Apache-2.0 OR MIT |  |
 | fax | 0.2.7 | MIT |  |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 |  |
+| fearless_simd | 1.3.0 | Apache-2.0 OR MIT |  |
+| fearless_simd_macros | 0.1.0 | Apache-2.0 OR MIT |  |
 | filedescriptor | 0.8.3 | MIT |  |
 | filetime | 0.2.29 | MIT/Apache-2.0 |  |
 | find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 |  |
@@ -260,6 +268,7 @@ Crates marked vendored live in `vendor/`.
 | gimli | 0.32.3 | MIT OR Apache-2.0 |  |
 | gimli | 0.33.0 | MIT OR Apache-2.0 |  |
 | git2 | 0.20.4 | MIT OR Apache-2.0 |  |
+| glifo | 0.5.0 | Apache-2.0 OR MIT |  |
 | glob | 0.3.4 | MIT OR Apache-2.0 |  |
 | globset | 0.4.20 | Unlicense OR MIT |  |
 | gloo-timers | 0.3.0 | MIT OR Apache-2.0 |  |
@@ -280,6 +289,7 @@ Crates marked vendored live in `vendor/`.
 | gpui_util | 0.2.2 | Apache-2.0 |  |
 | gpui_util_macros | 0.2.2 | Apache-2.0 |  |
 | grid | 1.0.1 | MIT |  |
+| guillotiere | 0.7.0 | MIT/Apache-2.0 |  |
 | h2 | 0.4.20 | MIT |  |
 | half | 2.7.1 | MIT OR Apache-2.0 |  |
 | hash32 | 0.2.1 | MIT OR Apache-2.0 |  |
@@ -288,6 +298,15 @@ Crates marked vendored live in `vendor/`.
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 |  |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 |  |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 |  |
+| hayro | 0.10.0 | Apache-2.0 OR MIT |  |
+| hayro-ccitt | 0.6.0 | Apache-2.0 OR MIT |  |
+| hayro-cmap | 0.1.2 | Apache-2.0 OR MIT |  |
+| hayro-font | 0.6.0 | Apache-2.0 OR MIT |  |
+| hayro-interpret | 0.10.0 | Apache-2.0 OR MIT |  |
+| hayro-jbig2 | 0.5.0 | Apache-2.0 OR MIT |  |
+| hayro-jpeg2000 | 0.6.0 | Apache-2.0 OR MIT |  |
+| hayro-postscript | 0.2.0 | Apache-2.0 OR MIT |  |
+| hayro-syntax | 0.10.0 | Apache-2.0 OR MIT |  |
 | heapless | 0.7.17 | MIT OR Apache-2.0 |  |
 | heck | 0.4.1 | MIT OR Apache-2.0 |  |
 | heck | 0.5.0 | MIT OR Apache-2.0 |  |
@@ -344,6 +363,7 @@ Crates marked vendored live in `vendor/`.
 | jsonschema-value | 0.60.1 | MIT |  |
 | khronos-egl | 6.0.0 | MIT/Apache-2.0 |  |
 | kurbo | 0.11.3 | Apache-2.0 OR MIT |  |
+| kurbo | 0.13.1 | Apache-2.0 OR MIT |  |
 | kv-log-macro | 1.0.7 | MIT OR Apache-2.0 |  |
 | landlock | 0.4.7 | MIT OR Apache-2.0 |  |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 |  |
@@ -360,6 +380,7 @@ Crates marked vendored live in `vendor/`.
 | libredox | 0.1.25 | MIT |  |
 | libsqlite3-sys | 0.39.0 | MIT |  |
 | libz-sys | 1.1.33 | MIT OR Apache-2.0 |  |
+| linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT |  |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |  |
 | litemap | 0.8.3 | Unicode-3.0 |  |
@@ -457,7 +478,13 @@ Crates marked vendored live in `vendor/`.
 | pathfinder_geometry | 0.5.1 | MIT/Apache-2.0 |  |
 | pathfinder_simd | 0.5.6 | MIT OR Apache-2.0 |  |
 | pbkdf2 | 0.12.2 | MIT OR Apache-2.0 |  |
+| peniko | 0.6.1 | Apache-2.0 OR MIT |  |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |  |
+| phf | 0.13.1 | MIT |  |
+| phf_generator | 0.13.1 | MIT |  |
+| phf_macros | 0.13.1 | MIT |  |
+| phf_shared | 0.13.1 | MIT |  |
+| pic-scale | 0.7.17 | BSD-3-Clause OR Apache-2.0 |  |
 | pico-args | 0.5.0 | MIT |  |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT |  |
 | pin-project-internal | 1.1.13 | Apache-2.0 OR MIT |  |
@@ -469,6 +496,7 @@ Crates marked vendored live in `vendor/`.
 | png | 0.18.1 | MIT OR Apache-2.0 |  |
 | polling | 3.11.0 | Apache-2.0 OR MIT |  |
 | pollster | 0.2.5 | Apache-2.0/MIT |  |
+| polycool | 0.4.0 | MIT OR Apache-2.0 |  |
 | portable-pty | 0.9.0 | MIT |  |
 | postage | 0.5.0 | MIT |  |
 | postcard | 1.1.3 | MIT OR Apache-2.0 |  |
@@ -489,6 +517,7 @@ Crates marked vendored live in `vendor/`.
 | pulp | 0.22.3 | MIT |  |
 | pulp-wasm-simd-flag | 0.1.1 | MIT |  |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 |  |
+| pxfm | 0.2.2 | BSD-3-Clause OR Apache-2.0 |  |
 | qoi | 0.4.1 | MIT/Apache-2.0 |  |
 | quick-error | 2.0.1 | MIT/Apache-2.0 |  |
 | quick-xml | 0.41.0 | MIT |  |
@@ -516,6 +545,8 @@ Crates marked vendored live in `vendor/`.
 | rayon | 1.12.0 | MIT OR Apache-2.0 |  |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 |  |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 |  |
+| read-fonts | 0.46.0 | MIT OR Apache-2.0 |  |
+| read-fonts | 0.47.0 | MIT OR Apache-2.0 |  |
 | reborrow | 0.5.5 | MIT |  |
 | redox_syscall | 0.2.16 | MIT |  |
 | redox_syscall | 0.5.18 | MIT |  |
@@ -597,6 +628,8 @@ Crates marked vendored live in `vendor/`.
 | simplecss | 0.2.2 | Apache-2.0 OR MIT |  |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 |  |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 |  |
+| skrifa | 0.49.0 | MIT OR Apache-2.0 |  |
+| skrifa | 0.50.0 | MIT OR Apache-2.0 |  |
 | slab | 0.4.12 | MIT |  |
 | slotmap | 1.1.1 | Zlib |  |
 | smallvec | 1.16.4 | MIT OR Apache-2.0 |  |
@@ -737,6 +770,8 @@ Crates marked vendored live in `vendor/`.
 | value-bag-serde1 | 1.14.1 | Apache-2.0 OR MIT |  |
 | value-bag-sval2 | 1.14.1 | Apache-2.0 OR MIT |  |
 | vcpkg | 0.2.15 | MIT/Apache-2.0 |  |
+| vello_common | 0.4.0 | Apache-2.0 OR MIT |  |
+| vello_cpu | 0.4.0 | Apache-2.0 OR MIT |  |
 | version_check | 0.9.5 | MIT/Apache-2.0 |  |
 | vsimd | 0.8.0 | MIT |  |
 | vswhom | 0.1.0 | MIT |  |

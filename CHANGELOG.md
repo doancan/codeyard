@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preview local and remote PDFs in a read-only tab. Use Page Up and Page Down to change pages and the toolbar to zoom.
+
+### Fixed
+
+- Selecting another tab or opening a preview clears the previous file's error. A late read error can no longer cover the new tab.
+
 ## [0.16.4] - 2026-12-16
 
 ### Changed

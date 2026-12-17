@@ -365,6 +365,10 @@ scroll positions return when the workspace reopens, including empty groups. Exis
 sessions migrate automatically. Welcome/settings/diff/preview tabs stay in their owning group
 while switching focus; session restoration currently saves text-document tabs and empty groups.
 
+**PDFs** open in a read-only preview tab, including files on an SSH host. Use the arrows beside the page count
+or press Page Up and Page Down to turn pages. Press `+` or `-` to zoom, drag to pan and press `0` to fit the page.
+The viewer reads the file once and draws one page at a time. It accepts files up to 20 MB and cannot prompt for a password.
+
 **Images** (png, jpg, gif, webp, svg, bmp) open in a preview tab. The toolbar zooms out and in, the percentage button switches
 between 100% and *fit* (the whole picture in the window, never enlarged past 100%), and the fit button fits it. The keys with the
 picture focused are `+` and `-` to zoom, `0` (or Esc) to fit, `1` for 100%, the arrow keys to move a picture that is bigger than

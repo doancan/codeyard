@@ -24,6 +24,7 @@ tempfile = "3"
 dirs = "7.0.0"
 futures = { version = "0.3.34", default-features = false, features = ["std", "executor"] }
 gpui = "=0.2.2"
+hayro = "0.10.0"
 host = { version = "0.16.4", path = "../host" }
 # Find/replace: the same matcher as search in files (Turkish i/İ/ı, word, regex).
 agent = { version = "0.16.4", path = "../agent" }

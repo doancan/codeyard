@@ -31,8 +31,8 @@ impl Workbench {
         {
             return;
         }
-        if let Some(format) = crate::large::image_format(&path) {
-            return self.open_image(path, format, window, cx);
+        if let Some(kind) = crate::large::PreviewKind::for_path(&path) {
+            return self.open_preview(host, path, kind, window, cx);
         }
         if self.active_editor().is_some_and(|e| e.read(cx).path != path) {
             self.record_nav(cx);
@@ -61,7 +61,6 @@ impl Workbench {
             return;
         }
         self.tabs.opening = Some(path.clone());
-        self.tabs.open_error = None;
         let editor_host = host.clone();
         let group_key = self.tabs.current_key();
         let workspace_host = self.remote.host.clone();
@@ -139,6 +138,11 @@ impl Workbench {
                     }
                     Err(e) => {
                         this.tabs.open_error = Some((path, e.to_string().into()));
+                        // The previous editor leaves the focus tree while the error is visible.
+                        // Keep tab shortcuts and commands routed to the workbench.
+                        if previous_group == group_key {
+                            window.focus(&this.focus_handle);
+                        }
                         cx.notify();
                     }
                 }

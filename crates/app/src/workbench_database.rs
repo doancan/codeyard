@@ -499,7 +499,6 @@ impl Workbench {
         };
         self.tabs.page = Some(Page::Database(page.clone()));
         self.tabs._page_sub = None;
-        self.tabs.open_error = None;
         self.reveal_editor_area(window, cx);
         self.tabs.page_active = true;
         self.tabs.diff_active = false;

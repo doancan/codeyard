@@ -947,6 +947,7 @@ Could not create {0}: {1}
 Could not create {}.	
 Could not create {}: {}	
 Could not delete {}.	
+Could not display this PDF page.	
 Could not download js-debug: {}	
 Could not establish verified database TLS. Check the server name and trusted CA.	
 Could not explain {0}: {1}	
@@ -1005,6 +1006,7 @@ Could not read the saved copy: {}
 Could not read the source SQLite table. Check the file and table.	
 Could not read the source or save the SQLite copy. Check file access and available space.	
 Could not read the stash: {}	
+Could not read this PDF.	
 Could not read {0} at {1}: {2}	
 Could not read {0} sessions: {1}	
 Could not read {0}: {1}	
@@ -2895,6 +2897,7 @@ Output: Clear
 Outside the open folders: {}	
 Overview	
 Overwrite	
+PDF exceeds 20 MB.	
 Page {}	
 Page {} of {}	
 Panel	
@@ -4669,6 +4672,8 @@ These files would be overwritten ({0} and {1} more): commit or stash your change
 These files would be overwritten ({}): commit or stash your changes first.	
 They stay on {}: the next Sync brings them back. To remove them there too, push with force after the reset (Git: Push (Force)…).	
 They were not found.	
+This PDF has no pages.	
+This PDF is encrypted and cannot be previewed.	
 This SQL Server table does not meet the requirements for reviewed row editing.	
 This SQLite table has features that prevent reviewed row edits.	
 This animation has {0} frames of {1} × {2} pixels, too large to play.	
