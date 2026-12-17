@@ -64,7 +64,9 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Structural search (replace: from the palette) | ⌥⇧⌘F | Ctrl+Alt+Shift+F |
 | Split editor (same file in a new group) | ⌘\ | Ctrl+\ |
 | Move tab to the other group | ⌃⌘→ / ⌃⌘← | Ctrl+Ctrl+→ (rebind) |
-| Focus left / right group | ⌘1 / ⌘2 | Ctrl+1 / Ctrl+2 |
+| Focus terminal tab 1–9 | ⌘1–9 | Ctrl+1–9 |
+| Switch to project 1–9 | ⇧⌘1–9 or ⌥⌘1–9 | Ctrl+Shift+1–9 (see Projects) |
+| Focus left / right group when the corresponding terminal is absent | ⌘1 / ⌘2 | Ctrl+1 / Ctrl+2 |
 | Source control | ⌃⇧G | Ctrl+Shift+G |
 | Problems | ⇧⌘M | Ctrl+Shift+M |
 | Go to definition | F12 or ⌘-click | F12 or Ctrl+click |
@@ -356,7 +358,7 @@ group to move it; closing a group's last document removes the empty group. **Vie
 Editor Group** also closes an explicitly opened empty group and cancels its pending file opening.
 The final group remains available for opening files.
 
-⌘1/⌘2 (Ctrl+1/Ctrl+2) focus the neighboring left/right group. The palette also provides **View:
+When the corresponding terminal tab is absent, ⌘1/⌘2 (Ctrl+1/Ctrl+2) focus the neighboring left/right group. The palette also provides **View:
 Focus Upper Editor Group** and **View: Focus Lower Editor Group**; all commands can be rebound
 in Keyboard Shortcuts. A window supports up to 32 groups. Minimum pane dimensions keep tabs and
 text usable; the grid scrolls when it cannot fit, and focusing a group brings it into view.
@@ -2355,6 +2357,8 @@ both halves of a split:
   and the flashing off with `terminal.notifications`; the yellow dot and the project's bell still show.
 - Double-click a terminal tab to rename it, middle-click to close it or right-click to open the
   terminal menu (Split, Move into Editor Area, Rename, Change Color, Kill and the rest).
+- Press ⌘1 through ⌘9 (Ctrl+1 through Ctrl+9 on Windows and Linux) to focus a terminal by its position
+  from the left, even when the panel is closed. Reordering the tabs changes their numbers.
 - Drag a tab to reorder the strip (a line shows where it lands), or use **Terminal: Move Terminal Left / Right**.
 - Tabs never shrink below a readable width. When they do not fit, the strip scrolls sideways (wheel or trackpad), the tab
   you switch to scrolls into view, and a **+N** button at the end lists every terminal. Its dot is the most urgent one
@@ -2448,6 +2452,11 @@ window's. Your groups, order, mutes and the list's width are the same everywhere
 another window's list is not shown. A new project whose SSH connection fails, or whose folder picker you close before choosing
 a folder, closes again and the project you came from is back.
 
+- **Switch by number.** Press ⇧⌘1 through ⇧⌘9 to open the corresponding project in this window's list.
+  Use ⌥⌘1 through ⌥⌘9 if macOS captures a combination for screenshots. On Windows and Linux, use
+  Ctrl+Shift+1 through Ctrl+Shift+9. Ctrl+Shift+5 still splits a focused terminal on those platforms.
+  Count projects from the top, including projects inside folded groups. Skip the group headers.
+  The shortcuts also work with the list closed.
 - **Choose a view.** Open *…* in the Projects header. *Detailed View* shows Git information under the name when
   available. *Compact View* keeps each project on one line. In *Icons Only*, click a project icon to switch
   or right-click for actions. The arrow in the header switches between icons
@@ -2492,8 +2501,9 @@ a folder, closes again and the project you came from is back.
   dashed row. A folded group still shows the project you are in, and a pill in the colour of the project that needs
   you most. *Next Project* and *Previous Project* follow the list as it is shown, folded groups included. Groups, order and
   folded groups are kept for the next start.
-- Drag a row to reorder: dropped on another project it takes that one's place (a line shows where), within its group,
-  or into the group of the project it lands on. Dropped on a group's header or its dashed row, it goes into that group
+- Drag a project to the top half of another row to place it before that project or to the bottom half to place
+  it after. A line marks where it will land. The number shortcuts follow the new order immediately.
+  Dropped on a group's header or its dashed row, it goes into that group
   (highlighted while you hover); dropped on its host's header, it leaves its group. A project never goes into another host's
   group: no line shows there and nothing moves. Drag a group of your own by its header onto another group to reorder the groups
   (a host group's header is not dragged; its menu's *Move Up / Down* moves it). A row is chosen when you release the click, so

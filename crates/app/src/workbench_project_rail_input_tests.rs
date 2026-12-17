@@ -420,19 +420,76 @@ fn dropping_on_a_folder_header_moves_into_it(cx: &mut TestAppContext) {
     assert!(!folders(cx).folders.iter().any(|f| f.folded), "a drag folds nothing");
 }
 
-/// A project dragged onto another of its group takes that one's place: before it coming from below, after it from above.
+/// The pointer chooses which side of the row to insert on, independent of the direction of travel.
 #[gpui::test]
 fn dropping_between_rows_reorders(cx: &mut TestAppContext) {
     let (w, mut visual) = rail_open_on(cx, &["rail-drop-order-a", "rail-drop-order-b", "rail-drop-order-c"]);
     let ids: Vec<_> = w.iter().map(|w| w.window_id()).collect();
     let order = |cx: &mut TestAppContext| w[0].update(cx, |wb, window, cx| wb.rail_projects(window, cx).iter().map(|p| p.id).collect::<Vec<_>>()).unwrap();
-    let (from, to) = (row_at(&mut visual, w[2]), row_at(&mut visual, w[0]));
-    drag_to(&mut visual, from, to);
+    let mut place = |from: usize, on: usize, offset| {
+        let start = row_at(&mut visual, w[from]);
+        let end = row_at(&mut visual, w[on]) + gpui::point(px(0.), px(offset));
+        drag_to(&mut visual, start, end);
+    };
+    place(2, 0, -5.);
     assert_eq!(order(cx), [ids[2], ids[0], ids[1]]);
-    let (from, to) = (row_at(&mut visual, w[2]), row_at(&mut visual, w[1]));
-    drag_to(&mut visual, from, to);
-    assert_eq!(order(cx), ids, "from above: after the one it was dropped on");
+    place(2, 1, 5.);
+    assert_eq!(order(cx), ids);
+    place(2, 0, 5.);
+    assert_eq!(order(cx), [ids[0], ids[2], ids[1]], "after a row above the source");
+    place(0, 1, -5.);
+    assert_eq!(order(cx), [ids[2], ids[0], ids[1]], "before a row below the source");
     assert_eq!(front(cx), Some(ids[0]));
+    w[0].update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).unwrap();
+    visual.run_until_parked();
+    visual.simulate_keystrokes("secondary-shift-1");
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(ids[2]), "number shortcuts use the new order");
+}
+
+#[gpui::test]
+fn numbered_terminals_follow_the_strip_and_projects_work_with_the_panel_focused(cx: &mut TestAppContext) {
+    let w = projects_on(cx, &["rail-number-a", "rail-number-b"]);
+    let (a, b) = (w[0], w[1]);
+    let path = format!("{}/src/main.rs", key_of(a, cx).1);
+    let terms = a
+        .update(cx, |wb, window, cx| {
+            wb.new_terminal(&NewTerminal, window, cx);
+            wb.new_terminal(&NewTerminal, window, cx);
+            wb.chrome.panel_open = false;
+            wb.open_path(&path, window, cx);
+            wb.terminals_for_test()
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(a.into(), cx);
+    visual.run_until_parked();
+    let selected = |cx: &mut TestAppContext| {
+        a.update(cx, |wb, window, cx| {
+            let term = wb.active_terminal().unwrap();
+            assert!(wb.chrome.panel_open && wb.chrome.bottom == Bottom::Terminal && term.focus_handle(cx).is_focused(window));
+            term
+        })
+        .unwrap()
+    };
+    visual.simulate_keystrokes("secondary-1");
+    assert_eq!(selected(cx), terms[0]);
+    visual.simulate_keystrokes("secondary-2 secondary-9");
+    assert_eq!(selected(cx), terms[1]);
+    a.update(cx, |wb, _, cx| wb.move_terminal(&terms[1], 0, cx)).unwrap();
+    visual.simulate_keystrokes("secondary-2");
+    assert_eq!(selected(cx), terms[0]);
+    visual.simulate_keystrokes("secondary-shift-9");
+    assert_eq!(front(cx), Some(a.window_id()));
+    visual.simulate_keystrokes("secondary-shift-2");
+    visual.run_until_parked();
+    assert_eq!(front(cx), Some(b.window_id()));
+    b.update(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx))).unwrap();
+    let mut second = VisualTestContext::from_window(b.into(), cx);
+    second.run_until_parked();
+    second.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-alt-1" } else { "secondary-shift-1" });
+    second.run_until_parked();
+    assert_eq!(front(cx), Some(a.window_id()));
+    assert_eq!(selected(cx), terms[0]);
 }
 
 /// The list's left edge drags its width between 160 and 360 px, the same in every window, and the width is kept for the

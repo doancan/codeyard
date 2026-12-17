@@ -730,6 +730,10 @@ pub use inspector_glue::ShowExtensionInspector;
 pub use market_glue::{MarketNext, MarketPrevious, ShowMarket};
 pub use providers_glue::RunExtensionCommand;
 
+#[path = "workbench_number_keys.rs"]
+mod number_keys;
+pub(crate) use number_keys::numbered_keys;
+
 /// Go to the tab at `index` (0-based) of the front group; an index past the last one means the last tab.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = workbench, no_json)]
