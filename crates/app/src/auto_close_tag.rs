@@ -2,7 +2,7 @@
 //! closing tag after the cursor, typing `</` completes the nearest unclosed tag. Pure text functions over the document's
 //! chars; the editor asks `completion` for each typed `>` or `/`.
 //!
-//! The text before the cursor is scanned from the start of the document, so comments, strings, attribute values,
+//! The text before the cursors is scanned from the start of the document (once for all cursors), so comments, strings, attribute values,
 //! `<script>` bodies and JavaScript expressions are told apart from markup. It is deliberately conservative: when the
 //! scan cannot show that the cursor ends a real opening tag (`a < b`, `Array<string>`, `<T,>(x: T) => x`), nothing is written.
 
@@ -63,23 +63,29 @@ impl Flavor {
     }
 }
 
-/// What typing `typed` at `cursor` (a char index into `chars`, the document before the edit) also writes.
-pub fn completion(chars: &[char], cursor: usize, typed: char, flavor: Flavor) -> Option<Completion> {
+/// What typing `typed` at each of `cursors` (ascending char indices into `chars`, the document before the edit) also
+/// writes. The document is scanned once for all cursors, not once per cursor.
+pub fn completions(chars: &[char], cursors: &[usize], typed: char, flavor: Flavor) -> Vec<Option<Completion>> {
+    let mut prefixes = Prefixes::new(chars, flavor);
+    cursors.iter().map(|&cursor| complete(chars, cursor, typed, flavor, |end| prefixes.scan_to(end))).collect()
+}
+
+fn complete<'a>(chars: &'a [char], cursor: usize, typed: char, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
     if cursor > chars.len() || cursor > MAX_SCAN {
         return None;
     }
     match typed {
-        '>' => close_after_gt(chars, cursor, flavor),
-        '/' => complete_closing(chars, cursor, flavor),
+        '>' => close_after_gt(chars, cursor, flavor, scan_to),
+        '/' => complete_closing(chars, cursor, scan_to),
         _ => None,
     }
 }
 
-fn close_after_gt(chars: &[char], cursor: usize, flavor: Flavor) -> Option<Completion> {
+fn close_after_gt<'a>(chars: &'a [char], cursor: usize, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
     if cursor > 0 && chars[cursor - 1] == '<' {
-        return fragment(chars, cursor, flavor);
+        return fragment(chars, cursor, flavor, scan_to);
     }
-    let scan = Scanner::run(&chars[..cursor], flavor);
+    let scan = scan_to(cursor);
     let Mode::Tag(tag) = &scan.mode else { return None };
     if tag.quote.is_some() || tag.prev == '/' || tag.name_len == 0 || (flavor.jsx_like() && tag.prev == '=') {
         return None;
@@ -95,11 +101,11 @@ fn close_after_gt(chars: &[char], cursor: usize, flavor: Flavor) -> Option<Compl
 }
 
 /// `<>` in JSX: the fragment closes with `</>`. `chars[cursor - 1]` is the `<`.
-fn fragment(chars: &[char], cursor: usize, flavor: Flavor) -> Option<Completion> {
+fn fragment<'a>(chars: &'a [char], cursor: usize, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
     if !flavor.jsx_like() {
         return None;
     }
-    let scan = Scanner::run(&chars[..cursor - 1], flavor);
+    let scan = scan_to(cursor - 1);
     let starts_element = match scan.mode {
         Mode::Text => true,
         Mode::Code => scan.expression_start(cursor - 1),
@@ -109,11 +115,11 @@ fn fragment(chars: &[char], cursor: usize, flavor: Flavor) -> Option<Completion>
 }
 
 /// `</` completes the nearest unclosed element: `typed` is its name and the `>`.
-fn complete_closing(chars: &[char], cursor: usize, flavor: Flavor) -> Option<Completion> {
+fn complete_closing<'a>(chars: &'a [char], cursor: usize, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
     if cursor == 0 || chars[cursor - 1] != '<' || chars.get(cursor) == Some(&'>') {
         return None;
     }
-    let scan = Scanner::run(&chars[..cursor - 1], flavor);
+    let scan = scan_to(cursor - 1);
     if !matches!(scan.mode, Mode::Text) {
         return None;
     }
@@ -148,6 +154,40 @@ fn tag_continues(chars: &[char], cursor: usize, flavor: Flavor) -> bool {
     false
 }
 
+/// Longest look-ahead of one scan step (`<![CDATA[`): a step that starts this far before an end reads nothing past it.
+const STEP_REACH: usize = 10;
+/// Chars between saved scan states; a cursor resumes from the nearest one before it.
+const CHECKPOINT_STRIDE: usize = 4096;
+
+/// The scan states for ascending ends, from one pass over the document. A state is what scanning `chars[..end]` alone
+/// gives (look-aheads stop at `end`): the shared pass only runs steps that cannot tell the difference, and the rest
+/// of the way to `end` is scanned from a saved state.
+struct Prefixes<'a> {
+    pass: Scanner<'a>,
+    checkpoint: Scanner<'a>,
+}
+
+impl<'a> Prefixes<'a> {
+    fn new(chars: &'a [char], flavor: Flavor) -> Self {
+        let pass = Scanner::new(chars, flavor);
+        Prefixes { checkpoint: pass.clone(), pass }
+    }
+
+    /// The state at `end`; `end` must not be smaller than in the previous call.
+    fn scan_to(&mut self, end: usize) -> Scanner<'a> {
+        while self.pass.i + STEP_REACH <= end {
+            if self.pass.i >= self.checkpoint.i + CHECKPOINT_STRIDE {
+                self.checkpoint = self.pass.clone();
+            }
+            self.pass.step();
+        }
+        let mut scan = self.checkpoint.clone();
+        scan.limit = end;
+        scan.finish();
+        scan
+    }
+}
+
 fn is_name_start(c: char) -> bool {
     c.is_alphabetic() || matches!(c, '_' | '$')
 }
@@ -164,6 +204,7 @@ fn is_identifier_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$')
 }
 
+#[derive(Clone)]
 struct Tag {
     /// Index of the `<`.
     start: usize,
@@ -177,6 +218,7 @@ struct Tag {
     from_code: bool,
 }
 
+#[derive(Clone)]
 enum Mode {
     Text,
     Code,
@@ -195,6 +237,7 @@ enum Mode {
     Opaque,
 }
 
+#[derive(Clone)]
 enum Frame {
     Element {
         name: String,
@@ -207,8 +250,11 @@ enum Frame {
     },
 }
 
+/// The scan state after reading `chars[..limit]`. Scanning stops at `limit` as if the text ended there.
+#[derive(Clone)]
 struct Scanner<'a> {
     chars: &'a [char],
+    limit: usize,
     flavor: Flavor,
     i: usize,
     mode: Mode,
@@ -216,13 +262,15 @@ struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
-    fn run(chars: &'a [char], flavor: Flavor) -> Self {
+    fn new(chars: &'a [char], flavor: Flavor) -> Self {
         let mode = if flavor.jsx_like() { Mode::Code } else { Mode::Text };
-        let mut scan = Scanner { chars, flavor, i: 0, mode, stack: Vec::new() };
-        while scan.i < chars.len() {
-            scan.step();
+        Scanner { chars, limit: chars.len(), flavor, i: 0, mode, stack: Vec::new() }
+    }
+
+    fn finish(&mut self) {
+        while self.i < self.limit {
+            self.step();
         }
-        scan
     }
 
     fn step(&mut self) {
@@ -247,7 +295,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn peek(&self, offset: usize) -> Option<char> {
-        self.chars.get(self.i + offset).copied()
+        (self.i + offset < self.limit).then(|| self.chars[self.i + offset])
     }
 
     fn starts(&self, literal: &str) -> bool {
@@ -369,7 +417,7 @@ impl<'a> Scanner<'a> {
 
     fn skip_string(&mut self, quote: char) {
         self.i += 1;
-        while self.i < self.chars.len() {
+        while self.i < self.limit {
             match self.chars[self.i] {
                 '\\' => self.i += 2,
                 '\n' => return,
@@ -384,20 +432,20 @@ impl<'a> Scanner<'a> {
     }
 
     fn skip_line_comment(&mut self) {
-        while self.i < self.chars.len() && self.chars[self.i] != '\n' {
+        while self.i < self.limit && self.chars[self.i] != '\n' {
             self.i += 1;
         }
-        if self.i >= self.chars.len() {
+        if self.i >= self.limit {
             self.mode = Mode::Opaque;
         }
     }
 
     fn skip_block_comment(&mut self) {
         self.i += 2;
-        while self.i < self.chars.len() && !self.starts("*/") {
+        while self.i < self.limit && !self.starts("*/") {
             self.i += 1;
         }
-        if self.i >= self.chars.len() {
+        if self.i >= self.limit {
             self.mode = Mode::Opaque;
         } else {
             self.i += 2;
@@ -407,7 +455,7 @@ impl<'a> Scanner<'a> {
     fn skip_regex(&mut self) {
         self.i += 1;
         let mut in_class = false;
-        while self.i < self.chars.len() {
+        while self.i < self.limit {
             match self.chars[self.i] {
                 '\\' => self.i += 2,
                 '\n' => return,
@@ -565,6 +613,24 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn completion(chars: &[char], cursor: usize, typed: char, flavor: Flavor) -> Option<Completion> {
+        completions(chars, &[cursor], typed, flavor).pop().flatten()
+    }
+
+    /// The result of scanning from the document start for every cursor on its own.
+    fn per_cursor(chars: &[char], cursors: &[usize], typed: char, flavor: Flavor) -> Vec<Option<Completion>> {
+        cursors
+            .iter()
+            .map(|&cursor| {
+                complete(chars, cursor, typed, flavor, |end| {
+                    let mut scan = Scanner::new(&chars[..end], flavor);
+                    scan.finish();
+                    scan
+                })
+            })
+            .collect()
+    }
 
     /// `text` holds the cursor as `|`; the result is the text after typing `typed`, cursor again as `|`,
     /// or `None` when nothing beyond the typed char is written.
@@ -790,5 +856,67 @@ mod tests {
         let done = completion(&chars, chars.len(), '>', Flavor::Html).unwrap();
         assert_eq!(done.after, "</span>");
         assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn one_pass_over_all_cursors_matches_scanning_for_each() {
+        let samples: [(&str, Flavor); 5] = [
+            (
+                "<!DOCTYPE html>\n<html>\n<head><style>a > b {}</style></head>\n<body>\n<!-- <x> -->\n<ul class=\"a > b\">\n<li>şğü</li>\n<br>\n<p>\n</p>\n<script>if (a <b) { x = '</p>' }</script>\n<div>\n</ul>\n</body>\n</html>\n",
+                Flavor::Html,
+            ),
+            ("<?xml version=\"1.0\"?>\n<a>\n<b x=\"1\">\n<![CDATA[ < > ]]>\n<c/>\n</b>\n</a>\n", Flavor::Xml),
+            ("<template>\n<div :a=\"x > 1\">{{ a < b }}</div>\n<p>\n</p>\n</template>\n{#if a < 1}<i>x</i>{/if}\n", Flavor::Component),
+            (
+                "function A() {\n  const r = /<b/; const s = `a${<i></i>}`;\n  return <div>\n    {items.map(i => <li key={i}>{i}</li>)}\n    <>\n    </>\n  </div>;\n}\n",
+                Flavor::Tsx,
+            ),
+            ("const a = <A b={1}>\r\n  <B />\r\n</A>;\r\nconst c = x < y;\r\n", Flavor::Jsx),
+        ];
+        for (text, flavor) in samples {
+            let chars: Vec<char> = text.chars().collect();
+            let all: Vec<usize> = (0..=chars.len()).collect();
+            for typed in ['>', '/'] {
+                assert_eq!(completions(&chars, &all, typed, flavor), per_cursor(&chars, &all, typed, flavor), "{flavor:?} {typed}");
+            }
+        }
+    }
+
+    #[test]
+    fn checkpoints_resume_exactly_across_long_documents() {
+        let mut text = String::new();
+        for k in 0..3_000 {
+            text.push_str(&format!("<div id=\"{k}\">\n  <!-- <x> -->\n  <p>ışık</p>\n"));
+            if k % 7 == 0 {
+                text.push_str("<script>var s = '<';</script>\n");
+            }
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let cursors: Vec<usize> = chars.iter().enumerate().filter(|(_, c)| **c == '<').map(|(k, _)| k + 1).step_by(37).collect();
+        assert!(cursors.len() > 100 && chars.len() > 4 * CHECKPOINT_STRIDE);
+        for typed in ['>', '/'] {
+            assert_eq!(completions(&chars, &cursors, typed, Flavor::Html), per_cursor(&chars, &cursors, typed, Flavor::Html), "{typed}");
+        }
+    }
+
+    #[test]
+    fn several_cursors_in_a_million_chars_stay_within_a_keystroke_budget() {
+        let unit = "<div class=\"row\">\n  <span>x</span>\n</div>\n";
+        let chunk = (MAX_SCAN - 100) / 8 / unit.len();
+        let mut text = String::new();
+        let mut cursors = Vec::new();
+        for _ in 0..8 {
+            text.push_str(&unit.repeat(chunk));
+            text.push_str("<em");
+            cursors.push(text.chars().count());
+            text.push('\n');
+        }
+        let chars: Vec<char> = text.chars().collect();
+        assert!(chars.len() > MAX_SCAN - 1_000 && chars.len() < MAX_SCAN);
+        let started = std::time::Instant::now();
+        let done = completions(&chars, &cursors, '>', Flavor::Html);
+        let elapsed = started.elapsed();
+        assert!(done.iter().all(|c| c.as_ref().is_some_and(|c| c.after == "</em>")), "{done:?}");
+        assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
     }
 }
