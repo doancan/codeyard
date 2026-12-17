@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- On macOS, Codeyard uses your installed Docker CLI for local containers. The app no longer bundles
+  Docker, Compose, Buildx or a Linux VM. Updates leave existing Codeyard Runtime data in place.
+  Docker does not automatically import these images or volumes.
+
 ## [0.17.0] - 2026-12-17
 
 ### Added

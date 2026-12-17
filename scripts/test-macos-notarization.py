@@ -164,7 +164,12 @@ class NotarizationTests(unittest.TestCase):
         self.assertNotEqual(self.notarize(MOCK_SUBMIT_EXIT='69').returncode, 0)
         self.assertFalse(any(call[:2] == ['xcrun', 'stapler'] for call in self.calls()))
 
-    def verify_distribution(self, *, tamper_portable=None, dmg_version='0.13.3', portable_version='0.13.3', **overrides):
+    def test_reject_embedded_container_runtime(self):
+        result = self.verify_distribution(extra_tool='MacOS/codeyard-runtime-engine')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unexpected bundled container component', result.stderr)
+
+    def verify_distribution(self, *, tamper_portable=None, dmg_version='0.13.3', portable_version='0.13.3', extra_tool=None, **overrides):
         def fixture_file(path, executable=False, content='fixture\n'):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
@@ -173,6 +178,8 @@ class NotarizationTests(unittest.TestCase):
 
         image = self.root / 'mounted-image'
         contents = image / 'Codeyard.app/Contents'
+        if extra_tool:
+            fixture_file(contents / extra_tool, executable=True)
         for directory, version in ((contents / 'MacOS', dmg_version), (self.root / 'portable', portable_version)):
             fixture_file(directory / 'codeyard', executable=True,
                          content=f"#!/bin/sh\n# {directory.name}\nprintf '%s\\n' 'codeyard {version}'\n")

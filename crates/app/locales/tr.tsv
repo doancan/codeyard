@@ -459,6 +459,7 @@ uploading agent	aracı yükleniyor
 server downloading agent	sunucu aracı indiriyor
 starting	başlatılıyor
 Connecting to {}…	{} sunucusuna bağlanılıyor…
+Reconnect to this container using Docker on your Mac.	Mac’inizdeki Docker’ı kullanarak bu konteynere yeniden bağlanın.
 Reconnecting to {}… (attempt {})	{0} sunucusuna yeniden bağlanılıyor… (deneme {1})
 {}: connection failed	{}: bağlantı başarısız
 Ln {}, Col {} ({} selected)	Sat {0}, Süt {1} ({2} seçili)
@@ -787,6 +788,7 @@ Remove key	Tuşu kaldır
 Removed {0} from “{1}”	{0}, “{1}” komutundan kaldırıldı
 Reset to default	Varsayılana sıfırla
 Run command	Komutu çalıştır
+Use Docker installed on this Mac. Start Docker before connecting to a container.	Bu Mac’te kurulu Docker’ı kullanın. Konteynere bağlanmadan önce Docker’ı başlatın.
 User	Kullanıcı
 when {}	koşul: {}
 {0} Warning: {1} is also used by {2}.	{0} Uyarı: {1} tuşunu {2} de kullanıyor.
@@ -1249,6 +1251,7 @@ Graph starts with every branch	Grafik tüm dallarla başlasın
 Highlight the line with the cursor	İmlecin bulunduğu satırı vurgula
 Highlight the matching bracket	Eşleşen parantezi vurgula
 Show fold arrows in the gutter	Sol kenarda katlama oklarını göster
+Stop Codeyard Runtime and its containers when quitting on Linux	Linux’ta Codeyard kapanırken Codeyard Runtime’ı ve konteynerlerini durdur
 Stop a search after this many matches	Bir aramayı bu kadar eşleşmeden sonra durdur
 Font size of the terminal	Terminalin yazı tipi boyutu
 Shell for new terminals (empty: login shell)	Yeni terminaller için kabuk (boş: oturum açma kabuğu)
@@ -4409,7 +4412,6 @@ Could not create a Claude Code session ID.	Claude Code oturum kimliği oluşturu
 This session is unavailable for the selected account and project.	Bu oturum seçili hesap ve proje için kullanılamıyor.
 Sign in to this account…	Bu hesapta oturum aç…
 Add account	Hesap ekle
-Stop the local container runtime and its running containers when Codeyard quits	Codeyard kapandığında yerel konteyner motorunu ve çalışan konteynerlerini durdur
 The running terminal will stop. Shared conversations can continue with the selected account.	Çalışan terminal duracak. Ortak konuşmalar seçilen hesapla sürdürülebilir.
 Switch account	Hesap değiştir
 Could not recover the Claude Code session: {}	Claude Code oturumu kurtarılamadı: {}

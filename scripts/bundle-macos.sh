@@ -7,9 +7,8 @@
 #   SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" scripts/bundle-macos.sh
 # Other machines also need notarization (scripts/notarize-macos.sh); Gatekeeper blocks an
 # unsigned download until the user picks right-click > Open.
-# AGENTS_DIR=<dir>: the codeyard-agent-<triple> files whose SHA-256 the app records (crates/app/build.rs). The agents are
-# not put into the bundle: a server downloads them from the release of this version (or the app does and copies them over
-# ssh), so a release must publish these same files (release.yml, publish job).
+# AGENTS_DIR supplies the SSH agents whose hashes the app records (crates/app/build.rs).
+# The DMG includes a Linux ARM64 copy for offline use. Publish all matching agents with the release.
 # PREBUILT=1: use the app and helpers from target/release.
 # Licence texts (scripts/licenses.sh) go into Contents/Resources/licenses/ and the DMG's Licenses/ folder.
 # Icon source: crates/app/assets/macos/codeyard.svg (1024x1024, transparent corners).
@@ -28,8 +27,6 @@ if [ "${PREBUILT:-0}" = 1 ]; then
 else
   cargo build --release -q -p app -p cyx -p ext-host
 fi
-runtime_dir="$release_dir/runtime-build"
-scripts/build-macos-runtime.sh "$runtime_dir"
 BIN="$release_dir/codeyard"
 VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c \
   'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="app"))')
@@ -70,13 +67,13 @@ iconutil -c icns "$SET" -o "$TMP/Codeyard.icns"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/codeyard"
-cp "$runtime_dir/docker-buildx" "$runtime_dir/docker" "$runtime_dir/codeyard-compose" "$runtime_dir/codeyard-runtime-engine" "$runtime_dir/codeyard-runtime" "$APP/Contents/MacOS/"
-menu="$APP/Contents/Helpers/Codeyard Runtime.app"
-mkdir -p "$menu/Contents/MacOS"
-cp runtime/menubar/Info.plist "$menu/Contents/"
-xcrun swiftc -O -target arm64-apple-macos11 -framework AppKit runtime/menubar/main.swift -o "$menu/Contents/MacOS/codeyard-runtime-menu"
-cp -R "$runtime_dir/guest" "$APP/Contents/Resources/runtime"
-cp -R "$runtime_dir/agents" "$APP/Contents/Resources/agents"
+# Keep the release's Linux SSH agent available for offline connections.
+# Docker, its CLI plugins and the VM are not part of the macOS application.
+agent=codeyard-agent-aarch64-unknown-linux-musl
+if [ -n "${AGENTS_DIR:-}" ] || [ -f "target/agents/$agent" ]; then
+  mkdir -p "$APP/Contents/Resources/agents"
+  cp "${AGENTS_DIR:-target/agents}/$agent" "$APP/Contents/Resources/agents/"
+fi
 # `cyx`, the extension authors' tool: beside the app so it finds it, and linked into PATH by
 # "Extensions: Install cyx Command in PATH".
 cp "$release_dir/cyx" "$APP/Contents/MacOS/cyx"
@@ -146,12 +143,6 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 sign_args=(--force --options runtime --sign "${SIGN_IDENTITY:--}")
 if [ -n "${SIGN_IDENTITY:-}" ]; then sign_args+=(--timestamp); fi
 # A nested executable is signed on its own before the bundle seal (notarization checks each one).
-codesign "${sign_args[@]}" "$menu"
-codesign "${sign_args[@]}" "$APP/Contents/MacOS/docker-buildx"
-codesign "${sign_args[@]}" "$APP/Contents/MacOS/docker"
-codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-compose"
-codesign "${sign_args[@]}" "$APP/Contents/MacOS/codeyard-runtime-engine"
-codesign "${sign_args[@]}" --entitlements runtime/macos/virtualization.entitlements "$APP/Contents/MacOS/codeyard-runtime"
 codesign "${sign_args[@]}" "$APP/Contents/MacOS/cyx"
 codesign "${sign_args[@]}" --entitlements crates/ext-host/exthost.entitlements "$APP/Contents/MacOS/codeyard-exthost"
 codesign "${sign_args[@]}" "$APP"

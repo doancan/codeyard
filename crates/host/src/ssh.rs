@@ -382,9 +382,8 @@ pub(crate) fn target_command(alias: &str) -> Command {
         Target::Ssh(a) => ssh_command(a),
         Target::SshDocker { host, .. } => ssh_command(&decode_hex(host).unwrap_or_default()),
         Target::Docker(c) => {
-            let mut cmd = Command::new("docker");
-            cmd.args(["exec", "-i", c, "sh", "-c"]);
-            cmd
+            let args = ["exec", "-i", c, "sh", "-c"].map(str::to_string);
+            crate::process_command("docker", &args, None).unwrap_or_else(|_| Command::new("docker"))
         }
         Target::DockerContext { context, container, user } => {
             let mut args: Vec<String> = ["--context", context, "exec", "-i"].into_iter().map(str::to_string).collect();
@@ -452,8 +451,9 @@ pub fn parse_containers(out: &str) -> Vec<(String, String)> {
 
 /// Running Docker containers (error message if docker is missing or not running).
 pub fn list_containers() -> std::result::Result<Vec<(String, String)>, String> {
-    let out = Command::new("docker")
-        .args(["ps", "--format", "{{.Names}}\t{{.Image}}"])
+    let args = ["ps", "--format", "{{.Names}}\t{{.Image}}"].map(str::to_string);
+    let out = crate::process_command("docker", &args, None)
+        .map_err(|e| format!("docker is not available: {e}"))?
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("docker is not available: {e}"))?;
@@ -572,6 +572,7 @@ pub(crate) fn check_target(alias: &str) -> Result<()> {
 fn native_program(engine: &str) -> Option<&'static str> {
     match engine {
         "apple" => Some("container"),
+        #[cfg(target_os = "linux")]
         "codeyard" => Some("codeyard-runtime"),
         "wslc" => Some("wslc.exe"),
         "podman" => Some("podman"),

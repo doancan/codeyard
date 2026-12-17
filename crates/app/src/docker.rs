@@ -381,7 +381,7 @@ fn terminate(child: &mut std::process::Child) {
 
 #[derive(Default)]
 pub struct State {
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(target_os = "linux")]
     pub local: crate::workbench::local_containers::Local,
     pub monitor: crate::container_monitor::Monitor,
     pub cancel: Option<Arc<AtomicBool>>,
@@ -392,7 +392,7 @@ pub struct State {
 impl State {
     pub fn cancel(&mut self) {
         self.monitor.clear();
-        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+        #[cfg(target_os = "linux")]
         {
             self.local = Default::default();
         }

@@ -61,7 +61,7 @@ impl Engine {
     }
     pub fn candidates(os: &str) -> Vec<Self> {
         match os {
-            "macos" => vec![Self::Apple, Self::Docker, Self::Podman],
+            "macos" => vec![Self::Docker],
             "windows" => vec![Self::Wslc, Self::Docker, Self::Podman],
             _ => vec![Self::Podman, Self::Docker],
         }

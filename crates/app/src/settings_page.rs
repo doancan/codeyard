@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::input::{FieldEvent, TextField};
 use crate::settings::Settings;
 use crate::ui::{self, c, icon, palette, text};
-use crate::workbench::settings_ui::{CATALOG, Entry, Kind, current, parse_setting_input};
+use crate::workbench::settings_ui::{CATALOG, Entry, Kind, current, parse_setting_input, platform_entries};
 
 pub enum SettingsEvent {
     /// (key, value); `null`: revert to the default.
@@ -516,7 +516,7 @@ impl SettingsPage {
     /// Every setting (key, description): theme + catalog.
     fn all_entries() -> Vec<(&'static str, &'static str)> {
         let mut keys: Vec<(&'static str, &'static str)> = vec![("theme", "Color theme of the whole window and the editor")];
-        keys.extend(CATALOG.iter().map(|e| (e.key, e.about)));
+        keys.extend(platform_entries().map(|e| (e.key, e.about)));
         keys
     }
 

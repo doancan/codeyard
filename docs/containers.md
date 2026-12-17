@@ -21,18 +21,30 @@ Search and filters sit above the table. **Container actions** provides Connect, 
 container/service logs, Output and cancellation. Opening this page never starts an engine.
 Disabling the module hides the activity button and closes its page, restoring Explorer.
 
+## Docker on macOS
 
-## Local Codeyard Runtime
+Install Docker on your Mac and start the Docker engine. Open **View: Containers**, enable the module
+and choose **Connect to a Container…**. Choose Docker, then select a context and container.
+If Codeyard cannot find the Docker CLI, the setup prompt offers a link to the installation instructions.
+Under **Container actions…**, **Run image…** uses `docker run`. In a local folder with a Compose file,
+use the Compose actions to start or stop a project, list services or view logs. They require the
+`docker compose` plugin. These actions use the current Docker context.
+Codeyard does not install Docker or start a Linux VM. Quitting Codeyard leaves Docker running.
 
-On Apple Silicon and Linux, the local dashboard lists standalone containers, Compose services grouped by project, cached images, named volumes and project networks. Use **Run image…** to create a managed container, or start, stop and read logs from its row. In the local **Logs** tab, search the latest 64 KiB of output by literal text, or select **All levels** to show only errors and warnings. Search ignores case and works while updates are paused. Opening the page checks the local socket. **Start runtime** also releases a persistent `engine stop`, wakes the shared VM and resumes eligible workloads. [Editor start test](../scripts/test-runtime-editor-start.py)
+Earlier versions stored local runtime data under `~/Library/Application Support/Codeyard/runtime` by default.
+Updating leaves that directory intact. Docker does not import its images, containers or volumes automatically.
+If you need those files, export them with the earlier version before switching.
 
-On Linux, the Containers page shows the Docker overview until the matching runtime package is installed alongside the source-built editor. On Linux or Apple Silicon with macOS 13 or later, choose **Container actions… → Run with Codeyard Runtime…**
+## Local Codeyard Runtime on Linux
+
+On Linux, the local dashboard lists standalone containers, Compose services grouped by project, cached images, named volumes and project networks. Use **Run image…** to create a managed container, or start, stop and read logs from its row. In the local **Logs** tab, search the latest 64 KiB of output by literal text, or select **All levels** to show only errors and warnings. Search ignores case and works while updates are paused. Opening the page checks the local socket. **Start runtime** also releases a persistent `engine stop`, wakes the shared VM and resumes eligible workloads. [Editor start test](../scripts/test-runtime-editor-start.py)
+
+On Linux, the Containers page shows the Docker overview until the matching runtime package is installed alongside the source-built editor. After installing the package, choose **Container actions… → Run with Codeyard Runtime…**
 and enter `alpine echo hello`. In a local folder with a Compose file, **Start Compose Project**
-starts its services. The same menu shows services and logs and stops the project. Codeyard
-ships the VM runner, guest agent, local engine and Compose client in its macOS application.
+starts its services. The same menu shows services and logs and stops the project.
 See the [runtime guide](../runtime/README.md) for supported operations, storage and command-line examples.
 
-In a running container’s **Files** tab, choose **Save to Downloads** beside a file to save it in your Downloads folder, or use **Download…** to choose another folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt. On macOS, **Reveal in Finder** selects a file or folder on the runtime’s read-only Finder volume. The action appears when the volume is mounted.
+In a running container’s **Files** tab, choose **Save to Downloads** beside a file to save it in your Downloads folder, or use **Download…** to choose another folder. The transfer uses the selected container and keeps the current editor workspace open. Existing destination files use the normal replacement prompt.
 
 On the local **Containers** page, choose **Start runtime at sign-in** to start the engine at your next desktop login. Choose **Disable runtime startup at sign-in** to remove that preference. You can change it while the engine is stopped. To stop running workloads when the editor quits, enable `window.stopRuntimeOnQuit` in user settings.
 
@@ -44,27 +56,21 @@ In **Images → Registry settings**, enter Docker Hub mirror URLs in the order t
 
 In **Networks → Local domains**, set the HTTP and HTTPS ports and choose **Apply**. The active ports appear above the fields. **Copy CA certificate path** gives you the certificate for clients such as curl. **Disable** releases both ports. Set **DNS port** and choose **Apply DNS port** to serve container names over local DNS. Use **Copy .codeyard.local CA path** for HTTPS clients accessing those aliases. **Disable DNS** releases the DNS port independently of the HTTP and HTTPS ports.
 
-On macOS, choose **Trust HTTPS certificate** in the HTTP/HTTPS section for `.localhost`, or in the DNS section for `.codeyard.local`. Approve the macOS Keychain prompt to trust that CA for TLS in your account. **Remove HTTPS trust** in the same section revokes trust for that zone, including after its listener has been disabled.
-
 ## Engine selection and prerequisites
 
 In a local workspace, Connect and service-log actions first show the engines supported on this platform,
 including whether their command-line tool is installed:
 
-- macOS: Apple Container, Docker and Podman.
+- macOS uses Docker installed on the Mac.
 - Windows: WSL Containers (`wslc.exe`), Docker and Podman.
 - Linux: Podman and Docker.
 
-Docker is optional. Each adapter uses its own CLI for listing, starting, attaching
+On Windows and Linux, Docker is optional. Each adapter uses its own CLI for listing, starting, attaching
 and reading logs. Engine lookup includes PATH and common GUI-installation locations,
 including Homebrew, Docker Desktop, Podman and WSL installation folders. Selecting
 a missing engine shows setup instructions instead of attempting to execute it.
 Restored container connections perform the same prerequisite check. Engine software
 and virtualization prerequisites still need to be installed on the host.
-
-Apple's JSON array, WSLc's newline-delimited JSON and Podman's JSON array are parsed
-separately. Apple's stopped state is normalized for the Start and Connect action.
-No Docker compatibility shim is required for native Apple/WSLc connections.
 
 ## Live SSH resource monitor
 
@@ -161,14 +167,15 @@ active and no unsaved changes appeared during the build.
 Creating Dev Containers requires a local Docker, Podman or WSL Containers engine,
 the separately installed reference CLI and a trusted source folder. Podman Compose
 projects additionally require `podman-compose`. WSL Containers Compose projects are
-rejected before setup; native Apple Container currently supports existing-container
-workflows, not Dev Container project creation. Remote Docker creation, repository cloning into volumes, multiple named
+rejected before setup. Remote Docker creation, repository cloning into volumes, multiple named
 Dev Container configurations, automatic port forwarding and a Windows guest agent
 are not implemented. Containers used for editing must provide a POSIX shell and a
 supported Linux architecture. Windows-container engines are detected before editing
 is attempted; their status and logs can still be viewed.
 
-## Native runtime research (2026-10-26)
+## Historical runtime research (2026-10-26)
+
+The notes below describe earlier experiments. See [Engine selection and prerequisites](#engine-selection-and-prerequisites) for current support.
 
 The module setting deliberately says **containers**, not Docker. Additional runtimes
 need separate command adapters and capability checks; OCI image compatibility does

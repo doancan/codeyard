@@ -410,7 +410,7 @@ mod macos {
 
     #[test]
     #[cfg(target_arch = "aarch64")]
-    #[ignore = "requires two local ARM64 DMGs with packaged runtimes and increasing app versions"]
+    #[ignore = "requires a legacy ARM64 DMG and a newer DMG using system Docker"]
     fn update_mac_runtime_data_survives_bundle_replacement() {
         use crate::update::{Asset, Downloaded, Release};
 
@@ -442,80 +442,24 @@ mod macos {
             sh("ditto", &[&source, &app]);
             version
         };
-        let (after, expected_engine) = {
+        let after = {
             let mounted = Mount::attach(&candidate).unwrap();
-            let source = mounted.point.join(APP_NAME);
-            (version_of(&source), file_sha256(&source.join("Contents/MacOS/codeyard-runtime-engine")))
+            version_of(&mounted.point.join(APP_NAME))
         };
         assert!(crate::update::is_rollback(&before, &after), "{before} must predate {after}");
-        let bin = app.join("Contents/MacOS");
-        let launcher = bin.join("codeyard-runtime");
-        let engine = bin.join("codeyard-runtime-engine");
-        let store = dir.join("store");
-        let runtime = |args: &[&str]| {
-            run(
-                "bundled runtime",
-                Command::new(&launcher)
-                    .args(args)
-                    .current_dir(&dir)
-                    .env("CODEYARD_RUNTIME_STORE", &store)
-                    .env("DOCKER_CONFIG", dir.join("docker-config"))
-                    .env_remove("DOCKER_CONTEXT")
-                    .env_remove("DOCKER_HOST"),
-            )
-            .unwrap()
-        };
-        let compose = |args: &[&str]| runtime(&[&["compose", "-p", "migration"], args].concat());
-        // Clean up the fixture's VMs even if an assertion fails mid-upgrade.
-        struct Shutdown<'a>(&'a Path, &'a Path);
-        impl Drop for Shutdown<'_> {
-            fn drop(&mut self) {
-                let _ = Command::new(self.0).arg("shutdown").env("CODEYARD_RUNTIME_STORE", self.1).status();
-            }
-        }
-        let _shutdown = Shutdown(&engine, &store);
-        write(
-            &dir.join("compose.yaml"),
-            r#"services:
-  solo:
-    image: alpine
-    labels: {io.codeyard.runtime: dedicated}
-    network_mode: none
-    command: sleep 600
-    volumes: [records:/records]
-  shared:
-    image: alpine
-    labels: {io.codeyard.runtime: shared}
-    network_mode: none
-    command: sleep 600
-volumes: {records: {}}
-"#,
-        );
-        compose(&["up", "-d"]);
-        let services = ["solo", "shared"];
-        let ids = services.map(|service| compose(&["ps", "-q", service]));
-        assert!(ids.iter().all(|id| id.len() == 64));
-        assert_ne!(ids[0], ids[1]);
-        for (service, id) in services.iter().zip(&ids) {
-            compose(&["exec", "-T", service, "sh", "-ec", r#"printf %s "$1" >/root/proof"#, "sh", id]);
-        }
-        compose(&["exec", "-T", "solo", "sh", "-ec", r#"printf %s "$1" >/records/proof"#, "sh", &ids[1]]);
-        compose(&["stop", "-t", "1"]);
-        runtime(&["shutdown"]);
+        let engine = app.join("Contents/MacOS/codeyard-runtime-engine");
+        assert!(engine.is_file());
+        // Model the user's legacy store outside the bundle without starting either engine.
+        let data = dir.join("Library/Application Support/Codeyard/runtime/volumes/records/proof");
+        write(&data, "legacy volume");
 
         let asset = Asset { name: format!("Codeyard-{after}-macos-arm64.dmg"), url: String::new(), sha256: file_sha256(&candidate) };
         let dl = Downloaded { release: Release { version: after.clone(), notes: String::new(), asset: Some(asset) }, path: candidate };
         assert_eq!(stage_and_install(&dl, &InstallKind::MacBundle { app: app.clone() }).unwrap(), InstallPlan::MacApp { app: app.clone() });
         assert_eq!(version_of(&app), after);
-        assert_eq!(file_sha256(&engine), expected_engine);
-        compose(&["start"]);
-        for (service, id) in services.iter().zip(&ids) {
-            assert_eq!(&compose(&["ps", "-q", service]), id);
-            assert_eq!(&compose(&["exec", "-T", service, "cat", "/root/proof"]), id);
-        }
-        assert_eq!(compose(&["exec", "-T", "solo", "cat", "/records/proof"]), ids[1]);
-        compose(&["down", "-v", "-t", "1"]);
-        println!("Apple Silicon {before} -> {after}: both container IDs, both roots and the named volume survived.");
+        assert!(!engine.exists());
+        assert!(!app.join("Contents/Resources/runtime").exists());
+        assert_eq!(std::fs::read_to_string(data).unwrap(), "legacy volume");
     }
 
     #[test]

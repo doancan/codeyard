@@ -1,6 +1,9 @@
 # Codeyard Runtime
 
-On Apple Silicon with macOS 13 or later, use the runtime bundled with the editor. On Linux, build the editor from source and install the matching runtime package, which provides the helpers under `/usr/lib/codeyard-runtime`.
+The macOS editor uses [Docker installed on the Mac](../docs/containers.md#docker-on-macos).
+The macOS runtime sources here are for standalone builds. The following editor controls apply to Linux.
+
+On Linux, build the editor from source and install the matching runtime package, which provides the helpers under `/usr/lib/codeyard-runtime`.
 
 Open **View: Containers** from the command palette and select **Enable container environments** on first use. Open **Container actions…** and choose **Run with Codeyard
 Runtime…** to run an image such as `alpine echo hello`. Choose **Start Compose
@@ -28,9 +31,9 @@ The macOS menu bar and Linux tray show whether the shared VM is awake and how ma
 
 ## Command line
 
-The runner is `Codeyard.app/Contents/MacOS/codeyard-runtime`. These examples
-use its short name. The application bundles the engine, Alpine 3.22.8 arm64
-filesystem and Compose client. Public registry pulls require internet access.
+The examples use the short name `codeyard-runtime`. On Linux, the package installs
+the runner in `/usr/lib/codeyard-runtime`. For a standalone Apple Silicon build,
+`scripts/build-macos-runtime.sh` writes it to `target/codeyard-runtime` by default. Public registry pulls require internet access.
 
 `codeyard-runtime run` uses the local image when it matches the requested platform (from `--platform` or `DOCKER_DEFAULT_PLATFORM`) and pulls on a cache miss (`--pull=missing`). Use `--pull=always` to refresh a registry tag before starting, or `--pull=never` for offline runs that must use a local image.
 

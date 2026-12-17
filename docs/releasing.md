@@ -53,9 +53,8 @@ archive: for notarized builds it validates the DMG ticket, assesses the mounted 
 app and extracted `codeyard` share the same Apple Developer ID signing team, and compares the version each archive's own executable
 reports with `CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION`. [Apple code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
 For the portable archive, the accepted Apple submission ID and the submitted executable's hash (the witness `notarize-macos.sh`
-writes) must also match the tested portable `codeyard`. The container runtime the app bundles (`scripts/build-macos-runtime.sh`)
-builds Go binaries, so the macOS job installs the Go version pinned in the workflow; without Go on the `PATH` the script downloads
-the pinned toolchain on Apple Silicon.
+writes) must also match the tested portable `codeyard`. The package check rejects bundled Docker clients,
+VM files and Codeyard Runtime helpers. The app still includes the Linux ARM64 agent for offline SSH connections.
 
 The pull request gate runs the notarization orchestration tests (`scripts/test-macos-notarization.py`), the prebuild lookup test and
 the Windows predecessor test with disposable inputs. Signed rehearsals run them again before producing packages.
@@ -143,7 +142,7 @@ warnings in `shaders` and `agents`; all release jobs also had zero such warnings
    On Windows, `./scripts/build-windows.ps1` builds the two static Linux agents using Rust's musl targets and bundled
    linker (no WSL or Docker needed), then records their SHA-256 in the application. Use `-Profile Release` for an optimized build.
 6. `AGENTS_DIR="$PWD/agents" scripts/bundle-macos.sh` builds the app, the bundle and the DMG; the app records the agents'
-   SHA-256 (they are not put into the bundle). `target/release/codeyard --check-agent-bundle` must exit 0.
+   SHA-256 and includes the Linux ARM64 agent in the bundle. `target/release/codeyard --check-agent-bundle` must exit 0.
    A beta build for testers is `BETA=1 scripts/bundle-macos.sh`: *Codeyard Beta.app* with its own bundle id `com.codeyard.app.beta`, a black tile with the white logo and a BETA badge, and `Codeyard-Beta.dmg`; it does not take over the `codeyard://` links of the release app, and it does not update itself. It keeps its own settings and state (`~/.config/codeyard-beta`, `~/Library/Application Support/codeyard-beta`, set through `LSEnvironment`, so only when started by Finder, `open` or the Dock; the paths are the builder's). `scripts/install-beta-macos.sh` builds it, signs it with your Developer ID or Apple Development identity (a stable signature keeps the macOS folder permissions across builds; ad-hoc signing asks again each time), replaces `/Applications/Codeyard Beta.app` and opens it; the first run copies settings, keybindings, snippets and themes from the release app.
 7. Collect `dist/`: `Codeyard-X.Y.Z-macos-arm64.dmg`, `codeyard-X.Y.Z-macos-arm64.tar.gz` (app and `licenses/`), and the
    agents themselves, `cp agents/codeyard-agent-* dist/` (the apps download them from the release: see below).

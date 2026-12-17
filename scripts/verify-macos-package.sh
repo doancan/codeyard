@@ -61,6 +61,13 @@ hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount" -quiet
 attached=1
 app="$mount/Codeyard.app"
 codesign --verify --deep --strict "$app"
+for entry in MacOS/docker MacOS/docker-buildx MacOS/codeyard-compose MacOS/codeyard-runtime \
+             MacOS/codeyard-runtime-engine Resources/runtime 'Helpers/Codeyard Runtime.app'; do
+  if [ -e "$app/Contents/$entry" ] || [ -L "$app/Contents/$entry" ]; then
+    echo "Unexpected bundled container component: $entry" >&2
+    exit 1
+  fi
+done
 if [ "${NOTARIZE_RELEASE:-false}" = true ]; then
   team=$(codesign --display --verbose=2 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
   if ! [[ "$team" =~ ^[A-Z0-9]{10}$ ]]; then

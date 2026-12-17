@@ -29,7 +29,7 @@ pub fn paths_from_urls(urls: &[String]) -> Vec<String> {
 }
 
 pub(super) fn runtime_link(url: &str) -> Option<&str> {
-    if !cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))) {
+    if !cfg!(target_os = "linux") {
         return None;
     }
     let id = url.strip_prefix("codeyard://containers/")?;
@@ -42,7 +42,7 @@ pub fn open_urls(urls: Vec<String>, cx: &mut App) {
     // `codeyard://ext/<id>/callback`: an extension's browser sign-in coming back.
     let (callbacks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with("codeyard://"));
     for u in &callbacks {
-        #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+        #[cfg(target_os = "linux")]
         if let Some(id) = runtime_link(u) {
             let local = cx
                 .active_window()
@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(target_os = "linux")]
     fn container_links_are_distinct_from_extension_callbacks() {
         let id = "ab".repeat(32);
         assert_eq!(runtime_link(&format!("codeyard://containers/{id}")), Some(id.as_str()));

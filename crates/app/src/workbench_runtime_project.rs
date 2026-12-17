@@ -221,7 +221,7 @@ impl Workbench {
                                 cmd.args.extend(["-f".into(), path.to_string_lossy().into_owned()]);
                             }
                             cmd.args.extend(["up".into(), "-d".into()]);
-                            w.require_trust(win, cx, move |w, win, cx| w.run_bundled_runtime(cmd, win, cx));
+                            w.require_trust(win, cx, move |w, win, cx| w.run_local_container_command(cmd, win, cx));
                         }));
                     }
                 } else {

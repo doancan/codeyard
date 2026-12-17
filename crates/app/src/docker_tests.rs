@@ -5,11 +5,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 #[test]
-fn container_engines_are_platform_specific_and_do_not_require_docker() {
-    let mac = Engine::detect("macos", |engine| engine == Engine::Apple);
-    assert_eq!(mac[0].engine, Engine::Apple);
-    assert!(mac[0].installed);
-    assert!(!mac.iter().find(|c| c.engine == Engine::Docker).unwrap().installed);
+fn container_engines_are_platform_specific() {
+    assert_eq!(Engine::candidates("macos"), [Engine::Docker]);
+    assert!(!Engine::detect("macos", |e| e == Engine::Apple)[0].installed);
+    assert!(Engine::detect("macos", |e| e == Engine::Docker)[0].installed);
     let windows = Engine::detect("windows", |engine| engine == Engine::Wslc);
     assert_eq!(windows[0].engine, Engine::Wslc);
     assert!(windows[0].installed);
@@ -55,7 +54,11 @@ fn container_engine_picker_opens_without_launching_docker(cx: &mut gpui::TestApp
     cx.run_until_parked();
     let labels = wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap();
     assert!(labels.iter().any(|label| label == "Docker"));
-    assert!(labels.iter().any(|label| label == "Podman"));
+    if cfg!(target_os = "macos") {
+        assert_eq!(labels, ["Docker"]);
+    } else {
+        assert!(labels.iter().any(|label| label == "Podman"));
+    }
     assert!(wb.read_with(cx, |wb, _| wb.output_lines()).is_empty());
 }
 
@@ -230,10 +233,10 @@ fn docker_activity_button_opens_full_width_overview_when_enabled(cx: &mut gpui::
     assert_eq!(wb.read_with(cx, |wb, _| wb.panel_for_test()), None);
     assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("containers", true)));
     assert!(cx.debug_bounds("container-dashboard").is_some());
+    #[cfg(target_os = "macos")]
+    assert!(cx.debug_bounds("container-button-Connect to a Container…").is_some());
     // The local runtime and the Docker overview expose different action controls.
-    let actions = if cfg!(all(target_os = "macos", target_arch = "aarch64"))
-        || (cfg!(target_os = "linux") && host::codeyard_runtime_helper("codeyard-runtime-engine").is_file())
-    {
+    let actions = if cfg!(target_os = "linux") && host::codeyard_runtime_helper("codeyard-runtime-engine").is_file() {
         "container-tools"
     } else {
         "container-button-Container actions…"

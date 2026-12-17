@@ -24,15 +24,17 @@ impl Workbench {
             crate::i18n::t("Containers and Service Logs…"),
             crate::i18n::t("Show Output"),
             crate::i18n::t("Cancel Operation"),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(target_os = "linux")]
             crate::i18n::t("Run with Codeyard Runtime…"),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(target_os = "macos")]
+            crate::i18n::t("Run image…"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             crate::i18n::t("Start Compose Project"),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             crate::i18n::t("Show Compose Services"),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             crate::i18n::t("Show Compose Logs"),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             crate::i18n::t("Stop Compose Project"),
         ];
         let commands = (0..labels.len()).map(MenuCmd::ContainerTool).collect();
@@ -55,7 +57,7 @@ impl Workbench {
                 cx.notify();
             }
             5 => self.cancel_docker(cx),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             6 => self.show_input(
                 InputPurpose::RuntimeCommand,
                 crate::i18n::t("Run"),
@@ -64,13 +66,13 @@ impl Workbench {
                 window,
                 cx,
             ),
-            #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             7..=10 => self.runtime_compose(command, window, cx),
             _ => {}
         }
     }
 
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn runtime_compose(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.active_root(cx).filter(|_| !self.remote.host.is_remote()).map(std::path::PathBuf::from) else {
             self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("Open a local folder containing a Compose file.").into()));
@@ -91,10 +93,10 @@ impl Workbench {
         let mut command = DockerCommand::docker(None, &["compose", "-f", &file.to_string_lossy()]);
         command.args.extend(args.iter().map(|s| s.to_string()));
         command.cwd = Some(root);
-        self.require_trust(window, cx, move |this, window, cx| this.run_bundled_runtime(command, window, cx));
+        self.require_trust(window, cx, move |this, window, cx| this.run_local_container_command(command, window, cx));
     }
 
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn run_runtime_command(&mut self, script: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(args) = shell_words::split(script) else {
             self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("Unclosed quote in container arguments.").into()));
@@ -102,22 +104,31 @@ impl Workbench {
         };
         let mut command = DockerCommand::docker(None, &["run"]);
         command.args.extend(args);
-        self.run_bundled_runtime(command, window, cx);
+        self.run_local_container_command(command, window, cx);
     }
 
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
-    pub(super) fn run_bundled_runtime(&mut self, mut command: DockerCommand, window: &mut Window, cx: &mut Context<Self>) {
-        let helper = host::codeyard_runtime_helper("codeyard-runtime");
-        if !helper.is_file() {
-            self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("Codeyard Runtime is missing from this build.").into()));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn run_local_container_command(&mut self, mut command: DockerCommand, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        {
+            let helper = host::codeyard_runtime_helper("codeyard-runtime");
+            if !helper.is_file() {
+                self.notify(NoticeSource::App, Notice::Error(crate::i18n::t("Codeyard Runtime is missing from this build.").into()));
+                return;
+            }
+            command.program = helper.to_string_lossy().into_owned();
+        }
+        #[cfg(target_os = "macos")]
+        if host::find_program(Engine::Docker.program()).is_none() {
+            self.show_container_setup(Engine::Docker.label(), Engine::Docker.setup_url(), window, cx);
             return;
         }
-        command.program = helper.to_string_lossy().into_owned();
+        let engine = if command.codeyard_runtime() { "Codeyard Runtime" } else { "Docker" };
         command.timeout = std::time::Duration::MAX;
         self.chrome.panel_open = true;
         self.chrome.bottom = Bottom::Output;
-        self.docker_run(command, window, cx, |this, _, _, cx| {
-            this.log_output("[Codeyard Runtime] Exit 0".into());
+        self.docker_run(command, window, cx, move |this, _, _, cx| {
+            this.log_output(format!("[{engine}] Exit 0"));
             cx.notify();
         });
     }
@@ -146,6 +157,11 @@ impl Workbench {
 
     pub(super) fn container_target_ready(&mut self, alias: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         use host::ssh::Target;
+        #[cfg(target_os = "macos")]
+        if matches!(host::ssh::target_of(alias), Target::NativeContainer { .. } | Target::DevContainerRuntime { .. }) {
+            self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("Reconnect to this container using Docker on your Mac.").into()));
+            return false;
+        }
         let (engine, needs_cli) = match host::ssh::target_of(alias) {
             Target::Docker(_) | Target::DockerContext { .. } => (Some(Engine::Docker), false),
             Target::DevContainer { .. } => (Some(Engine::Docker), true),
@@ -241,7 +257,12 @@ impl Workbench {
             "[Containers] {}{} {}",
             ssh.as_ref().map(|s| format!("SSH {s}: ")).unwrap_or_default(),
             command.program,
-            if command.codeyard_runtime() { command.args.first().cloned().unwrap_or_default() } else { command.args.join(" ") }
+            if command.codeyard_runtime() || (command.program == "docker" && command.args.first().is_some_and(|arg| arg == "run")) {
+                // User-supplied run arguments can include environment values.
+                command.args.first().cloned().unwrap_or_default()
+            } else {
+                command.args.join(" ")
+            }
         ));
         self.notify(
             NoticeSource::App,
@@ -662,7 +683,7 @@ impl Workbench {
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(target_os = "linux")]
     #[gpui::test]
     #[ignore = "requires a built codeyard-runtime beside the test executable and hardware virtualization"]
     fn live_bundled_runtime_from_container_actions(cx: &mut gpui::TestAppContext) {
@@ -679,6 +700,37 @@ mod tests {
                 let lines = wb.output_lines();
                 lines.iter().any(|line| line == "[Containers] hello from Codeyard") && lines.iter().any(|line| line == "[Codeyard Runtime] Exit 0")
             })
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    #[ignore = "requires an installed Docker CLI, no running engine needed"]
+    fn mac_run_image_uses_the_installed_docker_cli(cx: &mut gpui::TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.update(|_, cx| cx.global_mut::<Settings>().docker_enabled = true);
+        wb.update_in(cx, |wb, window, cx| {
+            wb.run_container_tool(6, window, cx);
+            assert!(wb.overlay.is_some());
+            wb.close_overlay(window, cx);
+            wb.finish_input(InputPurpose::RuntimeCommand, "--help".into(), window, cx);
+        });
+        crate::qa_integration_tests::wait_secs(cx, 30, "installed Docker CLI help", |cx| {
+            wb.read_with(cx, |wb, _| {
+                let lines = wb.output_lines();
+                lines.iter().any(|line| line.contains("docker run")) && lines.iter().any(|line| line == "[Docker] Exit 0")
+            })
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn mac_rejects_legacy_runtime_connections(cx: &mut gpui::TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        wb.update_in(cx, |wb, window, cx| {
+            for alias in ["container-runtime:codeyard/web", "container-runtime:apple/web", "devcontainer-runtime:podman/61/62"] {
+                assert!(!wb.container_target_ready(alias, window, cx));
+            }
         });
     }
 
