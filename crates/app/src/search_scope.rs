@@ -188,6 +188,11 @@ impl History {
         self.at.map_or(Step::Cleared, |i| Step::Entry(&self.entries[i]))
     }
 
+    /// Stops browsing: the next Up starts from the newest entry again.
+    pub fn rewind(&mut self) {
+        self.at = None;
+    }
+
     #[cfg(test)]
     pub fn queries(&self) -> Vec<String> {
         self.entries.iter().map(|e| e.query.clone()).collect()

@@ -399,6 +399,11 @@ format, and says when it is animated. A GIF or WebP animation plays (it starts p
 frames add up to that many) are not decoded: the tab says so, and a damaged, cut or empty file is reported as such instead of
 showing a blank tab. The tab does not follow changes to the file on disk; close and open it again.
 
+**Find history.** In the find bar (⌘F, ⌥⌘F), ↑ and ↓ in the Find field recall the last 30 searches you ran (with ↵, ⇧↵, ⌥↵ or a
+replace), together with their Match case, Whole word and Regular expression options; ↓ past the newest empties the field. The Replace
+field recalls the last 30 replacements the same way. The history is shared by all editors, is not saved, and ignores empty and repeated
+entries.
+
 **Find in files** (⇧⌘F) has a replace field. "Replace All" (or ↵ in the field, or "replace in
 this file" on a result) does not write anything: it opens a Search Editor with a replacement
 preview, described below.

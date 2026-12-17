@@ -577,6 +577,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f3", find::FindPrev, ed),
         KeyBinding::new("shift-enter", find::FindPrev, Some("FindBar")),
         KeyBinding::new("tab", find::SwitchField, Some("FindBar")),
+        KeyBinding::new("up", find::FindHistoryPrev, Some("FindBar")),
+        KeyBinding::new("down", find::FindHistoryNext, Some("FindBar")),
         KeyBinding::new("shift-tab", find::SwitchField, Some("FindBar")),
         KeyBinding::new("alt-c", find::ToggleCase, Some("FindBar")),
         KeyBinding::new("alt-w", find::ToggleWord, Some("FindBar")),
