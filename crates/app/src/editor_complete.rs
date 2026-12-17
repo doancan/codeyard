@@ -376,7 +376,7 @@ impl EditorView {
             let strict = jsx || matches!(ext.as_str(), "php" | "vue" | "svelte");
             let ok = if strict { first.is_empty() || crate::emmet::is_known_tag(&first) } else { true };
             let known = crate::emmet::is_known_tag(&abbr);
-            if ok && (special || known) { crate::emmet::expand_html(&abbr, jsx) } else { None }
+            if ok && (special || known) && !crate::emmet::is_plain_text(&abbr) { crate::emmet::expand_html(&abbr, jsx) } else { None }
         };
         let Some(body) = expanded else { return false };
         let from = self.buffer.line_to_char(line) + start;

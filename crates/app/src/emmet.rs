@@ -10,12 +10,7 @@ pub fn expand_html(abbr: &str, jsx: bool) -> Option<String> {
     if abbr == "!" || abbr == "html:5" {
         return Some("<!DOCTYPE html>\n<html lang=\"${1:en}\">\n<head>\n\t<meta charset=\"UTF-8\">\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\t<title>${2:Document}</title>\n</head>\n<body>\n\t$0\n</body>\n</html>".into());
     }
-    let chars: Vec<char> = abbr.chars().collect();
-    let mut p = Parser { c: &chars, i: 0, depth: 0, budget: MAX_NODES, exhausted: false, lines: None };
-    let (nodes, _) = p.level(None)?;
-    if p.i != chars.len() || nodes.is_empty() {
-        return None;
-    }
+    let nodes = parse(abbr)?;
     let mut r = Renderer { stops: 0, jsx, indent: "\t".into(), wrap: None, misplaced: false, inserted: 0, layout: 0 };
     let mut out = String::new();
     for (k, n) in nodes.iter().enumerate() {
@@ -27,6 +22,19 @@ pub fn expand_html(abbr: &str, jsx: bool) -> Option<String> {
     // With no placeholders at all, the cursor goes to the end.
     out.push_str("$0");
     (out.len() <= MAX_OUTPUT).then_some(out)
+}
+
+/// Whether the abbreviation is only text (`{value}`): expanding it would write nothing new, and in a code file it is
+/// an expression in braces, not an abbreviation.
+pub fn is_plain_text(abbr: &str) -> bool {
+    parse(abbr.trim()).is_some_and(|nodes| nodes.iter().all(Node::is_text_only))
+}
+
+fn parse(abbr: &str) -> Option<Vec<Node>> {
+    let chars: Vec<char> = abbr.chars().collect();
+    let mut p = Parser { c: &chars, i: 0, depth: 0, budget: MAX_NODES, exhausted: false, lines: None };
+    let (nodes, _) = p.level(None)?;
+    (p.i == chars.len() && !nodes.is_empty()).then_some(nodes)
 }
 
 /// Why an abbreviation cannot wrap the text.
@@ -127,6 +135,13 @@ struct Node {
     line: Option<usize>,
     /// Wrap only: the content goes inside this element (the deepest, last one).
     target: bool,
+}
+
+impl Node {
+    /// `{text}` alone: no element, only text.
+    fn is_text_only(&self) -> bool {
+        self.name.is_none() && self.id.is_none() && self.classes.is_empty() && self.attrs.is_empty() && self.children.is_empty() && self.text.is_some()
+    }
 }
 
 struct Parser<'a> {
@@ -552,7 +567,7 @@ impl Renderer {
         let idx = n.index;
         let line = n.line.or(inherited_line);
         // `{text}` alone is plain text, not an element.
-        if n.name.is_none() && n.id.is_none() && n.classes.is_empty() && n.attrs.is_empty() && n.children.is_empty() && n.text.is_some() {
+        if n.is_text_only() {
             self.misplaced |= n.target;
             let value = self.fill(n.text.as_deref().unwrap_or_default(), idx, line);
             out.push_str(&self.indent.repeat(level));
@@ -969,5 +984,19 @@ mod tests {
     #[test]
     fn a_bare_star_is_still_invalid_when_expanding() {
         assert!(expand_html("ul>li*", false).is_none());
+    }
+
+    #[test]
+    fn only_text_abbreviations_are_plain_text() {
+        for text in ["{x}", "{hello world}", "{a}+{b}", "{x}*3", "{ışık}"] {
+            assert!(is_plain_text(text), "{text}");
+        }
+        for abbr in ["p{hello}", "a{click}", "ul>{x}", "ul>li{x}*3", "div", ".a{x}", "{a}+p", "!"] {
+            assert!(!is_plain_text(abbr), "{abbr}");
+            assert!(expand_html(abbr, false).is_some(), "{abbr}");
+        }
+        assert!(!is_plain_text(""));
+        assert!(!is_plain_text("{unclosed"));
+        assert_eq!(expand_html("{x}", true).as_deref(), Some("x$0"));
     }
 }
