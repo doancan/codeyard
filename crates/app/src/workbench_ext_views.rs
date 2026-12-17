@@ -44,10 +44,6 @@ impl Declared {
     pub(super) fn publisher(&self) -> &str {
         self.extension.split('.').next().unwrap_or(&self.extension)
     }
-
-    pub(super) fn shows_identity_header(&self) -> bool {
-        self.location != ViewLocation::Editor || self.id != "codeyard.database.database"
-    }
 }
 
 /// The views of the active code extensions, in manifest order.

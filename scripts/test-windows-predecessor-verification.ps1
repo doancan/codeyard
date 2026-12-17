@@ -26,7 +26,7 @@ if ((Get-WindowsPackageVersionFromName 'codeyard-0.13.4-windows-x64') -or
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
-    (Join-Path $PSScriptRoot 'verify-windows-database-package.ps1'), [ref]$tokens, [ref]$errors)
+    (Join-Path $PSScriptRoot 'verify-windows-release-package.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 foreach ($name in @('Install-Codeyard', 'Uninstall-Codeyard')) {
     $definition = $ast.Find({
@@ -84,22 +84,13 @@ try {
 
     $events.Clear()
     $badPublisher = $false
-    Assert-Refused { Install-Codeyard $setup $destination $previousVersion -ExpectNativePredecessor } 'expected native companion inventory'
-    if (($events -join '|') -cne 'signature:setup.exe|launch') { throw 'Incomplete native predecessor reached app execution.' }
-
-    $events.Clear()
-    [IO.File]::WriteAllText((Join-Path $destination 'codeyard-database-driver.exe'), 'fixture companion')
-    $payload = Install-Codeyard $setup $destination $previousVersion -ExpectNativePredecessor
-    if ($payload.Count -ne 2 -or ($events -join '|') -cne 'signature:setup.exe|launch|signature:Codeyard.exe|signature:codeyard-database-driver.exe|app') {
+    $null = Install-Codeyard $setup $destination $previousVersion -ExpectNativePredecessor
+    if (($events -join '|') -cne 'signature:setup.exe|launch|signature:Codeyard.exe|app') {
         throw 'Native predecessor launch order changed.'
     }
 
     $events.Clear()
     $previousVersion = '0.13.2'
-    Assert-Refused { Install-Codeyard $setup $destination $previousVersion } 'expected native companion inventory'
-    if (($events -join '|') -cne 'launch') { throw 'Legacy predecessor unexpectedly contained a companion.' }
-    $events.Clear()
-    [IO.File]::Delete((Join-Path $destination 'codeyard-database-driver.exe'))
     $null = Install-Codeyard $setup $destination $previousVersion
     if (($events -join '|') -cne 'launch|app') { throw 'Pinned legacy Setup should still launch.' }
 

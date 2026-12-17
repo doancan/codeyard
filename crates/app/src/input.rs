@@ -1,7 +1,6 @@
 //! Text field (search query, globs; commit message in multi-line mode). IME-aware.
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::time::Instant;
 
 use ext_manifest::limits::UI_TEXT_LEN;
@@ -11,7 +10,6 @@ use gpui::{
     UTF16Selection, Window, actions, canvas, div, prelude::*, px, relative,
 };
 
-use crate::a11y_controls::{Control, control};
 use crate::editor::{IndentLine, OutdentLine, ToggleComment};
 use crate::ui::{c, palette, text};
 
@@ -62,9 +60,7 @@ actions!(
 
 const CODE_LINE_HEIGHT: f32 = 18.;
 const CODE_PADDING: f32 = 4.;
-const SQL_COMPLETION_SHORTCUT_HINT: &str = crate::i18n::tr("Ctrl+Space for SQL suggestions");
 pub(crate) const CODE_VIEW_HEIGHT: f32 = CODE_LINE_HEIGHT * 7. + 2. * CODE_PADDING;
-pub(crate) const DATABASE_SQL_MIN_VIEW_HEIGHT: f32 = CODE_LINE_HEIGHT * 2. + 2. * CODE_PADDING;
 
 pub enum FieldEvent {
     Changed,
@@ -89,7 +85,6 @@ pub struct TextField {
     code_selecting: bool,
     reveal_caret: bool,
     completion: CompletionState,
-    database_sql_accessibility: bool,
     history: Option<EditHistory>,
     /// The user can move the caret, select and copy, but not change the text (a disabled extension view input).
     read_only: bool,
@@ -118,7 +113,6 @@ impl TextField {
             code_selecting: false,
             reveal_caret: false,
             completion: CompletionState::default(),
-            database_sql_accessibility: false,
             history: None,
             read_only: false,
         }
@@ -131,11 +125,6 @@ impl TextField {
 
     pub(crate) fn with_tab_stop(mut self) -> Self {
         self.focus_handle = self.focus_handle.tab_stop(true);
-        self
-    }
-
-    pub(crate) fn with_database_sql_accessibility(mut self) -> Self {
-        self.database_sql_accessibility = true;
         self
     }
 
@@ -162,17 +151,6 @@ impl TextField {
 
     pub(crate) fn set_code_suggestions(&mut self, items: &[CodeSuggestion], cx: &mut Context<Self>) {
         self.completion.set_items(items);
-        cx.notify();
-    }
-
-    pub(crate) fn set_sqlite_completion_catalog(&mut self, catalog: Option<Arc<[database::CompletionRelation]>>, cx: &mut Context<Self>) {
-        if self.completion.set_sqlite_catalog(catalog, &self.text, self.cursor) {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_postgres_completion(&mut self, matcher: Arc<crate::database_sql_completion::PostgresCompletion>, cx: &mut Context<Self>) {
-        self.completion.set_postgres_matcher(matcher, &self.text, self.cursor);
         cx.notify();
     }
 
@@ -204,21 +182,12 @@ impl TextField {
 
     /// Replace the text and leave all of it selected (so typing replaces it).
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.replace_text(text, true, cx);
-    }
-
-    /// Restore a draft with the caret at its end and no active selection.
-    pub(crate) fn set_text_at_end(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.replace_text(text, false, cx);
-    }
-
-    fn replace_text(&mut self, text: &str, select_all: bool, cx: &mut Context<Self>) {
         if let Some(history) = &mut self.history {
             history.clear();
         }
         self.text = if self.multiline { text.to_string() } else { text.replace('\n', " ") };
         self.cursor = self.text.len();
-        self.selection_anchor = (select_all && !self.text.is_empty()).then_some(0);
+        self.selection_anchor = (!self.text.is_empty()).then_some(0);
         self.code_selecting = false;
         self.marked = None;
         self.completion.dismiss();
@@ -265,13 +234,6 @@ impl TextField {
     }
 
     /// Replace a code draft with one undoable edit, preserving formatter output bytes.
-    pub(crate) fn apply_code_format(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.is_code_input() && text != self.text && text.chars().count() <= UI_TEXT_LEN {
-            self.edit_normalized(0..self.text.len(), text, EditGroup::Atomic, cx);
-            self.completion.dismiss();
-        }
-    }
-
     fn edit(&mut self, range: Range<usize>, new: &str, cx: &mut Context<Self>) {
         let new = self.user_text(new);
         self.edit_normalized(range, &new, EditGroup::Atomic, cx);
@@ -293,7 +255,7 @@ impl TextField {
         self.marked = None;
         self.reveal_caret = self.is_code_input();
         if self.is_code_input() {
-            self.completion.request(&self.text, self.cursor, false);
+            self.completion.request(false);
         }
         cx.emit(FieldEvent::Changed);
         cx.notify();
@@ -348,11 +310,6 @@ impl TextField {
 
     pub(crate) fn partial_code_selection(&self) -> Option<Range<usize>> {
         self.selection_range().filter(|range| self.is_code_input() && (range.start != 0 || range.end != self.text.len()))
-    }
-
-    pub(crate) fn code_selection_or_cursor(&self) -> Range<usize> {
-        debug_assert!(self.is_code_input());
-        self.selection_or_cursor()
     }
 
     fn selection_or_cursor(&self) -> Range<usize> {
@@ -445,7 +402,7 @@ impl TextField {
         if self.read_only {
             return;
         }
-        self.completion.request(&self.text, self.cursor, true);
+        self.completion.request(true);
         cx.notify();
     }
 
@@ -454,21 +411,6 @@ impl TextField {
             return None;
         }
         self.completion.current(&self.text, self.cursor)
-    }
-
-    fn native_completion_empty(&self) -> bool {
-        self.selection_range().is_none() && self.marked.is_none() && self.completion.native_explicit_empty()
-    }
-
-    pub(crate) fn dismiss_sql_suggestions(&mut self, cx: &mut Context<Self>) {
-        if self.completion.dismiss_native() {
-            cx.notify();
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn completion_count_for_test(&self) -> usize {
-        self.current_completion().map_or(0, |completion| completion.items.len())
     }
 
     fn move_code_cursor(&mut self, down: bool, cx: &mut Context<Self>) {
@@ -593,7 +535,7 @@ impl TextField {
             return;
         }
         self.break_edit_group();
-        if self.current_completion().is_some() || self.native_completion_empty() {
+        if self.current_completion().is_some() {
             self.completion.dismiss();
             cx.notify();
         }
@@ -606,7 +548,7 @@ impl TextField {
     }
 
     fn escape(&mut self, _: &FieldEscape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.current_completion().is_some() || self.native_completion_empty() {
+        if self.current_completion().is_some() {
             self.completion.dismiss();
             cx.notify();
         } else {
@@ -639,18 +581,10 @@ impl TextField {
         self.text[..self.text.floor_char_boundary(byte.min(self.text.len()))].encode_utf16().count()
     }
 
-    fn completion_menu(
-        &self,
-        list: Completion<'_>,
-        semantic: Option<(&str, u64)>,
-        announcement: Option<Control>,
-        p: &theme::Palette,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn completion_menu(&self, list: Completion<'_>, p: &theme::Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cursor = self.cursor;
         let token = self.text[list.token.clone()].to_string();
         let range = list.token;
-        let surface = crate::i18n::t("Database Manager");
         let menu = div()
             .id("code-completion")
             .debug_selector(|| "code-completion".into())
@@ -665,16 +599,13 @@ impl TextField {
             .flex()
             .flex_col()
             .gap(px(theme::SPACE[1]))
-            .when_some(semantic, |menu, (key, _)| menu.child(control(Control::text(surface, key, accesskit::Role::ListBox, crate::i18n::t("SQL suggestions")))))
             .children(list.items.into_iter().enumerate().map(|(index, item)| {
                 let selected = index == list.selected;
                 let item = item.into_owned();
                 let (range, token) = (range.clone(), token.clone());
                 let option_label = item.label.clone();
-                let revision = semantic.map(|(_, revision)| revision);
                 let activate = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     if this.focus_handle.is_focused(window)
-                        && revision.is_none_or(|revision| this.completion.native_popup_revision() == Some(revision))
                         && this.cursor == cursor
                         && this.text.get(range.clone()) == Some(token.as_str())
                         && this
@@ -696,14 +627,6 @@ impl TextField {
                     .rounded(px(theme::radius::SM))
                     .when(selected, |d| d.bg(c(crate::ui::focused_selection(p))))
                     .hover(|s| s.bg(c(p.surface_hover)))
-                    .when_some(semantic, |row, (key, _)| {
-                        row.child(control(
-                            Control::new(surface, format!("{key}-{index}"), accesskit::Role::ListBoxOption, &option_label)
-                                .child_of(key)
-                                .selected(selected)
-                                .on_entity(cx.weak_entity(), activate.clone()),
-                        ))
-                    })
                     .child(div().min_w_0().truncate().child(option_label))
                     .on_mouse_down(
                         gpui::MouseButton::Left,
@@ -712,30 +635,8 @@ impl TextField {
                             cx.stop_propagation();
                         }),
                     )
-            }))
-            .children(announcement.map(control));
+            }));
         Self::completion_popup(menu.into_any_element())
-    }
-
-    fn completion_empty_popup(message: &'static str, status: Control, p: &theme::Palette) -> gpui::AnyElement {
-        Self::completion_popup(
-            div()
-                .id("sql-completion-empty")
-                .relative()
-                .max_w(px(280.))
-                .px(px(theme::SPACE[2]))
-                .py(px(theme::SPACE[1]))
-                .rounded(px(theme::radius::MD))
-                .border_1()
-                .border_color(c(p.border))
-                .bg(c(p.surface))
-                .text_color(c(p.text_muted))
-                .occlude()
-                .whitespace_normal()
-                .child(message)
-                .child(control(status))
-                .into_any_element(),
-        )
     }
 
     fn completion_popup(menu: gpui::AnyElement) -> gpui::AnyElement {
@@ -829,12 +730,7 @@ impl TextField {
             }
             row = row.child(if self.text.is_empty() {
                 let placeholder = crate::i18n::t(&self.placeholder);
-                let hint = if self.database_sql_accessibility {
-                    format!("{placeholder} · {}", crate::i18n::t(SQL_COMPLETION_SHORTCUT_HINT))
-                } else {
-                    placeholder.to_owned()
-                };
-                div().text_color(c(p.text_muted)).child(hint)
+                div().text_color(c(p.text_muted)).child(placeholder.to_owned())
             } else {
                 div().child(shown)
             });
@@ -886,7 +782,7 @@ impl TextField {
             .flex_col()
             .items_start()
             .w_full()
-            .when_else(self.database_sql_accessibility, |viewport| viewport.h_full().min_h_0(), |viewport| viewport.h(px(CODE_VIEW_HEIGHT)))
+            .h(px(CODE_VIEW_HEIGHT))
             .min_w_0()
             .cursor_text()
             .overflow_x_scroll()
@@ -1018,40 +914,12 @@ impl Render for TextField {
         let entity = cx.entity();
         let focus = self.focus_handle.clone();
         let code = self.is_code_input();
-        if code {
-            self.completion.observe_native_focus(&focus, window, cx);
-        }
         let sql = code && self.completion.is_sql_workspace();
         let reveal = std::mem::take(&mut self.reveal_caret);
         let all_selected = self.selection_range() == Some(0..self.text.len());
         let completion = focused.then(|| self.current_completion()).flatten();
         let completing = completion.is_some();
-        let sql_key = self.database_sql_accessibility.then(|| format!("database-sql-{}", entity.entity_id()));
-        let popup_key =
-            sql_key.as_ref().zip(self.completion.native_popup_revision()).map(|(key, revision)| (format!("{key}-suggestions-{revision}"), revision));
-        let announcement = sql_key
-            .as_ref()
-            .zip(self.completion.native_selection_announcement())
-            .map(|(key, label)| Control::live_status(crate::i18n::t("Database Manager"), format!("{key}-suggestion-status"), label));
-        let field_control = sql_key.as_ref().map(|key| {
-            let mut field = Control::new(crate::i18n::t("Database Manager"), key.as_str(), accesskit::Role::TextInput, crate::i18n::t("SQL statement"))
-                .focus(focus.clone())
-                .description(crate::i18n::t(SQL_COMPLETION_SHORTCUT_HINT))
-                .value(self.text.as_str());
-            if let Some((list, (key, _))) = completion.as_ref().zip(popup_key.as_ref()) {
-                field = field.suggestion_popup(key, &format!("{key}-{}", list.selected));
-            }
-            field
-        });
-        let popup = if let Some(list) = completion {
-            Some(self.completion_menu(list, popup_key.as_ref().map(|(key, revision)| (key.as_str(), *revision)), announcement, &p, cx))
-        } else {
-            sql_key.filter(|_| focused && self.native_completion_empty()).map(|key| {
-                let message = crate::i18n::t("No SQL suggestions here.");
-                let status = Control::live_status(crate::i18n::t("Database Manager"), format!("{key}-suggestion-status"), message);
-                Self::completion_empty_popup(message, status, &p)
-            })
-        };
+        let popup = completion.map(|list| self.completion_menu(list, &p, cx));
         let caret = || div().flex_none().w(px(1.5)).h(px(15.)).when(focused, |d| d.bg(c(p.accent)));
         div()
             .key_context(match (self.multiline, self.modifier_submits, code, sql) {
@@ -1109,7 +977,7 @@ impl Render for TextField {
             .when(!self.multiline, |d| d.h(px(26.)))
             .when(self.multiline && !code, |d| d.min_h(px(26.)).py(px(4.)))
             .when(code, |d| {
-                d.when_else(self.database_sql_accessibility, |d| d.h_full().min_h_0(), |d| d.h(px(CODE_VIEW_HEIGHT)))
+                d.h(px(CODE_VIEW_HEIGHT))
                     .font_family(crate::ui::MONO_FONT)
                     .line_height(px(CODE_LINE_HEIGHT))
                     .text_color(c(p.text))
@@ -1120,7 +988,6 @@ impl Render for TextField {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(px(text::SM.0))
-            .children(field_control.map(control))
             .map(|d| {
                 if let Some(scroll) = &self.code_scroll {
                     d.child(self.code_lines(scroll.clone(), reveal, popup, &p, window, cx))

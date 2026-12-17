@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Notarize an already signed DMG and portable binary folder. Does not rebuild or re-sign.
 # NOTARY_PROFILE=... [NOTARY_KEYCHAIN=...] scripts/notarize-macos.sh <dmg> <portable-dir> [app]
-# Set CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS to a new file for release verification.
+# Set CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS to a new file for release verification (scripts/verify-macos-package.sh).
 set +x
 set -euo pipefail
 : "${NOTARY_PROFILE:?set NOTARY_PROFILE (notarytool keychain profile)}"
@@ -78,15 +78,14 @@ if (notarization.get('status') != 'Accepted' or not isinstance(identifier, str)
 
 witness = {'version': 1, 'status': 'accepted', 'submission_id': identifier.lower()}
 with ZipFile(archive) as submitted:
-    for name, role in (('codeyard', 'app'), ('codeyard-database-driver', 'driver')):
-        members = [entry for entry in submitted.infolist() if entry.filename == f'{portable.name}/{name}']
-        if len(members) != 1 or not stat.S_ISREG(members[0].external_attr >> 16):
-            sys.exit('The portable notarization submission did not contain a unique executable pair.')
-        digest = hashlib.sha256()
-        with submitted.open(members[0]) as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-                digest.update(chunk)
-        witness[f'{role}_sha256'] = digest.hexdigest()
+    members = [entry for entry in submitted.infolist() if entry.filename == f'{portable.name}/codeyard']
+    if len(members) != 1 or not stat.S_ISREG(members[0].external_attr >> 16):
+        sys.exit('The portable notarization submission did not contain a unique codeyard executable.')
+    digest = hashlib.sha256()
+    with submitted.open(members[0]) as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    witness['app_sha256'] = digest.hexdigest()
 with output.open('x', encoding='utf-8') as stream:
     stream.write(json.dumps(witness) + '\n')
 PY

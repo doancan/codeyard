@@ -31,7 +31,8 @@ const fn e(key: &'static str, about: &'static str, kind: Kind) -> Entry {
 }
 
 /// Marks a catalog entry as beta: `beta(e("some.key", …))`. Use it for a feature that is not finished or still being tested, and
-/// take it off when the feature is released.
+/// take it off when the feature is released. No setting is in beta right now.
+#[allow(dead_code)]
 const fn beta(entry: Entry) -> Entry {
     Entry { beta: true, ..entry }
 }
@@ -338,11 +339,6 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["once", "always", "never"]),
     ),
     e("modules.containers.enabled", crate::i18n::tr("Enable container environments (user settings only; disconnect containers before disabling)"), Kind::Bool),
-    beta(e(
-        "modules.database.enabled",
-        crate::i18n::tr("Enable Database Manager in the activity bar and command palette and allow scheduled recovery jobs to start (user settings only)"),
-        Kind::Bool,
-    )),
     e(
         "modules.webPreview.enabled",
         crate::i18n::tr("Enable Web Preview for HTML, CSS and JavaScript (user settings only; stops servers when disabled)"),
@@ -393,7 +389,6 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "security.workspaceTrust.enabled" => json!(s.workspace_trust),
         "security.workspaceTrust.startupPrompt" => json!(s.workspace_trust_prompt),
         "modules.containers.enabled" => json!(s.docker_enabled),
-        "modules.database.enabled" => json!(s.database_enabled),
         "modules.webPreview.enabled" => json!(s.web_preview_enabled),
         "webPreview.port" => json!(s.web_preview.port),
         "webPreview.host" => json!(s.web_preview.host.to_string()),

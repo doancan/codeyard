@@ -80,7 +80,6 @@ impl Workbench {
                 match state.page.clone() {
                     Some(Page::About(view)) => view.into_any_element(),
                     Some(Page::Settings(view)) => view.into_any_element(),
-                    Some(Page::Database(view)) => view.into_any_element(),
                     Some(Page::Markdown(view)) => view.into_any_element(),
                     Some(Page::Shortcuts(view)) => view.into_any_element(),
                     Some(Page::LanguageServices(view)) => view.into_any_element(),
@@ -740,7 +739,6 @@ impl Workbench {
                     Page::Extension => ("blocks", self.extension_page_title()),
                     Page::ExtensionInspector => ("bug-play", crate::i18n::t("Extension Inspector").into()),
                     Page::Settings(_) => ("settings", crate::i18n::t("Settings").into()),
-                    Page::Database(_) => ("database", crate::i18n::t("Database Manager").into()),
                     Page::Markdown(v) => ("eye", v.read(cx).title(cx)),
                     Page::Shortcuts(_) => ("keyboard", crate::i18n::t("Keyboard Shortcuts").into()),
                     Page::LanguageServices(_) => ("code", crate::i18n::t("Language Services").into()),
@@ -837,9 +835,6 @@ impl Workbench {
             v.read(cx).focus_search(window, cx);
         }
         if let Some(Page::About(v)) = &self.tabs.page {
-            window.focus(&v.focus_handle(cx));
-        }
-        if let Some(Page::Database(v)) = &self.tabs.page {
             window.focus(&v.focus_handle(cx));
         }
         cx.notify();

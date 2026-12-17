@@ -13,30 +13,6 @@ fn shortcut(key: &str) -> String {
 }
 
 #[gpui::test]
-fn picker_pinned_actions_stay_above_search_and_prefer_the_first_match(cx: &mut gpui::TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let (picker, cx) = cx.add_window_view(|_, cx| {
-        let items = ["Filter", "Export", "Alpha", "Order Total"].map(|label| PickItem { label: label.into(), detail: None, keys: None }).to_vec();
-        Picker::new(vec![Source::List { prefix: "", items }], "", "", Some(Pick::Item { source: 0, index: 2 }), cx).with_pinned_items(0, 2, "No matches")
-    });
-    picker.update_in(cx, |picker, window, cx| {
-        window.focus(&picker.focus_handle(cx));
-        assert_eq!(picker.a11y_view(4, window).selected, Some(2));
-    });
-    cx.simulate_input("Order Total");
-    picker.update_in(cx, |picker, window, cx| {
-        let rows = picker.a11y_view(4, window);
-        assert_eq!(rows.selected, Some(2));
-        assert_eq!(picker.visible_items(0).collect::<Vec<_>>(), vec![0, 1, 3]);
-
-        picker.set_query("Nothing here".to_owned(), cx);
-        assert_eq!(picker.labels(), ["Filter", "Export", "No matches"]);
-        assert_eq!(picker.a11y_view(4, window).selected, Some(2));
-        assert_eq!(picker.visible_items(0).collect::<Vec<_>>(), vec![0, 1]);
-    });
-}
-
-#[gpui::test]
 fn picker_many_selection_keeps_original_indices_through_filtering(cx: &mut gpui::TestAppContext) {
     use std::cell::RefCell;
     use std::rc::Rc;

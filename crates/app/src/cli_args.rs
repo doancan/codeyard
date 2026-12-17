@@ -121,7 +121,6 @@ fn parse_args_from(argv: impl Iterator<Item = String>, dev: bool) -> Args {
                 println!(
                     "usage: codeyard [FOLDER | FILE] [-w|--wait] [-n|--new-window] [-g|--goto FILE[:LINE[:COLUMN]]] [--connect HOST] [--theme ID] [--terminal] [--search TEXT] [--panel explorer|search|scm|debug|testing|remote|welcome|settings] [--no-extensions] [--extension-dev FOLDER] [--install-extension FILE.cyx|FOLDER|ID[@VERSION] [--accept-permissions]] [--update-extensions]"
                 );
-                println!("       codeyard {} [--state-dir ABSOLUTE_PATH] [--config-dir ABSOLUTE_PATH]", workbench::BACKGROUND_BACKUPS_ARG);
                 std::process::exit(0);
             }
             _ if a.trim().is_empty() => {} // a launcher's "" is no folder (it showed "not found:" and a trust question)

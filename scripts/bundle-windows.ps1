@@ -1,7 +1,7 @@
 # Windows package: target\windows\Codeyard-<version>-windows-x64.zip (MSVC, on a Windows machine).
 #   powershell -ExecutionPolicy Bypass -File scripts\bundle-windows.ps1
 # Use -StageOnly to build the package directory, then -PackageStaged to package those exact files.
-# Needs Rust (msvc), the Windows SDK (fxc.exe), Go, MinGW-w64 GCC, Git Bash and Python.
+# Needs Rust (msvc) and the Windows SDK (fxc.exe).
 # With Inno Setup 6 installed it also builds Codeyard-<version>-windows-x64-setup.exe
 # (installer\windows\codeyard.iss).
 # $env:AGENTS_DIR: optional prebuilt SSH agents. Otherwise built from source. Only their SHA-256 goes into the EXE: servers
@@ -75,8 +75,7 @@ function Assert-StageTree([string]$Path) {
     }
 }
 
-$executables = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe', 'codeyard-database-driver.exe')
-$stagedNotices = Join-Path $packageDir 'licenses\database-driver-licenses.txt'
+$executables = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe')
 Assert-PackagePath $target $true
 Assert-PackagePath $out $true
 Assert-StageTree $packageDir
@@ -84,12 +83,6 @@ Assert-StageTree $packageDir
 if (-not $PackageStaged) {
     foreach ($src in $licenses.Keys) { if (-not (Test-Path -LiteralPath $src)) { throw "missing licence file: $src" } }
     & "$PSScriptRoot/build-windows.ps1" -Profile Release
-    $git = (Get-Command git.exe).Source
-    $gitBash = Join-Path (Split-Path (Split-Path $git -Parent) -Parent) 'bin/bash.exe'
-    & $gitBash scripts/build-database-driver.sh target/release
-    if ($LASTEXITCODE -ne 0) { throw 'Database companion build failed' }
-    & python scripts/database-driver-licenses.py target/release/database-driver-licenses.txt
-    if ($LASTEXITCODE -ne 0) { throw 'Database companion notices could not be collected' }
 
     if (Test-Path -LiteralPath $packageDir) { Remove-Item -LiteralPath $packageDir -Recurse -Force }
     $stageLicenses = Join-Path $packageDir 'licenses'
@@ -99,20 +92,19 @@ if (-not $PackageStaged) {
         Copy-Item -LiteralPath $binary -Destination (Join-Path $packageDir $executable)
     }
     foreach ($src in $licenses.Keys) { Copy-Item -Recurse -LiteralPath $src -Destination (Join-Path $stageLicenses $licenses[$src]) }
-    Copy-Item -LiteralPath 'target\release\database-driver-licenses.txt' -Destination $stagedNotices
 }
 
 Assert-StageTree $packageDir
 $stage = @(Get-ChildItem -LiteralPath $packageDir -Force)
 if (Compare-Object ($executables + 'licenses') @($stage.Name) -CaseSensitive) {
-    throw "The stage must contain exactly the four package executables and a licenses directory: $packageDir"
+    throw "The stage must contain exactly the three package executables and a licenses directory: $packageDir"
 }
 Assert-PackagePath (Join-Path $packageDir 'licenses') $true
 foreach ($executable in $executables) {
     $item = Get-Item -LiteralPath (Join-Path $packageDir $executable)
     if ($item.PSIsContainer -or $item.Length -le 0) { throw "Invalid staged executable: $executable" }
 }
-foreach ($license in (@($licenses.Values) + 'database-driver-licenses.txt')) {
+foreach ($license in $licenses.Values) {
     $notice = Join-Path $packageDir "licenses\$license"
     if (-not (Test-Path -LiteralPath $notice)) { throw "Missing staged license: $notice" }
 }

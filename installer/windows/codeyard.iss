@@ -46,8 +46,6 @@ Name: "contextmenu"; Description: "Add ""Open with Codeyard"" to the Explorer co
 Source: "{#StagedPackageDir}\Codeyard.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagedPackageDir}\cyx.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagedPackageDir}\codeyard-exthost.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagedPackageDir}\codeyard-database-driver.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StagedPackageDir}\licenses\database-driver-licenses.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\crates\app\assets\windows\codeyard.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE-MIT"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\LICENSE-APACHE"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -62,6 +60,11 @@ Source: "..\..\vendor\xattr\LICENSE-APACHE"; DestDir: "{app}\licenses"; DestName
 Source: "..\..\crates\spell\dicts\en\license"; DestDir: "{app}\licenses"; DestName: "spell-dict-en-license"; Flags: ignoreversion
 Source: "..\..\crates\syntax\LICENSES\*"; DestDir: "{app}\licenses\syntax-LICENSES"; Flags: ignoreversion
 Source: "..\..\crates\app\assets\file-icons\LICENSES\*"; DestDir: "{app}\licenses\file-icons-LICENSES"; Flags: ignoreversion
+
+; Releases up to the Database Manager's removal installed a database companion: an in-place upgrade removes it.
+[InstallDelete]
+Type: files; Name: "{app}\codeyard-database-driver.exe"
+Type: files; Name: "{app}\licenses\database-driver-licenses.txt"
 
 [Icons]
 Name: "{group}\Codeyard"; AppUserModelID: "Codeyard.Editor"; Filename: "{app}\Codeyard.exe"; IconFilename: "{app}\codeyard.ico"

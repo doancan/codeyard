@@ -45,7 +45,6 @@ mod a11y_controls;
 #[cfg(test)]
 mod a11y_ui_tests;
 mod about_page;
-mod database_sql_completion;
 mod datalens;
 mod datalens_decode;
 mod datalens_query;
@@ -417,25 +416,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("secondary-shift-]", FocusNextTerminal, Some("Terminal")),
         KeyBinding::new("secondary-shift-[", FocusPreviousTerminal, Some("Terminal")),
-        // Database workspace
-        KeyBinding::new("secondary-shift-o", OpenDatabaseObject, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("tab", DatabaseFocusNext, Some("DatabaseWorkspace && !Picker && !code_completion")),
-        KeyBinding::new("shift-tab", DatabaseFocusPrevious, Some("DatabaseWorkspace && !Picker")),
-        // Each propagates when it does not apply, so Escape still clears a selection, Cmd+Shift+F still finds in files.
-        // The text field binding is as deep as its own Escape and bound later, so it runs first while work is running.
-        KeyBinding::new("escape", database_keys::CancelDatabaseWork, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("escape", database_keys::CancelDatabaseWork, Some("DatabaseWorkspace > TextField && !Picker && !code_completion")),
-        KeyBinding::new("secondary-.", database_keys::CancelDatabaseWork, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("secondary-r", database_keys::RefreshDatabaseData, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("secondary-shift-r", database_keys::RefreshDatabaseSchema, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("secondary-f", database_keys::SearchDatabaseRows, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("secondary-shift-f", database_keys::FilterDatabaseRows, Some("DatabaseWorkspace && !Picker")),
-        KeyBinding::new("enter", ActivateDatabaseToolbarControl, Some("DatabaseToolbar")),
-        KeyBinding::new("space", ActivateDatabaseToolbarControl, Some("DatabaseToolbar")),
-        KeyBinding::new("up", picker::PickPrev, Some("DatabaseParameterKindOptions")),
-        KeyBinding::new("left", picker::PickPrev, Some("DatabaseParameterKindOptions")),
-        KeyBinding::new("down", picker::PickNext, Some("DatabaseParameterKindOptions")),
-        KeyBinding::new("right", picker::PickNext, Some("DatabaseParameterKindOptions")),
         // QuickPick
         KeyBinding::new("up", picker::PickPrev, Some("Picker")),
         KeyBinding::new("down", picker::PickNext, Some("Picker")),
@@ -538,9 +518,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-t", ReopenClosedEditor, Some("!ProjectList")),
         KeyBinding::new("secondary-n", NewFile, None),
         KeyBinding::new("secondary-shift-n", NewWindow, None),
-        // Off macOS Ctrl+R is also the database tab's Refresh (`secondary-r`); with equal context depth the later binding
-        // would win, so the switcher steps aside in a database workspace there.
-        KeyBinding::new("ctrl-r", SwitchProject, Some(if cfg!(target_os = "macos") { "!Terminal" } else { "!Terminal && !DatabaseWorkspace" })),
+        KeyBinding::new("ctrl-r", SwitchProject, Some("!Terminal")),
         KeyBinding::new("secondary-shift-b", RunBuildTask, None),
         KeyBinding::new("f5", StartDebugging, None),
         KeyBinding::new("shift-f5", StopDebugging, None),
@@ -1102,25 +1080,6 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
 }
 
 fn main() {
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::BACKGROUND_BACKUPS_ARG) {
-        std::process::exit(workbench::run_database_backups_cli(std::env::args_os().skip(2)));
-    }
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_DRIVER_ARG) {
-        std::process::exit(workbench::check_database_driver_cli(std::env::args_os().skip(2)));
-    }
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_WRITE_POLICY_ARG) {
-        std::process::exit(workbench::check_database_write_policy_cli(std::env::args_os().skip(2)));
-    }
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_AUDIT_ENROLLMENT_ARG) {
-        std::process::exit(workbench::check_database_audit_enrollment(std::env::args_os().skip(2)));
-    }
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::CHECK_DATABASE_CLIENT_CONNECTION_ARG) {
-        let code = workbench::run_database_client_check(std::env::args_os().skip(2), std::io::stdin().lock(), std::io::stdout().lock());
-        std::process::exit(i32::from(code));
-    }
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == workbench::SEND_DATABASE_AUDIT_HEARTBEAT_ARG) {
-        std::process::exit(workbench::send_database_audit_heartbeat(std::env::args_os().skip(2)));
-    }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == agent_usage_snapshot::CAPTURE_ARG) {
         if agent_usage_snapshot::capture_status_line().is_err() {
             std::process::exit(1);
@@ -1293,8 +1252,6 @@ fn main() {
                 }
             })
             .ok();
-        workbench::start_database_recovery_jobs(cx);
-        workbench::start_database_audit_heartbeat(cx);
         perf::first_window(window, cx);
         if let Some(h) = &reopen {
             update_restart::reopen_windows(h, window, &mut open_project_window, cx);
@@ -1315,16 +1272,6 @@ fn main() {
                     cx.background_executor().timer(std::time::Duration::from_millis(delay)).await;
                     #[cfg(target_os = "macos")]
                     {
-                        if let Some(path) = label.strip_prefix("sqlite:") {
-                            match window.update(cx, |wb, window, cx| wb.dev_open_sqlite(std::path::PathBuf::from(path), window, cx)) {
-                                Ok(Ok(())) => continue,
-                                result => {
-                                    eprintln!("Developer SQLite step failed: {result:?}");
-                                    let _ = cx.update(|cx| cx.quit());
-                                    return;
-                                }
-                            }
-                        }
                         if label.starts_with("ax-click:") || label.starts_with("ax-check:") {
                             let start = std::time::Instant::now();
                             let passed = loop {

@@ -82,21 +82,9 @@ pub(super) fn parse_secondary(text: &str) -> Vec<Panel> {
 }
 
 impl Workbench {
-    pub(super) fn database_page_active(&self) -> bool {
-        self.tabs.page_active && self.tabs.open_error.is_none() && matches!(self.tabs.page, Some(Page::Database(_)))
-    }
-
-    pub(super) fn uses_database_explorer_layout(&self) -> bool {
-        self.database_page_active()
-            && self.chrome.zen.is_none()
-            && matches!(self.chrome.panel, None | Some(Panel::Explorer))
-            && !self.chrome.in_secondary.contains(&Panel::Explorer)
-            && !self.in_view_window(Panel::Explorer)
-    }
-
-    /// The database catalog leaves room for the grid when no IDE view has been requested.
+    /// The view of the primary side bar.
     pub(super) fn primary_side_view(&self) -> Option<Panel> {
-        if self.uses_database_explorer_layout() { self.chrome.database_explorer_open.then_some(Panel::Explorer) } else { self.chrome.panel }
+        self.chrome.panel
     }
 
     /// Whether `panel` is on screen, in either side bar.
@@ -140,9 +128,6 @@ impl Workbench {
             self.chrome.in_secondary.push(view);
         }
         self.chrome.panel = None;
-        if self.database_page_active() {
-            self.chrome.database_explorer_open = false;
-        }
         self.chrome.secondary = Some(view);
         self.chrome.last_primary = None;
         self.save_views();
@@ -158,9 +143,6 @@ impl Workbench {
         self.chrome.in_secondary.retain(|v| *v != view);
         self.chrome.secondary = None;
         self.chrome.panel = Some(view);
-        if self.database_page_active() {
-            self.chrome.database_explorer_open = view == Panel::Explorer;
-        }
         self.save_views();
         cx.notify();
     }

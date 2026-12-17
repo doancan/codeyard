@@ -247,8 +247,7 @@ impl Workbench {
     /// The open picker (command palette, quick open, go to line), `top` below the window's top edge.
     pub(super) fn picker_layer(&self, top: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = self.overlay.as_ref()?.picker.clone();
-        // A list keeps the palette's width whatever its rows (short names, a filter that leaves one); an action menu fits them.
-        let fixed = !picker.read(cx).is_action_menu();
+        // A list keeps the palette's width whatever its rows (short names, a filter that leaves one).
         Some(
             deferred(
                 div()
@@ -270,7 +269,7 @@ impl Workbench {
                             .occlude()
                             .min_w_0()
                             .max_w_full()
-                            .when(fixed, |d| d.w(px(layout::PALETTE_W)))
+                            .w(px(layout::PALETTE_W))
                             .debug_selector(|| "picker-layer".into())
                             .child(picker),
                     ),
@@ -356,7 +355,6 @@ impl Render for Workbench {
                 Page::Extension => self.extension_page(&p, cx),
                 Page::ExtensionInspector => self.extension_inspector(&p, cx),
                 Page::Settings(view) => view.into_any_element(),
-                Page::Database(view) => view.into_any_element(),
                 Page::Markdown(view) => view.into_any_element(),
                 Page::Shortcuts(view) => view.into_any_element(),
                 Page::LanguageServices(view) => view.into_any_element(),

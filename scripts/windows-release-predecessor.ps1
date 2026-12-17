@@ -1,4 +1,4 @@
-# The only historical Windows Setup executables that predate the native Database Manager.
+# Historical Windows Setup executables (0.13.1, 0.13.2) that are pinned by digest and run without a publisher check.
 function Get-WindowsLegacySetupSha256([string]$Version) {
     switch -CaseSensitive ($Version) {
         '0.13.1' { 'af7320a886cb185301863850e8a45e815b1a38b1754765b5a9ce243cd723911e' }

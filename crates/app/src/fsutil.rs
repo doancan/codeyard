@@ -20,37 +20,6 @@ pub fn write_private(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()>
     write_atomic_with(path, data.as_ref(), 0o600)
 }
 
-/// Publish a private file at the named entry, without resolving the destination as a link.
-pub(crate) fn write_private_entry(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::{Error, ErrorKind};
-
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    #[cfg(windows)]
-    acl::protect_required(staged.path(), false)?;
-    staged.write_all(data)?;
-    staged.as_file().sync_all()?;
-    match path.symlink_metadata() {
-        Ok(metadata) if metadata.is_file() && !is_reparse_point(&metadata) => {}
-        Ok(_) => return Err(Error::new(ErrorKind::InvalidData, "Expected a regular destination file.")),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    // Persist replaces the directory entry itself, including if it was swapped after the check.
-    staged.persist(path).map(|_| ()).map_err(|error| error.error)
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    metadata.file_attributes() & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_: &std::fs::Metadata) -> bool {
-    false
-}
-
 /// New file for writing (fails if it exists), owner-only (on Windows: the protected ACL of `write_private`).
 pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     let mut opts = std::fs::OpenOptions::new();

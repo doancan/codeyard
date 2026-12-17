@@ -442,7 +442,7 @@ impl Workbench {
                 let h = self.ext_view(&id)?;
                 let d = &h.decl;
                 let mut b = Build { h, window, open_select: self.ext_view_open_select_path(&id), nodes: Vec::new() };
-                let title = if d.shows_identity_header() { tf("{0}, by {1}", &[&d.title, &d.publisher()]) } else { d.title.clone() };
+                let title = tf("{0}, by {1}", &[&d.title, &d.publisher()]);
                 b.push(NodeSnap::new(UiRole::Group, title));
                 let kids = match (&h.error, &h.tree) {
                     (Some(e), _) => b.push(NodeSnap::new(UiRole::Alert, tf("{0} could not draw this view: {1}", &[&d.extension, e]))).into_iter().collect(),

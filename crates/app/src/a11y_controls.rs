@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use accesskit::{Action, ActionRequest, Live, Node, NodeId, Role, Toggled};
+use accesskit::{Action, ActionRequest, Node, NodeId, Role, Toggled};
 use gpui::{App, Bounds, Context, FocusHandle, Global, IntoElement, Pixels, Window, WindowId, canvas, prelude::*, px};
 
 use crate::workbench::Workbench;
@@ -48,9 +48,7 @@ pub(crate) struct Control {
     pub expanded: Option<bool>,
     pub disabled: bool,
     pub focus: Option<FocusHandle>,
-    live_status: bool,
     parent: Option<NodeId>,
-    popup: Option<(NodeId, NodeId)>,
     /// A slider: its range, and what setting a value does.
     pub range: Option<(Range, SliderAction)>,
     pub action: Option<ControlAction>,
@@ -72,13 +70,6 @@ impl Control {
         Self::new(surface, key, role, label)
     }
 
-    /// A passive status whose whole message is announced when it changes.
-    pub(crate) fn live_status(surface: impl Into<String>, key: impl Into<String>, label: impl Into<String>) -> Self {
-        let mut control = Self::text(surface, key, Role::Status, label);
-        control.live_status = true;
-        control
-    }
-
     pub(crate) fn new(surface: impl Into<String>, key: impl Into<String>, role: Role, label: impl Into<String>) -> Self {
         Self {
             surface: surface.into(),
@@ -92,9 +83,7 @@ impl Control {
             expanded: None,
             disabled: false,
             focus: None,
-            live_status: false,
             parent: None,
-            popup: None,
             range: None,
             action: None,
         }
@@ -136,12 +125,6 @@ impl Control {
     /// Place this control under another painted control on the same surface.
     pub(crate) fn child_of(mut self, key: &str) -> Self {
         self.parent = Some(control_id(&self.surface, key));
-        self
-    }
-
-    /// Connect a text field to its list and current keyboard selection.
-    pub(crate) fn suggestion_popup(mut self, list: &str, selected: &str) -> Self {
-        self.popup = Some((control_id(&self.surface, list), control_id(&self.surface, selected)));
         self
     }
 
@@ -246,9 +229,7 @@ pub(crate) struct ControlSnap {
     pub pressable: bool,
     pub focusable: bool,
     pub focused: bool,
-    live_status: bool,
     parent: Option<NodeId>,
-    popup: Option<(NodeId, NodeId)>,
     pub range: Option<Range>,
     pub bounds: Option<accesskit::Rect>,
 }
@@ -275,9 +256,7 @@ pub(crate) fn snapshot(window: &Window, cx: &App) -> Vec<ControlSnap> {
                 pressable: c.action.is_some() && !c.disabled,
                 focusable: c.focus.is_some(),
                 focused: c.focus.as_ref().is_some_and(|f| f.is_focused(window)),
-                live_status: c.live_status,
                 parent: c.parent,
-                popup: c.popup,
                 range: c.range.as_ref().map(|(r, _)| *r),
                 bounds: crate::painted::physical_scaled(*bounds, scale),
             })
@@ -290,7 +269,7 @@ pub(crate) fn append_nodes(controls: &[ControlSnap], nodes: &mut Vec<(NodeId, No
     let mut groups: Vec<(String, Vec<NodeId>)> = Vec::new();
     let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     let present: HashSet<NodeId> =
-        if controls.iter().any(|c| c.parent.is_some() || c.popup.is_some()) { controls.iter().map(|c| c.id).collect() } else { HashSet::new() };
+        if controls.iter().any(|c| c.parent.is_some()) { controls.iter().map(|c| c.id).collect() } else { HashSet::new() };
     for c in controls {
         if let Some(parent) = c.parent.filter(|id| present.contains(id)) {
             children.entry(parent).or_default().push(c.id);
@@ -299,10 +278,6 @@ pub(crate) fn append_nodes(controls: &[ControlSnap], nodes: &mut Vec<(NodeId, No
     for c in controls {
         let mut n = Node::new(c.role);
         n.set_label(c.label.clone());
-        if c.live_status {
-            n.set_live(Live::Polite);
-            n.set_live_atomic();
-        }
         if let Some(d) = &c.description {
             n.set_description(d.clone());
         }
@@ -347,14 +322,6 @@ pub(crate) fn append_nodes(controls: &[ControlSnap], nodes: &mut Vec<(NodeId, No
         }
         if let Some(ids) = children.remove(&c.id) {
             n.set_children(ids);
-        }
-        if let Some((list, selected)) = c.popup.filter(|(list, _)| present.contains(list)) {
-            n.set_has_popup(accesskit::HasPopup::Listbox);
-            n.set_expanded(true);
-            n.set_controls(vec![list]);
-            if present.contains(&selected) {
-                n.set_active_descendant(selected);
-            }
         }
         nodes.push((c.id, n));
         if c.parent.is_some_and(|id| present.contains(&id)) {
