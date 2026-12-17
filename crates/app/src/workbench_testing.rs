@@ -705,6 +705,11 @@ impl Workbench {
         self.update_status_item().map(|i| (i.label.to_string(), i.tip.to_string()))
     }
 
+    /// Puts the keyboard on the status bar's update button.
+    pub fn focus_update_button_for_test(&self, window: &mut Window) {
+        window.focus(&self.update.button_focus);
+    }
+
     pub fn open_update_dialog_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_update_dialog(window, cx);
     }

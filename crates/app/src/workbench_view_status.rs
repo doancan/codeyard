@@ -337,6 +337,46 @@ impl Workbench {
             )
             .children(self.web_preview_status(p, cx))
             .children(self.extension_status_items(p, cx))
+            .when_some(self.update_status_item(), |d, update| {
+                let bg = super::view_update_glue::tone_color(update.tone, p);
+                let fg = crate::ui::ensure_contrast(p.on_accent, p.text, &[bg], 4.5);
+                let (label, tip) = (update.label.clone(), update.tip.clone());
+                let name = format!("{label}. {tip}");
+                let tooltip = tip.clone();
+                d.child(
+                    item()
+                        .id("sb-update")
+                        .debug_selector(|| "sb-update".into())
+                        .child(ctl("sb-update", name, |this, w, cx| this.click_update_button(w, cx)))
+                        .track_focus(&self.update.button_focus)
+                        .tab_index(0)
+                        // A dialog is modal: Tab stays inside it.
+                        .tab_stop(self.update.dialog == super::update_glue::Dialog::Closed)
+                        .flex_shrink()
+                        .cursor_pointer()
+                        .h(px(layout::STATUSBAR_H - 8.))
+                        .rounded(px(theme::radius::MD))
+                        .mx(px(theme::SPACE[1]))
+                        .bg(c(bg))
+                        .text_color(c(fg))
+                        .hover(|d| d.opacity(0.85))
+                        .focus(|d| d.border_1().border_color(c(p.focus_ring)))
+                        .child(if update.icon == "loader" {
+                            ui::spinner("sb-update-busy", SB_ICON, fg).into_any_element()
+                        } else {
+                            icon(update.icon, SB_ICON, fg).into_any_element()
+                        })
+                        .when(width >= 640., |d| d.child(div().min_w_0().max_w(px(180.)).truncate().child(label)))
+                        .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
+                        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                this.click_update_button(window, cx);
+                            }
+                        }))
+                        .on_click(cx.listener(|this, _, w, cx| this.click_update_button(w, cx))),
+                )
+            })
             .child(self.notifications_bell(p, cx))
             // macOS has the switches in its title bar; Windows and Linux have none there, so the panel's own button stays here.
             .when(!cfg!(target_os = "macos"), |d| {

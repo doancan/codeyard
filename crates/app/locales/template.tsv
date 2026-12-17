@@ -170,7 +170,6 @@ Another publisher now: {0}. The version you have came from {1}.
 Answer the install sheet first.	
 App: Quit	
 Apple Container supports connecting, starting containers and viewing logs. Dev Container project creation is not supported by this adapter yet; connect to an existing Apple container.	
-Application details	
 Applied {}	
 Apply	
 Apply (keep the stash)	
@@ -463,6 +462,7 @@ Codeyard {} is available
 Codeyard {} is available. Click for details.	
 Codeyard {} is installed. Click for details.	
 Codeyard {} is ready	
+Codeyard {} release notes	
 Collapse	
 Collapse All	
 Collapse All Files	
@@ -624,7 +624,6 @@ Copy Problem
 Copy Relative Path	
 Copy Report	
 Copy Value	
-Copy Version	
 Copy as Expression	
 Copy branch name	
 Copy code	
@@ -1573,6 +1572,7 @@ Insert a snippet (or type its prefix in the editor and press Tab)
 Insert the closing bracket or quote	
 Insert the closing tag when an HTML/XML/JSX tag is opened	
 Install	
+Install Codeyard {} and restart now.	
 Install Language Services	
 Install and Restart	
 Install from File…	
@@ -3712,7 +3712,7 @@ Update failed
 Update installed	
 Update installed. Restart Codeyard to finish.	
 Update needs your OK	
-Update {}	
+Update to {}	
 Update {} dependency in this file to its newest compatible version|Update {} dependencies in this file to their newest compatible versions	
 Update {} dependency in this file to the latest version|Update {} dependencies in this file to the latest versions	
 Update “{0}” to the latest version, {1}	

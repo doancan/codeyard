@@ -46,7 +46,6 @@ mod windows_project_tests;
 mod a11y_controls;
 #[cfg(test)]
 mod a11y_ui_tests;
-mod about_page;
 mod datalens;
 mod datalens_decode;
 mod datalens_query;

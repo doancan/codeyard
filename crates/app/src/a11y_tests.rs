@@ -48,7 +48,6 @@ fn snap() -> Snapshot {
         }],
         tabs: vec![TabSnap { name: "lib.rs".into(), dirty: true }, TabSnap { name: "main.rs".into(), dirty: false }],
         active_tab: Some(1),
-        about: None,
         notice: None,
         editor: Some(EditorSnap { name: "main.rs".into(), dirty: false, runs, selection: (3, 7), total_lines: 3, first_line: 0 }),
         find: None,
@@ -85,19 +84,6 @@ fn tree_is_valid_for_accesskit_consumer() {
     assert_eq!(sel.start().to_global_utf16_index(), 3);
     assert_eq!(sel.end().to_global_utf16_index(), 7);
     assert_eq!(sel.text(), "main");
-}
-
-#[test]
-fn about_tree_has_a_valid_focused_copy_button() {
-    let mut snapshot = snap();
-    snapshot.editor = None;
-    snapshot.active_tab = None;
-    snapshot.about = Some(AboutSnap { active: true, details: vec![("Version".into(), "0.5.0".into())] });
-    snapshot.focus = FocusSnap::AboutCopy;
-    let tree = accesskit_consumer::Tree::new(snapshot.to_tree(), true);
-    let focused = tree.state().focus().unwrap();
-    assert_eq!(focused.role(), Role::Button);
-    assert_eq!(focused.label().as_deref(), Some("Copy Version"));
 }
 
 #[test]

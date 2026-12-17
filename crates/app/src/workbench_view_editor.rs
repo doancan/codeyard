@@ -97,7 +97,6 @@ impl Workbench {
                 center(p).child(ui::file_name(path).to_string()).child(message.clone()).into_any_element()
             } else if state.page_active {
                 match state.page.clone() {
-                    Some(Page::About(view)) => view.into_any_element(),
                     Some(Page::Settings(view)) => view.into_any_element(),
                     Some(Page::Markdown(view)) => view.into_any_element(),
                     Some(Page::Shortcuts(view)) => view.into_any_element(),
@@ -756,7 +755,6 @@ impl Workbench {
                 let active = state.page_active;
                 let (glyph, title): (&str, String) = match &page {
                     Page::Welcome => ("rocket", crate::i18n::t("Welcome").into()),
-                    Page::About(_) => ("info", crate::i18n::t("About Codeyard").into()),
                     Page::Containers => ("server", crate::i18n::t("Container Resources").into()),
                     Page::Extension => ("blocks", self.extension_page_title()),
                     Page::ExtensionInspector => ("bug-play", crate::i18n::t("Extension Inspector").into()),
@@ -771,15 +769,13 @@ impl Workbench {
                     Page::ExtView(id) => ("plug", self.ext_view_title(id)),
                     Page::Terminal(v) => ("terminal", v.read(cx).title.to_string()),
                 };
-                // About is listed by the tree itself; every other page is a tab of the list here.
-                let page_tab = (!matches!(page, Page::About(_)) || !focused_group)
-                    .then(|| single_tab("page", title.clone(), active, |this, w, cx| this.show_page_tab(w, cx)));
+                let page_tab = single_tab("page", title.clone(), active, |this, w, cx| this.show_page_tab(w, cx));
                 let page_close = tab_button("close-page", crate::i18n::t("Close").into(), title.clone(), Box::new(|this, _, cx| this.close_page(cx)));
                 d.child(
                     div()
                         .id("tab-page")
                         .relative()
-                        .children(page_tab)
+                        .child(page_tab)
                         .flex()
                         .flex_none()
                         .items_center()
@@ -847,7 +843,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The page tab of the focused group to the front (Settings focuses its search, About its Copy button).
+    /// The page tab of the focused group to the front (Settings focuses its search).
     fn show_page_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_editor_area(window, cx);
         self.tabs.page_active = true;
@@ -855,9 +851,6 @@ impl Workbench {
         self.tabs.large_active = false;
         if let Some(Page::Settings(v)) = &self.tabs.page {
             v.read(cx).focus_search(window, cx);
-        }
-        if let Some(Page::About(v)) = &self.tabs.page {
-            window.focus(&v.focus_handle(cx));
         }
         cx.notify();
     }

@@ -6,8 +6,10 @@
 //! - `update.check` = `ask` and `manual` never contact the network by themselves; only `daily` does: one successful check in
 //!   24 hours, and after failed ones (offline) a retry every few hours, at most three failures a day.
 //! - A check the user asked for shows its errors; a background check logs them to stderr and stays quiet.
-//! - A background check that finds a release shows a badge on the gear button, never a notice, a status bar item or a dialog.
-//! - Skipping a version silences those two for it; a manual check still offers it.
+//! - A background check that finds a release shows the status bar button (and a badge on the gear button), never a notice or a
+//!   dialog. One click on the button installs and restarts without a dialog when this build can update itself; otherwise, and
+//!   while the update runs or has failed, it opens the dialog.
+//! - Skipping a version silences the button for it; a manual check still offers it.
 //! - A list that offers a version lower than the highest ever offered here is a replay: logged, not offered.
 //! - Quitting during a download cancels it and removes its files; quitting (or closing a window) while ANY window is swapping
 //!   the app in asks first or waits, so the result of the swap always has a window to land in.
@@ -142,6 +144,8 @@ pub(super) enum Dialog {
     Ask,
     /// The first start after an update: what the new version brings.
     WhatsNew,
+    /// Help: About Codeyard.
+    About,
     Update,
 }
 
@@ -229,6 +233,8 @@ pub(super) enum Body {
         caption: SharedString,
     },
     Working(SharedString),
+    /// Label and value rows.
+    Details(Vec<(SharedString, SharedString)>),
     Failure {
         lead: SharedString,
         detail: SharedString,
@@ -269,6 +275,7 @@ impl DialogModel {
             Body::Paragraphs(lines) => parts.extend(lines.iter().map(|l| l.to_string())),
             Body::Progress { caption, .. } => parts.push(caption.to_string()),
             Body::Working(text) => parts.push(text.to_string()),
+            Body::Details(rows) => parts.extend(rows.iter().map(|(label, value)| format!("{label}: {value}"))),
             Body::Failure { lead, detail } => parts.extend([lead.to_string(), detail.to_string()]),
         }
         parts.join("\n")
@@ -459,6 +466,20 @@ pub(super) fn window_is_open<T: 'static>(handle: gpui::WindowHandle<T>, cx: &App
     cx.windows().iter().any(|w| w.window_id() == handle.window_id())
 }
 
+/// The rows of the About dialog; the remote ones only for a connected remote agent.
+fn about_rows(remote: Option<(String, u32)>) -> Vec<(SharedString, SharedString)> {
+    let mut rows = vec![
+        (t("Version").into(), env!("CARGO_PKG_VERSION").into()),
+        (t("Platform").into(), format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH).into()),
+        (t("Client protocol").into(), proto::VERSION.to_string().into()),
+    ];
+    if let Some((host, protocol)) = remote {
+        rows.push((t("Remote connection").into(), host.into()));
+        rows.push((t("Remote agent protocol").into(), protocol.to_string().into()));
+    }
+    rows
+}
+
 fn progress_fraction(p: &Progress) -> Option<f32> {
     p.total.filter(|t| *t > 0).map(|t| (p.done as f64 / t as f64).clamp(0., 1.) as f32)
 }
@@ -482,10 +503,23 @@ impl Workbench {
             (Dialog::WhatsNew, _) => Some(DialogModel {
                 icon: "check",
                 tone: Tone::Success,
-                title: tf("Codeyard {} is ready", &[&version]).into(),
+                title: match &self.update.previous {
+                    Some(_) => tf("Codeyard {} is ready", &[&version]),
+                    None => tf("Codeyard {} release notes", &[&version]),
+                }
+                .into(),
                 subtitle: self.update.previous.as_ref().map(|v| tf("Updated from {}", &[v]).into()),
                 body: Body::Notes { note: None, text: self.update.notes_text.clone().into() },
                 buttons: vec![start_button(A::ReleasePage, t("Release Page")), button(A::Close, t("Close"), true)],
+                escape: A::Close,
+            }),
+            (Dialog::About, _) => Some(DialogModel {
+                icon: "info",
+                tone: Tone::Accent,
+                title: t("About Codeyard").into(),
+                subtitle: None,
+                body: Body::Details(about_rows(self.connected_remote())),
+                buttons: vec![button(A::Close, t("Close"), true)],
                 escape: A::Close,
             }),
             (Dialog::Update, UpdateState::Idle) => None,
@@ -508,7 +542,7 @@ impl Workbench {
                 escape: A::Close,
             }),
             (Dialog::Update, UpdateState::Available(release)) => {
-                let can_install = !matches!(self.update.kind, InstallKind::Manual(_)) && release.asset.is_some();
+                let can_install = self.can_install(release);
                 let note = match (&self.update.kind, release.asset.is_some()) {
                     (InstallKind::Manual(reason), _) => Some(manual_note(reason).into()),
                     (_, false) => Some(t("This release has no installer for this system. Download it from the release page.").into()),
@@ -607,13 +641,29 @@ impl Workbench {
         }
     }
 
-    /// What the gear button shows while an update is on offer, on its way or waiting for a restart: a badge in this tone,
-    /// this text as its tooltip, and a first entry in the Manage menu.
+    /// Whether this build can download and install `release` by itself.
+    fn can_install(&self, release: &Release) -> bool {
+        !matches!(self.update.kind, InstallKind::Manual(_)) && release.asset.is_some()
+    }
+
+    /// The remote host's name and agent protocol, while a remote agent is connected.
+    fn connected_remote(&self) -> Option<(String, u32)> {
+        (matches!(self.remote.conn, Conn::Connected { .. }) && self.remote.host.is_remote())
+            .then(|| (self.remote.host.label(), self.remote.host.info().version))
+    }
+
+    /// What the status bar button and the gear button show while an update is on offer, on its way or waiting for a restart: a
+    /// button or badge in this tone, this text as its tooltip, and a first entry in the Manage menu.
     pub(super) fn update_status_item(&self) -> Option<StatusItem> {
         let version = self.update.state.version()?.to_string();
         let (icon, tone, label, tip) = match &self.update.state {
-            UpdateState::Available(_) => {
-                ("arrow-down", Tone::Accent, tf("Update {}", &[&version]), tf("Codeyard {} is available. Click for details.", &[&version]))
+            UpdateState::Available(release) => {
+                let tip = if self.can_install(release) {
+                    tf("Install Codeyard {} and restart now.", &[&version])
+                } else {
+                    tf("Codeyard {} is available. Click for details.", &[&version])
+                };
+                ("arrow-down", Tone::Accent, tf("Update to {}", &[&version]), tip)
             }
             UpdateState::Downloading { progress, .. } => {
                 let label = match progress_fraction(progress) {
@@ -639,6 +689,24 @@ impl Workbench {
     /// "Check for Updates…": works whatever `update.check` says.
     pub(super) fn check_for_updates(&mut self, _: &super::CheckForUpdates, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_check(true, window, cx);
+    }
+
+    /// The status bar button. A release this build can install is installed and restarted into with this one click; in any other
+    /// state (running, failed, waiting for the restart, or a build that cannot update itself) the dialog opens.
+    pub(super) fn click_update_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(other) = self.window_updating(window, cx) {
+            other
+                .update(cx, |wb, window, cx| {
+                    window.activate_window();
+                    wb.open_update_dialog(window, cx);
+                })
+                .ok();
+            return;
+        }
+        match &self.update.state {
+            UpdateState::Available(release) if self.can_install(release) => self.update_action(UpdateAction::Install, window, cx),
+            _ => self.open_update_dialog(window, cx),
+        }
     }
 
     pub(super) fn update_action(&mut self, action: UpdateAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -706,8 +774,40 @@ impl Workbench {
             self.update.return_focus = window.focused(cx);
         }
         self.update.dialog = Dialog::Update;
+        // The notes may have been replaced by the running version's (Help: Release Notes).
+        if let UpdateState::Available(release) = &self.update.state {
+            let (version, notes) = (release.version.clone(), release.notes.clone());
+            self.show_notes(&notes, &version);
+        }
         self.focus_update_primary(window, cx);
         cx.notify();
+    }
+
+    /// About and Release Notes: a dialog of its own while no other one is up (an open one stays and gets the keyboard).
+    pub(super) fn open_info_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update.dialog == Dialog::Closed {
+            self.update.return_focus = window.focused(cx);
+            self.update.dialog = dialog;
+            cx.notify();
+        }
+        self.focus_update_primary(window, cx);
+    }
+
+    /// Help: Release Notes: the running version's notes in the What's New dialog. `false`: this build has none (offline).
+    pub(super) fn show_release_notes_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let version = self.update.backend.version().to_string();
+        let Some(notes) = crate::whats_new::notes_for(&version) else { return false };
+        if self.update.dialog == Dialog::Closed {
+            self.show_notes(&notes, &version);
+            self.update.previous = None;
+        }
+        self.open_info_dialog(Dialog::WhatsNew, window, cx);
+        true
+    }
+
+    fn show_notes(&mut self, notes: &str, version: &str) {
+        (self.update.notes, self.update.notes_text) = render_notes(notes, &release_url(Some(version)));
+        self.update.notes_scroll.set_offset(gpui::point(px(0.), px(0.)));
     }
 
     fn close_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -718,14 +818,15 @@ impl Workbench {
                 let until = self.update.backend.now() + ASK_SNOOZE;
                 self.remember(ASK_SNOOZED_UNTIL, &unix_ms(until).to_string());
             }
-            Dialog::WhatsNew | Dialog::Update => {}
+            Dialog::WhatsNew | Dialog::About | Dialog::Update => {}
         }
+        let was = self.update.dialog;
         self.update.dialog = Dialog::Closed;
         // Hidden: nobody is watching, so nothing restarts the app unasked.
         self.update.restart_when_ready = false;
         // What was only worth showing in the dialog is dropped with it. So is an error the user has read: its status item goes
         // away, and a background check is no longer held back by it (the next one finds the release again).
-        if matches!(self.update.state, UpdateState::UpToDate | UpdateState::Error(_)) {
+        if was != Dialog::About && matches!(self.update.state, UpdateState::UpToDate | UpdateState::Error(_)) {
             self.update.state = UpdateState::Idle;
         }
         match self.update.return_focus.take() {
@@ -788,8 +889,7 @@ impl Workbench {
         }
         let from = from.to_string();
         self.remember(LAST_RUN, &current);
-        (self.update.notes, self.update.notes_text) = render_notes(&notes, &release_url(Some(current.as_str())));
-        self.update.notes_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.show_notes(&notes, &current);
         self.update.previous = Some(from);
         self.update.return_focus = window.focused(cx);
         self.update.dialog = Dialog::WhatsNew;
@@ -1002,8 +1102,7 @@ impl Workbench {
             return;
         }
         self.update.kind = self.update.backend.install_kind();
-        (self.update.notes, self.update.notes_text) = render_notes(&release.notes, &release_url(Some(version.as_str())));
-        self.update.notes_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.show_notes(&release.notes, &version);
         self.update.state = UpdateState::Available(release);
         cx.notify();
     }
@@ -1066,6 +1165,8 @@ impl Workbench {
             && matches!(self.update.state, UpdateState::Downloading { .. })
         {
             run.cancel.store(true, Ordering::Relaxed);
+            // Cancelled on purpose: nothing restarts the app when a later download ends.
+            self.update.restart_when_ready = false;
             cx.notify();
         }
     }
@@ -1095,8 +1196,9 @@ impl Workbench {
                 if plan == InstallPlan::WindowsInstaller {
                     // The setup program is running and closes this app itself; leave through the normal quit path first.
                     self.restart_now(window, cx);
-                } else if std::mem::take(&mut self.update.restart_when_ready) && self.update.dialog == Dialog::Update {
-                    // The user asked for "Install and Restart" and is still looking at the dialog: finish the job.
+                } else if std::mem::take(&mut self.update.restart_when_ready) {
+                    // The user asked for "Install and Restart" (the dialog's button or the status bar's) and has not hidden
+                    // the dialog since: finish the job.
                     self.restart_now(window, cx);
                 } else if self.update.dialog != Dialog::Update {
                     self.notify(NoticeSource::Update, Notice::Info(t("Update installed. Restart Codeyard to finish.").into()));
@@ -1402,6 +1504,16 @@ fn unix_ms(time: SystemTime) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn about_lists_the_client_and_only_a_connected_remote_agent() {
+        let rows = about_rows(Some(("ssh://example".into(), 37)));
+        let has = |label: &str, value: &str| rows.iter().any(|(l, v)| l == label && v == value);
+        assert!(has("Version", env!("CARGO_PKG_VERSION")));
+        assert!(has("Client protocol", &proto::VERSION.to_string()));
+        assert!(has("Remote connection", "ssh://example") && has("Remote agent protocol", "37"));
+        assert!(!about_rows(None).iter().any(|(label, _)| label.starts_with("Remote")));
+    }
 
     #[test]
     fn the_restart_promise_has_one_sentence_per_thing_that_will_happen() {

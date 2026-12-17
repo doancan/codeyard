@@ -679,7 +679,6 @@ pub const THEME_AUTO: &str = "auto";
 #[derive(Clone)]
 enum Page {
     Welcome,
-    About(Entity<crate::about_page::AboutPage>),
     Containers,
     /// The Extensions view's detail page and consent sheet (state in `ConfigState::exts`).
     Extension,

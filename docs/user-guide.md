@@ -565,7 +565,7 @@ opens at the size of the window in front, a little down and right of it, with a 
 a window takes that window's place (see *Projects*). A recent project or Open Folder… never replaces the folder of the front window: an empty
 window takes it, a project that is already open comes forward, and any other opens in a window of its own.
 
-The gear at the bottom of the activity bar is one menu: **About Codeyard** (version), Settings,
+The gear at the bottom of the activity bar is one menu: **About Codeyard** (a popup with the version, platform and protocol, and the remote agent while one is connected; Esc or *Close* dismisses it), Settings,
 Color Theme, File Icon Theme, Keyboard Shortcuts and the Command Palette.
 
 **Settings** (⌘, or "Preferences: Open Settings") is a page with categories, search, switches,
@@ -1015,11 +1015,19 @@ set it) takes:
 | Value | What happens |
 | --- | --- |
 | `ask` (default) | Nothing is checked. A few seconds after the first window opens, once, Codeyard asks whether to check daily. *Check Daily* and *Only When I Ask* write `daily` or `manual` for you; closing the question with Esc writes nothing and asks again after 30 days. |
-| `daily` | Looks when Codeyard starts and then once in 24 hours while it runs (one successful check a day). If a check fails, for instance offline, it is tried again every three hours while Codeyard runs, but after three failed attempts in a day it waits for the next day. A newer version shows a badge on the gear button (no notice, no status bar text) at the bottom of the activity bar; a failed check is only logged to stderr. |
+| `daily` | Looks when Codeyard starts and then once in 24 hours while it runs (one successful check a day). If a check fails, for instance offline, it is tried again every three hours while Codeyard runs, but after three failed attempts in a day it waits for the next day. A newer version shows the **Update to X** button in the status bar and a badge on the gear button (no notice, no dialog); a failed check is only logged to stderr. |
 | `manual` | Only **Help ▸ Check for Updates…** (palette: *Help: Check for Updates…*; on macOS also under the *codeyard* menu) looks. |
 
 That command works whatever the setting says, and shows its errors. Debug builds and windows started with `--do` or `--panel` never
 ask and never check by themselves.
+
+**The button.** While a version is on offer the status bar shows **Update to 0.13.0** (tooltip: "Install Codeyard 0.13.0 and restart now."). One
+click installs and restarts, without a dialog: the button reads "Updating… 40%", then "Installing…", and Codeyard restarts by itself
+(*What comes back* below). While it downloads, a click opens the dialog below (*Cancel* is there); if the update fails the button reads
+"Update failed" and a click shows what went wrong. Copies that cannot update themselves (a development build, a portable or
+read-only copy, Linux) keep the older way: the click opens the dialog with *Download Page*. A skipped version shows no button. The
+button is reached with Tab and pressed with Enter or Space, and a screen reader announces it as a button with its tooltip text.
+If the status bar is hidden, the gear button and **Help: Check for Updates…** do the same through the dialog.
 
 **The dialog.** On macOS it is a window of its own, titled *Software Update*, with the app's icon, like the update windows of other Mac
 apps (other systems draw it as a card over the editor). Closing it with the red button, ⌘W or Esc does what *Later* does. *Checking*, then either "Codeyard is up to date" or the new version with its release notes. *Install and Restart*
@@ -1032,9 +1040,9 @@ window does not close. The notes are reached with Tab and scroll with the arrow 
 given their text, the first 8 KB of it; Codeyard draws at most the first 64 KB of very long notes and points to GitHub for the rest).
 Closing the dialog of a failed update dismisses the failure and the red badge on the gear button.
 
-**What's new.** The first start after an update opens a dialog with the notes of the version you now run, under Features,
+**What's new.** The first start after an update opens a popup (not a tab) with the notes of the version you now run, under Features,
 Improvements, Fixes and Security, once; *Release Page* opens the full notes on GitHub. A new install, or a profile that ran a newer
-version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the app, so they appear offline.
+version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the app, so they appear offline. **Help: Release Notes** (menu and palette) opens the same popup for the version you run, with *Release Page* and *Close*; a build without notes opens the release page on GitHub instead.
 
 **What comes back after the restart.** Every window that has a folder open is reopened, on the same computer or SSH host, and the one that
 was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what
