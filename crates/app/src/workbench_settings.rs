@@ -129,7 +129,9 @@ pub const CATALOG: &[Entry] = &[
     e("workbench.editor.showTabs", crate::i18n::tr("Show the editor tab bar"), Kind::Bool),
     e(
         "workbench.editor.centeredLayout",
-        crate::i18n::tr("Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)"),
+        crate::i18n::tr(
+            "Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)",
+        ),
         Kind::Bool,
     ),
     e(

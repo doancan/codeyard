@@ -318,7 +318,7 @@ pub struct Settings {
     /// UI font (`workbench.fontFamily`).
     pub ui_font: Option<String>,
     pub show_tabs: bool,
-    /// `workbench.editor.centeredLayout`: the starting choice of a window without a saved one; `centered_layout_width` is the
+    /// `workbench.editor.centeredLayout`: the starting choice, used until the toggle has been used once (its last choice is then shared by all windows); `centered_layout_width` is the
     /// column's width in logical px, within `centered_layout::MIN_WIDTH..=MAX_WIDTH`.
     pub centered_layout: bool,
     pub centered_layout_width: f32,

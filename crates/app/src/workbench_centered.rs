@@ -1,5 +1,5 @@
-//! Workbench: the centered editor layout. "View: Toggle Centered Layout" flips this window's choice and saves it with the
-//! window state; the editor is drawn at `centered_layout::content_width` while the window shows one editor group.
+//! Workbench: the centered editor layout. "View: Toggle Centered Layout" flips this window's choice and saves it as the last
+//! one, which every window starts with; the editor is drawn at `centered_layout::content_width` while the window shows one editor group.
 
 use super::*;
 

@@ -4914,7 +4914,7 @@ This PDF has no pages.	Bu PDF'de sayfa yok.
 Could not display this PDF page.	Bu PDF sayfası görüntülenemedi.
 View: Toggle Centered Layout	Görünüm: Ortalanmış Düzeni Aç/Kapat
 Centered Layout	Ortalanmış Düzen
-Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)	Bir pencere tek düzenleyici grubu gösterirken düzenleyiciyi yan boşluklarla ortala (Görünüm: Ortalanmış Düzeni Aç/Kapat bunu pencere başına değiştirir)
+Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)	Bir pencere tek düzenleyici grubu gösterirken düzenleyiciyi yan boşluklarla ortala (başlangıç değeri: Görünüm: Ortalanmış Düzeni Aç/Kapat kullanıldıktan sonra onun son seçimi tüm pencereler için hatırlanır)
 Width of the centered editor column (px)	Ortalanmış düzenleyici sütununun genişliği (px)
 Emmet: Wrap with Abbreviation…	Emmet: Kısaltmayla Sar…
 Wrap	Sar

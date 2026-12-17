@@ -120,6 +120,8 @@ fn default_text(key: &str) -> String {
         serde_json::Value::Null => "detected".into(),
         serde_json::Value::String(t) if t.is_empty() => "empty".into(),
         serde_json::Value::String(t) => format!("`{t}`"),
+        // A whole number reads as the template writes it (`900`, not `900.0`).
+        serde_json::Value::Number(n) if n.as_f64().is_some_and(|f| f.fract() == 0. && f.abs() < 1e15) => format!("`{}`", n.as_f64().unwrap_or_default() as i64),
         v => format!("`{v}`"),
     }
 }

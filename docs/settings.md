@@ -45,7 +45,7 @@ status bar reports it.
 | `editor.colorDecorators` | `true` / `false` | `true` | Show a color swatch next to #rrggbb values |
 | `editor.cursorBlinking` | `blink`, `solid` | `blink` | Cursor animation |
 | `editor.cursorStyle` | `line`, `block`, `underline` | `line` | Shape of the cursor |
-| `editor.cursorWidth` | number 1–8 | `2.0` | Width of the line cursor (px) |
+| `editor.cursorWidth` | number 1–8 | `2` | Width of the line cursor (px) |
 | `editor.editorconfig` | `true` / `false` | `true` | Apply .editorconfig files (indent, line endings, final newline…) |
 | `editor.folding` | `true` / `false` | `true` | Show fold arrows in the gutter |
 | `editor.fontFamily` | text | empty | Editor font (empty: built-in monospace) |
@@ -246,7 +246,7 @@ status bar reports it.
 | `terminal.persistentSessionTimeout` | number 0–1440 | `5` | Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept) |
 | `terminal.rightClick` | `menu`, `program` | `menu` | Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu) |
 | `terminal.sanitizePaste` | `auto`, `always`, `off` | `auto` | Remove control characters from pasted text |
-| `terminal.scrollSensitivity` | number 0.1–10 | `2.0` | Mouse wheel and trackpad scroll speed multiplier |
+| `terminal.scrollSensitivity` | number 0.1–10 | `2` | Mouse wheel and trackpad scroll speed multiplier |
 | `terminal.scrollback` | number 0–200000 | `50000` | Lines kept in terminal history. More than 50,000 can use a lot of memory and slow down scrolling and search |
 | `terminal.shell` | text | empty | Shell for new terminals (empty: login shell) |
 | `terminal.shellIntegration` | `true` / `false` | `true` | Mark prompts, commands and the folder in zsh, bash, fish and PowerShell |
@@ -258,7 +258,7 @@ status bar reports it.
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `ui.language` | `auto`, `en`, `tr` | `auto` | Language of the menus, command palette, Welcome screen, status bar, Source Control, Explorer, Settings page chrome, file operations and Git prompts (the user guide lists exactly what is translated; the rest stays English): auto (the system language) or a language code, en or tr. Your own settings only; a folder cannot change it |
-| `ui.scale` | number 0.75–2 | `1.0` | Interface scale of every window, from 0.75 (75%) to 2 (200%); View: Zoom In and Zoom Out step through 75%, 80% and every 10% from 90% to 200%. Editor and terminal font sizes are scaled with it. Your own settings only; a folder cannot change it |
+| `ui.scale` | number 0.75–2 | `1` | Interface scale of every window, from 0.75 (75%) to 2 (200%); View: Zoom In and Zoom Out step through 75%, 80% and every 10% from 90% to 200%. Editor and terminal font sizes are scaled with it. Your own settings only; a folder cannot change it |
 
 ## `update`
 
@@ -290,8 +290,8 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `workbench.activityBar.visible` | `true` / `false` | `true` | Show the activity bar |
 | `workbench.breadcrumbs.enabled` | `true` / `false` | `true` | Show the file path above the editor |
-| `workbench.editor.centeredLayout` | `true` / `false` | `false` | Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window) |
-| `workbench.editor.centeredLayoutWidth` | number 400–3000 | `900.0` | Width of the centered editor column (px) |
+| `workbench.editor.centeredLayout` | `true` / `false` | `false` | Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead) |
+| `workbench.editor.centeredLayoutWidth` | number 400–3000 | `900` | Width of the centered editor column (px) |
 | `workbench.editor.showTabs` | `true` / `false` | `true` | Show the editor tab bar |
 | `workbench.fontFamily` | text | empty | UI font of the whole window (empty: system font) |
 | `workbench.iconTheme` | `material`, `catppuccin`, `vscode`, `seti`, `prism`, `line`, `none` | `material` | File and folder icons |
@@ -302,7 +302,7 @@ status bar reports it.
 | `workbench.tabs.closeButton` | `hover`, `always`, `off` | `hover` | When the close button of a tab shows |
 | `workbench.tabs.showIcons` | `true` / `false` | `true` | Show file icons on tabs |
 | `workbench.tree.guides` | `true` / `false` | `true` | Draw the folder hierarchy lines in the explorer |
-| `workbench.tree.indent` | number 8–32 | `16.0` | Indent of each folder level in the explorer (px) |
+| `workbench.tree.indent` | number 8–32 | `16` | Indent of each folder level in the explorer (px) |
 
 ## File-only settings
 

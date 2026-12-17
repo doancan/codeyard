@@ -1,12 +1,12 @@
 //! Centered editor layout: the width the editor content keeps while a window shows one editor group, and how the
-//! per-window choice is saved. Pure, so the rules are tested without a window; the workbench only draws the result.
+//! choice (shared by all windows) is saved. Pure, so the rules are tested without a window; the workbench only draws the result.
 
 /// Narrowest and widest content column, and the one used when `workbench.editor.centeredLayoutWidth` is not set (logical px).
 pub const MIN_WIDTH: f32 = 400.;
 pub const MAX_WIDTH: f32 = 3000.;
 pub const DEFAULT_WIDTH: f32 = 900.;
 
-/// Key of the per-window state record.
+/// Key of the state record: the last toggle, shared by all windows.
 pub const STATE_KEY: &str = "centered_layout";
 
 pub fn clamp_width(width: f32) -> f32 {
@@ -20,7 +20,7 @@ pub fn content_width(enabled: bool, groups: usize, configured: f32) -> Option<f3
     (enabled && groups == 1).then(|| clamp_width(configured))
 }
 
-/// The choice of this window: the saved one, else the setting's value.
+/// The choice a window starts with: the last toggle saved, else the setting's value.
 pub fn load(saved: Option<&str>, setting: bool) -> bool {
     match saved {
         Some("1") => true,

@@ -245,8 +245,9 @@ Transpose Characters, Reverse Lines, Delete Duplicate Lines, "Search: Find TODO 
 `workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
 `workbench.editor.centeredLayoutWidth` px (400 to 3000, default 900) in the middle of the window, with equal margins on both
 sides. Word wrap wraps at the column, and the minimap, scrollbars and sticky scroll sit at its edges; the tab bar and
-breadcrumbs keep the full width. The choice is saved per window; `workbench.editor.centeredLayout` (default `false`) is
-what a window starts with when it has no saved choice. The layout is not used while the window shows more than one editor
+breadcrumbs keep the full width. The last toggle is remembered and shared by all windows (it is saved with the app state, so the last window to
+toggle wins); `workbench.editor.centeredLayout` (default `false`) is only the starting value, used until the toggle has
+been used for the first time. The layout is not used while the window shows more than one editor
 group, and in an area narrower than the column the editor fills the area; the choice is kept and applies again at one group.
 Diffs, large files and pages (Settings, Markdown preview…) always use the full width. It works together with Zen mode and
 the interface scale (the width is in scaled px).

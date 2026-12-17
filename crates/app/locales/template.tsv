@@ -321,7 +321,7 @@ Cargo: Update All Dependencies in This File (Compatible)
 Cargo: Update All Dependencies in This File to Latest	
 Cargo: Update Dependency at Cursor to Latest	
 Categories	
-Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)	
+Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)	
 Centered Layout	
 Change	
 Change All Occurrences	
