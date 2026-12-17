@@ -50,6 +50,7 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
             | "editor.tabSize"
             | "editor.insertSpaces"
             | "editor.formatOnSave"
+            | "editor.mouseWheelZoom"
             | "files.trimTrailingWhitespace"
             | "files.insertFinalNewline"
             | "files.autoSaveDelay"
@@ -560,6 +561,7 @@ mod tests {
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
             "terminal.integrated.fontSize": 12, "editor.formatOnSaveMode": "modificationsIfAvailable",
+            "editor.mouseWheelZoom": true,
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
         let c = convert_settings(vs, &themes);
@@ -573,6 +575,7 @@ mod tests {
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
         assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
+        assert_eq!(get("editor.mouseWheelZoom"), Some(json!(true)));
         assert_eq!(c.skipped, 1, "gitlens");
         let c = convert_settings(r#"{"editor.formatOnSaveMode": "everything"}"#, &themes);
         assert!(c.settings.is_empty() && c.skipped == 1, "an unknown mode is not carried over");

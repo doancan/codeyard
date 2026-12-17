@@ -39,7 +39,11 @@ const fn beta(entry: Entry) -> Entry {
 
 /// Settings editable from the UI (theme has its own picker; arrays are in the file).
 pub const CATALOG: &[Entry] = &[
-    e("editor.fontSize", crate::i18n::tr("Font size of the editor"), Kind::Number { min: 6., max: 48. }),
+    e(
+        "editor.fontSize",
+        crate::i18n::tr("Font size of the editor"),
+        Kind::Number { min: crate::editor_zoom::MIN_FONT_SIZE as f64, max: crate::editor_zoom::MAX_FONT_SIZE as f64 },
+    ),
     e("editor.lineHeight", crate::i18n::tr("Line height in pixels"), Kind::Number { min: 10., max: 80. }),
     e("editor.fontFamily", crate::i18n::tr("Editor font (empty: built-in monospace)"), Kind::Text),
     e("editor.tabSize", crate::i18n::tr("Spaces per indent level (empty: detect per file)"), Kind::Number { min: 1., max: 16. }),
@@ -51,6 +55,11 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("editor.wordWrapColumn", crate::i18n::tr("Column where lines wrap with wordWrapColumn or bounded"), Kind::Number { min: 1., max: 1000. }),
     e("editor.cursorBlinking", crate::i18n::tr("Cursor animation"), Kind::Choice(&["blink", "solid"])),
+    e(
+        "editor.mouseWheelZoom",
+        crate::i18n::tr("Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)"),
+        Kind::Bool,
+    ),
     e("editor.minimap.enabled", crate::i18n::tr("Show the minimap"), Kind::Bool),
     e("editor.wordHighlight", crate::i18n::tr("Highlight other uses of the word under the cursor"), Kind::Bool),
     e("editor.indentGuides", crate::i18n::tr("Show indent guides"), Kind::Bool),
@@ -426,6 +435,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         }),
         "editor.wordWrapColumn" => json!(s.word_wrap_limit.map_or(80, |(c, _)| c)),
         "editor.cursorBlinking" => json!(if s.cursor_blinking { "blink" } else { "solid" }),
+        "editor.mouseWheelZoom" => json!(s.mouse_wheel_zoom),
         "editor.minimap.enabled" => json!(s.minimap),
         "editor.wordHighlight" => json!(s.word_highlight),
         "editor.indentGuides" => json!(s.indent_guides),

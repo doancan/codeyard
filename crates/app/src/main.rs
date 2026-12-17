@@ -70,6 +70,7 @@ mod editor_layout;
 mod editor_overlay;
 #[cfg(test)]
 mod editor_title_tests;
+mod editor_zoom;
 mod editorconfig;
 mod emmet;
 #[cfg(test)]

@@ -258,6 +258,15 @@ group, and in an area narrower than the column the editor fills the area; the ch
 Diffs, large files and pages (Settings, Markdown preview…) always use the full width. It works together with Zen mode and
 the interface scale (the width is in scaled px).
 
+**Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
+default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in
+`keybindings.jsonc` if you want some) change only the size of the text in the editors of that window, 1 px at a time,
+between 6 and 48 px like `editor.fontSize`; the line height grows with the text. The interface scale (*View: Zoom In*,
+`ui.scale`) and the terminal are not affected. The zoom is not saved: it belongs to the window and is gone when the window
+closes or the app restarts, and *Editor Font Zoom Reset* returns to `editor.fontSize`. With `"editor.mouseWheelZoom": true`
+(default `false`) Cmd+wheel (Ctrl+wheel on Windows and Linux) over an editor zooms the same way; scrolling without the
+key is unchanged. Diffs, large files and the merge view keep the configured size.
+
 The cursor blinks for a few seconds after you stop typing, then stays solid: an idle window
 draws nothing, so the GPU gives its frame buffers back (about 110 MB on a Retina Mac).
 `"editor.cursorBlinking": "solid"` turns blinking off.

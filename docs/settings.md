@@ -64,6 +64,7 @@ status bar reports it.
 | `editor.linkedEditing` | `true` / `false` | `true` | Rename the matching HTML/XML tag while you edit one |
 | `editor.matchBrackets` | `true` / `false` | `true` | Highlight the matching bracket |
 | `editor.minimap.enabled` | `true` / `false` | `true` | Show the minimap |
+| `editor.mouseWheelZoom` | `true` / `false` | `false` | Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved) |
 | `editor.quickSuggestions` | `true` / `false` | `true` | Suggestions pop up while typing (off: only Ctrl+Space) |
 | `editor.refactorPreview` | `auto`, `always`, `never` | `auto` | Review a language server's rename or quick fix before it is applied: auto (when it changes several files or moves, creates or deletes files), always or never (file operations are always reviewed) |
 | `editor.renderLineHighlight` | `line`, `none` | `line` | Highlight the line with the cursor |

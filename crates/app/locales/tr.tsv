@@ -4934,3 +4934,7 @@ Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or a
 Update to {}	{} sürümüne güncelle
 Install Codeyard {} and restart now.	Codeyard {} sürümünü kur ve şimdi yeniden başlat.
 Codeyard {} release notes	Codeyard {} sürüm notları
+View: Editor Font Zoom In	Görünüm: Düzenleyici Yazı Boyutunu Büyüt
+View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
+View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
+Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)

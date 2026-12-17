@@ -3780,6 +3780,9 @@ View: Close Other Editors
 View: Close Saved Editors	
 View: Containers	
 View: Copy Editor into New Window	
+View: Editor Font Zoom In	
+View: Editor Font Zoom Out	
+View: Editor Font Zoom Reset	
 View: Files	
 View: Focus Left Editor Group	
 View: Focus Lower Editor Group	
@@ -3935,6 +3938,7 @@ Zoom Out
 Zoom in (+)	
 Zoom level	
 Zoom out (-)	
+Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	
 `{}` did not answer within {} seconds; check the network connection and try again	
 `{}` is not installed or not on PATH	
 a comment is not closed	

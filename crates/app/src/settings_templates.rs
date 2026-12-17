@@ -57,6 +57,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "solid" stops the cursor from blinking (it also settles after ~5 s idle, which lets
   // the GPU release its frame buffers).
   "editor.cursorBlinking": "blink",
+  // Cmd/Ctrl + mouse wheel zooms the editor text (View: Editor Font Zoom In / Out / Reset do the same; a zoom is not saved).
+  "editor.mouseWheelZoom": false,
   // Files without a language server suggest words from the file (after two letters).
   "editor.wordBasedSuggestions": true,
   // Vertical rulers at these columns, e.g. [80, 120].

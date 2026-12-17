@@ -17,6 +17,7 @@ use theme::themes::{self as themes, Source, Theme};
 use crate::centered_layout;
 use crate::commands::{Command, Run};
 use crate::editor::{self, EditorEvent, EditorView, button};
+use crate::editor_zoom;
 use crate::menu::{ContextMenu, MenuEvent, MenuItem};
 use crate::picker::{Pick, PickItem, Picker, PickerEvent, Source as PickSource};
 use crate::search::{SearchEvent, SearchPanel};
@@ -277,6 +278,9 @@ mod permalink_glue;
 pub use permalink_glue::{CopyGitPermalink, OpenOnGitRemote};
 #[path = "workbench_centered.rs"]
 mod centered_glue;
+#[path = "workbench_editor_zoom.rs"]
+mod editor_zoom_glue;
+pub use editor_zoom_glue::{EditorFontZoomIn, EditorFontZoomOut, EditorFontZoomReset};
 #[cfg(test)]
 #[path = "workbench_feature_tests.rs"]
 mod feature_tests;

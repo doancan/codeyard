@@ -172,6 +172,8 @@ pub struct Settings {
     pub word_based_suggestions: bool,
     /// Whether the cursor blinks (`editor.cursorBlinking`; "solid" turns it off).
     pub cursor_blinking: bool,
+    /// Cmd/Ctrl + mouse wheel over an editor zooms its text (`editor.mouseWheelZoom`; editor_zoom.rs).
+    pub mouse_wheel_zoom: bool,
     /// Format with the language server on save.
     pub format_on_save: bool,
     /// What a save formats: the whole file or only the lines changed against source control (`editor.formatOnSaveMode`).
@@ -458,6 +460,7 @@ impl Default for Settings {
             word_wrap_limit: None,
             auto_reveal: true,
             cursor_blinking: true,
+            mouse_wheel_zoom: false,
             word_based_suggestions: true,
             enable_trash: false,
             ports_auto_forward: true,
@@ -657,7 +660,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         s.theme = v;
     }
     s.editor_font_family = r.string("editor.fontFamily");
-    if let Some(v) = r.number("editor.fontSize", 6., 48.) {
+    if let Some(v) = r.number("editor.fontSize", crate::editor_zoom::MIN_FONT_SIZE as f64, crate::editor_zoom::MAX_FONT_SIZE as f64) {
         s.editor_font_size = v as f32;
     }
     if let Some(v) = r.number("editor.lineHeight", 10., 80.) {
@@ -774,6 +777,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.string("editor.cursorBlinking") {
         s.cursor_blinking = v != "solid";
+    }
+    if let Some(v) = r.bool("editor.mouseWheelZoom") {
+        s.mouse_wheel_zoom = v;
     }
     let wrap_column = r.integer("editor.wordWrapColumn", 1, 1000).map_or(80, |v| v as usize);
     if let Some(v) = r.string("editor.wordWrap") {
@@ -1304,6 +1310,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "explorer.autoReveal",
         "files.fallbackEncoding",
         "editor.cursorBlinking",
+        "editor.mouseWheelZoom",
         "files.enableTrash",
         "editor.wordBasedSuggestions",
         "explorer.compactFolders",

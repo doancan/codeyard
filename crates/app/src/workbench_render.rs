@@ -299,6 +299,7 @@ impl Render for Workbench {
         crate::a11y_controls::Controls::clear(cx, me);
         let all = open_all_windows(cx);
         crate::a11y_controls::Controls::retain(cx, &all);
+        crate::editor_zoom::retain(cx, &all);
         self.step_panel_anim(window);
         self.sync_agent_project(cx);
         self.reveal_active_terminal_tab();

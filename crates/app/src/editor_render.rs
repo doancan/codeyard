@@ -17,11 +17,8 @@ impl Render for EditorView {
         self.update_blink(active, cx);
         let lines = self.buffer.len_lines();
         let numbers_mode = cx.global::<Settings>().line_numbers.clone();
-        let gutter_w = if numbers_mode == "off" {
-            theme::SPACE[8] + 4.
-        } else {
-            lines.to_string().len().max(3) as f32 * cx.global::<Settings>().editor_font_size * 0.62 + theme::SPACE[8]
-        };
+        let (font_size, line_h) = crate::editor_zoom::metrics(window, cx);
+        let gutter_w = if numbers_mode == "off" { theme::SPACE[8] + 4. } else { lines.to_string().len().max(3) as f32 * font_size * 0.62 + theme::SPACE[8] };
         // Rust files keep a column for the run marks, whether or not a line has one, so the text does not move when they appear.
         let gutter_w = if self.language() == "Rust" { gutter_w + RUN_SLOT } else { gutter_w };
         let cursor = self.buffer.cursor();
@@ -42,7 +39,7 @@ impl Render for EditorView {
         // While dragging: listen at window level (even if the mouse leaves the editor).
         let dragging = (self.selecting || self.scrollbar_drag.is_some()).then_some((cx.entity(), self.slot));
         let settings = cx.global::<Settings>();
-        let (font_size, line_h) = (settings.editor_font_size, settings.editor_line_height);
+        let wheel_zoom = settings.mouse_wheel_zoom;
         let modifiers = settings.rust_build.modifiers;
         let font_family: SharedString = settings.editor_font_family.clone().map_or(MONO_FONT.into(), Into::into);
         let ligatures = settings.font_ligatures;
@@ -892,6 +889,16 @@ impl Render for EditorView {
                                     |_, _, _| {},
                                     move |bounds, _, window, cx| {
                                         window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                                        if wheel_zoom {
+                                            // Before the list scrolls (capture phase): Cmd/Ctrl + wheel over the text zooms instead.
+                                            window.on_mouse_event(move |ev: &gpui::ScrollWheelEvent, phase, window, cx| {
+                                                if phase == gpui::DispatchPhase::Capture && ev.modifiers.secondary() && bounds.contains(&ev.position) {
+                                                    let up = f32::from(ev.delta.pixel_delta(px(crate::editor_zoom::WHEEL_PX_PER_STEP)).y);
+                                                    crate::editor_zoom::change(window, cx, |z, size| z.wheel(size, up));
+                                                    cx.stop_propagation();
+                                                }
+                                            });
+                                        }
                                         if let Some((ed, slot)) = dragging.clone() {
                                             let ed2 = ed.clone();
                                             window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
