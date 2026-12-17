@@ -37,18 +37,18 @@ fn ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext, kind: AskKind) {
 fn it_is_off_until_the_command_turns_it_on_and_off_again(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx);
     assert!(!wb.read_with(cx, |wb, _| wb.keystroke_display_on()));
-    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("ctrl-k");
     assert!(shown(&wb, cx).is_empty(), "nothing is listened to while it is off");
 
     turn_on(&wb, cx);
     assert!(wb.read_with(cx, |wb, _| wb.keystroke_display_on()));
-    cx.simulate_keystrokes("cmd-k cmd-s");
-    assert_eq!(shown(&wb, cx), [label("cmd-k"), label("cmd-s")]);
+    cx.simulate_keystrokes("ctrl-k ctrl-s");
+    assert_eq!(shown(&wb, cx), [label("ctrl-k"), label("ctrl-s")]);
 
     turn_on(&wb, cx);
     assert!(!wb.read_with(cx, |wb, _| wb.keystroke_display_on()));
     assert!(shown(&wb, cx).is_empty(), "turning it off takes the keys off the screen");
-    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("ctrl-k");
     assert!(shown(&wb, cx).is_empty());
 }
 
@@ -79,12 +79,12 @@ fn a_password_prompt_shows_no_key_and_the_display_resumes_after_it(cx: &mut Test
     turn_on(&wb, cx);
     ask(&wb, cx, AskKind::Secret);
     cx.simulate_input("gizli şifre");
-    cx.simulate_keystrokes("backspace cmd-v");
+    cx.simulate_keystrokes("backspace ctrl-v");
     assert!(shown(&wb, cx).is_empty(), "{:?}", shown(&wb, cx));
     cx.simulate_keystrokes("escape");
     assert!(shown(&wb, cx).is_empty(), "the key that closes the prompt is typed into it");
-    cx.simulate_keystrokes("cmd-k");
-    assert_eq!(shown(&wb, cx), [label("cmd-k")]);
+    cx.simulate_keystrokes("ctrl-k");
+    assert_eq!(shown(&wb, cx), [label("ctrl-k")]);
 }
 
 #[cfg(unix)]
@@ -110,13 +110,13 @@ fn a_hidden_input_and_an_extension_input_are_secret_but_a_name_prompt_is_not(cx:
 
     wb.update_in(cx, |wb, window, cx| wb.show_secret_input(InputPurpose::AddWatch, "OK", "Token", window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("x cmd-k");
+    cx.simulate_keystrokes("x ctrl-k");
     assert!(shown(&wb, cx).is_empty(), "a hidden-input picker");
 
     let purpose = InputPurpose::ExtInput { extension: "a.b".into(), ticket: 1 };
     wb.update_in(cx, |wb, window, cx| wb.show_input(purpose, "OK", "Name", "", window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("x cmd-k");
+    cx.simulate_keystrokes("x ctrl-k");
     assert!(shown(&wb, cx).is_empty(), "an extension may ask for a token");
 
     wb.update_in(cx, |wb, window, cx| wb.show_input(InputPurpose::Scratch, "OK", "Name", "", window, cx));
