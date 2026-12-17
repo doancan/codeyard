@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-17
+
 ### Added
 
 - Use ⌘1–9 for terminal tabs and ⇧⌘1–9 or ⌥⌘1–9 for projects on macOS. On Windows and Linux use Ctrl+1–9
@@ -21,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Database Manager (SQLite, PostgreSQL, MySQL, MariaDB and SQL Server), its database companion, scheduled database
-  backups and the `modules.database.enabled` setting. It continues as a separate application.
+  backups and the `modules.database.enabled` setting. Database Manager is moving to a separate app, Dataflect.
 
 ## [0.16.4] - 2026-12-16
 
@@ -2521,6 +2523,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.17.0]: https://github.com/doancan/codeyard/compare/v0.16.4...v0.17.0
 [0.16.4]: https://github.com/doancan/codeyard/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/doancan/codeyard/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/doancan/codeyard/compare/v0.16.1...v0.16.2
