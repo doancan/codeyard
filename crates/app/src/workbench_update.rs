@@ -485,7 +485,7 @@ impl Workbench {
                 title: tf("Codeyard {} is ready", &[&version]).into(),
                 subtitle: self.update.previous.as_ref().map(|v| tf("Updated from {}", &[v]).into()),
                 body: Body::Notes { note: None, text: self.update.notes_text.clone().into() },
-                buttons: vec![start_button(A::ReleasePage, t("Release Page")), button(A::Close, t("Continue"), true)],
+                buttons: vec![start_button(A::ReleasePage, t("Release Page")), button(A::Close, t("Close"), true)],
                 escape: A::Close,
             }),
             (Dialog::Update, UpdateState::Idle) => None,

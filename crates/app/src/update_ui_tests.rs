@@ -2004,8 +2004,8 @@ fn the_first_start_after_an_update_shows_what_is_new_once(cx: &mut TestAppContex
     let d = dialog(&wb, cx).expect("the dialog opens");
     assert_eq!((d.title.as_str(), d.subtitle.as_deref()), ("Codeyard 0.1.0 is ready", Some("Updated from 0.0.9")));
     assert!(d.text.contains("Features"), "the notes use the release page headings: {}", d.text);
-    assert_eq!((d.buttons, d.primary.as_deref()), (vec!["Release Page".to_string(), "Continue".to_string()], Some("Continue")));
-    press(&wb, cx, "Continue");
+    assert_eq!((d.buttons, d.primary.as_deref()), (vec!["Release Page".to_string(), "Close".to_string()], Some("Close")));
+    press(&wb, cx, "Close");
     assert!(dialog(&wb, cx).is_none());
     // Remembered: the next start of this version says nothing.
     assert!(wb.update_in(cx, |wb, window, cx| wb.show_whats_new_for_test(window, cx)));
