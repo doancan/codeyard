@@ -52,6 +52,7 @@ status bar reports it.
 | `editor.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the editor |
 | `editor.formatOnPaste` | `true` / `false` | `false` | Format pasted text with the language server |
 | `editor.formatOnSave` | `true` / `false` | `false` | Format with the language server when saving |
+| `editor.formatOnSaveMode` | `file`, `modifications`, `modificationsIfAvailable` | `file` | What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable) |
 | `editor.formatOnType` | `true` / `false` | `false` | Let the language server format while typing }, ; or Enter |
 | `editor.hover.enabled` | `true` / `false` | `true` | Show a tooltip when the mouse rests on a word |
 | `editor.indentGuides` | `true` / `false` | `true` | Show indent guides |

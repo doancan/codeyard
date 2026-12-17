@@ -1143,8 +1143,9 @@ offered only in some situations, for example while a Rust file is open; it close
 - *Status bar items*, which run a command when clicked.
 - *Formatters.* *Format Document* and `editor.formatOnSave` use the extension that formats the file's language when
   there is no language server for it; `editor.formatters` chooses per language, for example
-  `{ "toml": "you.taplo" }`, or `"lsp"` to keep the language server. If you type while it works, its answer is dropped,
-  and a formatter that takes more than a second is skipped: the file is saved as it is.
+  `{ "toml": "you.taplo" }`, or `"lsp"` to keep the language server. When `editor.formatOnSaveMode` formats only the
+  changed lines, it gets one request per changed part (the request's range) and has to keep to it. If you type while it
+  works, its answer is dropped, and a formatter that takes more than a second is skipped: the file is saved as it is.
 - *Code actions* in *Quick Fix…* (⌘.), next to the language server's.
 - *Hover and completion.* What an extension says about the word under the mouse (or *Editor: Show Hover*) shows in
   the hover popup under the language server's, with the extension's id above it. Its completions join the list as
@@ -1712,7 +1713,7 @@ every folder gets its own language server, tasks / tests / debugging / new termi
 of the active file, and Source Control shows the repository of the active file (unless a repository inside that folder
 was picked in Source Control; see **Several repositories** under Git). Each extra folder's own settings
 (`.vscode/settings.json`, `.codeyard/settings.jsonc`) apply to its files: indentation (`editor.tabSize`,
-`editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.codeActionsOnSave`,
+`editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`,
 `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`), `editor.formatOnPaste` / `formatOnType`
 and `editor.rulers`; the first folder's settings already merge into the global ones. Editing the file
 re-reads it.
@@ -1850,6 +1851,24 @@ parameter hints while typing a call. `"editor.codeActionsOnSave": { "source.orga
 file is saved anyway). Invisible characters (zero-width spaces, bidi controls) and Cyrillic / Greek
 letters inside Latin words are boxed (`"editor.unicodeHighlight.enabled"`), which exposes
 "Trojan Source" tricks and look-alike identifiers.
+
+**Formatting only the lines you changed.** `"editor.formatOnSaveMode"` says what a save formats:
+
+- `"file"` (the default): the whole file.
+- `"modifications"`: only the lines changed since the last commit, the ones the gutter marks (a deleted line counts as a
+  change of the line below it). Each changed block is formatted on its own, and the result is one undo step. A file the
+  repository does not have yet (new or untracked) counts as changed as a whole; a file git ignores is compared with
+  its text when it was opened, as its gutter is. An unchanged file is not formatted. When the file is in no
+  repository, or its last committed version is still being read (just after it was opened) or could not be read,
+  nothing is formatted; a notice says why when a language server formats the file. A formatter that cannot format a
+  part of a file leaves it unformatted, with a notice: a language server without `documentRangeFormattingProvider`,
+  or an extension that answers a part with changes outside it.
+- `"modificationsIfAvailable"`: the changed lines when the file is in a repository and its formatter can format
+  parts, else the whole file.
+
+The changed lines are found against the same text as the gutter's marks (git's last commit, or an extension's source
+control), on this computer or over SSH alike. If you type while the formatter works, its answer is dropped and the file
+is saved as it is.
 
 ## Refactor Preview
 

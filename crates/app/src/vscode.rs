@@ -94,6 +94,13 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 }
                 None => false,
             },
+            "editor.formatOnSaveMode" => match v.as_str().filter(|m| crate::save_format::FormatOnSaveMode::parse(m).is_some()) {
+                Some(mode) => {
+                    set(key, json!(mode));
+                    true
+                }
+                None => false,
+            },
             "editor.autoClosingBrackets" => {
                 set(key, json!(v.as_str() != Some("never")));
                 true
@@ -533,7 +540,7 @@ mod tests {
             "editor.fontSize": 15, "editor.fontFamily": "'JetBrains Mono', Menlo, monospace",
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
-            "terminal.integrated.fontSize": 12,
+            "terminal.integrated.fontSize": 12, "editor.formatOnSaveMode": "modificationsIfAvailable",
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
         let c = convert_settings(vs, &themes);
@@ -546,7 +553,10 @@ mod tests {
         assert_eq!(get("theme"), Some(json!("studio-dark")));
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
+        assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
         assert_eq!(c.skipped, 1, "gitlens");
+        let c = convert_settings(r#"{"editor.formatOnSaveMode": "everything"}"#, &themes);
+        assert!(c.settings.is_empty() && c.skipped == 1, "an unknown mode is not carried over");
         let c = convert_settings(r#"{"workbench.colorTheme": "Monokai"}"#, &themes);
         assert!(c.settings.is_empty() && c.notes[0].contains("Monokai"));
     }

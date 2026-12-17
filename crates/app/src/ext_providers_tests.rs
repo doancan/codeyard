@@ -276,6 +276,43 @@ fn an_extension_formatter_formats_on_save(cx: &mut TestAppContext) {
     wait_for(cx, "the file saved as typed", |_| std::fs::read_to_string(&file).unwrap_or_default().starts_with("c=3\n"));
 }
 
+/// `editor.formatOnSaveMode` with an extension formatter: it is asked once per changed part. The probe answers each part
+/// by formatting the whole document, so it cannot format parts: `modifications` saves the file unformatted and says
+/// so, `modificationsIfAvailable` takes the whole file (its identical answers count once) as one undo step.
+#[gpui::test]
+fn an_extension_formatter_that_ignores_the_parts(cx: &mut TestAppContext) {
+    if exthost_missing() {
+        return;
+    }
+    let cfg = config_dir("save-parts");
+    let (wb, cx) = setup(cx, &cfg, r#"{ "editor.formatOnSave": true, "editor.formatOnSaveMode": "modifications" }"#);
+    let dir = crate::ui::canonical_for_test(config_dir("save-parts-files"));
+    let file = dir.join("a.toml");
+    std::fs::write(&file, "a=1\nb=2\nc=3\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-q", "-m", "ilk"]] {
+        crate::qa_integration_tests::git_in(&dir, args);
+    }
+    let ed = open(&wb, &file, cx);
+    wait_for(cx, "the repository", |cx| ed.read_with(cx, |e, _| e.git_root_for_test().is_some()));
+    ed.update(cx, |e, cx| e.insert_at_for_test(0, "x=0\n", cx));
+    ed.update(cx, |e, cx| e.insert_at_for_test(e.text().len(), "d=4\n", cx));
+    wait_for(cx, "the gutter's marks", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        ed.read_with(cx, |e, _| e.git_marks().get(4).copied().flatten().is_some())
+    });
+    let typed = "x=0\na=1\nb=2\nc=3\nd=4\n";
+    ed.update(cx, |e, cx| e.save_now(cx));
+    wait_for(cx, "the notice", |cx| notice(&wb, cx).contains("cannot format only the modified lines"));
+    wait_for(cx, "the unformatted file on disk", |_| std::fs::read_to_string(&file).unwrap_or_default() == typed);
+
+    std::fs::write(cfg.join("settings.jsonc"), r#"{ "editor.formatOnSave": true, "editor.formatOnSaveMode": "modificationsIfAvailable" }"#).unwrap();
+    wb.update_in(cx, |wb, window, cx| wb.reload_config_for_test(window, cx));
+    ed.update(cx, |e, cx| e.save_now(cx));
+    wait_for(cx, "the formatted file on disk", |_| std::fs::read_to_string(&file).unwrap_or_default() == "x = 0\na = 1\nb = 2\nc = 3\nd = 4\n");
+    ed.update_in(cx, |e, window, cx| e.undo_edit(window, cx));
+    assert_eq!(text(&ed, cx), typed, "one undo takes the formatting back");
+}
+
 /// AC2 over SSH: the document travels to the extension and back the same way; the file is written on the host.
 #[gpui::test]
 fn an_extension_formatter_formats_on_save_over_ssh(cx: &mut TestAppContext) {
@@ -301,6 +338,47 @@ fn an_extension_formatter_formats_on_save_over_ssh(cx: &mut TestAppContext) {
     ed.update(cx, |e, cx| e.save_now(cx));
     let file = root.join("a.toml");
     wait_for(cx, "the formatted file on the host", |_| std::fs::read_to_string(&file).unwrap_or_default() == "x = 0\na = 1\n");
+}
+
+/// `editor.formatOnSaveMode` "modifications" over SSH: the committed text is read on the host, so the changed part is
+/// found and asked for (the probe then answers with the whole file, which is refused). Without the original nothing
+/// would be asked, and nothing said.
+#[gpui::test]
+fn modified_lines_are_found_over_ssh(cx: &mut TestAppContext) {
+    if exthost_missing() {
+        return;
+    }
+    let Some(_sshd) = crate::test_sshd::start("ext-format-parts-ssh") else { return };
+    let cfg = config_dir("save-parts-ssh");
+    let root = cfg.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("a.toml");
+    std::fs::write(&file, "a=1\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-q", "-m", "ilk"]] {
+        crate::qa_integration_tests::git_in(&root, args);
+    }
+    let (wb, cx) = setup(cx, &cfg, r#"{ "editor.formatOnSave": true, "editor.formatOnSaveMode": "modifications" }"#);
+    wb.update_in(cx, |wb, window, cx| wb.connect(crate::test_sshd::ALIAS.into(), window, cx));
+    crate::qa_integration_tests::wait_secs(cx, 30, "connected", |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        wb.read_with(cx, |wb, _| wb.ports_ready())
+    });
+    let r = root.to_string_lossy().into_owned();
+    wb.update_in(cx, |wb, window, cx| wb.open_path(&r, window, cx));
+    cx.run_until_parked();
+    let ed = crate::qa_integration_tests::ssh_open_file(&wb, cx, &file);
+    crate::qa_integration_tests::wait_secs(cx, 30, "the repository on the host", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        ed.read_with(cx, |e, _| e.git_root_for_test().is_some())
+    });
+    ed.update(cx, |e, cx| e.insert_at_for_test(0, "x=0\n", cx));
+    crate::qa_integration_tests::wait_secs(cx, 30, "the gutter's marks", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        ed.read_with(cx, |e, _| e.git_marks().first().copied().flatten().is_some())
+    });
+    ed.update(cx, |e, cx| e.save_now(cx));
+    wait_for(cx, "the notice", |cx| notice(&wb, cx).contains("cannot format only the modified lines"));
+    wait_for(cx, "the file saved on the host", |_| std::fs::read_to_string(&file).unwrap_or_default() == "x=0\na=1\n");
 }
 
 /// AC3: a provider that does not answer never holds up typing. Typing cancels the request, and an answer that comes

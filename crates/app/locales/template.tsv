@@ -2845,6 +2845,8 @@ Saved project “{}” (⌃R to switch)
 Saved terminal history cleared	
 Saved to ~/.ssh/config. Connecting uses your SSH keys and ssh-agent; a password prompt appears in this window if needed.	
 Saved vCPU count	
+Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	
+Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	
 Saved without formatting: {0}: {1}	
 Saved {} (edit the colors in that file)	
 Saved · {}	
@@ -3835,6 +3837,7 @@ Web Preview: {}
 Wednesday	
 Welcome	
 Welcome (no recent folders yet)	
+What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)	
 What kind of extension?	
 What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)	
 What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it	

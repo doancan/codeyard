@@ -1205,6 +1205,7 @@ Show the minimap	Mini haritayı göster
 Highlight other uses of the word under the cursor	İmlecin altındaki sözcüğün diğer kullanımlarını vurgula
 Show indent guides	Girinti kılavuzlarını göster
 Format with the language server when saving	Kaydederken dil sunucusuyla biçimlendir
+What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)	Kaydederken neyin biçimlendirileceği: tüm dosya, yalnızca son commit'ten beri değişen satırlar (modifications) ya da dosya bir depodaysa bu satırlar, değilse tüm dosya (modificationsIfAvailable)
 Insert the closing bracket or quote	Kapanış parantezini ya da tırnağını ekle
 Suggest words from the file when there is no language server	Dil sunucusu yokken dosyadaki sözcükleri öner
 Save files automatically	Dosyaları otomatik kaydet
@@ -3253,6 +3254,8 @@ the extension was reloaded	eklenti yeniden yüklendi
 {0}, from {1}	{0}, kaynak: {1}
 Formatted by {}	{} tarafından biçimlendirildi
 Saved without formatting: {0}: {1}	Biçimlendirmeden kaydedildi: {0}: {1}
+Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: kaynak denetiminde bu dosyanın değişen satırlarını bulmak için özgün hali yok (editor.formatOnSaveMode)
+Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: biçimlendirici yalnızca değişen satırları biçimlendiremiyor (editor.formatOnSaveMode)
 editor.formatters.{}: expected “lsp” or an extension id	editor.formatters.{}: “lsp” ya da bir eklenti kimliği bekleniyordu
 {}: the formatter returned no edits	{}: biçimlendirici hiçbir düzenleme döndürmedi
 “{}” is not the command of an active extension	“{}” etkin bir eklentinin komutu değil

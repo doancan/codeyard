@@ -56,6 +56,13 @@ pub const CATALOG: &[Entry] = &[
     e("editor.indentGuides", crate::i18n::tr("Show indent guides"), Kind::Bool),
     e("editor.formatOnSave", crate::i18n::tr("Format with the language server when saving"), Kind::Bool),
     e(
+        "editor.formatOnSaveMode",
+        crate::i18n::tr(
+            "What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)",
+        ),
+        Kind::Choice(&crate::save_format::FormatOnSaveMode::CHOICES),
+    ),
+    e(
         "editor.refactorPreview",
         crate::i18n::tr(
             "Review a language server's rename or quick fix before it is applied: auto (when it changes several files or moves, creates or deletes files), always or never (file operations are always reviewed)",
@@ -385,6 +392,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "editor.wordHighlight" => json!(s.word_highlight),
         "editor.indentGuides" => json!(s.indent_guides),
         "editor.formatOnSave" => json!(s.format_on_save),
+        "editor.formatOnSaveMode" => json!(s.format_on_save_mode.as_str()),
         "editor.refactorPreview" => json!(s.refactor_preview.as_str()),
         "editor.formatOnPaste" => json!(s.format_on_paste),
         "editor.formatOnType" => json!(s.format_on_type),

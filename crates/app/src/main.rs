@@ -194,6 +194,8 @@ mod qa_debug_tests;
 #[cfg(test)]
 mod qa_editor_tests;
 #[cfg(test)]
+mod qa_format_on_save_tests;
+#[cfg(test)]
 mod qa_integration_tests;
 #[cfg(test)]
 mod qa_lsp_diagnostics_tests;
@@ -217,6 +219,7 @@ mod repos;
 #[cfg(test)]
 mod rust_hardening_tests;
 mod rust_toolchain;
+mod save_format;
 mod scm;
 mod search;
 mod search_doc;

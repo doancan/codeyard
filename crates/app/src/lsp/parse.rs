@@ -130,6 +130,11 @@ pub fn parse_range(v: &Value) -> Range16 {
     (position(&v["start"]), position(&v["end"]))
 }
 
+/// A `TextEdit[]` answer (formatting): an answer that is not a list is no edits.
+pub fn parse_text_edits(v: &Value) -> Vec<(Range16, String)> {
+    v.as_array().map(|a| a.iter().map(|e| (parse_range(&e["range"]), e["newText"].as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default()
+}
+
 /// Whether `parse_related` would keep this entry (checked without building it, for the count beyond the limit).
 fn is_related(v: &Value) -> bool {
     let location = &v["location"];

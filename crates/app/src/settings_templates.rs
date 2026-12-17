@@ -140,6 +140,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // The graph starts with every branch (false: only the current branch).
   "git.graph.allBranches": true,
 
+  // What "editor.formatOnSave" formats: "file", "modifications" (only the lines changed since the last commit; a new
+  // file counts as changed) or "modificationsIfAvailable" (those lines in a repository, else the whole file).
+  "editor.formatOnSaveMode": "file",
   // Language-server actions run on save, before formatting (e.g. sort and drop unused imports).
   // "editor.codeActionsOnSave": { "source.organizeImports": "explicit", "source.fixAll": "explicit" },
   "files.trimTrailingWhitespace": false,

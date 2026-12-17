@@ -225,6 +225,8 @@ pub use popups_glue::PopupsA11y;
 mod render_glue;
 #[path = "editor_runnables.rs"]
 mod run_glue;
+#[path = "editor_save_format.rs"]
+mod save_format_glue;
 #[path = "editor_schema.rs"]
 mod schema_glue;
 #[path = "editor_semantic.rs"]
@@ -567,6 +569,9 @@ pub struct EditorView {
     git_base: Option<buffer::Rope>,
     git_marks: Vec<Option<crate::git::LineMark>>,
     git_task: Option<gpui::Task<()>>,
+    /// HEAD's content is not known (still being read, or git failed to read it): a missing `git_base` then does not
+    /// mean the file is untracked.
+    git_base_unknown: bool,
     /// A source control provider of an extension gives `git_base` (#144); git leaves the file alone.
     scm_owned: bool,
     /// Language server (if any), language id, document version and latest diagnostics.
@@ -1023,6 +1028,7 @@ impl EditorView {
             git_base: None,
             git_marks: Vec::new(),
             git_task: None,
+            git_base_unknown: false,
             scm_owned: false,
             lsp: None,
             lsp_lang: "",

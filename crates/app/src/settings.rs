@@ -166,6 +166,8 @@ pub struct Settings {
     pub cursor_blinking: bool,
     /// Format with the language server on save.
     pub format_on_save: bool,
+    /// What a save formats: the whole file or only the lines changed against source control (`editor.formatOnSaveMode`).
+    pub format_on_save_mode: crate::save_format::FormatOnSaveMode,
     /// Code actions run on save (`editor.codeActionsOnSave`), e.g. `source.organizeImports`.
     pub code_actions_on_save: Vec<String>,
     /// `editor.formatters`: (language id, `lsp` or the id of an extension that formats it).
@@ -408,6 +410,7 @@ impl Default for Settings {
             local_history_remote: crate::history::Remote::default(),
             auto_close_brackets: true,
             format_on_save: false,
+            format_on_save_mode: crate::save_format::FormatOnSaveMode::File,
             code_actions_on_save: Vec::new(),
             formatters: Vec::new(),
             format_on_paste: false,
@@ -787,6 +790,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.formatOnSave") {
         s.format_on_save = v;
+    }
+    if let Some(v) = r.choice("editor.formatOnSaveMode", &crate::save_format::FormatOnSaveMode::CHOICES) {
+        s.format_on_save_mode = crate::save_format::FormatOnSaveMode::parse(&v).unwrap_or_default();
     }
     if let Some(v) = r.bool("editor.formatOnPaste") {
         s.format_on_paste = v;
@@ -1227,6 +1233,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "ports.rules",
         "editor.autoClosingBrackets",
         "editor.formatOnSave",
+        "editor.formatOnSaveMode",
         "editor.formatOnPaste",
         "editor.formatOnType",
         "editor.codeActionsOnSave",
