@@ -2860,6 +2860,7 @@ Saved to ~/.ssh/config. Connecting uses your SSH keys and ssh-agent; a password 
 Saved vCPU count	
 Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	
 Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	
+Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	
 Saved without formatting: {0}: {1}	
 Saved {} (edit the colors in that file)	
 Saved · {}	

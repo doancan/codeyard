@@ -179,3 +179,83 @@ fn a_whole_document_answer_is_always_applied() {
         assert!(accept_range_answer(mode, &[], &whole));
     }
 }
+
+/// `n` separate one-line changes: every second line differs.
+fn scattered_changes(n: usize) -> Baseline {
+    let original: String = (0..n * 2).map(|i| format!("line {i}\n")).collect();
+    let current: String = (0..n * 2).map(|i| if i % 2 == 1 { format!("changed {i}\n") } else { format!("line {i}\n") }).collect();
+    Baseline::compare(&original, &current)
+}
+
+#[test]
+fn as_many_ranges_as_the_cap_are_formatted_one_by_one() {
+    let baseline = scattered_changes(MAX_FORMAT_RANGES);
+    for mode in [FormatOnSaveMode::Modifications, FormatOnSaveMode::ModificationsIfAvailable] {
+        assert!(matches!(plan(mode, &baseline, true), SaveFormat::Lines(l) if l.len() == MAX_FORMAT_RANGES), "{mode:?}");
+    }
+}
+
+#[test]
+fn one_range_over_the_cap_skips_or_formats_the_file() {
+    let baseline = scattered_changes(MAX_FORMAT_RANGES + 1);
+    assert_eq!(plan(FormatOnSaveMode::Modifications, &baseline, true), SaveFormat::Skipped(SkipReason::TooManyRanges));
+    assert_eq!(plan(FormatOnSaveMode::ModificationsIfAvailable, &baseline, true), SaveFormat::Document);
+}
+
+#[test]
+fn adjacent_changed_lines_count_as_one_range_toward_the_cap() {
+    let original: String = (0..500).map(|i| format!("line {i}\n")).collect();
+    let current: String = (0..500).map(|i| format!("changed {i}\n")).collect();
+    let baseline = Baseline::compare(&original, &current);
+    assert!(matches!(plan(FormatOnSaveMode::Modifications, &baseline, true), SaveFormat::Lines(l) if l == vec![0..500]));
+}
+
+/// The straightforward comparison of every edit with every earlier one: what `combine_range_edits` must agree with.
+fn combine_by_comparing_all(per_range: &[Vec<(Range16, String)>]) -> Option<Vec<(Range16, String)>> {
+    let touch = |(a0, a1): Range16, (b0, b1): Range16| (a0 < b1 && b0 < a1) || (a0 == b0 && (a0 == a1 || b0 == b1));
+    let mut out: Vec<(Range16, String)> = Vec::new();
+    for edits in per_range {
+        let earlier = out.len();
+        for edit in edits {
+            if out[..earlier].contains(edit) {
+                continue;
+            }
+            if out[..earlier].iter().any(|(range, _)| touch(*range, edit.0)) {
+                return None;
+            }
+            out.push(edit.clone());
+        }
+    }
+    Some(out)
+}
+
+#[test]
+fn combining_agrees_with_comparing_every_pair() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound) as u32
+    };
+    for _ in 0..3000 {
+        let groups = (0..next(4) + 1)
+            .map(|_| {
+                (0..next(4))
+                    .map(|_| {
+                        let start = (next(6), next(3));
+                        let end = if next(3) == 0 { start } else { (start.0 + next(3), next(3)) };
+                        ((start, end.max(start)), ["", "x"][next(2) as usize].to_string())
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(combine_range_edits(groups.clone()), combine_by_comparing_all(&groups), "{groups:?}");
+    }
+}
+
+#[test]
+fn thousands_of_ranges_combine_at_once() {
+    let per_range: Vec<_> = (0..20_000u32).map(|i| vec![edit((i, 0), (i, 1), "x")]).collect();
+    assert_eq!(combine_range_edits(per_range.clone()).map(|e| e.len()), Some(20_000));
+}

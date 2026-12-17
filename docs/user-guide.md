@@ -1903,11 +1903,12 @@ letters inside Latin words are boxed (`"editor.unicodeHighlight.enabled"`), whic
   repository does not have yet (new or untracked) counts as changed as a whole; a file git ignores is compared with
   its text when it was opened, as its gutter is. An unchanged file is not formatted. When the file is in no
   repository, or its last committed version is still being read (just after it was opened) or could not be read,
-  nothing is formatted; a notice says why when a language server formats the file. A formatter that cannot format a
+  nothing is formatted; a notice says why (once per file when there is no repository). A formatter that cannot format a
   part of a file leaves it unformatted, with a notice: a language server without `documentRangeFormattingProvider`,
-  or an extension that answers a part with changes outside it.
+  or an extension that answers a part with changes outside it. When more than 64 separate places changed, the file
+  is saved unformatted, with a notice.
 - `"modificationsIfAvailable"`: the changed lines when the file is in a repository and its formatter can format
-  parts, else the whole file.
+  parts (and no more than 64 separate places changed), else the whole file.
 
 The changed lines are found against the same text as the gutter's marks (git's last commit, or an extension's source
 control), on this computer or over SSH alike. If you type while the formatter works, its answer is dropped and the file

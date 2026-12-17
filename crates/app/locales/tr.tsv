@@ -3257,6 +3257,7 @@ Formatted by {}	{} tarafından biçimlendirildi
 Saved without formatting: {0}: {1}	Biçimlendirmeden kaydedildi: {0}: {1}
 Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: kaynak denetiminde bu dosyanın değişen satırlarını bulmak için özgün hali yok (editor.formatOnSaveMode)
 Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: biçimlendirici yalnızca değişen satırları biçimlendiremiyor (editor.formatOnSaveMode)
+Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: tek tek biçimlendirilemeyecek kadar çok değişiklik var (editor.formatOnSaveMode)
 editor.formatters.{}: expected “lsp” or an extension id	editor.formatters.{}: “lsp” ya da bir eklenti kimliği bekleniyordu
 {}: the formatter returned no edits	{}: biçimlendirici hiçbir düzenleme döndürmedi
 “{}” is not the command of an active extension	“{}” etkin bir eklentinin komutu değil

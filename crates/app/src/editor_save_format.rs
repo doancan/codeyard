@@ -37,6 +37,15 @@ impl EditorView {
         (version, gpui::Task::ready(baseline))
     }
 
+    /// Tell the user why the save skipped formatting. Outside a repository every save would say it, so that one is said
+    /// once for this file.
+    fn emit_skip_notice(&mut self, reason: SkipReason, cx: &mut Context<Self>) {
+        if reason == SkipReason::NoBaseline && std::mem::replace(&mut self.no_original_noticed, true) {
+            return;
+        }
+        cx.emit(EditorEvent::Message(skip_notice(reason)));
+    }
+
     fn in_git_root(&self) -> bool {
         self.git_root.as_deref().is_some_and(|root| self.path.starts_with(&format!("{}/", root.trim_end_matches('/'))))
     }
@@ -96,7 +105,11 @@ pub(super) async fn format_for_save(this: &WeakEntity<EditorView>, mode: FormatO
         let lines = match crate::save_format::plan(mode, &baseline, true) {
             SaveFormat::Document => Some(Vec::new()),
             SaveFormat::Lines(lines) => Some(lines),
-            SaveFormat::Unchanged | SaveFormat::Skipped(_) => None,
+            SaveFormat::Unchanged => None,
+            SaveFormat::Skipped(reason) => {
+                this.update(cx, |e, cx| e.emit_skip_notice(reason, cx)).ok();
+                return;
+            }
         };
         if let Some(lines) = lines {
             let Ok(Some(job)) = this.update(cx, |e, _| e.save_format_job(version, &lines)) else { return };
@@ -119,7 +132,7 @@ pub(super) async fn format_for_save(this: &WeakEntity<EditorView>, mode: FormatO
         SaveFormat::Lines(lines) => format_lines_with_server(this, version, &lines, cx).await,
         SaveFormat::Unchanged => {}
         SaveFormat::Skipped(reason) => {
-            this.update(cx, |_, cx| cx.emit(EditorEvent::Message(skip_notice(reason)))).ok();
+            this.update(cx, |e, cx| e.emit_skip_notice(reason, cx)).ok();
         }
     }
 }
@@ -130,6 +143,7 @@ fn skip_notice(reason: SkipReason) -> String {
         SkipReason::NoBaseline => {
             crate::i18n::t("Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)")
         }
+        SkipReason::TooManyRanges => crate::i18n::t("Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)"),
         SkipReason::NoRangeFormatting => {
             crate::i18n::t("Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)")
         }

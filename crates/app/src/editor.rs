@@ -574,6 +574,8 @@ pub struct EditorView {
     /// HEAD's content is not known (still being read, or git failed to read it): a missing `git_base` then does not
     /// mean the file is untracked.
     git_base_unknown: bool,
+    /// The save skipped formatting for lack of an original and said so (`editor.formatOnSaveMode`): not repeated.
+    no_original_noticed: bool,
     /// A source control provider of an extension gives `git_base` (#144); git leaves the file alone.
     scm_owned: bool,
     /// Language server (if any), language id, document version and latest diagnostics.
@@ -1031,6 +1033,7 @@ impl EditorView {
             git_marks: Vec::new(),
             git_task: None,
             git_base_unknown: false,
+            no_original_noticed: false,
             scm_owned: false,
             lsp: None,
             lsp_lang: "",
