@@ -4924,3 +4924,8 @@ Type an abbreviation	Bir kısaltma yazın
 Not a valid Emmet abbreviation.	Geçerli bir Emmet kısaltması değil.
 The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	Metnin gidecek yeri yok: son öğe metin alamaz (img, br…). Yerini $# ile belirleyin.
 The result would be too large.	Sonuç çok büyük olurdu.
+Help: Toggle Keystroke Display	Yardım: Tuş Gösterimini Aç/Kapat
+Keystroke display is off	Tuş gösterimi kapalı
+Keystroke display is on	Tuş gösterimi açık
+Keystroke display: how long keys stay on screen (ms)	Tuş gösterimi: tuşların ekranda kalma süresi (ms)
+Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)	Tuş gösterimi: shortcuts (tuş kombinasyonları ve Esc, Enter gibi tuşlar) veya all (her tuş; terminalde yalnızca kısayollar, gizli girişlerde hiçbir şey gösterilmez)

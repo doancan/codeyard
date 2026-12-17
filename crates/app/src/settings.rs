@@ -61,6 +61,9 @@ pub struct Settings {
     /// Remove the blank lines at the end of a file when saving (`files.trimFinalNewlines`).
     pub trim_final_newlines: bool,
     pub auto_save: AutoSave,
+    /// Which keys the keystroke display shows and for how long (`screencast.mode`, `screencast.duration` in ms).
+    pub screencast_mode: crate::screencast::Mode,
+    pub screencast_duration: u32,
     /// Names/globs hidden in the tree and skipped by search and quick open.
     pub files_exclude: Vec<String>,
     pub search_max_results: u32,
@@ -364,6 +367,8 @@ impl Default for Settings {
             insert_final_newline: false,
             trim_final_newlines: false,
             auto_save: AutoSave::Off,
+            screencast_mode: Default::default(),
+            screencast_duration: crate::screencast::DEFAULT_DURATION_MS,
             files_exclude: vec![".git".into(), ".DS_Store".into()],
             search_max_results: 2000,
             // --- git-sync ---

@@ -201,6 +201,7 @@ impl Workbench {
             Command::action("Help: Report Issue…", ReportIssue),
             Command::action("Help: Open Crash Reports Folder", OpenCrashReportsFolder),
             Command::action("Help: Copy Diagnostics", panels_glue::CopyDiagnostics),
+            Command::action("Help: Toggle Keystroke Display", ToggleKeystrokeDisplay),
             Command::action("Help: Open Log File", panels_glue::OpenLogFile),
             Command::action("Help: Reveal Log Folder", panels_glue::RevealLogFolder),
             Command::action("View: Toggle Render Whitespace", ToggleRenderWhitespace),

@@ -323,7 +323,7 @@ impl Picker {
         cx.notify();
     }
 
-    fn masked(&self) -> bool {
+    pub fn masked(&self) -> bool {
         self.sources.iter().any(|s| matches!(s, Source::Secret { .. }))
     }
 

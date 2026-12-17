@@ -1491,6 +1491,7 @@ Help: Open Log File
 Help: Release Notes	
 Help: Report Issue…	
 Help: Reveal Log Folder	
+Help: Toggle Keystroke Display	
 Help: Welcome	
 Hex dump (read-only copy)	
 Hide	
@@ -1651,6 +1652,10 @@ Keyboard Shortcuts
 Keymap preset	
 Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)	
 Keymap preset: {}	
+Keystroke display is off	
+Keystroke display is on	
+Keystroke display: how long keys stay on screen (ms)	
+Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)	
 Kill All Terminals	
 Kill Terminal	
 Killed by the memory limit	

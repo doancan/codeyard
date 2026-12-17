@@ -535,6 +535,7 @@ registry! {
     "help.showReleaseNotes" => wb::ShowReleaseNotes,
     "help.reportIssue" => wb::ReportIssue,
     "help.openCrashReportsFolder" => wb::OpenCrashReportsFolder,
+    "help.toggleKeystrokeDisplay" => wb::ToggleKeystrokeDisplay,
     "help.copyDiagnostics" => wb::panels_glue::CopyDiagnostics,
     "help.openLogFile" => wb::panels_glue::OpenLogFile,
     "help.revealLogFolder" => wb::panels_glue::RevealLogFolder,

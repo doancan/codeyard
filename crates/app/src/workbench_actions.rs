@@ -297,6 +297,7 @@ impl Workbench {
             .on_action(cx.listener(Self::show_notifications))
             .on_action(cx.listener(Self::clear_notifications))
             .on_action(cx.listener(Self::toggle_do_not_disturb))
+            .on_action(cx.listener(Self::toggle_keystroke_display))
             .on_action(cx.listener(Self::breadcrumb_symbols))
             .on_action(cx.listener(Self::search_in_workspace))
             .on_action(cx.listener(Self::search_in_open_editors))

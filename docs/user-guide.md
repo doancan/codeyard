@@ -974,6 +974,24 @@ saved) used to replace each other and vanish. Now every one is kept.
   only report progress (an extension's "Indexing… 40%") are shown as they tick but are not kept in the list. The
   palette has *Notifications: Show*, *Notifications: Clear* and *Notifications: Toggle Do Not Disturb*.
 
+## Keystroke display
+
+For a talk or a screen recording, *Help: Toggle Keystroke Display* shows the keys you press in a small box at the bottom
+centre of the window, for example `⌘K  ⌘S`. Keys pressed within `screencast.duration` of each other (default 1500 ms,
+from 500 to 10000) are added to the same line, up to 8; the line fades out after the last one. The box does not take the
+mouse and a screen reader does not read it. The display is off whenever Codeyard starts and applies to the window where
+you turned it on; the command also tells you, in a notice, whether it is now on or off.
+
+`screencast.mode` says which keys are shown. `shortcuts` (the default) shows combinations with Ctrl, Alt or Cmd and keys
+that are not characters (Esc, Enter, Tab, arrows, F-keys); typed letters, digits and punctuation are not shown, and neither
+is Alt used to type a character such as `@`. `all` shows every key.
+
+Privacy comes first. Nothing is shown while a password, passphrase or other hidden input has the keyboard (an SSH
+prompt, an extension's token box). While a terminal has the keyboard, even `all` shows only shortcuts, and not Enter or
+Backspace, because a terminal may be reading a password. Keys are kept in memory only while they are on screen: they are not
+saved, logged or sent anywhere. A password typed into something Codeyard cannot tell is secret, such as a program run in a terminal
+that asks for it with a Ctrl or Alt combination, is the one case it cannot protect, so test your setup before you present.
+
 ## Updates
 
 Codeyard can tell you when a new version is out and install it for you. It never looks on its own unless you said so.

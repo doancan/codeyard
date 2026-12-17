@@ -244,6 +244,9 @@ pub use state_dirs::migrate_legacy_dirs;
 #[cfg(test)]
 pub(crate) use state_dirs::move_legacy_dir;
 pub(crate) use state_dirs::{crash_dir, state_path};
+#[path = "workbench_screencast.rs"]
+mod screencast_glue;
+pub use screencast_glue::ToggleKeystrokeDisplay;
 #[path = "workbench_state.rs"]
 mod state_glue;
 #[path = "workbench_structural.rs"]
@@ -966,6 +969,8 @@ pub struct Workbench {
     update: state_glue::UpdateUi,
     /// Editor groups: tabs, separate tab views (diff, large file, page) and startup state.
     tabs: state_glue::TabsState,
+    /// Keystroke display for presentations (see workbench_screencast.rs).
+    cast: state_glue::ScreencastState,
     /// Search Editors: subscriptions, the last replacement's undo record and saved state (see workbench_search_editor.rs).
     searches: search_editor_glue::SearchEditors,
     // --- data ---
@@ -1422,6 +1427,7 @@ impl Workbench {
             },
             tabs: Default::default(),
             searches: Default::default(),
+            cast: state_glue::ScreencastState::new(cx),
             update: state_glue::UpdateUi::new(dev, cx),
             data: Default::default(),
             focus_handle: cx.focus_handle(),

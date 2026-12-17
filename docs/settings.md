@@ -198,6 +198,13 @@ status bar reports it.
 | `rust.targetDir` | text | empty | Folder for build output (empty: the project's own target folder) |
 | `rust.testRunner` | `auto`, `cargo`, `nextest` | `cargo` | What runs the tests: cargo (cargo test), nextest (cargo-nextest) or auto (nextest when it is installed) |
 
+## `screencast`
+
+| Setting | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `screencast.duration` | number 500–10000 | `1500` | Keystroke display: how long keys stay on screen (ms) |
+| `screencast.mode` | `shortcuts`, `all` | `shortcuts` | Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing) |
+
 ## `search`
 
 | Setting | Values | Default | What it does |

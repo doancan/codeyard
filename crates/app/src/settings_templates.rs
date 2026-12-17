@@ -154,6 +154,10 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "off", "afterDelay", "onFocusChange"
   "files.autoSave": "off",
   "files.autoSaveDelay": 1000,
+  // Keystroke display (Help: Toggle Keystroke Display): "shortcuts" (key combinations, Esc, Enter, F-keys) or "all"; how long keys
+  // stay on screen in ms (500-10000). Nothing is shown in a password prompt, and a terminal only shows shortcuts.
+  "screencast.mode": "shortcuts",
+  "screencast.duration": 1500,
   // The active file is selected (and its folders opened) in the file tree.
   "explorer.autoReveal": true,
   // Folders that only hold one folder show as one row: "src/main/java".

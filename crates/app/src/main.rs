@@ -225,6 +225,7 @@ mod rust_hardening_tests;
 mod rust_toolchain;
 mod save_format;
 mod scm;
+mod screencast;
 mod search;
 mod search_doc;
 mod search_editor;

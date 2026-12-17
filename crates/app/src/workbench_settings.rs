@@ -77,6 +77,14 @@ pub const CATALOG: &[Entry] = &[
     e("files.trimTrailingWhitespace", crate::i18n::tr("Remove trailing spaces when saving"), Kind::Bool),
     e("files.insertFinalNewline", crate::i18n::tr("End files with a newline when saving"), Kind::Bool),
     e("files.trimFinalNewlines", crate::i18n::tr("Remove blank lines at the end of a file when saving"), Kind::Bool),
+    e(
+        "screencast.mode",
+        crate::i18n::tr(
+            "Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)",
+        ),
+        Kind::Choice(&["shortcuts", "all"]),
+    ),
+    e("screencast.duration", crate::i18n::tr("Keystroke display: how long keys stay on screen (ms)"), Kind::Number { min: 500., max: 10_000. }),
     e("files.hotExit", crate::i18n::tr("Keep unsaved changes across restarts"), Kind::Bool),
     e("localHistory.enabled", crate::i18n::tr("Keep a copy of a file on every save (Local History)"), Kind::Bool),
     e("localHistory.remote", crate::i18n::tr("Keep Local History of files on servers"), Kind::Choice(&["ask", "keep", "off"])),
@@ -441,6 +449,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "files.trimTrailingWhitespace" => json!(s.trim_trailing_whitespace),
         "files.insertFinalNewline" => json!(s.insert_final_newline),
         "files.trimFinalNewlines" => json!(s.trim_final_newlines),
+        "screencast.mode" => json!(s.screencast_mode.as_str()),
+        "screencast.duration" => json!(s.screencast_duration),
         "files.hotExit" => json!(s.hot_exit),
         "localHistory.enabled" => json!(s.local_history),
         "localHistory.remote" => json!(s.local_history_remote.as_str()),

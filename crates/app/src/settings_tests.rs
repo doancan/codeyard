@@ -213,6 +213,25 @@ fn auto_save_with_delay() {
 }
 
 #[test]
+fn keystroke_display_settings_default_to_shortcuts_and_a_short_time() {
+    let s = Settings::default();
+    assert_eq!((s.screencast_mode, s.screencast_duration), (crate::screencast::Mode::Shortcuts, 1500));
+    let (s, w) = parse(r#"{ "screencast.mode": "all", "screencast.duration": 3000 }"#);
+    assert_eq!((s.screencast_mode, s.screencast_duration), (crate::screencast::Mode::All, 3000));
+    assert!(w.is_empty(), "{w:?}");
+}
+
+#[test]
+fn keystroke_display_duration_is_clamped_and_a_bad_mode_is_refused() {
+    assert_eq!(parse(r#"{ "screencast.duration": 10 }"#).0.screencast_duration, 500);
+    assert_eq!(parse(r#"{ "screencast.duration": 99999999 }"#).0.screencast_duration, 10_000);
+    assert_eq!(parse(r#"{ "screencast.duration": -5 }"#).0.screencast_duration, 1500, "a negative number is not a duration");
+    let (s, w) = parse(r#"{ "screencast.mode": "everything", "screencast.duration": "long" }"#);
+    assert_eq!((s.screencast_mode, s.screencast_duration), (crate::screencast::Mode::Shortcuts, 1500));
+    assert_eq!(w.len(), 2, "{w:?}");
+}
+
+#[test]
 fn set_string_keeps_comments_and_other_lines() {
     let text = "{\n  // \"theme\": \"eski yorum\"\n  \"theme\": \"auto\", // seçim\n  \"x\": 1,\n}\n";
     let out = set_string_in(text, "theme", "nord").unwrap();
