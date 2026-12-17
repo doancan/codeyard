@@ -199,6 +199,8 @@ pub(super) struct ChromeLayout {
     pub(super) activity_hints: std::cell::Cell<(bool, bool)>,
     /// Zen mode: the previous layout is kept here while it is on.
     pub(super) zen: Option<ZenSaved>,
+    /// Centered editor layout, this window's choice (saved with the window state; workbench_centered.rs).
+    pub(super) centered_layout: bool,
     /// The project rail's refresh and what it says of this window (workbench_project_rail.rs).
     pub(super) rail: super::project_rail::RailState,
     /// Window bounds at the last draw (saved on exit, used at the next launch).
@@ -450,5 +452,22 @@ impl UpdateUi {
             previous: None,
             restart_when_ready: false,
         }
+    }
+}
+
+/// The keystroke display (see workbench_screencast.rs): whether it is on, the overlay that draws the keys and the keyboard
+/// listener, which exists only while it is on.
+pub(super) struct ScreencastState {
+    pub(super) overlay: Entity<crate::screencast::KeystrokeOverlay>,
+    pub(super) listener: Option<Subscription>,
+}
+
+impl ScreencastState {
+    pub(super) fn new(cx: &mut App) -> Self {
+        ScreencastState { overlay: crate::screencast::new_overlay(cx), listener: None }
+    }
+
+    pub(super) fn is_on(&self) -> bool {
+        self.listener.is_some()
     }
 }

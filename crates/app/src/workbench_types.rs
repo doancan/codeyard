@@ -283,6 +283,8 @@ pub(super) enum InputPurpose {
     RuntimeCommand,
     /// *Terminal: Save Command…*: a command for `terminal.commands`.
     SaveCommand,
+    /// *Emmet: Wrap with Abbreviation…*: the abbreviation; the prompt stays open with the reason until it is valid.
+    EmmetWrap,
     RailLabel(project_rail::project_folders::Target),
     /// The name of a folder of the projects list: a new one (with `put`, a project, in it) or folder `rename`.
     ProjectFolder {
@@ -561,4 +563,13 @@ pub(super) enum MenuCmd {
     ExtViewRowAction(usize),
     /// An entry of a menu of the projects list (`RailState::menu_on` says on what).
     Rail(super::project_rail::rail_menu::RailCmd),
+}
+
+impl OverlayKind {
+    /// Whether what is typed into this overlay is secret: an ssh password or passphrase, or an extension's input (which may
+    /// ask for a token). The keystroke display shows nothing while it has the keyboard. A hidden-input picker is checked
+    /// separately, by `Picker::masked`.
+    pub(super) fn takes_secret(&self) -> bool {
+        matches!(self, OverlayKind::Ask { kind: AskKind::Secret, .. } | OverlayKind::Input { purpose: InputPurpose::ExtInput { .. }, .. })
+    }
 }

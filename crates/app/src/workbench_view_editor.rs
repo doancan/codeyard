@@ -62,6 +62,17 @@ fn grid_placements(node: &crate::editor_layout::Node, bounds: gpui::Bounds<gpui:
     grid_placements(second, second_bounds, out);
 }
 
+/// `content` at `width` (logical px) in the middle of the area, or the whole area where that is narrower. The editor's own
+/// bounds are the column, so wrapping, hit-testing, the minimap and the scrollbars follow it.
+fn centered_column(content: AnyElement, width: f32) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .justify_center()
+        .child(div().debug_selector(|| "centered-column".into()).h_full().w_full().max_w(px(width)).min_w_0().child(content))
+        .into_any_element()
+}
+
 impl Workbench {
     /// Render every group once inside the validated split tree.
     pub(super) fn editor_area(&self, main: AnyElement, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -73,7 +84,15 @@ impl Workbench {
             let focused = id == self.tabs.layout.focused();
             let hint = || center(p).text_color(c(p.text_muted)).child(crate::i18n::t("Empty group: ⌘P opens a file here")).into_any_element();
             let body = if focused {
-                if self.tabs.layout.groups().len() > 1 && state.is_empty() { hint() } else { focused_main.take().expect("one focused group") }
+                if self.tabs.layout.groups().len() > 1 && state.is_empty() {
+                    hint()
+                } else {
+                    let main = focused_main.take().expect("one focused group");
+                    match self.centered_width(cx).filter(|_| !state.diff_active && !state.large_active && !state.page_active && state.open_error.is_none()) {
+                        Some(width) => centered_column(main, width),
+                        None => main,
+                    }
+                }
             } else if let Some((path, message)) = &state.open_error {
                 center(p).child(ui::file_name(path).to_string()).child(message.clone()).into_any_element()
             } else if state.page_active {

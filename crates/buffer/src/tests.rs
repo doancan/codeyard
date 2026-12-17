@@ -464,6 +464,32 @@ fn auto_closing_pairs() {
 }
 
 #[test]
+fn typed_char_with_text_around_the_cursor() {
+    let extra = |typed: &str, after: &str| (typed.to_string(), after.to_string());
+    let mut b = Buffer::from_str("<a\n<b");
+    b.set_cursor(2, false);
+    b.toggle_cursor(5);
+    b.type_char_around('>', &[extra("", "</a>"), extra("", "</b>")]);
+    assert_eq!(b.rope().to_string(), "<a></a>\n<b></b>");
+    assert_eq!(b.cursors(), [3, 11]);
+    // One undo step restores both cursors' text.
+    b.undo();
+    assert_eq!(b.rope().to_string(), "<a\n<b");
+    // `typed` goes in before the cursor, a selection is replaced, a wrong count is plain typing.
+    let mut b = Buffer::from_str("<a>x<");
+    b.set_cursor(5, false);
+    b.type_char_around('/', &[extra("a>", "")]);
+    assert_eq!((b.rope().to_string().as_str(), b.cursor()), ("<a>x</a>", 8));
+    let mut b = Buffer::from_str("ab");
+    b.select_all();
+    b.type_char_around('>', &[extra("", "!")]);
+    assert_eq!((b.rope().to_string().as_str(), b.cursor()), (">!", 1));
+    let mut b = Buffer::from_str("");
+    b.type_char_around('>', &[]);
+    assert_eq!(b.rope().to_string(), ">");
+}
+
+#[test]
 fn smart_newline_indents_after_openers() {
     let mut b = Buffer::from_str("fn a() {}");
     b.set_cursor(8, false);

@@ -241,6 +241,17 @@ Palette commands: Transform to Title Case, Duplicate Selection, Trim Trailing Wh
 Transpose Characters, Reverse Lines, Delete Duplicate Lines, "Search: Find TODO Comments"
 (TODO, FIXME, HACK, XXX, BUG), "View: Switch Editor…" and "View: Toggle Zen Mode".
 
+**Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
+`workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
+`workbench.editor.centeredLayoutWidth` px (400 to 3000, default 900) in the middle of the window, with equal margins on both
+sides. Word wrap wraps at the column, and the minimap, scrollbars and sticky scroll sit at its edges; the tab bar and
+breadcrumbs keep the full width. The last toggle is remembered and shared by all windows (it is saved with the app state, so the last window to
+toggle wins); `workbench.editor.centeredLayout` (default `false`) is only the starting value, used until the toggle has
+been used for the first time. The layout is not used while the window shows more than one editor
+group, and in an area narrower than the column the editor fills the area; the choice is kept and applies again at one group.
+Diffs, large files and pages (Settings, Markdown preview…) always use the full width. It works together with Zen mode and
+the interface scale (the width is in scaled px).
+
 The cursor blinks for a few seconds after you stop typing, then stays solid: an idle window
 draws nothing, so the GPU gives its frame buffers back (about 110 MB on a Retina Mac).
 `"editor.cursorBlinking": "solid"` turns blinking off.
@@ -342,6 +353,13 @@ Brackets and quotes close themselves (typing over the closing one skips it; with
 selection they wrap it); turn off with `"editor.autoClosingBrackets": false`. Long lines
 scroll sideways (trackpad or ⇧+wheel). The minimap on the right is on by default
 (`"editor.minimap.enabled": false` hides it); click or drag it to jump.
+
+In HTML, XML, SVG, Vue, Svelte, JSX and TSX files typing the `>` that ends an opening tag writes the closing tag after the cursor
+(`<div>` becomes `<div>|</div>`), and typing `</` completes the nearest tag that is still open. HTML void elements (`<br>`, `<img>`,
+`<input>`…) get no closing tag, nor does a tag ended with `/>`; in XML and JSX `<br>` stays open until you close it. Nothing is
+written in comments, strings, attribute values, `<script>` and `<style>` bodies, or where the `<` is a comparison or a type
+(`a < b`, `Array<string>`, `<T,>(x: T) => x`); in TSX `<T>` and `<T extends U>` count as type parameters. `<>` in JSX gets `</>`. It works at
+every cursor and the closing tag is one undo step with the text you typed. Turn off with `"editor.autoClosingTags": false`.
 
 **Folding** is by indentation (works in every language): hover the gutter for the arrows.
 Folds belong to the view, so groups displaying the same document can fold differently. **Word wrap**
@@ -578,7 +596,8 @@ Make it yours:
   file icon otherwise. The old values `glyphs`, `minimal`, `codeyard`, `badges`, `colorful` and `apple` still load and mean Material.
   The icon files and how they are chosen: [file-icons.md](file-icons.md).
 - **Layout:** `workbench.fontFamily` (UI font), `workbench.activityBar.visible`,
-  `workbench.statusBar.visible`, `workbench.editor.showTabs`, `workbench.tabs.closeButton`,
+  `workbench.statusBar.visible`, `workbench.editor.showTabs`, `workbench.editor.centeredLayout`,
+  `workbench.editor.centeredLayoutWidth`, `workbench.tabs.closeButton`,
   `workbench.tabs.showIcons`, `workbench.breadcrumbs.enabled`, `workbench.tree.indent`.
   Sidebar sections (Open Editors, Outline, Timeline, Graph…) fold when you click their title and
   resize when you drag their edge; the layout is remembered.
@@ -589,6 +608,13 @@ Make it yours:
   Snippet…" lists them. "Preferences: Configure User Snippets" opens
   `~/.config/codeyard/snippets/<language>.json` in the common JSON snippet format (`global.json`
   applies to every file).
+- **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
+  step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
+  it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element
+  (`div>p` puts it in the `p`), or where `$#` stands in a text, attribute, id or class (`a[href=$#]{$#}`). A bare `*`
+  repeats its element once per non-blank line, each holding its own line (`ul>li*`, `ul>li.item$*>a{$#}`). Nesting uses
+  the file's indent unit and line endings stay as they are. An invalid abbreviation is explained in the prompt, which
+  stays open, and the text is not touched. There is no default shortcut: bind `emmet.wrapWithAbbreviation` to one.
 
 ## Source control, Timeline and more
 
@@ -949,6 +975,24 @@ saved) used to replace each other and vanish. Now every one is kept.
   only report progress (an extension's "Indexing… 40%") are shown as they tick but are not kept in the list. The
   palette has *Notifications: Show*, *Notifications: Clear* and *Notifications: Toggle Do Not Disturb*.
 
+### Keystroke display
+
+For a talk or a screen recording, *Help: Toggle Keystroke Display* shows the keys you press in a small box at the bottom
+centre of the window, for example `⌘K  ⌘S`. Keys pressed within `screencast.duration` of each other (default 1500 ms,
+from 500 to 10000) are added to the same line, up to 8; the line fades out after the last one. The box does not take the
+mouse and a screen reader does not read it. The display is off whenever Codeyard starts and applies to the window where
+you turned it on; the command also tells you, in a notice, whether it is now on or off.
+
+`screencast.mode` says which keys are shown. `shortcuts` (the default) shows combinations with Ctrl, Alt or Cmd and keys
+that are not characters (Esc, Enter, Tab, arrows, F-keys); typed letters, digits and punctuation are not shown, and neither
+is Alt used to type a character such as `@`. `all` shows every key.
+
+Privacy comes first. Nothing is shown while a password, passphrase or other hidden input has the keyboard (an SSH
+prompt, an extension's token box). While a terminal has the keyboard, even `all` shows only shortcuts, and not Enter or
+Backspace, because a terminal may be reading a password. Keys are kept in memory only while they are on screen: they are not
+saved, logged or sent anywhere. A password typed into something Codeyard cannot tell is secret, such as a program run in a terminal
+that asks for it with a Ctrl or Alt combination, is the one case it cannot protect, so test your setup before you present.
+
 ## Updates
 
 Codeyard can tell you when a new version is out and install it for you. It never looks on its own unless you said so.
@@ -1143,8 +1187,9 @@ offered only in some situations, for example while a Rust file is open; it close
 - *Status bar items*, which run a command when clicked.
 - *Formatters.* *Format Document* and `editor.formatOnSave` use the extension that formats the file's language when
   there is no language server for it; `editor.formatters` chooses per language, for example
-  `{ "toml": "you.taplo" }`, or `"lsp"` to keep the language server. If you type while it works, its answer is dropped,
-  and a formatter that takes more than a second is skipped: the file is saved as it is.
+  `{ "toml": "you.taplo" }`, or `"lsp"` to keep the language server. When `editor.formatOnSaveMode` formats only the
+  changed lines, it gets one request per changed part (the request's range) and has to keep to it. If you type while it
+  works, its answer is dropped, and a formatter that takes more than a second is skipped: the file is saved as it is.
 - *Code actions* in *Quick Fix…* (⌘.), next to the language server's.
 - *Hover and completion.* What an extension says about the word under the mouse (or *Editor: Show Hover*) shows in
   the hover popup under the language server's, with the extension's id above it. Its completions join the list as
@@ -1712,7 +1757,7 @@ every folder gets its own language server, tasks / tests / debugging / new termi
 of the active file, and Source Control shows the repository of the active file (unless a repository inside that folder
 was picked in Source Control; see **Several repositories** under Git). Each extra folder's own settings
 (`.vscode/settings.json`, `.codeyard/settings.jsonc`) apply to its files: indentation (`editor.tabSize`,
-`editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.codeActionsOnSave`,
+`editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`,
 `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`), `editor.formatOnPaste` / `formatOnType`
 and `editor.rulers`; the first folder's settings already merge into the global ones. Editing the file
 re-reads it.
@@ -1850,6 +1895,25 @@ parameter hints while typing a call. `"editor.codeActionsOnSave": { "source.orga
 file is saved anyway). Invisible characters (zero-width spaces, bidi controls) and Cyrillic / Greek
 letters inside Latin words are boxed (`"editor.unicodeHighlight.enabled"`), which exposes
 "Trojan Source" tricks and look-alike identifiers.
+
+**Formatting only the lines you changed.** `"editor.formatOnSaveMode"` says what a save formats:
+
+- `"file"` (the default): the whole file.
+- `"modifications"`: only the lines changed since the last commit, the ones the gutter marks (a deleted line counts as a
+  change of the line below it). Each changed block is formatted on its own, and the result is one undo step. A file the
+  repository does not have yet (new or untracked) counts as changed as a whole; a file git ignores is compared with
+  its text when it was opened, as its gutter is. An unchanged file is not formatted. When the file is in no
+  repository, or its last committed version is still being read (just after it was opened) or could not be read,
+  nothing is formatted; a notice says why (once per file when there is no repository). A formatter that cannot format a
+  part of a file leaves it unformatted, with a notice: a language server without `documentRangeFormattingProvider`,
+  or an extension that answers a part with changes outside it. When more than 64 separate places changed, the file
+  is saved unformatted, with a notice.
+- `"modificationsIfAvailable"`: the changed lines when the file is in a repository and its formatter can format
+  parts (and no more than 64 separate places changed), else the whole file.
+
+The changed lines are found against the same text as the gutter's marks (git's last commit, or an extension's source
+control), on this computer or over SSH alike. If you type while the formatter works, its answer is dropped and the file
+is saved as it is.
 
 ## Refactor Preview
 

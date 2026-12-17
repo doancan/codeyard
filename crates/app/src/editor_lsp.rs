@@ -14,7 +14,8 @@ const HOVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Go to definition / implementation and similar lookups the user is waiting for.
 const NAVIGATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const HIERARCHY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-const FORMAT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+/// A formatting request: formatting on save gives up after it and saves the text as it is.
+pub(super) const FORMAT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_LENS_RESOLVES: usize = 10;
 
 /// Hints of the same line joined into one label.
@@ -950,11 +951,7 @@ impl EditorView {
                 if e.lsp_epoch.load(std::sync::atomic::Ordering::SeqCst) != epoch {
                     return;
                 }
-                let edits: Vec<(crate::lsp::Range16, String)> = v
-                    .as_array()
-                    .map(|a| a.iter().map(|x| (crate::lsp::parse_range(&x["range"]), x["newText"].as_str().unwrap_or_default().to_string())).collect())
-                    .unwrap_or_default();
-                e.apply_lsp_edits(&edits, cx);
+                e.apply_lsp_edits(&crate::lsp::parse_text_edits(&v), cx);
             })
             .ok();
         })

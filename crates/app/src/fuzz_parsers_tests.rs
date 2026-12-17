@@ -146,6 +146,8 @@ fn emmet_survives_hostile_abbreviations() {
         let _ = crate::emmet::expand_html(t, false);
         let _ = crate::emmet::expand_html(t, true);
         let _ = crate::emmet::expand_css(t);
+        let _ = crate::emmet::wrap_html(t, "a\n b", false, "  ");
+        let _ = crate::emmet::wrap_html(t, "", true, "\t");
     });
 }
 

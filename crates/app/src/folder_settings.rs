@@ -4,7 +4,7 @@
 //! extra folders affect only their own files.
 //!
 //! Scope: indentation (`editor.tabSize`, `editor.insertSpaces`), saving
-//! (`editor.formatOnSave`, `editor.codeActionsOnSave`, `files.trimTrailingWhitespace`,
+//! (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`, `files.trimTrailingWhitespace`,
 //! `files.insertFinalNewline`), paste / type (`editor.formatOnPaste`, `editor.formatOnType`)
 //! and rulers (`editor.rulers`). `None`: the folder doesn't set it, the global setting applies.
 
@@ -15,6 +15,7 @@ pub struct FolderSettings {
     pub tab_size: Option<usize>,
     pub insert_spaces: Option<bool>,
     pub format_on_save: Option<bool>,
+    pub format_on_save_mode: Option<crate::save_format::FormatOnSaveMode>,
     pub code_actions_on_save: Option<Vec<String>>,
     pub format_on_paste: Option<bool>,
     pub format_on_type: Option<bool>,
@@ -37,6 +38,7 @@ impl FolderSettings {
         let mut s = FolderSettings::parse(&layers);
         let d = crate::settings::Settings::default();
         s.format_on_save.get_or_insert(d.format_on_save);
+        s.format_on_save_mode.get_or_insert(d.format_on_save_mode);
         s.format_on_paste.get_or_insert(d.format_on_paste);
         s.format_on_type.get_or_insert(d.format_on_type);
         s.trim_trailing_whitespace.get_or_insert(d.trim_trailing_whitespace);
@@ -62,6 +64,8 @@ impl FolderSettings {
             s.tab_size = number("editor.tabSize", 1, 16).or(s.tab_size);
             s.insert_spaces = boolean("editor.insertSpaces").or(s.insert_spaces);
             s.format_on_save = boolean("editor.formatOnSave").or(s.format_on_save);
+            s.format_on_save_mode =
+                o.get("editor.formatOnSaveMode").and_then(Value::as_str).and_then(crate::save_format::FormatOnSaveMode::parse).or(s.format_on_save_mode);
             s.format_on_paste = boolean("editor.formatOnPaste").or(s.format_on_paste);
             s.format_on_type = boolean("editor.formatOnType").or(s.format_on_type);
             s.trim_trailing_whitespace = boolean("files.trimTrailingWhitespace").or(s.trim_trailing_whitespace);
@@ -115,6 +119,16 @@ mod tests {
         assert_eq!(s.rulers, Some(vec![80, 100]));
         assert_eq!(s.code_actions_on_save, Some(vec!["source.organizeImports".to_string()]));
         assert_eq!(s.insert_final_newline, None);
+    }
+
+    #[test]
+    fn format_on_save_mode_is_a_folder_setting() {
+        use crate::save_format::FormatOnSaveMode;
+        let first = r#"{ "editor.formatOnSaveMode": "modifications" }"#;
+        assert_eq!(FolderSettings::parse(&[first]).format_on_save_mode, Some(FormatOnSaveMode::Modifications));
+        let unknown = r#"{ "editor.formatOnSaveMode": "lines" }"#;
+        assert_eq!(FolderSettings::parse(&[first, unknown]).format_on_save_mode, Some(FormatOnSaveMode::Modifications), "an unknown value is ignored");
+        assert_eq!(FolderSettings::resolve("{}", None, &[]).format_on_save_mode, Some(FormatOnSaveMode::File), "the default fills in");
     }
 
     #[test]

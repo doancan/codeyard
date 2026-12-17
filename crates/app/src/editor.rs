@@ -197,6 +197,8 @@ pub use data_glue::DataSource;
 mod display_glue;
 #[path = "editor_edit.rs"]
 mod edit_glue;
+#[path = "editor_emmet.rs"]
+mod emmet_glue;
 #[path = "editor_ext.rs"]
 mod ext_glue;
 pub use ext_glue::{ExtEvent, ExtHint, ExtLens, FormatJob, LineDecoration, SaveFormatter, lang as ext_lang, tone_color};
@@ -225,6 +227,8 @@ pub use popups_glue::PopupsA11y;
 mod render_glue;
 #[path = "editor_runnables.rs"]
 mod run_glue;
+#[path = "editor_save_format.rs"]
+mod save_format_glue;
 #[path = "editor_schema.rs"]
 mod schema_glue;
 #[path = "editor_semantic.rs"]
@@ -567,6 +571,11 @@ pub struct EditorView {
     git_base: Option<buffer::Rope>,
     git_marks: Vec<Option<crate::git::LineMark>>,
     git_task: Option<gpui::Task<()>>,
+    /// HEAD's content is not known (still being read, or git failed to read it): a missing `git_base` then does not
+    /// mean the file is untracked.
+    git_base_unknown: bool,
+    /// The save skipped formatting for lack of an original and said so (`editor.formatOnSaveMode`): not repeated.
+    no_original_noticed: bool,
     /// A source control provider of an extension gives `git_base` (#144); git leaves the file alone.
     scm_owned: bool,
     /// Language server (if any), language id, document version and latest diagnostics.
@@ -1023,6 +1032,8 @@ impl EditorView {
             git_base: None,
             git_marks: Vec::new(),
             git_task: None,
+            git_base_unknown: false,
+            no_original_noticed: false,
             scm_owned: false,
             lsp: None,
             lsp_lang: "",
@@ -1597,10 +1608,10 @@ impl EntityInputHandler for EditorView {
                 // Single character: auto-close brackets/quotes (per setting).
                 let mut chars = new_text.chars();
                 match (chars.next(), chars.next()) {
-                    (Some(ch), None) => {
-                        let auto = cx.global::<Settings>().auto_close_brackets;
-                        self.buffer.type_char(ch, auto);
-                    }
+                    (Some(ch), None) => match self.closing_tag_text(ch, cx) {
+                        Some(extra) => self.buffer.type_char_around(ch, &extra),
+                        None => self.buffer.type_char(ch, cx.global::<Settings>().auto_close_brackets),
+                    },
                     _ => self.buffer.insert(new_text),
                 }
                 self.marked = None;

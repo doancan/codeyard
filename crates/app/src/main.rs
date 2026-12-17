@@ -13,9 +13,11 @@
 mod access;
 mod agent_accounts;
 mod agent_limits;
+mod auto_close_tag;
 mod bundled_agents;
 mod cargo_args;
 mod cargo_project;
+mod centered_layout;
 mod cli_args;
 mod cli_extensions;
 mod cli_open;
@@ -71,6 +73,8 @@ mod editor_overlay;
 mod editor_title_tests;
 mod editorconfig;
 mod emmet;
+#[cfg(test)]
+mod emmet_wrap_tests;
 mod encoding;
 #[cfg(test)]
 mod error_ui_tests;
@@ -194,6 +198,8 @@ mod qa_debug_tests;
 #[cfg(test)]
 mod qa_editor_tests;
 #[cfg(test)]
+mod qa_format_on_save_tests;
+#[cfg(test)]
 mod qa_integration_tests;
 #[cfg(test)]
 mod qa_lsp_diagnostics_tests;
@@ -217,7 +223,9 @@ mod repos;
 #[cfg(test)]
 mod rust_hardening_tests;
 mod rust_toolchain;
+mod save_format;
 mod scm;
+mod screencast;
 mod search;
 mod search_doc;
 mod search_editor;

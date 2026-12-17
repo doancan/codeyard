@@ -3,8 +3,15 @@
 use super::{Reader, Settings};
 
 /// Settings read here that are not in the main list of known keys.
-pub(super) const KEYS: &[&str] =
-    &["explorer.fileNesting.enabled", "explorer.fileNesting.patterns", "diagnostics.logLevel", "git.autoPull", "workbench.iconTheme"];
+pub(super) const KEYS: &[&str] = &[
+    "explorer.fileNesting.enabled",
+    "explorer.fileNesting.patterns",
+    "diagnostics.logLevel",
+    "git.autoPull",
+    "workbench.iconTheme",
+    "screencast.mode",
+    "screencast.duration",
+];
 
 pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>) {
     if let Some(v) = r.bool("files.trimFinalNewlines") {
@@ -29,6 +36,13 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>) {
     }
     if let Some(v) = r.choice("diagnostics.logLevel", &crate::diagnostics::log::Level::NAMES) {
         s.log_level = crate::diagnostics::log::Level::parse(&v).unwrap_or(s.log_level);
+    }
+    if let Some(v) = r.choice("screencast.mode", &crate::screencast::Mode::CHOICES) {
+        s.screencast_mode = crate::screencast::Mode::parse(&v).unwrap_or_default();
+    }
+    // A value outside the range is held to it, not refused: a duration is never wrong, only too short or too long.
+    if let Some(ms) = r.number("screencast.duration", 0., f64::from(u32::MAX)) {
+        s.screencast_duration = crate::screencast::clamp_duration(ms);
     }
     parse_nesting(s, r);
 }

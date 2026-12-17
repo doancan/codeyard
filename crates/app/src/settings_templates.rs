@@ -98,6 +98,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // UI font for the whole window (the editor has its own "editor.fontFamily").
   // "workbench.fontFamily": "Inter",
   "workbench.editor.showTabs": true,
+  // Center the editor while one editor group is shown; the width of the column (400-3000 px).
+  "workbench.editor.centeredLayout": false,
+  "workbench.editor.centeredLayoutWidth": 900,
   "workbench.tabs.showIcons": true,
   // "hover" (the x shows on the active tab or on hover), "always", "off"
   "workbench.tabs.closeButton": "hover",
@@ -140,6 +143,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // The graph starts with every branch (false: only the current branch).
   "git.graph.allBranches": true,
 
+  // What "editor.formatOnSave" formats: "file", "modifications" (only the lines changed since the last commit; a new
+  // file counts as changed) or "modificationsIfAvailable" (those lines in a repository, else the whole file).
+  "editor.formatOnSaveMode": "file",
   // Language-server actions run on save, before formatting (e.g. sort and drop unused imports).
   // "editor.codeActionsOnSave": { "source.organizeImports": "explicit", "source.fixAll": "explicit" },
   "files.trimTrailingWhitespace": false,
@@ -148,6 +154,10 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "off", "afterDelay", "onFocusChange"
   "files.autoSave": "off",
   "files.autoSaveDelay": 1000,
+  // Keystroke display (Help: Toggle Keystroke Display): "shortcuts" (key combinations, Esc, Enter, F-keys) or "all"; how long keys
+  // stay on screen in ms (500-10000). Nothing is shown in a password prompt, and a terminal only shows shortcuts.
+  "screencast.mode": "shortcuts",
+  "screencast.duration": 1500,
   // The active file is selected (and its folders opened) in the file tree.
   "explorer.autoReveal": true,
   // Folders that only hold one folder show as one row: "src/main/java".

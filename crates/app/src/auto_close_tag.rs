@@ -1,0 +1,922 @@
+//! Auto-closing tags (HTML, XML, SVG, Vue, Svelte, JSX, TSX): typing the `>` that ends an opening tag also writes the
+//! closing tag after the cursor, typing `</` completes the nearest unclosed tag. Pure text functions over the document's
+//! chars; the editor asks `completion` for each typed `>` or `/`.
+//!
+//! The text before the cursors is scanned from the start of the document (once for all cursors), so comments, strings, attribute values,
+//! `<script>` bodies and JavaScript expressions are told apart from markup. It is deliberately conservative: when the
+//! scan cannot show that the cursor ends a real opening tag (`a < b`, `Array<string>`, `<T,>(x: T) => x`), nothing is written.
+
+/// Text before the cursor is scanned from the document start; past this many chars nothing is completed.
+pub const MAX_SCAN: usize = 1_000_000;
+/// Chars after the cursor looked at to see whether the tag continues there.
+pub const LOOKAHEAD: usize = 10_000;
+
+const VOID_ELEMENTS: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+
+/// Words after which a `<` or `/` starts an expression, not a comparison or a division.
+const EXPRESSION_KEYWORDS: [&str; 14] =
+    ["return", "yield", "await", "case", "default", "else", "do", "in", "of", "throw", "typeof", "void", "delete", "instanceof"];
+
+/// What the typed character also writes: `typed` right after it (the cursor ends behind it), `after` behind the cursor.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Completion {
+    pub typed: String,
+    pub after: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flavor {
+    /// HTML: void elements and `<script>` / `<style>` bodies, names are case-insensitive.
+    Html,
+    /// XML, SVG: every tag needs a closing tag or `/>`.
+    Xml,
+    /// Vue and Svelte: HTML plus `{ ... }` expressions.
+    Component,
+    Jsx,
+    Tsx,
+}
+
+impl Flavor {
+    /// The flavor for a file path (by extension), `None` for other languages.
+    pub fn for_path(path: &str) -> Option<Self> {
+        let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "html" | "htm" | "xhtml" => Self::Html,
+            "xml" | "svg" => Self::Xml,
+            "vue" | "svelte" => Self::Component,
+            "jsx" => Self::Jsx,
+            "tsx" => Self::Tsx,
+            _ => return None,
+        })
+    }
+
+    fn html_like(self) -> bool {
+        matches!(self, Self::Html | Self::Component)
+    }
+
+    fn jsx_like(self) -> bool {
+        matches!(self, Self::Jsx | Self::Tsx)
+    }
+
+    fn braces(self) -> bool {
+        !matches!(self, Self::Html | Self::Xml)
+    }
+}
+
+/// What typing `typed` at each of `cursors` (ascending char indices into `chars`, the document before the edit) also
+/// writes. The document is scanned once for all cursors, not once per cursor.
+pub fn completions(chars: &[char], cursors: &[usize], typed: char, flavor: Flavor) -> Vec<Option<Completion>> {
+    let mut prefixes = Prefixes::new(chars, flavor);
+    cursors.iter().map(|&cursor| complete(chars, cursor, typed, flavor, |end| prefixes.scan_to(end))).collect()
+}
+
+fn complete<'a>(chars: &'a [char], cursor: usize, typed: char, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
+    if cursor > chars.len() || cursor > MAX_SCAN {
+        return None;
+    }
+    match typed {
+        '>' => close_after_gt(chars, cursor, flavor, scan_to),
+        '/' => complete_closing(chars, cursor, scan_to),
+        _ => None,
+    }
+}
+
+fn close_after_gt<'a>(chars: &'a [char], cursor: usize, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
+    if cursor > 0 && chars[cursor - 1] == '<' {
+        return fragment(chars, cursor, flavor, scan_to);
+    }
+    let scan = scan_to(cursor);
+    let Mode::Tag(tag) = &scan.mode else { return None };
+    if tag.quote.is_some() || tag.prev == '/' || tag.name_len == 0 || (flavor.jsx_like() && tag.prev == '=') {
+        return None;
+    }
+    let name: String = chars[tag.start + 1..tag.start + 1 + tag.name_len].iter().collect();
+    if flavor.html_like() && is_void(&name) {
+        return None;
+    }
+    if flavor == Flavor::Tsx && is_generic_parameter(&name, &chars[tag.start..cursor]) {
+        return None;
+    }
+    (!tag_continues(chars, cursor, flavor)).then(|| Completion { typed: String::new(), after: format!("</{name}>") })
+}
+
+/// `<>` in JSX: the fragment closes with `</>`. `chars[cursor - 1]` is the `<`.
+fn fragment<'a>(chars: &'a [char], cursor: usize, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
+    if !flavor.jsx_like() {
+        return None;
+    }
+    let scan = scan_to(cursor - 1);
+    let starts_element = match scan.mode {
+        Mode::Text => true,
+        Mode::Code => scan.expression_start(cursor - 1),
+        _ => false,
+    };
+    (starts_element && !tag_continues(chars, cursor, flavor)).then(|| Completion { typed: String::new(), after: "</>".into() })
+}
+
+/// `</` completes the nearest unclosed element: `typed` is its name and the `>`.
+fn complete_closing<'a>(chars: &'a [char], cursor: usize, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
+    if cursor == 0 || chars[cursor - 1] != '<' || chars.get(cursor) == Some(&'>') {
+        return None;
+    }
+    let scan = scan_to(cursor - 1);
+    if !matches!(scan.mode, Mode::Text) {
+        return None;
+    }
+    let Some(Frame::Element { name, .. }) = scan.stack.last() else { return None };
+    Some(Completion { typed: format!("{name}>"), after: String::new() })
+}
+
+fn is_void(name: &str) -> bool {
+    VOID_ELEMENTS.iter().any(|v| v.eq_ignore_ascii_case(name))
+}
+
+/// In TSX `<T>` and `<T extends U>` are generic parameters far more often than elements.
+fn is_generic_parameter(name: &str, tag_text: &[char]) -> bool {
+    let single_capital = name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase());
+    let text: String = tag_text.iter().collect();
+    single_capital || text.split_whitespace().any(|word| word == "extends")
+}
+
+/// Whether the tag goes on after the cursor (`<div| class="a">`): typing `>` there only ends it.
+fn tag_continues(chars: &[char], cursor: usize, flavor: Flavor) -> bool {
+    let end = (cursor + LOOKAHEAD).min(chars.len());
+    let mut prev = cursor.checked_sub(1).map(|k| chars[k]);
+    for &c in &chars[cursor..end] {
+        match c {
+            '<' => return false,
+            '>' if flavor.braces() && prev == Some('=') => {}
+            '>' => return true,
+            _ => {}
+        }
+        prev = Some(c);
+    }
+    false
+}
+
+/// Longest look-ahead of one scan step (`<![CDATA[`): a step that starts this far before an end reads nothing past it.
+const STEP_REACH: usize = 10;
+/// Chars between saved scan states; a cursor resumes from the nearest one before it.
+const CHECKPOINT_STRIDE: usize = 4096;
+
+/// The scan states for ascending ends, from one pass over the document. A state is what scanning `chars[..end]` alone
+/// gives (look-aheads stop at `end`): the shared pass only runs steps that cannot tell the difference, and the rest
+/// of the way to `end` is scanned from a saved state.
+struct Prefixes<'a> {
+    pass: Scanner<'a>,
+    checkpoint: Scanner<'a>,
+}
+
+impl<'a> Prefixes<'a> {
+    fn new(chars: &'a [char], flavor: Flavor) -> Self {
+        let pass = Scanner::new(chars, flavor);
+        Prefixes { checkpoint: pass.clone(), pass }
+    }
+
+    /// The state at `end`; `end` must not be smaller than in the previous call.
+    fn scan_to(&mut self, end: usize) -> Scanner<'a> {
+        while self.pass.i + STEP_REACH <= end {
+            if self.pass.i >= self.checkpoint.i + CHECKPOINT_STRIDE {
+                self.checkpoint = self.pass.clone();
+            }
+            self.pass.step();
+        }
+        let mut scan = self.checkpoint.clone();
+        scan.limit = end;
+        scan.finish();
+        scan
+    }
+}
+
+fn is_name_start(c: char) -> bool {
+    c.is_alphabetic() || matches!(c, '_' | '$')
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '$')
+}
+
+fn is_attribute_char(c: char) -> bool {
+    is_name_char(c) || matches!(c, '@' | '#')
+}
+
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '$')
+}
+
+#[derive(Clone)]
+struct Tag {
+    /// Index of the `<`.
+    start: usize,
+    name_len: usize,
+    in_name: bool,
+    quote: Option<char>,
+    /// The last char of the tag that is not whitespace (`'<'` before any).
+    prev: char,
+    has_attribute: bool,
+    /// Opened inside JavaScript (a JSX expression), not as markup.
+    from_code: bool,
+}
+
+#[derive(Clone)]
+enum Mode {
+    Text,
+    Code,
+    Template,
+    Tag(Tag),
+    Close {
+        name: String,
+        in_name: bool,
+    },
+    Comment,
+    CData,
+    Declaration,
+    /// `<script>` / `<style>` body, up to the closing tag of this (lower case) name.
+    Raw(String),
+    /// The text ended inside a string, comment or regular expression.
+    Opaque,
+}
+
+#[derive(Clone)]
+enum Frame {
+    Element {
+        name: String,
+        from_code: bool,
+    },
+    /// A `{ ... }` expression; `resume` is the mode to return to at its closing brace.
+    Brace {
+        resume: Mode,
+        depth: usize,
+    },
+}
+
+/// The scan state after reading `chars[..limit]`. Scanning stops at `limit` as if the text ended there.
+#[derive(Clone)]
+struct Scanner<'a> {
+    chars: &'a [char],
+    limit: usize,
+    flavor: Flavor,
+    i: usize,
+    mode: Mode,
+    stack: Vec<Frame>,
+}
+
+impl<'a> Scanner<'a> {
+    fn new(chars: &'a [char], flavor: Flavor) -> Self {
+        let mode = if flavor.jsx_like() { Mode::Code } else { Mode::Text };
+        Scanner { chars, limit: chars.len(), flavor, i: 0, mode, stack: Vec::new() }
+    }
+
+    fn finish(&mut self) {
+        while self.i < self.limit {
+            self.step();
+        }
+    }
+
+    fn step(&mut self) {
+        let c = self.chars[self.i];
+        match std::mem::replace(&mut self.mode, Mode::Text) {
+            Mode::Text => self.text(c),
+            Mode::Code => self.code(c),
+            Mode::Template => self.template(c),
+            Mode::Tag(tag) => self.tag(tag, c),
+            Mode::Close { name, in_name } => self.close(name, in_name, c),
+            Mode::Comment => self.until("-->", Mode::Comment),
+            Mode::CData => self.until("]]>", Mode::CData),
+            Mode::Declaration => {
+                self.i += 1;
+                if c != '>' {
+                    self.mode = Mode::Declaration;
+                }
+            }
+            Mode::Raw(name) => self.raw(name, c),
+            Mode::Opaque => self.i += 1,
+        }
+    }
+
+    fn peek(&self, offset: usize) -> Option<char> {
+        (self.i + offset < self.limit).then(|| self.chars[self.i + offset])
+    }
+
+    fn starts(&self, literal: &str) -> bool {
+        literal.chars().enumerate().all(|(k, l)| self.peek(k) == Some(l))
+    }
+
+    /// Skip over a construct that ends at `end`; the mode stays `inside` until then.
+    fn until(&mut self, end: &str, inside: Mode) {
+        if self.starts(end) {
+            self.i += end.chars().count();
+        } else {
+            self.i += 1;
+            self.mode = inside;
+        }
+    }
+
+    fn text(&mut self, c: char) {
+        let next = self.peek(1);
+        let flavor = self.flavor;
+        if c == '{' && flavor.braces() {
+            return self.enter_braces(Mode::Text);
+        }
+        if c != '<' {
+            self.i += 1;
+            return;
+        }
+        match next {
+            Some('!') if !flavor.jsx_like() => {
+                if self.starts("<!--") {
+                    self.i += 4;
+                    self.mode = Mode::Comment;
+                } else if self.starts("<![CDATA[") {
+                    self.i += 9;
+                    self.mode = Mode::CData;
+                } else {
+                    self.i += 2;
+                    self.mode = Mode::Declaration;
+                }
+            }
+            Some('?') if !flavor.jsx_like() => {
+                self.i += 2;
+                self.mode = Mode::Declaration;
+            }
+            Some('/') => {
+                self.i += 2;
+                self.mode = Mode::Close { name: String::new(), in_name: true };
+            }
+            Some('>') if flavor.jsx_like() => self.open_tag(false),
+            Some(n) if is_name_start(n) => self.open_tag(false),
+            _ => self.i += 1,
+        }
+    }
+
+    fn open_tag(&mut self, from_code: bool) {
+        self.mode = Mode::Tag(Tag { start: self.i, name_len: 0, in_name: true, quote: None, prev: '<', has_attribute: false, from_code });
+        self.i += 1;
+    }
+
+    fn enter_braces(&mut self, resume: Mode) {
+        self.stack.push(Frame::Brace { resume, depth: 0 });
+        self.mode = Mode::Code;
+        self.i += 1;
+    }
+
+    fn code(&mut self, c: char) {
+        self.mode = Mode::Code;
+        let next = self.peek(1);
+        match c {
+            '\'' | '"' => self.skip_string(c),
+            '`' => {
+                self.i += 1;
+                self.mode = Mode::Template;
+            }
+            '/' if next == Some('/') => self.skip_line_comment(),
+            '/' if next == Some('*') => self.skip_block_comment(),
+            // Only in JavaScript files: `{/if}` in Svelte is no regular expression.
+            '/' if self.flavor.jsx_like() && self.expression_start(self.i) => self.skip_regex(),
+            '{' => {
+                if let Some(Frame::Brace { depth, .. }) = self.stack.last_mut() {
+                    *depth += 1;
+                }
+                self.i += 1;
+            }
+            '}' => self.close_brace(),
+            '<' if self.flavor.jsx_like() && next.is_some_and(|n| n == '>' || is_name_start(n)) && self.expression_start(self.i) => self.open_tag(true),
+            _ => self.i += 1,
+        }
+    }
+
+    fn close_brace(&mut self) {
+        self.i += 1;
+        match self.stack.last_mut() {
+            Some(Frame::Brace { depth, .. }) if *depth > 0 => *depth -= 1,
+            Some(Frame::Brace { .. }) => {
+                if let Some(Frame::Brace { resume, .. }) = self.stack.pop() {
+                    self.mode = resume;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn template(&mut self, c: char) {
+        self.mode = Mode::Template;
+        match (c, self.peek(1)) {
+            ('\\', _) => self.i += 2,
+            ('`', _) => {
+                self.i += 1;
+                self.mode = Mode::Code;
+            }
+            ('$', Some('{')) => {
+                self.stack.push(Frame::Brace { resume: Mode::Template, depth: 0 });
+                self.mode = Mode::Code;
+                self.i += 2;
+            }
+            _ => self.i += 1,
+        }
+    }
+
+    fn skip_string(&mut self, quote: char) {
+        self.i += 1;
+        while self.i < self.limit {
+            match self.chars[self.i] {
+                '\\' => self.i += 2,
+                '\n' => return,
+                c if c == quote => {
+                    self.i += 1;
+                    return;
+                }
+                _ => self.i += 1,
+            }
+        }
+        self.mode = Mode::Opaque;
+    }
+
+    fn skip_line_comment(&mut self) {
+        while self.i < self.limit && self.chars[self.i] != '\n' {
+            self.i += 1;
+        }
+        if self.i >= self.limit {
+            self.mode = Mode::Opaque;
+        }
+    }
+
+    fn skip_block_comment(&mut self) {
+        self.i += 2;
+        while self.i < self.limit && !self.starts("*/") {
+            self.i += 1;
+        }
+        if self.i >= self.limit {
+            self.mode = Mode::Opaque;
+        } else {
+            self.i += 2;
+        }
+    }
+
+    fn skip_regex(&mut self) {
+        self.i += 1;
+        let mut in_class = false;
+        while self.i < self.limit {
+            match self.chars[self.i] {
+                '\\' => self.i += 2,
+                '\n' => return,
+                '[' => {
+                    in_class = true;
+                    self.i += 1;
+                }
+                ']' => {
+                    in_class = false;
+                    self.i += 1;
+                }
+                '/' if !in_class => {
+                    self.i += 1;
+                    return;
+                }
+                _ => self.i += 1,
+            }
+        }
+        self.mode = Mode::Opaque;
+    }
+
+    /// Whether a `<` or `/` at `index` begins an expression (JSX, a regular expression) rather than being an operator.
+    fn expression_start(&self, index: usize) -> bool {
+        let mut end = index;
+        while end > 0 && self.chars[end - 1].is_whitespace() {
+            end -= 1;
+        }
+        let Some(prev) = end.checked_sub(1).map(|k| self.chars[k]) else { return true };
+        if is_identifier_char(prev) {
+            let start = (0..end).rev().take_while(|&k| is_identifier_char(self.chars[k])).last().unwrap_or(end);
+            let word: String = self.chars[start..end].iter().collect();
+            return EXPRESSION_KEYWORDS.contains(&word.as_str());
+        }
+        match prev {
+            '(' | ',' | '=' | ':' | '?' | '&' | '|' | '!' | '{' | '[' | ';' | '*' | '+' | '-' | '%' | '^' | '~' => true,
+            '>' => end >= 2 && self.chars[end - 2] == '=',
+            _ => false,
+        }
+    }
+
+    /// An invalid tag is not one: its chars are read again as text or code.
+    fn abort(&mut self, tag: &Tag) {
+        self.mode = if tag.from_code { Mode::Code } else { Mode::Text };
+    }
+
+    fn tag(&mut self, mut tag: Tag, c: char) {
+        let jsx = self.flavor.jsx_like();
+        if let Some(quote) = tag.quote {
+            if c == quote {
+                tag.quote = None;
+            }
+            self.i += 1;
+            self.mode = Mode::Tag(tag);
+            return;
+        }
+        if tag.in_name {
+            if is_name_char(c) {
+                tag.name_len += 1;
+                tag.prev = c;
+                self.i += 1;
+                self.mode = Mode::Tag(tag);
+                return;
+            }
+            tag.in_name = false;
+        }
+        match c {
+            c if c.is_whitespace() => {}
+            '>' if jsx && tag.prev == '=' => return self.abort(&tag),
+            '>' => {
+                self.i += 1;
+                return self.finish_open(tag);
+            }
+            '"' | '\'' if jsx && tag.prev != '=' => return self.abort(&tag),
+            '"' | '\'' => {
+                tag.quote = Some(c);
+                tag.prev = c;
+            }
+            '=' if jsx && !(tag.has_attribute && is_attribute_char(tag.prev)) => return self.abort(&tag),
+            '{' if self.flavor.braces() => {
+                tag.prev = '}';
+                tag.has_attribute = true;
+                self.stack.push(Frame::Brace { resume: Mode::Tag(tag), depth: 0 });
+                self.mode = Mode::Code;
+                self.i += 1;
+                return;
+            }
+            '/' if jsx && self.peek(1).is_some_and(|n| n != '>') => return self.abort(&tag),
+            '<' => return self.abort(&tag),
+            c if jsx && (!is_attribute_char(c) && c != '=' && c != '/' || tag.prev == '=') => return self.abort(&tag),
+            c => {
+                tag.has_attribute |= is_attribute_char(c);
+                tag.prev = c;
+            }
+        }
+        self.i += 1;
+        self.mode = Mode::Tag(tag);
+    }
+
+    /// The `>` of an opening tag was read.
+    fn finish_open(&mut self, tag: Tag) {
+        let resume = if tag.from_code { Mode::Code } else { Mode::Text };
+        let name: String = self.chars[tag.start + 1..tag.start + 1 + tag.name_len].iter().collect();
+        let html = self.flavor.html_like();
+        if tag.prev == '/' || (html && is_void(&name)) {
+            self.mode = resume;
+            return;
+        }
+        let raw = html && (name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style"));
+        self.mode = if raw { Mode::Raw(name.to_ascii_lowercase()) } else { Mode::Text };
+        self.stack.push(Frame::Element { name, from_code: tag.from_code });
+    }
+
+    fn raw(&mut self, name: String, c: char) {
+        let closes = c == '<'
+            && self.peek(1) == Some('/')
+            && name.chars().enumerate().all(|(k, n)| self.peek(2 + k).is_some_and(|p| p.eq_ignore_ascii_case(&n)))
+            && !self.peek(2 + name.len()).is_some_and(is_name_char);
+        if closes {
+            self.i += 2;
+            self.mode = Mode::Close { name: String::new(), in_name: true };
+        } else {
+            self.i += 1;
+            self.mode = Mode::Raw(name);
+        }
+    }
+
+    fn close(&mut self, mut name: String, in_name: bool, c: char) {
+        self.i += 1;
+        if c == '>' {
+            return self.pop_element(&name);
+        }
+        let in_name = in_name && is_name_char(c);
+        if in_name {
+            name.push(c);
+        }
+        self.mode = Mode::Close { name, in_name };
+    }
+
+    /// `</name>`: closes the nearest open element of that name inside the current expression; elements opened
+    /// after it are closed with it (HTML leaves some open, like `<li>`).
+    fn pop_element(&mut self, name: &str) {
+        let same = |other: &str| if self.flavor.html_like() { other.eq_ignore_ascii_case(name) } else { other == name };
+        let floor = self.stack.iter().rposition(|f| matches!(f, Frame::Brace { .. })).map_or(0, |k| k + 1);
+        let found = self.stack.iter().rposition(|f| matches!(f, Frame::Element { name: n, .. } if same(n)));
+        self.mode = Mode::Text;
+        if let Some(at) = found.filter(|&at| at >= floor) {
+            if matches!(self.stack[at], Frame::Element { from_code: true, .. }) {
+                self.mode = Mode::Code;
+            }
+            self.stack.truncate(at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn completion(chars: &[char], cursor: usize, typed: char, flavor: Flavor) -> Option<Completion> {
+        completions(chars, &[cursor], typed, flavor).pop().flatten()
+    }
+
+    /// The result of scanning from the document start for every cursor on its own.
+    fn per_cursor(chars: &[char], cursors: &[usize], typed: char, flavor: Flavor) -> Vec<Option<Completion>> {
+        cursors
+            .iter()
+            .map(|&cursor| {
+                complete(chars, cursor, typed, flavor, |end| {
+                    let mut scan = Scanner::new(&chars[..end], flavor);
+                    scan.finish();
+                    scan
+                })
+            })
+            .collect()
+    }
+
+    /// `text` holds the cursor as `|`; the result is the text after typing `typed`, cursor again as `|`,
+    /// or `None` when nothing beyond the typed char is written.
+    fn typing(text: &str, typed: char, flavor: Flavor) -> Option<String> {
+        let (before, after) = text.split_once('|').unwrap();
+        let chars: Vec<char> = format!("{before}{after}").chars().collect();
+        let c = completion(&chars, before.chars().count(), typed, flavor)?;
+        Some(format!("{before}{typed}{}|{}{after}", c.typed, c.after))
+    }
+
+    fn html(text: &str, typed: char) -> Option<String> {
+        typing(text, typed, Flavor::Html)
+    }
+
+    fn tsx(text: &str, typed: char) -> Option<String> {
+        typing(text, typed, Flavor::Tsx)
+    }
+
+    #[test]
+    fn flavors_by_extension() {
+        assert_eq!(Flavor::for_path("/a/b.HTML"), Some(Flavor::Html));
+        assert_eq!(Flavor::for_path("x.svg"), Some(Flavor::Xml));
+        assert_eq!(Flavor::for_path("x.vue"), Some(Flavor::Component));
+        assert_eq!(Flavor::for_path("x.svelte"), Some(Flavor::Component));
+        assert_eq!(Flavor::for_path("x.jsx"), Some(Flavor::Jsx));
+        assert_eq!(Flavor::for_path("x.tsx"), Some(Flavor::Tsx));
+        assert_eq!(Flavor::for_path("x.ts"), None);
+        assert_eq!(Flavor::for_path("Makefile"), None);
+    }
+
+    #[test]
+    fn closing_tag_follows_the_opening_tag() {
+        assert_eq!(html("<div|", '>').as_deref(), Some("<div>|</div>"));
+        assert_eq!(html("<div class=\"a b\" id='x'|", '>').as_deref(), Some("<div class=\"a b\" id='x'>|</div>"));
+        assert_eq!(html("<ul>\n  <li|\n</ul>", '>').as_deref(), Some("<ul>\n  <li>|</li>\n</ul>"));
+        assert_eq!(html("<my-element data-x=1|", '>').as_deref(), Some("<my-element data-x=1>|</my-element>"));
+        // Names keep the case typed; HTML void elements are matched without case.
+        assert_eq!(html("<Section|", '>').as_deref(), Some("<Section>|</Section>"));
+        assert_eq!(typing("<Svg:Rect|", '>', Flavor::Xml).as_deref(), Some("<Svg:Rect>|</Svg:Rect>"));
+    }
+
+    #[test]
+    fn unicode_names_and_content() {
+        assert_eq!(html("<p>şğüöçı İ</p><başlık|", '>').as_deref(), Some("<p>şğüöçı İ</p><başlık>|</başlık>"));
+        assert_eq!(html("<p>😀</p>\n<ürün|", '>').as_deref(), Some("<p>😀</p>\n<ürün>|</ürün>"));
+        assert_eq!(html("<başlık>içerik <|", '/').as_deref(), Some("<başlık>içerik </başlık>|"));
+    }
+
+    #[test]
+    fn crlf_line_breaks_inside_a_tag() {
+        assert_eq!(html("<div\r\n  class=\"a\"\r\n  id=\"b\"|", '>').as_deref(), Some("<div\r\n  class=\"a\"\r\n  id=\"b\">|</div>"));
+        assert_eq!(html("<ul>\r\n  <li>a</li>\r\n  <|", '/').as_deref(), Some("<ul>\r\n  <li>a</li>\r\n  </ul>|"));
+    }
+
+    #[test]
+    fn void_elements_stay_open_in_html_only() {
+        for name in ["br", "img", "input", "meta", "link", "hr", "area", "base", "col", "embed", "source", "track", "wbr", "BR", "Img"] {
+            assert_eq!(html(&format!("<{name}|"), '>'), None, "{name}");
+            assert_eq!(typing(&format!("<{name}|"), '>', Flavor::Component), None, "{name} in a component");
+        }
+        // XML and JSX need an explicit `/>`: `<br>` is an open element there.
+        assert_eq!(typing("<br|", '>', Flavor::Xml).as_deref(), Some("<br>|</br>"));
+        assert_eq!(typing("<br|", '>', Flavor::Jsx).as_deref(), Some("<br>|</br>"));
+        assert_eq!(tsx("<input|", '>').as_deref(), Some("<input>|</input>"));
+    }
+
+    #[test]
+    fn nothing_after_a_self_closing_slash() {
+        assert_eq!(html("<div /|", '>'), None);
+        assert_eq!(html("<div/|", '>'), None);
+        assert_eq!(typing("<circle r=\"4\" /|", '>', Flavor::Xml), None);
+        assert_eq!(tsx("const a = <Icon name=\"x\" /|", '>'), None);
+    }
+
+    #[test]
+    fn nothing_in_comments_strings_attribute_values_or_text() {
+        assert_eq!(html("<!-- <div|", '>'), None);
+        assert_eq!(html("<!-- a --> <p|", '>').as_deref(), Some("<!-- a --> <p>|</p>"));
+        assert_eq!(html("<a title=\"<b|", '>'), None);
+        assert_eq!(html("<a title='x > y' href=\"<i|", '>'), None);
+        assert_eq!(html("<p>1 < 2 and 3 >|", '>'), None);
+        assert_eq!(html("<p>text|", '>'), None);
+        assert_eq!(html("<![CDATA[ <b|", '>'), None);
+        assert_eq!(html("<script>if (a <b|", '>'), None);
+        assert_eq!(html("<style>a <b|", '>'), None);
+        // The script body ends at its own closing tag.
+        assert_eq!(html("<script>var a;</script><p|", '>').as_deref(), Some("<script>var a;</script><p>|</p>"));
+        assert_eq!(html("<SCRIPT>x</SCRIPT ><p|", '>').as_deref(), Some("<SCRIPT>x</SCRIPT ><p>|</p>"));
+        assert_eq!(typing("<?xml version=\"1.0\"?><root|", '>', Flavor::Xml).as_deref(), Some("<?xml version=\"1.0\"?><root>|</root>"));
+        assert_eq!(html("<!DOCTYPE html><html|", '>').as_deref(), Some("<!DOCTYPE html><html>|</html>"));
+    }
+
+    #[test]
+    fn nothing_when_the_tag_goes_on_after_the_cursor() {
+        assert_eq!(html("<div| class=\"x\">", '>'), None);
+        assert_eq!(html("<div|>", '>'), None);
+        assert_eq!(html("<div|\n  class=\"x\"\n>", '>'), None);
+        assert_eq!(html("<div|\n<span>x</span>", '>').as_deref(), Some("<div>|</div>\n<span>x</span>"));
+        // A JavaScript arrow after the cursor is not the end of the tag.
+        assert_eq!(tsx("const a = <div|\nconst f = () => 1", '>').as_deref(), Some("const a = <div>|</div>\nconst f = () => 1"));
+    }
+
+    #[test]
+    fn typing_slash_completes_the_nearest_unclosed_tag() {
+        assert_eq!(html("<div><span>x</span><|", '/').as_deref(), Some("<div><span>x</span></div>|"));
+        assert_eq!(html("<div><p>a<|", '/').as_deref(), Some("<div><p>a</p>|"));
+        assert_eq!(html("<div>\n  <br>\n  <img src=x>\n  <|", '/').as_deref(), Some("<div>\n  <br>\n  <img src=x>\n  </div>|"));
+        assert_eq!(html("<ul><li>a</li><li>b</li><|", '/').as_deref(), Some("<ul><li>a</li><li>b</li></ul>|"));
+        assert_eq!(html("<a><b></b><c/><|", '/').as_deref(), Some("<a><b></b><c/></a>|"));
+        // Nothing open, in a comment, inside a script, before a `>`.
+        assert_eq!(html("<|", '/'), None);
+        assert_eq!(html("<div></div><|", '/'), None);
+        assert_eq!(html("<div><!-- <|", '/'), None);
+        assert_eq!(html("<script><|", '/'), None);
+        assert_eq!(html("<div><|>", '/'), None);
+        assert_eq!(html("<div>a|", '/'), None);
+    }
+
+    #[test]
+    fn closing_tags_match_by_name_when_html_leaves_elements_open() {
+        assert_eq!(html("<ul><li>a<li>b</ul><|", '/'), None);
+        assert_eq!(html("<div><ul><li>a<li>b</ul><|", '/').as_deref(), Some("<div><ul><li>a<li>b</ul></div>|"));
+        assert_eq!(html("<DIV><p>x</div><|", '/'), None);
+        assert_eq!(typing("<A><b>x</B><|", '/', Flavor::Xml).as_deref(), Some("<A><b>x</B></b>|"));
+    }
+
+    #[test]
+    fn components_skip_expressions_in_braces() {
+        let vue = |t: &str, c| typing(t, c, Flavor::Component);
+        assert_eq!(vue("<template><div :a=\"x > 1\" @click=\"() => y\"|", '>').as_deref(), Some("<template><div :a=\"x > 1\" @click=\"() => y\">|</div>"));
+        assert_eq!(vue("<p>{{ a < b }}</p><span|", '>').as_deref(), Some("<p>{{ a < b }}</p><span>|</span>"));
+        assert_eq!(vue("<p>{{ '<b' }}</p><span|", '>').as_deref(), Some("<p>{{ '<b' }}</p><span>|</span>"));
+        assert_eq!(vue("<Counter {count} on:click={() => n++}|", '>').as_deref(), Some("<Counter {count} on:click={() => n++}>|</Counter>"));
+        assert_eq!(
+            vue("<script setup>\nconst a = 1 < 2\n</script>\n<template><b|", '>').as_deref(),
+            Some("<script setup>\nconst a = 1 < 2\n</script>\n<template><b>|</b>")
+        );
+        assert_eq!(vue("{#if a < 1}<p>x</p>{/if}<div><|", '/').as_deref(), Some("{#if a < 1}<p>x</p>{/if}<div></div>|"));
+        assert_eq!(vue("<input|", '>'), None);
+    }
+
+    #[test]
+    fn jsx_elements_close_but_comparisons_and_generics_do_not() {
+        assert_eq!(tsx("function A() {\n  return <div|", '>').as_deref(), Some("function A() {\n  return <div>|</div>"));
+        assert_eq!(tsx("const a = (<Card title=\"x\"|", '>').as_deref(), Some("const a = (<Card title=\"x\">|</Card>"));
+        assert_eq!(tsx("const a = cond && <b|", '>').as_deref(), Some("const a = cond && <b>|</b>"));
+        assert_eq!(tsx("const a = <Foo.Bar x={1}|", '>').as_deref(), Some("const a = <Foo.Bar x={1}>|</Foo.Bar>"));
+        assert_eq!(tsx("<ul>{items.map(i => <li key={i}|", '>').as_deref(), Some("<ul>{items.map(i => <li key={i}>|</li>"));
+        assert_eq!(tsx("<a onClick={() => go()}|", '>').as_deref(), Some("<a onClick={() => go()}>|</a>"));
+        assert_eq!(tsx("<a {...props}|", '>').as_deref(), Some("<a {...props}>|</a>"));
+        // TypeScript.
+        assert_eq!(tsx("const a: Array<string|", '>'), None);
+        assert_eq!(tsx("const a = useState<Item[]|", '>'), None);
+        assert_eq!(tsx("if (a <b|", '>'), None);
+        assert_eq!(tsx("const ok = a < b && c <d|", '>'), None);
+        assert_eq!(tsx("const id = <T,>(x: T) => x;\nconst f = <T|", '>'), None);
+        assert_eq!(tsx("const id = <T extends object|", '>'), None);
+        assert_eq!(tsx("const id = <T,|", '>'), None);
+        assert_eq!(tsx("const a = x <y|", '>'), None);
+        assert_eq!(tsx("type F = <T = any|", '>'), None);
+    }
+
+    #[test]
+    fn jsx_ignores_markers_in_strings_comments_and_templates() {
+        assert_eq!(tsx("// <div|", '>'), None);
+        assert_eq!(tsx("/* <div */ const a = <p|", '>').as_deref(), Some("/* <div */ const a = <p>|</p>"));
+        assert_eq!(tsx("const s = '<div|", '>'), None);
+        assert_eq!(tsx("const s = \"a\" + <b|", '>').as_deref(), Some("const s = \"a\" + <b>|</b>"));
+        assert_eq!(tsx("const s = `<div ${x} <b|", '>'), None);
+        assert_eq!(tsx("const s = `a${<i></i>}`; const t = <u|", '>').as_deref(), Some("const s = `a${<i></i>}`; const t = <u>|</u>"));
+        assert_eq!(tsx("const r = /\"<b/; const a = <p|", '>').as_deref(), Some("const r = /\"<b/; const a = <p>|</p>"));
+        assert_eq!(tsx("<div title=\"<b|", '>'), None);
+        assert_eq!(tsx("<div>{/* <b|", '>'), None);
+        assert_eq!(tsx("<div>text <b|", '>').as_deref(), Some("<div>text <b>|</b>"));
+        assert_eq!(tsx("<div>{a < b ? <i|", '>').as_deref(), Some("<div>{a < b ? <i>|</i>"));
+    }
+
+    #[test]
+    fn jsx_fragments() {
+        assert_eq!(tsx("const a = <|", '>').as_deref(), Some("const a = <>|</>"));
+        assert_eq!(tsx("return (\n  <|\n)", '>').as_deref(), Some("return (\n  <>|</>\n)"));
+        assert_eq!(tsx("<div>\n  <|", '>').as_deref(), Some("<div>\n  <>|</>"));
+        assert_eq!(tsx("<><b>x</b><|", '/').as_deref(), Some("<><b>x</b></>|"));
+        assert_eq!(tsx("const a = <>x</>;\nconst b = <i>y<|", '/').as_deref(), Some("const a = <>x</>;\nconst b = <i>y</i>|"));
+        // Not an element: a comparison, a generic call, plain HTML.
+        assert_eq!(tsx("const a = b <|", '>'), None);
+        assert_eq!(tsx("f<|", '>'), None);
+        assert_eq!(tsx("// <|", '>'), None);
+        assert_eq!(tsx("const s = '<|", '>'), None);
+        assert_eq!(html("<|", '>'), None);
+    }
+
+    #[test]
+    fn jsx_closing_completion_stays_in_markup() {
+        assert_eq!(tsx("<div>{cond && <b>x</b>}<|", '/').as_deref(), Some("<div>{cond && <b>x</b>}</div>|"));
+        assert_eq!(tsx("<div>{items.map(i => <li>{i}</li>)}<|", '/').as_deref(), Some("<div>{items.map(i => <li>{i}</li>)}</div>|"));
+        // `</` inside an expression is not a closing tag.
+        assert_eq!(tsx("<div>{a <|", '/'), None);
+        assert_eq!(tsx("<div>{[1].map(x => { return <|", '/'), None);
+        assert_eq!(tsx("const a = 1 <|", '/'), None);
+        assert_eq!(tsx("<div><|", '/').as_deref(), Some("<div></div>|"));
+        assert_eq!(tsx("<div>\n  <p>ünïcode</p>\n  <|", '/').as_deref(), Some("<div>\n  <p>ünïcode</p>\n  </div>|"));
+    }
+
+    #[test]
+    fn other_characters_and_out_of_range_cursors_complete_nothing() {
+        assert_eq!(html("<div|", ' '), None);
+        assert_eq!(html("<div|", 'a'), None);
+        let chars: Vec<char> = "<div".chars().collect();
+        assert_eq!(completion(&chars, 9, '>', Flavor::Html), None);
+        assert_eq!(completion(&[], 0, '>', Flavor::Html), None);
+        assert_eq!(completion(&[], 0, '/', Flavor::Html), None);
+        let long: Vec<char> = "a".repeat(MAX_SCAN + 10).chars().collect();
+        assert_eq!(completion(&long, MAX_SCAN + 5, '>', Flavor::Html), None);
+    }
+
+    #[test]
+    fn a_long_document_is_scanned_quickly() {
+        let mut text = "<div>\n".repeat(50_000);
+        text.push_str("<span");
+        let chars: Vec<char> = text.chars().collect();
+        let started = std::time::Instant::now();
+        let done = completion(&chars, chars.len(), '>', Flavor::Html).unwrap();
+        assert_eq!(done.after, "</span>");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn one_pass_over_all_cursors_matches_scanning_for_each() {
+        let samples: [(&str, Flavor); 5] = [
+            (
+                "<!DOCTYPE html>\n<html>\n<head><style>a > b {}</style></head>\n<body>\n<!-- <x> -->\n<ul class=\"a > b\">\n<li>şğü</li>\n<br>\n<p>\n</p>\n<script>if (a <b) { x = '</p>' }</script>\n<div>\n</ul>\n</body>\n</html>\n",
+                Flavor::Html,
+            ),
+            ("<?xml version=\"1.0\"?>\n<a>\n<b x=\"1\">\n<![CDATA[ < > ]]>\n<c/>\n</b>\n</a>\n", Flavor::Xml),
+            ("<template>\n<div :a=\"x > 1\">{{ a < b }}</div>\n<p>\n</p>\n</template>\n{#if a < 1}<i>x</i>{/if}\n", Flavor::Component),
+            (
+                "function A() {\n  const r = /<b/; const s = `a${<i></i>}`;\n  return <div>\n    {items.map(i => <li key={i}>{i}</li>)}\n    <>\n    </>\n  </div>;\n}\n",
+                Flavor::Tsx,
+            ),
+            ("const a = <A b={1}>\r\n  <B />\r\n</A>;\r\nconst c = x < y;\r\n", Flavor::Jsx),
+        ];
+        for (text, flavor) in samples {
+            let chars: Vec<char> = text.chars().collect();
+            let all: Vec<usize> = (0..=chars.len()).collect();
+            for typed in ['>', '/'] {
+                assert_eq!(completions(&chars, &all, typed, flavor), per_cursor(&chars, &all, typed, flavor), "{flavor:?} {typed}");
+            }
+        }
+    }
+
+    #[test]
+    fn checkpoints_resume_exactly_across_long_documents() {
+        let mut text = String::new();
+        for k in 0..3_000 {
+            text.push_str(&format!("<div id=\"{k}\">\n  <!-- <x> -->\n  <p>ışık</p>\n"));
+            if k % 7 == 0 {
+                text.push_str("<script>var s = '<';</script>\n");
+            }
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let cursors: Vec<usize> = chars.iter().enumerate().filter(|(_, c)| **c == '<').map(|(k, _)| k + 1).step_by(37).collect();
+        assert!(cursors.len() > 100 && chars.len() > 4 * CHECKPOINT_STRIDE);
+        for typed in ['>', '/'] {
+            assert_eq!(completions(&chars, &cursors, typed, Flavor::Html), per_cursor(&chars, &cursors, typed, Flavor::Html), "{typed}");
+        }
+    }
+
+    #[test]
+    fn several_cursors_in_a_million_chars_stay_within_a_keystroke_budget() {
+        let unit = "<div class=\"row\">\n  <span>x</span>\n</div>\n";
+        let chunk = (MAX_SCAN - 100) / 8 / unit.len();
+        let mut text = String::new();
+        let mut cursors = Vec::new();
+        for _ in 0..8 {
+            text.push_str(&unit.repeat(chunk));
+            text.push_str("<em");
+            cursors.push(text.chars().count());
+            text.push('\n');
+        }
+        let chars: Vec<char> = text.chars().collect();
+        assert!(chars.len() > MAX_SCAN - 1_000 && chars.len() < MAX_SCAN);
+        let started = std::time::Instant::now();
+        let done = completions(&chars, &cursors, '>', Flavor::Html);
+        let elapsed = started.elapsed();
+        assert!(done.iter().all(|c| c.as_ref().is_some_and(|c| c.after == "</em>")), "{done:?}");
+        assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
+    }
+}
