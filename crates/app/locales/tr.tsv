@@ -226,6 +226,7 @@ Editor: Increment Number by 10	Düzenleyici: Sayıyı 10 Artır
 Editor: Decrement Number by 1	Düzenleyici: Sayıyı 1 Azalt
 Editor: Decrement Number by 0.1	Düzenleyici: Sayıyı 0,1 Azalt
 Editor: Decrement Number by 10	Düzenleyici: Sayıyı 10 Azalt
+Editor: Remove Brackets	Düzenleyici: Parantezleri Kaldır
 Editor: Reverse Lines	Düzenleyici: Satırları Ters Çevir
 Editor: Delete Duplicate Lines	Düzenleyici: Yinelenen Satırları Sil
 Editor: Transform to Lowercase	Düzenleyici: Küçük Harfe Dönüştür

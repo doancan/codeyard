@@ -253,6 +253,10 @@ undo step. A number is an optional `-`, digits and optional `.digits`: decimals 
 `1.0`), leading zeros keep the width (`009` becomes `010`), hex (`0x1F`) and exponents (`1e5`) are left alone, and a line
 without a number is not edited.
 
+**Remove brackets.** "Editor: Remove Brackets" (palette; no default shortcut) deletes the nearest pair of `()`, `[]` or `{}`
+around each cursor (the pair next to the cursor if it stands beside a bracket) and keeps what was inside, in one undo step.
+Nothing happens when the cursor is not inside a pair; quotes are not touched.
+
 **Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
 `workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
 `workbench.editor.centeredLayoutWidth` px (400 to 3000, default 900) in the middle of the window, with equal margins on both

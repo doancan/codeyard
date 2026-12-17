@@ -70,3 +70,24 @@ fn increment_keeps_crlf_line_endings(cx: &mut TestAppContext) {
     run(&wb, cx, "Editor: Increment Number by 10");
     assert_eq!(text(&ed, cx), "n 11\r\nn 12\r\n");
 }
+
+#[gpui::test]
+fn remove_brackets_keeps_the_content_for_every_cursor_in_one_undo_step(cx: &mut TestAppContext) {
+    let (wb, ed, cx) = editor(cx, "brackets-multi", "f(a, [b])\r\nçay {şeker}\r\n");
+    // After `a`, after `b` (the nearest pair is the square one), and inside the Turkish word.
+    select(&ed, cx, &[3..3, 7..7, 17..17]);
+    run(&wb, cx, "Editor: Remove Brackets");
+    assert_eq!(text(&ed, cx), "fa, b\r\nçay şeker\r\n");
+    assert_eq!(ed.read_with(cx, |e, _| e.cursors_for_test()).len(), 3, "the cursors stay");
+    wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Editor: Undo", window, cx));
+    assert_eq!(text(&ed, cx), "f(a, [b])\r\nçay {şeker}\r\n");
+}
+
+#[gpui::test]
+fn remove_brackets_outside_any_pair_changes_nothing(cx: &mut TestAppContext) {
+    let (wb, ed, cx) = editor(cx, "brackets-none", "a, b (c)\n");
+    select(&ed, cx, &[1..1]);
+    run(&wb, cx, "Editor: Remove Brackets");
+    assert_eq!(text(&ed, cx), "a, b (c)\n");
+    assert!(!ed.read_with(cx, |e, _| e.history_for_test().0), "no undo step was recorded");
+}

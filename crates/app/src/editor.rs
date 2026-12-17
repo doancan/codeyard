@@ -186,6 +186,7 @@ actions!(
         DecrementNumber,
         DecrementNumberByTenth,
         DecrementNumberByTen,
+        RemoveBrackets,
     ]
 );
 

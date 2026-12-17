@@ -190,6 +190,7 @@ impl Render for EditorView {
                             .on_action(cx.on(Self::decrement_number))
                             .on_action(cx.on(Self::decrement_number_by_tenth))
                             .on_action(cx.on(Self::decrement_number_by_ten))
+                            .on_action(cx.on(Self::remove_brackets))
                             .on_action(cx.on(Self::duplicate_selection))
                             .on_action(cx.on(Self::trim_trailing_whitespace_cmd))
                             .on_action(cx.on(Self::stage_hunk))

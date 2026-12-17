@@ -455,6 +455,14 @@ impl EditorView {
         }
     }
 
+    pub(super) fn remove_brackets(&mut self, _: &RemoveBrackets, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.remove_brackets() {
+            self.after_edit(cx);
+        } else {
+            cx.emit(EditorEvent::Message(t("No enclosing brackets").into()));
+        }
+    }
+
     pub(super) fn add_selection_to_previous_find_match(&mut self, _: &AddSelectionToPreviousFindMatch, _: &mut Window, cx: &mut Context<Self>) {
         if self.buffer.select_previous_occurrence() {
             self.after_move(cx);

@@ -575,6 +575,7 @@ registry! {
     "editor.decrementNumber" => ed::DecrementNumber,
     "editor.decrementNumberByTenth" => ed::DecrementNumberByTenth,
     "editor.decrementNumberByTen" => ed::DecrementNumberByTen,
+    "editor.removeBrackets" => ed::RemoveBrackets,
     "editor.reverseLines" => ed::ReverseLines,
     "editor.deleteDuplicateLines" => ed::DeleteDuplicateLines,
     "editor.nextProblem" => ed::NextProblem,

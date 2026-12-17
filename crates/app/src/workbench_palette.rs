@@ -236,6 +236,7 @@ impl Workbench {
             Command::action("Editor: Decrement Number by 1", editor::DecrementNumber),
             Command::action("Editor: Decrement Number by 0.1", editor::DecrementNumberByTenth),
             Command::action("Editor: Decrement Number by 10", editor::DecrementNumberByTen),
+            Command::action("Editor: Remove Brackets", editor::RemoveBrackets),
             Command::action("Editor: Reverse Lines", editor::ReverseLines),
             Command::action("Editor: Delete Duplicate Lines", editor::DeleteDuplicateLines),
             Command::action("Editor: Transform to Lowercase", editor::TransformToLowercase),

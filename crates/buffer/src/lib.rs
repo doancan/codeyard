@@ -1334,10 +1334,9 @@ impl Buffer {
         self.edit_parts(parts, Place::End, false);
     }
 
-    /// Select the inside of the bracket pair surrounding the cursor (excluding the brackets). If the cursor is adjacent to a bracket,
-    /// that one; otherwise the nearest pair enclosing it. `false` if no pair is found.
-    pub fn select_to_bracket(&mut self) -> bool {
-        let cursor = self.cursor();
+    /// The bracket pair at `cursor`, ordered (opener, closer): if the cursor is adjacent to a bracket, that one; otherwise the
+    /// nearest pair enclosing it.
+    fn bracket_pair_around(&self, cursor: usize) -> Option<(usize, usize)> {
         let pair = self.matching_bracket(cursor).or_else(|| {
             // Enclosing opener: backwards, the first unbalanced opener.
             let mut depth = 0usize;
@@ -1352,11 +1351,32 @@ impl Buffer {
                 }
             }
             None
-        });
-        let Some((a, b)) = pair else { return false };
-        let (lo, hi) = (a.min(b) + 1, a.max(b));
-        self.sels = vec![Sel { cursor: hi, anchor: Some(lo), goal: None }];
+        })?;
+        Some((pair.0.min(pair.1), pair.0.max(pair.1)))
+    }
+
+    /// Select the inside of the bracket pair surrounding the cursor (excluding the brackets). If the cursor is adjacent to a bracket,
+    /// that one; otherwise the nearest pair enclosing it. `false` if no pair is found.
+    pub fn select_to_bracket(&mut self) -> bool {
+        let Some((a, b)) = self.bracket_pair_around(self.cursor()) else { return false };
+        self.sels = vec![Sel { cursor: b, anchor: Some(a + 1), goal: None }];
         self.primary = 0;
+        true
+    }
+
+    /// Delete the bracket pair around each cursor (see `bracket_pair_around`), keeping what is inside, as one undo step.
+    /// `false` (and no edit) if no cursor has a pair.
+    pub fn remove_brackets(&mut self) -> bool {
+        let mut pairs: Vec<(usize, usize)> = self.sels.iter().filter_map(|s| self.bracket_pair_around(s.start())).collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        let mut ends: Vec<usize> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        if ends.is_empty() {
+            return false;
+        }
+        self.apply_edits(ends.into_iter().map(|at| (at..at + 1, String::new())).collect());
         true
     }
 

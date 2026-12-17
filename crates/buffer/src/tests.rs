@@ -927,6 +927,52 @@ fn select_to_bracket_inside_and_enclosing() {
 }
 
 #[test]
+fn remove_brackets_drops_the_enclosing_pair_in_one_undo_step() {
+    let mut b = Buffer::from_str("f(a, [b, c], d)");
+    b.set_cursor(8, false); // inside [ ]: the nearest pair
+    assert!(b.remove_brackets());
+    assert_eq!(b.rope().to_string(), "f(a, b, c, d)");
+    assert_eq!(b.cursor(), 7, "the cursor stays on its text");
+    b.set_cursor(3, false);
+    assert!(b.remove_brackets());
+    assert_eq!(b.rope().to_string(), "fa, b, c, d");
+    assert!(b.undo());
+    assert_eq!(b.rope().to_string(), "f(a, b, c, d)");
+}
+
+#[test]
+fn remove_brackets_handles_many_cursors_nothing_enclosed_and_unicode() {
+    let mut b = Buffer::from_str(
+        "(ç) {ş}
+x",
+    );
+    b.set_cursor(1, false);
+    b.add_cursor_at(5, None);
+    assert!(b.remove_brackets());
+    assert_eq!(
+        b.rope().to_string(),
+        "ç ş
+x"
+    );
+    assert_eq!(b.cursor_count(), 2);
+    assert!(b.undo());
+    assert_eq!(
+        b.rope().to_string(),
+        "(ç) {ş}
+x"
+    );
+    let mut none = Buffer::from_str("a, b");
+    none.set_cursor(2, false);
+    assert!(!none.remove_brackets());
+    assert_eq!(none.rope().to_string(), "a, b");
+    let mut shared = Buffer::from_str("(ab)");
+    shared.set_cursor(2, false);
+    shared.add_cursor_at(3, None);
+    assert!(shared.remove_brackets(), "two cursors in one pair remove it once");
+    assert_eq!(shared.rope().to_string(), "ab");
+}
+
+#[test]
 fn select_previous_occurrence_walks_backwards_and_wraps() {
     let mut b = Buffer::from_str("ab x ab y ab");
     b.set_cursor(11, false);
