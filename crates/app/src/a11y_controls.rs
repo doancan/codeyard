@@ -268,8 +268,7 @@ pub(crate) fn snapshot(window: &Window, cx: &App) -> Vec<ControlSnap> {
 pub(crate) fn append_nodes(controls: &[ControlSnap], nodes: &mut Vec<(NodeId, Node)>) -> Vec<(String, Vec<NodeId>)> {
     let mut groups: Vec<(String, Vec<NodeId>)> = Vec::new();
     let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-    let present: HashSet<NodeId> =
-        if controls.iter().any(|c| c.parent.is_some()) { controls.iter().map(|c| c.id).collect() } else { HashSet::new() };
+    let present: HashSet<NodeId> = if controls.iter().any(|c| c.parent.is_some()) { controls.iter().map(|c| c.id).collect() } else { HashSet::new() };
     for c in controls {
         if let Some(parent) = c.parent.filter(|id| present.contains(id)) {
             children.entry(parent).or_default().push(c.id);

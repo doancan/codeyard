@@ -338,7 +338,6 @@ fn split_reflows_at_narrow_width_and_preserves_keyboard_order(cx: &mut TestAppCo
     assert_eq!(wb.update_in(cx, |wb, window, _| wb.ext_view_focused_for_test(EDITOR, window)).as_deref(), Some("navigate"));
 }
 
-
 #[gpui::test]
 fn code_input_keeps_results_visible_and_reveals_the_caret(cx: &mut TestAppContext) {
     use gpui::{ScrollDelta, ScrollWheelEvent, point, px};

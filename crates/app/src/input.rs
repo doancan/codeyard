@@ -976,12 +976,7 @@ impl Render for TextField {
             .min_w_0()
             .when(!self.multiline, |d| d.h(px(26.)))
             .when(self.multiline && !code, |d| d.min_h(px(26.)).py(px(4.)))
-            .when(code, |d| {
-                d.h(px(CODE_VIEW_HEIGHT))
-                    .font_family(crate::ui::MONO_FONT)
-                    .line_height(px(CODE_LINE_HEIGHT))
-                    .text_color(c(p.text))
-            })
+            .when(code, |d| d.h(px(CODE_VIEW_HEIGHT)).font_family(crate::ui::MONO_FONT).line_height(px(CODE_LINE_HEIGHT)).text_color(c(p.text)))
             .px(px(theme::SPACE[3]))
             .flex()
             .items_center()

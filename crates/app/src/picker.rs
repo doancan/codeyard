@@ -1091,11 +1091,8 @@ impl Render for Picker {
         let entity = cx.entity();
         self.painted.begin(window);
         let focus = self.focus_handle.clone();
-        let max_rows = if self.browser.is_some() {
-            ((f32::from(window.viewport_size().height) - 265.) / ROW_H).floor().clamp(2., 12.) as usize
-        } else {
-            MAX_ROWS
-        };
+        let max_rows =
+            if self.browser.is_some() { ((f32::from(window.viewport_size().height) - 265.) / ROW_H).floor().clamp(2., 12.) as usize } else { MAX_ROWS };
         let rows = self.rows.len().min(max_rows);
         let stacked = self.stacked_details;
         let row_height = if stacked { STACKED_ROW_H } else { ROW_H };
@@ -1138,12 +1135,7 @@ impl Render for Picker {
             .border_1()
             .border_color(c(p.border))
             .rounded(px(theme::radius::LG))
-            .shadow(vec![BoxShadow {
-                color: ca(0x000000, 0.45).into(),
-                offset: point(px(0.), px(6.)),
-                blur_radius: px(20.),
-                spread_radius: px(0.),
-            }])
+            .shadow(vec![BoxShadow { color: ca(0x000000, 0.45).into(), offset: point(px(0.), px(6.)), blur_radius: px(20.), spread_radius: px(0.) }])
             .text_size(px(text::SM.0))
             .when_some(self.query_message.clone().or_else(|| self.message.clone()), |d, m| {
                 d.child(div().px(px(theme::SPACE[2])).text_color(c(p.text)).whitespace_normal().child(m))
@@ -1192,7 +1184,8 @@ impl Render for Picker {
                         )
                         .absolute()
                         .size_full(),
-                    ),)
+                    ),
+            )
             .child(if self.rows.is_empty() {
                 div()
                     .px(px(theme::SPACE[4]))

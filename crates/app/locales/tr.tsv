@@ -4768,7 +4768,6 @@ Not connected: {}	Bağlı değil: {}
 Connection to {0} dropped. Reconnecting… (attempt {1})	{0} bağlantısı koptu. Yeniden bağlanılıyor… ({1}. deneme)
 Disconnected from {}. Reconnect to go on where you left off: files, terminals and ports come back.	{} bağlantısı kesildi. Kaldığınız yerden devam etmek için yeniden bağlanın: dosyalar, terminaller ve portlar geri gelir.
 The folder no longer exists on this computer.	Klasör artık bu bilgisayarda yok.
-# ---- Database Manager shortcuts and copy formats ----
 Don't Ask Again	Bir Daha Sorma
 Git: Toggle Auto Pull	Git: Otomatik Pull'u Aç/Kapat
 Pull Automatically	Otomatik Pull Yap

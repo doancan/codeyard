@@ -138,7 +138,6 @@ fn language_server(cfg: &Path) -> Option<(FakeServer, String)> {
     Some((fake, settings))
 }
 
-
 /// AC1: an extension's hover shows beside the language server's for the same position, under the extension's name;
 /// its completions join the server's in one list, each tagged with the extension.
 #[gpui::test]
