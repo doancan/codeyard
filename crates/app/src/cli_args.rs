@@ -1,6 +1,6 @@
 //! Startup arguments and command-line help.
 
-use crate::{update_restart, workbench};
+use crate::update_restart;
 
 pub(super) struct Args {
     pub(super) path: Option<String>,
@@ -196,7 +196,7 @@ pub(super) fn forward_to_running_app(args: &Args) -> Option<i32> {
     if !opens_in_running_app(args) {
         return None;
     }
-    let socket = workbench::state_path().and_then(|p| p.parent().and_then(cli_open::socket_path))?;
+    let socket = crate::workbench::state_path().and_then(|p| p.parent().and_then(cli_open::socket_path))?;
     let cwd = std::env::current_dir().ok()?;
     let request = OpenRequest { path: cli_open::absolute(args.path.as_deref()?, &cwd), goto: args.goto, wait: args.wait };
     let mut result = cli_open::forward(&socket, &request);
