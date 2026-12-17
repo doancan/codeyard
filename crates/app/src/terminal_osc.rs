@@ -45,7 +45,7 @@ impl Scanner {
     pub fn scan(&mut self, data: &[u8]) -> Vec<(usize, OscEvent)> {
         let mut out = Vec::new();
         // Fast path: nothing in progress and no ESC or BEL that could start or end one.
-        if self.state == State::Ground && memchr(0x1b, data).is_none() {
+        if self.state == State::Ground && memchr::memchr(0x1b, data).is_none() {
             return out;
         }
         for (i, &b) in data.iter().enumerate() {
@@ -139,10 +139,6 @@ fn parse_osc9(rest: &str) -> Option<OscEvent> {
 fn clean(text: &str) -> String {
     let words: Vec<&str> = text.split(|c: char| c.is_control() || c.is_whitespace()).filter(|w| !w.is_empty()).collect();
     words.join(" ").chars().take(MAX_NOTIFY).collect()
-}
-
-fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
-    haystack.iter().position(|b| *b == needle)
 }
 
 /// `file://host/path` (path percent-encoded or not) → an absolute path; `None` for other schemes, relative paths or

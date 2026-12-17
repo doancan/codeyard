@@ -2316,6 +2316,31 @@ fn an_empty_groups_hint_stays_inside_the_narrowest_list(cx: &mut TestAppContext)
     assert!(hint.right() <= header.right(), "{hint:?} past {header:?}");
 }
 
+#[gpui::test]
+fn idle_rail_polls_redraw_only_after_a_project_changes(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (first, other) = (open_window(cx), open_window(cx));
+    cx.run_until_parked();
+    let poll = |cx: &mut TestAppContext| {
+        first.update(cx, |wb, window, cx| wb.rail_tick(window, cx)).unwrap();
+        cx.run_until_parked();
+    };
+    poll(cx);
+    let wb = first.update(cx, |_, _, cx| cx.entity()).unwrap();
+    let redraws = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let count = redraws.clone();
+    cx.update(|cx| cx.observe(&wb, move |_, _| count.set(count.get() + 1)).detach());
+    for _ in 0..60 {
+        poll(cx);
+    }
+    assert_eq!(redraws.get(), 0);
+    other.update(cx, |wb, _, _| wb.remote.wanted_path = Some("/changed".into())).unwrap();
+    poll(cx);
+    assert_eq!(redraws.get(), 1);
+    poll(cx);
+    assert_eq!(redraws.get(), 1);
+}
+
 /// Only a running project's row has the turning sign; an idle one draws nothing that moves (no frame is asked for).
 #[gpui::test]
 fn only_a_running_row_has_the_turning_sign(cx: &mut TestAppContext) {

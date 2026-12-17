@@ -8,6 +8,23 @@ const TURN_BYTES: usize = 256 * 1024;
 /// The least time between two turns while output keeps coming (a little under a 60 Hz frame).
 const FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(12);
 
+/// One draw interval of PTY output. Keep the first chunk's allocation for the common single-read case.
+/// An exit without a code means the host disconnected.
+fn output_turn(first: PtyEvent, next: impl FnMut() -> Option<PtyEvent>) -> (Vec<u8>, Option<Option<i32>>) {
+    let mut output = Vec::new();
+    for event in std::iter::once(first).chain(std::iter::from_fn(next)).take(256) {
+        match event {
+            PtyEvent::Output(data) if output.is_empty() => output = data,
+            PtyEvent::Output(data) => output.extend_from_slice(&data),
+            PtyEvent::Exit(code) => return (output, Some(code)),
+        }
+        if output.len() >= TURN_BYTES {
+            break;
+        }
+    }
+    (output, None)
+}
+
 impl TerminalView {
     /// A new shell on the terminal daemon (`host`), whose token is kept so a restart can take it back.
     pub fn kept(host: Arc<dyn Host>, cwd: Option<String>, launch: Launch, cx: &mut Context<Self>) -> Self {
@@ -117,40 +134,17 @@ impl TerminalView {
             let Some(first) = first else { break };
             let turn = std::time::Instant::now();
             // One turn takes what piled up, up to a byte budget: a flood is parsed in slices with the window drawn in between.
-            let (mut batch, mut bytes) = (Vec::new(), 0usize);
-            let mut next = Some(first);
-            while let Some(ev) = next.take() {
-                bytes += match &ev {
-                    PtyEvent::Output(d) => d.len(),
-                    PtyEvent::Exit(_) => 0,
-                };
-                batch.push(ev);
-                if bytes < TURN_BYTES && batch.len() < 256 {
-                    next = events.try_recv().ok();
-                }
-            }
-            let mut exited = false;
+            let (output, exit) = output_turn(first, || events.try_recv().ok());
             let alive = this
                 .update(cx, |t, cx| {
-                    // The output of the turn is parsed as one piece: the work around parsing (selection, marks, find) runs once.
-                    if bytes > 0 {
+                    if !output.is_empty() {
+                        backlog.consumed(output.len());
                         t.note_output();
+                        t.feed(&output);
                     }
-                    let mut output = Vec::with_capacity(bytes);
-                    for ev in batch {
-                        match ev {
-                            PtyEvent::Output(data) => {
-                                backlog.consumed(data.len());
-                                output.extend_from_slice(&data);
-                            }
-                            PtyEvent::Exit(code) => {
-                                t.feed(&std::mem::take(&mut output));
-                                t.on_exit(code, cx);
-                                exited = true;
-                            }
-                        }
+                    if let Some(code) = exit {
+                        t.on_exit(code, cx);
                     }
-                    t.feed(&output);
                     if backlog.take_dropped() {
                         t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
                     }
@@ -160,7 +154,7 @@ impl TerminalView {
                 })
                 .map(|left| sync_left = left)
                 .is_ok();
-            if !alive || exited {
+            if !alive || exit.is_some() {
                 return;
             }
             // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
@@ -225,5 +219,33 @@ impl TerminalView {
     /// The token to take this terminal back after a restart, when the terminal daemon keeps it.
     pub fn token(&self) -> Option<&crate::terminal_session::SavedPty> {
         self.token.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_turn_reuses_the_first_chunk_and_keeps_the_exit_in_order() {
+        let data = b"one".to_vec();
+        let ptr = data.as_ptr();
+        let (out, exit) = output_turn(PtyEvent::Output(data), || None);
+        assert_eq!(out.as_ptr(), ptr);
+        assert_eq!(exit, None);
+        let mut more = [PtyEvent::Output(b"two".to_vec()), PtyEvent::Exit(Some(7))].into_iter();
+        assert_eq!(output_turn(PtyEvent::Output(out), || more.next()), (b"onetwo".to_vec(), Some(Some(7))));
+        assert_eq!(output_turn(PtyEvent::Exit(None), || None), (vec![], Some(None)));
+    }
+
+    #[test]
+    fn output_turn_leaves_the_next_event_queued_at_either_limit() {
+        for (size, count) in [(1, 256), (TURN_BYTES / 4, 4)] {
+            let mut events = std::iter::repeat_n(PtyEvent::Output(vec![1; size]), count).chain([PtyEvent::Exit(Some(0))]);
+            let (out, exit) = output_turn(events.next().unwrap(), || events.next());
+            assert_eq!(out.len(), size * count);
+            assert_eq!(exit, None);
+            assert_eq!(events.next(), Some(PtyEvent::Exit(Some(0))));
+        }
     }
 }

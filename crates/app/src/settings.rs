@@ -597,6 +597,10 @@ pub fn parse_scoped(user: &str, layers: &[ScopedLayer]) -> Result<(Settings, Vec
     let Some(user_obj) = value.as_object() else {
         return Err(format!("settings.jsonc: {}", crate::i18n::t("expected an object { … } (previous settings kept)")));
     };
+    if layers.is_empty() {
+        let (settings, warnings) = parse_object(user_obj, &[]);
+        return Ok((settings, warnings, Sources::default()));
+    }
     let mut merged = user_obj.clone();
     let mut quiet: Vec<String> = Vec::new();
     let mut sources = Sources::default();

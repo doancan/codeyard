@@ -136,6 +136,8 @@ fn saved_path(path: &str, local: bool) -> String {
 #[derive(Default)]
 struct RailModel {
     projects: Vec<Project>,
+    /// Shared by every group. Rendering a window can also update a row between polls.
+    revision: u64,
     /// Something changed that the projects read do not show yet (`review_soon`, the list opened): the next list drawn reads
     /// every window again.
     stale: bool,
@@ -246,6 +248,7 @@ pub(super) struct RailState {
     pub(super) opened: Opened,
     /// The once-a-second refresh.
     pub(super) tick: Option<gpui::Task<()>>,
+    last_revision: u64,
     /// What a program out of sight said when it called for the person (OSC 9/777), for the banner: never the terminal's text.
     note: Option<(gpui::WeakEntity<TerminalView>, String)>,
     /// The row under the pointer: its right slot shows the close button.
@@ -518,7 +521,11 @@ fn keep_model(mut projects: Vec<Project>, cx: &mut App) {
     let model = cx.default_global::<RailModel>();
     let unread: Vec<Project> = model.projects.iter().filter(|p| open.contains(&p.id) && !projects.iter().any(|q| q.id == p.id)).cloned().collect();
     projects.extend(unread);
-    model.projects = projects;
+    // Window enumeration order is independent of the order shown in the rail.
+    if model.projects.len() != projects.len() || projects.iter().any(|p| !model.projects.contains(p)) {
+        model.projects = projects;
+        model.revision += 1;
+    }
     model.stale = false;
 }
 
@@ -581,9 +588,11 @@ pub(crate) fn remember_open_projects(cx: &mut App) {
     let front = shown_project(cx).and_then(|id| windows.iter().find(|w| w.window_id() == id).copied());
     last.front = front.and_then(|w| w.read_with(cx, |wb, cx| wb.workspace_key(cx)).ok().flatten());
     let Some(first) = windows.first() else { return };
-    let saved = first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).ok().flatten();
     // A saved set of several is kept until this run wrote one; a saved single project (or none) is simply replaced.
-    let may_shrink = cx.try_global::<LastWritten>().is_some_and(|l| l.0.is_some()) || saved.is_none_or(|s| LastProjects::parse(&s).all().count() <= 1);
+    let may_shrink = cx.try_global::<LastWritten>().is_some_and(|l| l.0.is_some()) || {
+        let saved = first.read_with(cx, |wb, _| wb.persist.state.as_ref().and_then(|s| s.get(LAST_KEY))).ok().flatten();
+        saved.is_none_or(|s| LastProjects::parse(&s).all().count() <= 1)
+    };
     let Some(value) = rail_groups::set_to_keep(&last, may_shrink) else { return };
     if cx.try_global::<LastWritten>().and_then(|l| l.0.as_ref()) == Some(&value) {
         return;
@@ -814,8 +823,12 @@ impl Workbench {
             let saved = saved_names(self.projects_path(), false, cx);
             let mut own = self.rail_project(me, cx);
             name_as_saved(&mut own, &saved);
-            if let Some(entry) = cx.default_global::<RailModel>().projects.iter_mut().find(|p| p.id == me) {
+            let model = cx.default_global::<RailModel>();
+            if let Some(entry) = model.projects.iter_mut().find(|p| p.id == me)
+                && *entry != own
+            {
                 *entry = own;
+                model.revision += 1;
             }
         }
         let group = rail_groups::group_of(me, cx);
@@ -1257,8 +1270,7 @@ impl Workbench {
                         if shown_project(cx) == Some(me) {
                             this.rail_tick(window, cx);
                         } else if shown_in_group(rail_groups::group_of(me, cx), cx) == Some(me) {
-                            // The window on screen of another group redraws its own list.
-                            cx.notify();
+                            this.refresh_rail_if_changed(cx);
                         }
                     })
                     .is_ok();
@@ -1267,6 +1279,14 @@ impl Workbench {
                 }
             }
         }));
+    }
+
+    fn refresh_rail_if_changed(&mut self, cx: &mut Context<Self>) {
+        let revision = cx.default_global::<RailModel>().revision;
+        if self.chrome.rail.last_revision != revision {
+            self.chrome.rail.last_revision = revision;
+            cx.notify();
+        }
     }
 
     fn rail_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1286,7 +1306,7 @@ impl Workbench {
         self.announce(&projects, window, cx);
         // Deferred: every project window is read, this one among them.
         cx.defer(remember_open_projects);
-        cx.notify();
+        self.refresh_rail_if_changed(cx);
     }
 
     /// Look at every project now and say what changed (`review_soon`).
@@ -1313,6 +1333,7 @@ impl Workbench {
             }
         }
         let seen = cx.default_global::<Seen>();
+        let badges_changed = seen.1 != by_group;
         seen.1 = by_group;
         #[cfg(all(windows, not(test)))]
         crate::windows_attention::badge(window, needs);
@@ -1336,6 +1357,9 @@ impl Workbench {
             }
         }
         seen.0.retain(|id, _| projects.iter().any(|p| p.id == *id));
+        if badges_changed {
+            cx.default_global::<RailModel>().revision += 1;
+        }
         if bounce {
             #[cfg(windows)]
             super::terminals_glue::request_attention(window);

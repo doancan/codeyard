@@ -11,9 +11,14 @@ publish = false
 embed-resource = "3.0.12"
 sha2 = "0.11.1"
 
-[target.'cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 shell-words = "1.1.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking","json"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+gpui = "=0.2.2"
 
 [dependencies]
 accesskit = "0.25.1"
@@ -22,7 +27,6 @@ buffer = { version = "0.19.0", path = "../buffer" }
 tempfile = "3"
 dirs = "7.0.0"
 futures = { version = "0.3.34", default-features = false, features = ["std", "executor"] }
-gpui = "=0.2.2"
 hayro = "0.10.0"
 host = { version = "0.19.0", path = "../host" }
 # Find/replace: the same matcher as search in files (Turkish i/İ/ı, word, regex).
@@ -48,7 +52,6 @@ ring = { version = "0.17.14", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["std"] }
 # `preserve_order`: converting a file must not reshuffle its keys.
 serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order"] }
-uuid = "1"
 # Data lens: TOML read and write. Same release as the build script of the Windows resource compiler already pulls in.
 toml = { version = "1.1.8", default-features = false, features = ["std", "serde", "parse", "display", "preserve_order"] }
 # Cargo.toml dependency intelligence: the format-preserving editor `cyx` already uses (same lock entry), and Cargo's own
@@ -71,11 +74,9 @@ name = "codeyard"
 path = "src/main.rs"
 
 [dev-dependencies]
-sha2 = "0.11.1"
 # Breaks the state database from outside, to see what the window says when saving fails (the `state` crate uses the same version).
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 accesskit_consumer = "0.39.1"
-agent = { version = "0.19.0", path = "../agent" }
 # The test registry and Sigstore stand-in (`ext_core::testing`).
 ext-core = { version = "0.19.0", path = "../ext-core", features = ["testing"] }
 # A minimal component for code-extension packages (`ext_pkg::testing`).
@@ -96,6 +97,8 @@ raw-window-handle = "0.6"
 
 # macOS: Dock icon (also when run unbundled: cargo run, bare binary).
 [target.'cfg(target_os = "macos")'.dependencies]
+# Native Metal rendering needs neither the X11 nor the Wayland graphics stack.
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSError", "NSString"] }
 # Banners in Notification Center for agent mode (docs/agent-mode.md). Only the parts it uses.

@@ -134,9 +134,12 @@ impl Workbench {
         }
         let kpath = paths.as_ref().map(|(_, k)| k.clone());
         let file = paths.as_ref().and_then(|(s, _)| std::fs::read_to_string(s).ok());
+        let has_user_file = file.is_some();
         // Installed extensions first: every reader below takes its entries from them. Only the user's own file can turn
         // them off (`extensions.enabled`), not a project's.
-        let ext_enabled = file.as_deref().is_none_or(|f| settings::parse_layers(f, &[]).map_or(true, |(s, _)| s.extensions_enabled));
+        // Read both user-only decisions together, before extension schemas and folder overrides are applied.
+        let (ext_enabled, gate_off) =
+            file.as_deref().and_then(|text| settings::parse_layers(text, &[]).ok()).map_or((true, false), |(s, _)| (s.extensions_enabled, !s.workspace_trust));
         let ext_before = crate::ext::schema_entries();
         let ext_problems = crate::ext::reload_with(self.cfg.dir.as_deref(), ext_enabled);
         let ext_schemas_changed = ext_before != crate::ext::schema_entries();
@@ -145,9 +148,8 @@ impl Workbench {
         }
         self.cfg.dirty = false;
         // The user file as extra folders resolve over it: kept from the last reading that parsed (below).
-        let user_text = paths.as_ref().map(|_| file.clone().unwrap_or_else(|| "{}".into()));
+        let user_text = paths.as_ref().map(|_| file.unwrap_or_else(|| "{}".into()));
         // If the user turned the gate off in their own file (even if not applied yet), every folder is trusted.
-        let gate_off = file.as_deref().is_some_and(|f| settings::parse_layers(f, &[]).is_ok_and(|(s, _)| !s.workspace_trust));
         let trusted = gate_off || self.root(cx).is_none_or(|r| self.is_trusted_root(&r, cx));
         // user < workspace file < folder; the workspace file's restricted keys need its own folder to be trusted.
         let mut layers: Vec<settings::ScopedLayer> = Vec::new();
@@ -162,7 +164,7 @@ impl Workbench {
             trusted,
             scope: settings::Scope::Folder,
         }));
-        let (new, mut warnings) = match settings::parse_scoped(file.as_deref().unwrap_or("{}"), &layers) {
+        let (new, mut warnings) = match settings::parse_scoped(user_text.as_deref().unwrap_or("{}"), &layers) {
             Ok((s, w, sources)) => {
                 cx.set_global(sources);
                 self.cfg.user_text = user_text;
@@ -266,7 +268,7 @@ impl Workbench {
         }
         let mut colours_changed = false;
         // Theme: if there is no settings file, the old saved value (state) applies.
-        if file.is_some() && !self.cfg.theme_override && new.theme != self.theme_choice {
+        if has_user_file && !self.cfg.theme_override && new.theme != self.theme_choice {
             self.theme_choice = new.theme.clone();
             let t = self.theme_choice.clone();
             self.apply_theme(&t, window, cx);
