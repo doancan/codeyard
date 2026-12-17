@@ -105,6 +105,13 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 set(key, json!(v.as_str() != Some("never")));
                 true
             }
+            "html.autoClosingTags" => match v.as_bool() {
+                Some(on) => {
+                    set("editor.autoClosingTags", json!(on));
+                    true
+                }
+                None => false,
+            },
             "editor.occurrencesHighlight" => {
                 set("editor.wordHighlight", json!(v.as_bool().unwrap_or(v.as_str() != Some("off"))));
                 true
@@ -531,6 +538,14 @@ mod tests {
         let theme = find_theme_in(&roots, "Windows Fixture").unwrap();
         assert_eq!(theme["colors"]["editor.background"], "#123456");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn converts_the_closing_tag_setting() {
+        let c = convert_settings(r#"{"html.autoClosingTags": false}"#, &[]);
+        assert_eq!(c.settings, vec![("editor.autoClosingTags".to_string(), json!(false))]);
+        let c = convert_settings(r#"{"html.autoClosingTags": "yes"}"#, &[]);
+        assert!(c.settings.is_empty() && c.skipped == 1);
     }
 
     #[test]

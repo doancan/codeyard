@@ -13,6 +13,7 @@
 mod access;
 mod agent_accounts;
 mod agent_limits;
+mod auto_close_tag;
 mod bundled_agents;
 mod cargo_args;
 mod cargo_project;

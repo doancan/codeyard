@@ -1503,6 +1503,123 @@ fn linked_tag_edge_cases(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_tag_is_written_when_an_opening_tag_ends(cx: &mut TestAppContext) {
+    let f = file("autotag", "a.html", b"");
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    cx.simulate_input("<div class=\"a\"");
+    cx.simulate_input(">");
+    assert_eq!(text(&ed, cx), "<div class=\"a\"></div>");
+    // The cursor stays between the tags.
+    cx.simulate_input("x");
+    assert_eq!(text(&ed, cx), "<div class=\"a\">x</div>");
+    // Void elements, self-closing tags, comments and attribute values get nothing.
+    for typed in ["<br", "<img src=\"a.png\" /", "<a title=\"<i", "<!-- <b"] {
+        cx.simulate_keystrokes("end enter");
+        cx.simulate_input(typed);
+        cx.simulate_input(">");
+    }
+    assert_eq!(text(&ed, cx), "<div class=\"a\">x</div>\n<br>\n<img src=\"a.png\" />\n<a title=\"<i>\"\n<!-- <b>");
+}
+
+#[gpui::test]
+fn typing_slash_completes_the_open_tag(cx: &mut TestAppContext) {
+    let f = file("autotag-close", "a.html", "<ul>\n  <li>ürün</li>\n  \n</ul>\n".as_bytes());
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    cx.simulate_keystrokes("down down end");
+    cx.simulate_input("<");
+    cx.simulate_input("/");
+    assert_eq!(text(&ed, cx), "<ul>\n  <li>ürün</li>\n  </ul>\n</ul>\n");
+    // The cursor is behind the completed tag.
+    cx.simulate_input("z");
+    assert_eq!(text(&ed, cx), "<ul>\n  <li>ürün</li>\n  </ul>z\n</ul>\n");
+    // Nothing open: a plain slash.
+    let g = file("autotag-close2", "b.html", b"<p>a</p>");
+    let ed2 = open(&wb, &g, cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("<");
+    cx.simulate_input("/");
+    assert_eq!(text(&ed2, cx), "<p>a</p></");
+}
+
+#[gpui::test]
+fn closing_tag_and_the_typed_char_undo_together(cx: &mut TestAppContext) {
+    let f = file("autotag-undo", "a.html", b"<main>\n\n</main>\n");
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    cx.simulate_keystrokes("down");
+    cx.simulate_input("<p");
+    cx.simulate_input(">");
+    assert_eq!(text(&ed, cx), "<main>\n<p></p>\n</main>\n");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&ed, cx), "<main>\n\n</main>\n");
+    cx.simulate_keystrokes("cmd-shift-z");
+    assert_eq!(text(&ed, cx), "<main>\n<p></p>\n</main>\n");
+}
+
+#[gpui::test]
+fn closing_tags_at_every_cursor(cx: &mut TestAppContext) {
+    let f = file("autotag-multi", "a.xml", "<a\n<başlık\n".as_bytes());
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    cx.simulate_keystrokes("alt-cmd-down end");
+    cx.simulate_input(">");
+    assert_eq!(text(&ed, cx), "<a></a>\n<başlık></başlık>\n");
+    cx.simulate_input("x");
+    assert_eq!(text(&ed, cx), "<a>x</a>\n<başlık>x</başlık>\n");
+}
+
+#[gpui::test]
+fn closing_tags_keep_crlf_documents_intact(cx: &mut TestAppContext) {
+    let f = file("autotag-crlf", "a.html", b"<div>\r\n  <p\r\n    id=\"x\"\r\n</div>\r\n");
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    cx.simulate_keystrokes("down down end");
+    cx.simulate_input(">");
+    assert_eq!(text(&ed, cx), "<div>\r\n  <p\r\n    id=\"x\"></p>\r\n</div>\r\n");
+}
+
+#[gpui::test]
+fn closing_tags_respect_the_setting_and_the_language(cx: &mut TestAppContext) {
+    let f = file("autotag-off", "a.html", b"");
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().auto_close_tags = false);
+    cx.simulate_input("<div");
+    cx.simulate_input(">");
+    cx.simulate_input("<");
+    cx.simulate_input("/");
+    assert_eq!(text(&ed, cx), "<div></");
+    cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().auto_close_tags = true);
+    let g = file("autotag-rs", "a.rs", b"");
+    let ed2 = open(&wb, &g, cx);
+    cx.simulate_input("let a = <b");
+    cx.simulate_input(">");
+    assert_eq!(text(&ed2, cx), "let a = <b>", "not a markup language");
+    // A selection is replaced by the typed char, no tag is written.
+    let h = file("autotag-sel", "b.html", b"<p");
+    let ed3 = open(&wb, &h, cx);
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input(">");
+    assert_eq!(text(&ed3, cx), ">");
+}
+
+#[gpui::test]
+fn closing_tags_in_jsx_only_close_real_elements(cx: &mut TestAppContext) {
+    let f = file("autotag-tsx", "a.tsx", b"");
+    let (wb, cx) = setup(cx);
+    let ed = open(&wb, &f, cx);
+    for typed in ["const a: Array<string", ">", " = ", "[]; const c = a.length <b", ">", ";\nconst id = <T,>(x: T) => x;\nconst v = ("] {
+        cx.simulate_input(typed);
+    }
+    assert_eq!(text(&ed, cx), "const a: Array<string> = []; const c = a.length <b>;\nconst id = <T,>(x: T) => x;\nconst v = ()");
+    cx.simulate_input("<");
+    cx.simulate_input(">");
+    assert!(text(&ed, cx).ends_with("const v = (<></>)"), "{:?}", text(&ed, cx));
+}
+
+#[gpui::test]
 fn emmet_does_not_rewrite_ordinary_code(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx);
     // TSX: member access and console.log stay as they are (Tab writes indent).

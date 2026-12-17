@@ -38,6 +38,7 @@ status bar reports it.
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `editor.autoClosingBrackets` | `true` / `false` | `true` | Insert the closing bracket or quote |
+| `editor.autoClosingTags` | `true` / `false` | `true` | Insert the closing tag when an HTML/XML/JSX tag is opened |
 | `editor.bracketPairColorization` | `true` / `false` | `true` | Color matching brackets by nesting depth |
 | `editor.caseLocale` | `auto`, `tr`, `en` | `auto` | Language of Uppercase / Lowercase / Title Case: auto (Turkish rules when the text has ı İ ş ğ), tr (i ↔ İ, ı ↔ I) or en |
 | `editor.codeLens` | `true` / `false` | `true` | Show code lenses (reference counts, run/debug) above symbols |

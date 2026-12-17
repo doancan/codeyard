@@ -70,6 +70,7 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["auto", "always", "never"]),
     ),
     e("editor.autoClosingBrackets", crate::i18n::tr("Insert the closing bracket or quote"), Kind::Bool),
+    e("editor.autoClosingTags", crate::i18n::tr("Insert the closing tag when an HTML/XML/JSX tag is opened"), Kind::Bool),
     e("editor.wordBasedSuggestions", crate::i18n::tr("Suggest words from the file when there is no language server"), Kind::Bool),
     e("files.autoSave", crate::i18n::tr("Save files automatically"), Kind::Choice(&["off", "afterDelay", "onFocusChange"])),
     e("files.autoSaveDelay", crate::i18n::tr("Delay for afterDelay (ms)"), Kind::Number { min: 100., max: 600_000. }),
@@ -416,6 +417,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "editor.fontLigatures" => json!(s.font_ligatures),
         "diffEditor.renderSideBySide" => json!(!s.diff_inline),
         "editor.autoClosingBrackets" => json!(s.auto_close_brackets),
+        "editor.autoClosingTags" => json!(s.auto_close_tags),
         "editor.wordBasedSuggestions" => json!(s.word_based_suggestions),
         "files.autoSave" => json!(match s.auto_save {
             AutoSave::Off => "off",

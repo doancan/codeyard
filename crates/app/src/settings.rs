@@ -202,6 +202,8 @@ pub struct Settings {
     pub diff_inline: bool,
     /// Auto-close brackets and quotes.
     pub auto_close_brackets: bool,
+    /// Write the closing tag when `>` ends an opening tag, and complete a tag name after `</` (`editor.autoClosingTags`).
+    pub auto_close_tags: bool,
     /// Whether ports opened later over SSH are forwarded automatically.
     pub ports_auto_forward: bool,
     /// Local addresses forwarded ports listen on (`ports.localBind`: this computer only, or every interface).
@@ -409,6 +411,7 @@ impl Default for Settings {
             local_history_exclude: Vec::new(),
             local_history_remote: crate::history::Remote::default(),
             auto_close_brackets: true,
+            auto_close_tags: true,
             format_on_save: false,
             format_on_save_mode: crate::save_format::FormatOnSaveMode::File,
             code_actions_on_save: Vec::new(),
@@ -805,6 +808,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.autoClosingBrackets") {
         s.auto_close_brackets = v;
+    }
+    if let Some(v) = r.bool("editor.autoClosingTags") {
+        s.auto_close_tags = v;
     }
     if let Some(v) = r.string("files.fallbackEncoding").and_then(|n| crate::encoding::Encoding::from_setting(&n)) {
         s.fallback_encoding = v;
@@ -1232,6 +1238,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "ports.localBind",
         "ports.rules",
         "editor.autoClosingBrackets",
+        "editor.autoClosingTags",
         "editor.formatOnSave",
         "editor.formatOnSaveMode",
         "editor.formatOnPaste",

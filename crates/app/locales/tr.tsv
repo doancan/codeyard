@@ -1207,6 +1207,7 @@ Show indent guides	Girinti kılavuzlarını göster
 Format with the language server when saving	Kaydederken dil sunucusuyla biçimlendir
 What a save formats: the whole file, only the lines changed since the last commit (modifications), or those lines when the file is in a repository and the whole file otherwise (modificationsIfAvailable)	Kaydederken neyin biçimlendirileceği: tüm dosya, yalnızca son commit'ten beri değişen satırlar (modifications) ya da dosya bir depodaysa bu satırlar, değilse tüm dosya (modificationsIfAvailable)
 Insert the closing bracket or quote	Kapanış parantezini ya da tırnağını ekle
+Insert the closing tag when an HTML/XML/JSX tag is opened	HTML/XML/JSX etiketi açıldığında kapanış etiketini ekle
 Suggest words from the file when there is no language server	Dil sunucusu yokken dosyadaki sözcükleri öner
 Save files automatically	Dosyaları otomatik kaydet
 Delay for afterDelay (ms)	afterDelay için gecikme (ms)

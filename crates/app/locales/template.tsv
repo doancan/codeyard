@@ -1564,6 +1564,7 @@ Initializing repository…
 Inline	
 Insert a snippet (or type its prefix in the editor and press Tab)	
 Insert the closing bracket or quote	
+Insert the closing tag when an HTML/XML/JSX tag is opened	
 Install	
 Install Language Services	
 Install and Restart	

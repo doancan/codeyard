@@ -22,6 +22,30 @@ impl EditorView {
         }
     }
 
+    /// Typed `>` or `/` in a markup file: per cursor, what also gets written (see `auto_close_tag`). `None` when no
+    /// cursor completes anything, the setting is off or the language is not markup.
+    pub(super) fn closing_tag_text(&self, typed: char, cx: &mut Context<Self>) -> Option<Vec<(String, String)>> {
+        use crate::auto_close_tag::{LOOKAHEAD, MAX_SCAN, completion};
+        if !matches!(typed, '>' | '/') || !cx.global::<Settings>().auto_close_tags {
+            return None;
+        }
+        let flavor = crate::auto_close_tag::Flavor::for_path(&syntax_path(&self.path))?;
+        let selections = self.buffer.selections();
+        let last = selections.iter().map(|r| r.end).max()?;
+        if last > MAX_SCAN {
+            return None;
+        }
+        let chars: Vec<char> = self.buffer.rope().slice(..(last + LOOKAHEAD).min(self.buffer.len_chars())).chars().collect();
+        let extra: Vec<(String, String)> = selections
+            .iter()
+            .map(|r| {
+                let done = if r.is_empty() { completion(&chars, r.start, typed, flavor) } else { None };
+                done.map_or_else(Default::default, |c| (c.typed, c.after))
+            })
+            .collect();
+        extra.iter().any(|(typed, after)| !typed.is_empty() || !after.is_empty()).then_some(extra)
+    }
+
     pub(super) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.delete();
         self.after_edit(cx);

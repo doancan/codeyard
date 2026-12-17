@@ -343,6 +343,13 @@ selection they wrap it); turn off with `"editor.autoClosingBrackets": false`. Lo
 scroll sideways (trackpad or ⇧+wheel). The minimap on the right is on by default
 (`"editor.minimap.enabled": false` hides it); click or drag it to jump.
 
+In HTML, XML, SVG, Vue, Svelte, JSX and TSX files typing the `>` that ends an opening tag writes the closing tag after the cursor
+(`<div>` becomes `<div>|</div>`), and typing `</` completes the nearest tag that is still open. HTML void elements (`<br>`, `<img>`,
+`<input>`…) get no closing tag, nor does a tag ended with `/>`; in XML and JSX `<br>` stays open until you close it. Nothing is
+written in comments, strings, attribute values, `<script>` and `<style>` bodies, or where the `<` is a comparison or a type
+(`a < b`, `Array<string>`, `<T,>(x: T) => x`); in TSX `<T>` and `<T extends U>` count as type parameters. `<>` in JSX gets `</>`. It works at
+every cursor and the closing tag is one undo step with the text you typed. Turn off with `"editor.autoClosingTags": false`.
+
 **Folding** is by indentation (works in every language): hover the gutter for the arrows.
 Folds belong to the view, so groups displaying the same document can fold differently. **Word wrap**
 breaks at spaces at the window edge, or at a column with `"editor.wordWrap": "wordWrapColumn"` / `"bounded"` and `editor.wordWrapColumn`; ↑↓ move by screen row. Sort lines, upper/lower case,

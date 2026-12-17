@@ -624,3 +624,12 @@ fn stopping_the_runtime_on_quit_requires_a_user_preference() {
         assert!(settings.stop_runtime_on_quit);
     }
 }
+
+#[test]
+fn auto_closing_tags_defaults_on_and_can_be_turned_off() {
+    assert!(Settings::default().auto_close_tags);
+    let (s, w) = parse_layers(r#"{ "editor.autoClosingTags": false }"#, &[]).unwrap();
+    assert!(w.is_empty() && !s.auto_close_tags, "{w:?}");
+    let (_, w) = parse_layers(r#"{ "editor.autoClosingTags": "never" }"#, &[]).unwrap();
+    assert_eq!(w.len(), 1, "{w:?}");
+}

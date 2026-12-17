@@ -1603,10 +1603,10 @@ impl EntityInputHandler for EditorView {
                 // Single character: auto-close brackets/quotes (per setting).
                 let mut chars = new_text.chars();
                 match (chars.next(), chars.next()) {
-                    (Some(ch), None) => {
-                        let auto = cx.global::<Settings>().auto_close_brackets;
-                        self.buffer.type_char(ch, auto);
-                    }
+                    (Some(ch), None) => match self.closing_tag_text(ch, cx) {
+                        Some(extra) => self.buffer.type_char_around(ch, &extra),
+                        None => self.buffer.type_char(ch, cx.global::<Settings>().auto_close_brackets),
+                    },
                     _ => self.buffer.insert(new_text),
                 }
                 self.marked = None;
