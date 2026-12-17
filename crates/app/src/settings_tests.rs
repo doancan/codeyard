@@ -665,3 +665,13 @@ fn the_open_tab_limit_is_off_by_default_and_stays_within_its_range() {
         assert_eq!(w.len(), 1, "{value}: {w:?}");
     }
 }
+
+#[test]
+fn highlighting_modified_tabs_is_off_by_default() {
+    let (s, w) = parse_layers("{}", &[]).unwrap();
+    assert!(w.is_empty() && !s.highlight_modified_tabs, "{w:?}");
+    let (s, w) = parse_layers(r#"{ "workbench.editor.highlightModifiedTabs": true }"#, &[]).unwrap();
+    assert!(w.is_empty() && s.highlight_modified_tabs, "{w:?}");
+    let (s, w) = parse_layers(r#"{ "workbench.editor.highlightModifiedTabs": "yes" }"#, &[]).unwrap();
+    assert!(!s.highlight_modified_tabs && w.len() == 1, "{w:?}");
+}

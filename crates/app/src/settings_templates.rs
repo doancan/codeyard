@@ -98,6 +98,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // UI font for the whole window (the editor has its own "editor.fontFamily").
   // "workbench.fontFamily": "Inter",
   "workbench.editor.showTabs": true,
+  // A coloured line on the top edge of a tab with unsaved changes.
+  "workbench.editor.highlightModifiedTabs": false,
   // Keep at most "value" tabs (1-100) in a group: opening another closes the least recently used saved, unpinned tab.
   "workbench.editor.limit.enabled": false,
   "workbench.editor.limit.value": 10,

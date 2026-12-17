@@ -130,3 +130,48 @@ fn check_tab_menu(cx: &mut TestAppContext, pin: bool) {
         assert!(wb.read_with(cx, |wb, _| wb.menu.is_none()));
     }
 }
+
+#[gpui::test]
+fn close_to_the_left_closes_the_saved_unpinned_tabs_before_the_tab(cx: &mut TestAppContext) {
+    let (wb, cx, editors) = opened_tabs(cx, "tab-menu-close-left");
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_tab_menu(0, gpui::point(px(0.), px(0.)), window, cx);
+        let enabled = |wb: &Workbench, label: &str| wb.menu.as_ref().unwrap().menu.read(cx).enabled_for_test(label);
+        assert_eq!(enabled(wb, "Close to the Left"), Some(false), "nothing is left of the first tab");
+        assert_eq!(enabled(wb, "Close to the Right"), Some(true));
+        wb.close_menu_for_test(window, cx);
+        wb.open_tab_menu(2, gpui::point(px(0.), px(0.)), window, cx);
+        wb.select_menu_for_test("Close to the Left", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.editors.clone()), vec![editors[2].clone()]);
+}
+
+#[gpui::test]
+fn close_to_the_left_keeps_pinned_and_unsaved_tabs_and_the_ones_after(cx: &mut TestAppContext) {
+    let (wb, cx, editors) = opened_tabs(cx, "tab-menu-close-left-kept");
+    wb.update(cx, |wb, cx| wb.toggle_pin(0, cx));
+    editors[1].update(cx, |e, cx| e.insert_at_for_test(0, "x", cx));
+    wb.update_in(cx, |wb, window, cx| wb.tab_command(2, "close-left", window, cx));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.editors.clone()), editors, "a pinned tab and a tab with unsaved changes stay");
+    wb.update_in(cx, |wb, window, cx| wb.tab_command(1, "close-left", window, cx));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.editors.len()), 3, "only the pinned tab was to the left");
+}
+
+#[gpui::test]
+fn a_tab_with_unsaved_changes_shows_a_top_line_only_when_the_setting_is_on(cx: &mut TestAppContext) {
+    let (wb, cx, editors) = opened_tabs(cx, "tab-modified-line");
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    let redraw = |cx: &mut VisualTestContext| {
+        wb.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
+    editors[1].update(cx, |e, cx| e.insert_at_for_test(0, "x", cx));
+    redraw(cx);
+    assert!(cx.debug_bounds("tab-modified-line").is_none(), "off by default");
+    cx.update(|_, cx| cx.global_mut::<Settings>().highlight_modified_tabs = true);
+    redraw(cx);
+    assert!(cx.debug_bounds("tab-modified-line").is_some(), "the modified tab has the line");
+}

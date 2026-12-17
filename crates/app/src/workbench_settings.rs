@@ -131,6 +131,7 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("keymap.preset", crate::i18n::tr("Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)"), Kind::Text),
     e("workbench.editor.showTabs", crate::i18n::tr("Show the editor tab bar"), Kind::Bool),
+    e("workbench.editor.highlightModifiedTabs", crate::i18n::tr("Draw a coloured line on the top edge of a tab that has unsaved changes"), Kind::Bool),
     e(
         "workbench.editor.limit.enabled",
         crate::i18n::tr(
@@ -495,6 +496,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
             ext_core::update::AutoUpdate::Install => "install",
         }),
         "workbench.editor.showTabs" => json!(s.show_tabs),
+        "workbench.editor.highlightModifiedTabs" => json!(s.highlight_modified_tabs),
         "workbench.editor.limit.enabled" => json!(s.editor_limit_enabled),
         "workbench.editor.limit.value" => json!(s.editor_limit),
         "workbench.editor.centeredLayout" => json!(s.centered_layout),

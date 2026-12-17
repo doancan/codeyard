@@ -55,6 +55,7 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
             | "files.autoSaveDelay"
             | "search.maxResults"
             | "files.hotExit"
+            | "workbench.editor.highlightModifiedTabs"
             | "workbench.editor.limit.enabled"
             | "workbench.editor.limit.value" => {
                 set(key, v.clone());
@@ -585,6 +586,8 @@ mod tests {
         assert!(c.settings.contains(&("workbench.editor.limit.enabled".to_string(), json!(true))));
         assert!(c.settings.contains(&("workbench.editor.limit.value".to_string(), json!(6))));
         assert_eq!(c.skipped, 0);
+        let c = convert_settings(r#"{"workbench.editor.highlightModifiedTabs": true}"#, &[]);
+        assert_eq!(c.settings, vec![("workbench.editor.highlightModifiedTabs".to_string(), json!(true))]);
     }
 
     #[test]

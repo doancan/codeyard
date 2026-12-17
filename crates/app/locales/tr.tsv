@@ -747,6 +747,7 @@ Add to Favorites	Sık Kullanılanlara Ekle
 Reveal in Finder	Finder'da Göster
 Close	Kapat
 Close Others	Diğerlerini Kapat
+Close to the Left	Soldakileri Kapat
 Close to the Right	Sağdakileri Kapat
 Close Saved	Kaydedilenleri Kapat
 Pin	Sabitle
@@ -1232,6 +1233,7 @@ Show a color swatch next to #rrggbb values	#rrggbb değerlerinin yanında renk �
 File and folder icons	Dosya ve klasör simgeleri
 UI font of the whole window (empty: system font)	Tüm pencerenin arayüz yazı tipi (boş: sistem yazı tipi)
 Show the editor tab bar	Düzenleyici sekme çubuğunu göster
+Draw a coloured line on the top edge of a tab that has unsaved changes	Kaydedilmemiş değişikliği olan sekmenin üst kenarına renkli bir çizgi çiz
 Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)	Bir sekme açmak sınırı aşacaksa en eski kullanılan sekmeyi kapat (kaydedilmemiş değişikliği olan, sabitlenmiş ve öndeki sekme açık kalır)
 Most tabs one editor group keeps while the limit is on	Sınır açıkken bir düzenleyici grubunun tutacağı en çok sekme sayısı
 Show file icons on tabs	Sekmelerde dosya simgelerini göster

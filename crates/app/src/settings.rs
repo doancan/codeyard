@@ -323,6 +323,8 @@ pub struct Settings {
     /// UI font (`workbench.fontFamily`).
     pub ui_font: Option<String>,
     pub show_tabs: bool,
+    /// `workbench.editor.highlightModifiedTabs`: a tab with unsaved changes gets a coloured line on its top edge.
+    pub highlight_modified_tabs: bool,
     /// `workbench.editor.limit.enabled` / `.value`: a group that would hold more tabs than the limit closes its least recently
     /// used saved, unpinned tab that is not in front (`editor_limit`, within `MIN_EDITOR_LIMIT..=MAX_EDITOR_LIMIT`).
     pub editor_limit_enabled: bool,
@@ -519,6 +521,7 @@ impl Default for Settings {
             color_overrides: Vec::new(),
             ui_font: None,
             show_tabs: true,
+            highlight_modified_tabs: false,
             editor_limit_enabled: false,
             editor_limit: DEFAULT_EDITOR_LIMIT,
             centered_layout: false,
@@ -974,6 +977,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("workbench.editor.showTabs") {
         s.show_tabs = v;
     }
+    if let Some(v) = r.bool("workbench.editor.highlightModifiedTabs") {
+        s.highlight_modified_tabs = v;
+    }
     if let Some(v) = r.bool("workbench.editor.limit.enabled") {
         s.editor_limit_enabled = v;
     }
@@ -1321,6 +1327,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "extensions.autoUpdate",
         "extensions.registries",
         "workbench.editor.showTabs",
+        "workbench.editor.highlightModifiedTabs",
         "workbench.editor.limit.enabled",
         "workbench.editor.limit.value",
         "workbench.editor.centeredLayout",

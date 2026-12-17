@@ -436,6 +436,7 @@ Close details
 Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)	
 Close the other program, then try again.	
 Close the terminal?	
+Close to the Left	
 Close to the Right	
 Close window	
 Close without saving	
@@ -996,6 +997,7 @@ Downloads folder unavailable
 Download…	
 Drag projects here	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
+Draw a coloured line on the top edge of a tab that has unsaved changes	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
 Drop	

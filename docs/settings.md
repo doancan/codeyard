@@ -292,6 +292,7 @@ status bar reports it.
 | `workbench.breadcrumbs.enabled` | `true` / `false` | `true` | Show the file path above the editor |
 | `workbench.editor.centeredLayout` | `true` / `false` | `false` | Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead) |
 | `workbench.editor.centeredLayoutWidth` | number 400–3000 | `900` | Width of the centered editor column (px) |
+| `workbench.editor.highlightModifiedTabs` | `true` / `false` | `false` | Draw a coloured line on the top edge of a tab that has unsaved changes |
 | `workbench.editor.limit.enabled` | `true` / `false` | `false` | Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open) |
 | `workbench.editor.limit.value` | number 1–100 | `10` | Most tabs one editor group keeps while the limit is on |
 | `workbench.editor.showTabs` | `true` / `false` | `true` | Show the editor tab bar |

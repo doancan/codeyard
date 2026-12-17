@@ -193,6 +193,7 @@ impl Workbench {
         let cmd = match cmd {
             "pin" => MenuCmd::TogglePin,
             "close-others" => MenuCmd::CloseOthers,
+            "close-left" => MenuCmd::CloseLeft,
             "close-right" => MenuCmd::CloseRight,
             "close-saved" => MenuCmd::CloseSaved,
             _ => MenuCmd::CloseTab,

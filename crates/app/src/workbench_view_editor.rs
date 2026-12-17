@@ -338,9 +338,9 @@ impl Workbench {
                 ),
             )
         };
-        let (tab_icons, close_mode) = {
+        let (tab_icons, close_mode, highlight_modified) = {
             let st = cx.global::<Settings>();
-            (st.tab_icons, st.tab_close.clone())
+            (st.tab_icons, st.tab_close.clone(), st.highlight_modified_tabs)
         };
         div()
             .id(SharedString::from(format!("tabs-{}", key.id)))
@@ -422,6 +422,19 @@ impl Workbench {
                     .text_color(c(if active { p.text } else { p.text_muted }))
                     .when(!active, |d| d.hover(|d| d.bg(c(p.surface_hover))))
                     .when(active, |d| d.bg(c(p.bg)).font_weight(gpui::FontWeight::MEDIUM))
+                    .when(highlight_modified && dirty, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "tab-modified-line".into())
+                                .absolute()
+                                .top_0()
+                                .left(px(theme::radius::MD))
+                                .right(px(theme::radius::MD))
+                                .h(px(2.))
+                                .rounded_b(px(2.))
+                                .bg(c(p.warning)),
+                        )
+                    })
                     .when(tab_icons, |d| d.child(crate::icon_theme::file_icon_el(&ed.name, layout::ICON, p)))
                     .child(
                         div()

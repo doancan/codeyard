@@ -300,6 +300,12 @@ impl ContextMenu {
         self.items.iter().find(|i| i.label == label)?.checked
     }
 
+    /// Whether the item labelled `label` can be chosen (`None`: no such item).
+    #[cfg(test)]
+    pub fn enabled_for_test(&self, label: &str) -> Option<bool> {
+        Some(self.items.iter().find(|i| i.label == label)?.enabled)
+    }
+
     /// Before which item there is a separator line (tests verify the grouping).
     #[cfg(test)]
     pub fn separators(&self) -> Vec<bool> {
