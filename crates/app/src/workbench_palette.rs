@@ -396,6 +396,7 @@ impl Workbench {
             Command::action("JSON: Minify Document", MinifyJson),
             Command::action("Help: Keyboard Shortcuts Reference", ShowShortcutsPage),
             Command::action("Snippets: Insert Snippet…", InsertSnippet),
+            Command::action("Emmet: Wrap with Abbreviation…", WrapWithEmmet),
             Command::action("Preferences: Configure User Snippets", ConfigureSnippets),
             Command::action("Markdown: Open Preview", OpenMarkdownPreview),
             Command::action("File: Compare Active File with Clipboard", CompareWithClipboard),
@@ -1289,6 +1290,7 @@ impl Workbench {
                 let index = *index;
                 self.on_compare_pick(index, window, cx);
             }
+            (OverlayKind::Input { purpose: InputPurpose::EmmetWrap, .. }, PickerEvent::Confirm(Pick::Input)) => self.finish_emmet_wrap(window, cx),
             (OverlayKind::Input { .. }, PickerEvent::Confirm(Pick::Input)) => {
                 let query = ov.picker.read(cx).query();
                 let name = if matches!(&ov.kind, OverlayKind::Input { purpose: InputPurpose::SetRemoteUrl { .. }, .. }) {

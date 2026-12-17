@@ -73,6 +73,8 @@ mod editor_overlay;
 mod editor_title_tests;
 mod editorconfig;
 mod emmet;
+#[cfg(test)]
+mod emmet_wrap_tests;
 mod encoding;
 #[cfg(test)]
 mod error_ui_tests;

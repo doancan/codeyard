@@ -607,6 +607,13 @@ Make it yours:
   Snippet…" lists them. "Preferences: Configure User Snippets" opens
   `~/.config/codeyard/snippets/<language>.json` in the common JSON snippet format (`global.json`
   applies to every file).
+- **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
+  step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
+  it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element
+  (`div>p` puts it in the `p`), or where `$#` stands in a text, attribute, id or class (`a[href=$#]{$#}`). A bare `*`
+  repeats its element once per non-blank line, each holding its own line (`ul>li*`, `ul>li.item$*>a{$#}`). Nesting uses
+  the file's indent unit and line endings stay as they are. An invalid abbreviation is explained in the prompt, which
+  stays open, and the text is not touched. There is no default shortcut: bind `emmet.wrapWithAbbreviation` to one.
 
 ## Source control, Timeline and more
 

@@ -1,5 +1,6 @@
 //! Editor: as you type: completion, signature, snippets and Emmet.
 
+use super::emmet_glue::EmmetSyntax;
 use super::*;
 
 const COMPLETION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -342,12 +343,8 @@ impl EditorView {
             return false;
         }
         let ext = self.path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-        let (css, jsx) = match ext.as_str() {
-            "html" | "htm" | "xhtml" | "vue" | "php" | "svelte" | "xml" => (false, false),
-            "jsx" | "tsx" => (false, true),
-            "css" | "scss" | "less" => (true, false),
-            _ => return false,
-        };
+        let Some(syntax) = EmmetSyntax::of_path(&self.path) else { return false };
+        let (css, jsx) = (syntax == EmmetSyntax::Css, syntax == EmmetSyntax::Jsx);
         let (line, col) = self.buffer.cursor_line_col();
         let chars: Vec<char> = self.buffer.line(line).chars().take(col).collect();
         let (mut start, mut depth) = (chars.len(), 0usize);

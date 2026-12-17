@@ -605,6 +605,7 @@ actions!(
         ToggleFullScreen,
         SelectIconTheme,
         InsertSnippet,
+        WrapWithEmmet,
         ConfigureSnippets,
         SaveThemeAs,
         OpenThemesFolder,

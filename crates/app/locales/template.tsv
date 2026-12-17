@@ -1112,6 +1112,10 @@ Editor: Unfold
 Editor: Unfold All	
 Editor: Unfold Recursively	
 Edits overlap, so the server's answer cannot be trusted. Nothing in this file is changed.	
+Emmet abbreviation (ul>li*: one item per line, $# places the text)	
+Emmet wrapping does not apply to style sheets: it wraps text in tags.	
+Emmet wrapping works in HTML, XML, Vue, Svelte, PHP, JSX and TSX files.	
+Emmet: Wrap with Abbreviation…	
 Empty folder	
 Empty group: ⌘P opens a file here	
 Empty the folder first, or delete its contents too.	
@@ -2063,6 +2067,7 @@ None yet
 None: it only adds data to Codeyard.	
 Not Now	
 Not a file: {}	
+Not a valid Emmet abbreviation.	
 Not activated in this window yet	
 Not breaking on exceptions.	
 Not changed (cancelled): {}	
@@ -3419,6 +3424,7 @@ The repeated string would be too long
 The request failed.	
 The response could not be saved (curl write error).	
 The response is larger than {} and was not downloaded.	
+The result would be too large.	
 The result would not parse in {0} file: {1}|The result would not parse in {0} files: {1}	
 The rewritten commits would end with different files. Nothing was changed.	
 The running terminal will stop. Antigravity will use the selected Google account for its next session.	
@@ -3462,6 +3468,7 @@ The task file is not valid JSON.
 The task file is too large or has too many tasks.	
 The terminal could not move to a new window: {}	
 The test runner stopped without reporting this test. See Test Results for build or runner errors.	
+The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	
 The text is not a patch.	
 The token has no signature.	
 The two sides differ only in whitespace	
@@ -3634,6 +3641,7 @@ Type a name for the profile.
 Type a name from ~/.ssh/config or user@host	
 Type a query and press Enter to search.	
 Type a query. Esc closes the bar.	
+Type an abbreviation	
 Type into terminals	
 Type the command to keep, e.g. claude	
 Type the folder to clone into.	
@@ -3890,6 +3898,7 @@ Workspace: Trust This Folder
 Workspace: {} folder in the Explorer.|Workspace: {} folders in the Explorer.	
 Worktree locked: {}	
 Worktrees	
+Wrap	
 Wrap long lines: at the window edge (on), at a column (wordWrapColumn) or at whichever comes first (bounded)	
 Wrapped lines	
 Write the selected changes; nothing else is touched ({}Enter)	

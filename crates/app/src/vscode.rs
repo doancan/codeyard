@@ -319,6 +319,7 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.action.smartSelect.expand" => "editor.expandSelection",
         "editor.action.smartSelect.shrink" => "editor.shrinkSelection",
         "editor.action.joinLines" => "editor.joinLines",
+        "editor.emmet.action.wrapWithAbbreviation" => "emmet.wrapWithAbbreviation",
         "editor.action.sortLinesAscending" => "editor.sortLinesAscending",
         "editor.action.sortLinesDescending" => "editor.sortLinesDescending",
         "editor.action.transformToUppercase" => "editor.transformToUppercase",

@@ -4915,3 +4915,12 @@ View: Toggle Centered Layout	Görünüm: Ortalanmış Düzeni Aç/Kapat
 Centered Layout	Ortalanmış Düzen
 Center the editor with side margins while a window shows one editor group (View: Toggle Centered Layout changes it per window)	Bir pencere tek düzenleyici grubu gösterirken düzenleyiciyi yan boşluklarla ortala (Görünüm: Ortalanmış Düzeni Aç/Kapat bunu pencere başına değiştirir)
 Width of the centered editor column (px)	Ortalanmış düzenleyici sütununun genişliği (px)
+Emmet: Wrap with Abbreviation…	Emmet: Kısaltmayla Sar…
+Wrap	Sar
+Emmet abbreviation (ul>li*: one item per line, $# places the text)	Emmet kısaltması (ul>li*: her satır için bir öğe, $# metnin yerini belirler)
+Emmet wrapping does not apply to style sheets: it wraps text in tags.	Emmet ile sarma stil sayfalarında geçerli değildir: metni etiketlerle sarar.
+Emmet wrapping works in HTML, XML, Vue, Svelte, PHP, JSX and TSX files.	Emmet ile sarma HTML, XML, Vue, Svelte, PHP, JSX ve TSX dosyalarında çalışır.
+Type an abbreviation	Bir kısaltma yazın
+Not a valid Emmet abbreviation.	Geçerli bir Emmet kısaltması değil.
+The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	Metnin gidecek yeri yok: son öğe metin alamaz (img, br…). Yerini $# ile belirleyin.
+The result would be too large.	Sonuç çok büyük olurdu.

@@ -11,22 +11,106 @@ pub fn expand_html(abbr: &str, jsx: bool) -> Option<String> {
         return Some("<!DOCTYPE html>\n<html lang=\"${1:en}\">\n<head>\n\t<meta charset=\"UTF-8\">\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\t<title>${2:Document}</title>\n</head>\n<body>\n\t$0\n</body>\n</html>".into());
     }
     let chars: Vec<char> = abbr.chars().collect();
-    let mut p = Parser { c: &chars, i: 0, depth: 0, budget: MAX_NODES };
+    let mut p = Parser { c: &chars, i: 0, depth: 0, budget: MAX_NODES, exhausted: false, lines: None };
     let (nodes, _) = p.level(None)?;
     if p.i != chars.len() || nodes.is_empty() {
         return None;
     }
-    let mut r = Renderer { stops: 0, jsx };
+    let mut r = Renderer { stops: 0, jsx, indent: "\t".into(), wrap: None, misplaced: false, inserted: 0, layout: 0 };
     let mut out = String::new();
     for (k, n) in nodes.iter().enumerate() {
         if k > 0 {
             out.push('\n');
         }
-        r.render(n, 0, 1, None, &mut out);
+        r.render(n, 0, None, None, &mut out);
     }
     // With no placeholders at all, the cursor goes to the end.
     out.push_str("$0");
     (out.len() <= MAX_OUTPUT).then_some(out)
+}
+
+/// Why an abbreviation cannot wrap the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrapError {
+    /// Not a valid abbreviation.
+    Invalid,
+    /// The element chosen for the text cannot hold it (a void tag such as `img`).
+    NoPlace,
+    /// The result would exceed the output limit.
+    TooLarge,
+}
+
+/// How many times the wrapped text may appear in the output (a `$#` in every node of a multiplied group).
+const MAX_CONTENT_REPEAT: usize = 64;
+
+/// Wraps `content` (lines separated by `\n`) with the abbreviation and returns plain text, nested with `indent`.
+/// The text goes where `$#` stands in a text, attribute, id or class; without one, inside the deepest last element.
+/// A bare `*` (`ul>li*`) repeats its element once per non-blank line, each copy holding its own line.
+pub fn wrap_html(abbr: &str, content: &str, jsx: bool, indent: &str) -> Result<String, WrapError> {
+    let abbr = abbr.trim();
+    if abbr.is_empty() {
+        return Err(WrapError::Invalid);
+    }
+    let mut whole: Vec<String> = content.lines().map(str::to_string).collect();
+    while whole.last().is_some_and(|l| l.trim().is_empty()) {
+        whole.pop();
+    }
+    let mut per_line: Vec<String> = content.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
+    if per_line.is_empty() {
+        per_line.push(String::new());
+    }
+    let chars: Vec<char> = abbr.chars().collect();
+    let mut p = Parser { c: &chars, i: 0, depth: 0, budget: MAX_NODES, exhausted: false, lines: Some(per_line.len()) };
+    let parsed = p.level(None);
+    if p.exhausted {
+        return Err(WrapError::TooLarge);
+    }
+    let (mut nodes, _) = parsed.ok_or(WrapError::Invalid)?;
+    if p.i != chars.len() || nodes.is_empty() {
+        return Err(WrapError::Invalid);
+    }
+    if !nodes.iter().any(has_marker) {
+        mark_target(&mut nodes);
+    }
+    let mut r = Renderer { stops: 0, jsx, indent: indent.into(), wrap: Some(Wrapped { whole, per_line }), misplaced: false, inserted: 0, layout: 0 };
+    let mut out = String::new();
+    for (k, n) in nodes.iter().enumerate() {
+        if k > 0 {
+            out.push('\n');
+        }
+        r.render(n, 0, None, None, &mut out);
+    }
+    if r.misplaced {
+        return Err(WrapError::NoPlace);
+    }
+    let overhead = out.len().saturating_sub(r.inserted + r.layout);
+    if overhead > MAX_OUTPUT || r.inserted > content.len().max(1).saturating_mul(MAX_CONTENT_REPEAT) {
+        return Err(WrapError::TooLarge);
+    }
+    Ok(out)
+}
+
+/// Whether the node (or one below it) says where the wrapped text goes with `$#`.
+fn has_marker(n: &Node) -> bool {
+    let marked = |s: &String| s.contains("$#");
+    n.text.iter().any(marked)
+        || n.id.iter().any(marked)
+        || n.classes.iter().any(marked)
+        || n.attrs.iter().any(|(k, v)| k.contains("$#") || v.iter().any(marked))
+        || n.children.iter().any(has_marker)
+}
+
+/// Marks the deepest last element, or every copy of a trailing group made by a bare `*`.
+fn mark_target(nodes: &mut [Node]) {
+    let Some(last) = nodes.len().checked_sub(1) else { return };
+    let first = if nodes[last].line.is_some() { nodes.iter().rposition(|n| n.line.is_none()).map_or(0, |p| p + 1) } else { last };
+    for n in &mut nodes[first..] {
+        if n.children.is_empty() {
+            n.target = true;
+        } else {
+            mark_target(&mut n.children);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,6 +123,10 @@ struct Node {
     children: Vec<Node>,
     /// Index (1-based) and total of this copy of the `*n` multiplier; `$` is counted accordingly.
     index: Option<(usize, usize)>,
+    /// Wrap only: the copy made by a bare `*` takes this line of the wrapped text.
+    line: Option<usize>,
+    /// Wrap only: the content goes inside this element (the deepest, last one).
+    target: bool,
 }
 
 struct Parser<'a> {
@@ -47,6 +135,10 @@ struct Parser<'a> {
     depth: usize,
     /// Maximum number of nodes that can be produced (multiplier and child copies count towards this).
     budget: usize,
+    /// The budget ran out (as opposed to a syntax error).
+    exhausted: bool,
+    /// Wrap only: number of lines a bare `*` repeats for (`ul>li*`). `None`: a bare `*` is invalid.
+    lines: Option<usize>,
 }
 
 /// Node limit and output limit for what an abbreviation may produce (memory/CPU protection).
@@ -129,6 +221,20 @@ pub fn is_known_tag(name: &str) -> bool {
 }
 
 impl Parser<'_> {
+    /// Takes `cost` nodes from the budget; `None` (or an overflowed cost) when they do not fit.
+    fn spend(&mut self, cost: Option<usize>) -> Option<()> {
+        match cost.and_then(|c| self.budget.checked_sub(c)) {
+            Some(left) => {
+                self.budget = left;
+                Some(())
+            }
+            None => {
+                self.exhausted = true;
+                None
+            }
+        }
+    }
+
     fn peek(&self) -> Option<char> {
         self.c.get(self.i).copied()
     }
@@ -157,8 +263,8 @@ impl Parser<'_> {
                 Some('>') => {
                     self.i += 1;
                     let (kids, up) = self.level(close)?;
-                    let cost = kids.iter().map(count).sum::<usize>().checked_mul(nodes.len() - start)?;
-                    self.budget = self.budget.checked_sub(cost)?;
+                    let cost = kids.iter().map(count).sum::<usize>().checked_mul(nodes.len() - start);
+                    self.spend(cost)?;
                     for node in &mut nodes[start..] {
                         node.children.extend(kids.clone());
                     }
@@ -207,14 +313,19 @@ impl Parser<'_> {
             while self.peek().is_some_and(|c| c.is_ascii_digit()) {
                 self.i += 1;
             }
-            let n: usize = self.c[start..self.i].iter().collect::<String>().parse().ok().filter(|n| (1..=200).contains(n))?;
-            let cost = base.iter().map(count).sum::<usize>().checked_mul(n)?;
-            self.budget = self.budget.checked_sub(cost)?;
+            let bare = self.i == start;
+            let n: usize = match self.lines.filter(|_| bare) {
+                Some(lines) => lines,
+                None => self.c[start..self.i].iter().collect::<String>().parse().ok().filter(|n| (1..=200).contains(n))?,
+            };
+            let cost = base.iter().map(count).sum::<usize>().checked_mul(n);
+            self.spend(cost)?;
             let copy = base.clone();
             base = Vec::new();
             for k in 1..=n {
                 for mut node in copy.clone() {
                     node.index = Some((k, n));
+                    node.line = self.lines.filter(|_| bare).map(|_| k - 1);
                     base.push(node);
                 }
             }
@@ -231,7 +342,7 @@ impl Parser<'_> {
     }
 
     fn element(&mut self) -> Option<Node> {
-        self.budget = self.budget.checked_sub(1)?;
+        self.spend(Some(1))?;
         let mut n = Node::default();
         let w = self.word();
         if !w.is_empty() {
@@ -350,6 +461,22 @@ const INLINE: [&str; 25] = [
 struct Renderer {
     stops: usize,
     jsx: bool,
+    /// One nesting level: a tab in snippets, the file's indent unit when wrapping.
+    indent: String,
+    /// `Some` when wrapping: the output is plain text (no tab stops, no snippet escapes).
+    wrap: Option<Wrapped>,
+    /// Wrap only: the element chosen for the content cannot hold it (a void tag).
+    misplaced: bool,
+    /// Wrap only: bytes of content written, for the output limit.
+    inserted: usize,
+    /// Wrap only: bytes of line breaks and indentation placed around the content lines (not counted as template output).
+    layout: usize,
+}
+
+/// The text being wrapped: all of it, and one entry per non-blank line for a bare `*`.
+struct Wrapped {
+    whole: Vec<String>,
+    per_line: Vec<String>,
 }
 
 fn escape(s: &str) -> String {
@@ -387,12 +514,51 @@ fn number(s: &str, idx: Option<(usize, usize)>) -> String {
 
 impl Renderer {
     fn stop(&mut self) -> String {
+        if self.wrap.is_some() {
+            return String::new();
+        }
         self.stops += 1;
         format!("${}", self.stops)
     }
 
-    fn render(&mut self, n: &Node, level: usize, _count: usize, parent: Option<&str>, out: &mut String) {
+    fn esc(&self, s: &str) -> String {
+        if self.wrap.is_some() { s.to_string() } else { escape(s) }
+    }
+
+    fn attr(&self, k: &str, v: &str) -> String {
+        format!(" {}=\"{}\"", self.esc(k), self.esc(v))
+    }
+
+    /// The wrapped text a node receives: its own line inside a bare `*`, otherwise all of it.
+    fn content(&self, line: Option<usize>) -> &[String] {
+        match (&self.wrap, line) {
+            (Some(w), Some(k)) => w.per_line.get(k..=k).unwrap_or_default(),
+            (Some(w), None) => &w.whole,
+            (None, _) => &[],
+        }
+    }
+
+    /// A field's value with `$` numbered and, when wrapping, `$#` replaced by the content; not yet escaped.
+    fn fill(&mut self, s: &str, idx: Option<(usize, usize)>, line: Option<usize>) -> String {
+        if self.wrap.is_none() || !s.contains("$#") {
+            return number(s, idx);
+        }
+        let content = self.content(line).join("\n");
+        self.inserted += content.len() * s.matches("$#").count();
+        s.split("$#").map(|piece| number(piece, idx)).collect::<Vec<_>>().join(&content)
+    }
+
+    fn render(&mut self, n: &Node, level: usize, inherited_line: Option<usize>, parent: Option<&str>, out: &mut String) {
         let idx = n.index;
+        let line = n.line.or(inherited_line);
+        // `{text}` alone is plain text, not an element.
+        if n.name.is_none() && n.id.is_none() && n.classes.is_empty() && n.attrs.is_empty() && n.children.is_empty() && n.text.is_some() {
+            self.misplaced |= n.target;
+            let value = self.fill(n.text.as_deref().unwrap_or_default(), idx, line);
+            out.push_str(&self.indent.repeat(level));
+            out.push_str(&self.esc(&value));
+            return;
+        }
         let name = match &n.name {
             Some(w) => number(w, idx),
             None => match parent {
@@ -404,22 +570,28 @@ impl Renderer {
                 _ => "div".into(),
             },
         };
-        let attr = |k: &str, v: &str| format!(" {}=\"{}\"", escape(k), escape(v));
-        let name = escape(&name);
+        let name = self.esc(&name);
         let mut open = format!("<{name}");
         if let Some(id) = &n.id {
-            open.push_str(&attr("id", &number(id, idx)));
+            let value = self.fill(id, idx, line);
+            open.push_str(&self.attr("id", &value));
         }
         if !n.classes.is_empty() {
-            let classes: Vec<String> = n.classes.iter().map(|c| number(c, idx)).collect();
-            open.push_str(&attr(if self.jsx { "className" } else { "class" }, &classes.join(" ")));
+            let classes: Vec<String> = n.classes.iter().map(|c| self.fill(c, idx, line)).collect();
+            open.push_str(&self.attr(if self.jsx { "className" } else { "class" }, &classes.join(" ")));
         }
         let mut given: Vec<&str> = Vec::new();
         for (k, v) in &n.attrs {
             given.push(k);
             match v {
-                Some(v) => open.push_str(&attr(k, &number(v, idx))),
-                None => open.push_str(&format!(" {}=\"{}\"", escape(k), self.stop())),
+                Some(v) => {
+                    let value = self.fill(v, idx, line);
+                    open.push_str(&self.attr(k, &value));
+                }
+                None => {
+                    let stop = self.stop();
+                    open.push_str(&self.attr(k, &stop));
+                }
             }
         }
         // Default attributes of the tag (empty placeholder if the user gave none).
@@ -443,9 +615,13 @@ impl Renderer {
             }
         }
         open.push('>');
-        let pad = "\t".repeat(level);
-        let text = n.text.as_deref().map(|t| escape(&number(t, idx)));
+        let pad = self.indent.repeat(level);
+        let text = n.text.as_deref().map(|t| {
+            let value = self.fill(t, idx, line);
+            self.esc(&value)
+        });
         if VOID.contains(&name.as_str()) {
+            self.misplaced |= n.target;
             out.push_str(&pad);
             out.push_str(&open);
             return;
@@ -453,24 +629,41 @@ impl Renderer {
         let close = format!("</{name}>");
         out.push_str(&pad);
         if n.children.is_empty() {
+            let lines: Vec<String> = if n.target { self.content(line).to_vec() } else { Vec::new() };
+            self.inserted += lines.iter().map(String::len).sum::<usize>();
             out.push_str(&open);
-            match text {
-                Some(t) => out.push_str(&t),
-                None => out.push_str(&self.stop()),
+            let has_text = text.is_some();
+            out.push_str(&text.unwrap_or_default());
+            match lines.as_slice() {
+                [] if !has_text => out.push_str(&self.stop()),
+                [] => {}
+                [only] => out.push_str(only),
+                many => {
+                    let inner = self.indent.repeat(level + 1);
+                    for l in many.iter() {
+                        out.push('\n');
+                        self.layout += 1;
+                        if !l.is_empty() {
+                            out.push_str(&inner);
+                            out.push_str(l);
+                            self.layout += inner.len();
+                        }
+                    }
+                    out.push('\n');
+                    out.push_str(&pad);
+                }
             }
             out.push_str(&close);
             return;
         }
-        // With children: only inline children fit on a single line; otherwise they go on subsequent lines.
-        let inline_only = n.children.iter().all(|c| c.children.is_empty() && c.name.as_deref().is_some_and(|x| INLINE.contains(&x)) && text.is_none());
+        // With children: they go on subsequent lines.
         out.push_str(&open);
         if let Some(t) = &text {
             out.push_str(t);
         }
-        let _ = inline_only;
         for child in &n.children {
             out.push('\n');
-            self.render(child, level + 1, 1, Some(&name), out);
+            self.render(child, level + 1, line, Some(&name), out);
         }
         out.push('\n');
         out.push_str(&pad);
@@ -670,6 +863,7 @@ mod tests {
             }
             let _ = expand_html(&s, false);
             let _ = expand_css(&s);
+            let _ = wrap_html(&s, "x\ny", false, "\t");
         }
     }
 
@@ -694,5 +888,86 @@ mod tests {
     fn names_are_escaped_and_known_tags_listed() {
         assert!(!expand_html("x[a$b=1]", false).unwrap().contains("a$b"), "$ in an attribute name is escaped");
         assert!(is_known_tag("div") && !is_known_tag("this") && !is_known_tag("console") && !is_known_tag("props"));
+    }
+    fn wrap(abbr: &str, content: &str) -> Result<String, WrapError> {
+        wrap_html(abbr, content, false, "  ")
+    }
+
+    #[test]
+    fn wrap_puts_the_text_in_the_deepest_last_element() {
+        assert_eq!(wrap("div", "hi").unwrap(), "<div>hi</div>");
+        assert_eq!(wrap("div>p", "hi").unwrap(), "<div>\n  <p>hi</p>\n</div>");
+        assert_eq!(wrap("h1+p.note", "hi").unwrap(), "<h1></h1>\n<p class=\"note\">hi</p>");
+        assert_eq!(wrap("a", "x").unwrap(), "<a href=\"\">x</a>");
+        assert_eq!(wrap("p{Note: }", "x").unwrap(), "<p>Note: x</p>");
+        assert_eq!(wrap("div>{hi}", "x"), Err(WrapError::NoPlace));
+    }
+
+    #[test]
+    fn wrap_places_the_text_at_the_marker() {
+        assert_eq!(wrap("a[href=$#]{$#}", "https://x.y").unwrap(), "<a href=\"https://x.y\">https://x.y</a>");
+        assert_eq!(wrap("div>p{$#}+p.last", "hi").unwrap(), "<div>\n  <p>hi</p>\n  <p class=\"last\"></p>\n</div>");
+        assert_eq!(wrap("p[title=$#]", "a").unwrap(), "<p title=\"a\"></p>");
+        assert_eq!(
+            wrap("ul>li[title=$#]*>{$#}+img[alt=$#]", "a\nb").unwrap(),
+            "<ul>\n  <li title=\"a\">\n    a\n    <img alt=\"a\" src=\"\">\n  </li>\n  <li title=\"b\">\n    b\n    <img alt=\"b\" src=\"\">\n  </li>\n</ul>"
+        );
+    }
+
+    #[test]
+    fn wrap_keeps_text_literal() {
+        assert_eq!(wrap("p", "a $1 ${2:x} \\ }").unwrap(), "<p>a $1 ${2:x} \\ }</p>");
+        assert_eq!(wrap("p.c$*2>b", "$#").unwrap(), "<p class=\"c1\">\n  <b></b>\n</p>\n<p class=\"c2\">\n  <b>$#</b>\n</p>");
+    }
+
+    #[test]
+    fn wrap_lays_out_many_lines_inside_the_element() {
+        assert_eq!(wrap("div", "a\n\n  b\n\n").unwrap(), "<div>\n  a\n\n    b\n</div>");
+        assert_eq!(wrap("ul>li", "a\nb").unwrap(), "<ul>\n  <li>\n    a\n    b\n  </li>\n</ul>");
+    }
+
+    #[test]
+    fn wrap_repeats_for_each_line_on_a_bare_star() {
+        assert_eq!(wrap("ul>li*", "a\n  \nb\r\nc").unwrap(), "<ul>\n  <li>a</li>\n  <li>b</li>\n  <li>c</li>\n</ul>");
+        assert_eq!(
+            wrap("ul>li.item$*>a[href=#$#]{$#}", "x\ny").unwrap(),
+            "<ul>\n  <li class=\"item1\">\n    <a href=\"#x\">x</a>\n  </li>\n  <li class=\"item2\">\n    <a href=\"#y\">y</a>\n  </li>\n</ul>"
+        );
+        assert_eq!(wrap("li*", "").unwrap(), "<li></li>");
+        // An explicit count is not a per-line repeat: the text goes in the last copy only.
+        assert_eq!(wrap("li*2", "a").unwrap(), "<li></li>\n<li>a</li>");
+    }
+
+    #[test]
+    fn wrap_handles_unicode() {
+        assert_eq!(wrap("p.ğ", "Çalışma İş 日本語 😀").unwrap(), "<p class=\"ğ\">Çalışma İş 日本語 😀</p>");
+        assert_eq!(wrap("ul>li*", "şeker\nçay").unwrap(), "<ul>\n  <li>şeker</li>\n  <li>çay</li>\n</ul>");
+    }
+
+    #[test]
+    fn wrap_uses_the_given_indent_and_jsx() {
+        assert_eq!(wrap_html("div>p", "a\nb", true, "\t").unwrap(), "<div>\n\t<p>\n\t\ta\n\t\tb\n\t</p>\n</div>");
+        assert_eq!(wrap_html("p.x", "a", true, "\t").unwrap(), "<p className=\"x\">a</p>");
+    }
+
+    #[test]
+    fn wrap_refuses_what_it_cannot_do() {
+        for bad in ["", "  ", "div>", "div[", ">p", "div{x", "(div", "div)", "!", "a+", "*", "div*0"] {
+            assert_eq!(wrap(bad, "x"), Err(WrapError::Invalid), "{bad:?}");
+        }
+        assert_eq!(wrap("img", "x"), Err(WrapError::NoPlace));
+        assert_eq!(wrap("div>br", "x"), Err(WrapError::NoPlace));
+        assert_eq!(wrap("div*200>div*200>div*200", "x"), Err(WrapError::TooLarge));
+        assert_eq!(wrap("li*", &"x\n".repeat(3000)), Err(WrapError::TooLarge));
+        assert_eq!(wrap(&("p{$#}+".repeat(500) + "p"), &"x".repeat(1000)), Err(WrapError::TooLarge));
+        // Indentation and line breaks around a long text are not the abbreviation's output.
+        assert!(wrap_html("div>div>div>p", &"x\n".repeat(100_000), false, "        ").is_ok());
+        // The marker is what places the text, so a void element is fine then.
+        assert_eq!(wrap("img[alt=$#]", "x").unwrap(), "<img alt=\"x\" src=\"\">");
+    }
+
+    #[test]
+    fn a_bare_star_is_still_invalid_when_expanding() {
+        assert!(expand_html("ul>li*", false).is_none());
     }
 }

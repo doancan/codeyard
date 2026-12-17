@@ -597,6 +597,7 @@ registry! {
     "json.minify" => wb::MinifyJson,
     "workbench.showShortcuts" => wb::ShowShortcutsPage,
     "editor.insertSnippet" => wb::InsertSnippet,
+    "emmet.wrapWithAbbreviation" => wb::WrapWithEmmet,
     "workbench.configureSnippets" => wb::ConfigureSnippets,
     "markdown.openPreview" => wb::OpenMarkdownPreview,
     "workbench.compareWithClipboard" => wb::CompareWithClipboard,

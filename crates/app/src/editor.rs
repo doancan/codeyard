@@ -197,6 +197,8 @@ pub use data_glue::DataSource;
 mod display_glue;
 #[path = "editor_edit.rs"]
 mod edit_glue;
+#[path = "editor_emmet.rs"]
+mod emmet_glue;
 #[path = "editor_ext.rs"]
 mod ext_glue;
 pub use ext_glue::{ExtEvent, ExtHint, ExtLens, FormatJob, LineDecoration, SaveFormatter, lang as ext_lang, tone_color};

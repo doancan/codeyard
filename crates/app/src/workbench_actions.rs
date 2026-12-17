@@ -491,6 +491,7 @@ impl Workbench {
             .on_action(cx.listener(Self::delete_profile))
             .on_action(cx.listener(Self::duplicate_profile))
             .on_action(cx.listener(Self::insert_snippet))
+            .on_action(cx.listener(Self::start_emmet_wrap))
             .on_action(cx.listener(Self::configure_snippets))
             .on_action(cx.listener(Self::open_markdown_preview))
             .on_action(cx.listener(Self::compare_with_clipboard))

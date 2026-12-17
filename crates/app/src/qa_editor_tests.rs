@@ -18,13 +18,13 @@ fn qa_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn file(name: &str, file_name: &str, content: &[u8]) -> PathBuf {
+pub(crate) fn file(name: &str, file_name: &str, content: &[u8]) -> PathBuf {
     let f = qa_dir(name).join(file_name);
     std::fs::write(&f, content).unwrap();
     f
 }
 
-fn setup(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(crate) fn setup(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::bind_keys(cx);
         cx.set_global(ActiveTheme(theme::DARK));
@@ -56,7 +56,7 @@ fn wait_until(cx: &mut VisualTestContext, what: &str, mut done: impl FnMut(&mut 
     }
 }
 
-fn text(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> String {
+pub(crate) fn text(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> String {
     ed.read_with(cx, |e, _| e.text())
 }
 

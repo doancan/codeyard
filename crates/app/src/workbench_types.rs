@@ -283,6 +283,8 @@ pub(super) enum InputPurpose {
     RuntimeCommand,
     /// *Terminal: Save Command…*: a command for `terminal.commands`.
     SaveCommand,
+    /// *Emmet: Wrap with Abbreviation…*: the abbreviation; the prompt stays open with the reason until it is valid.
+    EmmetWrap,
     RailLabel(project_rail::project_folders::Target),
     /// The name of a folder of the projects list: a new one (with `put`, a project, in it) or folder `rename`.
     ProjectFolder {
