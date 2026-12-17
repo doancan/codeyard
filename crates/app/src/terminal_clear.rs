@@ -15,25 +15,23 @@ const CLEAR_HISTORY: &[u8] = b"\x1b[3J";
 
 /// `data` without the sequences that erase the history.
 fn without_history_clears(data: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    if !data.windows(CLEAR_HISTORY.len()).any(|w| w == CLEAR_HISTORY) {
+    let mut clears = memchr::memmem::find_iter(data, CLEAR_HISTORY).peekable();
+    if clears.peek().is_none() {
         return std::borrow::Cow::Borrowed(data);
     }
     let mut out = Vec::with_capacity(data.len());
-    let mut i = 0;
-    while i < data.len() {
-        if data[i..].starts_with(CLEAR_HISTORY) {
-            i += CLEAR_HISTORY.len();
-        } else {
-            out.push(data[i]);
-            i += 1;
-        }
+    let mut start = 0;
+    for at in clears {
+        out.extend_from_slice(&data[start..at]);
+        start = at + CLEAR_HISTORY.len();
     }
+    out.extend_from_slice(&data[start..]);
     std::borrow::Cow::Owned(out)
 }
 
 /// Where the next full-screen clear starts in `data`.
 fn find_clear(data: &[u8]) -> Option<usize> {
-    data.windows(CLEAR_SCREEN.len()).position(|w| w == CLEAR_SCREEN)
+    memchr::memmem::find(data, CLEAR_SCREEN)
 }
 
 /// How many bytes at the end of `data` start an erase sequence (`ESC [`, `ESC [ 2`, `ESC [ 3`) that the next read completes.
@@ -53,6 +51,10 @@ const CLEAR_IN_PLACE: &[u8] = b"\x1b7\x1b[H\x1b[J\x1b8";
 impl TerminalView {
     /// Bytes from the program: full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`).
     pub(super) fn feed(&mut self, data: &[u8]) {
+        // Plain output cannot start an erase sequence, but it can complete one split across reads.
+        if self.clear_carry.is_empty() && memchr::memchr(0x1b, data).is_none() {
+            return self.feed_chunk(data);
+        }
         let mut joined;
         let mut data = data;
         if !self.clear_carry.is_empty() {
@@ -72,7 +74,7 @@ impl TerminalView {
             kept = without_history_clears(data);
             &kept
         };
-        if find_clear(data).is_none() || self.term.mode().contains(TermMode::ALT_SCREEN) {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
             return self.feed_chunk(data);
         }
         let mut rest = data;
@@ -109,6 +111,12 @@ impl TerminalView {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn strip_adjacent_history_clears_without_changing_other_escape_sequences() {
+        assert_eq!(without_history_clears(b"a\x1b[3J\x1b[3Jb\x1b[2Jc\x1b[3J").as_ref(), b"ab\x1b[2Jc");
+        assert!(matches!(without_history_clears(b"\x1b[33mtext\x1b[0m"), std::borrow::Cow::Borrowed(_)));
+    }
 
     #[test]
     fn finds_the_clear_sequence_anywhere_in_the_data() {

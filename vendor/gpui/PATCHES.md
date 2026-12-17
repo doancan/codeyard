@@ -39,7 +39,7 @@ GPUI, but the same script checks it. Update the table and `scripts/check-gpui-pa
    (`curl -L https://crates.io/api/v1/crates/gpui/X.Y.Z/download | tar xz`); copy only what the build needs (`src`, `resources`,
    `build.rs`, `Cargo.toml`, licences) over `vendor/gpui`. Check with `git diff --stat vendor/gpui` that only the expected
    upstream changes came in.
-2. **Pin the version.** `gpui = "=X.Y.Z"` in `crates/app/Cargo.toml` (two places: dependency and dev-dependency) and the version
+2. **Pin the version.** Update both platform dependencies and the test dependency in `crates/app/Cargo.toml` and the version
    in the title of this file. The `[patch.crates-io]` path in the root `Cargo.toml` stays the same.
 3. **Re-apply the patches** (table above):
    - `Cargo.toml`: add `warnings = "allow"` to a `[lints.rust]` section (upstream may already have
