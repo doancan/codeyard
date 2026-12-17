@@ -161,6 +161,10 @@ overwritten). Deleting a file or folder deletes it permanently after asking; wit
 `"files.enableTrash": true` local files go to the Trash instead. SSH hosts have no Trash: there the question says
 "Permanently delete … on <host>?" and the button is *Delete Permanently*. Right-click a tab for close others /
 to the right / saved, pin, copy path; drag tabs to reorder them or onto the other group.
+With `workbench.editor.limit.enabled` on, a group keeps at most `workbench.editor.limit.value` tabs (1 to 100, default 10): opening
+a file that would pass the limit closes the least recently used tab (a preview tab first). A tab with unsaved changes, a pinned
+tab and the tab in front are never closed, so a group can stay above the limit; the closed file can be reopened with *Reopen
+Closed Editor*.
 Right-click in the editor for go to definition / references, rename, cut/copy/paste,
 file history and blame. A single click in the tree opens a preview tab (italic) that the next
 preview replaces; editing or double-clicking keeps it. Tabs of files with the same name show

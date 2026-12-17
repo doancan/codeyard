@@ -132,6 +132,18 @@ pub const CATALOG: &[Entry] = &[
     e("keymap.preset", crate::i18n::tr("Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)"), Kind::Text),
     e("workbench.editor.showTabs", crate::i18n::tr("Show the editor tab bar"), Kind::Bool),
     e(
+        "workbench.editor.limit.enabled",
+        crate::i18n::tr(
+            "Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)",
+        ),
+        Kind::Bool,
+    ),
+    e(
+        "workbench.editor.limit.value",
+        crate::i18n::tr("Most tabs one editor group keeps while the limit is on"),
+        Kind::Number { min: crate::settings::MIN_EDITOR_LIMIT as f64, max: crate::settings::MAX_EDITOR_LIMIT as f64 },
+    ),
+    e(
         "workbench.editor.centeredLayout",
         crate::i18n::tr(
             "Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead)",
@@ -483,6 +495,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
             ext_core::update::AutoUpdate::Install => "install",
         }),
         "workbench.editor.showTabs" => json!(s.show_tabs),
+        "workbench.editor.limit.enabled" => json!(s.editor_limit_enabled),
+        "workbench.editor.limit.value" => json!(s.editor_limit),
         "workbench.editor.centeredLayout" => json!(s.centered_layout),
         "workbench.editor.centeredLayoutWidth" => json!(s.centered_layout_width),
         "workbench.tabs.showIcons" => json!(s.tab_icons),

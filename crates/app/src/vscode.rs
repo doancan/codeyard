@@ -54,7 +54,9 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
             | "files.insertFinalNewline"
             | "files.autoSaveDelay"
             | "search.maxResults"
-            | "files.hotExit" => {
+            | "files.hotExit"
+            | "workbench.editor.limit.enabled"
+            | "workbench.editor.limit.value" => {
                 set(key, v.clone());
                 true
             }
@@ -575,6 +577,14 @@ mod tests {
         assert!(c.settings.is_empty() && c.skipped == 1, "an unknown mode is not carried over");
         let c = convert_settings(r#"{"workbench.colorTheme": "Monokai"}"#, &themes);
         assert!(c.settings.is_empty() && c.notes[0].contains("Monokai"));
+    }
+
+    #[test]
+    fn converts_the_open_tab_limit() {
+        let c = convert_settings(r#"{"workbench.editor.limit.enabled": true, "workbench.editor.limit.value": 6}"#, &[]);
+        assert!(c.settings.contains(&("workbench.editor.limit.enabled".to_string(), json!(true))));
+        assert!(c.settings.contains(&("workbench.editor.limit.value".to_string(), json!(6))));
+        assert_eq!(c.skipped, 0);
     }
 
     #[test]

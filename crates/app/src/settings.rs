@@ -5,6 +5,11 @@
 use gpui::Global;
 use serde_json::{Map, Value};
 
+/// The open-tab limit (`workbench.editor.limit.value`): its bounds and the value used until it is set.
+pub const MIN_EDITOR_LIMIT: usize = 1;
+pub const MAX_EDITOR_LIMIT: usize = 100;
+pub const DEFAULT_EDITOR_LIMIT: usize = 10;
+
 /// What happens when the app starts without arguments (`window.startup`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Startup {
@@ -318,6 +323,10 @@ pub struct Settings {
     /// UI font (`workbench.fontFamily`).
     pub ui_font: Option<String>,
     pub show_tabs: bool,
+    /// `workbench.editor.limit.enabled` / `.value`: a group that would hold more tabs than the limit closes its least recently
+    /// used saved, unpinned tab that is not in front (`editor_limit`, within `MIN_EDITOR_LIMIT..=MAX_EDITOR_LIMIT`).
+    pub editor_limit_enabled: bool,
+    pub editor_limit: usize,
     /// `workbench.editor.centeredLayout`: the starting choice, used until the toggle has been used once (its last choice is then shared by all windows); `centered_layout_width` is the
     /// column's width in logical px, within `centered_layout::MIN_WIDTH..=MAX_WIDTH`.
     pub centered_layout: bool,
@@ -510,6 +519,8 @@ impl Default for Settings {
             color_overrides: Vec::new(),
             ui_font: None,
             show_tabs: true,
+            editor_limit_enabled: false,
+            editor_limit: DEFAULT_EDITOR_LIMIT,
             centered_layout: false,
             centered_layout_width: crate::centered_layout::DEFAULT_WIDTH,
             tab_icons: true,
@@ -963,6 +974,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("workbench.editor.showTabs") {
         s.show_tabs = v;
     }
+    if let Some(v) = r.bool("workbench.editor.limit.enabled") {
+        s.editor_limit_enabled = v;
+    }
+    if let Some(v) = r.number("workbench.editor.limit.value", MIN_EDITOR_LIMIT as f64, MAX_EDITOR_LIMIT as f64) {
+        s.editor_limit = v as usize;
+    }
     if let Some(v) = r.bool("workbench.editor.centeredLayout") {
         s.centered_layout = v;
     }
@@ -1304,6 +1321,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "extensions.autoUpdate",
         "extensions.registries",
         "workbench.editor.showTabs",
+        "workbench.editor.limit.enabled",
+        "workbench.editor.limit.value",
         "workbench.editor.centeredLayout",
         "workbench.editor.centeredLayoutWidth",
         "workbench.tabs.showIcons",

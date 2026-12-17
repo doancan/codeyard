@@ -98,6 +98,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // UI font for the whole window (the editor has its own "editor.fontFamily").
   // "workbench.fontFamily": "Inter",
   "workbench.editor.showTabs": true,
+  // Keep at most "value" tabs (1-100) in a group: opening another closes the least recently used saved, unpinned tab.
+  "workbench.editor.limit.enabled": false,
+  "workbench.editor.limit.value": 10,
   // Center the editor while one editor group is shown; the width of the column (400-3000 px).
   "workbench.editor.centeredLayout": false,
   "workbench.editor.centeredLayoutWidth": 900,

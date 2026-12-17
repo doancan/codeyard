@@ -433,6 +433,7 @@ Close Saved
 Close a terminal first: at most {} can be open.	
 Close all projects on {}?	
 Close details	
+Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)	
 Close the other program, then try again.	
 Close the terminal?	
 Close to the Right	
@@ -1828,6 +1829,7 @@ More context lines
 More…	
 Most files Compare: Folders… reads on each side before it stops and says so	
 Most files a structural search reads and parses	
+Most tabs one editor group keeps while the limit is on	
 Mount paths are shown as reported by the engine. Volume and bind-mount sizes are not included in container disk usage.	
 Mounted storage	
 Mounts	
