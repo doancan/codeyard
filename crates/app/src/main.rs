@@ -316,6 +316,7 @@ fn bind_keys(cx: &mut App) {
     // tab in the terminals people come from, and here it would close the whole project with its programs.
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-shift-w", workbench::CloseProject, None)]);
+    cx.bind_keys(numbered_keys());
     cx.bind_keys(diff::key_bindings().into_iter().chain(t::filter_key_bindings()).chain(large::image_key_bindings()));
     cx.bind_keys(lsp::refactor::key_bindings().into_iter().chain(project_list_keys()).chain(ext_table_keys()));
     cx.bind_keys([
@@ -366,7 +367,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-\\", SplitEditor, None),
         KeyBinding::new("ctrl-secondary-right", MoveEditorToOtherGroup, None),
         KeyBinding::new("ctrl-secondary-left", MoveEditorToOtherGroup, None),
-        KeyBinding::new("secondary-1", FocusLeftGroup, None),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-1" } else { "alt-1" }, workbench::OpenEditorAt { index: 0 }, None),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-2" } else { "alt-2" }, workbench::OpenEditorAt { index: 1 }, None),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-3" } else { "alt-3" }, workbench::OpenEditorAt { index: 2 }, None),
@@ -376,7 +376,6 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-7" } else { "alt-7" }, workbench::OpenEditorAt { index: 6 }, None),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-8" } else { "alt-8" }, workbench::OpenEditorAt { index: 7 }, None),
         KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-9" } else { "alt-9" }, workbench::OpenEditorAt { index: usize::MAX }, None),
-        KeyBinding::new("secondary-2", FocusRightGroup, None),
         KeyBinding::new("secondary-shift-m", ShowProblems, None),
         KeyBinding::new("secondary-alt-r", SendRequest, None),
         // Text field

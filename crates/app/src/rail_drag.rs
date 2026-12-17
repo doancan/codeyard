@@ -96,6 +96,22 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> E {
         let (accent, selection) = (c(p.accent), c(p.selection));
+        // Cover half the gap on each side, so dropping between two rows works too.
+        if matches!(target, Row::Project(_)) {
+            let zone = |edge: Spot| {
+                let (check, on, target) = (ctx.clone(), target.clone(), target.clone());
+                let gap = px(-super::rail_view::ROW_SPACE / 2.);
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .map(|d| if edge == Spot::Before { d.top(gap).bottom(gpui::relative(0.5)) } else { d.top(gpui::relative(0.5)).bottom(gap) })
+                    .can_drop(move |d, _, _| d.downcast_ref::<RailDrag>().is_some_and(|d| check.spot(d, &on, false).is_some()))
+                    .drag_over::<RailDrag>(move |s, _, _, _| if edge == Spot::Before { s.border_t_2() } else { s.border_b_2() }.border_color(accent))
+                    .on_drop(cx.listener(move |this, d: &RailDrag, window, cx| this.rail_drop(d, &target, Some(edge), window, cx)))
+            };
+            return e.child(zone(Spot::Before)).child(zone(Spot::After));
+        }
         let group = drop_group(&target, hint);
         // Shown while a drag that lands at `spot` is over the target (each mark tests its own spot).
         let mark = |spot: Spot, d: gpui::Div| {
@@ -119,13 +135,13 @@ impl Workbench {
                 _ => s,
             })
             .can_drop(move |d, _, _| d.downcast_ref::<RailDrag>().is_some_and(|d| test_ctx.spot(d, &test_target, hint).is_some()))
-            .on_drop(cx.listener(move |this, d: &RailDrag, window, cx| this.rail_drop(d, &target, window, cx)))
+            .on_drop(cx.listener(move |this, d: &RailDrag, window, cx| this.rail_drop(d, &target, None, window, cx)))
     }
 
     /// `drag` let go on `target`: it moves there, and the list's cursor goes with it.
-    fn rail_drop(&mut self, drag: &RailDrag, target: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    fn rail_drop(&mut self, drag: &RailDrag, target: &Row, edge: Option<Spot>, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_keys(window, cx);
-        if self.edit_folders(cx, |f| f.drop(&drag.row, target, &open)) {
+        if self.edit_folders(cx, |f| f.drop_at(&drag.row, target, &open, edge)) {
             self.chrome.rail.cursor = Some(drag.item.clone());
             self.rail_scroll_to_cursor(window, cx);
         }

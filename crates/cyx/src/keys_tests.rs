@@ -3,7 +3,8 @@
 use super::*;
 
 /// The app's files that bind keys: `main.rs`, and views that keep their own list (the diff's).
-const BINDING_SOURCES: [&str; 6] = ["main.rs", "diff.rs", "tree_filter.rs", "large_image.rs", "lsp/refactor/preview.rs", "rail_menu.rs"];
+const BINDING_SOURCES: [&str; 7] =
+    ["main.rs", "workbench_number_keys.rs", "diff.rs", "tree_filter.rs", "large_image.rs", "lsp/refactor/preview.rs", "rail_menu.rs"];
 
 #[test]
 fn reference_builtin_keys() {

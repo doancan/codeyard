@@ -430,10 +430,17 @@ unsafe fn parse_keystroke(native_event: id) -> Keystroke {
                     key_char = Some(chars_for_modified_key(native_event.keyCode(), mods));
                 }
 
+                // Keep Command-Shift-number independent of the layout's shifted symbol.
+                // Ordinary typing still produces the shifted character.
+                let command_number = command
+                    && !control
+                    && !alt
+                    && matches!(chars_ignoring_modifiers.as_bytes(), [b'1'..=b'9']);
                 if shift
-                    && chars_ignoring_modifiers
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase())
+                    && (command_number
+                        || chars_ignoring_modifiers
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase()))
                 {
                     chars_ignoring_modifiers
                 } else if shift {

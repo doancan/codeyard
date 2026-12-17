@@ -103,6 +103,7 @@ impl Workbench {
         window.focus(&term.focus_handle(cx));
         // In front, it has been looked at (its project no longer waits for it).
         term.update(cx, |t, _| t.mark_seen());
+        self.tabs.dismiss_file_open();
         self.tabs.page = Some(Page::Terminal(term));
         self.tabs.page_active = true;
         self.tabs.diff_active = false;

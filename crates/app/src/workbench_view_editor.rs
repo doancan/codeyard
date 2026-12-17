@@ -623,8 +623,11 @@ impl Workbench {
             .when_some(state.large.clone(), |d, view| {
                 let active = state.large_active;
                 let name = view.read(cx).name.clone();
-                let (glyph, suffix) =
-                    if view.read(cx).is_image() { ("file-image", crate::i18n::t("preview")) } else { ("file-text", crate::i18n::t("read-only")) };
+                let (glyph, suffix) = if view.read(cx).is_preview() {
+                    (view.read(cx).preview_icon(), crate::i18n::t("preview"))
+                } else {
+                    ("file-text", crate::i18n::t("read-only"))
+                };
                 d.child(
                     div()
                         .id("tab-large")

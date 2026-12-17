@@ -525,6 +525,7 @@ impl Workbench {
             Some(view) => {
                 view.update(cx, |v, cx| v.set_report(lines, true, can_undo, cx));
                 // Closing the tab of a deleted file moved the window to another tab: the report is what the user looks for.
+                self.tabs.dismiss_file_open();
                 self.tabs.page = Some(Page::Refactor(view.clone()));
                 self.tabs.page_active = true;
                 self.tabs.diff_active = false;

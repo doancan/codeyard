@@ -714,6 +714,10 @@ pub use inspector_glue::ShowExtensionInspector;
 pub use market_glue::{MarketNext, MarketPrevious, ShowMarket};
 pub use providers_glue::RunExtensionCommand;
 
+#[path = "workbench_number_keys.rs"]
+mod number_keys;
+pub(crate) use number_keys::numbered_keys;
+
 /// Go to the tab at `index` (0-based) of the front group; an index past the last one means the last tab.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = workbench, no_json)]
@@ -2103,7 +2107,6 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            self.tabs.open_error = None;
             self.reveal_location(ed.clone(), (line, col), fix, window, cx);
             self.select_for_extension(&ed, cx);
             self.persist_session(cx);
@@ -2115,7 +2118,6 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            self.tabs.open_error = None;
             ed.update(cx, |e, cx| e.reveal(line as usize, col as usize, len as usize, window, cx));
             self.persist_session(cx);
             cx.notify();
@@ -2124,7 +2126,6 @@ impl Workbench {
         // Only front tabs hold a syntax tree.
         self.refresh_active_flags(cx);
         self.tabs.tab_scroll.scroll_to_item(ix);
-        self.tabs.open_error = None;
         let handle = self.tabs.editors[ix].focus_handle(cx);
         window.focus(&handle);
         self.persist_session(cx);
@@ -2172,6 +2173,10 @@ impl Workbench {
     }
 
     fn close_editor(&mut self, _: &CloseEditor, window: &mut Window, cx: &mut Context<Self>) {
+        // Dismiss the error without closing the document behind it.
+        if self.tabs.open_error.take().is_some() {
+            return self.focus_group_key(self.tabs.current_key(), window, cx);
+        }
         if let Some(Page::Search(ed)) = self.tabs.page.clone().filter(|_| self.tabs.page_active) {
             return self.close_search_editor(&ed, cx);
         }

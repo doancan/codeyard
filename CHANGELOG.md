@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Use ⌘1–9 for terminal tabs and ⇧⌘1–9 or ⌥⌘1–9 for projects on macOS. On Windows and Linux use Ctrl+1–9
+  and Ctrl+Shift+1–9. The shortcuts follow the order of the tabs and the Projects list.
+- Drag a project onto the upper or lower half of a row to place it before or after that project.
+- Preview local and remote PDFs in a read-only tab. Use Page Up and Page Down to change pages and the toolbar to zoom.
+
+### Fixed
+
+- Selecting another tab or opening a preview clears the previous file's error. A late read error can no longer cover the new tab.
+
 ### Removed
 
 - Database Manager (SQLite, PostgreSQL, MySQL, MariaDB and SQL Server), its database companion, scheduled database

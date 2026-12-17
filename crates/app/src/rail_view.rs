@@ -12,7 +12,7 @@ pub(super) const RAIL_W: f32 = 200.;
 /// A row's height; rows touch (their pills are shorter, so pills never do).
 const ROW_H: f32 = 28.;
 /// Above every project, so the fills of the current row and of the one under the pointer do not touch.
-const ROW_SPACE: f32 = theme::SPACE[1];
+pub(super) const ROW_SPACE: f32 = theme::SPACE[1];
 /// A group header's height.
 const GROUP_H: f32 = 24.;
 /// The room at the list's left and right edges: a row and a header start this far in, so the focus ring has its place

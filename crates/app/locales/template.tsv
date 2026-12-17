@@ -670,6 +670,7 @@ Could not create {0}: {1}
 Could not create {}.	
 Could not create {}: {}	
 Could not delete {}.	
+Could not display this PDF page.	
 Could not download js-debug: {}	
 Could not explain {0}: {1}	
 Could not find a free name for the pasted image in {0}	
@@ -714,6 +715,7 @@ Could not read the remote URL: {}
 Could not read the runtime sign-in preference.	
 Could not read the saved copy: {}	
 Could not read the stash: {}	
+Could not read this PDF.	
 Could not read {0} at {1}: {2}	
 Could not read {0} sessions: {1}	
 Could not read {0}: {1}	
@@ -2244,6 +2246,7 @@ Output: Clear
 Outside the open folders: {}	
 Overview	
 Overwrite	
+PDF exceeds 20 MB.	
 Panel	
 Panel: below the editor	
 Panel: left of the editor	
@@ -3513,6 +3516,8 @@ These files would be overwritten ({0} and {1} more): commit or stash your change
 These files would be overwritten ({}): commit or stash your changes first.	
 They stay on {}: the next Sync brings them back. To remove them there too, push with force after the reset (Git: Push (Force)…).	
 They were not found.	
+This PDF has no pages.	
+This PDF is encrypted and cannot be previewed.	
 This animation has {0} frames of {1} × {2} pixels, too large to play.	
 This branch and its upstream both have new commits. Choose once how to combine them: in a terminal, git pull --rebase or git pull --no-rebase (or set pull.rebase).	
 This branch has no upstream yet: publish it with Git: Publish Branch, or set one in a terminal with git branch --set-upstream-to.	

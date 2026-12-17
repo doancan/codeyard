@@ -338,6 +338,7 @@ impl Workbench {
     /// says what gives way. `half`: the panel shrinks to half of the space; `restore`: it goes back to the size it had;
     /// `tab`: the terminal moves into a tab of the editor area, so the new tab opens beside it.
     pub(super) fn reveal_editor_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.dismiss_file_open();
         if !self.chrome.panel_max {
             return;
         }
@@ -355,6 +356,7 @@ impl Workbench {
 
     /// `reveal_editor_area` without a window to move a terminal with: `tab` gives the panel half of the space like `half`.
     pub(super) fn unmaximize_panel(&mut self, cx: &App) {
+        self.tabs.dismiss_file_open();
         let behaviour = cx.global::<Settings>().panel_open_from_maximized.as_str();
         self.chrome.panel_max = false;
         if behaviour != "restore"
@@ -590,13 +592,18 @@ impl Workbench {
         .detach();
     }
 
-    /// Open the image in a preview (read-only tab, replacing the previous one).
-    pub(super) fn open_image(&mut self, path: String, format: gpui::ImageFormat, window: &mut Window, cx: &mut Context<Self>) {
-        self.reveal_editor_area(window, cx);
+    /// Use the requesting host even when a local file opens in an SSH workspace.
+    pub(super) fn open_preview(
+        &mut self,
+        host: Arc<dyn host::Host>,
+        path: String,
+        kind: crate::large::PreviewKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.record_nav(cx);
         self.remember_file(&path);
-        let host = self.remote.host.clone();
-        let view = cx.new(|cx| crate::large::LargeFileView::new_image(host, path, format, cx));
+        let view = cx.new(|cx| crate::large::LargeFileView::new_preview(host, path, kind, cx));
         window.focus(&view.focus_handle(cx));
         self.tabs.large = Some(view);
         self.reveal_editor_area(window, cx);
@@ -630,7 +637,7 @@ impl Workbench {
     /// "File: Follow (Tail) Active File": open the active file (whatever its size) in a read-only
     /// view that sticks to the end; a log file is followed while it grows on the server. If already in follow view, toggle it off.
     pub(super) fn follow_file(&mut self, _: &FollowFile, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(v) = self.large_current(cx).filter(|v| !v.read(cx).is_image()) {
+        if let Some(v) = self.large_current(cx).filter(|v| !v.read(cx).is_preview()) {
             v.update(cx, |v, cx| v.set_follow(!v.is_following(), cx));
             return;
         }
@@ -654,7 +661,7 @@ impl Workbench {
     pub(super) fn filter_log(&mut self, _: &FilterLog, window: &mut Window, cx: &mut Context<Self>) {
         let path = self
             .large_current(cx)
-            .filter(|v| !v.read(cx).is_image())
+            .filter(|v| !v.read(cx).is_preview())
             .map(|v| v.read(cx).path.clone())
             .or_else(|| self.active_editor().map(|e| e.read(cx).path.clone()))
             .filter(|p| !p.is_empty());

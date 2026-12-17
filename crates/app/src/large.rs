@@ -1,7 +1,7 @@
 //! Read-only file views. Large file: files too big to read in one go;
 //! the agent keeps the line index, and only 256-line chunks near the viewport
-//! are requested here, with at most `MAX_CHUNKS` chunks kept. Image: preview of png, jpg,
-//! gif, webp, svg, bmp (instead of the binary-file message).
+//! are requested here, with at most `MAX_CHUNKS` chunks kept. Images and PDFs share
+//! a preview tab with zoom and pan. PDFs are drawn one page at a time.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -71,7 +71,7 @@ pub struct LargeFileView {
     focus_handle: FocusHandle,
     /// In image mode: the picture, its zoom and position (`image_view`).
     pic: image_view::State,
-    is_image: bool,
+    preview: Option<PreviewKind>,
     find: Option<LargeFind>,
     /// The found line shown (0-based), highlighted.
     highlight: Option<u64>,
@@ -136,6 +136,18 @@ pub fn image_format(path: &str) -> Option<gpui::ImageFormat> {
     })
 }
 
+#[derive(Clone, Copy)]
+pub enum PreviewKind {
+    Image(gpui::ImageFormat),
+    Pdf,
+}
+
+impl PreviewKind {
+    pub fn for_path(path: &str) -> Option<Self> {
+        if path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf")) { Some(Self::Pdf) } else { image_format(path).map(Self::Image) }
+    }
+}
+
 impl Focusable for LargeFileView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -156,7 +168,7 @@ impl LargeFileView {
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             pic: Default::default(),
-            is_image: false,
+            preview: None,
             find: None,
             highlight: None,
             follow: false,
@@ -181,8 +193,8 @@ impl LargeFileView {
         view
     }
 
-    /// Image preview: the file is read, the platform decodes and scales it.
-    pub fn new_image(host: Arc<dyn Host>, path: String, format: gpui::ImageFormat, cx: &mut Context<Self>) -> Self {
+    /// Read-only image or PDF preview. Load and rasterize outside the UI thread.
+    pub fn new_preview(host: Arc<dyn Host>, path: String, kind: PreviewKind, cx: &mut Context<Self>) -> Self {
         let view = LargeFileView {
             name: ui::file_name(&path).to_string().into(),
             host: host.clone(),
@@ -195,7 +207,7 @@ impl LargeFileView {
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             pic: Default::default(),
-            is_image: true,
+            preview: Some(kind),
             find: None,
             highlight: None,
             follow: false,
@@ -203,7 +215,10 @@ impl LargeFileView {
             stale: None,
             _watch: None,
         };
-        image_view::spawn_load(host, path, format, cx);
+        match kind {
+            PreviewKind::Image(format) => image_view::spawn_load(host, path, format, cx),
+            PreviewKind::Pdf => image_view::spawn_pdf(host, path, cx),
+        }
         view
     }
 
@@ -214,7 +229,7 @@ impl LargeFileView {
         if on {
             self.unseen = 0;
         }
-        if on && !self.is_image {
+        if on && !self.is_preview() {
             self.scroll_to_end();
         }
         cx.notify();
@@ -226,14 +241,14 @@ impl LargeFileView {
 
     /// Start the watch loop on open (polls as long as the view lives; `follow` only decides sticking to the end).
     pub fn watch(&mut self, cx: &mut Context<Self>) {
-        if self.is_image || self._watch.is_some() {
+        if self.is_preview() || self._watch.is_some() {
             return;
         }
         self._watch = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
                 let Ok(Some((host, path))) =
-                    this.update(cx, |v, _| (!v.is_image && v.error.is_none() && v.lines > 0).then(|| (v.host.clone(), v.path.clone())))
+                    this.update(cx, |v, _| (!v.is_preview() && v.error.is_none() && v.lines > 0).then(|| (v.host.clone(), v.path.clone())))
                 else {
                     if this.upgrade().is_none() {
                         break;
@@ -315,8 +330,15 @@ impl LargeFileView {
         self.set_follow(!self.follow, cx);
     }
 
-    pub fn is_image(&self) -> bool {
-        self.is_image
+    pub fn is_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    pub fn preview_icon(&self) -> &'static str {
+        match self.preview {
+            Some(PreviewKind::Image(_)) => "file-image",
+            _ => "file-text",
+        }
     }
 
     #[cfg(test)]
@@ -335,7 +357,7 @@ impl LargeFileView {
 
     /// ⌘F: find bar (focus it if open).
     fn open_find(&mut self, _: &FindInLarge, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_image {
+        if self.is_preview() {
             return;
         }
         if let Some(f) = &self.find {
@@ -544,7 +566,7 @@ impl LargeFileView {
 
 impl Render for LargeFileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.is_image {
+        if self.is_preview() {
             return self.render_image(window, cx);
         }
         let p = *palette(cx);
