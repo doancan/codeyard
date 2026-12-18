@@ -136,6 +136,12 @@ impl Workbench {
         self.cfg.exts.scm.invalidate();
         self.reload_config(window, cx);
         self.restart_lsp(cx);
+        // Trusted some other way than the card's buttons (the palette, Manage Workspace Trust): the question is answered.
+        if self.cfg.trust_ask.dialog.as_ref().is_some_and(|d| self.is_trusted_root(&d.folder, cx))
+            && let Some(d) = self.cfg.trust_ask.dialog.take()
+        {
+            self.close_trust_dialog(&d, window);
+        }
         self.notify(NoticeSource::Trust, Notice::Info(notice.into()));
         cx.notify();
     }
@@ -235,9 +241,7 @@ impl Workbench {
     /// asked, and the keyboard goes back to what had it.
     pub(super) fn answer_trust(&mut self, answer: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.cfg.trust_ask.dialog.take() else { return };
-        if let Some(s) = &self.persist.state {
-            let _ = s.set(&d.asked, "1");
-        }
+        self.close_trust_dialog(&d, window);
         match answer {
             TRUST => self.trust_roots(&d.roots, &d.name, window, cx),
             TRUST_PARENT => {
@@ -247,11 +251,19 @@ impl Workbench {
             }
             _ => {}
         }
-        match d.back {
-            Some(handle) => window.focus(&handle),
+        cx.notify();
+    }
+
+    /// The card is gone (`d` was taken out of the state): the folder is remembered as asked, and the keyboard goes back to what
+    /// had it.
+    fn close_trust_dialog(&self, d: &TrustDialog, window: &mut Window) {
+        if let Some(s) = &self.persist.state {
+            let _ = s.set(&d.asked, "1");
+        }
+        match &d.back {
+            Some(handle) => window.focus(handle),
             None => window.focus(&self.focus_handle),
         }
-        cx.notify();
     }
 }
 
