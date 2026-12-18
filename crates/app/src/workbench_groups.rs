@@ -389,9 +389,15 @@ impl Workbench {
         if self.tabs.editors.is_empty() && self.tabs.diff.is_none() && self.tabs.large.is_none() && self.tabs.page.is_none() {
             self.tabs.dismiss_file_open();
         }
-        if self.tabs.remove_empty(key) {
-            self.focus_group_key(self.tabs.current_key(), window, cx);
+        self.remove_empty_group(key, window, cx);
+    }
+
+    pub(super) fn remove_empty_group(&mut self, key: GroupKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.tabs.remove_empty(key) {
+            return false;
         }
+        self.focus_group_key(self.tabs.current_key(), window, cx);
+        true
     }
 
     pub(super) fn move_editor_to_other_group(&mut self, _: &MoveEditorToOtherGroup, window: &mut Window, cx: &mut Context<Self>) {

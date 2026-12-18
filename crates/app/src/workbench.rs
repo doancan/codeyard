@@ -2181,13 +2181,8 @@ impl Workbench {
         // If also open in another group or window, only this view closes; the backup stays.
         self.forget_closed_view(&ed, cx);
         self.sync_slots(cx);
-        // When a split group's last tab closes, the group closes too and the other becomes the only one.
-        let group_key = self.tabs.current_key();
-        if self.tabs.remove_empty(group_key) {
-            if let Some(a) = self.tabs.active {
-                self.activate(a, window, cx);
-            }
-            cx.notify();
+        // Restore the surviving group's front tab, which may itself be a preview.
+        if self.remove_empty_group(self.tabs.current_key(), window, cx) {
             return;
         }
         self.tabs.active = match self.tabs.active {
@@ -2207,6 +2202,9 @@ impl Workbench {
     }
 
     fn close_editor(&mut self, _: &CloseEditor, window: &mut Window, cx: &mut Context<Self>) {
+        if self.remove_empty_group(self.tabs.current_key(), window, cx) {
+            return;
+        }
         // Dismiss the error without closing the document behind it.
         if self.tabs.open_error.take().is_some() {
             return self.focus_group_key(self.tabs.current_key(), window, cx);
