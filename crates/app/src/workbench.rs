@@ -54,6 +54,8 @@ mod container_logs_glue;
 mod container_monitor_glue;
 #[path = "workbench_container_overview.rs"]
 mod container_overview_glue;
+#[path = "workbench_coverage.rs"]
+mod coverage_glue;
 #[path = "workbench_docker.rs"]
 mod docker_glue;
 #[cfg(target_os = "linux")]
@@ -1284,6 +1286,7 @@ impl Workbench {
                 problems: Vec::new(),
                 scan_pending: false,
                 tests: Default::default(),
+                coverage: Default::default(),
             },
             lsp: state_glue::LspState {
                 cargo: Default::default(),
@@ -1961,6 +1964,7 @@ impl Workbench {
         // The lists show the project by its folder.
         project_rail::projects_changed(cx);
         self.discover_repos(cx);
+        self.coverage_root_changed(cx);
         let alias = match &self.remote.conn {
             Conn::Connected { alias } => Some(alias.as_str()),
             _ => None,
@@ -2101,6 +2105,7 @@ impl Workbench {
         self.schedule_schema(&ed, Duration::ZERO, cx);
         self.attach_speller(&ed, cx);
         self.apply_breakpoints_to(&ed, cx);
+        self.apply_coverage_to(&ed, cx);
         self.apply_folder_settings_to(&ed, cx);
         ed
     }
@@ -2435,6 +2440,7 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 this.reload_snippets_if_edited(ed, cx);
                 this.save_failure_resolved(ed, cx);
                 this.refresh_git(200, cx);
+                this.coverage_file_saved(ed, cx);
                 this.record_history(ed, window, cx);
             }
             EditorEvent::Overwrote(text) => return this.keep_overwritten(ed, text, cx),

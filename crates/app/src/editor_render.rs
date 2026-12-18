@@ -730,7 +730,9 @@ impl Render for EditorView {
                                                                     LineMark::Modified => bar.top_0().bottom_0().bg(c(p.info)),
                                                                     LineMark::DeletedAbove => bar.top_0().h(px(3.)).w(px(7.)).bg(c(p.danger)),
                                                                 })
-                                                            }),
+                                                            })
+                                                            // Test coverage: beside git's strip (editor_coverage.rs).
+                                                            .children(this.coverage_mark(ix, &p).filter(|_| seg == 0)),
                                                     )
                                                     .when_some(
                                                         this.eol_hint(ix).filter(|_| seg == 0 && inline_blame.as_ref().is_none_or(|(l, ..)| *l != ix)),

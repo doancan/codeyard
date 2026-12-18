@@ -1,0 +1,324 @@
+//! Test coverage from reports the project's own tools already wrote: LCOV (`SF` and `DA` records) and Go's coverprofile.
+//! Only parsing and path mapping live here; finding, reading and watching the reports is `workbench_coverage.rs`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Larger reports are refused instead of read (a report is read whole, over SSH too).
+pub const MAX_REPORT_BYTES: u64 = 50 << 20;
+/// `testing.coverageFiles` when it is not set: what cargo-llvm-cov, Jest, Vitest, c8 and `go test` write by default.
+pub const DEFAULT_FILES: [&str; 3] = ["lcov.info", "coverage/lcov.info", "coverage.out"];
+/// Lines past this one are ignored: a damaged report must not make one file take gigabytes.
+const MAX_LINE: usize = 4_000_000;
+
+/// A set of 0-based line numbers, one bit per line.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+struct LineSet(Vec<u64>);
+
+impl LineSet {
+    fn insert(&mut self, line: usize) {
+        let (word, bit) = (line / 64, line % 64);
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1 << bit;
+    }
+
+    fn contains(&self, line: usize) -> bool {
+        self.0.get(line / 64).is_some_and(|w| w & (1 << (line % 64)) != 0)
+    }
+
+    fn len(&self) -> usize {
+        self.0.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
+    fn shrink(&mut self) {
+        self.0.shrink_to_fit();
+    }
+
+    fn union(&mut self, other: &LineSet) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a |= b;
+        }
+    }
+}
+
+/// What the report says about one line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineCoverage {
+    Covered,
+    Uncovered,
+}
+
+/// One file's lines: the ones the tool measured, and of those the ones a test ran. A line run by any block or record is
+/// covered.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct FileCoverage {
+    measured: LineSet,
+    covered: LineSet,
+}
+
+impl FileCoverage {
+    fn record(&mut self, line: usize, hit: bool) {
+        if line > MAX_LINE {
+            return;
+        }
+        self.measured.insert(line);
+        if hit {
+            self.covered.insert(line);
+        }
+    }
+
+    fn merge(&mut self, other: &FileCoverage) {
+        self.measured.union(&other.measured);
+        self.covered.union(&other.covered);
+    }
+
+    fn shrink(&mut self) {
+        self.measured.shrink();
+        self.covered.shrink();
+    }
+
+    /// `line` is 0-based; `None` for a line the tool did not measure (a comment, a blank line).
+    pub fn line(&self, line: usize) -> Option<LineCoverage> {
+        if self.covered.contains(line) {
+            Some(LineCoverage::Covered)
+        } else if self.measured.contains(line) {
+            Some(LineCoverage::Uncovered)
+        } else {
+            None
+        }
+    }
+
+    /// (covered lines, measured lines).
+    pub fn counts(&self) -> (usize, usize) {
+        (self.covered.len(), self.measured.len())
+    }
+
+    /// Whole percent of the measured lines that ran, rounded down (99.9 is not shown as 100).
+    pub fn percent(&self) -> Option<u8> {
+        let (covered, measured) = self.counts();
+        percent_of(covered, measured)
+    }
+
+    #[cfg(test)]
+    pub fn heap_bytes(&self) -> usize {
+        (self.measured.0.capacity() + self.covered.0.capacity()) * std::mem::size_of::<u64>()
+    }
+}
+
+fn percent_of(covered: usize, measured: usize) -> Option<u8> {
+    (measured > 0).then(|| (covered * 100 / measured) as u8)
+}
+
+/// Coverage by path relative to the folder.
+pub type Coverage = BTreeMap<String, FileCoverage>;
+
+/// Adds one file's lines from another report (a line run in either is covered).
+pub fn merge(into: &mut Coverage, rel: String, lines: FileCoverage) {
+    match into.entry(rel) {
+        std::collections::btree_map::Entry::Vacant(v) => {
+            v.insert(lines);
+        }
+        std::collections::btree_map::Entry::Occupied(mut o) => o.get_mut().merge(&lines),
+    }
+}
+
+/// The percentage over every file.
+pub fn total(coverage: &Coverage) -> Option<u8> {
+    let (covered, measured) = coverage.values().map(FileCoverage::counts).fold((0, 0), |(c, m), (fc, fm)| (c + fc, m + fm));
+    percent_of(covered, measured)
+}
+
+/// A file changed after the report was written: its lines may have moved, so the marks are shown dimmed.
+pub fn is_stale(report_mtime_ms: i64, file_mtime_ms: i64) -> bool {
+    file_mtime_ms > report_mtime_ms
+}
+
+/// A report's text: Go's coverprofile (it starts with `mode:`) or LCOV. Paths are made relative to `root`; files outside it
+/// are left out. `go_module` is the `module` line of the folder's `go.mod`, which Go's import paths start with.
+pub fn parse(text: &str, root: &str, go_module: Option<&str>) -> Coverage {
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty());
+    if first.is_some_and(|l| l.starts_with("mode:")) { parse_go(text, root, go_module) } else { parse_lcov(text, root) }
+}
+
+fn parse_lcov(text: &str, root: &str) -> Coverage {
+    let mut out = Coverage::new();
+    let mut current: Option<(String, FileCoverage)> = None;
+    for line in text.lines().map(|l| l.trim_end_matches('\r')) {
+        if let Some(path) = line.strip_prefix("SF:") {
+            finish(&mut out, current.take());
+            current = relative_to(root, path.trim()).map(|rel| (rel, FileCoverage::default()));
+        } else if line == "end_of_record" {
+            finish(&mut out, current.take());
+        } else if let (Some(da), Some((_, file))) = (line.strip_prefix("DA:"), current.as_mut()) {
+            // `DA:<line>,<count>[,<checksum>]`, lines from 1.
+            let mut parts = da.split(',');
+            let line = parts.next().and_then(|n| n.trim().parse::<usize>().ok()).filter(|n| *n > 0);
+            let count = parts.next().and_then(|n| n.trim().parse::<u64>().ok());
+            if let (Some(line), Some(count)) = (line, count) {
+                file.record(line - 1, count > 0);
+            }
+        }
+    }
+    finish(&mut out, current);
+    out.values_mut().for_each(FileCoverage::shrink);
+    out
+}
+
+fn finish(out: &mut Coverage, record: Option<(String, FileCoverage)>) {
+    if let Some((rel, file)) = record.filter(|(_, f)| f.counts().1 > 0) {
+        out.entry(rel).or_default().merge(&file);
+    }
+}
+
+/// `path/file.go:<line>.<col>,<line>.<col> <statements> <count>`; merged profiles repeat the `mode:` line.
+fn parse_go(text: &str, root: &str, module: Option<&str>) -> Coverage {
+    let mut out = Coverage::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("mode:") {
+            continue;
+        }
+        let Some(block) = go_block(line) else { continue };
+        let Some(rel) = go_path(block.path, root, module) else { continue };
+        let file = out.entry(rel).or_default();
+        for line in block.lines {
+            file.record(line, block.hit);
+        }
+    }
+    out.retain(|_, f| f.counts().1 > 0);
+    out.values_mut().for_each(FileCoverage::shrink);
+    out
+}
+
+struct GoBlock<'a> {
+    path: &'a str,
+    /// 0-based lines.
+    lines: std::ops::RangeInclusive<usize>,
+    hit: bool,
+}
+
+fn go_block(line: &str) -> Option<GoBlock<'_>> {
+    let mut words = line.rsplitn(3, ' ');
+    let count: u64 = words.next()?.parse().ok()?;
+    let _statements: u64 = words.next()?.parse().ok()?;
+    let (path, range) = words.next()?.rsplit_once(':')?;
+    let (start, end) = range.split_once(',')?;
+    let position = |p: &str| -> Option<(usize, usize)> {
+        let (line, col) = p.split_once('.')?;
+        Some((line.parse().ok()?, col.parse().ok()?))
+    };
+    let ((start_line, _), (end_line, end_col)) = (position(start)?, position(end)?);
+    if start_line == 0 || end_line < start_line || end_line > MAX_LINE {
+        return None;
+    }
+    // A block that ends in column 1 of a later line stops before that line (the line of a closing brace).
+    let last = if end_col <= 1 && end_line > start_line { end_line - 1 } else { end_line };
+    Some(GoBlock { path, lines: start_line - 1..=last - 1, hit: count > 0 })
+}
+
+/// Go writes a file by its import path (`<module>/<package dir>/<file>`), an absolute path, or `_/<absolute path>` outside
+/// a module. Without a module the path is taken as relative to the folder.
+fn go_path(path: &str, root: &str, module: Option<&str>) -> Option<String> {
+    if let Some(abs) = path.strip_prefix("_/") {
+        return relative_to(root, &format!("/{abs}"));
+    }
+    if crate::ui::is_absolute_path(path) {
+        return relative_to(root, path);
+    }
+    match module {
+        Some(m) => relative_to(root, path.strip_prefix(m)?.strip_prefix('/')?),
+        None => relative_to(root, path),
+    }
+}
+
+/// The module path of a `go.mod`.
+pub fn go_module(go_mod: &str) -> Option<&str> {
+    go_mod.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("module")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let name = rest.split("//").next()?.trim().trim_matches('"');
+        (!name.is_empty()).then_some(name)
+    })
+}
+
+/// `path` relative to `root`, with `/` separators, `.` and `..` resolved. `None` outside the folder or for the folder itself.
+pub fn relative_to(root: &str, path: &str) -> Option<String> {
+    let path = path.trim().replace('\\', "/");
+    let inner = if crate::ui::is_absolute_path(&path) {
+        let root = root.replace('\\', "/");
+        let root = root.trim_end_matches('/');
+        if root.is_empty() { path.strip_prefix('/')?.to_string() } else { path.strip_prefix(root)?.strip_prefix('/')?.to_string() }
+    } else {
+        path
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in inner.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// One entry of `testing.coverageFiles`, relative to the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    /// A plain path: looked up directly (it may not exist yet; it is watched all the same).
+    File(String),
+    /// A glob (`*`, `?`, `**`): the folder `base` (relative, empty for the folder itself) is read and its files matched.
+    Glob { base: String, glob: String },
+}
+
+impl Pattern {
+    /// `None` for an empty entry or one that leaves the folder: reports are read inside it only.
+    pub fn parse(entry: &str) -> Option<Pattern> {
+        let entry = entry.trim();
+        if crate::ui::is_absolute_path(entry) || entry.contains('\\') {
+            return None;
+        }
+        let parts: Vec<&str> = entry.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+        if parts.is_empty() || parts.contains(&"..") {
+            return None;
+        }
+        let path = parts.join("/");
+        let Some(first_glob) = parts.iter().position(|p| p.contains(['*', '?'])) else { return Some(Pattern::File(path)) };
+        Some(Pattern::Glob { base: parts[..first_glob].join("/"), glob: path })
+    }
+
+    pub fn matches(&self, rel: &str) -> bool {
+        match self {
+            Pattern::File(path) => path == rel,
+            Pattern::Glob { glob, .. } => crate::globs::path_matches(glob, rel),
+        }
+    }
+}
+
+/// What an editor shows for its file: the lines, and whether the report is older than the file.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub lines: Arc<FileCoverage>,
+    pub stale: bool,
+}
+
+/// The gutter colour of a mark. Neither is the red/green pair, and the shapes differ too (a thin solid bar for covered, a
+/// wider hollow box for not covered), so the marks read the same without colour vision. `info` is left to git's strip.
+pub fn mark_color(p: &theme::Palette, mark: LineCoverage) -> u32 {
+    match mark {
+        LineCoverage::Covered => p.text_muted,
+        LineCoverage::Uncovered => p.warning,
+    }
+}
+
+#[cfg(test)]
+#[path = "coverage_tests.rs"]
+mod tests;

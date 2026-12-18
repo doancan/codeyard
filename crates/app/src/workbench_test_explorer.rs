@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, px};
 
+use super::coverage_glue::ToggleCoverage;
 use super::*;
 use crate::input::{FieldEvent, TextField};
 use crate::testexp::{self, Job, Kind, Outcome, Row, TestFile, TestItem};
@@ -487,9 +488,8 @@ impl Workbench {
     }
 
     pub(super) fn testing_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.test_rows(cx);
         let t = &self.jobs.tests;
-        let filter = t.filter.as_ref().map(|f| f.read(cx).text().to_string()).unwrap_or_default();
-        let rows = testexp::rows(&t.files, &t.results, &t.expanded, &filter, t.only_failed);
         let running = t.run.is_some();
         let (passed, failed, skipped, total) = testexp::summary(&t.files, &t.results);
         let header = ui::pane_header(p)
@@ -523,6 +523,15 @@ impl Workbench {
                                 cx.notify();
                             })),
                     )
+                    .child({
+                        let shown = self.jobs.coverage.shown;
+                        let label = if shown { crate::i18n::t("Hide Coverage") } else { crate::i18n::t("Show Coverage") };
+                        ui::icon_button("tests-coverage", "gauge", label, p)
+                            .when(shown, |b| b.bg(c(p.surface_active)))
+                            .relative()
+                            .child(self.ctl(crate::i18n::t("Testing"), "tests-coverage", label, cx, |this, w, cx| this.toggle_coverage(&ToggleCoverage, w, cx)))
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_coverage(&ToggleCoverage, w, cx)))
+                    })
                     .child(
                         ui::icon_button("tests-refresh", "refresh-cw", crate::i18n::t("Refresh Tests"), p)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh_tests(cx))),
@@ -555,7 +564,7 @@ impl Workbench {
                 .into_any_element()
         } else if self.root(cx).is_none() {
             muted(crate::i18n::t("Open a folder to find its tests.").into()).into_any_element()
-        } else if t.files.is_empty() {
+        } else if rows.is_empty() && t.files.is_empty() {
             muted(crate::i18n::t("No tests found. Tests are read from Rust, Go, Python and JavaScript test files.").into()).into_any_element()
         } else {
             let p = *p;
@@ -761,6 +770,7 @@ impl Workbench {
                     .on_click(cx.listener(move |this, _, w, cx| this.open_test(fi, ti, false, w, cx)))
                     .into_any_element()
             }
+            Row::Coverage { .. } | Row::CoverageFile { .. } => self.coverage_row(ix, row, p, cx),
             Row::Message { file, test, text } => {
                 let (fi, ti) = (*file, *test);
                 base(2.)
@@ -782,6 +792,7 @@ impl Workbench {
                 Row::File { file, outcome, .. } => format!("file:{}:{outcome:?}", t.files[file].rel),
                 Row::Test { file, test, outcome, .. } => format!("test:{}:{outcome:?}", t.files[file].tests[test].name),
                 Row::Message { text, .. } => format!("message:{text}"),
+                Row::Coverage { .. } | Row::CoverageFile { .. } => String::new(),
             })
             .collect()
     }

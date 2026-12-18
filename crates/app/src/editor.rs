@@ -201,6 +201,8 @@ mod cargo_glue;
 mod color_glue;
 #[path = "editor_complete.rs"]
 mod complete_glue;
+#[path = "editor_coverage.rs"]
+mod coverage_glue;
 // --- data ---
 #[path = "editor_data.rs"]
 mod data_glue;
@@ -600,6 +602,8 @@ pub struct EditorView {
     /// HEAD's content is not known (still being read, or git failed to read it): a missing `git_base` then does not
     /// mean the file is untracked.
     git_base_unknown: bool,
+    /// Test coverage marks of this file (`testing.toggleCoverage`; set by the workbench, see editor_coverage.rs).
+    coverage: Option<crate::coverage::Shown>,
     /// The save skipped formatting for lack of an original and said so (`editor.formatOnSaveMode`): not repeated.
     no_original_noticed: bool,
     /// A source control provider of an extension gives `git_base` (#144); git leaves the file alone.
@@ -1062,6 +1066,7 @@ impl EditorView {
             blame_task: None,
             git_base: None,
             git_marks: Vec::new(),
+            coverage: None,
             git_task: None,
             git_base_unknown: false,
             no_original_noticed: false,

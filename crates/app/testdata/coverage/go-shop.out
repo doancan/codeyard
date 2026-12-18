@@ -1,0 +1,10 @@
+mode: set
+example.com/shop/cart/cart.go:5.2,6.27 2 1
+example.com/shop/cart/cart.go:7.3,8.1 1 1
+example.com/shop/cart/cart.go:9.2,9.12 1 1
+example.com/shop/cart/cart.go:14.2,14.22 1 0
+example.com/shop/cart/cart.go:15.3,16.1 1 0
+example.com/shop/cart/cart.go:17.2,17.14 1 0
+example.com/shop/price/price.go:5.2,5.13 1 1
+example.com/shop/price/price.go:6.3,7.1 1 0
+example.com/shop/price/price.go:8.2,8.10 1 1

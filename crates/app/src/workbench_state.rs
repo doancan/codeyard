@@ -45,6 +45,8 @@ pub(super) struct TaskState {
     pub(super) scan_pending: bool,
     /// The Testing view: tests found, their results and the running test command.
     pub(super) tests: super::tests_glue::TestingState,
+    /// Test coverage from the project's reports (see workbench_coverage.rs).
+    pub(super) coverage: super::coverage_glue::CoverageState,
     /// A run waiting for answers to its inputs, and a counter of questions asked (a dismissed one cancels the run).
     pub(super) pending: Option<super::task_run_glue::PendingRun>,
     pub(super) asking: u64,

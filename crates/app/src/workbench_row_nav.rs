@@ -197,10 +197,13 @@ impl Workbench {
         }
     }
 
-    fn test_rows(&self, cx: &App) -> Vec<Row> {
+    /// The Testing view's rows: the tests, then the coverage while it is shown.
+    pub(super) fn test_rows(&self, cx: &App) -> Vec<Row> {
         let t = &self.jobs.tests;
         let filter = t.filter.as_ref().map(|f| f.read(cx).text().to_string()).unwrap_or_default();
-        testexp::rows(&t.files, &t.results, &t.expanded, &filter, t.only_failed)
+        let mut rows = testexp::rows(&t.files, &t.results, &t.expanded, &filter, t.only_failed);
+        rows.extend(self.coverage_rows(&filter));
+        rows
     }
 
     /// Enter: what a click on the cursor row does.
@@ -240,6 +243,8 @@ impl Workbench {
                 }
                 Some(Row::Test { file, test, .. }) => self.open_test(file, test, false, window, cx),
                 Some(Row::Message { file, test, .. }) => self.open_test(file, test, true, window, cx),
+                Some(Row::Coverage { .. }) => self.toggle_coverage_rows(cx),
+                Some(Row::CoverageFile { file }) => self.open_coverage_file(file, window, cx),
                 None => {}
             },
             RowFrame::Remote => match self.remote_rows(cx).into_iter().nth(ix) {

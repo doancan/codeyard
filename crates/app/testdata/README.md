@@ -76,6 +76,16 @@ and the answer waited for until the server was idle. The folder of the machine i
 Create and delete operations are not in these captures (rust-analyzer sent none for these requests); their tests use edits
 written by hand, in the shape of the protocol.
 
+## `coverage/`
+
+Coverage reports for `coverage.rs`.
+
+- `go-shop.out`: `go test -coverprofile=coverage.out ./...` (go 1.27.5) on a module `example.com/shop` with the packages
+  `cart` and `price`; `go-mod.txt` is that module's `go.mod` (renamed so Go tools do not take this folder for a module).
+- `lcov-node.info`: `node --test --experimental-test-coverage --test-reporter=lcov` (Node 26.15.0) on `src/şehir.js`.
+- `lcov-absolute-crlf.info`: written by hand: absolute `SF` paths under `/work/proj` and outside it, a Windows separator
+  and CRLF line ends, as reports made on another machine have them.
+
 ## Other
 
 `rustc-explain-E0382.md`: `rustc --explain E0382`. Output of `rustup target list --installed` was not captured: rustup was not
