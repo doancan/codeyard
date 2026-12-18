@@ -266,6 +266,7 @@ registry! {
     "debug.runWithoutDebugging" => wb::RunWithoutDebugging,
     "debug.runToCursor" => wb::RunToCursor,
     "debug.addConfiguration" => wb::AddDebugConfiguration,
+    "debug.attachToProcess" => wb::AttachToProcess,
     "debug.openLaunchConfiguration" => wb::OpenLaunchConfiguration,
     "debug.stopAll" => wb::StopAllDebugging,
     "workbench.showProblems" => wb::ShowProblems,

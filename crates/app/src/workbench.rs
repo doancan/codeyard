@@ -725,8 +725,9 @@ struct Overlay {
 }
 
 pub use debug::{
-    AddDebugConfiguration, AddFunctionBreakpoint, ConsoleComplete, ConsoleHistoryNext, ConsoleHistoryPrev, DisableAllBreakpoints, EnableAllBreakpoints,
-    OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging, ToggleBreakpointEnabled, ToggleBreakpointsActive,
+    AddDebugConfiguration, AddFunctionBreakpoint, AttachToProcess, ConsoleComplete, ConsoleHistoryNext, ConsoleHistoryPrev, DisableAllBreakpoints,
+    EnableAllBreakpoints, OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging, ToggleBreakpointEnabled,
+    ToggleBreakpointsActive,
 };
 pub use docks_glue::{MovePanelLeft, MovePanelRight, MovePanelToBottom};
 pub use editor_windows_glue::{CopyEditorIntoNewWindow, MoveEditorIntoNewWindow, MoveEditorsBackToMainWindow};

@@ -402,6 +402,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Remove All Breakpoints"), wb::RemoveAllBreakpoints),
                 sep(),
                 I::action(tr("Add Configuration…"), wb::AddDebugConfiguration),
+                I::action(tr("Attach to Process…"), wb::AttachToProcess),
                 I::action(tr("Open Launch Configuration"), wb::OpenLaunchConfiguration),
             ],
         },

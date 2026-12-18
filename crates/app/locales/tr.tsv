@@ -2477,6 +2477,16 @@ Add Configuration…	Yapılandırma Ekle…
 Debug: Run Without Debugging	Hata Ayıklama: Hata Ayıklamadan Çalıştır
 Debug: Run to Cursor	Hata Ayıklama: İmlece Kadar Çalıştır
 Debug: Add Configuration…	Hata Ayıklama: Yapılandırma Ekle…
+Attach to Process…	Sürece Bağlan…
+Debug: Attach to Process…	Hata Ayıklama: Sürece Bağlan…
+Attach to {0} ({1})	{0} sürecine bağlan ({1})
+Select a process to attach to	Bağlanılacak süreci seçin
+No processes match	Eşleşen süreç yok
+Could not list the processes: {}	Süreçler listelenemedi: {}
+{} did not answer in time	{} zamanında yanıt vermedi
+{0} failed with exit code {1}	{0} {1} çıkış koduyla başarısız oldu
+macOS only lets a debugger attach with permission: allow the app under System Settings > Privacy & Security > Developer Tools. A program with the hardened runtime cannot be attached to at all.	macOS, hata ayıklayıcının yalnızca izinle bağlanmasına izin verir: uygulamaya Sistem Ayarları > Gizlilik ve Güvenlik > Geliştirici Araçları altında izin verin. Hardened runtime ile derlenmiş bir programa hiç bağlanılamaz.
+Linux may forbid attaching to a process that is not a child of the debugger: see /proc/sys/kernel/yama/ptrace_scope (0 allows it), or run the editor with more privileges.	Linux, hata ayıklayıcının çocuğu olmayan bir sürece bağlanmayı yasaklayabilir: /proc/sys/kernel/yama/ptrace_scope dosyasına bakın (0 izin verir) ya da düzenleyiciyi daha yüksek yetkiyle çalıştırın.
 Debug: Open Launch Configuration	Hata Ayıklama: Başlatma Yapılandırmasını Aç
 Debug: Stop All	Hata Ayıklama: Tümünü Durdur
 Add a debug configuration	Bir hata ayıklama yapılandırması ekleyin

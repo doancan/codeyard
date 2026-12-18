@@ -198,7 +198,9 @@ Assistant response
 At most {} extra folders fit in one workspace.	
 Attach	
 Attach device…	
+Attach to Process…	
 Attach to a native process	
+Attach to {0} ({1})	
 Attach to {}	
 Aug	
 Auto (follow system)	
@@ -711,6 +713,7 @@ Could not list the WSL distributions: {}
 Could not list the authors: {}	
 Could not list the containers: {}	
 Could not list the installed targets: {}	
+Could not list the processes: {}	
 Could not list the server's ports: {}	
 Could not list worktrees: {}	
 Could not list: {}	
@@ -853,6 +856,7 @@ Debug {}
 Debug: Add Configuration…	
 Debug: Add Function Breakpoint…	
 Debug: Add Watch Expression…	
+Debug: Attach to Process…	
 Debug: Break When Value Changes…	
 Debug: Break on Exceptions…	
 Debug: Continue	
@@ -1769,6 +1773,7 @@ Lines deleted above line {}
 Lines kept in terminal history. More than 50,000 can use a lot of memory and slow down scrolling and search	
 Lines of each terminal's history kept for the next start, as plain text on this computer (0: none)	
 Link copied.	
+Linux may forbid attaching to a process that is not a child of the debugger: see /proc/sys/kernel/yama/ptrace_scope (0 allows it), or run the editor with more privileges.	
 List	
 Listen address (local: 127.0.0.1 or ::1; network: 0.0.0.0 or ::)	
 Listing worktrees timed out. Refresh to try again.	
@@ -2068,6 +2073,7 @@ No problems in this file
 No problems match the filter.	
 No problems.	
 No problems. Language servers start when you open a file.	
+No processes match	
 No profiles or shells were found on this machine.	
 No project networks	
 No published ports	
@@ -3004,6 +3010,7 @@ Select a configuration
 Select a container to inspect resource history, logs, ports and storage.	
 Select a debug configuration	
 Select a file icon theme	
+Select a process to attach to	
 Select a repository first	
 Select a row to open its details.	
 Select a word and press ⌘D to add the next match as another cursor.	
@@ -4207,6 +4214,7 @@ link target differs
 local agent, protocol test	
 local port, e.g. 8080	
 lookup failed	
+macOS only lets a debugger attach with permission: allow the app under System Settings > Privacy & Security > Developer Tools. A program with the hardened runtime cannot be attached to at all.	
 merge	
 merged	
 method	
@@ -4464,6 +4472,7 @@ your words
 {0} errors, {1} warnings	
 {0} errors, {1} warnings, {2} information	
 {0} failed to start: {1}	
+{0} failed with exit code {1}	
 {0} files and {1} folders go from {2} ({3}) to {4} ({5}). Files that exist there are replaced; anything that changed since the scan is left alone.	
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	
@@ -4611,6 +4620,7 @@ your words
 {} cursor|{} cursors	
 {} day ago|{} days ago	
 {} definition|{} definitions	
+{} did not answer in time	
 {} did not answer within 5 seconds	
 {} download, including updates|{} downloads, including updates	
 {} download|{} downloads	

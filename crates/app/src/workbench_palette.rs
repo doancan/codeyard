@@ -532,6 +532,7 @@ impl Workbench {
             Command::action("Debug: Run Without Debugging", RunWithoutDebugging),
             Command::action("Debug: Run to Cursor", RunToCursor),
             Command::action("Debug: Add Configuration…", AddDebugConfiguration),
+            Command::action("Debug: Attach to Process…", AttachToProcess),
             Command::action("Debug: Open Launch Configuration", OpenLaunchConfiguration),
             Command::action("Debug: Stop All", StopAllDebugging),
             Command::action("View: Remote Explorer", ShowRemoteExplorer),

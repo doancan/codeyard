@@ -1751,6 +1751,13 @@ To debug a program that is already running, start it with its debug server and a
 `{ "name": "Attach", "type": "python", "request": "attach", "connect": { "host": "127.0.0.1", "port": 5678 } }`
 (for other servers: `"debugAdapter": { "host": "…", "port": … }`). Stopping the session only detaches.
 
+To attach `lldb` to a native process (C, C++, Rust, Swift) that is already running, use *Debug: Attach to Process…* (also
+in the Run menu). It lists the processes of the machine the folder is on, also over SSH, with their name, pid, user and
+command line; typing filters on any of them, and Enter attaches. A configuration can ask the same question with
+`"pid": "${command:pickProcess}"`, which becomes the number you pick (*Debug: Add Configuration…* has such a template).
+If the attach is refused, the message says what to look at: on macOS the Developer Tools permission (and that a program
+with the hardened runtime cannot be attached to), on Linux `/proc/sys/kernel/yama/ptrace_scope`.
+
 ### Run and Debug view
 
 The bug icon in the activity bar (⌃⇧D, Alt+Shift+D) opens the Run and Debug view. Its selector lists the launch file's

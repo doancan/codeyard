@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Debug: Attach to Process… lists the running processes (also on an SSH server) and attaches `lldb` to the one you pick;
+  `"pid": "${command:pickProcess}"` in a launch configuration asks the same way.
+
 ### Fixed
 
 - Sidebar sections (Explorer, Source Control, Run and Debug) are divided by one 1 px line again; a folded section's header
