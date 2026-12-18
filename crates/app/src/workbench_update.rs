@@ -739,9 +739,9 @@ impl Workbench {
         self.update.dialog = Dialog::Closed;
         // Hidden: nobody is watching, so nothing restarts the app unasked.
         self.update.restart_when_ready = false;
-        // What was only worth showing in the dialog is dropped with it. So is an error the user has read: its status item goes
+        // What was only worth showing in the dialog is dropped with it (the About and Release Notes popups show nothing of the update, so they keep it). So is an error the user has read: its status item goes
         // away, and a background check is no longer held back by it (the next one finds the release again).
-        if was != Dialog::About && matches!(self.update.state, UpdateState::UpToDate | UpdateState::Error(_)) {
+        if !matches!(was, Dialog::About | Dialog::WhatsNew) && matches!(self.update.state, UpdateState::UpToDate | UpdateState::Error(_)) {
             self.update.state = UpdateState::Idle;
         }
         match self.update.return_focus.take() {

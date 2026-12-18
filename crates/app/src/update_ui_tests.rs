@@ -2256,6 +2256,19 @@ fn about_does_not_clear_an_update_failure_the_button_still_shows(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn closing_the_release_notes_does_not_clear_an_update_failure_the_button_still_shows(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::Fail(network()));
+    click_update_button(cx);
+    wait_ticking(cx, "the failure", |cx| status_label(&wb, cx).as_deref() == Some("Update failed"));
+    run_command(&wb, cx, "Help: Release Notes");
+    cx.run_until_parked();
+    press(&wb, cx, "Close");
+    assert_eq!(status_label(&wb, cx).as_deref(), Some("Update failed"));
+}
+
+#[gpui::test]
 fn release_notes_open_the_whats_new_popup_of_the_running_version(cx: &mut TestAppContext) {
     let (wb, cx, _fake) = rig(cx);
     run_command(&wb, cx, "Help: Release Notes");
