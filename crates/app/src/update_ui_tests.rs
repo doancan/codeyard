@@ -2210,7 +2210,9 @@ fn the_button_is_a_labelled_accessible_button_that_enter_presses(cx: &mut TestAp
     fake.download_does(Download::Done);
     fake.install_returns(Ok(mac_plan()));
     cx.update(|window, cx| wb.read(cx).focus_update_button_for_test(window));
+    // A real press is a key-down and a key-up; gpui turns the key-up into the click.
     cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
     wait_ticking(cx, "the restart", |_| fake.count("quit") == 1);
 }
 
