@@ -14,6 +14,8 @@ gpui::actions!(workbench, [ToggleCoverage]);
 
 /// Most entries read while looking for reports that match a glob.
 const MAX_GLOB_ENTRIES: usize = 20_000;
+/// Most reports read (each is parsed whole; a glob such as `coverage/**` also matches the HTML pages beside a report).
+const MAX_REPORTS: usize = 16;
 /// Most files of a report kept (each is checked for being newer than the report).
 const MAX_FILES: usize = 20_000;
 /// A report arrives in pieces while a tool writes it: it is read this long after the last change.
@@ -51,7 +53,8 @@ pub(super) struct CoverageState {
     pub(super) report: Option<CoverageReport>,
     /// The coverage rows of the Testing view are open.
     pub(super) expanded: bool,
-    /// Report paths watched: the ones found, the plain entries (which may not exist yet) and the folders globs start in.
+    /// Report paths watched: the plain entries (which may not exist yet), the reports globs found and the folders they start
+    /// in (at most `MAX_REPORTS` reports, so the editors' own watches are never crowded out).
     watch: Vec<String>,
     /// Reading the reports; replacing it cancels the earlier reading.
     task: Option<gpui::Task<()>>,
@@ -82,6 +85,9 @@ fn glob_reports(host: &dyn Host, root: &str, base: &str, pattern: &Pattern, budg
                 return found;
             }
             *budget -= 1;
+            if found.len() >= MAX_REPORTS {
+                return found;
+            }
             let rel = if dir.is_empty() { entry.name.clone() } else { format!("{dir}/{}", entry.name) };
             if entry.is_dir() {
                 if !SKIPPED_DIRS.contains(&entry.name.as_str()) {
@@ -108,14 +114,16 @@ fn load(host: &dyn Host, root: &str, entries: &[String]) -> Loaded {
             }
             Pattern::Glob { base, .. } => {
                 watch.push(if base.is_empty() { root.to_string() } else { ui::join(root, base) });
-                let found = glob_reports(host, root, base, &pattern, &mut budget);
-                watch.extend(found.iter().map(|rel| ui::join(root, rel)));
-                reports.extend(found);
+                reports.extend(glob_reports(host, root, base, &pattern, &mut budget));
             }
         }
     }
     reports.sort();
     reports.dedup();
+    reports.truncate(MAX_REPORTS);
+    watch.extend(reports.iter().map(|rel| ui::join(root, rel)));
+    watch.sort();
+    watch.dedup();
     let mut go_module: Option<Option<String>> = None;
     let mut merged = Coverage::new();
     let mut written: BTreeMap<String, i64> = BTreeMap::new();
@@ -147,8 +155,7 @@ fn load(host: &dyn Host, root: &str, entries: &[String]) -> Loaded {
             coverage::merge(&mut merged, file, lines);
         }
     }
-    let total = coverage::total(&merged);
-    let files = merged
+    let files: Vec<CoverageEntry> = merged
         .into_iter()
         .take(MAX_FILES)
         .filter_map(|(rel, lines)| {
@@ -158,6 +165,8 @@ fn load(host: &dyn Host, root: &str, entries: &[String]) -> Loaded {
             Some(CoverageEntry { rel, lines: Arc::new(lines), stale })
         })
         .collect();
+    // Over the files listed, so the total agrees with the rows.
+    let total = coverage::total(files.iter().map(|e| e.lines.as_ref()));
     Loaded { report: CoverageReport { root: root.to_string(), files, total }, watch, read, too_large }
 }
 

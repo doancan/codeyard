@@ -125,10 +125,10 @@ fn a_file_with_no_instrumented_line_has_no_percentage() {
     let file = FileCoverage::default();
     assert_eq!((file.percent(), file.line(0), file.counts()), (None, None, (0, 0)));
     let mut all = Coverage::new();
-    assert_eq!(total(&all), None);
+    assert_eq!(total(all.values()), None);
     all.insert("a".into(), parse("SF:a\nDA:1,1\nDA:2,0\n", "/r", None).remove("a").unwrap());
     all.insert("b".into(), parse("SF:b\nDA:1,1\nDA:2,1\n", "/r", None).remove("b").unwrap());
-    assert_eq!(total(&all), Some(75));
+    assert_eq!(total(all.values()), Some(75));
     assert_eq!(all["b"].percent(), Some(100));
 }
 
@@ -151,6 +151,29 @@ fn many_lines_stay_small() {
     assert_eq!(file.line(199_999), Some(LineCoverage::Uncovered));
     assert_eq!(file.line(199_998), Some(LineCoverage::Covered));
     assert!(file.heap_bytes() <= 2 * 200_000 / 8 + 64, "two bits per line: {}", file.heap_bytes());
+}
+
+#[test]
+fn a_hostile_report_cannot_take_much_memory_or_time() {
+    // Thousands of files each claiming a line near the limit: the lines past the budget are ignored.
+    let lcov: String = (0..5_000).map(|i| format!("SF:f{i}\nDA:3999999,1\nend_of_record\n")).collect();
+    let started = std::time::Instant::now();
+    let parsed = parse(&lcov, "/r", None);
+    let bytes: usize = parsed.values().map(FileCoverage::heap_bytes).sum();
+    assert!(bytes <= (MAX_WORDS + 2) * 8, "{bytes} bytes");
+    // Go blocks spanning millions of lines are filled a word at a time.
+    let go: String = std::iter::once("mode: set\n".to_string()).chain((0..20_000).map(|_| "a.go:1.1,3000000.2 1 1\n".to_string())).collect();
+    let file = parse(&go, "/r", None).remove("a.go").unwrap();
+    assert_eq!(file.counts(), (3_000_000, 3_000_000));
+    assert_eq!(file.line(2_999_999), Some(LineCoverage::Covered));
+    assert_eq!(file.line(3_000_000), None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_block_inside_one_word_marks_only_its_lines() {
+    let file = parse("mode: set\na.go:70.1,75.2 1 1\na.go:126.1,130.2 1 0\n", "/r", None).remove("a.go").unwrap();
+    assert_eq!(marks(&file, 140), ((70..=75).collect(), (126..=130).collect()));
 }
 
 #[test]

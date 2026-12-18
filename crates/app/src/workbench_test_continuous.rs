@@ -25,10 +25,20 @@ pub(in super::super) struct ContinuousState {
     saved: BTreeSet<String>,
     /// The wait; replacing it starts the wait again.
     wait: Option<gpui::Task<()>>,
-    /// Reading the files of the last wait before their run (a save meanwhile starts a new wait, it does not cancel this).
+    /// Reading the files of the last wait before their run (the next wait's reading replaces it).
     reading: Option<gpui::Task<()>>,
+    /// Files of the last wait until their run ends: a later wait that stops the run (or its reading) takes them along, so
+    /// a change is never left showing the results of the code before it.
+    in_flight: BTreeSet<String>,
     /// Runs started by saves.
     runs: usize,
+}
+
+impl ContinuousState {
+    /// A run ended by itself: its files were tested.
+    pub(in super::super) fn run_finished(&mut self) {
+        self.in_flight.clear();
+    }
 }
 
 impl Workbench {
@@ -70,9 +80,13 @@ impl Workbench {
         let e = ed.read(cx);
         let (Some(root), true) = (self.root(cx), e.uses_host(&self.remote.host)) else { return };
         let Some(rel) = crate::coverage::relative_to(&root, &e.path) else { return };
-        let c = &mut self.jobs.tests.continuous;
-        c.saved.insert(rel);
-        c.wait = Some(cx.spawn_in(window, async move |this, cx| {
+        self.jobs.tests.continuous.saved.insert(rel);
+        self.continuous_wait(window, cx);
+    }
+
+    /// (Re)starts the wait after which the saved files' tests run.
+    fn continuous_wait(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.jobs.tests.continuous.wait = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
             this.update_in(cx, |this, window, cx| this.continuous_run_due(window, cx)).ok();
         }));
@@ -80,12 +94,27 @@ impl Workbench {
 
     /// The wait ended: the saved files are read again (a test added since the last search runs too), then their tests run.
     fn continuous_run_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let saved: Vec<String> = std::mem::take(&mut self.jobs.tests.continuous.saved).into_iter().collect();
+        let mut batch = std::mem::take(&mut self.jobs.tests.continuous.saved);
         let Some(root) = self.root(cx).filter(|_| self.continuous_run_on(cx)) else { return };
         // Trust can be taken back while it is on: then nothing runs and nothing is asked.
-        if saved.is_empty() || !self.is_trusted_root(&root, cx) {
+        if batch.is_empty() || !self.is_trusted_root(&root, cx) {
             return;
         }
+        // The tests listed are another folder's (the search for this one has not ended): it ends first.
+        if self.jobs.tests.root.as_deref() != Some(root.as_str()) {
+            self.jobs.tests.continuous.saved = batch;
+            if !self.jobs.tests.scanning {
+                self.refresh_tests(cx);
+            }
+            if self.jobs.tests.scanning {
+                self.continuous_wait(window, cx);
+            }
+            return;
+        }
+        let c = &mut self.jobs.tests.continuous;
+        batch.extend(c.in_flight.iter().cloned());
+        c.in_flight = batch.clone();
+        let saved: Vec<String> = batch.into_iter().collect();
         let host = self.remote.host.clone();
         let manifests = self.jobs.tests.manifests.clone();
         let (r, candidates) = (root.clone(), saved.iter().filter(|rel| crate::testexp::is_candidate(rel)).cloned().collect::<Vec<_>>());
@@ -106,6 +135,9 @@ impl Workbench {
                     return;
                 }
                 let t = &mut this.jobs.tests;
+                if t.root.as_deref() != Some(root.as_str()) {
+                    return;
+                }
                 for (rel, file) in read {
                     let at = t.files.iter().position(|f| f.rel == rel);
                     match (at, file) {
@@ -120,6 +152,7 @@ impl Workbench {
                 let jobs = continuous_run::jobs_for_saved(&t.files, &t.manifests, &saved);
                 t.continuous.reading = None;
                 if jobs.is_empty() {
+                    t.continuous.in_flight.clear();
                     cx.notify();
                     return;
                 }
@@ -161,6 +194,11 @@ impl Workbench {
     #[cfg(test)]
     pub fn continuous_runs_for_test(&self) -> usize {
         self.jobs.tests.continuous.runs
+    }
+
+    #[cfg(test)]
+    pub fn continuous_in_flight_for_test(&self) -> Vec<String> {
+        self.jobs.tests.continuous.in_flight.iter().cloned().collect()
     }
 
     #[cfg(test)]

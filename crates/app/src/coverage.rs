@@ -10,18 +10,51 @@ pub const MAX_REPORT_BYTES: u64 = 50 << 20;
 pub const DEFAULT_FILES: [&str; 3] = ["lcov.info", "coverage/lcov.info", "coverage.out"];
 /// Lines past this one are ignored: a damaged report must not make one file take gigabytes.
 const MAX_LINE: usize = 4_000_000;
+/// Bitset words one report may allocate (16 MB) and touch while parsing: a damaged or hostile report of a few megabytes
+/// can name millions of files or lines, so lines past these are ignored. Real reports use a small part of them.
+const MAX_WORDS: usize = 2 << 20;
+const MAX_WORK: usize = 64 << 20;
+
+/// What is left of a report's `MAX_WORDS` and `MAX_WORK`.
+struct Budget {
+    words: usize,
+    work: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self { words: MAX_WORDS, work: MAX_WORK }
+    }
+
+    /// Takes what recording `lines` in `file` costs, or refuses when it is spent.
+    fn take(&mut self, file: &FileCoverage, lines: &std::ops::RangeInclusive<usize>) -> bool {
+        let words = (lines.end() / 64 + 1).saturating_sub(file.measured.0.len()) * 2;
+        let work = (lines.end() / 64 - lines.start() / 64 + 1) * 2;
+        if words > self.words || work > self.work {
+            return false;
+        }
+        self.words -= words;
+        self.work -= work;
+        true
+    }
+}
 
 /// A set of 0-based line numbers, one bit per line.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 struct LineSet(Vec<u64>);
 
 impl LineSet {
-    fn insert(&mut self, line: usize) {
-        let (word, bit) = (line / 64, line % 64);
-        if self.0.len() <= word {
-            self.0.resize(word + 1, 0);
+    /// Adds the lines `lines` (inclusive), a word at a time.
+    fn insert(&mut self, lines: &std::ops::RangeInclusive<usize>) {
+        let (first, last) = (lines.start() / 64, lines.end() / 64);
+        if self.0.len() <= last {
+            self.0.resize(last + 1, 0);
         }
-        self.0[word] |= 1 << bit;
+        for (word, bits) in self.0[first..=last].iter_mut().enumerate().map(|(i, bits)| (first + i, bits)) {
+            let from = if word == first { lines.start() % 64 } else { 0 };
+            let to = if word == last { lines.end() % 64 } else { 63 };
+            *bits |= (u64::MAX >> (63 - (to - from))) << from;
+        }
     }
 
     fn contains(&self, line: usize) -> bool {
@@ -62,13 +95,14 @@ pub struct FileCoverage {
 }
 
 impl FileCoverage {
-    fn record(&mut self, line: usize, hit: bool) {
-        if line > MAX_LINE {
+    /// Records the 0-based `lines` as measured, and as covered when `hit`.
+    fn record(&mut self, lines: std::ops::RangeInclusive<usize>, hit: bool, budget: &mut Budget) {
+        if lines.is_empty() || *lines.end() > MAX_LINE || !budget.take(self, &lines) {
             return;
         }
-        self.measured.insert(line);
+        self.measured.insert(&lines);
         if hit {
-            self.covered.insert(line);
+            self.covered.insert(&lines);
         }
     }
 
@@ -101,17 +135,18 @@ impl FileCoverage {
     /// Whole percent of the measured lines that ran, rounded down (99.9 is not shown as 100).
     pub fn percent(&self) -> Option<u8> {
         let (covered, measured) = self.counts();
-        percent_of(covered, measured)
+        Self::percent_of(covered, measured)
+    }
+
+    /// Whole percent of `measured` lines that `covered` ran, rounded down.
+    fn percent_of(covered: usize, measured: usize) -> Option<u8> {
+        (measured > 0).then(|| (covered * 100 / measured) as u8)
     }
 
     #[cfg(test)]
     pub fn heap_bytes(&self) -> usize {
         (self.measured.0.capacity() + self.covered.0.capacity()) * std::mem::size_of::<u64>()
     }
-}
-
-fn percent_of(covered: usize, measured: usize) -> Option<u8> {
-    (measured > 0).then(|| (covered * 100 / measured) as u8)
 }
 
 /// Coverage by path relative to the folder.
@@ -127,10 +162,10 @@ pub fn merge(into: &mut Coverage, rel: String, lines: FileCoverage) {
     }
 }
 
-/// The percentage over every file.
-pub fn total(coverage: &Coverage) -> Option<u8> {
-    let (covered, measured) = coverage.values().map(FileCoverage::counts).fold((0, 0), |(c, m), (fc, fm)| (c + fc, m + fm));
-    percent_of(covered, measured)
+/// The percentage over `files`.
+pub fn total<'a>(files: impl IntoIterator<Item = &'a FileCoverage>) -> Option<u8> {
+    let (covered, measured) = files.into_iter().map(FileCoverage::counts).fold((0, 0), |(c, m), (fc, fm)| (c + fc, m + fm));
+    FileCoverage::percent_of(covered, measured)
 }
 
 /// A file changed after the report was written: its lines may have moved, so the marks are shown dimmed.
@@ -147,6 +182,7 @@ pub fn parse(text: &str, root: &str, go_module: Option<&str>) -> Coverage {
 
 fn parse_lcov(text: &str, root: &str) -> Coverage {
     let mut out = Coverage::new();
+    let mut budget = Budget::new();
     let mut current: Option<(String, FileCoverage)> = None;
     for line in text.lines().map(|l| l.trim_end_matches('\r')) {
         if let Some(path) = line.strip_prefix("SF:") {
@@ -160,7 +196,7 @@ fn parse_lcov(text: &str, root: &str) -> Coverage {
             let line = parts.next().and_then(|n| n.trim().parse::<usize>().ok()).filter(|n| *n > 0);
             let count = parts.next().and_then(|n| n.trim().parse::<u64>().ok());
             if let (Some(line), Some(count)) = (line, count) {
-                file.record(line - 1, count > 0);
+                file.record(line - 1..=line - 1, count > 0, &mut budget);
             }
         }
     }
@@ -178,16 +214,14 @@ fn finish(out: &mut Coverage, record: Option<(String, FileCoverage)>) {
 /// `path/file.go:<line>.<col>,<line>.<col> <statements> <count>`; merged profiles repeat the `mode:` line.
 fn parse_go(text: &str, root: &str, module: Option<&str>) -> Coverage {
     let mut out = Coverage::new();
+    let mut budget = Budget::new();
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with("mode:") {
             continue;
         }
         let Some(block) = go_block(line) else { continue };
         let Some(rel) = go_path(block.path, root, module) else { continue };
-        let file = out.entry(rel).or_default();
-        for line in block.lines {
-            file.record(line, block.hit);
-        }
+        out.entry(rel).or_default().record(block.lines, block.hit, &mut budget);
     }
     out.retain(|_, f| f.counts().1 > 0);
     out.values_mut().for_each(FileCoverage::shrink);

@@ -316,6 +316,7 @@ impl Workbench {
             this.update(cx, |this, cx| {
                 this.jobs.tests.run = None;
                 this.jobs.tests.before.clear();
+                this.jobs.tests.continuous.run_finished();
                 let (passed, failed, _, _) = testexp::summary(&this.jobs.tests.files, &this.jobs.tests.results);
                 let text = crate::i18n::tf("Tests: {0} passed, {1} failed", &[&passed, &failed]);
                 this.notify(NoticeSource::App, if failed > 0 { Notice::Error(text.into()) } else { Notice::Info(text.into()) });

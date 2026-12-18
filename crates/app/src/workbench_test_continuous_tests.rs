@@ -94,6 +94,7 @@ fn a_save_during_a_run_stops_it_and_runs_again(cx: &mut TestAppContext) {
                 \tfmt.Fprintln(f, os.Getpid())\n\tf.Close()\n\ttime.Sleep(30 * time.Second)\n}\n";
     std::fs::write(dir.join("slow/slow_test.go"), test).unwrap();
     std::fs::write(dir.join("slow/slow.go"), "package slow\n").unwrap();
+    std::fs::write(dir.join("slow/other.go"), "package slow\n").unwrap();
     let (wb, cx) = setup_with(cx, crate::settings::Settings { lsp_enabled: false, ..Default::default() });
     let ed = start(&wb, &dir, "slow/slow.go", cx);
     let pids_file = dir.join("slow/pids.txt");
@@ -109,10 +110,16 @@ fn a_save_during_a_run_stops_it_and_runs_again(cx: &mut TestAppContext) {
     wait_secs(cx, 60, "the first run's test started", |_| pids().len() == 1);
     let first = pids()[0].clone();
     assert!(alive(&first));
-    save(&ed, "//", 1, cx);
+    // Another file saved during the run: the run stopped is run again with it, so slow.go's change is still tested.
+    let other = ui::local_path(&dir.join("slow/other.go"));
+    wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(other, window, cx));
+    cx.run_until_parked();
+    let other = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    save(&other, "//", 1, cx);
     cx.executor().advance_clock(DEBOUNCE + Duration::from_millis(10));
     wait_secs(cx, 60, "the second run's test started", |_| pids().len() == 2);
     assert_eq!(runs(&wb, cx), 2);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.continuous_in_flight_for_test()), ["slow/other.go", "slow/slow.go"]);
     wait_secs(cx, 10, "the first run stopped", |_| !alive(&first));
     let second = pids()[1].clone();
     wb.update(cx, |wb, cx| wb.stop_tests(cx));
