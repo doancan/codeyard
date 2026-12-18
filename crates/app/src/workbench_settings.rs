@@ -906,7 +906,9 @@ pub fn rust_setup_change(text: &str, s: &Settings, reset: bool) -> std::io::Resu
         new = settings::set_path_in(&new, path, (!reset).then_some(v))?;
     }
     if reset {
-        new = settings::set_path_in(&new, &settings::RUST_ANALYZER_TARGET, None)?;
+        for path in &settings::RUST_ANALYZER_RETIRED {
+            new = settings::set_path_in(&new, path, None)?;
+        }
     }
     if new == text {
         return Ok((new, String::new()));

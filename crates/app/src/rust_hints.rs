@@ -41,7 +41,7 @@ impl HintKinds {
     }
 }
 
-fn set_if_missing(tree: &mut Value, path: &[&str], value: Value) {
+pub(super) fn set_if_missing(tree: &mut Value, path: &[&str], value: Value) {
     if !tree.is_object() {
         *tree = Value::Object(Map::new());
     }

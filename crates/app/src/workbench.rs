@@ -2444,6 +2444,7 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 this.save_failure_resolved(ed, cx);
                 this.refresh_git(200, cx);
                 this.coverage_file_saved(ed, cx);
+                this.rust_manifest_saved(ed, cx);
                 this.continuous_file_saved(ed, window, cx);
                 this.record_history(ed, window, cx);
             }

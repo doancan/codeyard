@@ -218,6 +218,8 @@ mod qa_lsp_diagnostics_tests;
 #[cfg(test)]
 mod qa_lsp_rust_commands_tests;
 #[cfg(test)]
+mod qa_lsp_rust_features_tests;
+#[cfg(test)]
 mod qa_lsp_settings_tests;
 #[cfg(test)]
 mod qa_lsp_sync_tests;

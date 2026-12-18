@@ -7,8 +7,11 @@ use crate::cargo_project::PackageFeatures;
 use crate::i18n::{t, tn};
 use crate::settings::Seg;
 
+#[path = "rust_analyzer_features.rs"]
+pub mod analyzer;
+
 /// The Cargo features Run, Debug and the tasks build with: `rust.features` and `rust.noDefaultFeatures`. rust-analyzer and the
-/// test lenses use their own (`rust-analyzer.cargo.features`).
+/// test lenses build with them too, unless the user's `rust-analyzer.cargo.features` says otherwise (see `analyzer`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub features: Vec<String>,
@@ -87,11 +90,11 @@ pub fn pick_package<'a>(packages: &'a [PackageFeatures], manifest: Option<&str>)
     }
 }
 
-/// Where rust-analyzer's own feature list sits in `settings.jsonc` once *Apply Rust Setup* wrote it.
+/// Where rust-analyzer's own feature list sits in `settings.jsonc` once the user (or an older *Apply Rust Setup*) wrote it.
 const ANALYZER_FEATURES: [&str; 4] = ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.features"];
 const ANALYZER_NO_DEFAULT: [&str; 4] = ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.noDefaultFeatures"];
 
-/// Whether the settings carry rust-analyzer's own feature list (*Apply Rust Setup* wrote it), so a choice reaches the server.
+/// Whether the settings carry rust-analyzer's own feature list, which then follows the picker's choice.
 pub fn analyzer_follows(text: &str) -> bool {
     let segs: Vec<Seg> = ANALYZER_FEATURES.iter().map(|k| Seg::Key(k)).collect();
     crate::settings::value_range(text, &segs).is_some()

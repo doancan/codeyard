@@ -8,6 +8,8 @@ use crate::i18n::t;
 mod explain;
 #[path = "workbench_rust_features.rs"]
 mod features;
+#[path = "workbench_rust_members.rs"]
+pub(super) mod members;
 #[path = "workbench_rust_nextest.rs"]
 mod nextest;
 #[path = "workbench_rust_runnables.rs"]

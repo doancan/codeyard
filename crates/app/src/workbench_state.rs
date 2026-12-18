@@ -110,6 +110,8 @@ pub(super) struct RustState {
     pub(super) servers: std::collections::HashMap<String, crate::rust_toolchain::status::ServerInfo>,
     /// Which start of each language server is the current one (for every language: events of an older start are dropped).
     pub(super) starts: crate::rust_toolchain::status::Starts,
+    /// The packages of each folder's Cargo workspace (`cargo metadata`), once read: what rust-analyzer's features are filtered by.
+    pub(super) members: std::collections::HashMap<String, std::sync::Arc<[crate::cargo_project::PackageFeatures]>>,
     /// Whether `cargo nextest` was found in each folder.
     pub(super) nextest: crate::rust_toolchain::nextest::ProbeMemory,
     /// Tests: the commands that would have run (label, command line) instead of running Cargo.
