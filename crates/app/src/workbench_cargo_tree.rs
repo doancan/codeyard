@@ -3,14 +3,23 @@
 //! cut the way the rust-analyzer views are. Without Cargo the notice says what to install.
 
 use super::*;
+use crate::cargo_project::deps::manifest::Kind;
 use crate::cargo_project::deps::tree::{self, Answer};
 use crate::rust_toolchain::views;
 
 gpui::actions!(cargo_deps, [WhyDependency, ShowDuplicateDependencies]);
 
+/// How many versions of one crate are asked about when its name is ambiguous.
+const MAX_VERSIONS: usize = 6;
+
+/// How long `cargo tree` may take (it reads the lock file and the local index, never the network).
+const TREE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What is asked of `cargo tree`, and where.
 struct Question {
     crate_name: Option<String>,
+    /// The table the dependency is written in.
+    kind: Kind,
     /// The manifest the question is about; `None` asks about the folder's own.
     manifest: Option<String>,
     root: String,
@@ -18,9 +27,10 @@ struct Question {
 }
 
 impl Question {
-    fn args(&self) -> Option<Vec<String>> {
-        let mut args = match &self.crate_name {
-            Some(name) => tree::why_args(name)?,
+    /// The command line for the crate (or, asking by version, `spec`).
+    fn args(&self, spec: Option<&str>) -> Option<Vec<String>> {
+        let mut args = match spec.or(self.crate_name.as_deref()) {
+            Some(name) => tree::why_args(name, self.kind)?,
             None => tree::duplicates_args(),
         };
         if let Some(manifest) = &self.manifest {
@@ -44,13 +54,32 @@ impl Question {
         }
     }
 
-    fn run(&self, args: &[String]) -> Answer {
+    fn exec(&self, args: &[String]) -> Answer {
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-        let answer = match self.host.exec("cargo", &argv, Some(&self.root), None) {
+        match self.host.exec("cargo", &argv, Some(&self.root), None) {
             Ok(out) => tree::answer(out.ok(), &out.stdout_str(), &out.stderr_str()),
             Err(e) => Answer::Failed(crate::cargo_project::explain_failure(&e.to_string())),
+        }
+    }
+
+    /// Cargo's answer; a crate in several versions is asked by each version and the answers put together.
+    fn run(&self, args: &[String]) -> Answer {
+        let answer = self.exec(args);
+        if self.crate_name.is_none() {
+            return answer;
+        }
+        let answer = match &answer {
+            Answer::Failed(text) => match tree::ambiguous_specs(text) {
+                specs if specs.is_empty() => answer,
+                specs => {
+                    let each =
+                        specs.iter().take(MAX_VERSIONS).filter_map(|spec| self.args(Some(spec))).map(|args| tree::why_answer(self.exec(&args))).collect();
+                    tree::combine(each)
+                }
+            },
+            _ => answer,
         };
-        if self.crate_name.is_some() { tree::why_answer(answer) } else { answer }
+        tree::why_answer(answer)
     }
 }
 
@@ -65,18 +94,18 @@ impl Workbench {
     pub(in crate::workbench) fn cargo_why_in(&mut self, ed: &Entity<EditorView>, at: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
         let (text, _, cursor) = ed.read(cx).cargo_snapshot();
         let manifest = manifest::parse(&text).ok();
-        let name = manifest.and_then(|m| match at {
+        let dep = manifest.and_then(|m| match at {
             Some(span) => m.deps.into_iter().find(|d| d.key_span == span),
             None => m.dep_at(cursor).cloned(),
         });
-        let Some(name) = name.map(|d| d.package) else {
+        let Some(dep) = dep else {
             return notify(self, t("Put the cursor on a dependency first"), cx);
         };
         let path = ed.read(cx).path.clone();
         let Some(root) = path.rsplit_once('/').map(|(dir, _)| dir.to_string()) else { return };
         // A manifest outside every open folder is trusted (or not) as its own folder.
         let trust_root = self.root_of(&path, cx).or_else(|| Some(root.clone()));
-        let question = Question { crate_name: Some(name), manifest: Some(path), root, host: ed.read(cx).host_arc() };
+        let question = Question { crate_name: Some(dep.package), kind: dep.kind, manifest: Some(path), root, host: ed.read(cx).host_arc() };
         self.ask_cargo_tree(question, trust_root, window, cx);
     }
 
@@ -88,7 +117,7 @@ impl Workbench {
             return notify(self, t("Open a folder first"), cx);
         };
         let trusted = self.root_of(&root, cx).or_else(|| Some(root.clone()));
-        let question = Question { crate_name: None, manifest, root, host: self.remote.host.clone() };
+        let question = Question { crate_name: None, kind: Kind::Normal, manifest, root, host: self.remote.host.clone() };
         self.ask_cargo_tree(question, trusted, window, cx);
     }
 
@@ -98,12 +127,15 @@ impl Workbench {
     }
 
     fn run_cargo_tree(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(args) = question.args() else {
+        let Some(args) = question.args(None) else {
             return notify(self, t("That is not a crate name Cargo can be asked about"), cx);
         };
         notify(self, t("Asking Cargo…"), cx);
         let (title, nothing) = (question.title(), question.nothing_message());
-        let task = cx.background_executor().spawn(async move { question.run(&args) });
+        let task = cx.background_executor().spawn(async move {
+            crate::rust_toolchain::probe::within(TREE_LIMIT, move || question.run(&args))
+                .unwrap_or_else(|| Answer::Failed(t("Cargo did not answer within 30 seconds").to_string()))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = task.await;
             this.update_in(cx, |this, window, cx| {
