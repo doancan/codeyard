@@ -129,6 +129,32 @@ impl BuildOptions {
     }
 }
 
+impl BuildOptions {
+    /// The Cargo flags of these settings: `--features` (the target's `required` ones and the user's), `--no-default-features`,
+    /// `--profile`, `--target-dir` and `--target`. Every command that builds takes them.
+    pub fn flags(&self, required: &[String]) -> Vec<String> {
+        let mut args = Vec::new();
+        let mut features = required.to_vec();
+        features.extend(self.features.iter().filter(|f| !required.contains(f)).cloned());
+        if !features.is_empty() {
+            args.extend(["--features".into(), features.join(",")]);
+        }
+        if self.no_default_features {
+            args.push("--no-default-features".into());
+        }
+        if let Some(profile) = &self.profile {
+            args.extend(["--profile".into(), profile.clone()]);
+        }
+        if let Some(dir) = &self.target_dir {
+            args.extend(["--target-dir".into(), dir.clone()]);
+        }
+        if let Some(target) = &self.target {
+            args.extend(["--target".into(), target.clone()]);
+        }
+        args
+    }
+}
+
 impl CargoTarget {
     pub fn binary(name: String) -> Self {
         Self { package: name.clone(), name, manifest: None, kind: TargetKind::Binary, features: Vec::new(), build: BuildOptions::default() }
@@ -148,23 +174,7 @@ impl CargoTarget {
                 }
             }
         }
-        let mut features = self.features.clone();
-        features.extend(self.build.features.iter().filter(|f| !self.features.contains(f)).cloned());
-        if !features.is_empty() {
-            args.extend(["--features".into(), features.join(",")]);
-        }
-        if self.build.no_default_features {
-            args.push("--no-default-features".into());
-        }
-        if let Some(profile) = &self.build.profile {
-            args.extend(["--profile".into(), profile.clone()]);
-        }
-        if let Some(dir) = &self.build.target_dir {
-            args.extend(["--target-dir".into(), dir.clone()]);
-        }
-        if let Some(target) = &self.build.target {
-            args.extend(["--target".into(), target.clone()]);
-        }
+        args.extend(self.build.flags(&self.features));
         args
     }
 

@@ -655,3 +655,27 @@ fn no_duplicates_is_said_in_words(cx: &mut TestAppContext) {
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the answer", |cx| notice(&wb, cx) == "Every crate is built in one version only");
 }
+
+/// *Tasks: Run Task…* in a Cargo folder lists a run task for each member binary (the plain `cargo run` gives way to them) and
+/// the workspace-wide ones, built with the settings' profile.
+#[gpui::test]
+fn the_task_list_has_a_run_task_per_binary_and_honours_the_profile(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    if !cargo_present() {
+        return;
+    }
+    let mut files = tree_files().to_vec();
+    files.push(("src/main.rs", "fn main() {}\n"));
+    let mut f = fixture_with(cx, "tasks", TREE_MANIFEST, r#"{ "rust.profile": "release" }"#, fake_registry(), false, &files);
+    f.run("Tasks: Run Task…");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the task list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    let labels = f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap();
+    assert!(labels.contains(&"cargo: run demo".to_string()), "{labels:?}");
+    assert!(!labels.contains(&"cargo: run".to_string()), "the plain run gives way: {labels:?}");
+    for generic in ["cargo: bench", "cargo: doc", "cargo: fmt --check", "cargo: clippy --fix", "cargo: build"] {
+        assert!(labels.contains(&generic.to_string()), "{generic}: {labels:?}");
+    }
+    let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
+    assert!(details.contains(&"cargo run -p demo --bin demo --profile release · cargo".to_string()), "{details:?}");
+}
