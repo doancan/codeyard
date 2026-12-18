@@ -16,6 +16,7 @@ pub fn ago_phrase(text: &str) -> String {
     let (Some(n), Some(unit)) = (parts.next(), parts.next()) else { return text.to_string() };
     let Ok(n) = n.parse::<usize>() else { return text.to_string() };
     match unit.trim_end_matches(',').trim_end_matches('s') {
+        "second" => tn("{} second ago", "{} seconds ago", n, &[]),
         "minute" => tn("{} minute ago", "{} minutes ago", n, &[]),
         "hour" => tn("{} hour ago", "{} hours ago", n, &[]),
         "day" => tn("{} day ago", "{} days ago", n, &[]),

@@ -107,6 +107,8 @@ fn github_and_git_messages() {
     assert_eq!(github::ago("2026-10-24T09:00:00Z", now), "3sa");
     assert_eq!(github::ago("2026-10-24T11:59:59Z", now), "şimdi");
     assert_eq!(crate::git::ago_phrase("5 minutes ago"), "5 dakika önce");
+    assert_eq!(crate::git::ago_phrase("1 second ago"), "1 saniye önce");
+    assert_eq!(crate::git::ago_phrase("42 seconds ago"), "42 saniye önce");
     assert_eq!(crate::git::ago_phrase("1 year ago"), "1 yıl önce");
     assert_eq!(crate::git::ago_phrase("just now"), "az önce");
     assert_eq!(crate::git::ago_phrase("whenever"), "whenever");
