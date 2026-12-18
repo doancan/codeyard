@@ -87,6 +87,9 @@ pub struct CargoTarget {
     pub kind: TargetKind,
     /// The target's `required-features`.
     pub features: Vec<String>,
+    /// The features the target's package declares; `None` when unknown, then the user's features pass as they are. Cargo refuses a
+    /// feature the selected package does not have, and `rust.features` is one list for the whole workspace.
+    pub declared_features: Option<Vec<String>>,
     /// The user's features, profile and output folder, set when the build starts.
     pub build: BuildOptions,
 }
@@ -157,7 +160,15 @@ impl BuildOptions {
 
 impl CargoTarget {
     pub fn binary(name: String) -> Self {
-        Self { package: name.clone(), name, manifest: None, kind: TargetKind::Binary, features: Vec::new(), build: BuildOptions::default() }
+        Self {
+            package: name.clone(),
+            name,
+            manifest: None,
+            kind: TargetKind::Binary,
+            features: Vec::new(),
+            declared_features: None,
+            build: BuildOptions::default(),
+        }
     }
 
     pub fn build_args(&self) -> Vec<String> {
@@ -174,7 +185,11 @@ impl CargoTarget {
                 }
             }
         }
-        args.extend(self.build.flags(&self.features));
+        let mut build = self.build.clone();
+        if let Some(declared) = &self.declared_features {
+            build.features.retain(|f| declared.contains(f));
+        }
+        args.extend(build.flags(&self.features));
         args
     }
 
@@ -287,6 +302,7 @@ pub fn parse_metadata(text: &str) -> Result<Vec<CargoTarget>, String> {
         let name = package["name"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| crate::i18n::t("Cargo package has no name").to_string())?;
         let manifest =
             package["manifest_path"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| crate::i18n::t("Cargo package has no manifest path").to_string())?;
+        let declared = package["features"].as_object().map(|f| f.keys().cloned().collect::<Vec<_>>());
         let declarations = package["targets"].as_array().ok_or_else(|| crate::i18n::t("Cargo package has no targets").to_string())?;
         for target in declarations {
             let Some(kind) = target["kind"].as_array().and_then(|kinds| {
@@ -307,8 +323,15 @@ pub fn parse_metadata(text: &str) -> Result<Vec<CargoTarget>, String> {
             let target_name = target["name"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| crate::i18n::t("Cargo target has no name").to_string())?;
             let features =
                 target["required-features"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            let target =
-                CargoTarget { package: name.into(), name: target_name.into(), manifest: Some(manifest.into()), kind, features, build: BuildOptions::default() };
+            let target = CargoTarget {
+                package: name.into(),
+                name: target_name.into(),
+                manifest: Some(manifest.into()),
+                kind,
+                features,
+                declared_features: declared.clone(),
+                build: BuildOptions::default(),
+            };
             if kind.is_test() { tests.push(target) } else { targets.push(target) }
         }
     }

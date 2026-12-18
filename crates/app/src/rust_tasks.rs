@@ -92,6 +92,7 @@ mod tests {
             manifest: None,
             kind,
             features: required.iter().map(|f| (*f).into()).collect(),
+            declared_features: None,
             build: BuildOptions::default(),
         }
     }
