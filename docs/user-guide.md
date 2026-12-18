@@ -263,7 +263,7 @@ is followed by an empty box (`- [ ] `). Enter in the middle of an item splits it
 keeps the indentation, which ends the list. Lines inside fenced code blocks are left alone, and with several cursors every cursor
 must be in a list item (otherwise Enter is an ordinary line break); it is one undo step. Turn it off with
 `"markdown.editor.listContinuation": false`. Pasting a single URL (`http://`, `https://`, `ftp://` or `mailto:`) over selected text
-writes `[selected text](url)` for each selection (cursors without a selection get the plain URL), as one undo step; a selection over
+turns each selection into a Markdown link (the text stays, the URL becomes its address) (cursors without a selection get the plain URL), as one undo step; a selection over
 several lines or with unbalanced `[` `]` is replaced by the URL as usual. Turn it off with `"markdown.editor.pasteUrlAsLink": false`.
 
 **Go to matching tag.** "Editor: Go to Matching Tag" (palette; no default shortcut) jumps from an opening tag to its closing tag
