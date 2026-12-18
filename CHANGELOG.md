@@ -14,7 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Rust: rust-analyzer, its checks and the test lenses build with `rust.features` and `rust.noDefaultFeatures` (the features some package of the workspace declares), unless your own `rust-analyzer.cargo.features` or `rust-analyzer.cargo.noDefaultFeatures` is set. A change reaches the running server without a restart. Apply Rust Setup no longer copies the two feature keys; Reset Rust Setup still removes them.
+- Rust: rust-analyzer, its checks and the test lenses build with `rust.features` and `rust.noDefaultFeatures` (the
+  features some package of the workspace declares), unless your own `rust-analyzer.cargo.features` or
+  `rust-analyzer.cargo.noDefaultFeatures` is set. A change reaches the running server without a restart. Apply Rust
+  Setup no longer copies the two feature keys; Reset Rust Setup still removes them.
 
 ### Fixed
 
