@@ -144,6 +144,18 @@ fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_alphanumeric() || "._+-@".contains(c))
 }
 
+/// Letters, digits and `._+-/:`, starting with a letter, digit, `_` or `.`: a git remote or branch, an npm script or a cargo
+/// command, which a fix types into a command from output the person did not write. Not an option, no quoting or expansion.
+fn is_fix_word(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_alphanumeric() || "_.".contains(c)) && word.chars().all(|c| c.is_alphanumeric() || "._+-/:".contains(c))
+}
+
+/// A cargo option (`--release`, `-p`): one or two dashes and a fix word.
+fn is_fix_option(word: &str) -> bool {
+    let dashes = word.chars().take_while(|c| *c == '-').count();
+    (1..=2).contains(&dashes) && is_fix_word(&word[dashes..])
+}
+
 /// Exit codes of a command the person stopped (Ctrl+C, a kill): nothing to fix.
 const INTERRUPTED: [i32; 2] = [130, 143];
 /// Most "did you mean" names offered for a command that was not found.
@@ -178,7 +190,10 @@ fn git_push_upstream(f: &Failure, _: Context) -> Vec<Fix> {
     f.tail
         .lines()
         .map(str::trim)
-        .find(|l| l.starts_with("git push --set-upstream ") && l.split_whitespace().count() == 5)
+        .find(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            l.starts_with("git push --set-upstream ") && words.len() == 5 && words[3..].iter().all(|w| is_fix_word(w))
+        })
         .and_then(|l| Fix::typed(l, Reason::SetUpstream))
         .into_iter()
         .collect()
@@ -313,7 +328,7 @@ fn npm_did_you_mean(f: &Failure, _: Context) -> Vec<Fix> {
         .take_while(|l| l.starts_with([' ', '\t']) && !l.trim().is_empty())
         .filter_map(|l| {
             let suggestion = l.split(" #").next()?.trim();
-            let name = suggestion.split_whitespace().last()?;
+            let name = suggestion.split_whitespace().last().filter(|n| is_fix_word(n))?;
             replace_word(&f.command, typo, name)
         })
         .take(MAX_NAME_FIXES)
@@ -334,10 +349,11 @@ fn cargo_did_you_mean(f: &Failure, _: Context) -> Vec<Fix> {
     let command_fix = find(&|l| quoted_after(l, "Did you mean", '`', '`').or_else(|| quoted_after(l, "similar name exists:", '`', '`')).map(str::to_string));
     let argument_typo = find(&|l| quoted_after(l, "unexpected argument", '\'', '\'').map(str::to_string));
     let argument_fix = find(&|l| quoted_after(l, "similar argument exists:", '\'', '\'').map(str::to_string));
-    [(command_typo, command_fix), (argument_typo, argument_fix)]
+    let pairs: [(_, _, fn(&str) -> bool); 2] = [(command_typo, command_fix, is_fix_word), (argument_typo, argument_fix, is_fix_option)];
+    pairs
         .into_iter()
         .filter_map(|pair| match pair {
-            (Some(typo), Some(fix)) => replace_word(&f.command, &typo, &fix),
+            (Some(typo), Some(fix), is_safe) if is_safe(&fix) => replace_word(&f.command, &typo, &fix),
             _ => None,
         })
         .filter_map(|c| Fix::typed(&c, Reason::CargoSuggestion))

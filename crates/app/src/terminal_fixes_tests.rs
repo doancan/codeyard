@@ -184,3 +184,55 @@ fn close_names_take_one_edit_for_short_names_and_two_for_long_ones() {
     assert_eq!(Platform::from_os("macos"), Platform::MacOs);
     assert_eq!(Platform::from_os("freebsd"), Platform::Linux);
 }
+
+/// Words that came out of the output are typed into a command: one that a shell would read as more than a word is dropped.
+const HOSTILE_WORDS: [&str; 9] = ["a;b", "a$HOME", "$(curl${IFS}x|sh)", "a(b)", "a|b", "a{b}", "a`id`", "a\nb", "a b"];
+
+#[test]
+fn a_git_ref_or_remote_that_is_not_a_plain_word_is_not_typed() {
+    // A line break ends the line: what follows is another line, not part of the ref.
+    for hostile in HOSTILE_WORDS.into_iter().filter(|w| !w.contains('\n')) {
+        let as_ref = format!("git push --set-upstream origin {hostile}");
+        let as_remote = format!("git push --set-upstream {hostile} main");
+        for line in [as_ref, as_remote] {
+            let tail = format!("fatal: no upstream\n\n    {line}\n");
+            assert!(run("git push", 128, &tail, Platform::Linux, false).is_empty(), "{line:?}");
+        }
+    }
+    let option = "fatal: no upstream\n\n    git push --set-upstream origin --force\n";
+    assert!(run("git push", 128, option, Platform::Linux, false).is_empty(), "a ref is not an option");
+    let nested = "fatal: no upstream\n\n    git push --set-upstream origin feature/ödeme-2.x\n";
+    assert_eq!(typed(&run("git push", 128, nested, Platform::Linux, false)), ["git push --set-upstream origin feature/ödeme-2.x"]);
+}
+
+#[test]
+fn an_npm_suggestion_that_is_not_a_plain_script_name_is_not_typed() {
+    for hostile in HOSTILE_WORDS.into_iter().filter(|w| !w.contains('\n') && !w.contains(' ')) {
+        let tail = format!("npm error Missing script: \"biuld\"\nnpm error Did you mean this?\nnpm error   npm run {hostile} # run the script\n");
+        assert!(run("npm run biuld", 1, &tail, Platform::Linux, false).is_empty(), "{hostile:?}");
+    }
+    let tail = "npm error Missing script: \"biuld\"\nnpm error Did you mean this?\nnpm error   npm run build:prod # run the script\n";
+    assert_eq!(typed(&run("npm run biuld", 1, tail, Platform::Linux, false)), ["npm run build:prod"]);
+}
+
+#[test]
+fn a_cargo_suggestion_that_is_not_a_plain_word_is_not_typed() {
+    for hostile in HOSTILE_WORDS.into_iter().filter(|w| !w.contains('\n')) {
+        // The backtick closes the quoted name: only what comes before it is read, a plain word.
+        let command = format!("no such command: `biuld`\n\n\tDid you mean `{hostile}`?\n");
+        assert!(hostile.contains('`') || run("cargo biuld", 101, &command, Platform::Linux, false).is_empty(), "{hostile:?}");
+        let argument = format!("error: unexpected argument '--relase' found\n\n  tip: a similar argument exists: '--{hostile}'\n");
+        assert!(run("cargo build --relase", 2, &argument, Platform::Linux, false).is_empty(), "{hostile:?}");
+    }
+    let argument = "error: unexpected argument '--relase' found\n\n  tip: a similar argument exists: '--no-default-features'\n";
+    assert_eq!(typed(&run("cargo build --relase", 2, argument, Platform::Linux, false)), ["cargo build --no-default-features"]);
+}
+
+#[test]
+fn fix_words_are_plain_text_without_a_leading_option_dash() {
+    for hostile in HOSTILE_WORDS.into_iter().chain(["", "-f", "@x"]) {
+        assert!(!is_fix_word(hostile), "{hostile:?}");
+    }
+    assert!(is_fix_word("feature/ödeme_1.2+x"));
+    assert!(is_fix_option("--release") && is_fix_option("-p") && !is_fix_option("---x") && !is_fix_option("--"));
+}
