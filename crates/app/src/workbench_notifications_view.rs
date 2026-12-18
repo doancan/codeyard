@@ -34,7 +34,7 @@ fn row_label(e: &Entry, now: u64) -> String {
 
 /// A button the keyboard can reach: Tab lands on it and the focus ring shows when the keyboard is in use.
 fn focusable(d: gpui::Stateful<gpui::Div>, handle: &FocusHandle, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {
-    d.track_focus(handle).border_1().border_color(ui::ca(p.focus_ring, 0.)).when(keyboard, |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+    ui::focus_edge(d.track_focus(handle), p, keyboard)
 }
 
 impl Workbench {

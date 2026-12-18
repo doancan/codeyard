@@ -74,11 +74,7 @@ fn level_text(l: LogLevel) -> &'static str {
 /// A button that takes keyboard focus, with an id per row; its ring shows only while the keyboard moves the focus (`keyboard`,
 /// `ui::keyboard_focus`), never after a click.
 fn row_button(id: impl Into<gpui::ElementId>, label: &'static str, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {
-    super::container_monitor_glue::button(id, label, p)
-        .tab_index(0)
-        .border_1()
-        .border_color(ui::ca(p.focus_ring, 0.))
-        .when(keyboard, |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+    super::container_monitor_glue::button(id, label, p).tab_index(0).map(|d| crate::ui::focus_edge(d, p, keyboard))
 }
 
 /// The plain-words line of one switch ("Connect to api.example.com (any port)").
@@ -427,9 +423,7 @@ impl Workbench {
                     .gap(px(theme::SPACE[2]))
                     .px(px(theme::SPACE[1]))
                     .tab_index(0)
-                    .border_1()
-                    .border_color(ui::ca(p.focus_ring, 0.))
-                    .when(ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+                    .map(|d| crate::ui::focus_edge(d, p, crate::ui::keyboard_focus(cx)))
                     .text_size(px(text::XS.0))
                     .child(div().flex_1().min_w_0().child(l.text))
                     .children(l.fix.map(|fix| {

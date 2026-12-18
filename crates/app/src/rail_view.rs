@@ -170,7 +170,7 @@ pub(super) fn header_tip(name: &str, folded: bool, renames: bool) -> String {
 /// The focus ring's colour: the theme's own where it reads at 3:1 against the list and its hovered and current
 /// rows, else that colour moved toward the text colour until it does.
 pub(super) fn ring_color(p: &Palette) -> u32 {
-    ui::ring_on(p, &[p.surface, p.surface_hover, p.surface_active])
+    ui::list_ring(p)
 }
 
 fn row_height(layout: rail_layout::Layout) -> f32 {

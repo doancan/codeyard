@@ -14,11 +14,7 @@ use crate::ext_updates::Offer;
 /// A text button that takes keyboard focus; its ring shows only while the keyboard moves the focus (`keyboard`,
 /// `ui::keyboard_focus`), never after a click.
 pub(super) fn ring_button(id: &'static str, label: &'static str, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {
-    super::container_monitor_glue::button(id, label, p)
-        .tab_index(0)
-        .border_1()
-        .border_color(ui::ca(p.focus_ring, 0.))
-        .when(keyboard, |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+    super::container_monitor_glue::button(id, label, p).tab_index(0).map(|d| crate::ui::focus_edge(d, p, keyboard))
 }
 
 pub(super) fn section_title(title: &str, p: &Palette) -> gpui::Div {
@@ -161,13 +157,11 @@ impl Workbench {
             .flex_col()
             .px(px(theme::SPACE[6]))
             .py(px(theme::SPACE[1]))
-            .border_1()
-            .border_color(ui::ca(p.focus_ring, 0.))
             .cursor_pointer()
             .tab_index(0)
             .when(selected, |d| d.bg(c(p.surface_active)))
             .hover(|d| d.bg(c(p.surface_hover)))
-            .when(ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+            .map(|d| crate::ui::focus_edge(d, p, ui::keyboard_focus(cx)))
             .when(e.disabled, |d| d.opacity(0.7))
             .child(
                 div()

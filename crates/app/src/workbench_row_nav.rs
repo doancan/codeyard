@@ -81,9 +81,7 @@ impl Workbench {
             .size_full()
             .track_focus(self.chrome.row_nav.focus(kind))
             .key_context(ROW_LIST)
-            .border_1()
-            .border_color(crate::ui::ca(p.focus_ring, 0.))
-            .when(crate::ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+            .map(|d| crate::ui::focus_edge(d, &p, crate::ui::keyboard_focus(cx)))
             // A bound key runs its action without the window's key-down capture seeing it: each says the keyboard moved here.
             .on_action(cx.listener(move |this, _: &RowPrevious, _, cx| {
                 crate::ui::set_keyboard_focus(true, cx);

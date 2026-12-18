@@ -89,7 +89,7 @@ impl Workbench {
     pub(in crate::workbench) fn trust_dialog(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let d = self.cfg.trust_ask.dialog.as_ref()?;
         // The focus ring (keyboard only, see `ui::focus_slot`) is measured against the card.
-        let ring = ui::ring_on(&p, &[p.surface_raised]);
+        let ring = ui::ring_on(p, &[p.surface_raised]);
         let muted = c(p.text_muted);
         let folder_name = d.workspace.clone().unwrap_or_else(|| ui::file_name(&d.folder).to_string());
         let above = d.folder.trim_end_matches(['/', '\\']).rsplit_once(['/', '\\']).map(|(above, _)| above.to_string()).unwrap_or_default();

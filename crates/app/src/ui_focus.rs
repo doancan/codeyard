@@ -52,6 +52,20 @@ pub fn focus_slot(ring: u32, cx: &App) -> gpui::Div {
     div().p(px(RING_W)).border(px(RING_W)).border_color(gpui::transparent_black()).when(ui::keyboard_focus(cx), |d| d.focus(|s| s.border_color(c(ring))))
 }
 
+/// The ring colour for a control that sits on the list or panel surface or on its hovered and current rows.
+pub fn list_ring(p: &Palette) -> u32 {
+    ring_on(p, &[p.surface, p.surface_hover, p.surface_active])
+}
+
+/// The focus ring for a control that cannot sit in a `focus_slot` (a full-width row, a list, a tab whose callers chain their own handlers): a
+/// transparent 2 px border that is always there (no layout shift) and takes the list ring colour only while the keyboard has the focus.
+/// The ring is drawn on the control's own edge, so the control keeps its fill inside it.
+pub fn focus_edge<E: gpui::Styled + gpui::InteractiveElement>(el: E, p: &Palette, keyboard: bool) -> E {
+    let ring = list_ring(p);
+    let el = el.border(px(RING_W)).border_color(gpui::transparent_black());
+    if keyboard { el.focus(|s| s.border_color(c(ring))) } else { el }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +126,21 @@ mod tests {
                 let r = theme::themes::contrast(fg, fill);
                 if r < LABEL_CONTRAST {
                     bad.push(format!("{name}: {role} on focused selection = {r:.2}"));
+                }
+            }
+        }
+        report(bad);
+    }
+
+    #[test]
+    fn the_list_ring_reads_on_the_list_and_its_hovered_and_current_rows() {
+        let mut bad = Vec::new();
+        for (name, p) in palettes() {
+            let ring = list_ring(&p);
+            for back in [p.surface, p.surface_hover, p.surface_active] {
+                let r = theme::themes::contrast(ring, back);
+                if r < RING_CONTRAST {
+                    bad.push(format!("{name}: ring {ring:06x} on {back:06x} = {r:.2}"));
                 }
             }
         }

@@ -880,7 +880,7 @@ impl Workbench {
                     .when(selected, |d| d.bg(c(if focused { ui::focused_selection(&p) } else { p.surface_active })))
                     .when(!selected, |d| d.hover(|d| d.bg(c(p.surface_hover))))
                     .when(kind == Kind::Table || (focused && ix == cursor), |d| {
-                        d.border_1().border_color(ui::ca(p.focus_ring, if focused && ix == cursor { 1. } else { 0. }))
+                        d.border_1().border_color(ui::ca(ui::selected_row_ring(&p), if focused && ix == cursor { 1. } else { 0. }))
                     })
             };
             let mut anc = ancestors.to_vec();

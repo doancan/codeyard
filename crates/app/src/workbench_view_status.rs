@@ -349,7 +349,7 @@ impl Workbench {
                 let tooltip = tip.clone();
                 // The ring sits in a slot around the button (2 px gap, 2 px line, keyboard only) and is measured against the bar it is drawn on.
                 d.child(
-                    ui::focus_slot(ui::ring_on(&p, &[p.surface]), cx)
+                    ui::focus_slot(ui::ring_on(p, &[p.surface]), cx)
                         .id("sb-update")
                         .debug_selector(|| "sb-update".into())
                         .child(ctl("sb-update", name, |this, w, cx| this.click_update_button(w, cx)))
