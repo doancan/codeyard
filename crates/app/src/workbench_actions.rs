@@ -315,6 +315,8 @@ impl Workbench {
             .on_action(cx.listener(Self::rust_open_cargo_toml))
             .on_action(cx.listener(Self::cargo_add_dependency))
             .on_action(cx.listener(Self::cargo_remove_dependency))
+            .on_action(cx.listener(Self::cargo_why_dependency))
+            .on_action(cx.listener(Self::cargo_show_duplicates))
             .on_action(cx.listener(Self::cargo_update_dependency))
             .on_action(cx.listener(Self::cargo_update_all_compatible))
             .on_action(cx.listener(Self::cargo_update_all_latest))

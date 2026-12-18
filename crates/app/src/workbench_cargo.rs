@@ -25,6 +25,11 @@ use crate::i18n::{t, tf, tn};
 #[path = "workbench_cargo_consent.rs"]
 mod consent;
 
+/// `cargo tree`: why a dependency is in the graph, and which crates are built twice.
+#[path = "workbench_cargo_tree.rs"]
+mod tree;
+pub use tree::{ShowDuplicateDependencies, WhyDependency};
+
 gpui::actions!(cargo_deps, [AddDependency, RemoveDependency, UpdateDependency, UpdateAllCompatible, UpdateAllLatest, CheckDependencyUpdates]);
 
 /// The registries by endpoint, shared with the background jobs.
@@ -77,6 +82,7 @@ pub(crate) enum FixAction {
     Update { key_span: Range<usize>, how: Update },
     UpdateAll(Update),
     Remove { key_span: Range<usize> },
+    Why { key_span: Range<usize> },
 }
 
 #[derive(Clone)]
@@ -335,6 +341,7 @@ impl Workbench {
                 }
             }
             fixes.push(CargoFix { title: tf("Remove dependency “{}”", &[&dep.key]), action: FixAction::Remove { key_span: dep.key_span.clone() } });
+            fixes.push(CargoFix { title: tf("Show why “{}” is a dependency", &[&dep.key]), action: FixAction::Why { key_span: dep.key_span.clone() } });
         }
         for how in [Update::Compatible, Update::Latest] {
             let n = edit::update_edits(&manifest, lookups, how, None).len();
@@ -362,6 +369,11 @@ impl Workbench {
             FixAction::Update { key_span, how } => self.cargo_update(Some(key_span), how, cx),
             FixAction::UpdateAll(how) => self.cargo_update(None, how, cx),
             FixAction::Remove { key_span } => self.cargo_remove(key_span, window, cx),
+            FixAction::Why { key_span } => {
+                if let Some(ed) = self.cargo_editor(cx) {
+                    self.cargo_why_in(&ed, Some(key_span), window, cx);
+                }
+            }
         }
     }
 

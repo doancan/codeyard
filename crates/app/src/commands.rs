@@ -279,6 +279,8 @@ registry! {
     "rust.openCargoToml" => wb::RustOpenCargoToml,
     "cargo.addDependency" => wb::rust_glue::cargo::AddDependency,
     "cargo.removeDependency" => wb::rust_glue::cargo::RemoveDependency,
+    "cargo.whyDependency" => wb::rust_glue::cargo::WhyDependency,
+    "cargo.showDuplicates" => wb::rust_glue::cargo::ShowDuplicateDependencies,
     "cargo.updateDependency" => wb::rust_glue::cargo::UpdateDependency,
     "cargo.updateAllCompatible" => wb::rust_glue::cargo::UpdateAllCompatible,
     "cargo.updateAllLatest" => wb::rust_glue::cargo::UpdateAllLatest,

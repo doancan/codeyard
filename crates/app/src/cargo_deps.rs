@@ -31,6 +31,8 @@ pub mod registry;
 #[cfg(test)]
 #[path = "cargo_deps_tests.rs"]
 pub(crate) mod tests;
+#[path = "cargo_deps_tree.rs"]
+pub mod tree;
 #[path = "cargo_deps_version.rs"]
 pub mod version;
 
