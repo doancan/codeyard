@@ -60,6 +60,8 @@ mod marks;
 mod modes;
 #[path = "terminal_overlays.rs"]
 mod overlays;
+#[path = "terminal_typed.rs"]
+mod typed;
 
 pub use keys::key_to_bytes;
 #[cfg(test)]
@@ -113,6 +115,8 @@ pub enum TerminalEvent {
     ContextMenu(Point<Pixels>),
     /// The terminal daemon gave the token to take this terminal back after a restart: save it.
     Kept,
+    /// Shell integration saw a command run or the shell change folder: for the recent commands and folders.
+    Recorded(crate::terminal_history::Entry),
 }
 
 /// Most scrollback lines (`terminal.scrollback`): 50,000 lines of 200 columns already take about 200 MB per terminal,
@@ -416,11 +420,11 @@ impl TerminalView {
         // Each shell-integration sequence is noted where it ends, with the cursor where the parser left it.
         let mut at = 0;
         for (end, ev) in self.osc.scan(data) {
-            self.parser.advance(&mut self.term, &data[at..end]);
+            self.advance_marked(&data[at..end]);
             at = end;
             self.on_osc(ev);
         }
-        self.parser.advance(&mut self.term, &data[at..]);
+        self.advance_marked(&data[at..]);
         self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
         // Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
         // parser's view offset past the end of the history, and drawing that panics: bring it back inside.
@@ -480,6 +484,7 @@ impl TerminalView {
         if std::mem::take(&mut self.marks.activity_changed) {
             cx.emit(TerminalEvent::ActivityChanged);
         }
+        self.report_marks(cx);
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
         for ev in events {
             match ev {

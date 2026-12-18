@@ -13,6 +13,8 @@ pub enum OscEvent {
     Cwd(String),
     /// OSC 133;A: a prompt starts.
     PromptStart,
+    /// OSC 133;B: the prompt ends; what follows is typed. Integration scripts of older remote agents do not send it.
+    PromptEnd,
     /// OSC 133;C: a command starts running.
     CommandStart,
     /// OSC 133;D[;code]: it finished.
@@ -102,6 +104,7 @@ impl Scanner {
             "7" => parse_cwd(rest).map(OscEvent::Cwd),
             "133" => match rest.split(';').next() {
                 Some("A") => Some(OscEvent::PromptStart),
+                Some("B") => Some(OscEvent::PromptEnd),
                 Some("C") => Some(OscEvent::CommandStart),
                 Some("D") => Some(OscEvent::CommandEnd(rest.split(';').nth(1).and_then(|c| c.trim().parse().ok()))),
                 _ => None,
@@ -180,11 +183,11 @@ mod tests {
     #[test]
     fn sequences_are_found_with_either_terminator() {
         let mut s = Scanner::default();
-        let data = b"$ \x1b]133;A\x07prompt\x1b]133;C\x1b\\out\x1b]133;D;1\x07\x1b]7;file://box/home/a%20b\x07";
+        let data = b"$ \x1b]133;A\x07prompt\x1b]133;B\x07ls\x1b]133;C\x1b\\out\x1b]133;D;1\x07\x1b]7;file://box/home/a%20b\x07";
         let ev = s.scan(data);
         assert_eq!(
             ev.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>(),
-            vec![OscEvent::PromptStart, OscEvent::CommandStart, OscEvent::CommandEnd(Some(1)), OscEvent::Cwd("/home/a b".into())]
+            vec![OscEvent::PromptStart, OscEvent::PromptEnd, OscEvent::CommandStart, OscEvent::CommandEnd(Some(1)), OscEvent::Cwd("/home/a b".into())]
         );
         assert_eq!(&data[..ev[0].0], b"$ \x1b]133;A\x07", "the index is just past the sequence");
     }

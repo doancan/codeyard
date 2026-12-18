@@ -267,6 +267,7 @@ mod system_clipboard;
 mod system_prefs;
 mod task_run;
 mod terminal;
+mod terminal_history;
 mod terminal_image_paste;
 mod terminal_osc;
 mod terminal_paste;

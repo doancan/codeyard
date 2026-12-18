@@ -295,6 +295,8 @@ pub(super) struct PersistState {
     pub(super) keeping_terminals: bool,
     /// The SSH session id this window resumed, so no other window of the app takes it.
     pub(super) remote_claim: Option<super::term_daemon_glue::Claim>,
+    /// The terminals' recent commands and folders, and what quick fixes need (workbench_term_history.rs).
+    pub(super) term_history: super::term_history_glue::TermHistoryState,
 }
 
 /// Connection: host machine, SSH details and pending questions (see workbench_folder.rs).

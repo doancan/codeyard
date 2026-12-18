@@ -75,6 +75,8 @@ pub(super) enum OverlayKind {
     SavedCommand,
     /// "Terminal: Remove Saved Command…".
     ForgetCommand,
+    /// A recent command or folder to type into a terminal (workbench_term_history.rs).
+    TerminalPick(super::term_history_glue::TerminalPick),
     /// "Agents: Session Actions…": the session of each row.
     AgentSessionMenu(Vec<String>),
     /// "Agents: Resume Session…": what each row starts.

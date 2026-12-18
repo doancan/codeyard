@@ -502,6 +502,7 @@ impl Workbench {
                     this.confirm(window, &title, detail, crate::i18n::t("Paste"), cx, move |_, cx| term.update(cx, |t, _| t.paste_confirmed(data)));
                 }
                 TerminalEvent::OpenLink(link) => this.open_link(link.clone(), window, cx),
+                TerminalEvent::Recorded(entry) => this.terminal_recorded(entry.clone(), cx),
                 TerminalEvent::ContextMenu(position) => {
                     // The menu acts on the panel's active terminal: a terminal elsewhere has none.
                     let Some(ix) = this.terminals.iter().position(|t| t.downgrade() == weak) else { return };

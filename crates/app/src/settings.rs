@@ -119,6 +119,8 @@ pub struct Settings {
     pub terminal_shell_integration: bool,
     /// The bell and program notifications (OSC 9/777) show a notice and flag the taskbar (`terminal.notifications`).
     pub terminal_notifications: bool,
+    /// The recent commands and folders of a workspace are kept for the next start (`terminal.history.persist`).
+    pub terminal_history_persist: bool,
     /// A sound when a project starts waiting for the person (`terminal.notificationSound`); off by default.
     pub terminal_notification_sound: bool,
     /// When a change in a project posts a banner of the system (`terminal.systemNotifications`).
@@ -414,6 +416,7 @@ impl Default for Settings {
             terminal_right_click: "menu".into(),
             terminal_shell_integration: true,
             terminal_notifications: true,
+            terminal_history_persist: true,
             terminal_notification_sound: false,
             terminal_system_notifications: Default::default(),
             terminal_commands: Vec::new(),

@@ -395,3 +395,145 @@ impl TerminalView {
         &self.pending_input
     }
 }
+
+// ---- The command as typed (OSC 133;B to 133;C), from real shell output ----
+
+/// A terminal of `cols` columns fed `chunks` one read at a time.
+fn typed_terminal(cx: &mut gpui::TestAppContext, cols: usize, chunks: &[&[u8]]) -> Entity<TerminalView> {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "typed".into(), cx));
+    view.update(cx, |t, _| {
+        t.set_size(cols, 24);
+        for chunk in chunks {
+            t.feed(chunk);
+        }
+    });
+    view
+}
+
+fn last_command(view: &Entity<TerminalView>, cx: &mut gpui::TestAppContext) -> Option<String> {
+    view.read_with(cx, |t, _| t.last_command_for_test())
+}
+
+/// zsh 5.9 with `RPROMPT='[R]'` at 40 columns: the prompt wraps, the right prompt is on the input row, and Enter comes
+/// after a left arrow.
+const ZSH_RPROMPT: [&[u8]; 4] = [
+    b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J/private/tmp/claude-501/s/965606571246/scratchpad \x1b[K\x1b[26C[R]\x1b[29D\x1b]133;B\x07\x1b[?2004h",
+    b"e\x08echo hi",
+    b"\x08",
+    b"\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n\x1b]133;D;0\x07",
+];
+
+#[gpui::test]
+fn the_command_is_read_from_the_prompt_end_without_the_right_prompt(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(cx, 40, &ZSH_RPROMPT);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"));
+    // The echo of the last keys and the Enter in one read: the cursor passed the end of the command on the way.
+    let view = typed_terminal(cx, 40, &[&ZSH_RPROMPT.concat()]);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"), "in one read");
+    let entries = view.update(cx, |t, _| t.take_recorded_for_test());
+    assert_eq!(entries, [crate::terminal_history::Entry::Command("echo hi".into())]);
+}
+
+/// zsh at 30 columns: a command with Turkish letters wraps (zsh rewrites the row start with `\r`), then one starting with a
+/// space, which is kept out.
+#[gpui::test]
+fn a_wrapped_unicode_command_is_read_whole_and_a_leading_space_keeps_one_out(cx: &mut gpui::TestAppContext) {
+    let prompt: &[u8] = b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K\x1b[24C[R]\x1b[27D\x1b]133;B\x07\x1b[?2004h";
+    let chunks: [&[u8]; 3] = [
+        prompt,
+        "e\x08echo ğüşİ-0123456789-012\x1b[K3456 \r\x1b[K7\r789-end".as_bytes(),
+        "\x1b[?2004l\r\r\n\x1b]133;C\x07ğüşİ-0123456789-0123456789-end\r\n\x1b]133;D;0\x07".as_bytes(),
+    ];
+    let view = typed_terminal(cx, 30, &chunks);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo ğüşİ-0123456789-0123456789-end"));
+    view.update(cx, |t, _| {
+        t.feed(prompt);
+        t.feed(b"\x1b[?2004h \x08 echo secret");
+        t.feed(b"\x1b[?2004l\r\r\n\x1b]133;C\x07secret\r\n\x1b]133;D;0\x07");
+        assert_eq!(t.last_command_for_test(), None, "a command starting with a space is not recorded");
+        let entries = t.take_recorded_for_test();
+        assert_eq!(entries, [crate::terminal_history::Entry::Command("echo ğüşİ-0123456789-0123456789-end".into())]);
+    });
+}
+
+/// bash 5.2 (its prompt ends with the zero-width 133;B, PS0 sends 133;C) at 30 columns: a wrapped command, then another.
+#[gpui::test]
+fn bash_marks_wrapped_commands_and_failures(cx: &mut gpui::TestAppContext) {
+    let prompt: &[u8] = b"\x1b]133;D;0\x07\x1b]7;file://f7a6258de39c/\x07\x1b]133;A\x07\x1b[?2004hf7a6258de39c:/# \x1b]133;B\x07";
+    let view = typed_terminal(
+        cx,
+        30,
+        &[prompt, "echo ğüşİ-0123456789-0123456789-end".as_bytes(), "\r\n\x1b[?2004l\r\x01\x1b]133;C\x07\x02ğüşİ-0123456789-0123456789-end\r\n".as_bytes()],
+    );
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo ğüşİ-0123456789-0123456789-end"));
+    view.update(cx, |t, _| {
+        t.feed(prompt);
+        t.feed(b"false");
+        t.feed(b"\r\n\x1b[?2004l\r\x01\x1b]133;C\x07\x02\x1b]133;D;1\x07");
+        let entries = t.take_recorded_for_test();
+        assert_eq!(entries.last(), Some(&crate::terminal_history::Entry::Command("false".into())));
+        assert!(entries.contains(&crate::terminal_history::Entry::Dir("/".into())), "the folder from OSC 7: {entries:?}");
+    });
+}
+
+/// An older remote agent's scripts send no 133;B: no command is recorded rather than a guess from the row.
+#[gpui::test]
+fn without_a_prompt_end_no_command_is_recorded(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(cx, 80, &[b"\x1b]133;A\x07$ ", b"ls -la", b"\r\n\x1b]133;C\x07total 0\r\n\x1b]133;D;2\x07"]);
+    view.update(cx, |t, _| {
+        assert_eq!(t.command_count_for_test(), 1, "the command still has its mark");
+        assert_eq!(t.last_command_for_test(), None);
+        assert_eq!(t.take_recorded_for_test(), Vec::new(), "no history entry without the text");
+    });
+}
+
+/// zsh's continuation prompt sends 133;B again: the lines cannot be told apart from the prompts, so nothing is recorded.
+#[gpui::test]
+fn a_command_over_continuation_lines_is_not_recorded(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(
+        cx,
+        40,
+        &[
+            b"\x1b]133;A\x07\r\x1b[J% \x1b]133;B\x07\x1b[?2004h",
+            b"f\x08for i in 1\x1b[?2004l\r\r\n\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jfor> \x1b[K\x1b]133;B\x07\x1b[?2004h",
+            b"d\x08do echo x\x1b[?2004l\r\r\n\r\x1b[Jfor> \x1b[K\x1b]133;B\x07\x1b[?2004h",
+            b"d\x08done\x1b[?2004l\r\r\n\x1b]133;C\x07x\r\n\x1b]133;D;0\x07",
+        ],
+    );
+    assert_eq!(view.read_with(cx, |t, _| t.command_count_for_test()), 1);
+    assert_eq!(last_command(&view, cx), None);
+}
+
+/// The cells stop holding what was typed when the screen is cleared or the terminal resized before the command starts.
+#[gpui::test]
+fn a_clear_or_resize_while_typing_drops_the_command(cx: &mut gpui::TestAppContext) {
+    let prompt: &[u8] = b"\x1b]133;A\x07$ \x1b]133;B\x07";
+    // Ctrl+L in zsh: the screen is cleared and the prompt drawn again at the top, without a new 133;B.
+    let view = typed_terminal(cx, 40, &[b"x\r\ny\r\n", prompt, b"ls", b"\x1b[H\x1b[2J$ ls", b"\r\n\x1b]133;C\x07"]);
+    assert_eq!(last_command(&view, cx), None, "cleared");
+    let view = typed_terminal(cx, 40, &[prompt, b"ls"]);
+    view.update(cx, |t, _| {
+        t.set_size(50, 24);
+        t.feed(b"\r\n\x1b]133;C\x07");
+        assert_eq!(t.last_command_for_test(), None, "resized");
+    });
+    let view = typed_terminal(cx, 40, &[prompt, b"git status", b"\r\n\x1b]133;C\x07"]);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("git status"), "otherwise it is read");
+}
+
+/// A pick is typed (bracketed when the shell asked for it) and never sent with Enter; nothing is typed while a command runs.
+#[gpui::test]
+fn a_pick_is_typed_at_the_prompt_and_not_run(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(TerminalView::input_probe);
+    view.update(cx, |t, _| {
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07\x1b[?2004h");
+        assert!(t.type_at_prompt("git push --set-upstream origin ğ"));
+        assert_eq!(String::from_utf8_lossy(t.recorded_input()), "\x1b[200~git push --set-upstream origin ğ\x1b[201~");
+        assert!(!t.type_at_prompt("ls\nrm -rf ~"), "a line break would run it");
+        t.feed(b"\r\n\x1b]133;C\x07");
+        assert!(!t.type_at_prompt("ls"), "a program runs: it would read the text");
+        assert!(!String::from_utf8_lossy(t.recorded_input()).contains(['\r', '\n']));
+    });
+}

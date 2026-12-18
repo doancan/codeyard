@@ -1293,6 +1293,7 @@ impl Workbench {
                 self.close_overlay(window, cx);
             }
             (OverlayKind::RustChoice(_), _) => self.on_rust_choice_event(event, window, cx),
+            (OverlayKind::TerminalPick(_), _) => self.on_terminal_pick_event(event, window, cx),
             (OverlayKind::ExtPick { .. } | OverlayKind::Input { purpose: InputPurpose::ExtInput { .. }, .. }, _) => {
                 self.on_extension_overlay_event(event, window, cx);
             }
