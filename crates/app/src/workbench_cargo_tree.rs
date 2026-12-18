@@ -74,8 +74,10 @@ impl Workbench {
         };
         let path = ed.read(cx).path.clone();
         let Some(root) = path.rsplit_once('/').map(|(dir, _)| dir.to_string()) else { return };
-        let question = Question { crate_name: Some(name), manifest: Some(path.clone()), root, host: ed.read(cx).host_arc() };
-        self.ask_cargo_tree(question, self.root_of(&path, cx), window, cx);
+        // A manifest outside every open folder is trusted (or not) as its own folder.
+        let trust_root = self.root_of(&path, cx).or_else(|| Some(root.clone()));
+        let question = Question { crate_name: Some(name), manifest: Some(path), root, host: ed.read(cx).host_arc() };
+        self.ask_cargo_tree(question, trust_root, window, cx);
     }
 
     /// *Cargo: Show Duplicate Dependencies*: for the open manifest, else for the active folder.

@@ -12,6 +12,9 @@ use crate::rust_toolchain::features::{self, NoPackage, Row, RowKind, Selection};
 
 gpui::actions!(workbench, [RustSelectFeatures]);
 
+/// How long `cargo metadata` may take before the picker says Cargo did not answer.
+const METADATA_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// The active file's manifest, absolute, when the file is in a Cargo package of `root`.
 fn manifest_of(host: &dyn Host, root: &str, file: Option<&str>) -> Option<String> {
     let rel = file?.strip_prefix(&format!("{}/", root.trim_end_matches('/')))?;
@@ -51,7 +54,10 @@ impl Workbench {
         let file = self.active_editor().map(|ed| ed.read(cx).path.clone());
         let current = current_selection(cx);
         let generation = self.lsp.generation;
-        let listing = cx.background_executor().spawn(async move { list_features(host.as_ref(), &root, file.as_deref(), &current) });
+        let listing = cx.background_executor().spawn(async move {
+            crate::rust_toolchain::probe::within(METADATA_LIMIT, move || list_features(host.as_ref(), &root, file.as_deref(), &current))
+                .unwrap_or_else(|| Err(t("Cargo did not answer within 15 seconds").to_string()))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let listing = listing.await;
             this.update_in(cx, |this, window, cx| {

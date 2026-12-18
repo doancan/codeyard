@@ -279,15 +279,19 @@ fn fixed(source: &'static str, cmds: &[&str]) -> Vec<Task> {
 /// The Cargo tasks of the folder. With `build` (the folder is trusted and the list is being shown) every member's binaries and
 /// examples and the workspace-wide tasks come from `cargo metadata`; otherwise, or when Cargo cannot answer (the plain tasks
 /// still list, and running one explains what is missing), the five plain ones.
-fn cargo_tasks(host: &dyn host::Host, root: &str, build: Option<&crate::cargo_project::BuildOptions>) -> Vec<Task> {
+fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<&crate::cargo_project::BuildOptions>) -> Vec<Task> {
     let plain = |run: bool| {
         let all = ["cargo build", "cargo check", "cargo test", "cargo run", "cargo clippy"];
         fixed("cargo", &all.into_iter().filter(|c| run || *c != "cargo run").collect::<Vec<_>>())
     };
     let Some(build) = build else { return plain(true) };
-    let read = crate::cargo_project::read_metadata(host, root)
-        .and_then(|text| Ok((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?)));
-    let Ok((targets, packages)) = read else { return plain(true) };
+    // The list must open even when Cargo waits (a toolchain being installed, a lock): after the limit the plain tasks stand in.
+    let (host, root) = (host.clone(), root.to_string());
+    let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
+        let text = crate::cargo_project::read_metadata(host.as_ref(), &root)?;
+        Ok::<_, String>((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?))
+    });
+    let Some(Ok((targets, packages))) = read else { return plain(true) };
     let extra = crate::rust_toolchain::tasks::tasks(&targets, &packages, build);
     let mut tasks = plain(!extra.iter().any(|t| t.label.starts_with("cargo: run")));
     tasks.extend(extra.into_iter().map(|t| Task::shell(t.label, t.command, "cargo")));
@@ -346,7 +350,7 @@ impl Workbench {
                 tasks.extend(make_tasks(&m));
             }
             if exists("Cargo.toml") {
-                tasks.extend(cargo_tasks(host.as_ref(), &root, cargo_build.as_ref()));
+                tasks.extend(cargo_tasks(&host, &root, cargo_build.as_ref()));
             }
             if exists("go.mod") {
                 tasks.extend(fixed("go", &["go build ./...", "go test ./...", "go vet ./..."]));
