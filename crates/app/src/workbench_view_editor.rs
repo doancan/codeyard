@@ -78,13 +78,15 @@ impl Workbench {
     pub(super) fn editor_area(&self, main: AnyElement, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut panes = std::collections::BTreeMap::new();
         let mut focused_main = Some(main);
-        for id in self.tabs.layout.groups() {
+        let groups = self.tabs.layout.groups();
+        for (index, &id) in groups.iter().enumerate() {
             let key = self.tabs.key(id).expect("layout group has state");
             let state = self.tabs.group(id).expect("layout group has state");
             let focused = id == self.tabs.layout.focused();
+            let empty_split = groups.len() > 1 && state.is_empty();
             let hint = || center(p).text_color(c(p.text_muted)).child(crate::i18n::t("Empty group: ⌘P opens a file here")).into_any_element();
             let body = if focused {
-                if self.tabs.layout.groups().len() > 1 && state.is_empty() {
+                if empty_split && state.open_error.is_none() {
                     hint()
                 } else {
                     let main = focused_main.take().expect("one focused group");
@@ -151,6 +153,25 @@ impl Workbench {
                     focused && self.tab_editor().is_some() && !state.diff_active && !state.large_active && !state.page_active && state.open_error.is_none(),
                     |d| d.child(a11y::landmark(a11y::Landmark::Editor, cx)),
                 ))
+                .when(empty_split, |d| {
+                    let label = crate::i18n::t("View: Close Empty Editor Group");
+                    let surface = crate::i18n::tf("Editor group {}", &[&(index + 1)]);
+                    d.child(
+                        self.pressable(
+                            ui::icon_button(("close-empty-group", usize::from(id)), "x", label, p)
+                                .debug_selector(move || format!("close-empty-group-{id}"))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                            crate::a11y_controls::Control::button(surface, "close-empty-group", label, |_, _| {}),
+                            cx,
+                            move |this, window, cx| {
+                                this.remove_empty_group(key, window, cx);
+                            },
+                        )
+                        .absolute()
+                        .top(px(theme::SPACE[3]))
+                        .right(px(theme::SPACE[3])),
+                    )
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
