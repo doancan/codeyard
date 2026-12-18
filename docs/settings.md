@@ -248,7 +248,7 @@ status bar reports it.
 | `terminal.copyOnSelection` | `agents`, `always`, `off` | `agents` | Copy text selected with the mouse: while Claude Code or Codex runs, always, or never |
 | `terminal.defaultProfile` | text | empty | Profile new terminals use |
 | `terminal.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the terminal |
-| `terminal.history.persist` | `true` / `false` | `true` | Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept) |
+| `terminal.history.persist` | `true` / `false` | `true` | Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |
 | `terminal.notificationSound` | `true` / `false` | `false` | Play a sound when a project starts waiting for you (macOS and Linux) |
 | `terminal.notifications` | `true` / `false` | `true` | Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way |

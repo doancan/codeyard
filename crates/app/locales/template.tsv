@@ -1681,7 +1681,7 @@ Keep Local History of files on servers
 Keep Local History of files on {} on this computer?	
 Keep Waiting	
 Keep a copy of a file on every save (Local History)	
-Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept)	
+Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	
 Keep unsaved changes across restarts	
 Key binding: {0} runs {1}	
 Key in settings.jsonc: {}	

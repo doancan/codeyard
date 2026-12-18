@@ -268,7 +268,9 @@ pub const CATALOG: &[Entry] = &[
     ),
     e(
         "terminal.history.persist",
-        crate::i18n::tr("Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept)"),
+        crate::i18n::tr(
+            "Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only",
+        ),
         Kind::Bool,
     ),
     e(

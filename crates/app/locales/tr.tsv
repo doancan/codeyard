@@ -4955,7 +4955,7 @@ Could not save the recent terminal commands: {}	Son terminal komutları kaydedil
 Find the program using the port	Bağlantı noktasını kullanan programı bul
 Go to Recent Directory…	Son Klasöre Git…
 Go to a recent folder	Son klasörlerden birine git
-Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept)	Her çalışma alanının son terminal komutlarını ve klasörlerini sonraki açılış için sakla (boşlukla başlayan komutlar hiç saklanmaz)
+Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	Her çalışma alanının son terminal komutlarını ve klasörlerini sonraki açılış için sakla (boşlukla başlayan komutlar hiç saklanmaz). Kapatmak önceden kaydedilmiş listeleri silmez; Kaydedilen Terminal Geçmişini Temizle yalnızca açık çalışma alanının listelerini temizler
 No quick fixes for the last command.	Son komut için hızlı düzeltme yok.
 No recent commands yet: shell integration records the commands you run.	Henüz son komut yok: kabuk entegrasyonu çalıştırdığın komutları kaydeder.
 No recent folders yet: shell integration records the folders your shell is in.	Henüz son klasör yok: kabuk entegrasyonu kabuğunun bulunduğu klasörleri kaydeder.

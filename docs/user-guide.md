@@ -2512,7 +2512,8 @@ first, and *Terminal: Go to Recent Directory…* the folders your shell was in (
 menu). A pick is typed at the prompt and never run: read it, edit it if you like, and press Enter. A folder is typed as a
 quoted `cd` (`Set-Location` in PowerShell). The last 100 commands and 50 folders of each workspace (per machine and
 folder, so an SSH host keeps its own) are kept for the next start; `"terminal.history.persist": false` keeps them for the
-session only, and *Terminal: Clear Saved Terminal History* removes them. A command that starts with a space is never
+session only (lists already saved are not deleted, they are just not used), and *Terminal: Clear Saved Terminal History*
+removes the lists of the open workspace only. A command that starts with a space is never
 kept, as in your shell's own history, so start a command that holds a secret with a space. The command is read from the
 screen between the end of the prompt and the start of the command; when that is not sure it is left out rather than
 guessed: a command over several lines, the screen cleared or the terminal resized while typing, a prompt drawn again
