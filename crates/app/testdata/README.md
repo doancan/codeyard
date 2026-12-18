@@ -41,6 +41,22 @@ Captured by starting `rust-analyzer` on `demo` as a language server (stdio), ini
 | `external-docs.json` | `experimental/externalDocs` at `println!` |
 | `semantic-tokens.json` | the server's token type and modifier tables and the first 200 numbers of `textDocument/semanticTokens/full` for `src/lib.rs` |
 | `notifications.jsonl` | every `experimental/serverStatus` and flycheck `$/progress` (`rust-analyzer/flycheck/0`) notification of a session that ran `rust-analyzer/runFlycheck` twice and `rust-analyzer/reloadWorkspace` once |
+| `related-tests.json` | `rust-analyzer/relatedTests` at `add` (0:8): wrapped `{ runnable }` rows for `adds_from_outside`, `tests::adds_up` and `tests::fails_on_purpose` |
+| `hover-add.json` | `textDocument/hover` at `add` (0:8), client capabilities as below: markdown only, no `actions` (`add` is not runnable) |
+| `hover-test.json` | `textDocument/hover` at `fn adds_up` (14:8): markdown plus `actions` with the `Run Test` and `Debug` commands (`rust-analyzer.runSingle`, `rust-analyzer.debugSingle`) |
+| `code-lens-with-commands.json` | `textDocument/codeLens` for `src/lib.rs`: `with_commands` and `without_commands` (see below) |
+
+`related-tests.json`, `hover-add.json`, `hover-test.json` and the `with_commands` lenses were captured with the extra client capabilities
+`experimental.hoverActions: true` and `experimental.commands.commands: ["rust-analyzer.runSingle", "rust-analyzer.debugSingle",
+"rust-analyzer.showReferences", "rust-analyzer.gotoLocation"]` and `textDocument.hover.contentFormat: [markdown, plaintext]`; `without_commands`
+used the same session without those two `experimental` entries. This capture ran with rustc 1.100.1 (Homebrew); its toolchain folder is
+replaced by `/toolchain` as in the other files.
+
+**Code lenses:** with the commands advertised, rust-analyzer sends eight lenses, already resolved (no `data`, no `codeLens/resolve`
+needed): `Run Tests` (`rust-analyzer.runSingle`) and `Debug` (`rust-analyzer.debugSingle`) on `mod tests` (10:4) and `Run Test` and
+`Debug` on each of the three tests (14:7, 19:7, 25:7). Their arguments are the runnable, as in `runnables-lib.json`. No `showReferences`
+or implementation lens appeared for `add` or `unsafe_read` with the default settings. Without the commands advertised the answer is
+`[]`: no lens at all, so a client that wants Run and Debug lenses has to advertise them.
 
 ## `nextest/`
 
