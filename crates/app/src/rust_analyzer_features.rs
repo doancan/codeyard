@@ -177,7 +177,10 @@ mod tests {
         let nested = server_settings(&json!({ "rust-analyzer": { "lens": { "run": { "enable": true } } } }), &none, None);
         assert_eq!(nested["rust-analyzer"]["lens"], json!({ "run": { "enable": true }, "debug": { "enable": false }, "implementations": { "enable": false } }));
         let dotted = server_settings(&json!({ "rust-analyzer.lens.debug.enable": true, "rust-analyzer.lens.enable": false }), &none, None);
-        assert_eq!(dotted["rust-analyzer"]["lens"], json!({ "debug": { "enable": true }, "enable": false, "run": { "enable": false }, "implementations": { "enable": false } }));
+        assert_eq!(
+            dotted["rust-analyzer"]["lens"],
+            json!({ "debug": { "enable": true }, "enable": false, "run": { "enable": false }, "implementations": { "enable": false } })
+        );
         let implementations = server_settings(&json!({ "rust-analyzer.lens.implementations.enable": true }), &none, None);
         assert_eq!(implementations["rust-analyzer"]["lens"]["implementations"], json!({ "enable": true }));
     }

@@ -146,7 +146,8 @@ impl EditorView {
         cx.emit(match command {
             ClientCommand::Run(runnable) => EditorEvent::RunRunnable(runnable),
             ClientCommand::Debug(runnable) => EditorEvent::DebugRunnable(runnable),
-            ClientCommand::Locations(locs) => EditorEvent::ShowLocations { locs, what: "references" },
+            // The server's command carries the places only: whether they are references or implementations is not in it.
+            ClientCommand::Locations(locs) => EditorEvent::ShowLocations { locs, what: "results" },
             ClientCommand::Goto((path, (line, col))) => EditorEvent::OpenLocation { path, line, col },
         });
     }

@@ -80,7 +80,7 @@ fn events(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> Rc<RefCell<Vec
             sink.borrow_mut().push(match event {
                 EditorEvent::RunRunnable(r) => format!("run {}", r.label),
                 EditorEvent::DebugRunnable(r) => format!("debug {}", r.label),
-                EditorEvent::ShowLocations { locs, .. } => format!("list {}", locs.len()),
+                EditorEvent::ShowLocations { locs, what } => format!("list {} {what}", locs.len()),
                 EditorEvent::OpenLocation { line, col, .. } => format!("open {line}:{col}"),
                 _ => return,
             })
@@ -161,7 +161,8 @@ fn the_debug_action_asks_to_debug_the_runnable(cx: &mut TestAppContext) {
 #[gpui::test]
 fn implementations_list_the_places_and_go_to_opens_the_type(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
-    for (name, field, title, expected) in [("hover-impls", "trait", "1 implementation", "list 1"), ("hover-goto", "local", "Go to Square", "open 4:11")] {
+    for (name, field, title, expected) in [("hover-impls", "trait", "1 implementation", "list 1 results"), ("hover-goto", "local", "Go to Square", "open 4:11")]
+    {
         let Some(mut f) = hover_fixture(cx, name, |root| real("hover-navigation.json", root)[field].clone()) else { return };
         let ed = editor(&mut f);
         let seen = events(&ed, f.cx);

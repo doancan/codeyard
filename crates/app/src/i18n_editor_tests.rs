@@ -71,6 +71,7 @@ fn lsp_location_texts_use_plural_and_per_kind_keys() {
     use crate::lsp;
     let _g = LangGuard::set("tr");
     assert_eq!(lsp::locations_title("references", 3), "3 başvuru");
+    assert_eq!(lsp::locations_title("results", 2), "2 sonuç");
     assert_eq!(lsp::locations_title("incoming calls", 2), "2 gelen çağrı");
     assert_eq!(lsp::none_found("references"), "Başvuru bulunamadı");
     assert_eq!(lsp::none_found("type definition"), "Tür tanımı bulunamadı");
