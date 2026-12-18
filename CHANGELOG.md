@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-18
+
 ### Added
 
 - An "Update to X" button in the status bar installs the new version and restarts with one click.
@@ -2570,6 +2572,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/doancan/codeyard/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/doancan/codeyard/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/doancan/codeyard/compare/v0.17.0...v0.18.0
