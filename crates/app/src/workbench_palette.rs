@@ -315,6 +315,8 @@ impl Workbench {
             Command::action("Test: Refresh Tests", RefreshTests),
             Command::action("Test: Stop Running Tests", StopTests),
             Command::action("Test: Debug Test at Cursor", DebugTestAtCursor),
+            Command::action("Test: Toggle Coverage", ToggleCoverage),
+            Command::action("Test: Toggle Continuous Run", ToggleContinuousRun),
             Command::action("Tasks: Configure Tasks", ConfigureTasks),
             Command::action("Merge Conflict: Open Merge Editor", OpenMergeEditor),
             // GitHub's and every extension provider's (#186); found by its old name and "Merge Requests" too.

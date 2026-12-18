@@ -246,6 +246,8 @@ registry! {
     "test.refresh" => wb::RefreshTests,
     "test.stop" => wb::StopTests,
     "test.debugAtCursor" => wb::DebugTestAtCursor,
+    "test.toggleContinuousRun" => wb::ToggleContinuousRun,
+    "testing.toggleCoverage" => wb::ToggleCoverage,
     "terminal.newWithProfile" => wb::NewTerminalWithProfile,
     "terminal.runSavedCommand" => wb::RunSavedCommand,
     "terminal.saveCommand" => wb::SaveTerminalCommand,

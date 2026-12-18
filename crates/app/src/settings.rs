@@ -71,6 +71,8 @@ pub struct Settings {
     pub screencast_duration: u32,
     /// Names/globs hidden in the tree and skipped by search and quick open.
     pub files_exclude: Vec<String>,
+    /// Coverage reports the Testing view reads, relative to the folder (`testing.coverageFiles`, globs allowed).
+    pub testing_coverage_files: Vec<String>,
     pub search_max_results: u32,
     // --- git-sync ---
     /// Fetch in the background while the window is in front (`git.autofetch`, every `git.autofetchPeriod` seconds).
@@ -393,6 +395,7 @@ impl Default for Settings {
             screencast_mode: Default::default(),
             screencast_duration: crate::screencast::DEFAULT_DURATION_MS,
             files_exclude: vec![".git".into(), ".DS_Store".into()],
+            testing_coverage_files: crate::coverage::DEFAULT_FILES.iter().map(|f| f.to_string()).collect(),
             search_max_results: 2000,
             // --- git-sync ---
             git_autofetch: true,

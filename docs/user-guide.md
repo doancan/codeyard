@@ -1813,6 +1813,39 @@ Rust Run All continues through other targets after one fails. A failed build or 
 results green. When different targets report the same test name, any failure is retained with a note to run that
 test individually for precise attribution.
 
+### Coverage
+
+*Test: Toggle Coverage* (or the gauge button in the Testing view's header) shows the coverage your test tools already
+wrote; nothing is run to make it. The reports are read from the folder by `testing.coverageFiles` (default `lcov.info`,
+`coverage/lcov.info` and `coverage.out`; globs such as `coverage/**/lcov.info` work):
+
+- LCOV, as cargo-llvm-cov, Jest, Vitest, c8, Node and pytest-cov write it (`SF` and `DA` lines). Absolute paths are made
+  relative to the folder; files outside it are left out.
+- Go's `go test -coverprofile`: import paths are mapped through the `module` line of the folder's `go.mod`.
+
+In the editor, a line a test ran has a thin solid bar beside the line numbers, and a line no test ran a wider hollow box,
+so the two differ in shape as well as colour. Lines a report does not measure (comments, blank lines) have neither. When
+the file changed after the report was written, or has unsaved edits, the marks are dimmed: its lines may have moved.
+
+The Testing view gets a **Coverage** row with the total, and under it every file of the report with its percentage
+(rounded down; a file changed since the report is dimmed). Click a file to open it. A report is read again when it
+changes on disk, so running your coverage command again updates the view. Reports over 50 MB are not read. Go test
+files have no coverage of their own: the percentage of a package is on its source files.
+
+### Continuous test run
+
+*Test: Toggle Continuous Run* runs tests whenever you save, for the open folder and until you close the window. Saves
+within 800 ms make one run; a run still going is stopped first. The tests that run:
+
+- a test file: its own tests;
+- a Rust file: the tests of its crate (the nearest `Cargo.toml`);
+- a Go file: the tests of its package (its folder);
+- a Python or JavaScript file: the test files in the same folder.
+
+Turning it on in a folder you have not trusted asks first; a save never asks, and nothing runs in a folder that is not
+trusted. While it is on, an eye in the status bar shows it (a spinner during a run); click it to open the Testing view.
+Each run shows the Test Results terminal and its summary, as Run All Tests does.
+
 ## Workspaces with several folders
 
 `File: Add Folder to Workspace…` adds a folder to the Explorer as its own section (up to 32 extra);

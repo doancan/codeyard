@@ -5016,3 +5016,23 @@ not declared by this package	bu paket tarafından tanımlanmıyor
 {} feature|{} features	{} özellik
 {} is not in the normal dependency graph: it may be a dev, build or other platform's dependency	{} normal bağımlılık grafında değil: geliştirme, derleme ya da başka bir platformun bağımlılığı olabilir
 Cargo did not answer within 15 seconds	Cargo 15 saniye içinde yanıt vermedi
+Test: Toggle Coverage	Test: Kapsamı Aç/Kapat
+Test: Toggle Continuous Run	Test: Sürekli Çalıştırmayı Aç/Kapat
+Show Coverage	Kapsamı Göster
+Hide Coverage	Kapsamı Gizle
+Coverage	Kapsam
+not measured	ölçülmedi
+The file changed after the coverage report was written.	Dosya, kapsam raporu yazıldıktan sonra değişti.
+Open a folder to show its test coverage.	Test kapsamını göstermek için bir klasör açın.
+Coverage report over 50 MB not read: {}	50 MB'tan büyük kapsam raporu okunmadı: {}
+No coverage report found (looked for {}).	Kapsam raporu bulunamadı (aranan: {}).
+Line {} covered by tests	{}. satır testlerle kapsanıyor
+Line {} not covered by tests	{}. satır testlerle kapsanmıyor
+the file changed after the coverage report	dosya kapsam raporundan sonra değişti
+testing.coverageFiles: {} is not a path inside the folder	testing.coverageFiles: {} klasörün içinde bir yol değil
+Continuous test run is off.	Sürekli test çalıştırma kapalı.
+Continuous test run is on: saving a file runs its tests.	Sürekli test çalıştırma açık: bir dosyayı kaydetmek testlerini çalıştırır.
+Open a folder to run its tests.	Testlerini çalıştırmak için bir klasör açın.
+Continuous Test Run	Sürekli Test Çalıştırma
+On: saving a file runs its tests ({} run so far)|On: saving a file runs its tests ({} runs so far)	Açık: bir dosyayı kaydetmek testlerini çalıştırır (şimdiye dek {} çalıştırma)
+Opens the Testing view	Test görünümünü açar

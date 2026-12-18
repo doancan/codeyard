@@ -17,6 +17,12 @@ pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
     ),
     ("search.exclude", "list of globs", "`[]`", "Skip matching paths in Find in Files."),
     (
+        "testing.coverageFiles",
+        "list of paths or globs",
+        "`[\"lcov.info\", \"coverage/lcov.info\", \"coverage.out\"]`",
+        "Coverage reports *Test: Toggle Coverage* reads, relative to the folder: LCOV (`SF`/`DA`) or Go's `-coverprofile`. `*`, `?` and `**` match; entries outside the folder are ignored. Reports over 50 MB are not read. Nothing is run to make them.",
+    ),
+    (
         "localHistory.exclude",
         "list of globs",
         "`[]`",

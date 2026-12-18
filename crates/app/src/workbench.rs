@@ -746,6 +746,8 @@ pub(crate) use number_keys::numbered_keys;
 pub struct OpenEditorAt {
     pub index: usize,
 }
+pub use continuous_glue::ToggleContinuousRun;
+pub use coverage_glue::ToggleCoverage;
 pub use remote_glue::ShowRemoteExplorer;
 pub use terminals_glue::{
     ChangeTerminalColor, ChangeTerminalIcon, ConfigureTerminalSettings, FocusNextTerminal, FocusPreviousTerminal, KillAllTerminals, KillOtherTerminals,

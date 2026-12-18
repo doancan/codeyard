@@ -297,6 +297,9 @@ impl Workbench {
             crate::lsp::ServersReload::Settings(keys) => self.change_lsp_settings(&keys, cx),
             crate::lsp::ServersReload::Restart => self.restart_lsp(cx),
         }
+        if old.testing_coverage_files != new.testing_coverage_files {
+            self.coverage_root_changed(cx);
+        }
         if old.files_exclude != new.files_exclude {
             self.roots.file_index = None;
             for t in self.all_trees() {

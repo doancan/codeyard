@@ -227,8 +227,8 @@ impl Workbench {
     }
 
     /// `testing.coverageFiles`.
-    fn coverage_entries(&self, _cx: &App) -> Vec<String> {
-        coverage::DEFAULT_FILES.iter().map(|f| f.to_string()).collect()
+    fn coverage_entries(&self, cx: &App) -> Vec<String> {
+        cx.global::<Settings>().testing_coverage_files.clone()
     }
 
     /// The folder changed: the report of the old one goes, the new one's is read if coverage is shown.

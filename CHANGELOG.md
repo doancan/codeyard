@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Quick Fix in `Cargo.toml`.
 - Tasks: a Cargo workspace lists `cargo run` for every member binary and example, plus bench, doc, `fmt --check` and
   `clippy --fix`, built with your `rust.*` settings.
+- Test: Toggle Coverage shows the coverage of existing LCOV and Go reports (`testing.coverageFiles`) in the editor gutter
+  and the Testing view; Test: Toggle Continuous Run runs a saved file's tests.
 
 ## [0.20.0] - 2026-12-18
 
