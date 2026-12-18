@@ -995,7 +995,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("workbench.editor.limit.enabled") {
         s.editor_limit_enabled = v;
     }
-    if let Some(v) = r.number("workbench.editor.limit.value", MIN_EDITOR_LIMIT as f64, MAX_EDITOR_LIMIT as f64) {
+    if let Some(v) = r.integer("workbench.editor.limit.value", MIN_EDITOR_LIMIT as u64, MAX_EDITOR_LIMIT as u64) {
         s.editor_limit = v as usize;
     }
     if let Some(v) = r.bool("workbench.editor.centeredLayout") {
