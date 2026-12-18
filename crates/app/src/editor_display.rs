@@ -469,6 +469,14 @@ impl EditorView {
 }
 
 #[cfg(test)]
+impl EditorView {
+    /// Lines whose fold is closed.
+    pub fn folded_lines_for_test(&self) -> Vec<usize> {
+        self.fold_headers()
+    }
+}
+
+#[cfg(test)]
 mod wrap_column_tests {
     use super::wrap_columns;
 
@@ -480,13 +488,5 @@ mod wrap_column_tests {
         assert_eq!(wrap_columns(120, Some((80, true))), 80);
         assert_eq!(wrap_columns(60, Some((80, true))), 60, "bounded: the window edge comes first");
         assert_eq!(wrap_columns(120, Some((3, true))), 10, "never narrower than ten columns");
-    }
-}
-
-#[cfg(test)]
-impl EditorView {
-    /// Lines whose fold is closed.
-    pub fn folded_lines_for_test(&self) -> Vec<usize> {
-        self.fold_headers()
     }
 }
