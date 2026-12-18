@@ -949,6 +949,12 @@ impl Buffer {
         self.edit_each(|_, i, s| (s.range(), texts[i].clone()), false);
     }
 
+    /// Replace one range per selection (ascending, not overlapping) in one undo step: each cursor ends behind the text written for it, and undo
+    /// brings back the selections as they were before the call.
+    pub fn replace_each(&mut self, edits: Vec<(Range<usize>, String)>) {
+        self.edit_parts(edits, Place::End, false);
+    }
+
     /// Replace the given range (returns to a single cursor); the cursor goes to the end of the inserted text.
     pub fn replace(&mut self, range: Range<usize>, text: &str, typing: bool) {
         let end = range.end.min(self.len_chars());

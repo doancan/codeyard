@@ -67,6 +67,49 @@ fn every_cursor_continues_its_own_list_in_one_undo_step(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn undoing_an_enter_restores_the_cursors_as_they_were(cx: &mut TestAppContext) {
+    let (_wb, ed, cx) = editor(cx, "md-undo-clear", "notes.md", "- a\n- ");
+    select(&ed, cx, &[6..6]);
+    cx.dispatch_action(Newline);
+    assert_eq!(text(&ed, cx), "- a\n");
+    cx.dispatch_action(Undo);
+    assert_eq!(text(&ed, cx), "- a\n- ");
+    assert_eq!(ed.read_with(cx, |e, _| e.cursors_for_test()), vec![6], "no selection is left on the marker");
+    assert_eq!(ed.read_with(cx, |e, _| e.selections_for_test()), vec![6..6]);
+}
+
+#[gpui::test]
+fn undoing_an_enter_with_several_cursors_restores_all_of_them(cx: &mut TestAppContext) {
+    let (_wb, ed, cx) = editor(cx, "md-undo-multi", "notes.md", "- a\n- \n\n1. b\n2. ");
+    select(&ed, cx, &[6..6, 16..16]);
+    cx.dispatch_action(Newline);
+    assert_eq!(text(&ed, cx), "- a\n\n\n1. b\n");
+    cx.dispatch_action(Undo);
+    assert_eq!(text(&ed, cx), "- a\n- \n\n1. b\n2. ");
+    assert_eq!(ed.read_with(cx, |e, _| e.selections_for_test()), vec![6..6, 16..16]);
+}
+
+#[gpui::test]
+fn a_fence_inside_a_list_item_keeps_enter_plain(cx: &mut TestAppContext) {
+    let doc = "- item\n\n    ```\n    - a";
+    assert_eq!(enter_at(doc, &[doc.chars().count()], cx, "md-fence-indented").0, format!("{doc}\n    "));
+    let closed = "- item\n\n    ```\n    x\n    ```\n- b";
+    assert_eq!(enter_at(closed, &[closed.chars().count()], cx, "md-fence-indented-closed").0, format!("{closed}\n- "));
+}
+
+#[gpui::test]
+fn a_huge_document_is_scanned_fast_and_a_too_long_one_stays_plain(cx: &mut TestAppContext) {
+    let body = "- a\n".repeat(100_000);
+    let doc = format!("{body}- b");
+    let start = std::time::Instant::now();
+    let (out, _) = enter_at(&doc, &[doc.chars().count()], cx, "md-large");
+    assert!(out.ends_with("- b\n- "), "list continued");
+    assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+    let long = format!("{}- b", "- a\n".repeat(200_010));
+    assert!(enter_at(&long, &[long.chars().count()], cx, "md-too-long").0.ends_with("- b\n"), "too long to tell: a plain break");
+}
+
+#[gpui::test]
 fn a_cursor_outside_a_list_makes_every_cursor_an_ordinary_break(cx: &mut TestAppContext) {
     let (_wb, ed, cx) = editor(cx, "md-mixed", "notes.md", "- a\n  text\n");
     select(&ed, cx, &[3..3, 10..10]);
@@ -145,6 +188,18 @@ fn the_link_is_one_undo_step(cx: &mut TestAppContext) {
     cx.dispatch_action(Paste);
     cx.dispatch_action(Undo);
     assert_eq!(text(&ed, cx), "a b");
+}
+
+#[gpui::test]
+fn code_is_never_turned_into_a_link(cx: &mut TestAppContext) {
+    assert_eq!(paste("```\nabc\n```", &[4..7], "https://a.com", cx, "md-link-fence").0, "```\nhttps://a.com\n```");
+    assert_eq!(paste("a `b c` d", &[3..4], "https://a.com", cx, "md-link-inline").0, "a `https://a.com c` d");
+    assert_eq!(paste("`x` abc", &[4..7], "https://a.com", cx, "md-link-after-code").0, "`x` [abc](https://a.com)");
+}
+
+#[gpui::test]
+fn a_selected_url_is_replaced_not_wrapped(cx: &mut TestAppContext) {
+    assert_eq!(paste("see https://old.com now", &[4..19], "https://new.com", cx, "md-link-url").0, "see https://new.com now");
 }
 
 #[gpui::test]

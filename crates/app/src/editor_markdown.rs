@@ -2,12 +2,14 @@
 //! are in `editor_markdown_text`; this file reads the cursors and writes one edit per cursor.
 
 use super::*;
-use crate::editor_markdown_text::{FenceTracker, ListEnter, as_url, link_over, list_enter};
+use crate::editor_markdown_text::{FenceTracker, ListEnter, as_url, in_inline_code, link_over, list_enter};
 
 /// Extensions (after language associations) the Markdown helpers work on.
 const MARKDOWN_EXTENSIONS: [&str; 3] = ["md", "markdown", "mdx"];
 /// Chars of a line looked at to find a code fence (see `editor_markdown_text`).
 const FENCE_PROBE_CHARS: usize = 40;
+/// Lines scanned from the top to learn whether a cursor sits in a code block; below that a document is too long to tell, and Enter stays a plain break.
+const MAX_FENCE_SCAN_LINES: usize = 200_000;
 
 type Edits = Vec<(Range<usize>, String)>;
 
@@ -19,10 +21,7 @@ impl EditorView {
 
     /// One edit per selection (ascending, not overlapping), one undo step, each cursor behind the text it wrote.
     fn edit_per_selection(&mut self, edits: Edits) {
-        let ranges: Vec<Range<usize>> = edits.iter().map(|(range, _)| range.clone()).collect();
-        let texts: Vec<String> = edits.into_iter().map(|(_, text)| text).collect();
-        self.buffer.set_selections(&ranges);
-        self.buffer.insert_each(&texts);
+        self.buffer.replace_each(edits);
     }
 
     /// Enter in a list item: every cursor continues its list (or ends it on an empty item). Does nothing and returns
@@ -61,6 +60,9 @@ impl EditorView {
     /// For each of the ascending `lines`: whether a fenced code block is open at its start.
     fn fences_open_at(&self, lines: &[usize]) -> Vec<bool> {
         let last = lines.last().copied().unwrap_or(0);
+        if last >= MAX_FENCE_SCAN_LINES {
+            return vec![true; lines.len()];
+        }
         let mut tracker = FenceTracker::default();
         let mut wanted = lines.iter().peekable();
         let mut open = Vec::with_capacity(lines.len());
@@ -68,31 +70,47 @@ impl EditorView {
             while wanted.next_if(|&&l| l == ix).is_some() {
                 open.push(tracker.is_open());
             }
-            tracker.feed(&line.chars().take(FENCE_PROBE_CHARS).collect::<String>());
+            tracker.feed(line.chars().take(FENCE_PROBE_CHARS));
         }
         open
     }
 
-    /// Paste of one URL over selected text: the selection becomes `[text](url)`, empty cursors get the plain URL.
-    /// `false` (nothing done) when the setting is off, this is not Markdown, no selection exists or one cannot be link text.
+    /// Paste of one URL over selected text: the selection becomes `[text](url)`, a selected URL is replaced by the new one and empty cursors
+    /// get the plain URL. `false` (nothing done) when the setting is off, this is not Markdown, no selection exists, one cannot be link
+    /// text or any cursor is in a fenced code block or in inline code.
     pub(super) fn paste_markdown_link(&mut self, clipboard: &str, cx: &mut Context<Self>) -> bool {
         if !cx.global::<Settings>().markdown_paste_url_as_link || !self.is_markdown() {
             return false;
         }
         let Some(url) = as_url(clipboard) else { return false };
         let selections = self.buffer.selections();
-        if selections.iter().all(|r| r.is_empty()) {
+        if selections.iter().all(|r| r.is_empty()) || self.any_in_code(&selections) {
             return false;
         }
         let texts = self.buffer.selected_texts();
         let edits: Option<Edits> = selections
             .into_iter()
             .zip(texts)
-            .map(|(range, text)| if range.is_empty() { Some((range, url.to_string())) } else { link_over(&text, url).map(|link| (range, link)) })
+            .map(
+                |(range, text)| {
+                    if range.is_empty() || as_url(&text).is_some() { Some((range, url.to_string())) } else { link_over(&text, url).map(|link| (range, link)) }
+                },
+            )
             .collect();
         let Some(edits) = edits else { return false };
         self.edit_per_selection(edits);
         self.after_edit(cx);
         true
+    }
+
+    /// Whether the start of any selection sits in a fenced code block or between inline code backticks.
+    fn any_in_code(&self, selections: &[Range<usize>]) -> bool {
+        let lines: Vec<usize> = selections.iter().map(|r| self.buffer.char_to_line(r.start)).collect();
+        let fenced = self.fences_open_at(&lines);
+        selections
+            .iter()
+            .zip(&lines)
+            .zip(fenced)
+            .any(|((r, &line), fenced)| fenced || in_inline_code(&self.buffer.line(line), r.start - self.buffer.line_to_char(line)))
     }
 }

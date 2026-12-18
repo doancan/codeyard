@@ -102,8 +102,9 @@ pub struct FenceTracker {
 }
 
 impl FenceTracker {
-    pub fn feed(&mut self, line: &str) {
-        let Some((fence, run)) = fence_of(line) else { return };
+    /// Feed the first chars of the next line (a fence and its info string fit in them; nothing is copied).
+    pub fn feed(&mut self, line: impl Iterator<Item = char> + Clone) {
+        let Some((fence, run)) = fence_of(line.clone()) else { return };
         match self.open {
             None => self.open = Some((fence, run)),
             Some((open, len)) if open == fence && run >= len && is_bare_fence(line) => self.open = None,
@@ -116,20 +117,22 @@ impl FenceTracker {
     }
 }
 
-/// The fence character and run length when the line starts a fence (up to three spaces of indentation).
-fn fence_of(line: &str) -> Option<(char, usize)> {
-    let body = line.trim_start_matches(' ');
-    if line.len() - body.len() > 3 {
-        return None;
-    }
-    let fence = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let run = body.chars().take(FENCE_RUN_CAP).take_while(|&c| c == fence).count();
+/// The fence character and run length when the line starts a fence. Any indentation counts: a fence in a list item is indented by the item.
+fn fence_of(line: impl Iterator<Item = char>) -> Option<(char, usize)> {
+    let mut body = line.skip_while(|&c| c == ' ' || c == '\t');
+    let fence = body.next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = 1 + body.take(FENCE_RUN_CAP - 1).take_while(|&c| c == fence).count();
     (run >= 3).then_some((fence, run))
 }
 
 /// A closing fence has nothing after the fence characters but spaces.
-fn is_bare_fence(line: &str) -> bool {
-    line.trim().chars().all(|c| matches!(c, '`' | '~'))
+fn is_bare_fence(line: impl Iterator<Item = char>) -> bool {
+    line.filter(|c| !c.is_whitespace()).all(|c| matches!(c, '`' | '~'))
+}
+
+/// Whether the `column`-th char of `line` sits between an odd and the next backtick (inline code).
+pub fn in_inline_code(line: &str, column: usize) -> bool {
+    line.chars().take(column).filter(|&c| c == '`').count() % 2 == 1
 }
 
 /// The pasted text as a link target: one URL with a known scheme, no whitespace.
@@ -238,7 +241,7 @@ mod tests {
     fn fences_open_and_close_by_kind_and_length() {
         let state = |lines: &[&str]| {
             let mut t = FenceTracker::default();
-            lines.iter().for_each(|l| t.feed(l));
+            lines.iter().for_each(|l| t.feed(l.chars()));
             t.is_open()
         };
         assert!(!state(&["text", "- a"]));
@@ -248,8 +251,17 @@ mod tests {
         assert!(state(&["~~~", "```"]), "another kind does not close");
         assert!(!state(&["~~~", "~~~~"]));
         assert!(state(&["```", "``` not closing"]), "closing fences carry no text");
-        assert!(!state(&["    ```", "x"]), "four spaces is code, not a fence");
         assert!(state(&["   ```", "x"]));
+        assert!(state(&["    ```", "- a"]), "a fence inside a list item is indented by the item");
+        assert!(!state(&["\t```", "x", "\t```"]));
+    }
+
+    #[test]
+    fn inline_code_is_between_backticks() {
+        assert!(in_inline_code("a `b c` d", 4));
+        assert!(!in_inline_code("a `b c` d", 8));
+        assert!(!in_inline_code("a b", 2));
+        assert!(in_inline_code("`çay`", 3));
     }
 
     #[test]

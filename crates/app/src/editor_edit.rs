@@ -724,4 +724,8 @@ impl EditorView {
     pub fn cursors_for_test(&self) -> Vec<usize> {
         self.buffer.cursors()
     }
+
+    pub fn selections_for_test(&self) -> Vec<Range<usize>> {
+        self.buffer.selections()
+    }
 }
