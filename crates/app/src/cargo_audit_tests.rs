@@ -24,7 +24,7 @@ fn manifest(path: &str, text: &str) -> ManifestFile {
 }
 
 fn placed(findings: &[Finding], lock: &str, manifests: &[ManifestFile]) -> Vec<(String, Diagnostic)> {
-    place(findings, lock, manifests)
+    place(findings, "/p/Cargo.lock", lock, manifests)
 }
 
 #[test]
@@ -168,4 +168,15 @@ fn a_finding_that_matches_no_line_goes_to_the_first_line_of_the_root_manifest() 
 fn a_lock_file_that_cannot_be_read_still_marks_direct_dependencies_by_name() {
     let out = placed(&[finding("smallvec")], "not toml [[", &[manifest("/p/Cargo.toml", MANIFEST)]);
     assert_eq!(out.iter().map(|(_, d)| d.start.0).collect::<Vec<_>>(), [7]);
+}
+
+#[test]
+fn a_finding_no_manifest_can_place_is_marked_on_the_first_line_of_the_lock_file() {
+    let out = placed(&[finding("smallvec"), finding("chrono")], LOCK, &[]);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().all(|(path, d)| path == "/p/Cargo.lock" && d.start == (0, 0) && d.end.0 == 0), "{out:?}");
+    assert!(out[0].1.message.contains("smallvec 1.6.0") && out[0].1.code.as_deref() == Some("RUSTSEC-2021-0003"), "{}", out[0].1.message);
+    // A manifest that is not TOML places nothing either.
+    let broken = placed(&[finding("smallvec")], LOCK, &[manifest("/p/Cargo.toml", "[package")]);
+    assert_eq!(broken.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["/p/Cargo.lock"]);
 }

@@ -193,8 +193,9 @@ struct Hit {
     chain: Vec<String>,
 }
 
-/// Where each finding is marked: the dependency lines that bring the crate in, else the first line of the root manifest.
-pub fn place(findings: &[Finding], lock_text: &str, manifests: &[ManifestFile]) -> Vec<(String, Diagnostic)> {
+/// Where each finding is marked: the dependency lines that bring the crate in, else the first line of the root manifest, else
+/// (no manifest could be read or parsed) the first line of the lock file, so every finding is marked somewhere.
+pub fn place(findings: &[Finding], lock_path: &str, lock_text: &str, manifests: &[ManifestFile]) -> Vec<(String, Diagnostic)> {
     let parsed = parse_manifests(manifests);
     let graph = Graph::parse(lock_text);
     let mut out = Vec::new();
@@ -209,14 +210,18 @@ pub fn place(findings: &[Finding], lock_text: &str, manifests: &[ManifestFile]) 
                 })
                 .collect();
         }
-        if hits.is_empty() && !parsed.is_empty() {
+        if hits.is_empty() && parsed.is_empty() {
+            out.push((lock_path.to_string(), diagnostic(finding, lock_text, None, &[])));
+            continue;
+        }
+        if hits.is_empty() {
             hits.push(Hit { manifest: 0, dep: None, chain: Vec::new() });
         }
         let mut marked = HashSet::new();
         for hit in hits {
             let p = &parsed[hit.manifest];
             if marked.insert((hit.manifest, hit.dep)) {
-                out.push((p.file.path.clone(), diagnostic(finding, p, &hit)));
+                out.push((p.file.path.clone(), diagnostic(finding, &p.file.text, hit.dep.map(|i| &p.deps[i]), &hit.chain)));
             }
         }
     }
@@ -242,9 +247,9 @@ fn hits_by_lock(finding: &Finding, graph: &Graph, parsed: &[Parsed<'_>]) -> Vec<
     hits
 }
 
-fn diagnostic(finding: &Finding, parsed: &Parsed<'_>, hit: &Hit) -> Diagnostic {
-    let text = &parsed.file.text;
-    let (span, kind) = match hit.dep.map(|i| &parsed.deps[i]) {
+/// A problem on the line of `dep` in `text`, or on its first line.
+fn diagnostic(finding: &Finding, text: &str, dep: Option<&Dep>, chain: &[String]) -> Diagnostic {
+    let (span, kind) = match dep {
         Some(dep) => (dep.key_span.clone(), dep.kind),
         None => (0..text.find('\n').unwrap_or(text.len()), Kind::Normal),
     };
@@ -252,7 +257,7 @@ fn diagnostic(finding: &Finding, parsed: &Parsed<'_>, hit: &Hit) -> Diagnostic {
         start: schema::doc::position(text, span.start),
         end: schema::doc::position(text, span.end),
         severity: if finding.kind == FindingKind::Vulnerability { 1 } else { 2 },
-        message: message(finding, &hit.chain, kind),
+        message: message(finding, chain, kind),
         source: Some("cargo audit".into()),
         code: finding.id.clone(),
         code_href: finding.id.as_ref().map(|id| format!("https://rustsec.org/advisories/{id}")),

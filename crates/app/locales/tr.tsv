@@ -5058,7 +5058,7 @@ No known vulnerabilities or warnings in Cargo.lock	Cargo.lock içinde bilinen bi
 Rust: Audit Dependencies	Rust: Bağımlılıkları Denetle
 There is no advisory database: run `cargo audit update-db` once (it needs the network)	Güvenlik bildirimi veritabanı yok: bir kez `cargo audit update-db` çalıştırın (ağ gerekir)
 build dependency	derleme bağımlılığı
-cargo audit did not answer within 60 seconds	cargo audit 60 saniyede yanıt vermedi
+cargo audit did not answer within {} seconds	cargo audit {} saniyede yanıt vermedi
 cargo audit failed: {}	cargo audit başarısız oldu: {}
 cargo audit printed no report	cargo audit rapor yazdırmadı
 cargo-audit is not installed: run `cargo install cargo-audit`	cargo-audit kurulu değil: `cargo install cargo-audit` çalıştırın

@@ -6,6 +6,7 @@ use gpui::{BorrowAppContext, TestAppContext};
 use super::*;
 use crate::lsp::Diagnostic;
 use crate::workbench::rust_glue::cargo::AuditDependencies;
+use crate::workbench::rust_glue::cargo::audit::{Outcome, locate, manifests, marked};
 
 const LOCK: &str = include_str!("../testdata/cargo_audit/Cargo.lock");
 const MANIFEST: &str =
@@ -135,4 +136,67 @@ fn the_installed_tool_marks_the_manifest_lines_and_a_rerun_replaces_them(cx: &mu
     std::fs::write(dir.join("Cargo.lock"), "version = 3\n\n[[package]]\nname = \"audit-demo\"\nversion = \"0.1.0\"\n").unwrap();
     wb.update_in(cx, |wb, window, cx| wb.cargo_audit_dependencies(&AuditDependencies, window, cx));
     wait_ticking(cx, "the marks gone", |cx| wb.read_with(cx, |wb, _| wb.jobs.audit.is_empty()));
+}
+
+fn unplaced_findings(count: usize) -> Vec<crate::cargo_project::audit::Finding> {
+    use crate::cargo_project::audit::{Finding, FindingKind};
+    (0..count)
+        .map(|n| Finding {
+            id: Some(format!("RUSTSEC-2021-000{n}")),
+            title: "Buffer overflow".into(),
+            package: "smallvec".into(),
+            version: "1.6.0".into(),
+            kind: FindingKind::Vulnerability,
+            patched: vec![">=1.6.1".into()],
+        })
+        .collect()
+}
+
+/// One advisory marked on three manifests is one finding, and one that cannot be marked on a manifest still reaches Problems.
+#[test]
+fn the_notice_counts_advisories_not_marked_lines() {
+    use crate::cargo_project::audit::ManifestFile;
+    let manifest = |name: &str| ManifestFile { path: format!("/w/{name}/Cargo.toml"), text: MANIFEST.replace("audit-demo", name) };
+    let manifests = [manifest("a"), manifest("b"), manifest("c")];
+    let member = |name: &str| format!("[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\ndependencies = [\n \"smallvec\",\n]\n\n");
+    let smallvec = "[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let lock = format!("version = 3\n\n{}{}{}{smallvec}", member("a"), member("b"), member("c"));
+    let Outcome::Marked { problems, advisories } = marked(&unplaced_findings(1), "/w/Cargo.lock", &lock, &manifests) else { panic!("marked") };
+    assert_eq!((advisories, problems.len()), (1, 3), "one advisory, marked in each of the three manifests");
+    assert!(problems.iter().all(|(path, _)| path.ends_with("/Cargo.toml")), "{problems:?}");
+    let Outcome::Marked { problems, advisories } = marked(&unplaced_findings(2), "/w/Cargo.lock", LOCK, &[]) else { panic!("marked") };
+    assert_eq!((advisories, problems.len()), (2, 2), "no manifest to read: the lock file carries them");
+    assert!(problems.iter().all(|(path, _)| path == "/w/Cargo.lock"));
+}
+
+#[gpui::test]
+fn an_unreadable_manifest_still_tells_the_user_what_was_found(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let f = fixture(cx, "audit-count", MANIFEST, "{}", fake_registry(), false);
+    let outcome = marked(&unplaced_findings(2), "/w/Cargo.lock", LOCK, &[]);
+    f.wb.update(f.cx, |wb, cx| wb.finish_cargo_audit(outcome, cx));
+    assert_eq!(notice(&f.wb, f.cx), "2 audit findings in Problems");
+    assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.jobs.audit.len()), 2);
+}
+
+/// The folder opened is a member, or the workspace is in a subfolder: the lock file and the manifests are the workspace's.
+#[test]
+fn the_workspace_root_is_found_from_a_member_folder_and_from_a_parent_of_the_workspace() {
+    let dir = crate::qa_integration_tests::qa_dir("audit-workspace");
+    let ws = dir.join("rust");
+    for member in ["a", "b"] {
+        std::fs::create_dir_all(ws.join(member).join("src")).unwrap();
+        std::fs::write(ws.join(member).join("Cargo.toml"), format!("[package]\nname = \"{member}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")).unwrap();
+        std::fs::write(ws.join(member).join("src/lib.rs"), "").unwrap();
+    }
+    std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n").unwrap();
+    let host = host::local();
+    let expected = crate::ui::local_path(&std::fs::canonicalize(&ws).unwrap());
+    let (found, metadata) = locate(&host, &crate::ui::local_path(&ws.join("a")));
+    assert_eq!(std::fs::canonicalize(&found).unwrap(), std::fs::canonicalize(&expected).unwrap());
+    let paths: Vec<String> = manifests(&host, &found, metadata.as_deref()).into_iter().map(|m| m.path).collect();
+    assert_eq!(paths.len(), 3, "{paths:?}");
+    // A folder that is no Cargo project stands for itself.
+    let plain = crate::ui::local_path(&dir);
+    assert_eq!(locate(&host, &plain), (plain, None));
 }

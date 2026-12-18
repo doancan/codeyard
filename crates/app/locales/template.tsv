@@ -4080,7 +4080,7 @@ by {}
 cancelled	
 cannot read “{}” in the path	
 cannot read “{}” of the response	
-cargo audit did not answer within 60 seconds	
+cargo audit did not answer within {} seconds	
 cargo audit failed: {}	
 cargo audit printed no report	
 cargo-audit is not installed: run `cargo install cargo-audit`	

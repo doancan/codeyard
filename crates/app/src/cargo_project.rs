@@ -248,6 +248,13 @@ pub fn read_metadata(host: &dyn Host, root: &str) -> Result<String, String> {
     Ok(output.stdout_str())
 }
 
+/// The folder of the workspace root manifest in `cargo metadata` output: the folder opened may be a member's, or hold the
+/// workspace in a subfolder.
+pub fn parse_workspace_root(text: &str) -> Option<String> {
+    let metadata: Value = serde_json::from_str(text).ok()?;
+    metadata["workspace_root"].as_str().filter(|root| !root.is_empty()).map(str::to_string)
+}
+
 pub fn discover(host: &dyn Host, root: &str) -> Result<Vec<CargoTarget>, String> {
     parse_metadata(&read_metadata(host, root)?)
 }
