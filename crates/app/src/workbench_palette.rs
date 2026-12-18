@@ -453,6 +453,7 @@ impl Workbench {
             Command::action("Cargo: Remove Dependency at Cursor", rust_glue::cargo::RemoveDependency),
             Command::action("Cargo: Show Why a Dependency Is Here", rust_glue::cargo::WhyDependency),
             Command::action("Cargo: Show Duplicate Dependencies", rust_glue::cargo::ShowDuplicateDependencies),
+            Command::action("Rust: Audit Dependencies", rust_glue::cargo::AuditDependencies),
             Command::action("Cargo: Update Dependency at Cursor to Latest", rust_glue::cargo::UpdateDependency),
             Command::action("Cargo: Update All Dependencies in This File (Compatible)", rust_glue::cargo::UpdateAllCompatible),
             Command::action("Cargo: Update All Dependencies in This File to Latest", rust_glue::cargo::UpdateAllLatest),

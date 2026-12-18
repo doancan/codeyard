@@ -284,6 +284,7 @@ registry! {
     "cargo.removeDependency" => wb::rust_glue::cargo::RemoveDependency,
     "cargo.whyDependency" => wb::rust_glue::cargo::WhyDependency,
     "cargo.showDuplicates" => wb::rust_glue::cargo::ShowDuplicateDependencies,
+    "rust.auditDependencies" => wb::rust_glue::cargo::AuditDependencies,
     "cargo.updateDependency" => wb::rust_glue::cargo::UpdateDependency,
     "cargo.updateAllCompatible" => wb::rust_glue::cargo::UpdateAllCompatible,
     "cargo.updateAllLatest" => wb::rust_glue::cargo::UpdateAllLatest,

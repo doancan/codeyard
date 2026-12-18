@@ -5050,3 +5050,20 @@ Opens the Testing view	Test görünümünü açar
 Cargo answers from what is on disk. Run `cargo fetch` in the project folder in a terminal to update Cargo.lock and the index, then ask again.	Cargo diskteki verilerle yanıt verir. Proje klasöründe bir terminalde `cargo fetch` çalıştırıp Cargo.lock ve dizini güncelleyin, sonra tekrar sorun.
 Cargo did not answer within 30 seconds	Cargo 30 saniye içinde yanıt vermedi
 Open the file's folder first to run its related tests	İlgili testleri çalıştırmak için önce dosyanın klasörünü açın
+(via {})	(şu yoldan: {})
+Auditing dependencies…	Bağımlılıklar denetleniyor…
+No Cargo.lock: run a build first	Cargo.lock yok: önce bir derleme çalıştırın
+No known vulnerabilities or warnings in Cargo.lock	Cargo.lock içinde bilinen bir güvenlik açığı ya da uyarı yok
+Rust: Audit Dependencies	Rust: Bağımlılıkları Denetle
+There is no advisory database: run `cargo audit update-db` once (it needs the network)	Güvenlik bildirimi veritabanı yok: bir kez `cargo audit update-db` çalıştırın (ağ gerekir)
+build dependency	derleme bağımlılığı
+cargo audit did not answer within 60 seconds	cargo audit 60 saniyede yanıt vermedi
+cargo audit failed: {}	cargo audit başarısız oldu: {}
+cargo audit printed no report	cargo audit rapor yazdırmadı
+cargo-audit is not installed: run `cargo install cargo-audit`	cargo-audit kurulu değil: `cargo install cargo-audit` çalıştırın
+dev dependency	geliştirme bağımlılığı
+{} ({} {} in Cargo.lock)	{} (Cargo.lock içinde {} {})
+{} ({} {}). Fixed in: {}	{} ({} {}). Düzeltildiği sürüm: {}
+{} ({} {}). No fixed version is known	{} ({} {}). Düzeltilmiş bir sürüm bilinmiyor
+{} audit finding in Problems|{} audit findings in Problems	Sorunlar'da {} denetim bulgusu
+{} {} was yanked from crates.io	{} {} crates.io'dan geri çekildi

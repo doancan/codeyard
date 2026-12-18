@@ -2287,6 +2287,16 @@ read-only page cut like the other Rust views. *Cargo: Show Duplicate Dependencie
 `cargo tree -d` for the crates built in two versions. Both run in a trusted folder only; without Cargo the notice says how to
 install it.
 
+**Dependency audit.** *Rust: Audit Dependencies* (`rust.auditDependencies`) runs `cargo audit --json --no-fetch --stale` over
+the open folder's `Cargo.lock` and marks what it finds on the dependency lines of `Cargo.toml` and in Problems: a
+vulnerability is an error, an unmaintained, unsound or yanked crate a warning. The code is the RUSTSEC id; the message gives the
+title, the version and the versions that fix it, and for a crate that comes in through another one the chain (`via a → b → x`),
+marked on the direct dependency's line (and on `[workspace.dependencies]`). Findings in dev and build dependencies say so. The
+marks stay until the next audit or until the folder closes, and a task run does not clear them. **It never uses the network:**
+it reads the advisory database already on disk (`cargo audit update-db` fetches it, and you run that yourself) and never makes a
+missing `Cargo.lock`. It needs `cargo-audit` (`cargo install cargo-audit`), runs in a trusted folder only, and says what is
+missing when it cannot run.
+
 **Workspace tasks.** In a trusted Cargo folder, *Tasks: Run Task…* lists `cargo run -p <package> --bin <name>` for each
 member's binaries and `--example <name>` for its examples (in a workspace of one package the label has no package name), and
 `cargo bench`, `cargo doc --no-deps`, `cargo fmt --all --check` and `cargo clippy --fix --allow-dirty --allow-staged` for the workspace. They

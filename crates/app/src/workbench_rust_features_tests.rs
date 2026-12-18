@@ -121,13 +121,13 @@ fn untrusted<'a>(cx: &'a mut TestAppContext, name: &str) -> (Entity<Workbench>, 
 fn the_cargo_commands_ask_before_they_run_in_a_folder_that_is_not_trusted(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let (wb, cx, _dir) = untrusted(cx, "rust-tools-untrusted");
-    for command in ["Rust: Select Features…", "Cargo: Show Duplicate Dependencies", "Cargo: Show Why a Dependency Is Here"] {
+    for command in ["Rust: Select Features…", "Cargo: Show Duplicate Dependencies", "Cargo: Show Why a Dependency Is Here", "Rust: Audit Dependencies"] {
         wb.update_in(cx, |wb, window, cx| wb.run_command_for_test(command, window, cx));
         wait_ticking(cx, command, |cx| cx.has_pending_prompt());
         assert!(wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_none(), "{command}");
         crate::question::cancel_keeps_focus(&wb, cx, "Cancel");
         cx.run_until_parked();
         let said = crate::qa_integration_tests::notice(&wb, cx);
-        assert!(!said.contains("Reading the Cargo features") && !said.contains("Asking Cargo"), "{command}: {said}");
+        assert!(!said.contains("Reading the Cargo features") && !said.contains("Asking Cargo") && !said.contains("Auditing"), "{command}: {said}");
     }
 }

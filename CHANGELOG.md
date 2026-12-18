@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rust: Find Related Tests, View Memory Layout and View Item Tree show more of what rust-analyzer knows.
 - Cargo: Show Why a Dependency Is Here (`cargo tree -i`) and Show Duplicate Dependencies (`cargo tree -d`), from the palette
   and Quick Fix in `Cargo.toml`.
+- Rust: Audit Dependencies runs `cargo audit` offline over `Cargo.lock` and marks vulnerable (error) and unmaintained, unsound
+  or yanked (warning) crates on the `Cargo.toml` dependency lines and in Problems.
 - Tasks: a Cargo workspace lists `cargo run` for every member binary and example, plus bench, doc, `fmt --check` and
   `clippy --fix`, built with your `rust.*` settings.
 - Test: Toggle Coverage shows the coverage of existing LCOV and Go reports (`testing.coverageFiles`) in the editor gutter

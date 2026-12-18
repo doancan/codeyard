@@ -114,6 +114,20 @@ The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o use
   name) and one started as `exec -a renamed sleep`.
 - The Windows `tasklist /fo csv /nh /v` sample is written by hand in the tests, from the columns Microsoft documents.
 
+## `cargo_audit/`
+
+For `cargo_audit.rs`, from `cargo-audit` 0.23.0 with the advisory database that was on the machine (1662 advisories).
+
+- `Cargo.lock`: written by hand (the tool's input, not its output): a package `audit-demo` that depends on `atty` 0.2.14,
+  `chrono` 0.4.19 (which depends on `time` 0.1.43) and `smallvec` 1.6.0.
+- `vulnerable.json`: `cargo audit --json --no-fetch --stale -f Cargo.lock` on that lock file (exit code 1): three
+  vulnerabilities and three warnings (unmaintained and unsound). The tool printed "couldn't check if the package is yanked"
+  on stderr, because no crates.io index was on the machine, so there are no yanked entries; the yanked case in the tests is
+  written by hand, in the shape of the other warnings.
+- `empty.json`: the same command on a lock file with one package without dependencies (exit code 0).
+- `not-installed.txt`: stderr of `cargo audit` with no `cargo-audit` on the `PATH` (exit code 101).
+- `no-database.txt`: stderr of the same command with `-d` naming a folder that does not exist (exit code 1).
+
 ## Other
 
 `rustc-explain-E0382.md`: `rustc --explain E0382`. Output of `rustup target list --installed` was not captured: rustup was not

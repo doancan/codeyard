@@ -7,6 +7,7 @@
 (none)	
 (nothing)	
 (the lines are removed)	
+(via {})	
 + Create new branch from…	
 + Create new branch…	
 .env needs a flat set of keys and values, but this document is a {}	
@@ -201,6 +202,7 @@ Attach to Process…
 Attach to a native process	
 Attach to {0} ({1})	
 Attach to {}	
+Auditing dependencies…	
 Aug	
 Auto (follow system)	
 Auto Forwarded	
@@ -1964,6 +1966,7 @@ Next change
 Next match (↵)	
 Next page	
 Next result (F4)	
+No Cargo.lock: run a build first	
 No Cargo.toml found for this file	
 No Compose file found in this folder.	
 No Compose services. Open a project with a Compose file to start its services.	
@@ -2035,6 +2038,7 @@ No images
 No implementations found	
 No incoming calls found	
 No installed extension matches the search.	
+No known vulnerabilities or warnings in Cargo.lock	
 No language server for this file	
 No language server is running. Open a file of the language first.	
 No line comment syntax for this file type	
@@ -2887,6 +2891,7 @@ Rust language features are disabled. Enable lsp.enabled in Settings.
 Rust language server is not ready. Check Output, then run “Developer: Restart Language Servers”.	
 Rust tests did not build. See Output and Problems for the compiler errors.	
 Rust workspace reloaded	
+Rust: Audit Dependencies	
 Rust: Cancel Flycheck	
 Rust: Clear Flycheck	
 Rust: Expand Macro Recursively	
@@ -3609,6 +3614,7 @@ There are no profiles yet. Create one with “Profiles: Create…”.
 There are no staged changes to stash	
 There are no stashes.	
 There is already a profile named “{}”. Names differ by more than letter case.	
+There is no advisory database: run `cargo audit update-db` once (it needs the network)	
 There is no agent session in this project to mark.	
 There is no breakpoint on this line (F9 adds one).	
 There is no commit above to swap with	
@@ -4066,10 +4072,15 @@ binary content, first {} shown as hex
 breakpoint	
 breaks when written:	
 brew install jdtls, or unpack Eclipse JDT LS and put jdtls on PATH	
+build dependency	
 by {}	
 cancelled	
 cannot read “{}” in the path	
 cannot read “{}” of the response	
+cargo audit did not answer within 60 seconds	
+cargo audit failed: {}	
+cargo audit printed no report	
+cargo-audit is not installed: run `cargo install cargo-audit`	
 cargo-nextest was not found, so the tests run with cargo test. Install it with `cargo install cargo-nextest`.	
 changes requested	
 class	
@@ -4112,6 +4123,7 @@ deprecated
 deprecated, use {}	
 destination	
 detached HEAD	
+dev dependency	
 diff	
 different kinds	
 differs only in letter case	
@@ -4580,6 +4592,9 @@ your words
 {} (terminal)	
 {} (terminal, exited)	
 {} (turned off)	
+{} ({} {} in Cargo.lock)	
+{} ({} {}). Fixed in: {}	
+{} ({} {}). No fixed version is known	
 {} ({})	
 {} (“{}” failed; {} of {} items were transferred before it)	
 {} YAML documents became one list.	
@@ -4588,6 +4603,7 @@ your words
 {} already exists and is not a folder.	
 {} already exists. Choose another name.	
 {} already runs in this project; it is among the terminal tabs.	
+{} audit finding in Problems|{} audit findings in Problems	
 {} bookmark|{} bookmarks	
 {} bytes of output were lost while no window was attached	
 {} bytes, alignment {}, offset {}	
@@ -4740,6 +4756,7 @@ your words
 {} word|{} words	
 {} would conflict while the commits are rewritten: nothing was changed	
 {} year ago|{} years ago	
+{} {} was yanked from crates.io	
 {} · Color theme (opens the theme picker)	
 {} · extension {}	
 {} · imported	
