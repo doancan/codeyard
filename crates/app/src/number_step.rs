@@ -51,13 +51,15 @@ fn numbers(chars: &[char]) -> Vec<Number> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if !chars[i].is_ascii_digit() {
+        // `.5` is a number unless the dot follows a word (`a.5`) or another dot (`1..5`).
+        let leading_dot = chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit) && (i == 0 || !(is_word(chars[i - 1]) || chars[i - 1] == '.'));
+        if !chars[i].is_ascii_digit() && !leading_dot {
             i += 1;
             continue;
         }
         let start = i;
         let hex = chars[i] == '0' && matches!(chars.get(i + 1), Some('x' | 'X'));
-        let int_end = run_of_digits(chars, i);
+        let int_end = if leading_dot { i } else { run_of_digits(chars, i) };
         i = int_end;
         if hex {
             while chars.get(i).is_some_and(|c| c.is_ascii_hexdigit() || *c == 'x' || *c == 'X' || *c == '_') {
@@ -127,6 +129,15 @@ mod tests {
         assert_eq!(step("5", 0, STEP_TENTH).as_deref(), Some("5.1"));
         assert_eq!(step("-0.5", 0, STEP_ONE).as_deref(), Some("0.5"));
         assert_eq!(step("0.05", 0, -STEP_TENTH).as_deref(), Some("-0.05"));
+    }
+
+    #[test]
+    fn a_leading_dot_belongs_to_the_number() {
+        assert_eq!(step(".5", 1, STEP_TENTH).as_deref(), Some("0.6"));
+        assert_eq!(step("x = .25;", 5, -STEP_TENTH).as_deref(), Some("x = 0.15;"));
+        assert_eq!(step("-.5", 2, STEP_ONE).as_deref(), Some("0.5"));
+        assert_eq!(step("a.5", 2, STEP_ONE).as_deref(), Some("a.6"), "after a word the dot is member access, not part of the number");
+        assert_eq!(step("1..5", 3, STEP_ONE).as_deref(), Some("1..6"), "a range operator is not a decimal point");
     }
 
     #[test]
