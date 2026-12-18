@@ -661,6 +661,7 @@ Could not allow the server: {}
 Could not be compared	
 Could not blame: {}	
 Could not change {}	
+Could not clear the recent terminal commands: {}	
 Could not compare: {}	
 Could not connect to {}: nothing is listening there, or a firewall blocks it (the request ran on {}).	
 Could not connect to {}: {}	
@@ -743,6 +744,7 @@ Could not save files before debugging: {}
 Could not save the Antigravity account: {}	
 Could not save the open folders of the Explorer; they will not be restored next time.	
 Could not save the pasted image in {0}: {1}	
+Could not save the recent terminal commands: {}	
 Could not save the report: {}	
 Could not save the theme: {}	
 Could not save the window position; it will not be restored next time.	
@@ -1299,6 +1301,7 @@ Find in Terminal
 Find in file (searched on the host)	
 Find in files	
 Find in selection (⌥⌘L)	
+Find the program using the port	
 Finish cluster setup	
 Finished: {}	
 Fit to window (0)	
@@ -1443,6 +1446,7 @@ Go to Implementations
 Go to Line/Column (⌃G)	
 Go to Line…	
 Go to Project…	
+Go to Recent Directory…	
 Go to References	
 Go to Symbol in Editor…	
 Go to Symbol in File…	
@@ -1450,6 +1454,7 @@ Go to Symbol in Workspace…
 Go to Type Definition	
 Go to a line in this file	
 Go to a project	
+Go to a recent folder	
 Go to a symbol in the workspace	
 Go to a symbol in this file	
 Go to file	
@@ -1653,6 +1658,7 @@ Keep Local History of files on servers
 Keep Local History of files on {} on this computer?	
 Keep Waiting	
 Keep a copy of a file on every save (Local History)	
+Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept)	
 Keep unsaved changes across restarts	
 Key binding: {0} runs {1}	
 Key in settings.jsonc: {}	
@@ -2035,8 +2041,11 @@ No profiles or shells were found on this machine.
 No project networks	
 No published ports	
 No published version matches the requirement	
+No quick fixes for the last command.	
 No quick fixes here	
+No recent commands yet: shell integration records the commands you run.	
 No recent folders	
+No recent folders yet: shell integration records the folders your shell is in.	
 No recently opened files	
 No references found	
 No results	
@@ -2152,6 +2161,7 @@ OK
 Object keys must be strings, not {}	
 Oct	
 Off	
+Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	
 On	
 On this computer	
 Only My Commits	
@@ -2230,6 +2240,7 @@ Open a folder to search in it.
 Open a local folder containing a Compose file.	
 Open a project, connect to a host, or switch workspace	
 Open a recent file	
+Open a terminal first.	
 Open a terminal with…	
 Open a view in a side bar first.	
 Open a view in the side bar first.	
@@ -2494,6 +2505,7 @@ Pulling, Pushing…
 Pulling…	
 Push	
 Push Tags	
+Push and set the upstream branch	
 Push failed: {}	
 Push to…	
 Push which tag?	
@@ -2514,6 +2526,8 @@ Query, e.g. .items[].name
 Query: {}	
 Quick Fix…	
 Quick fix	
+Quick fixes	
+Quick fixes are available for the last command: Terminal: Show Quick Fixes	
 Quiet gray outlines with a colored glyph for each kind of file	
 Quit Anyway	
 Quit Codeyard	
@@ -2787,6 +2801,7 @@ Run
 Run All Tests	
 Run Codeyard commands: {}	
 Run Failed Tests	
+Run Recent Command…	
 Run Task…	
 Run Test	
 Run Tests in File	
@@ -2800,9 +2815,12 @@ Run image…
 Run or debug	
 Run or debug on line {}	
 Run task	
+Run the command with a similar name	
 Run the search again	
 Run this search again in the same folder	
 Run to Cursor	
+Run what cargo suggests	
+Run what npm suggests	
 Run with Codeyard Runtime…	
 Run {}	
 Run {} with any arguments	
@@ -2926,6 +2944,7 @@ Secondary Side Bar
 Secondary side bar: {}	
 Seconds between background fetches	
 Security	
+See what listens on the host	
 Select	
 Select All	
 Select All Occurrences	
@@ -3002,6 +3021,8 @@ Show Information
 Show Installed	
 Show Only Failed Tests	
 Show Output	
+Show Ports	
+Show Quick Fixes	
 Show Stash…	
 Show Warnings	
 Show a color swatch next to #rrggbb values	
@@ -3261,6 +3282,7 @@ Terminal: Focus Next Terminal
 Terminal: Focus Previous Terminal	
 Terminal: Go to Next Command	
 Terminal: Go to Previous Command	
+Terminal: Go to Recent Directory…	
 Terminal: Kill All Terminals	
 Terminal: Kill Other Terminals	
 Terminal: Move Terminal Back to Panel	
@@ -3275,6 +3297,7 @@ Terminal: Remove Saved Command…
 Terminal: Rename…	
 Terminal: Reset Terminal	
 Terminal: Run Active File	
+Terminal: Run Recent Command…	
 Terminal: Run Saved Command…	
 Terminal: Run Selected Text	
 Terminal: Save Command…	
@@ -3282,6 +3305,7 @@ Terminal: Scroll to Bottom
 Terminal: Scroll to Top	
 Terminal: Select All	
 Terminal: Select Default Profile…	
+Terminal: Show Quick Fixes	
 Terminal: Split	
 Terminal: Toggle	
 Terminals	
@@ -3612,6 +3636,7 @@ This scan is no longer available.
 This search belongs to {0} on {1}, which this window does not show. Results cannot be opened or replaced here.	
 This session is unavailable for the selected account and project.	
 This tab cannot move to that window: its folder is on another machine.	
+This terminal is not at a shell prompt: wait for the prompt.	
 This view is not available.	
 This window is installing an update. You can close it in a few seconds.	
 This window is not connected to a server, so there is nothing to reload.	
@@ -3662,6 +3687,7 @@ Type a name for the profile.
 Type a name from ~/.ssh/config or user@host	
 Type a query and press Enter to search.	
 Type a query. Esc closes the bar.	
+Type a recent command	
 Type an abbreviation	
 Type into terminals	
 Type the command to keep, e.g. claude	

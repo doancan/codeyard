@@ -431,6 +431,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("secondary-shift-]", FocusNextTerminal, Some("Terminal")),
         KeyBinding::new("secondary-shift-[", FocusPreviousTerminal, Some("Terminal")),
+        // Like code actions in the editor (⌘. / Ctrl+.).
+        KeyBinding::new("secondary-.", ShowTerminalQuickFixes, Some("Terminal")),
         // QuickPick
         KeyBinding::new("up", picker::PickPrev, Some("Picker")),
         KeyBinding::new("down", picker::PickNext, Some("Picker")),

@@ -264,6 +264,16 @@ pub const CATALOG: &[Entry] = &[
         ),
         Kind::Bool,
     ),
+    e(
+        "terminal.history.persist",
+        crate::i18n::tr("Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept)"),
+        Kind::Bool,
+    ),
+    e(
+        "terminal.quickFixes.enabled",
+        crate::i18n::tr("Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run"),
+        Kind::Bool,
+    ),
     e("terminal.notificationSound", crate::i18n::tr("Play a sound when a project starts waiting for you (macOS and Linux)"), Kind::Bool),
     e(
         "terminal.systemNotifications",
@@ -587,6 +597,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.confirmOnClose" => json!(s.terminal_confirm_close),
         "terminal.shellIntegration" => json!(s.terminal_shell_integration),
         "terminal.notifications" => json!(s.terminal_notifications),
+        "terminal.history.persist" => json!(s.terminal_history_persist),
+        "terminal.quickFixes.enabled" => json!(s.terminal_quick_fixes),
         "terminal.notificationSound" => json!(s.terminal_notification_sound),
         "terminal.systemNotifications" => json!(s.terminal_system_notifications.as_str()),
         "terminal.copyOnSelection" => json!(s.terminal_copy_on_selection),

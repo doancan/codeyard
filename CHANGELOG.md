@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Terminal: Run Recent Command… and Go to Recent Directory… list the commands and folders of the workspace's terminals;
+  a pick is typed at the prompt, never run. Kept per workspace for the next start (`terminal.history.persist`).
+- Terminal quick fixes: a light bulb on a failed command offers the usual way out (`git push` without an upstream, a
+  port in use, a mistyped command, npm and cargo suggestions), typed at the prompt for you to run
+  (Terminal: Show Quick Fixes, ⌘. / Ctrl+., `terminal.quickFixes.enabled`).
+
 ## [0.20.0] - 2026-12-18
 
 ### Added

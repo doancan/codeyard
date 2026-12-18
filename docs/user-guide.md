@@ -2428,8 +2428,28 @@ program, and Shift or ⌥ then opens the menu.
 - *Reset Terminal* (right-click menu) switches off a mouse mode or full-screen mode that a dropped SSH connection or a killed program left on.
 - A split opens in the folder the shell is in.
 
+**Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
+first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click
+menu). A pick is typed at the prompt and never run: read it, edit it if you like, and press Enter. A folder is typed as a
+quoted `cd` (`Set-Location` in PowerShell). The last 100 commands and 50 folders of each workspace (per machine and
+folder, so an SSH host keeps its own) are kept for the next start; `"terminal.history.persist": false` keeps them for the
+session only, and *Terminal: Clear Saved Terminal History* removes them. A command that starts with a space is never
+kept, as in your shell's own history, so start a command that holds a secret with a space. The command is read from the
+screen between the end of the prompt and the start of the command; when that is not sure it is left out rather than
+guessed: a command over several lines, the screen cleared or the terminal resized while typing, a prompt drawn again
+while you type (a completion list in bash, a theme that redraws its prompt such as powerlevel10k's transient or
+instant prompt, a right-hand prompt drawn after the prompt end, as fish draws `fish_right_prompt`), a command that ends
+at the right edge with a blank before it, or a remote host whose agent predates this release. A pick is typed only at a shell prompt, never into a running program.
+
+**Quick fixes.** When a command fails with a usual way out, a light bulb appears on its red dot: click it or press ⌘.
+(Ctrl+.), or run *Terminal: Show Quick Fixes*, and pick a fix to type it at the prompt. Fixes are offered for `git push`
+on a branch without an upstream (the `git push --set-upstream …` command git names), a port already in use (a command
+that shows which program listens on it, and on SSH the Ports view), a command not found whose name is close to a
+program on the host (`gti` → `git`), and the commands npm and cargo suggest for a mistyped one. Nothing runs on its own.
+Only the last 8 KB of the failed command's output is looked at. `"terminal.quickFixes.enabled": false` turns them off.
+
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
-system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps. On Windows, PowerShell
+system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
 (Windows PowerShell 5.1 and PowerShell 7) is marked where Windows' console host passes the marks on to the terminal, as
 current Windows 11 does; with an older console host PowerShell runs as before, unmarked. cmd has no way to mark its
 commands.

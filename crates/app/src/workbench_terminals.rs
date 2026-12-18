@@ -1361,6 +1361,8 @@ impl Workbench {
             (crate::i18n::t("Select All"), Box::new(TermSelectAll), false),
             (crate::i18n::t("Find"), Box::new(TermFind), true),
             (crate::i18n::t("Copy Last Command Output"), Box::new(crate::terminal::TermCopyLastOutput), false),
+            (crate::i18n::t("Run Recent Command…"), Box::new(RunRecentCommand), false),
+            (crate::i18n::t("Go to Recent Directory…"), Box::new(GoToRecentDirectory), false),
             (crate::i18n::t("Clear Terminal"), Box::new(ClearTerminal), true),
             (crate::i18n::t("Reset Terminal"), Box::new(TermReset), false),
             (crate::i18n::t("New Terminal"), Box::new(NewTerminal), true),

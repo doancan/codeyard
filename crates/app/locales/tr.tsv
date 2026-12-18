@@ -4949,3 +4949,30 @@ View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
 View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
 Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)
 The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	Tıklayınca imleç ekleyen tuş: alt (Cmd/Ctrl-tıklama tanıma gider) veya ctrlCmd (Alt-tıklama tanıma gider)
+# ---- Terminal: recent commands and folders, quick fixes ----
+Could not clear the recent terminal commands: {}	Son terminal komutları temizlenemedi: {}
+Could not save the recent terminal commands: {}	Son terminal komutları kaydedilemedi: {}
+Find the program using the port	Bağlantı noktasını kullanan programı bul
+Go to Recent Directory…	Son Klasöre Git…
+Go to a recent folder	Son klasörlerden birine git
+Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept)	Her çalışma alanının son terminal komutlarını ve klasörlerini sonraki açılış için sakla (boşlukla başlayan komutlar hiç saklanmaz)
+No quick fixes for the last command.	Son komut için hızlı düzeltme yok.
+No recent commands yet: shell integration records the commands you run.	Henüz son komut yok: kabuk entegrasyonu çalıştırdığın komutları kaydeder.
+No recent folders yet: shell integration records the folders your shell is in.	Henüz son klasör yok: kabuk entegrasyonu kabuğunun bulunduğu klasörleri kaydeder.
+Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	Başarısız bir terminal komutu için hızlı düzeltmeler sun (işaretinde bir ampul); düzeltme yazılır, asla çalıştırılmaz
+Open a terminal first.	Önce bir terminal aç.
+Push and set the upstream branch	İt ve üstkaynak dalını ayarla
+Quick fixes	Hızlı düzeltmeler
+Quick fixes are available for the last command: Terminal: Show Quick Fixes	Son komut için hızlı düzeltmeler var: Terminal: Hızlı Düzeltmeleri Göster
+Run Recent Command…	Son Komutu Çalıştır…
+Run the command with a similar name	Benzer adlı komutu çalıştır
+Run what cargo suggests	cargo'nun önerdiğini çalıştır
+Run what npm suggests	npm'in önerdiğini çalıştır
+See what listens on the host	Sunucuda neyin dinlediğini gör
+Show Ports	Bağlantı Noktalarını Göster
+Show Quick Fixes	Hızlı Düzeltmeleri Göster
+This terminal is not at a shell prompt: wait for the prompt.	Bu terminal bir kabuk isteminde değil: istemi bekle.
+Terminal: Go to Recent Directory…	Terminal: Son Klasöre Git…
+Terminal: Run Recent Command…	Terminal: Son Komutu Çalıştır…
+Terminal: Show Quick Fixes	Terminal: Hızlı Düzeltmeleri Göster
+Type a recent command	Son komutlardan birini yaz
