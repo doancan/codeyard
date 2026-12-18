@@ -61,6 +61,7 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ClearSavedTerminalHistory, _, cx| this.clear_saved_terminal_history(cx)))
             .on_action(cx.listener(Self::pick_recent_command))
             .on_action(cx.listener(Self::pick_recent_directory))
+            .on_action(cx.listener(Self::show_terminal_quick_fixes))
             .on_action(cx.listener(Self::kill_all_terminals))
             .on_action(cx.listener(Self::kill_other_terminals))
             .on_action(cx.listener(Self::manage_workspace_trust))

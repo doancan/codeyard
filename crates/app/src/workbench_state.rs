@@ -297,6 +297,8 @@ pub(super) struct PersistState {
     pub(super) remote_claim: Option<super::term_daemon_glue::Claim>,
     /// The terminals' recent commands and folders, and what quick fixes need (workbench_term_history.rs).
     pub(super) term_history: super::term_history_glue::TermHistoryState,
+    /// What the terminals' quick fixes need: the host's program names (workbench_term_fixes.rs).
+    pub(super) term_fixes: super::term_fixes_glue::TermFixesState,
 }
 
 /// Connection: host machine, SSH details and pending questions (see workbench_folder.rs).

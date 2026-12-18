@@ -60,6 +60,8 @@ mod marks;
 mod modes;
 #[path = "terminal_overlays.rs"]
 mod overlays;
+#[path = "terminal_quick_fixes.rs"]
+mod quick_fixes;
 #[path = "terminal_typed.rs"]
 mod typed;
 
@@ -117,6 +119,13 @@ pub enum TerminalEvent {
     Kept,
     /// Shell integration saw a command run or the shell change folder: for the recent commands and folders.
     Recorded(crate::terminal_history::Entry),
+    /// A command failed (with quick fixes on): the prompt line it was typed at, for `set_quick_fixes`.
+    CommandFailed {
+        mark: i64,
+        failure: crate::terminal_fixes::Failure,
+    },
+    /// The quick fix light bulb was clicked.
+    ShowQuickFixes,
 }
 
 /// Most scrollback lines (`terminal.scrollback`): 50,000 lines of 200 columns already take about 200 MB per terminal,

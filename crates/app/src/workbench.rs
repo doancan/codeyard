@@ -168,6 +168,8 @@ mod project_status;
 pub(crate) mod rail_notify;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
+#[path = "workbench_term_fixes.rs"]
+pub(super) mod term_fixes_glue;
 #[path = "workbench_term_history.rs"]
 pub(super) mod term_history_glue;
 pub(crate) use project_rail::rail_groups::{group_of, join as join_group, join_window as join_group_of};
@@ -492,6 +494,7 @@ actions!(
         ClearSavedTerminalHistory,
         RunRecentCommand,
         GoToRecentDirectory,
+        ShowTerminalQuickFixes,
         ToggleMaximizedPanel,
         GitCheckout,
         GitCreateBranch,
@@ -1379,6 +1382,7 @@ impl Workbench {
             cfg: state_glue::ConfigState { dir: config_dir, ..Default::default() },
             persist: state_glue::PersistState {
                 term_history: Default::default(),
+                term_fixes: Default::default(),
                 workspace_id: None,
                 data_dir: None,
                 pending_restore: None,

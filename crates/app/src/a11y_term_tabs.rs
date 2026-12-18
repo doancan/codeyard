@@ -21,7 +21,8 @@ pub(super) fn terminal_snap(term: &Entity<crate::terminal::TerminalView>, ix: us
     let painted = term.read(cx).a11y_layout(&rows, &starts);
     let runs = runs_painted(starts.into_iter().zip(rows).collect(), total, 0, &painted, scale);
     let scroll = term.read(cx).a11y_scroll();
-    TerminalSnap { label: tf("Terminal {0} of {1}", &[&(ix + 1), &count]), runs, cursor, scroll }
+    let hint = term.read(cx).quick_fixes().map(|_| t("Quick fixes are available for the last command: Terminal: Show Quick Fixes").to_string());
+    TerminalSnap { label: tf("Terminal {0} of {1}", &[&(ix + 1), &count]), runs, cursor, scroll, hint }
 }
 
 /// The terminal's history on its node: (lines scrolled back, lines of history). Scrolled in pages; the rows on screen

@@ -1,5 +1,5 @@
-//! What floats over the terminal's text: the way back to the live screen, where a hovered link goes, and the hint about
-//! selecting text while a program reads the mouse.
+//! What floats over the terminal's text: the way back to the live screen, where a hovered link goes, the hint about
+//! selecting text while a program reads the mouse, and the light bulb on a failed command's mark when it has quick fixes.
 
 use gpui::AnyElement;
 
@@ -52,9 +52,37 @@ impl TerminalView {
                     .into_any_element(),
             );
         }
+        if let Some(row) = self.quick_fix_row() {
+            out.push(self.quick_fix_bulb(row, p, cx));
+        }
         if self.shift_hint {
             out.push(chip(p).top(px(theme::SPACE[2])).right(px(theme::SPACE[4])).child(crate::i18n::t("Hold Shift or ⌥ to select text")).into_any_element());
         }
         out
+    }
+
+    /// The light bulb over the failed command's mark, in the left margin: a click lists the quick fixes (also *Terminal:
+    /// Show Quick Fixes*, for the keyboard).
+    fn quick_fix_bulb(&self, row: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let line_h = self.metrics.1;
+        let size = (PAD_X - 2.).min(line_h);
+        div()
+            .id("terminal-quick-fixes")
+            .absolute()
+            .left_0()
+            .top(px(PAD_Y + line_h * row as f32))
+            .w(px(PAD_X))
+            .h(px(line_h))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(c(p.bg))
+            .cursor(gpui::CursorStyle::PointingHand)
+            .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(crate::i18n::t("Show Quick Fixes").into())).into())
+            // The terminal under it would start a selection.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::ShowQuickFixes)))
+            .child(crate::ui::icon("lightbulb", size, p.warning))
+            .into_any_element()
     }
 }

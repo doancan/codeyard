@@ -431,8 +431,9 @@ fn the_command_is_read_from_the_prompt_end_without_the_right_prompt(cx: &mut gpu
     // The echo of the last keys and the Enter in one read: the cursor passed the end of the command on the way.
     let view = typed_terminal(cx, 40, &[&ZSH_RPROMPT.concat()]);
     assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"), "in one read");
-    let entries = view.update(cx, |t, _| t.take_recorded_for_test());
+    let (entries, failure) = view.update(cx, |t, _| (t.take_recorded_for_test(), t.take_failure_for_test()));
     assert_eq!(entries, [crate::terminal_history::Entry::Command("echo hi".into())]);
+    assert_eq!(failure, None, "it succeeded");
 }
 
 /// zsh at 30 columns: a command with Turkish letters wraps (zsh rewrites the row start with `\r`), then one starting with a
@@ -457,7 +458,7 @@ fn a_wrapped_unicode_command_is_read_whole_and_a_leading_space_keeps_one_out(cx:
     });
 }
 
-/// bash 5.2 (its prompt ends with the zero-width 133;B, PS0 sends 133;C) at 30 columns: a wrapped command, then another.
+/// bash 5.2 (its prompt ends with the zero-width 133;B, PS0 sends 133;C) at 30 columns: a wrapped command, then a failure.
 #[gpui::test]
 fn bash_marks_wrapped_commands_and_failures(cx: &mut gpui::TestAppContext) {
     let prompt: &[u8] = b"\x1b]133;D;0\x07\x1b]7;file://f7a6258de39c/\x07\x1b]133;A\x07\x1b[?2004hf7a6258de39c:/# \x1b]133;B\x07";
@@ -471,9 +472,10 @@ fn bash_marks_wrapped_commands_and_failures(cx: &mut gpui::TestAppContext) {
         t.feed(prompt);
         t.feed(b"false");
         t.feed(b"\r\n\x1b[?2004l\r\x01\x1b]133;C\x07\x02\x1b]133;D;1\x07");
-        let entries = t.take_recorded_for_test();
+        let (entries, failure) = (t.take_recorded_for_test(), t.take_failure_for_test());
         assert_eq!(entries.last(), Some(&crate::terminal_history::Entry::Command("false".into())));
         assert!(entries.contains(&crate::terminal_history::Entry::Dir("/".into())), "the folder from OSC 7: {entries:?}");
+        assert_eq!(failure, Some(crate::terminal_fixes::Failure { command: "false".into(), code: 1, tail: String::new() }));
     });
 }
 
@@ -484,7 +486,7 @@ fn without_a_prompt_end_no_command_is_recorded(cx: &mut gpui::TestAppContext) {
     view.update(cx, |t, _| {
         assert_eq!(t.command_count_for_test(), 1, "the command still has its mark");
         assert_eq!(t.last_command_for_test(), None);
-        assert_eq!(t.take_recorded_for_test(), Vec::new(), "no history entry without the text");
+        assert_eq!((t.take_recorded_for_test(), t.take_failure_for_test()), (Vec::new(), None), "no history entry and no quick fix without the text");
     });
 }
 
@@ -520,6 +522,46 @@ fn a_clear_or_resize_while_typing_drops_the_command(cx: &mut gpui::TestAppContex
     });
     let view = typed_terminal(cx, 40, &[prompt, b"git status", b"\r\n\x1b]133;C\x07"]);
     assert_eq!(last_command(&view, cx).as_deref(), Some("git status"), "otherwise it is read");
+}
+
+/// A failed command hands over at most the last 8 KB of its output, cut on a character boundary, wrapped rows joined.
+#[gpui::test]
+fn a_failure_reports_the_end_of_its_output(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(cx, 40, &[b"\x1b]133;A\x07$ \x1b]133;B\x07", b"cargo biuld", b"\r\n\x1b]133;C\x07"]);
+    view.update(cx, |t, _| {
+        for i in 0..400 {
+            t.feed(format!("satır {i} ğüşİ çok uzun bir çıktı satırı burada\r\n").as_bytes());
+        }
+        t.feed(b"error: no such command: `biuld`\r\n\r\n\tDid you mean `build`?\r\n\x1b]133;D;101\x07\x1b]133;A\x07$ ");
+        let failure = t.take_failure_for_test().expect("a failure");
+        assert!(failure.tail.len() <= quick_fixes::MAX_TAIL, "{}", failure.tail.len());
+        assert!(failure.tail.ends_with("Did you mean `build`?"), "{:?}", &failure.tail[failure.tail.len() - 40..]);
+        assert!(failure.tail.contains("satır 399 ğüşİ çok uzun bir çıktı satırı burada"), "a wrapped row is one line");
+        assert_eq!((failure.command.as_str(), failure.code), ("cargo biuld", 101));
+    });
+}
+
+/// The light bulb belongs to the newest command: fixes that arrive after another command started are dropped, and the next
+/// command takes them away.
+#[gpui::test]
+fn quick_fixes_stay_with_the_newest_failed_command(cx: &mut gpui::TestAppContext) {
+    let fix = || {
+        crate::terminal_fixes::fixes(
+            &crate::terminal_fixes::Failure { command: "git push".into(), code: 128, tail: "    git push --set-upstream origin main".into() },
+            crate::terminal_fixes::Context { platform: crate::terminal_fixes::Platform::Linux, remote: false, programs: &[] },
+        )
+    };
+    let view = typed_terminal(cx, 40, &[b"\x1b]133;A\x07$ \x1b]133;B\x07", b"git push", b"\r\n\x1b]133;C\x07fatal\r\n\x1b]133;D;128\x07"]);
+    view.update(cx, |t, cx| {
+        assert!(t.take_failure_for_test().is_some());
+        t.set_quick_fixes(0, fix(), cx);
+        assert_eq!(t.quick_fixes().map(<[_]>::len), Some(1));
+        assert_eq!(t.quick_fix_row_for_test(), Some(0), "on the failed command's row");
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07");
+        assert_eq!(t.quick_fixes(), None, "the next command takes the light bulb away");
+        t.set_quick_fixes(0, fix(), cx);
+        assert_eq!(t.quick_fixes(), None, "late fixes for an older command are dropped");
+    });
 }
 
 /// A pick is typed (bracketed when the shell asked for it) and never sent with Enter; nothing is typed while a command runs.

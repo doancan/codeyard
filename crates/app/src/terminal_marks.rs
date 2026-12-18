@@ -63,6 +63,10 @@ pub(super) struct Marks {
     pub typing: Option<super::typed::Typing>,
     /// Commands and folders for the recent lists, since the app was last told.
     pub recorded: Vec<crate::terminal_history::Entry>,
+    /// The prompt line of a command that failed since the app was last told.
+    pub failed: Option<i64>,
+    /// Quick fixes the app found for the command that failed at this prompt line.
+    pub fixes: Option<(i64, Vec<crate::terminal_fixes::Fix>)>,
 }
 
 /// Where the shell is, as shell integration (OSC 133) says.
@@ -170,6 +174,7 @@ impl TerminalView {
                     m.output = Some((at, typed));
                     m.command = command.clone();
                     self.marks.recorded.extend(command.map(crate::terminal_history::Entry::Command));
+                    self.marks.fixes = None;
                     self.marks.started = Some(std::time::Instant::now());
                     self.marks.activity_changed = true;
                 }
@@ -182,6 +187,9 @@ impl TerminalView {
                     let typed = m.output.as_ref().map(|(_, typed)| typed.trim().to_string()).unwrap_or_default();
                     let ran = self.marks.started.take().map(|t| t.elapsed()).unwrap_or_default();
                     let stopped = code.is_some_and(|c| INTERRUPTED.contains(&c));
+                    if !stopped && code.is_some_and(|c| c != 0) && m.command.is_some() {
+                        self.marks.failed = Some(m.prompt);
+                    }
                     if ran >= NOTABLE_RUN && !stopped {
                         let finished = if matches!(code, Some(c) if c != 0) { Finished::Failed } else { Finished::Succeeded };
                         self.marks.unseen = self.marks.unseen.max(Some(finished));
@@ -231,6 +239,8 @@ impl TerminalView {
         self.marks.shift_missed = None;
         self.marks.history_seen = self.history();
         self.marks.typing = None;
+        self.marks.failed = None;
+        self.marks.fixes = None;
     }
 
     /// Prompts on screen: (screen row, state) for the gutter.

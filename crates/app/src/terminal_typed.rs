@@ -130,11 +130,13 @@ impl TerminalView {
         self.marks.cwd = Some(path);
     }
 
-    /// Tell the app what the marks found since it was last told: commands and folders for the recent lists.
+    /// Tell the app what the marks found since it was last told: commands and folders for the recent lists, and a failed
+    /// command for its quick fixes.
     pub(super) fn report_marks(&mut self, cx: &mut Context<Self>) {
         for entry in std::mem::take(&mut self.marks.recorded) {
             cx.emit(TerminalEvent::Recorded(entry));
         }
+        self.report_failure(cx);
     }
 
     /// Type `text` at the prompt as if pasted (bracketed when the shell asked for it), without pressing Enter: a recent

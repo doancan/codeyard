@@ -6,6 +6,7 @@
 use gpui::WeakEntity;
 
 use super::*;
+use crate::terminal_fixes::Fix;
 use crate::terminal_history::{Entry, RecentHistory};
 
 /// Where a workspace's recent commands and folders are kept.
@@ -25,6 +26,8 @@ pub(super) enum TerminalPick {
     Commands(WeakEntity<TerminalView>, Vec<String>),
     /// `cd` lines to type, one per folder.
     Dirs(WeakEntity<TerminalView>, Vec<String>),
+    /// Quick fixes for the terminal's last failed command (workbench_term_fixes.rs).
+    Fixes(WeakEntity<TerminalView>, Vec<Fix>),
 }
 
 impl Workbench {
@@ -139,6 +142,7 @@ impl Workbench {
                 let Some(Overlay { kind: OverlayKind::TerminalPick(pick), .. }) = self.close_overlay(window, cx) else { return };
                 let (term, text) = match pick {
                     TerminalPick::Commands(term, list) | TerminalPick::Dirs(term, list) => (term, list.get(index).cloned()),
+                    TerminalPick::Fixes(term, fixes) => return self.chose_quick_fix(term, fixes, index, window, cx),
                 };
                 if let (Some(term), Some(text)) = (term.upgrade(), text) {
                     self.type_at_terminal_prompt(&term, &text, window, cx);

@@ -19,6 +19,7 @@ pub(super) const KEYS: &[&str] = &[
     "terminal.shellIntegration",
     "terminal.notifications",
     "terminal.history.persist",
+    "terminal.quickFixes.enabled",
     "terminal.notificationSound",
     "terminal.systemNotifications",
     "terminal.commands",
@@ -80,6 +81,9 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     }
     if let Some(v) = r.bool("terminal.history.persist") {
         s.terminal_history_persist = v;
+    }
+    if let Some(v) = r.bool("terminal.quickFixes.enabled") {
+        s.terminal_quick_fixes = v;
     }
     if let Some(v) = r.bool("terminal.notificationSound") {
         s.terminal_notification_sound = v;
