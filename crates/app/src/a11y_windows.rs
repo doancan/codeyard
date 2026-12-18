@@ -36,13 +36,14 @@ pub(in crate::workbench) const WORKBENCH: Hooks = Hooks {
     },
 };
 
-/// The update dialog's own window on macOS ("Software Update"): the dialog the main tree lists, with the frames it was
+/// The update dialog's own window on macOS (titled for what it shows: "Software Update", "About Codeyard", "Release Notes"): the dialog the main tree lists, with the frames it was
 /// drawn at in this window; its buttons act as in the main window.
 pub(in crate::workbench) const UPDATE_WINDOW: Hooks = Hooks {
     snapshot: |root, window, cx| {
         let home = root.downcast::<crate::workbench::update_window_glue::UpdateWindow>().ok()?.read(cx).home();
         let wb = home.upgrade()?;
-        Some(update_window_snapshot(&wb.read(cx).a11y_snapshot(window, cx)))
+        let wb = wb.read(cx);
+        Some(update_window_snapshot(&wb.a11y_snapshot(window, cx), wb.update.dialog))
     },
     action: |root, req, last, window, cx| {
         let Ok(root) = root.downcast::<crate::workbench::update_window_glue::UpdateWindow>() else { return };
@@ -53,10 +54,10 @@ pub(in crate::workbench) const UPDATE_WINDOW: Hooks = Hooks {
 };
 
 /// The update window's tree from the workbench's: the dialog alone, its focus and this window's frames.
-pub(in crate::workbench) fn update_window_snapshot(full: &Snapshot) -> Snapshot {
+pub(in crate::workbench) fn update_window_snapshot(full: &Snapshot, dialog: crate::workbench::update_glue::Dialog) -> Snapshot {
     Snapshot {
         generation: full.generation,
-        title: crate::i18n::t("Software Update").to_string(),
+        title: crate::workbench::update_window_glue::window_title(dialog),
         geometry: full.geometry.clone(),
         dialog: full.dialog.clone(),
         focus: full.focus,

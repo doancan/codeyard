@@ -81,7 +81,7 @@ fn the_update_window_holds_the_dialog_alone() {
         }),
         ..Snapshot::default()
     };
-    let snap = windows_access::update_window_snapshot(&full);
+    let snap = windows_access::update_window_snapshot(&full, crate::workbench::update_glue::Dialog::Update);
     let update = snap.to_tree();
     let tree = accesskit_consumer::Tree::new(update.clone(), true);
     let state = tree.state();
@@ -93,4 +93,19 @@ fn the_update_window_holds_the_dialog_alone() {
     assert_eq!(buttons, ["Install and Restart", "Later"]);
     assert_eq!(state.focus().and_then(|n| n.label()).as_deref(), Some("Later"));
     assert!(!update.nodes.iter().any(|(_, n)| n.label() == Some("Ln 1, Col 1")), "the status bar stays in the editor window");
+}
+
+/// The window is named for what it shows: About and the release notes are not "Software Update".
+#[test]
+fn the_update_window_is_named_for_its_dialog() {
+    use crate::workbench::update_glue::Dialog;
+    let _en = crate::i18n::LangGuard::set("en");
+    let title = |dialog| windows_access::update_window_snapshot(&Snapshot::default(), dialog).title;
+    assert_eq!(title(Dialog::About), "About Codeyard");
+    assert_eq!(title(Dialog::WhatsNew), "Release Notes");
+    assert_eq!(title(Dialog::Update), "Software Update");
+    assert_eq!(title(Dialog::Ask), "Software Update");
+    let _tr = crate::i18n::LangGuard::set("tr");
+    assert_eq!(title(Dialog::About), "Codeyard Hakkında");
+    assert_eq!(title(Dialog::WhatsNew), "Sürüm Notları");
 }
