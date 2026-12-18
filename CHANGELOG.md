@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Sidebar sections (Explorer, Source Control, Run and Debug) are divided by one 1 px line again; a folded section's header
   showed its 2 px focus edge as a thick line below and beside it.
+- Workspace Trust: trusting a folder from the palette or Manage Workspace Trust closes the open trust question, and its footer names the command as the palette does.
+- About and Release Notes open in windows titled for what they show, not "Software Update".
+- Blame, the Timeline and the file history show commit times in the interface language.
+- Release notes and Markdown lists draw bullets as round dots centred on the first line.
 
 ## [0.21.0] - 2026-12-18
 
