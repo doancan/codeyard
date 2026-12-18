@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists them for the cursor. rust-analyzer's own Run and Debug lenses stay off, unless you set
   `rust-analyzer.lens.run.enable` or `rust-analyzer.lens.debug.enable`, since the run marks beside the lines do the same;
   its implementation lenses stay off unless you set `rust-analyzer.lens.implementations.enable`.
+- Source Control: Open All Changes shows every changed file's changes on one page, with a Stage or Unstage button per
+  change and F7 / ⇧F7 across files.
 
 ### Changed
 

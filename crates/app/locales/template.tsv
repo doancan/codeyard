@@ -133,6 +133,7 @@ Agents: Resume Session…
 Agents: Session Actions…	
 All	
 All Branches	
+All Changes	
 All Recent Projects…	
 All conflicts are resolved	
 All data in these volumes will be permanently deleted.	
@@ -561,6 +562,7 @@ Configure Terminal Settings
 Conflict	
 Conflict at line {}	
 Conflict {0} of {1}	
+Conflict: resolve it in its own diff	
 Connect	
 Connect by Name…	
 Connect in New Window	
@@ -1584,6 +1586,7 @@ Image
 Image ID	
 Image and arguments for a new local container	
 Image exceeds 20 MB.	
+Image file	
 Image history	
 Image layers	
 Image pull ended before completion	
@@ -2042,6 +2045,7 @@ No installed extension matches the search.
 No known vulnerabilities or warnings in Cargo.lock	
 No language server for this file	
 No language server is running. Open a file of the language first.	
+No line changes (line endings or file mode)	
 No line comment syntax for this file type	
 No lines match “{}”.	
 No local cluster	
@@ -2149,6 +2153,7 @@ Not deleted: {}
 Not forwarded	
 Not in a git repository	
 Not installed; open setup instructions	
+Not loaded	
 Not now	
 Not paused	
 Not pushed yet. Sync sends it.	
@@ -2157,6 +2162,7 @@ Not saved: {0} cannot be written in {1}.
 Not started	
 Not valid Base64: left unchanged	
 Not valid URL encoding: left unchanged	
+Not valid UTF-8	
 Not valid {}: left unchanged	
 Nothing	
 Nothing accepted the connection. Check that the SSH server is running and the port is right.	
@@ -2230,9 +2236,12 @@ Only trust folders from people you know: what you trust can run programs on the 
 Only your own home folder can be written as ~; type the full path.	
 Opacity	
 Open	
+Open All Changes	
 Open Changes	
 Open Crash Reports Folder	
 Open Definition to the Side	
+Open Diff	
+Open Diff of {}	
 Open Editors	
 Open Editors ({})	
 Open File	
@@ -2311,6 +2320,7 @@ Open the active file with…
 Open the file's folder first to run its related tests	
 Open the folder containing this project's Compose files.	
 Open the source folder on this computer to create a Dev Container. Remote Docker contexts support attaching to existing containers.	
+Open this file's own diff, where single lines are picked	
 Open this link in your browser?	
 Open this project with Docker: Open Project in Dev Container first.	
 Open this search's folder on its host to run it again.	
@@ -2594,6 +2604,7 @@ Read files that can hold passwords and keys
 Read only	
 Read runtime sign-in preference	
 Read saved Compose configuration	
+Read the changes again	
 Read the clipboard	
 Read {}	
 Reading folders… {0} and {1} entries	
@@ -2742,6 +2753,7 @@ Rename {0} to {1}
 Renamed	
 Renamed remote {0} to {1}	
 Renamed {0} to {1}	
+Renamed: unstage it as a whole	
 Rename…	
 Renaming {}…	
 Reopen Closed Editor	
@@ -3174,6 +3186,7 @@ Source
 Source Control	
 Source Control (⌃⇧G)	
 Source Control graph view: graph (branch lanes), compact (one line per commit) or dates (grouped by day)	
+Source Control: Open All Changes	
 Source control	
 Source control: {0} (folders with {1})	
 Source on server	
@@ -3725,6 +3738,7 @@ Toggle Sidebar
 Toggle Terminal	
 Toggle a break-on-exception filter	
 Toggle inline view	
+Too large to show here	
 Too many files to preview ({}). Narrow the search.	
 Too many keys were offered. Give this host an IdentityFile and IdentitiesOnly yes in the SSH config.	
 Track which remote branch?	
@@ -4465,6 +4479,7 @@ your words
 {0} / {1} lines · {2} errors · {3} warnings	
 {0} Files to include is not used.	
 {0} Warning: {1} is also used by {2}.	
+{0} added, {1} removed	
 {0} and {1} cannot be added	
 {0} and {1} cannot be divided	
 {0} and {1} cannot be divided because the divisor is zero	
@@ -4535,6 +4550,7 @@ your words
 {0} × {1} pixels, {2}, {3}	
 {0}, by {1}	
 {0}, change {1} of {2}	
+{0}, change {1} of {2}, {3}	
 {0}, from {1}	
 {0}, in development from {1}	
 {0}, installed from {1} (not verified by a registry)	
@@ -4542,6 +4558,7 @@ your words
 {0}, line {1}, column {2}	
 {0}, problems: {1}	
 {0}, signed by {1} in the {2} registry	
+{0}, {1} file|{0}, {1} files	
 {0}, {1} {2} {3}	
 {0}. Choose another symbol at this level.	
 {0}. The search stopped at the result limit, so the results are incomplete.	
@@ -4720,6 +4737,7 @@ your words
 {} minutes ago	
 {} month ago|{} months ago	
 {} more entry that the comparison hides (ignored by .gitignore or the compare settings) goes too.|{} more entries that the comparison hides (ignored by .gitignore or the compare settings) go too.	
+{} more file is not shown here: open its diff from its header|{} more files are not shown here: open each one's diff from its header	
 {} more files. Double-click the commit to see them all.	
 {} more ports are not listed here	
 {} more terminal|{} more terminals	

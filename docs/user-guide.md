@@ -1397,6 +1397,19 @@ the index changed after the diff was shown, nothing is written: the diff reloads
 Line endings, a byte order mark and the file's executable bit stay as the index has them. File names containing
 wildcard characters are taken literally, including when reading the index for a line selection.
 
+**All changes on one page.** *Source Control: Open All Changes* (palette, or the "…" menu of Source Control) opens a page
+in the editor area with every changed file: **Staged Changes** (HEAD against the index) first, then **Changes** (the index
+against the working tree). Each file has a header with its path, its added and removed lines and **Open Diff**; under it
+are its changes, inline, with unchanged lines folded (click a fold to show them). Hovering a change shows its **Stage
+Change** or **Unstage Change** button. F7 and ⇧F7 move between changes across files, and ↵ stages or unstages the change
+F7 is on. Clicking a header, or ↵ or Space when Tab has reached it, folds the file to its header; Page Up, Page Down,
+Home and End scroll the page, so Tab can reach any header. After a stage the file
+is read again in both sections; if it changed on disk in the meantime nothing is written and it reloads. Picking single
+lines stays in a file's own diff. Binary files, images, conflicts, deleted files and staged renames show their header
+only, with the reason and **Open Diff**. The page reads at most 300 files and 32 MB of text; the files past that are
+listed by header, and each opens its own diff. Reload in the page's header reads the changes again. Over SSH the files
+are read on the server.
+
 In the editor, **Git: Stage Selected Lines** and **Git: Revert Selected Lines** (palette, and the editor's right-click
 menu on a changed line) do the same from the text: with a selection, only the selected lines (a removed line belongs to
 the line below it, where the gutter marks it, or to the last line of its change); with no selection, the whole change

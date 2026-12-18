@@ -219,6 +219,7 @@ registry! {
     "workspace.manageTrust" => wb::ManageWorkspaceTrust,
     "git.copyPermalink" => wb::CopyGitPermalink,
     "git.copyChangesAsPatch" => wb::CopyChangesAsPatch,
+    "scm.openAllChanges" => wb::OpenAllChanges,
     "git.applyPatchFromClipboard" => wb::ApplyPatchFromClipboard,
     "git.openOnRemote" => wb::OpenOnGitRemote,
     "workbench.showFiles" => wb::ShowExplorer,

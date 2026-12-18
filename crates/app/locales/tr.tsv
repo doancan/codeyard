@@ -865,6 +865,8 @@ Delete Permanently	Kalıcı Olarak Sil
 
 # ---- Plural entries: key = English singular|English plural, value = the language's forms joined by | (Turkish has one) ----
 {} cursor|{} cursors	{} imleç
+{0}, {1} file|{0}, {1} files	{0}, {1} dosya
+{} more file is not shown here: open its diff from its header|{} more files are not shown here: open each one's diff from its header	{} dosya daha burada gösterilmiyor: her birinin farkını başlığından açın
 {} conflict|{} conflicts	{} çakışma
 {} result|{} results	{} sonuç
 {} command|{} commands	{} komut
@@ -5070,3 +5072,19 @@ dev dependency	geliştirme bağımlılığı
 Hover actions	Üzerine gelme eylemleri
 Rust: Hover Actions…	Rust: Üzerine Gelme Eylemleri…
 The server's runnable cannot be run or debugged here.	Sunucunun bildirdiği çalıştırılabilir öğe burada çalıştırılamıyor veya hata ayıklanamıyor.
+All Changes	Tüm Değişiklikler
+Conflict: resolve it in its own diff	Çakışma: kendi farkında çözün
+No line changes (line endings or file mode)	Satır değişikliği yok (satır sonları veya dosya kipi)
+Not loaded	Yüklenmedi
+Not valid UTF-8	Geçerli UTF-8 değil
+Open All Changes	Tüm Değişiklikleri Aç
+Open Diff	Farkı Aç
+Open Diff of {}	Farkı Aç: {}
+Open this file's own diff, where single lines are picked	Bu dosyanın kendi farkını açın; tek tek satırlar orada seçilir
+Read the changes again	Değişiklikleri yeniden oku
+Renamed: unstage it as a whole	Yeniden adlandırıldı: Stage'den bütün olarak çıkarın
+Source Control: Open All Changes	Kaynak Denetimi: Tüm Değişiklikleri Aç
+Too large to show here	Burada gösterilemeyecek kadar büyük
+{0} added, {1} removed	{0} eklendi, {1} silindi
+{0}, change {1} of {2}, {3}	{0}, değişiklik {1} / {2}, {3}
+Image file	Görsel dosyası
