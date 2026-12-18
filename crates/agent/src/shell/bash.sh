@@ -16,8 +16,22 @@ if [[ $- == *i* && -z "$__cy_loaded" && "$TERM_PROGRAM" == codeyard ]]; then
     return $ret
   }
   PROMPT_COMMAND="__cy_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
-  # bash 4.4 and later show PS0 when a command starts (bash 3.2 marks prompts and folders only).
+  # bash 4.4 and later show PS0 when a command starts (bash 3.2 marks prompts and folders only; its line editor also
+  # misplaces the cursor after a zero-width part at the end of a prompt that wraps, so it gets no 133;B either).
   if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
     PS0='\[\e]133;C\a\]'"$PS0"
+    # 133;B marks where the prompt ends and typing starts: the last thing in PS1, as a zero-width part (\[ \]). It is added
+    # after every other prompt hook ran (a theme such as starship sets PS1 anew for each prompt) and only when PS1 lacks it.
+    __cy_prompt_end() {
+      local ret=$?
+      [[ $PS1 == *'133;B'* ]] || PS1="$PS1"'\[\e]133;B\a\]'
+      return $ret
+    }
+    # A newline, not `;`: the user's PROMPT_COMMAND may end with one. A PROMPT_COMMAND array (bash 5.1) gets an element.
+    if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+      PROMPT_COMMAND+=(__cy_prompt_end)
+    else
+      PROMPT_COMMAND="$PROMPT_COMMAND"$'\n'__cy_prompt_end
+    fi
   fi
 fi

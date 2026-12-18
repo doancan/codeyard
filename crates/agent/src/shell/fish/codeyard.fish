@@ -10,5 +10,19 @@ if status is-interactive; and test "$TERM_PROGRAM" = codeyard; and not set -q __
     function __cy_prompt --on-event fish_prompt
         printf '\e]7;file://%s%s\a' (hostname) (string replace -a '%' '%25' -- "$PWD")
         printf '\e]133;A\a'
+        __cy_wrap_prompt
+    end
+    # 133;B marks where typing starts: printed after the user's fish_prompt. config.fish (and a theme such as starship or
+    # tide) defines fish_prompt after this file runs, and may define it again later, so it is wrapped just before each
+    # prompt is drawn, once per definition.
+    function __cy_wrap_prompt
+        functions -q fish_prompt; or return
+        string match -q '*__cy_user_prompt*' -- (functions fish_prompt); and return
+        functions -e __cy_user_prompt
+        functions -c fish_prompt __cy_user_prompt
+        function fish_prompt
+            __cy_user_prompt
+            printf '\e]133;B\a'
+        end
     end
 end

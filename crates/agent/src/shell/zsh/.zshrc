@@ -23,4 +23,12 @@ if [[ -o interactive && -z "$__cy_loaded" && "$TERM_PROGRAM" == codeyard ]]; the
   autoload -Uz add-zsh-hook
   add-zsh-hook precmd __cy_precmd
   add-zsh-hook preexec __cy_preexec
+  # 133;B marks where typing starts. Line editing starts after the whole prompt is drawn (a right prompt too, with the
+  # cursor back at the end of the left one), whatever theme built it, so the prompt itself is left alone. Needs zsh 5.3.
+  __cy_line_init() {
+    printf '\e]133;B\a'
+  }
+  if autoload -Uz +X add-zle-hook-widget 2>/dev/null; then
+    add-zle-hook-widget line-init __cy_line_init
+  fi
 fi
