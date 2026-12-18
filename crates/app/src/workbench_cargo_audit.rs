@@ -1,6 +1,6 @@
 //! Workbench: *Rust: Audit Dependencies*. `cargo audit` runs in the background in a folder the user trusts, over the workspace's
-//! `Cargo.lock` (the folder opened may be a member's), against the advisory database already on disk: the network is never used (`--no-fetch`) and no lock file is
-//! made. What it finds is marked on the manifests' dependency lines (`cargo_audit.rs`) and replaces the last run's marks.
+//! `Cargo.lock` (the folder opened may be a member's), against the advisory database already on disk: the network is never
+//! used (`--no-fetch`) and no lock file is made. What it finds is marked on the manifests' dependency lines (`cargo_audit.rs`) and replaces the last run's marks.
 
 use super::*;
 use crate::cargo_project::audit::{self, AuditError, ManifestFile};

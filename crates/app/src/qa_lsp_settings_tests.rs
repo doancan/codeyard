@@ -31,9 +31,9 @@ pub(crate) fn write_settings(cfg: &Path, fake: &FakeServer, entry: Value, top: V
 }
 
 /// The lenses the editor switches off for a Rust server whose settings do not say otherwise (the gutter marks already run and
-/// debug; see `rust_analyzer_features::server_settings`).
+/// debug; implementation lenses would mark every type; see `rust_analyzer_features::server_settings`).
 fn lenses_off() -> Value {
-    json!({ "run": { "enable": false }, "debug": { "enable": false } })
+    json!({ "run": { "enable": false }, "debug": { "enable": false }, "implementations": { "enable": false } })
 }
 
 /// `settings` (a `rust-analyzer` tree) as the Rust server gets them.
