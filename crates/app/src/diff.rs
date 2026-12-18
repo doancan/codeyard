@@ -4,6 +4,8 @@
 
 #[path = "diff_cells.rs"]
 pub(crate) mod cells;
+#[path = "changes_view.rs"]
+pub(crate) mod changes;
 #[path = "diff_chrome.rs"]
 mod chrome;
 #[path = "diff_syntax.rs"]
@@ -44,13 +46,22 @@ use crate::ui::{self, MONO_FONT, c, ca, icon, palette, text};
 
 actions!(diff, [NextChange, PrevChange, ToggleInline, ToggleCollapseUnchanged, ToggleIgnoreWhitespace]);
 
-/// The diff's keys: changes (F7), the inline view, and picking lines to stage (`diff_stage`). `cyx` lists them as
-/// built-in keys too (its `BINDING_SOURCES`).
-pub fn key_bindings() -> [gpui::KeyBinding; 9] {
+/// The diff's keys: changes (F7), the inline view, and picking lines to stage (`diff_stage`); on the page of all
+/// changes, F7, Enter to stage the change it is on, and Page Up / Page Down / Home / End to scroll it. `cyx` lists them as built-in keys too (its `BINDING_SOURCES`).
+pub fn key_bindings() -> [gpui::KeyBinding; 17] {
     use crate::diff_stage::{ApplyPicked, ClearPicked, PickChange};
     use gpui::KeyBinding;
     let at = Some("DiffView");
+    let page = Some("ChangesView");
     [
+        KeyBinding::new("alt-f5", PrevChange, page),
+        KeyBinding::new("f7", NextChange, page),
+        KeyBinding::new("shift-f7", PrevChange, page),
+        KeyBinding::new("enter", changes::StageChange, page),
+        KeyBinding::new("pageup", changes::ScrollPageUp, page),
+        KeyBinding::new("pagedown", changes::ScrollPageDown, page),
+        KeyBinding::new("home", changes::ScrollToTop, page),
+        KeyBinding::new("end", changes::ScrollToBottom, page),
         KeyBinding::new("alt-f5", PrevChange, at),
         KeyBinding::new("f7", NextChange, at),
         KeyBinding::new("shift-f7", PrevChange, at),

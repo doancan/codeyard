@@ -69,6 +69,7 @@ impl Workbench {
             .on_action(cx.listener(Self::manage_workspace_trust))
             .on_action(cx.listener(Self::copy_git_permalink))
             .on_action(cx.listener(Self::copy_changes_as_patch))
+            .on_action(cx.listener(Self::open_all_changes))
             .on_action(cx.listener(Self::apply_patch_from_clipboard))
             .on_action(cx.listener(Self::open_on_git_remote))
             .on_action(cx.listener(Self::toggle_breadcrumbs))

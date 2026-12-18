@@ -360,6 +360,7 @@ impl Render for Workbench {
                 Page::LanguageServices(view) => view.into_any_element(),
                 Page::Merge(view) => view.into_any_element(),
                 Page::Compare(view) => view.into_any_element(),
+                Page::Changes(view) => view.into_any_element(),
                 Page::Search(view) => view.into_any_element(),
                 Page::Refactor(view) => view.into_any_element(),
                 Page::ExtView(id) => self.ext_view_frame(&id, &p, cx),

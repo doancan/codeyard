@@ -255,6 +255,7 @@ impl Workbench {
                     Page::LanguageServices(_) => "language-services",
                     Page::Merge(_) => "merge",
                     Page::Compare(_) => "compare",
+                    Page::Changes(_) => "changes",
                     Page::Search(_) => "search",
                     Page::Refactor(_) => "refactor",
                     Page::ExtView(_) => "extension-view",

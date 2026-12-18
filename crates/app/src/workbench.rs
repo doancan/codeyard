@@ -106,6 +106,7 @@ mod folder_glue;
 mod fsops_glue;
 #[path = "workbench_git.rs"]
 mod git_glue;
+pub use git_glue::changes::OpenAllChanges;
 #[path = "workbench_groups.rs"]
 mod groups_glue;
 #[path = "workbench_ext_inspector.rs"]
@@ -708,6 +709,8 @@ enum Page {
     Merge(Entity<crate::merge::MergeView>),
     // --- compare ---
     Compare(Entity<crate::compare_folders::CompareView>),
+    /// Source Control: Open All Changes (workbench_changes.rs).
+    Changes(Entity<crate::diff::changes::ChangesView>),
     /// The Search Editor in front; every open one is also listed in its group's `searches`.
     Search(Entity<crate::search_editor::SearchEditor>),
     /// An extension view in the editor area, by its full id (workbench_ext_views.rs).
