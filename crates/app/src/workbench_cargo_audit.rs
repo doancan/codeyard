@@ -13,6 +13,9 @@ const AUDIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// The biggest `Cargo.lock` and manifest that is read.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Offline (`--no-fetch`, `--stale`) and without the yanked check, which needs the crates.io index.
+pub(in crate::workbench) const AUDIT_ARGS: [&str; 7] = ["audit", "--json", "--no-fetch", "--no-yanked", "--stale", "-f", "Cargo.lock"];
+
 /// What the background run came to.
 enum Outcome {
     Marked(Vec<(String, crate::lsp::Diagnostic)>),
@@ -45,8 +48,7 @@ fn manifests(host: &dyn Host, root: &str) -> Vec<ManifestFile> {
 fn run_audit(host: &dyn Host, root: &str) -> Outcome {
     // The tool would write a lock file when there is none, and that may ask the network for versions.
     let Some(lock) = read_text(host, &ui::join(root, "Cargo.lock")) else { return Outcome::NoLock };
-    let args = ["audit", "--json", "--no-fetch", "--stale", "-f", "Cargo.lock"];
-    let output = match host.exec("cargo", &args, Some(root), None) {
+    let output = match host.exec("cargo", &AUDIT_ARGS, Some(root), None) {
         Ok(output) => output,
         Err(e) => return Outcome::Failed(AuditError::Failed(crate::cargo_project::explain_failure(&e.to_string()))),
     };

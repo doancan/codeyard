@@ -14,7 +14,6 @@ pub enum FindingKind {
     Vulnerability,
     Unmaintained,
     Unsound,
-    Yanked,
     Other,
 }
 
@@ -68,7 +67,6 @@ fn parse_report(report: &Value) -> Vec<Finding> {
         let kind = match w["kind"].as_str() {
             Some("unmaintained") => FindingKind::Unmaintained,
             Some("unsound") => FindingKind::Unsound,
-            Some("yanked") => FindingKind::Yanked,
             _ => FindingKind::Other,
         };
         (kind, w)
@@ -264,9 +262,7 @@ fn diagnostic(finding: &Finding, parsed: &Parsed<'_>, hit: &Hit) -> Diagnostic {
 
 fn message(finding: &Finding, chain: &[String], kind: Kind) -> String {
     let (package, version) = (&finding.package, &finding.version);
-    let mut text = if finding.kind == FindingKind::Yanked {
-        tf("{} {} was yanked from crates.io", &[package, version])
-    } else if !finding.patched.is_empty() {
+    let mut text = if !finding.patched.is_empty() {
         tf("{} ({} {}). Fixed in: {}", &[&finding.title, package, version, &finding.patched.join(", ")])
     } else if finding.kind == FindingKind::Vulnerability {
         tf("{} ({} {}). No fixed version is known", &[&finding.title, package, version])

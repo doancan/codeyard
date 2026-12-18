@@ -63,14 +63,12 @@ fn a_report_without_the_optional_sections_still_reads() {
 }
 
 #[test]
-fn a_yanked_package_has_no_advisory_and_an_unknown_kind_is_a_warning() {
+fn a_warning_kind_the_tool_adds_later_is_a_warning() {
     let report = r#"{"vulnerabilities":{"list":[]},"warnings":{
-        "yanked":[{"kind":"yanked","package":{"name":"left-pad","version":"1.0.0"},"advisory":null}],
         "future":[{"kind":"future","package":{"name":"x","version":"2.0.0"},"advisory":{"id":"RUSTSEC-2030-0001","title":"New"}}]}}"#;
     let found = interpret(report, "").unwrap();
-    assert_eq!(found.len(), 2);
-    assert_eq!((found[0].kind, found[0].id.clone(), found[0].package.as_str()), (FindingKind::Yanked, None, "left-pad"));
-    assert_eq!((found[1].kind, found[1].id.as_deref()), (FindingKind::Other, Some("RUSTSEC-2030-0001")));
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].kind, found[0].id.as_deref()), (FindingKind::Other, Some("RUSTSEC-2030-0001")));
 }
 
 #[test]
@@ -164,15 +162,6 @@ fn a_finding_that_matches_no_line_goes_to_the_first_line_of_the_root_manifest() 
     let out = placed(&[finding("smallvec")], LOCK, &[manifest("/p/Cargo.toml", text)]);
     assert_eq!(out.len(), 1);
     assert_eq!((out[0].0.as_str(), out[0].1.start, out[0].1.end.0), ("/p/Cargo.toml", (0, 0), 0));
-}
-
-#[test]
-fn a_yanked_package_is_a_warning_that_names_the_crate() {
-    let yanked = Finding { id: None, title: String::new(), package: "smallvec".into(), version: "1.6.0".into(), kind: FindingKind::Yanked, patched: vec![] };
-    let out = placed(&[yanked], LOCK, &[manifest("/p/Cargo.toml", MANIFEST)]);
-    let d = &out[0].1;
-    assert_eq!((d.severity, d.code.clone()), (2, None));
-    assert!(d.message.contains("smallvec 1.6.0") && d.message.contains("yanked"), "{}", d.message);
 }
 
 #[test]

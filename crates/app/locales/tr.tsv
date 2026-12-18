@@ -5067,7 +5067,6 @@ dev dependency	geliştirme bağımlılığı
 {} ({} {}). Fixed in: {}	{} ({} {}). Düzeltildiği sürüm: {}
 {} ({} {}). No fixed version is known	{} ({} {}). Düzeltilmiş bir sürüm bilinmiyor
 {} audit finding in Problems|{} audit findings in Problems	Sorunlar'da {} denetim bulgusu
-{} {} was yanked from crates.io	{} {} crates.io'dan geri çekildi
 Hover actions	Üzerine gelme eylemleri
 Rust: Hover Actions…	Rust: Üzerine Gelme Eylemleri…
 The server's runnable cannot be run or debugged here.	Sunucunun bildirdiği çalıştırılabilir öğe burada çalıştırılamıyor veya hata ayıklanamıyor.

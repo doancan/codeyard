@@ -25,6 +25,15 @@ fn messages(f: &mut Fixture<'_>, path: &str) -> Vec<String> {
     f.wb.read_with(f.cx, |wb, _| wb.diagnostics_for(path)).into_iter().map(|d| d.message).collect()
 }
 
+/// Offline the tool cannot ask crates.io which versions were yanked (it only complains on stderr, once per crate), so it is told
+/// not to try, and the network stays untouched.
+#[test]
+fn the_tool_runs_offline_and_does_not_check_for_yanked_crates() {
+    for flag in ["--no-fetch", "--no-yanked", "--stale", "--json"] {
+        assert!(crate::workbench::rust_glue::cargo::audit::AUDIT_ARGS.contains(&flag), "{flag}");
+    }
+}
+
 #[gpui::test]
 fn the_findings_are_their_own_bucket_that_a_task_run_keeps_and_a_new_audit_replaces(cx: &mut TestAppContext) {
     let mut f = fixture(cx, "audit-bucket", MANIFEST, "{}", fake_registry(), false);
