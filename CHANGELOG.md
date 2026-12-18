@@ -11,11 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Debug: Attach to Process… lists the running processes (also on an SSH server) and attaches `lldb` to the one you pick;
   `"pid": "${command:pickProcess}"` in a launch configuration asks the same way.
-- Rust: Audit Dependencies runs `cargo audit` offline over `Cargo.lock` and marks vulnerable (error) and unmaintained, unsound
-  or yanked (warning) crates on the `Cargo.toml` dependency lines and in Problems.
+- Rust: Audit Dependencies runs `cargo audit` offline over the workspace's `Cargo.lock` and marks vulnerable (error) and
+  unmaintained or unsound (warning) crates on the `Cargo.toml` dependency lines and in Problems.
 - Rust: a hover shows rust-analyzer's actions (Run, Debug, implementations, Go to) as links, and Rust: Hover Actions…
   lists them for the cursor. rust-analyzer's own Run and Debug lenses stay off, unless you set
-  `rust-analyzer.lens.run.enable` or `rust-analyzer.lens.debug.enable`, since the run marks beside the lines do the same.
+  `rust-analyzer.lens.run.enable` or `rust-analyzer.lens.debug.enable`, since the run marks beside the lines do the same;
+  its implementation lenses stay off unless you set `rust-analyzer.lens.implementations.enable`.
 
 ### Changed
 
