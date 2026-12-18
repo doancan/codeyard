@@ -13,8 +13,12 @@ use crate::terminal_fixes::{self, Failure, Fix, FixAction};
 /// Longest wait for the host's program names.
 const PROGRAMS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The program names in `PATH` on `host`, read by a shell there (empty when it fails).
-fn list_programs(host: &dyn Host, windows: bool) -> Vec<String> {
+/// After a failed or timed out listing the host is asked again no sooner than this: the fixes that need the names go without
+/// meanwhile, and a host that was only slow or briefly gone is not written off for the session.
+const PROGRAMS_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The program names in `PATH` on `host`, read by a shell there (`None` when it fails).
+fn list_programs(host: &dyn Host, windows: bool) -> Option<Vec<String>> {
     let output = if windows {
         let script = "$env:Path -split ';' | Where-Object { $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Name -ErrorAction SilentlyContinue }";
         host.exec("powershell", &["-NoProfile", "-NonInteractive", "-Command", script], None, None)
@@ -22,11 +26,11 @@ fn list_programs(host: &dyn Host, windows: bool) -> Vec<String> {
         host.exec("/bin/sh", &["-c", "IFS=:; for d in $PATH; do [ -d \"$d\" ] && ls -1 \"$d\"; done 2>/dev/null"], None, None)
     };
     match output {
-        Ok(o) => terminal_fixes::program_names(&o.stdout_str(), windows),
+        Ok(o) => Some(terminal_fixes::program_names(&o.stdout_str(), windows)),
         // Quick fixes are a help, not worth a notice: the other rules still work.
         Err(e) => {
             eprintln!("could not list the programs on the host for quick fixes: {e}");
-            Vec::new()
+            None
         }
     }
 }
@@ -38,6 +42,30 @@ enum Programs {
     Unknown,
     Loading(String),
     Known(String, Arc<Vec<String>>),
+    /// The listing failed or took too long at this time: tried again after `PROGRAMS_RETRY_AFTER`.
+    Failed(String, std::time::Instant),
+}
+
+/// What a failure can do with the program names it finds.
+#[derive(Debug, PartialEq, Eq)]
+enum Lookup {
+    /// The names to use (none while a failed listing waits to be retried).
+    Names(Arc<Vec<String>>),
+    /// Being read: the failure waits for them.
+    Wait,
+    /// Not read for this host (or its retry is due): read them now.
+    Read,
+}
+
+impl Programs {
+    fn lookup(&self, label: &str, now: std::time::Instant) -> Lookup {
+        match self {
+            Programs::Known(at, names) if at == label => Lookup::Names(names.clone()),
+            Programs::Loading(at) if at == label => Lookup::Wait,
+            Programs::Failed(at, since) if at == label && now.duration_since(*since) < PROGRAMS_RETRY_AFTER => Lookup::Names(Arc::default()),
+            _ => Lookup::Read,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -89,10 +117,10 @@ impl Workbench {
     pub(super) fn terminal_failed(&mut self, term: &Entity<TerminalView>, mark: i64, failure: Failure, cx: &mut Context<Self>) {
         let host = self.remote.host.clone();
         let label = host.label();
-        let programs = match &self.persist.term_fixes.programs {
-            Programs::Known(at, names) if *at == label => Some(names.clone()),
-            Programs::Loading(at) if *at == label => None,
-            _ => {
+        let programs = match self.persist.term_fixes.programs.lookup(&label, std::time::Instant::now()) {
+            Lookup::Names(names) => Some(names),
+            Lookup::Wait => None,
+            Lookup::Read => {
                 self.load_program_names(host, label, cx);
                 None
             }
@@ -116,17 +144,21 @@ impl Workbench {
         let job = cx.background_spawn(async move { list_programs(host.as_ref(), windows) });
         let timer = cx.background_executor().timer(PROGRAMS_TIMEOUT);
         cx.spawn(async move |this, cx| {
-            let names = match futures::future::select(job, timer).await {
+            let listed = match futures::future::select(job, timer).await {
                 futures::future::Either::Left((names, _)) => names,
-                // Too slow (a stuck file system on the host): "command not found" gets no fixes this session.
+                // Too slow (a stuck file system on the host): the listing is not stopped, only left behind.
                 futures::future::Either::Right(_) => {
                     eprintln!("listing the programs on the host for quick fixes took over {PROGRAMS_TIMEOUT:?}");
-                    Vec::new()
+                    None
                 }
             };
             this.update(cx, |wb, cx| {
-                let names = Arc::new(names);
-                wb.persist.term_fixes.programs = Programs::Known(label, names.clone());
+                // A failed listing is not remembered as a host without programs: it is tried again after a while.
+                let names = Arc::new(listed.clone().unwrap_or_default());
+                wb.persist.term_fixes.programs = match listed {
+                    Some(_) => Programs::Known(label, names.clone()),
+                    None => Programs::Failed(label, std::time::Instant::now()),
+                };
                 for (term, mark, failure) in std::mem::take(&mut wb.persist.term_fixes.waiting) {
                     if let Some(term) = term.upgrade() {
                         wb.give_fixes(&term, mark, &failure, &names, cx);
@@ -202,5 +234,19 @@ mod tests {
             assert_eq!(wb.persist.term_fixes.waiting.len(), 1, "waits while the names load");
             assert_eq!(term.read(cx).quick_fixes(), None);
         });
+    }
+
+    /// A listing that failed or timed out is not a host without programs: the fixes go without the names for a minute, then it is read again.
+    #[test]
+    fn a_failed_listing_is_retried_after_a_backoff() {
+        let now = std::time::Instant::now();
+        let failed = Programs::Failed("host".into(), now);
+        assert_eq!(failed.lookup("host", now + std::time::Duration::from_secs(5)), Lookup::Names(Arc::default()));
+        assert_eq!(failed.lookup("host", now + PROGRAMS_RETRY_AFTER), Lookup::Read);
+        assert_eq!(failed.lookup("other", now), Lookup::Read, "another host has its own listing");
+        let known = Programs::Known("host".into(), Arc::new(vec!["git".into()]));
+        assert_eq!(known.lookup("host", now + PROGRAMS_RETRY_AFTER * 10), Lookup::Names(Arc::new(vec!["git".into()])), "a listing that worked is kept");
+        assert_eq!(Programs::Loading("host".into()).lookup("host", now), Lookup::Wait);
+        assert_eq!(Programs::Unknown.lookup("host", now), Lookup::Read);
     }
 }
