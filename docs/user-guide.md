@@ -2257,8 +2257,9 @@ view of the function under the cursor, or of the whole file, as read-only pages.
 **Features.** *Rust: Select Features…* lists the Cargo features of the package the active file belongs to (read with `cargo
 metadata`, in a folder you have trusted) in a multi-select list: *Default features* first, then every feature with what it
 enables. Tab or a click checks a row, Enter applies. The choice is written to `rust.features` and `rust.noDefaultFeatures`
-and Run, Debug, tests and the tasks build with it; when *Apply Rust Setup* already put `rust-analyzer.cargo.features` in your
-settings, it follows, so analysis and checks match. While features are on, a status bar item shows how many; clicking it opens
+and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace);
+when *Apply Rust Setup* already put `rust-analyzer.cargo.features` in your settings, it follows, so analysis and checks match.
+Otherwise rust-analyzer and the test lenses keep their own features, and a notice offers *Apply Rust Setup*. While features are on, a status bar item shows how many; clicking it opens
 the picker. In a workspace of several packages, open a file of the package first. A configured feature the package does not
 declare stays in the list, marked, so it can be removed. The id is `rust.selectFeatures`.
 
@@ -2275,7 +2276,7 @@ install it.
 
 **Workspace tasks.** In a trusted Cargo folder, *Tasks: Run Task…* lists `cargo run -p <package> --bin <name>` for each
 member's binaries and `--example <name>` for its examples (in a workspace of one package the label has no package name), and
-`cargo bench`, `cargo doc --no-deps`, `cargo fmt --all --check` and `cargo clippy --fix --allow-dirty` for the workspace. They
+`cargo bench`, `cargo doc --no-deps`, `cargo fmt --all --check` and `cargo clippy --fix --allow-dirty --allow-staged` for the workspace. They
 build with `rust.profile`, `rust.target`, `rust.targetDir` and `rust.features`; a feature is passed only to the packages that
 declare it (`package/feature` in a workspace of several), since Cargo refuses an unknown one. The build shortcut keeps using
 the plain `cargo build` and does not wait for Cargo.

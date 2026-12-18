@@ -67,7 +67,10 @@ pub fn tasks(targets: &[CargoTarget], packages: &[PackageFeatures], build: &Buil
     out.push(CargoTask { label: "cargo: bench".into(), command: command(&["bench", "--workspace"], &flags) });
     out.push(CargoTask { label: "cargo: doc".into(), command: command(&["doc", "--workspace", "--no-deps"], &flags) });
     out.push(CargoTask { label: "cargo: fmt --check".into(), command: command(&["fmt", "--all", "--check"], &[]) });
-    out.push(CargoTask { label: "cargo: clippy --fix".into(), command: command(&["clippy", "--workspace", "--fix", "--allow-dirty"], &flags) });
+    out.push(CargoTask {
+        label: "cargo: clippy --fix".into(),
+        command: command(&["clippy", "--workspace", "--fix", "--allow-dirty", "--allow-staged"], &flags),
+    });
     out
 }
 
@@ -132,7 +135,7 @@ mod tests {
                 ("cargo: fmt --check", "cargo fmt --all --check"),
                 (
                     "cargo: clippy --fix",
-                    "cargo clippy --workspace --fix --allow-dirty --features server/tls,cli/tls,cli/color --profile release --target aarch64-apple-darwin"
+                    "cargo clippy --workspace --fix --allow-dirty --allow-staged --features server/tls,cli/tls,cli/color --profile release --target aarch64-apple-darwin"
                 ),
             ]
         );
@@ -160,7 +163,7 @@ mod tests {
                 ("cargo: bench", "cargo bench --workspace"),
                 ("cargo: doc", "cargo doc --workspace --no-deps"),
                 ("cargo: fmt --check", "cargo fmt --all --check"),
-                ("cargo: clippy --fix", "cargo clippy --workspace --fix --allow-dirty"),
+                ("cargo: clippy --fix", "cargo clippy --workspace --fix --allow-dirty --allow-staged"),
             ]
         );
     }

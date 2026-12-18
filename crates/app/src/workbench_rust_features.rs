@@ -5,6 +5,7 @@
 use gpui::{AnyElement, Context, Window, div, px};
 
 use super::super::notifications_glue::errors::Verb;
+use super::super::notifications_glue::model::{Action, Notification, Severity};
 use super::super::*;
 use crate::i18n::{t, tf};
 use crate::picker::{PickItem, Picker, Source as PickSource};
@@ -53,26 +54,20 @@ impl Workbench {
         let host = self.remote.host.clone();
         let file = self.active_editor().map(|ed| ed.read(cx).path.clone());
         let current = current_selection(cx);
-        let generation = self.lsp.generation;
         let listing = cx.background_executor().spawn(async move {
             crate::rust_toolchain::probe::within(METADATA_LIMIT, move || list_features(host.as_ref(), &root, file.as_deref(), &current))
                 .unwrap_or_else(|| Err(t("Cargo did not answer within 15 seconds").to_string()))
         });
         cx.spawn_in(window, async move |this, cx| {
             let listing = listing.await;
-            this.update_in(cx, |this, window, cx| {
-                if this.lsp.generation != generation {
-                    return;
+            this.update_in(cx, |this, window, cx| match listing {
+                Err(why) => {
+                    this.notify(NoticeSource::Language, Notice::Error(tf("Could not read the Cargo features: {}", &[&why]).into()));
+                    cx.notify();
                 }
-                match listing {
-                    Err(why) => {
-                        this.notify(NoticeSource::Language, Notice::Error(tf("Could not read the Cargo features: {}", &[&why]).into()));
-                        cx.notify();
-                    }
-                    Ok(rows) => {
-                        this.dismiss_notice();
-                        this.show_rust_features(rows, window, cx);
-                    }
+                Ok(rows) => {
+                    this.dismiss_notice();
+                    this.show_rust_features(rows, window, cx);
                 }
             })
             .ok();
@@ -106,15 +101,25 @@ impl Workbench {
         let choice = features::selection(&rows, checked);
         let result = settings::ensure_file(&spath, settings::TEMPLATE)
             .and_then(|_| std::fs::read_to_string(&spath))
-            .and_then(|text| features::settings_change(&text, &choice))
-            .and_then(|new| crate::fsutil::write_atomic(&spath, new));
+            .and_then(|text| Ok((features::analyzer_follows(&text), features::settings_change(&text, &choice)?)))
+            .and_then(|(follows, new)| crate::fsutil::write_atomic(&spath, new).map(|()| follows));
         match result {
-            Ok(()) => {
+            Ok(analyzer_follows) => {
                 self.settings_file_written(&spath);
                 self.dismiss_notice();
                 self.reload_config(window, cx);
-                let shown = features::status_label(&choice).unwrap_or_else(|| t("Cargo's default features").to_string());
-                self.notify(NoticeSource::Settings, Notice::Info(tf("Cargo features: {}", &[&shown]).into()));
+                let shown = features::status_label(&choice.features, choice.no_default_features).unwrap_or_else(|| t("Cargo's default features").to_string());
+                let mut message = tf("Cargo features: {}", &[&shown]);
+                if analyzer_follows {
+                    self.notify(NoticeSource::Settings, Notice::Info(message.into()));
+                } else {
+                    // Run, Debug and the tasks use the choice; rust-analyzer's runnables (the test lenses) do not read `rust.features`.
+                    message = format!("{message}. {}", t("rust-analyzer and the test lenses still use their own features"));
+                    self.notify_with(
+                        Notification::new(Severity::Info, NoticeSource::Settings, message)
+                            .action(Action { label: crate::i18n::tr("Apply Rust Setup"), command: "Preferences: Apply Rust Setup…" }),
+                    );
+                }
             }
             Err(e) => self.report_settings_file_failed(&spath, &e, Verb::Write, None),
         }
@@ -123,7 +128,8 @@ impl Workbench {
 
     /// The status bar item: how many Cargo features are on. It is there only when features or the missing defaults are set.
     pub(in super::super) fn rust_features_item(&self, p: &Palette, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let label = features::status_label(&current_selection(cx))?;
+        let build = &cx.global::<Settings>().rust_build;
+        let label = features::status_label(&build.features, build.no_default_features)?;
         let tip = tf("Cargo features: {}", &[&label]);
         let hint = t("Click to choose the features.");
         let shown: gpui::SharedString = tip.clone().into();

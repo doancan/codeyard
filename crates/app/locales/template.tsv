@@ -175,6 +175,7 @@ Apply
 Apply (keep the stash)	
 Apply .editorconfig files (indent, line endings, final newline…)	
 Apply DNS port	
+Apply Rust Setup	
 Apply Selected	
 Apply Stash…	
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	
@@ -299,10 +300,12 @@ Cannot tell which remote {} belongs to
 Cannot update {0}: {1}	
 Cannot use {} as an entry	
 Cannot use {} as an object key	
+Cargo answers from what is on disk. Run `cargo fetch` in the project folder in a terminal to update Cargo.lock and the index, then ask again.	
 Cargo changed Cargo.toml on disk while you were editing it. Your edits were kept; saving asks which version to keep.	
 Cargo could not answer: {}	
 Cargo dependency	
 Cargo did not answer within 15 seconds	
+Cargo did not answer within 30 seconds	
 Cargo did not report a Rust test executable	
 Cargo did not report an executable to debug	
 Cargo features to build with	
@@ -2295,6 +2298,7 @@ Open recent or connect… (⌃R)
 Open scan report	
 Open settings.jsonc	
 Open the active file with…	
+Open the file's folder first to run its related tests	
 Open the folder containing this project's Compose files.	
 Open the source folder on this computer to create a Dev Container. Remote Docker contexts support attaching to existing containers.	
 Open this link in your browser?	
@@ -4279,6 +4283,7 @@ review needed
 revoked: {}	
 right	
 running	
+rust-analyzer and the test lenses still use their own features	
 rust-analyzer is not running for this file	
 rust-analyzer status	
 rust-analyzer: checking	

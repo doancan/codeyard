@@ -35,8 +35,15 @@ fn the_feature_picker_writes_the_checked_features(cx: &mut TestAppContext) {
     assert!(written.contains("rust.features"), "{written}");
     assert!(!written.contains("rust-analyzer.cargo.features"), "no analyzer setup was applied, so none appears: {written}");
 
+    // The analyzer keeps its own features until the setup is applied: the notice says so and offers it.
+    let notice = f.wb.read_with(f.cx, |wb, _| wb.notice_text()).unwrap_or_default();
+    assert!(notice.contains("still use their own features"), "{notice}");
+
     // Once features are on, the status bar says how many.
-    let label = f.cx.update(|_, cx| crate::rust_toolchain::features::status_label(&super::features::current_selection(cx)));
+    let label = f.cx.update(|_, cx| {
+        let chosen = super::features::current_selection(cx);
+        crate::rust_toolchain::features::status_label(&chosen.features, chosen.no_default_features)
+    });
     assert_eq!(label.as_deref(), Some("1 feature"));
 }
 

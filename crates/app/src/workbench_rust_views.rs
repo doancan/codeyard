@@ -60,7 +60,8 @@ impl View {
             Self::Mir => "MIR",
             Self::ItemTree => "Item tree",
             Self::MemoryLayout => "Memory layout",
-            Self::SyntaxTree | Self::Docs | Self::RelatedTests => "Syntax tree",
+            Self::SyntaxTree => "Syntax tree",
+            Self::Docs | Self::RelatedTests => unreachable!("the answer to {self:?} is not a page of text"),
         }
     }
 }
@@ -185,7 +186,11 @@ impl Workbench {
 
     /// The tests rust-analyzer relates to the item at the cursor, in the list that runs or debugs them.
     fn offer_related_tests(&mut self, answer: &Value, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.root_of(path, cx) else { return };
+        let Some(root) = self.root_of(path, cx) else {
+            self.notify(NoticeSource::Language, Notice::Info(t("Open the file's folder first to run its related tests").into()));
+            cx.notify();
+            return;
+        };
         let runnables =
             lsp::parse_runnables(&Value::Array(answer.as_array().map(|tests| tests.iter().map(|t| t["runnable"].clone()).collect()).unwrap_or_default()));
         let options = self.rust_run_options(Some(root.clone()), cx);

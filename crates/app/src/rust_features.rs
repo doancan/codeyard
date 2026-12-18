@@ -7,7 +7,8 @@ use crate::cargo_project::PackageFeatures;
 use crate::i18n::{t, tn};
 use crate::settings::Seg;
 
-/// The Cargo features Run, Debug, tests and rust-analyzer build with: `rust.features` and `rust.noDefaultFeatures`.
+/// The Cargo features Run, Debug and the tasks build with: `rust.features` and `rust.noDefaultFeatures`. rust-analyzer and the
+/// test lenses use their own (`rust-analyzer.cargo.features`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub features: Vec<String>,
@@ -90,6 +91,12 @@ pub fn pick_package<'a>(packages: &'a [PackageFeatures], manifest: Option<&str>)
 const ANALYZER_FEATURES: [&str; 4] = ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.features"];
 const ANALYZER_NO_DEFAULT: [&str; 4] = ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.noDefaultFeatures"];
 
+/// Whether the settings carry rust-analyzer's own feature list (*Apply Rust Setup* wrote it), so a choice reaches the server.
+pub fn analyzer_follows(text: &str) -> bool {
+    let segs: Vec<Seg> = ANALYZER_FEATURES.iter().map(|k| Seg::Key(k)).collect();
+    crate::settings::value_range(text, &segs).is_some()
+}
+
 /// `settings.jsonc` with the selection written. rust-analyzer's `cargo.features` follows when the file already carries it,
 /// so analysis and checks keep building what Run builds.
 pub fn settings_change(text: &str, choice: &Selection) -> std::io::Result<String> {
@@ -97,8 +104,7 @@ pub fn settings_change(text: &str, choice: &Selection) -> std::io::Result<String
     let no_default = Value::Bool(choice.no_default_features);
     let mut new = crate::settings::set_value_in(text, "rust.features", &features)?;
     new = crate::settings::set_value_in(&new, "rust.noDefaultFeatures", &no_default)?;
-    let segs: Vec<Seg> = ANALYZER_FEATURES.iter().map(|k| Seg::Key(k)).collect();
-    if crate::settings::value_range(&new, &segs).is_some() {
+    if analyzer_follows(&new) {
         new = crate::settings::set_path_in(&new, &ANALYZER_FEATURES, Some(&features))?;
         new = crate::settings::set_path_in(&new, &ANALYZER_NO_DEFAULT, Some(&no_default))?;
     }
@@ -106,12 +112,12 @@ pub fn settings_change(text: &str, choice: &Selection) -> std::io::Result<String
 }
 
 /// The status bar's words: how many features are on, and that the defaults are off. `None` for Cargo's defaults.
-pub fn status_label(choice: &Selection) -> Option<String> {
+pub fn status_label(features: &[String], no_default_features: bool) -> Option<String> {
     let mut parts = Vec::new();
-    if !choice.features.is_empty() {
-        parts.push(tn("{} feature", "{} features", choice.features.len(), &[]));
+    if !features.is_empty() {
+        parts.push(tn("{} feature", "{} features", features.len(), &[]));
     }
-    if choice.no_default_features {
+    if no_default_features {
         parts.push(t("no default features").to_string());
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -204,10 +210,16 @@ mod tests {
     }
 
     #[test]
+    fn the_analyzer_follows_only_when_its_feature_list_is_in_the_settings() {
+        assert!(!analyzer_follows("{ \"editor.fontSize\": 14 }"));
+        assert!(analyzer_follows("{ \"lsp.servers\": { \"rust\": { \"settings\": { \"rust-analyzer.cargo.features\": [] } } } }"));
+    }
+
+    #[test]
     fn the_status_label_counts_features_and_mentions_missing_defaults() {
-        assert_eq!(status_label(&selected(&[], false)), None);
-        assert_eq!(status_label(&selected(&["a"], false)).as_deref(), Some("1 feature"));
-        assert_eq!(status_label(&selected(&["a", "b"], true)).as_deref(), Some("2 features · no default features"));
-        assert_eq!(status_label(&selected(&[], true)).as_deref(), Some("no default features"));
+        assert_eq!(status_label(&selected(&[], false).features, false), None);
+        assert_eq!(status_label(&selected(&["a"], false).features, false).as_deref(), Some("1 feature"));
+        assert_eq!(status_label(&selected(&["a", "b"], true).features, true).as_deref(), Some("2 features · no default features"));
+        assert_eq!(status_label(&selected(&[], true).features, true).as_deref(), Some("no default features"));
     }
 }
