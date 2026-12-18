@@ -97,15 +97,53 @@ impl RecentHistory {
     }
 }
 
-/// The command that changes the shell's folder to `dir`, to type at the prompt: `Set-Location` for a Windows folder (only
-/// PowerShell reports those), `cd` otherwise, quoted so that bash, zsh and fish all read it as one word. `None` for a folder
-/// that cannot be typed safely (a line break, or a backslash, which fish reads inside quotes as an escape).
-pub fn cd_command(dir: &str) -> Option<String> {
+/// How the shell that gets a `cd` reads its quotes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellKind {
+    /// bash, zsh, fish and the other Unix shells.
+    Posix,
+    PowerShell,
+}
+
+impl ShellKind {
+    /// From the program a terminal launched (`None`: the host's default shell, which is PowerShell on Windows, the only
+    /// shell integration there).
+    pub fn of(shell: Option<&str>, windows_host: bool) -> Self {
+        match shell {
+            Some(program) => {
+                let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+                if name.starts_with("pwsh") || name.starts_with("powershell") { Self::PowerShell } else { Self::Posix }
+            }
+            None if windows_host => Self::PowerShell,
+            None => Self::Posix,
+        }
+    }
+}
+
+/// The quotes PowerShell reads as a single quote: the ASCII one and the typographic ones a path may hold.
+const POWERSHELL_SINGLE_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+/// `text` for the inside of a PowerShell single-quoted string: every kind of single quote is doubled.
+fn powershell_in_single(text: &str) -> String {
+    text.chars().fold(String::with_capacity(text.len()), |mut out, c| {
+        out.push(c);
+        if POWERSHELL_SINGLE_QUOTES.contains(&c) {
+            out.push(c);
+        }
+        out
+    })
+}
+
+/// The command that changes the shell's folder to `dir`, to type at the prompt: `Set-Location` for PowerShell (and for a
+/// Windows folder, which only PowerShell reports), else `cd` quoted so that bash, zsh and fish all read it as one word.
+/// `None` for a folder that cannot be typed safely (a line break, or a backslash for a Unix shell: fish reads it inside
+/// quotes as an escape).
+pub fn cd_command(dir: &str, shell: ShellKind) -> Option<String> {
     if !keeps_dir(dir) {
         return None;
     }
-    if windows_dir(dir) {
-        return Some(format!("Set-Location -LiteralPath '{}'", dir.replace('\'', "''")));
+    if windows_dir(dir) || shell == ShellKind::PowerShell {
+        return Some(format!("Set-Location -LiteralPath '{}'", powershell_in_single(dir)));
     }
     if dir.contains('\\') {
         return None;
@@ -171,17 +209,45 @@ mod tests {
 
     #[test]
     fn folders_become_a_cd_each_shell_reads_as_one_word() {
-        assert_eq!(cd_command("/home/a/proj").as_deref(), Some("cd /home/a/proj"));
-        assert_eq!(cd_command("/home/a/my dir").as_deref(), Some("cd '/home/a/my dir'"));
-        assert_eq!(cd_command("/tmp/it's $HOME").as_deref(), Some("cd '/tmp/it'\\''s $HOME'"));
-        assert_eq!(cd_command("/home/ayşe/İş ğü").as_deref(), Some("cd '/home/ayşe/İş ğü'"));
-        assert_eq!(cd_command("C:/Users/O'Brien/Belgeler").as_deref(), Some("Set-Location -LiteralPath 'C:/Users/O''Brien/Belgeler'"));
-        assert_eq!(cd_command("d:/"), Some("Set-Location -LiteralPath 'd:/'".into()));
-        assert_eq!(cd_command("/a\\b"), None, "fish reads a backslash in quotes as an escape");
-        assert_eq!(cd_command("/a\nb"), None);
-        assert_eq!(cd_command("relative"), None);
+        let cd = |dir| cd_command(dir, ShellKind::Posix);
+        assert_eq!(cd("/home/a/proj").as_deref(), Some("cd /home/a/proj"));
+        assert_eq!(cd("/home/a/my dir").as_deref(), Some("cd '/home/a/my dir'"));
+        assert_eq!(cd("/tmp/it's $HOME").as_deref(), Some("cd '/tmp/it'\\''s $HOME'"));
+        assert_eq!(cd("/home/ayşe/İş ğü").as_deref(), Some("cd '/home/ayşe/İş ğü'"));
+        assert_eq!(cd("C:/Users/O'Brien/Belgeler").as_deref(), Some("Set-Location -LiteralPath 'C:/Users/O''Brien/Belgeler'"));
+        assert_eq!(cd("d:/"), Some("Set-Location -LiteralPath 'd:/'".into()));
+        assert_eq!(cd("/a\\b"), None, "fish reads a backslash in quotes as an escape");
+        assert_eq!(cd("/a\nb"), None);
+        assert_eq!(cd("relative"), None);
         for dir in ["/x", "/a b", "/it's", "C:/a"] {
-            assert!(!cd_command(dir).unwrap().contains(['\n', '\r']), "{dir}");
+            assert!(!cd(dir).unwrap().contains(['\n', '\r']), "{dir}");
         }
+    }
+
+    /// PowerShell reads the typographic single quotes as quotes too: one in a folder name must not end the string.
+    #[test]
+    fn powershell_doubles_every_kind_of_single_quote() {
+        let cd = cd_command("C:/x/a\u{2019}; Remove-Item -Recurse C:/y; \u{2018}", ShellKind::PowerShell).unwrap();
+        assert_eq!(cd, "Set-Location -LiteralPath 'C:/x/a\u{2019}\u{2019}; Remove-Item -Recurse C:/y; \u{2018}\u{2018}'");
+        for quote in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
+            let cd = cd_command(&format!("C:/a{quote}b"), ShellKind::PowerShell).unwrap();
+            assert_eq!(cd, format!("Set-Location -LiteralPath 'C:/a{quote}{quote}b'"));
+        }
+    }
+
+    /// The quoting follows the terminal's shell, not the shape of the folder: PowerShell on Linux or a share path gets
+    /// `Set-Location`, not the POSIX `'\''` idiom it would read as three strings.
+    #[test]
+    fn the_shell_decides_how_a_folder_is_quoted() {
+        let ps = |dir| cd_command(dir, ShellKind::PowerShell);
+        assert_eq!(ps("/home/a/it's").as_deref(), Some("Set-Location -LiteralPath '/home/a/it''s'"));
+        assert_eq!(ps("//server/share/O'Brien").as_deref(), Some("Set-Location -LiteralPath '//server/share/O''Brien'"));
+        assert_eq!(ps("/a\\b").as_deref(), Some("Set-Location -LiteralPath '/a\\b'"));
+        assert_eq!(cd_command("//server/share/O'Brien", ShellKind::Posix).as_deref(), Some("cd '//server/share/O'\\''Brien'"));
+        assert_eq!(ShellKind::of(Some("/usr/bin/pwsh"), false), ShellKind::PowerShell);
+        assert_eq!(ShellKind::of(Some("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), true), ShellKind::PowerShell);
+        assert_eq!(ShellKind::of(Some("/bin/zsh"), false), ShellKind::Posix);
+        assert_eq!(ShellKind::of(None, true), ShellKind::PowerShell);
+        assert_eq!(ShellKind::of(None, false), ShellKind::Posix);
     }
 }

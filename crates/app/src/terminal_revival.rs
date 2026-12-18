@@ -23,6 +23,11 @@ impl TerminalView {
         self.has_shell
     }
 
+    /// The program the shell was launched with (`None`: the host's default shell).
+    pub fn shell(&self) -> Option<&str> {
+        self.launched.0.as_deref()
+    }
+
     /// Whether it runs a one-off command for the app (a `git clone`) that a restart must not start again.
     pub fn is_transient(&self) -> bool {
         self.transient
