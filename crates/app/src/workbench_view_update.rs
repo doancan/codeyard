@@ -440,7 +440,8 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
         let (fill, hover, pressed, fg) = if b.primary {
             {
                 let (accent, on) = accent_pair(p);
-                (accent, ui::mix(accent, 0xffffff, 0.12), ui::mix(accent, 0x000000, 0.18), on)
+                let (hover, pressed, label) = ui::filled_button_states(accent, on);
+                (accent, hover, pressed, label)
             }
         } else {
             (p.surface_hover, p.surface_active, ui::mix(p.surface_hover, 0x000000, 0.14), p.text)

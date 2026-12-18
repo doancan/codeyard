@@ -11,6 +11,8 @@ pub const RING_CONTRAST: f64 = 3.;
 pub const LABEL_CONTRAST: f64 = 4.5;
 /// How far a hovered fill moves toward white (dark fills) or black (light fills).
 const HOVER_SHIFT: f32 = 0.12;
+/// How far a pressed fill moves away from its label.
+const PRESSED_SHIFT: f32 = 0.18;
 /// Width of the ring and of the gap between it and the control.
 const RING_W: f32 = 2.;
 /// How much bigger than its control a focus slot is on every side; a caller that must keep the control where it was pulls the slot back
@@ -43,6 +45,14 @@ pub fn filled_button(fill: u32, label: u32) -> (u32, u32) {
     let label = label_on(label, &[fill]);
     let hover = hover_fill(fill, label);
     (hover, label_on(label, &[fill, hover]))
+}
+
+/// A filled button that also shows a pressed fill: `(hover, pressed, label)`. Both fills move away from the label and the label reads on all three.
+pub fn filled_button_states(fill: u32, label: u32) -> (u32, u32, u32) {
+    let label = label_on(label, &[fill]);
+    let hover = hover_fill(fill, label);
+    let pressed = mix(fill, if ui::luminance_is_light(label) { 0x000000 } else { 0xffffff }, PRESSED_SHIFT);
+    (hover, pressed, label_on(label, &[fill, hover, pressed]))
 }
 
 /// The slot every focusable control sits in: room for a 2 px ring with a 2 px gap, a transparent border while unfocused (no layout shift) and the
@@ -107,6 +117,23 @@ mod tests {
                 let (hover, label) = filled_button(fill, p.on_accent);
                 assert_ne!(hover, fill, "{name}: hover must differ from the fill");
                 for back in [fill, hover] {
+                    let r = theme::themes::contrast(label, back);
+                    if r < LABEL_CONTRAST {
+                        bad.push(format!("{name}: label {label:06x} on {back:06x} = {r:.2}"));
+                    }
+                }
+            }
+        }
+        report(bad);
+    }
+
+    #[test]
+    fn a_hovered_and_pressed_fill_keeps_its_label_readable() {
+        let mut bad = Vec::new();
+        for (name, p) in palettes() {
+            for fill in fills(&p) {
+                let (hover, pressed, label) = filled_button_states(fill, p.on_accent);
+                for back in [fill, hover, pressed] {
                     let r = theme::themes::contrast(label, back);
                     if r < LABEL_CONTRAST {
                         bad.push(format!("{name}: label {label:06x} on {back:06x} = {r:.2}"));

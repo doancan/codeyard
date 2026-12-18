@@ -19,7 +19,7 @@ struct InputModality {
 
 impl Global for InputModality {}
 
-pub use crate::ui_focus::{SLOT_INSET, filled_button, focus_edge, focus_slot, hover_fill, list_ring, ring_on, selected_row_ring};
+pub use crate::ui_focus::{SLOT_INSET, filled_button, filled_button_states, focus_edge, focus_slot, hover_fill, list_ring, ring_on, selected_row_ring};
 
 /// Digits of one width, so a number that counts up does not shift what is beside it.
 pub fn tabular<E: Styled>(mut e: E) -> E {
