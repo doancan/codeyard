@@ -19,7 +19,14 @@ struct InputModality {
 
 impl Global for InputModality {}
 
-pub use crate::ui_focus::{filled_button, focus_slot, hover_fill, ring_on, selected_row_ring};
+pub use crate::ui_focus::{SLOT_INSET, filled_button, focus_slot, hover_fill, ring_on, selected_row_ring};
+
+/// Digits of one width, so a number that counts up does not shift what is beside it.
+pub fn tabular<E: Styled>(mut e: E) -> E {
+    static TNUM: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
+    e.text_style().get_or_insert_with(Default::default).font_features = Some(TNUM.clone());
+    e
+}
 
 pub fn keyboard_focus(cx: &App) -> bool {
     cx.try_global::<InputModality>().is_some_and(|m| m.keyboard)
@@ -110,7 +117,10 @@ pub fn input_border(p: &Palette) -> u32 {
     ensure_contrast(mix(p.border, p.border_input, 0.75), p.text, &[p.bg, p.surface, p.surface_raised], 3.0)
 }
 
-/// Input box: 28 px, rounded corners; soft border normally, stronger toward `border_input` on hover,
+/// Height of an input box and of the picker's query box.
+pub const INPUT_H: f32 = 28.;
+
+/// Input box: `INPUT_H` high, rounded corners; soft border normally, stronger toward `border_input` on hover,
 /// accent color when focused. Holds (an optional magnifier,) the field and buttons; `focused` says whether the field inside the box
 /// has focus.
 pub fn input_box(id: impl Into<gpui::ElementId>, p: &Palette, bg: u32, focused: bool) -> gpui::Stateful<gpui::Div> {
@@ -118,7 +128,7 @@ pub fn input_box(id: impl Into<gpui::ElementId>, p: &Palette, bg: u32, focused: 
     let (normal, hover_border) = (input_border(p), p.border_input);
     div()
         .id(id)
-        .h(px(28.))
+        .h(px(INPUT_H))
         .px(px(theme::SPACE[3]))
         .gap(px(theme::SPACE[2]))
         .flex()

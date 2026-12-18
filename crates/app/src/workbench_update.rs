@@ -485,9 +485,10 @@ impl Workbench {
                 buttons: vec![button(A::OnlyWhenAsked, t("Only When I Ask"), false), button(A::CheckDaily, t("Check Daily"), true)],
                 escape: A::Close,
             }),
+            // Opened after an update it is a success; opened from the Help menu it is information.
             (Dialog::WhatsNew, _) => Some(DialogModel {
-                icon: "check",
-                tone: Tone::Success,
+                icon: if self.update.previous.is_some() { "check" } else { "info" },
+                tone: if self.update.previous.is_some() { Tone::Success } else { Tone::Accent },
                 title: match &self.update.previous {
                     Some(_) => tf("Codeyard {} is ready", &[&version]),
                     None => tf("Codeyard {} release notes", &[&version]),

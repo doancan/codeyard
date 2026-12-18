@@ -251,7 +251,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                         .track_focus(&wb.update.notes_focus)
                         .track_scroll(&wb.update.notes_scroll)
                         .border_1()
-                        .border_color(if native { gpui::transparent_black() } else { c(p.border).into() })
+                        .border_color(if native { gpui::transparent_black() } else { c(ui::input_border(p)).into() })
                         .when(ring, |d| d.focus(|s| s.border_color(c(p.focus_ring))))
                         .on_key_down(move |event: &gpui::KeyDownEvent, window, app| {
                             if keys(UpdateCmd::NotesKey(event.keystroke.key.clone()), window, app) {
@@ -296,7 +296,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
             .flex_col()
             .gap(px(if native { 6. } else { theme::SPACE[3] }))
             .child(progress_bar(*fraction, p, native))
-            .child(muted(div()).child(caption.clone()))
+            .child(ui::tabular(muted(div())).child(caption.clone()))
             .into_any_element(),
         Body::Working(text) => div()
             .flex()
@@ -314,7 +314,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                 div()
                     .p(px(if native { NOTES_PAD } else { theme::SPACE[4] }))
                     .rounded(px(if native { 6. } else { theme::radius::SM }))
-                    .when(!native, |d| d.border_1().border_color(c(p.border)))
+                    .when(!native, |d| d.border_1().border_color(c(ui::input_border(p))))
                     .bg(c(if native { p.surface } else { p.bg }))
                     .font_family(ui::MONO_FONT)
                     .text_size(px(if native { text::XXS.0 } else { text::XS.0 }))
@@ -475,14 +475,14 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
     };
     slot.cursor_pointer().child(
         div()
-            .h(px(26.))
-            .px(px(theme::SPACE[5]))
+            .h(px(FOOTER_H))
+            .px(px(theme::SPACE[7]))
             .flex()
             .items_center()
             .rounded(px(theme::radius::SM))
             .text_size(px(text::SM.0))
             .text_color(c(fg))
-            .when(b.primary, |d| d.font_weight(gpui::FontWeight::MEDIUM))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .when_some(bg, |d, bg| d.bg(c(bg)))
             .when(bg.is_none(), |d| d.hover(|d| d.bg(c(p.surface_hover))))
             .when_some(bg, |d, bg| d.hover(move |d| d.bg(c(ui::hover_fill(bg, fg)))))
@@ -494,20 +494,21 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
 /// it stands still in the middle).
 fn progress_bar(fraction: Option<f32>, p: &Palette, native: bool) -> impl IntoElement + use<> {
     let (height, track) = if native { (NATIVE_BAR_H, ui::mix(p.bg, p.text, 0.16)) } else { (BAR_H, ui::mix(p.surface_raised, p.text_muted, 0.25)) };
-    let track = div().h(px(height)).w_full().rounded_full().overflow_hidden().bg(c(track));
+    let track = div().relative().h(px(height)).w_full().rounded_full().overflow_hidden().bg(c(track));
     match fraction {
         Some(f) => track.child(div().h_full().w(relative(f.clamp(0., 1.))).rounded_full().bg(c(accent_pair(p).0))).into_any_element(),
         None if crate::system_prefs::motion_reduced() => {
             track.child(div().h_full().w(relative(0.3)).ml(relative(0.35)).rounded_full().bg(c(accent_pair(p).0))).into_any_element()
         }
         None => track
-            .child(div().h_full().w(relative(0.3)).rounded_full().bg(c(accent_pair(p).0)).with_animation(
+            // Absolutely placed, so moving it re-lays out nothing but the piece itself (a margin would re-flow the track on every frame).
+            .child(div().absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(c(accent_pair(p).0)).with_animation(
                 "update-indeterminate",
                 Animation::new(std::time::Duration::from_millis(1400)).repeat(),
                 |bar, t| {
                     // 0 -> 1 -> 0 over one period, so the piece turns around at the ends.
                     let x = 1. - (2. * t - 1.).abs();
-                    bar.ml(relative(0.7 * x))
+                    bar.left(relative(0.7 * x))
                 },
             ))
             .into_any_element(),

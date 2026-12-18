@@ -13,6 +13,9 @@ pub const LABEL_CONTRAST: f64 = 4.5;
 const HOVER_SHIFT: f32 = 0.12;
 /// Width of the ring and of the gap between it and the control.
 const RING_W: f32 = 2.;
+/// How much bigger than its control a focus slot is on every side; a caller that must keep the control where it was pulls the slot back
+/// with a negative margin of this size.
+pub const SLOT_INSET: f32 = RING_W * 2.;
 
 /// The theme's focus ring moved toward the text colour until it reads at `RING_CONTRAST` against every one of `backgrounds`.
 pub fn ring_on(p: &Palette, backgrounds: &[u32]) -> u32 {
