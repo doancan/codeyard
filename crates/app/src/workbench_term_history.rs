@@ -91,9 +91,8 @@ impl Workbench {
             cx.notify();
             return None;
         };
-        if term.read(cx).command_running() {
-            self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("A command is running in this terminal: wait for its prompt.").into()));
-            cx.notify();
+        if !term.read(cx).at_prompt() {
+            self.notify_not_at_prompt(cx);
             return None;
         }
         Some(term)
@@ -158,10 +157,15 @@ impl Workbench {
     /// Type `text` at `term`'s prompt and put the keyboard there, for the person to read it and press Enter.
     pub(super) fn type_at_terminal_prompt(&mut self, term: &Entity<TerminalView>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !term.update(cx, |t, _| t.type_at_prompt(text)) {
-            self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("A command is running in this terminal: wait for its prompt.").into()));
-            return cx.notify();
+            return self.notify_not_at_prompt(cx);
         }
         window.focus(&term.focus_handle(cx));
+        cx.notify();
+    }
+
+    /// Text is typed only at a shell prompt (`TerminalView::at_prompt`).
+    fn notify_not_at_prompt(&mut self, cx: &mut Context<Self>) {
+        self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("This terminal is not at a shell prompt: wait for the prompt.").into()));
         cx.notify();
     }
 }

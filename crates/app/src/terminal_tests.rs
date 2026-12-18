@@ -418,7 +418,7 @@ fn last_command(view: &Entity<TerminalView>, cx: &mut gpui::TestAppContext) -> O
 /// zsh 5.9 with `RPROMPT='[R]'` at 40 columns: the prompt wraps, the right prompt is on the input row, and Enter comes
 /// after a left arrow.
 const ZSH_RPROMPT: [&[u8]; 4] = [
-    b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J/private/tmp/claude-501/s/965606571246/scratchpad \x1b[K\x1b[26C[R]\x1b[29D\x1b]133;B\x07\x1b[?2004h",
+    b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J/home/dev/projects/codeyard-example/src/terminals \x1b[K\x1b[26C[R]\x1b[29D\x1b]133;B\x07\x1b[?2004h",
     b"e\x08echo hi",
     b"\x08",
     b"\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n\x1b]133;D;0\x07",
@@ -578,4 +578,59 @@ fn a_pick_is_typed_at_the_prompt_and_not_run(cx: &mut gpui::TestAppContext) {
         assert!(!t.type_at_prompt("ls"), "a program runs: it would read the text");
         assert!(!String::from_utf8_lossy(t.recorded_input()).contains(['\r', '\n']));
     });
+}
+
+/// Without a 133;C (bash 3.2) the state stays at the prompt while a full-screen program runs, and without integration the
+/// prompt is unknown: letters typed there could be the program's commands.
+#[gpui::test]
+fn nothing_is_typed_into_a_full_screen_program_or_without_a_known_prompt(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(TerminalView::input_probe);
+    view.update(cx, |t, _| {
+        assert!(!t.type_at_prompt("ls"), "no prompt seen yet");
+        t.feed(b"\x1b]133;A\x07$ vim\r\n\x1b[?1049h");
+        assert!(!t.type_at_prompt("ls"), "vim on the alternate screen");
+        t.feed(b"\x1b[?1049l\x1b]133;A\x07$ ");
+        assert!(t.type_at_prompt("ls"), "back at the prompt");
+    });
+}
+
+/// zsh 5.9 at 40 columns with `RPROMPT='[R]'` and a theme that redraws the prompt while you type (`zle reset-prompt` from
+/// a timer, as powerlevel10k does): the redraw after 133;B takes the cursor past the right prompt, so the command is left
+/// out rather than recorded with `[R]` in it. Without a redraw the same command is read.
+#[gpui::test]
+fn a_right_prompt_drawn_after_the_prompt_end_keeps_the_command_out(cx: &mut gpui::TestAppContext) {
+    let redrawn: [&[u8]; 5] = [
+        b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K\x1b[34C[R]\x1b[37D\x1b]133;B\x07\x1b[?2004h",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K\x1b[34C[R]\x1b[37De\x08echo",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% echo\x1b[K\x1b[30C[R]\x1b[33D",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% echo\x1b[K\x1b[30C[R]\x1b[33D hi",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% echo hi\x1b[K\x1b[27C[R]\x1b[30D\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n",
+    ];
+    let view = typed_terminal(cx, 40, &redrawn);
+    assert_eq!(last_command(&view, cx), None);
+    let view = typed_terminal(cx, 40, &[redrawn[0], b"e\x08echo hi", b"\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n"]);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"));
+    // Typed to the right edge with no blank: a command, not a right prompt.
+    let long = "x".repeat(37);
+    let view = typed_terminal(cx, 40, &[redrawn[0], long.as_bytes(), b"\r\r\n\x1b]133;C\x07"]);
+    assert_eq!(last_command(&view, cx), Some(long));
+}
+
+/// Once the history is full, rows leave at the top without it growing: a command that wraps on the bottom row and comes
+/// with its Enter in one read is still read whole, not cut at the row that scrolled.
+#[gpui::test]
+fn a_command_typed_on_the_bottom_row_of_a_full_history_is_read_whole(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings { terminal_scrollback: 10, ..Default::default() }));
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "typed".into(), cx));
+    let command = format!("echo {}", "ğ".repeat(35));
+    view.update(cx, |t, _| {
+        t.set_size(30, 5);
+        for i in 0..20 {
+            t.feed(format!("\x1b]133;A\x07$ \x1b]133;B\x07echo {i}\r\n\x1b]133;C\x07{i}\r\n\x1b]133;D;0\x07").as_bytes());
+        }
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        t.feed(format!("{command}\r\n\x1b]133;C\x07").as_bytes());
+    });
+    assert_eq!(last_command(&view, cx), Some(command));
 }

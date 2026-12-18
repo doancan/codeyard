@@ -21,7 +21,14 @@ fn list_programs(host: &dyn Host, windows: bool) -> Vec<String> {
     } else {
         host.exec("/bin/sh", &["-c", "IFS=:; for d in $PATH; do [ -d \"$d\" ] && ls -1 \"$d\"; done 2>/dev/null"], None, None)
     };
-    output.map(|o| terminal_fixes::program_names(&o.stdout_str(), windows)).unwrap_or_default()
+    match output {
+        Ok(o) => terminal_fixes::program_names(&o.stdout_str(), windows),
+        // Quick fixes are a help, not worth a notice: the other rules still work.
+        Err(e) => {
+            eprintln!("could not list the programs on the host for quick fixes: {e}");
+            Vec::new()
+        }
+    }
 }
 
 /// The program names in the host's `PATH`, for "command not found" fixes, by host label.
@@ -112,7 +119,10 @@ impl Workbench {
             let names = match futures::future::select(job, timer).await {
                 futures::future::Either::Left((names, _)) => names,
                 // Too slow (a stuck file system on the host): "command not found" gets no fixes this session.
-                futures::future::Either::Right(_) => Vec::new(),
+                futures::future::Either::Right(_) => {
+                    eprintln!("listing the programs on the host for quick fixes took over {PROGRAMS_TIMEOUT:?}");
+                    Vec::new()
+                }
             };
             this.update(cx, |wb, cx| {
                 let names = Arc::new(names);
@@ -155,6 +165,27 @@ mod tests {
             wb.on_terminal_pick_event(&PickerEvent::Confirm(Pick::Item { source: 0, index: 0 }), window, cx);
         });
         assert_eq!(term.read_with(cx, |t, _| String::from_utf8_lossy(t.recorded_input()).into_owned()), "git push");
+    }
+
+    /// The light bulb on the failed command's dot opens its fixes when clicked.
+    #[gpui::test]
+    fn clicking_the_light_bulb_lists_the_fixes(cx: &mut gpui::TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        let term = cx.new(TerminalView::input_probe);
+        wb.update_in(cx, |wb, window, cx| {
+            wb.adopt_terminal(&term, window, cx);
+            wb.terminals.push(term.clone());
+            wb.chrome.panel_open = true;
+            wb.select_terminal(wb.terminals.len() - 1, window, cx);
+            wb.persist.term_fixes.programs = Programs::Known(wb.remote.host.label(), Arc::new(vec!["git".into()]));
+        });
+        term.update(cx, |t, _| t.feed_for_test(b"\x1b]133;A\x07$ \x1b]133;B\x07gti\r\n\x1b]133;C\x07\x1b]133;D;127\x07\x1b]133;A\x07$ "));
+        let failure = Failure { command: "gti".into(), code: 127, tail: "zsh: command not found: gti".into() };
+        wb.update_in(cx, |wb, _, cx| wb.terminal_failed(&term, 0, failure, cx));
+        cx.run_until_parked();
+        let bulb = cx.debug_bounds("terminal-quick-fixes").expect("the light bulb is drawn");
+        cx.simulate_click(bulb.center(), gpui::Modifiers::none());
+        assert!(wb.read_with(cx, |wb, _| matches!(wb.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::TerminalPick(TerminalPick::Fixes(..))))));
     }
 
     /// The program names are read once per host; failures that came before them get their fixes when they arrive.

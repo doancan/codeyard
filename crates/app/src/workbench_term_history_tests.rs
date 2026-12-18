@@ -78,7 +78,7 @@ fn a_recent_command_or_folder_is_typed_and_not_run(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-fn nothing_is_offered_while_a_command_runs_or_before_anything_was_recorded(cx: &mut gpui::TestAppContext) {
+fn nothing_is_offered_away_from_the_prompt_or_before_anything_was_recorded(cx: &mut gpui::TestAppContext) {
     let (wb, term, cx) = setup(cx);
     wb.update_in(cx, |wb, window, cx| wb.pick_recent_command(&RunRecentCommand, window, cx));
     assert!(wb.read_with(cx, |wb, _| wb.overlay.is_none()), "an empty list says so in a notice instead");

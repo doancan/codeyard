@@ -1,6 +1,7 @@
 //! The command as typed: the cells from where the prompt ended (OSC 133;B) to the furthest the cursor went before the command
-//! started (OSC 133;C), wrapped rows joined. Only the cursor bounds it, not the end of the row, so a right-hand prompt (zsh's
-//! RPROMPT, powerlevel10k) stays out. When the cells can no longer be trusted to hold what was typed, nothing is recorded: a
+//! started (OSC 133;C), wrapped rows joined. Only the cursor bounds it, not the end of the row, so a right-hand prompt drawn
+//! before the prompt end (zsh's RPROMPT) stays out; one drawn after it (a redraw, fish's right prompt) moves the cursor
+//! past it, and the command is then left out. When the cells can no longer be trusted to hold what was typed, nothing is recorded: a
 //! guess would put a wrong command in the person's history, and a pick types it again.
 //!
 //! Also here: telling the app the commands and folders for its recent lists, and typing a pick at the prompt.
@@ -10,6 +11,9 @@ use crate::terminal_history::Entry;
 
 /// Most rows a typed command spans (a longer one is not kept anyway: `terminal_history::keeps_command`).
 const MAX_TYPED_ROWS: i64 = 64;
+
+/// Right prompts end in the last column or leave one free (zsh's `ZLE_RPROMPT_INDENT`).
+const RIGHT_PROMPT_MARGIN: usize = 2;
 
 /// Typing at the current prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +87,14 @@ impl TerminalView {
     }
 
     fn note_typing_cursor(&mut self) {
+        // A full-screen program took over (a shell that does not mark its commands): there is no prompt to read.
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.marks.typing = None;
+            return;
+        }
+        // Once the history is full, rows leave at the top without it growing: the shift is found again before each note,
+        // or a row that scrolled earlier in this read would be taken for the one below it.
+        self.update_mark_shift();
         let place = self.cursor_place();
         let Some(typing) = self.marks.typing.as_mut() else { return };
         // Far below the prompt: a program runs without its start being marked (PowerShell without PSReadLine). Typing ends
@@ -116,10 +128,24 @@ impl TerminalView {
         }
         let from = GridPoint::new(self.grid_line(start.0)?, Column(start.1));
         let to = GridPoint::new(self.grid_line(last.0)?, Column(last.1));
+        let row_from = if last.0 == start.0 { start.1 } else { 0 };
+        if self.may_end_in_right_prompt(to.line, row_from, last.1) {
+            return None;
+        }
         let text = self.term.bounds_to_string(from, to);
         let text = text.trim_end();
         // A line break between the rows is a second line (a continuation prompt), not a wrapped one.
         crate::terminal_history::keeps_command(text).then(|| text.to_string())
+    }
+
+    /// Whether the typed cells of the last row (`from..=last`) could end in a right-hand prompt the cursor passed: their
+    /// last character is at the right edge with a blank before it. A command that happens to end there is left out too.
+    fn may_end_in_right_prompt(&self, line: Line, from: usize, last: usize) -> bool {
+        let width = self.term.columns();
+        let row = &self.term.grid()[line];
+        let blank = |c: usize| matches!(row[Column(c)].c, ' ' | '\0');
+        let Some(end) = (from..=last).rev().find(|&c| !blank(c)) else { return false };
+        end + RIGHT_PROMPT_MARGIN >= width && (from..end).any(|c| blank(c) && !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER))
     }
 
     /// OSC 7: a folder the shell changed to is kept for the recent folders.
@@ -140,10 +166,10 @@ impl TerminalView {
     }
 
     /// Type `text` at the prompt as if pasted (bracketed when the shell asked for it), without pressing Enter: a recent
-    /// command or a fix runs only when the person presses Enter. Refused while a program runs (it would read the text) or
-    /// when the text has a line break.
+    /// command or a fix runs only when the person presses Enter. Refused away from a shell prompt (`at_prompt`) or when the
+    /// text has a line break.
     pub fn type_at_prompt(&mut self, text: &str) -> bool {
-        if self.command_running() || text.chars().any(char::is_control) {
+        if !self.at_prompt() || text.chars().any(char::is_control) {
             return false;
         }
         let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
@@ -151,9 +177,11 @@ impl TerminalView {
         true
     }
 
-    /// A command runs (shell integration said so): text typed now would go to it.
-    pub fn command_running(&self) -> bool {
-        self.prompt_state() == marks::PromptState::Running
+    /// The shell waits at its prompt (shell integration said so) and no full-screen program is shown. Otherwise typed text
+    /// could go to a program, where letters can be commands: a terminal without integration, or bash 3.2, which never says
+    /// that a command started.
+    pub fn at_prompt(&self) -> bool {
+        self.prompt_state() == marks::PromptState::AtPrompt && !self.term.mode().contains(TermMode::ALT_SCREEN)
     }
 
     /// The command recorded for the newest prompt that ran one (tests).

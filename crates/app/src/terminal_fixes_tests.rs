@@ -169,6 +169,7 @@ fn program_names_from_a_path_listing() {
     assert_eq!(program_names("git\nls\n\ngit\nmy tool\n  cargo  \n", false), ["cargo", "git", "ls"]);
     assert_eq!(program_names("git.exe\r\nNode.EXE\r\nnotes.txt\r\nnpm.cmd\r\nsetup.ps1\r\n.exe\r\n", true), ["git", "node", "npm", "setup"]);
     assert!(program_names("", false).is_empty());
+    assert_eq!(program_names("$(rm -rf ~)\n;x\n`id`\n-rf\nx86_64-linux-gnu-gcc-12\ng++\nçöz\n", false), ["g++", "x86_64-linux-gnu-gcc-12", "çöz"]);
 }
 
 #[test]

@@ -117,8 +117,8 @@ impl Fix {
 /// Most program names kept from `PATH`.
 const MAX_PROGRAMS: usize = 20_000;
 
-/// Program names from a listing of the `PATH` folders, one file per line: sorted, without repeats or names that cannot be
-/// typed as one word; on Windows without the extensions that make a file a program (and others left out).
+/// Program names from a listing of the `PATH` folders, one file per line: sorted, without repeats or names a shell would
+/// read as more than a plain word (a fix types the name into a command); on Windows without the extensions that make a file a program (and others left out).
 pub fn program_names(listing: &str, windows: bool) -> Vec<String> {
     const RUNNABLE: [&str; 5] = [".exe", ".cmd", ".bat", ".com", ".ps1"];
     let mut names: Vec<String> = listing
@@ -131,12 +131,17 @@ pub fn program_names(listing: &str, windows: bool) -> Vec<String> {
             let lower = name.to_lowercase();
             RUNNABLE.iter().find(|ext| lower.ends_with(*ext)).map(|ext| lower[..lower.len() - ext.len()].to_string())
         })
-        .filter(|name| !name.is_empty() && !name.contains(char::is_whitespace) && !name.chars().any(char::is_control))
+        .filter(|name| is_plain_name(name))
         .collect();
     names.sort_unstable();
     names.dedup();
     names.truncate(MAX_PROGRAMS);
     names
+}
+
+/// Letters, digits and `._+-@`, not starting with `-` (an option): no quoting, expansion or second command.
+fn is_plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_alphanumeric() || "._+-@".contains(c))
 }
 
 /// Exit codes of a command the person stopped (Ctrl+C, a kill): nothing to fix.

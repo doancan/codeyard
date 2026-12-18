@@ -68,6 +68,7 @@ impl TerminalView {
         let size = (PAD_X - 2.).min(line_h);
         div()
             .id("terminal-quick-fixes")
+            .debug_selector(|| "terminal-quick-fixes".into())
             .absolute()
             .left_0()
             .top(px(PAD_Y + line_h * row as f32))
