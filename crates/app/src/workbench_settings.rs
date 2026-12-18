@@ -39,7 +39,11 @@ const fn beta(entry: Entry) -> Entry {
 
 /// Settings editable from the UI (theme has its own picker; arrays are in the file).
 pub const CATALOG: &[Entry] = &[
-    e("editor.fontSize", crate::i18n::tr("Font size of the editor"), Kind::Number { min: 6., max: 48. }),
+    e(
+        "editor.fontSize",
+        crate::i18n::tr("Font size of the editor"),
+        Kind::Number { min: crate::editor_zoom::MIN_FONT_SIZE as f64, max: crate::editor_zoom::MAX_FONT_SIZE as f64 },
+    ),
     e("editor.lineHeight", crate::i18n::tr("Line height in pixels"), Kind::Number { min: 10., max: 80. }),
     e("editor.fontFamily", crate::i18n::tr("Editor font (empty: built-in monospace)"), Kind::Text),
     e("editor.tabSize", crate::i18n::tr("Spaces per indent level (empty: detect per file)"), Kind::Number { min: 1., max: 16. }),
@@ -51,6 +55,16 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("editor.wordWrapColumn", crate::i18n::tr("Column where lines wrap with wordWrapColumn or bounded"), Kind::Number { min: 1., max: 1000. }),
     e("editor.cursorBlinking", crate::i18n::tr("Cursor animation"), Kind::Choice(&["blink", "solid"])),
+    e(
+        "editor.mouseWheelZoom",
+        crate::i18n::tr("Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)"),
+        Kind::Bool,
+    ),
+    e(
+        "editor.multiCursorModifier",
+        crate::i18n::tr("The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)"),
+        Kind::Choice(&crate::multi_cursor::MultiCursorModifier::CHOICES),
+    ),
     e("editor.minimap.enabled", crate::i18n::tr("Show the minimap"), Kind::Bool),
     e("editor.wordHighlight", crate::i18n::tr("Highlight other uses of the word under the cursor"), Kind::Bool),
     e("editor.indentGuides", crate::i18n::tr("Show indent guides"), Kind::Bool),
@@ -131,6 +145,19 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("keymap.preset", crate::i18n::tr("Keymap preset from an installed extension, as publisher.name/label (empty: Codeyard's own keys)"), Kind::Text),
     e("workbench.editor.showTabs", crate::i18n::tr("Show the editor tab bar"), Kind::Bool),
+    e("workbench.editor.highlightModifiedTabs", crate::i18n::tr("Draw a coloured line on the top edge of a tab that has unsaved changes"), Kind::Bool),
+    e(
+        "workbench.editor.limit.enabled",
+        crate::i18n::tr(
+            "Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)",
+        ),
+        Kind::Bool,
+    ),
+    e(
+        "workbench.editor.limit.value",
+        crate::i18n::tr("Most tabs one editor group keeps while the limit is on"),
+        Kind::Number { min: crate::settings::MIN_EDITOR_LIMIT as f64, max: crate::settings::MAX_EDITOR_LIMIT as f64 },
+    ),
     e(
         "workbench.editor.centeredLayout",
         crate::i18n::tr(
@@ -413,6 +440,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
         }),
         "editor.wordWrapColumn" => json!(s.word_wrap_limit.map_or(80, |(c, _)| c)),
         "editor.cursorBlinking" => json!(if s.cursor_blinking { "blink" } else { "solid" }),
+        "editor.mouseWheelZoom" => json!(s.mouse_wheel_zoom),
+        "editor.multiCursorModifier" => json!(s.multi_cursor_modifier.as_str()),
         "editor.minimap.enabled" => json!(s.minimap),
         "editor.wordHighlight" => json!(s.word_highlight),
         "editor.indentGuides" => json!(s.indent_guides),
@@ -483,6 +512,9 @@ pub fn current(s: &Settings, key: &str) -> Value {
             ext_core::update::AutoUpdate::Install => "install",
         }),
         "workbench.editor.showTabs" => json!(s.show_tabs),
+        "workbench.editor.highlightModifiedTabs" => json!(s.highlight_modified_tabs),
+        "workbench.editor.limit.enabled" => json!(s.editor_limit_enabled),
+        "workbench.editor.limit.value" => json!(s.editor_limit),
         "workbench.editor.centeredLayout" => json!(s.centered_layout),
         "workbench.editor.centeredLayoutWidth" => json!(s.centered_layout_width),
         "workbench.tabs.showIcons" => json!(s.tab_icons),

@@ -220,6 +220,16 @@ Editor: Collapse Blank Lines	Düzenleyici: Ardışık Boş Satırları Teke İnd
 Editor: Insert Date	Düzenleyici: Tarih Ekle
 Editor: Insert Date and Time (UTC)	Düzenleyici: Tarih ve Saat Ekle (UTC)
 Editor: Insert UUID	Düzenleyici: UUID Ekle
+Editor: Increment Number by 1	Düzenleyici: Sayıyı 1 Artır
+Editor: Increment Number by 0.1	Düzenleyici: Sayıyı 0,1 Artır
+Editor: Increment Number by 10	Düzenleyici: Sayıyı 10 Artır
+Editor: Decrement Number by 1	Düzenleyici: Sayıyı 1 Azalt
+Editor: Decrement Number by 0.1	Düzenleyici: Sayıyı 0,1 Azalt
+Editor: Decrement Number by 10	Düzenleyici: Sayıyı 10 Azalt
+Editor: Remove Brackets	Düzenleyici: Parantezleri Kaldır
+Editor: Toggle Fold	Düzenleyici: Katlamayı Aç/Kapat
+Editor: Fold All Except Selected	Düzenleyici: Seçili Olan Dışındakilerin Hepsini Katla
+Editor: Fold All Regions	Düzenleyici: Tüm Bölgeleri Katla
 Editor: Reverse Lines	Düzenleyici: Satırları Ters Çevir
 Editor: Delete Duplicate Lines	Düzenleyici: Yinelenen Satırları Sil
 Editor: Transform to Lowercase	Düzenleyici: Küçük Harfe Dönüştür
@@ -747,6 +757,7 @@ Add to Favorites	Sık Kullanılanlara Ekle
 Reveal in Finder	Finder'da Göster
 Close	Kapat
 Close Others	Diğerlerini Kapat
+Close to the Left	Soldakileri Kapat
 Close to the Right	Sağdakileri Kapat
 Close Saved	Kaydedilenleri Kapat
 Pin	Sabitle
@@ -1232,6 +1243,9 @@ Show a color swatch next to #rrggbb values	#rrggbb değerlerinin yanında renk �
 File and folder icons	Dosya ve klasör simgeleri
 UI font of the whole window (empty: system font)	Tüm pencerenin arayüz yazı tipi (boş: sistem yazı tipi)
 Show the editor tab bar	Düzenleyici sekme çubuğunu göster
+Draw a coloured line on the top edge of a tab that has unsaved changes	Kaydedilmemiş değişikliği olan sekmenin üst kenarına renkli bir çizgi çiz
+Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)	Bir sekme açmak sınırı aşacaksa en eski kullanılan sekmeyi kapat (kaydedilmemiş değişikliği olan, sabitlenmiş ve öndeki sekme açık kalır)
+Most tabs one editor group keeps while the limit is on	Sınır açıkken bir düzenleyici grubunun tutacağı en çok sekme sayısı
 Show file icons on tabs	Sekmelerde dosya simgelerini göster
 When the close button of a tab shows	Sekmenin kapatma düğmesinin ne zaman görüneceği
 Show the file path above the editor	Dosya yolunu düzenleyicinin üstünde göster
@@ -1837,7 +1851,6 @@ Staging changes inside a symlink or submodule is not supported	Sembolik bağ ya 
 Staging changes needs a UTF-8 file (this one is stored in another encoding)	Değişiklikleri stage'e almak için UTF-8 bir dosya gerekir (bu dosya başka bir kodlamayla saklanıyor)
 Staging changes is not supported in files with old-Mac (CR only) line endings	Değişiklikleri stage'e almak, eski Mac (yalnızca CR) satır sonlarına sahip dosyalarda desteklenmiyor
 # ---- About dialog and macOS Full Disk Access prompt ----
-Copy Version	Sürümü Kopyala
 Allow file access	Dosya erişimine izin verin
 Without Full Disk Access, Desktop, Documents or external drives may look empty.	Tam Disk Erişimi olmadan Masaüstü, Belgeler ya da harici sürücüler boş görünebilir.
 In Privacy & Security, press + and add Codeyard, then turn it on.	Gizlilik ve Güvenlik bölümünde + düğmesine basıp Codeyard'ı ekleyin ve açın.
@@ -1975,7 +1988,6 @@ Codeyard couldn't reach the update server. Check your internet connection and tr
 Nothing was installed. What the update server sent didn't match the signed checksums, so Codeyard discarded it.	Hiçbir şey kurulmadı. Güncelleme sunucusundan gelenler imzalı sağlama toplamlarıyla eşleşmedi, bu yüzden Codeyard bunları reddetti.
 The new version couldn't be installed from here. You can download it from the release page instead.	Yeni sürüm buradan kurulamadı. Bunun yerine sürüm sayfasından indirebilirsiniz.
 Try Again	Yeniden Dene
-Update {}	Güncelleme {}
 This is a development build and can't update itself. Download the new version yourself.	Bu bir geliştirme sürümü ve kendini güncelleyemez; yeni sürümü kendiniz indirin.
 Codeyard can't replace itself in {}: your account can't write there. Download the new version and drag it in yourself.	Codeyard {} içinde kendini değiştiremez: hesabınızın orada yazma izni yok. Yeni sürümü indirip kendiniz oraya sürükleyin.
 This is the portable version, which can't update itself. Download the new version and replace it yourself.	Bu taşınabilir sürüm kendini güncelleyemez; yeni sürümü indirip eskisinin yerine kendiniz koyun.
@@ -2957,7 +2969,6 @@ Read and write the clipboard	Panoyu okuma ve panoya yazma
 Type into terminals	Terminallere yazma
 Run Codeyard commands: {}	Codeyard komutlarını çalıştırma: {}
 Load installed extensions (off: Codeyard starts as if none were installed)	Kurulu eklentileri yükle (kapalı: Codeyard hiç eklenti kurulu değilmiş gibi açılır)
-Application details	Uygulama bilgileri
 Client protocol	İstemci protokolü
 Remote connection	Uzak bağlantı
 Remote agent protocol	Uzak ajan protokolü
@@ -4930,3 +4941,11 @@ Keystroke display is off	Tuş gösterimi kapalı
 Keystroke display is on	Tuş gösterimi açık
 Keystroke display: how long keys stay on screen (ms)	Tuş gösterimi: tuşların ekranda kalma süresi (ms)
 Keystroke display: shortcuts (key combinations and keys like Esc and Enter) or all (every key; a terminal and hidden inputs still only show shortcuts or nothing)	Tuş gösterimi: shortcuts (tuş kombinasyonları ve Esc, Enter gibi tuşlar) veya all (her tuş; terminalde yalnızca kısayollar, gizli girişlerde hiçbir şey gösterilmez)
+Update to {}	{} sürümüne güncelle
+Install Codeyard {} and restart now.	Codeyard {} sürümünü kur ve şimdi yeniden başlat.
+Codeyard {} release notes	Codeyard {} sürüm notları
+View: Editor Font Zoom In	Görünüm: Düzenleyici Yazı Boyutunu Büyüt
+View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
+View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
+Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)
+The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	Tıklayınca imleç ekleyen tuş: alt (Cmd/Ctrl-tıklama tanıma gider) veya ctrlCmd (Alt-tıklama tanıma gider)

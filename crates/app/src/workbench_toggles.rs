@@ -68,8 +68,11 @@ impl Workbench {
         cx.refresh_windows();
     }
 
-    pub(super) fn show_release_notes(&mut self, _: &ShowReleaseNotes, _: &mut Window, cx: &mut Context<Self>) {
-        cx.open_url(&release_notes_url());
+    /// The notes compiled into this build in a popup; the release page when the build has none.
+    pub(super) fn show_release_notes(&mut self, _: &ShowReleaseNotes, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_release_notes_dialog(window, cx) {
+            cx.open_url(&release_notes_url());
+        }
     }
 
     pub(super) fn report_issue(&mut self, _: &ReportIssue, _: &mut Window, cx: &mut Context<Self>) {

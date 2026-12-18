@@ -196,6 +196,44 @@ pub fn is_foldable_with(buffer: &Buffer, line: usize, tab: usize, lsp: &[(usize,
     (line + 1..buffer.len_lines()).find_map(|l| indent_of(&buffer.line(l), tab)).is_some_and(|i| i > base)
 }
 
+/// Marker kind of a line: `#region` / `// region` / `-- region` / `;; region` (and the `end` forms), optionally followed by a title.
+fn region_marker(text: &str) -> Option<bool> {
+    let rest = ["//", "#", "--", ";;"].iter().find_map(|p| text.trim_start().strip_prefix(p))?.trim_start();
+    let (word, tail) = rest.split_at(rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len()));
+    let boundary = tail.chars().next().is_none_or(char::is_whitespace);
+    match word {
+        "region" if boundary => Some(true),
+        "endregion" if boundary => Some(false),
+        _ => None,
+    }
+}
+
+/// Foldable marker regions of a document: (line of the start marker, line of its end marker), sorted by start. An end marker
+/// without a start, and a start without an end, are ignored.
+pub fn region_folds(lines: impl Iterator<Item = impl AsRef<str>>) -> Vec<(usize, usize)> {
+    let mut open: Vec<usize> = Vec::new();
+    let mut out = Vec::new();
+    for (line, text) in lines.enumerate() {
+        match region_marker(text.as_ref()) {
+            Some(true) => open.push(line),
+            Some(false) => out.extend(open.pop().map(|start| (start, line))),
+            None => {}
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// `region_folds` of a buffer.
+pub fn buffer_region_folds(buffer: &Buffer) -> Vec<(usize, usize)> {
+    rope_region_folds(buffer.rope())
+}
+
+/// `region_folds` of a rope (so a copy of it can be scanned off the main thread).
+pub fn rope_region_folds(rope: &buffer::Rope) -> Vec<(usize, usize)> {
+    region_folds(rope.lines().map(|l| l.as_str().map_or_else(|| std::borrow::Cow::Owned(l.to_string()), std::borrow::Cow::Borrowed)))
+}
+
 /// Indent of a line (without splitting; `None` if blank).
 pub fn line_indent_of(buffer: &Buffer, line: usize, tab: usize) -> Option<usize> {
     line_indent(buffer, line, tab)
@@ -296,6 +334,97 @@ pub fn hidden_ranges_with(buffer: &Buffer, headers: &[usize], tab: usize, lsp: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn regions(text: &str) -> Vec<(usize, usize)> {
+        region_folds(text.lines())
+    }
+
+    #[test]
+    fn markers_pair_up_with_nesting_in_every_comment_style() {
+        assert_eq!(
+            regions(
+                "#region a
+x
+#endregion"
+            ),
+            [(0, 2)]
+        );
+        assert_eq!(
+            regions(
+                "// region a
+  // region b
+x
+  // endregion
+// endregion"
+            ),
+            [(0, 4), (1, 3)]
+        );
+        assert_eq!(
+            regions(
+                "# region
+# endregion"
+            ),
+            [(0, 1)]
+        );
+        assert_eq!(
+            regions(
+                "-- region x
+-- endregion x"
+            ),
+            [(0, 1)]
+        );
+        assert_eq!(
+            regions(
+                ";; region
+;; endregion"
+            ),
+            [(0, 1)]
+        );
+        assert_eq!(
+            regions(
+                "//region
+//endregion"
+            ),
+            [(0, 1)]
+        );
+    }
+
+    #[test]
+    fn unbalanced_and_lookalike_markers_are_ignored() {
+        assert_eq!(
+            regions(
+                "// endregion
+// region a
+x"
+            ),
+            Vec::<(usize, usize)>::new()
+        );
+        assert_eq!(
+            regions(
+                "// region a
+// region b
+x
+// endregion"
+            ),
+            [(1, 3)]
+        );
+        assert_eq!(
+            regions(
+                "// regional
+// endregions
+let region = 1;
+/* region */"
+            ),
+            Vec::<(usize, usize)>::new()
+        );
+        assert_eq!(
+            regions(
+                "// bölge region
+// endregion"
+            ),
+            Vec::<(usize, usize)>::new()
+        );
+    }
 
     #[test]
     fn wraps_at_spaces_then_hard() {

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-18
+
+### Added
+
+- An "Update to X" button in the status bar installs the new version and restarts with one click.
+- Editor: Increment/Decrement Number by 1, 0.1 or 10 changes the number at each cursor.
+- Editor: Remove Brackets deletes the pair of brackets `()`, `[]` or `{}` around the cursor.
+- Folding: Toggle Fold, Fold All Except Selected, and `#region` / `#endregion` markers with Fold All Regions.
+- View: Editor Font Zoom In, Out and Reset change the editor text size for the current window; `editor.mouseWheelZoom`
+  zooms with Cmd/Ctrl + mouse wheel.
+- `editor.multiCursorModifier` chooses which key (`alt` or `ctrlCmd`) adds a cursor when you click.
+- The find bar remembers your last 30 searches; Up and Down step through them.
+- `workbench.editor.limit.enabled` and `workbench.editor.limit.value` cap how many tabs an editor group keeps open.
+- Close to the Left in the tab menu, and `workbench.editor.highlightModifiedTabs` marks tabs with unsaved changes.
+
+### Changed
+
+- About opens as a popup with a Close button instead of a tab. Help: Release Notes opens the release notes popup.
+- Less idle redraw work, less startup work and fewer terminal output copies (already in 0.19.1, noted here because it had no entry).
+
 ## [0.19.1] - 2026-12-17
 
 ### Changed
@@ -2552,6 +2572,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/doancan/codeyard/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/doancan/codeyard/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/doancan/codeyard/compare/v0.17.0...v0.18.0

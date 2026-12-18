@@ -299,6 +299,7 @@ impl Render for Workbench {
         crate::a11y_controls::Controls::clear(cx, me);
         let all = open_all_windows(cx);
         crate::a11y_controls::Controls::retain(cx, &all);
+        crate::editor_zoom::retain(cx, &all);
         self.step_panel_anim(window);
         self.sync_agent_project(cx);
         self.reveal_active_terminal_tab();
@@ -350,7 +351,6 @@ impl Render for Workbench {
                 .into_any_element(),
             (_, None) if self.tabs.page_active && self.tabs.page.is_some() => match self.tabs.page.clone().unwrap() {
                 Page::Welcome => self.welcome_view(&p, cx),
-                Page::About(view) => view.into_any_element(),
                 Page::Containers => self.container_dashboard_view(&p, cx),
                 Page::Extension => self.extension_page(&p, cx),
                 Page::ExtensionInspector => self.extension_inspector(&p, cx),

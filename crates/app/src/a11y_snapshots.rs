@@ -145,7 +145,6 @@ pub enum FocusSnap {
     ScmChanges,
     /// The repository list of Source Control (the selected repository is the focused option).
     ScmRepos,
-    AboutCopy,
     ExtSearch,
 }
 
@@ -176,13 +175,6 @@ pub struct DialogField {
 pub struct TabSnap {
     pub name: String,
     pub dirty: bool,
-}
-
-/// The About tab and its visible contents.
-#[derive(Clone, PartialEq, Debug)]
-pub struct AboutSnap {
-    pub active: bool,
-    pub details: Vec<(String, String)>,
 }
 
 /// The notice shown in the status bar; errors interrupt the screen reader, info waits its turn.

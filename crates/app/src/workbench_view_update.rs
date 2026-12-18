@@ -277,6 +277,20 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                 )
                 .into_any_element()
         }
+        Body::Details(rows) => div()
+            .flex()
+            .flex_col()
+            .gap(px(if native { 6. } else { theme::SPACE[3] }))
+            .text_size(px(body_size))
+            .line_height(px(body_line))
+            .children(rows.iter().map(|(label, value)| {
+                div()
+                    .flex()
+                    .gap(px(theme::SPACE[5]))
+                    .child(div().w(px(if native { 150. } else { 180. })).flex_none().text_color(c(p.text_muted)).child(label.clone()))
+                    .child(div().min_w_0().child(value.clone()))
+            }))
+            .into_any_element(),
         Body::Progress { fraction, caption } => div()
             .flex()
             .flex_col()

@@ -487,6 +487,7 @@ pub(super) enum MenuCmd {
     Reveal,
     CloseTab,
     CloseOthers,
+    CloseLeft,
     CloseRight,
     CloseSaved,
     TogglePin,

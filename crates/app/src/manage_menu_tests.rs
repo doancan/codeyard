@@ -53,9 +53,10 @@ fn selecting_about_runs_the_command_and_closes_the_menu(cx: &mut TestAppContext)
     wb.update_in(cx, |wb, _, cx| wb.select_menu_for_test("About Codeyard", cx));
     cx.run_until_parked();
     assert!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)).is_none(), "the menu closes");
-    assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("about", true)));
+    assert!(wb.read_with(cx, |wb, _| wb.page_for_test()).is_none(), "About is a popup, not a tab");
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.update_dialog_for_test(cx)).map(|d| d.title).as_deref(), Some("About Codeyard"));
     cx.simulate_keystrokes("escape");
-    assert!(wb.read_with(cx, |wb, _| wb.page_for_test()).is_none());
+    assert!(wb.read_with(cx, |wb, cx| wb.update_dialog_for_test(cx)).is_none());
 }
 
 #[gpui::test]

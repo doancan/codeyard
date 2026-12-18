@@ -317,7 +317,7 @@ fn an_available_release_shows_its_notes_and_the_four_choices(cx: &mut TestAppCon
     assert_eq!((d.title.as_str(), d.subtitle.as_deref()), ("Codeyard 0.2.0 is available", Some("You have 0.1.0")));
     assert_eq!(d.buttons, ["Skip This Version", "Release Page", "Later", "Install and Restart"]);
     assert_eq!(d.primary.as_deref(), Some("Install and Restart"));
-    assert_eq!(wb.read_with(cx, |wb, _| wb.update_status_for_test()), Some(("Update 0.2.0".into(), "Codeyard 0.2.0 is available. Click for details.".into())));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.update_status_for_test()), Some(("Update to 0.2.0".into(), "Install Codeyard 0.2.0 and restart now.".into())));
 }
 
 #[gpui::test]
@@ -609,7 +609,7 @@ fn the_startup_timers_check_daily_after_fifteen_seconds_and_not_before(cx: &mut 
 }
 
 #[gpui::test]
-fn a_found_release_in_the_background_shows_only_the_badge_and_no_notice_or_dialog(cx: &mut TestAppContext) {
+fn a_found_release_in_the_background_shows_the_button_and_badge_but_no_notice_or_dialog(cx: &mut TestAppContext) {
     let (wb, cx, fake) = rig(cx);
     let background = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, fake: &Fake, version: &str| {
         let calls = fake.count("check");
@@ -622,7 +622,9 @@ fn a_found_release_in_the_background_shows_only_the_badge_and_no_notice_or_dialo
     background(&wb, cx, &fake, "0.2.0");
     assert_eq!(notice(&wb, cx), Some((false, "something else".into())), "the status bar says nothing about the update");
     assert!(dialog(&wb, cx).is_none(), "a background check never takes over the window");
-    assert!(wb.read_with(cx, |wb, _| wb.update_status_for_test()).is_some(), "the gear badge is what tells");
+    assert!(wb.read_with(cx, |wb, _| wb.update_status_for_test()).is_some(), "the button and the gear badge are what tells");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sb-update").is_some(), "the status bar button is drawn");
     // A newer version is found the same way.
     wb.update(cx, |wb, _| wb.reset_update_for_test());
     background(&wb, cx, &fake, "0.3.0");
@@ -1077,9 +1079,8 @@ fn the_accessibility_tree_has_a_modal_dialog_with_progress_and_buttons(cx: &mut 
     let labels: Vec<_> = kids.iter().filter(|n| n.role() == Role::Button).filter_map(|n| n.label()).collect();
     assert_eq!(labels, ["Cancel", "Hide"]);
     assert_eq!(state.focus().map(|n| n.role()), Some(Role::Button), "the focused button is the focus of the tree");
-    // The gear button names the update (its badge says it to the eye); the status bar does not carry it.
+    // The gear button names the update (its badge says it to the eye).
     assert_eq!(snapshot.chrome.manage, "Manage: Downloading Codeyard 0.2.0. Click for details.");
-    assert!(!snapshot.status.iter().any(|s| s.contains("Downloading")), "{:?}", snapshot.status);
     press(&wb, cx, "Cancel");
 }
 
@@ -1414,7 +1415,7 @@ fn the_reasons_failures_and_notes_line_are_turkish_too(cx: &mut TestAppContext) 
     wait_state(&wb, cx, "available 0.2.0");
     let d = dialog(&wb, cx).unwrap();
     assert!(d.text.contains("/Applications içinde kendini değiştiremez"), "{}", d.text);
-    assert_eq!(wb.read_with(cx, |wb, _| wb.update_status_for_test()).unwrap().0, "Güncelleme 0.2.0");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.update_status_for_test()).unwrap().0, "0.2.0 sürümüne güncelle");
     let (_, last) = wb.read_with(cx, |wb, _| wb.update_notes_for_test());
     assert_eq!(last, "Sürüm notları daha uzun: devamını GitHub'da okuyun.");
     press(&wb, cx, "Sonra");
@@ -2025,7 +2026,7 @@ fn a_profile_that_never_ran_before_or_ran_a_newer_version_shows_nothing(cx: &mut
 }
 
 #[gpui::test]
-fn the_update_lives_on_the_gear_button_and_not_in_the_status_bar(cx: &mut TestAppContext) {
+fn the_update_shows_on_the_gear_button_and_in_the_status_bar(cx: &mut TestAppContext) {
     let (wb, cx, fake) = rig(cx);
     assert!(cx.debug_bounds("act-manage-badge").is_none(), "no update, no badge");
     let quiet = wb.read_with(cx, |wb, _| wb.manage_menu_labels_for_test());
@@ -2034,9 +2035,9 @@ fn the_update_lives_on_the_gear_button_and_not_in_the_status_bar(cx: &mut TestAp
     press(&wb, cx, "Later");
     cx.run_until_parked();
     assert!(cx.debug_bounds("act-manage-badge").is_some(), "the gear carries a badge while an update is on offer");
-    assert!(cx.debug_bounds("sb-update").is_none(), "the status bar does not");
+    assert!(cx.debug_bounds("sb-update").is_some(), "and the status bar carries the button");
     let labels = wb.read_with(cx, |wb, _| wb.manage_menu_labels_for_test());
-    assert_eq!(labels.first().map(String::as_str), Some("Update 0.2.0…"), "{labels:?}");
+    assert_eq!(labels.first().map(String::as_str), Some("Update to 0.2.0…"), "{labels:?}");
     assert!(!labels.iter().any(|l| l == "Check for Updates…"), "{labels:?}");
 }
 
@@ -2086,4 +2087,214 @@ fn one_click_on_install_and_restart_ends_in_the_restart(cx: &mut TestAppContext)
     cx.simulate_click(at, gpui::Modifiers::none());
     wait_ticking(cx, "the restart", |_| fake.count("quit") == 1);
     assert_eq!(fake.count("relaunch"), 1);
+}
+
+// --- The status bar button ---
+
+/// A release found in the background: the button is there, no dialog is.
+fn found_in_background(wb: &Entity<Workbench>, cx: &mut VisualTestContext, fake: &Fake, version: &str) {
+    fake.check_returns(Ok(Some(release(version))));
+    wb.update_in(cx, |wb, window, cx| wb.background_check_for_test(window, cx));
+    wait_state(wb, cx, &format!("available {version}"));
+    cx.run_until_parked();
+}
+
+fn click_update_button(cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds("sb-update").expect("the update button is drawn").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+}
+
+fn status_label(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    wb.read_with(cx, |wb, _| wb.update_status_for_test()).map(|s| s.0)
+}
+
+#[gpui::test]
+fn one_click_on_the_status_bar_button_updates_and_restarts_without_a_dialog(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    assert_eq!(status_label(&wb, cx).as_deref(), Some("Update to 0.2.0"));
+    fake.download_does(Download::Done);
+    fake.install_returns(Ok(mac_plan()));
+    click_update_button(cx);
+    assert!(dialog(&wb, cx).is_none(), "no dialog in between");
+    wait_ticking(cx, "the restart", |_| fake.count("quit") == 1);
+    assert_eq!((fake.count("download"), fake.count("install mac"), fake.count("relaunch")), (1, 1, 1));
+    assert!(dialog(&wb, cx).is_none());
+}
+
+#[gpui::test]
+fn enter_on_the_focused_status_bar_button_starts_the_update_once_and_opens_no_dialog(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::UntilCancelled);
+    wb.update_in(cx, |wb, window, _| wb.focus_update_button_for_test(window));
+    // A real press is a key-down and a key-up; gpui turns the key-up into the click.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
+    wait_ticking(cx, "the download", |_| fake.count("download") == 1);
+    cx.run_until_parked();
+    assert!(dialog(&wb, cx).is_none(), "one activation is one action: the key-up click must not open the dialog");
+    assert_eq!(fake.count("download"), 1);
+}
+
+#[gpui::test]
+fn the_button_shows_the_progress_and_a_click_on_it_while_downloading_opens_the_dialog(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::UntilCancelled);
+    click_update_button(cx);
+    wait_ticking(cx, "progress", |cx| status_label(&wb, cx).is_some_and(|l| l.starts_with("Updating… ") && l.ends_with('%')));
+    assert!(dialog(&wb, cx).is_none());
+    cx.run_until_parked();
+    click_update_button(cx);
+    let d = dialog(&wb, cx).expect("the details dialog opens");
+    assert_eq!(d.title, "Downloading Codeyard 0.2.0");
+    assert!(d.buttons.iter().any(|b| b == "Cancel"), "{:?}", d.buttons);
+    press(&wb, cx, "Cancel");
+    wait_state(&wb, cx, "available 0.2.0");
+    press(&wb, cx, "Later");
+    assert_eq!(fake.count("quit"), 0, "a cancelled update never restarts");
+}
+
+#[gpui::test]
+fn a_failed_one_click_update_reads_update_failed_and_a_click_opens_the_failure(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::Fail(network()));
+    click_update_button(cx);
+    wait_ticking(cx, "the failure", |cx| status_label(&wb, cx).as_deref() == Some("Update failed"));
+    assert!(dialog(&wb, cx).is_none());
+    cx.run_until_parked();
+    click_update_button(cx);
+    let d = dialog(&wb, cx).expect("the failure dialog opens");
+    assert_eq!(d.title, "Couldn't download the update");
+    assert!(d.buttons.iter().any(|b| b == "Try Again"), "{:?}", d.buttons);
+}
+
+#[gpui::test]
+fn a_copy_that_cannot_update_itself_opens_the_dialog_with_the_download_page(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    *fake.kind.lock().unwrap() = InstallKind::Manual(ManualReason::NotInstalled);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.update_status_for_test()).map(|s| s.1).as_deref(), Some("Codeyard 0.2.0 is available. Click for details."));
+    click_update_button(cx);
+    let d = dialog(&wb, cx).expect("the dialog opens");
+    assert_eq!(d.primary.as_deref(), Some("Download Page"));
+    assert_eq!(fake.count("download"), 0, "nothing is downloaded");
+}
+
+#[gpui::test]
+fn a_skipped_version_shows_no_button(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    offered(&wb, cx, &fake, "0.2.0");
+    press(&wb, cx, "Skip This Version");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sb-update").is_none());
+    wb.update(cx, |wb, _| wb.reset_update_for_test());
+    fake.check_returns(Ok(Some(release("0.2.0"))));
+    wb.update_in(cx, |wb, window, cx| wb.background_check_for_test(window, cx));
+    wait_ticking(cx, "the check ran", |_| fake.count("check") == 2);
+    cx.run_until_parked();
+    assert_eq!(state(&wb, cx), "idle");
+    assert!(cx.debug_bounds("sb-update").is_none());
+}
+
+#[gpui::test]
+fn the_button_is_a_labelled_accessible_button_that_enter_presses(cx: &mut TestAppContext) {
+    use accesskit::Role;
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    let snapshot = wb.update_in(cx, |wb, window, cx| wb.a11y_snapshot(window, cx));
+    let named = snapshot.to_tree().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Update to 0.2.0")));
+    assert!(named, "a button named after the update");
+    fake.download_does(Download::Done);
+    fake.install_returns(Ok(mac_plan()));
+    cx.update(|window, cx| wb.read(cx).focus_update_button_for_test(window));
+    // A real press is a key-down and a key-up; gpui turns the key-up into the click.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
+    wait_ticking(cx, "the restart", |_| fake.count("quit") == 1);
+}
+
+// --- About and Release Notes as popups ---
+
+#[gpui::test]
+fn about_is_a_popup_that_escape_closes_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let dir = project("about-focus");
+    let (wb, cx, _fake) = rig(cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    cx.simulate_input("a");
+    run_command(&wb, cx, "Help: About Codeyard");
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.page_for_test()).is_none(), "no tab, no page");
+    let d = dialog(&wb, cx).expect("a popup");
+    assert_eq!((d.title.as_str(), d.buttons.as_slice(), d.primary.as_deref()), ("About Codeyard", ["Close".to_string()].as_slice(), Some("Close")));
+    for needle in [env!("CARGO_PKG_VERSION"), "Platform", "Client protocol"] {
+        assert!(d.text.contains(needle), "{needle} in {}", d.text);
+    }
+    assert!(!d.text.contains("Remote agent protocol"), "no remote agent while local");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(dialog(&wb, cx).is_none());
+    cx.simulate_input("b");
+    let text = wb.read_with(cx, |wb, cx| wb.active_editor_entity().map(|e| e.read(cx).text()));
+    assert_eq!(text.as_deref(), Some("abfn main() {}\n"), "typing goes to the editor again");
+    // The Close button does the same.
+    run_command(&wb, cx, "Help: About Codeyard");
+    press(&wb, cx, "Close");
+    assert!(dialog(&wb, cx).is_none());
+}
+
+#[gpui::test]
+fn about_does_not_clear_an_update_failure_the_button_still_shows(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::Fail(network()));
+    click_update_button(cx);
+    wait_ticking(cx, "the failure", |cx| status_label(&wb, cx).as_deref() == Some("Update failed"));
+    run_command(&wb, cx, "Help: About Codeyard");
+    press(&wb, cx, "Close");
+    assert_eq!(status_label(&wb, cx).as_deref(), Some("Update failed"));
+}
+
+#[gpui::test]
+fn closing_the_release_notes_does_not_clear_an_update_failure_the_button_still_shows(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::Fail(network()));
+    click_update_button(cx);
+    wait_ticking(cx, "the failure", |cx| status_label(&wb, cx).as_deref() == Some("Update failed"));
+    run_command(&wb, cx, "Help: Release Notes");
+    cx.run_until_parked();
+    press(&wb, cx, "Close");
+    assert_eq!(status_label(&wb, cx).as_deref(), Some("Update failed"));
+}
+
+#[gpui::test]
+fn release_notes_open_the_whats_new_popup_of_the_running_version(cx: &mut TestAppContext) {
+    let (wb, cx, _fake) = rig(cx);
+    run_command(&wb, cx, "Help: Release Notes");
+    cx.run_until_parked();
+    let d = dialog(&wb, cx).expect("the notes open in a popup");
+    assert_eq!((d.title.as_str(), d.subtitle.as_deref()), ("Codeyard 0.1.0 release notes", None));
+    assert!(d.text.contains("Features"), "{}", d.text);
+    assert_eq!((d.buttons.as_slice(), d.primary.as_deref()), (["Release Page".to_string(), "Close".to_string()].as_slice(), Some("Close")));
+    assert!(cx.opened_url().is_none(), "nothing is opened in the browser");
+    press(&wb, cx, "Release Page");
+    assert_eq!(cx.opened_url().as_deref(), Some(format!("{}/releases/tag/v0.1.0", env!("CARGO_PKG_REPOSITORY")).as_str()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(dialog(&wb, cx).is_none());
+}
+
+#[gpui::test]
+fn release_notes_do_not_replace_the_notes_of_an_offered_update(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    run_command(&wb, cx, "Help: Release Notes");
+    press(&wb, cx, "Close");
+    wb.update_in(cx, |wb, window, cx| wb.open_update_dialog_for_test(window, cx));
+    let d = dialog(&wb, cx).unwrap();
+    assert_eq!(d.title, "Codeyard 0.2.0 is available");
+    assert!(d.text.contains("Faster start"), "the offer's own notes: {}", d.text);
 }

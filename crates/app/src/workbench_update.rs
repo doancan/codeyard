@@ -6,8 +6,10 @@
 //! - `update.check` = `ask` and `manual` never contact the network by themselves; only `daily` does: one successful check in
 //!   24 hours, and after failed ones (offline) a retry every few hours, at most three failures a day.
 //! - A check the user asked for shows its errors; a background check logs them to stderr and stays quiet.
-//! - A background check that finds a release shows a badge on the gear button, never a notice, a status bar item or a dialog.
-//! - Skipping a version silences those two for it; a manual check still offers it.
+//! - A background check that finds a release shows the status bar button (and a badge on the gear button), never a notice or a
+//!   dialog. One click on the button installs and restarts without a dialog when this build can update itself; otherwise, and
+//!   while the update runs or has failed, it opens the dialog.
+//! - Skipping a version silences the button for it; a manual check still offers it.
 //! - A list that offers a version lower than the highest ever offered here is a replay: logged, not offered.
 //! - Quitting during a download cancels it and removes its files; quitting (or closing a window) while ANY window is swapping
 //!   the app in asks first or waits, so the result of the swap always has a window to land in.
@@ -26,8 +28,11 @@ pub(crate) use crate::update_backend::UpdateBackend;
 use crate::update_install::{InstallKind, InstallPlan, ManualReason};
 use crate::update_restart;
 
+#[path = "workbench_update_info.rs"]
+mod info;
 #[path = "workbench_update_report.rs"]
 mod report;
+use info::{about_rows, progress_fraction};
 
 /// Keys in the state database (machine-written values stay out of `settings.jsonc`).
 const LAST_CHECK: &str = "update.last_check";
@@ -142,6 +147,8 @@ pub(super) enum Dialog {
     Ask,
     /// The first start after an update: what the new version brings.
     WhatsNew,
+    /// Help: About Codeyard.
+    About,
     Update,
 }
 
@@ -229,6 +236,8 @@ pub(super) enum Body {
         caption: SharedString,
     },
     Working(SharedString),
+    /// Label and value rows.
+    Details(Vec<(SharedString, SharedString)>),
     Failure {
         lead: SharedString,
         detail: SharedString,
@@ -269,6 +278,7 @@ impl DialogModel {
             Body::Paragraphs(lines) => parts.extend(lines.iter().map(|l| l.to_string())),
             Body::Progress { caption, .. } => parts.push(caption.to_string()),
             Body::Working(text) => parts.push(text.to_string()),
+            Body::Details(rows) => parts.extend(rows.iter().map(|(label, value)| format!("{label}: {value}"))),
             Body::Failure { lead, detail } => parts.extend([lead.to_string(), detail.to_string()]),
         }
         parts.join("\n")
@@ -459,10 +469,6 @@ pub(super) fn window_is_open<T: 'static>(handle: gpui::WindowHandle<T>, cx: &App
     cx.windows().iter().any(|w| w.window_id() == handle.window_id())
 }
 
-fn progress_fraction(p: &Progress) -> Option<f32> {
-    p.total.filter(|t| *t > 0).map(|t| (p.done as f64 / t as f64).clamp(0., 1.) as f32)
-}
-
 impl Workbench {
     /// What the dialog shows for the current state, or `None` while it is closed.
     pub(super) fn dialog_model(&self, cx: &App) -> Option<DialogModel> {
@@ -482,10 +488,23 @@ impl Workbench {
             (Dialog::WhatsNew, _) => Some(DialogModel {
                 icon: "check",
                 tone: Tone::Success,
-                title: tf("Codeyard {} is ready", &[&version]).into(),
+                title: match &self.update.previous {
+                    Some(_) => tf("Codeyard {} is ready", &[&version]),
+                    None => tf("Codeyard {} release notes", &[&version]),
+                }
+                .into(),
                 subtitle: self.update.previous.as_ref().map(|v| tf("Updated from {}", &[v]).into()),
                 body: Body::Notes { note: None, text: self.update.notes_text.clone().into() },
                 buttons: vec![start_button(A::ReleasePage, t("Release Page")), button(A::Close, t("Close"), true)],
+                escape: A::Close,
+            }),
+            (Dialog::About, _) => Some(DialogModel {
+                icon: "info",
+                tone: Tone::Accent,
+                title: t("About Codeyard").into(),
+                subtitle: None,
+                body: Body::Details(about_rows(self.connected_remote())),
+                buttons: vec![button(A::Close, t("Close"), true)],
                 escape: A::Close,
             }),
             (Dialog::Update, UpdateState::Idle) => None,
@@ -508,7 +527,7 @@ impl Workbench {
                 escape: A::Close,
             }),
             (Dialog::Update, UpdateState::Available(release)) => {
-                let can_install = !matches!(self.update.kind, InstallKind::Manual(_)) && release.asset.is_some();
+                let can_install = self.can_install(release);
                 let note = match (&self.update.kind, release.asset.is_some()) {
                     (InstallKind::Manual(reason), _) => Some(manual_note(reason).into()),
                     (_, false) => Some(t("This release has no installer for this system. Download it from the release page.").into()),
@@ -607,38 +626,29 @@ impl Workbench {
         }
     }
 
-    /// What the gear button shows while an update is on offer, on its way or waiting for a restart: a badge in this tone,
-    /// this text as its tooltip, and a first entry in the Manage menu.
-    pub(super) fn update_status_item(&self) -> Option<StatusItem> {
-        let version = self.update.state.version()?.to_string();
-        let (icon, tone, label, tip) = match &self.update.state {
-            UpdateState::Available(_) => {
-                ("arrow-down", Tone::Accent, tf("Update {}", &[&version]), tf("Codeyard {} is available. Click for details.", &[&version]))
-            }
-            UpdateState::Downloading { progress, .. } => {
-                let label = match progress_fraction(progress) {
-                    Some(f) => tf("Updating… {}%", &[&((f * 100.).floor() as u32)]),
-                    None => t("Updating…").to_string(),
-                };
-                ("loader", Tone::Accent, label, tf("Downloading Codeyard {}. Click for details.", &[&version]))
-            }
-            UpdateState::Installing { .. } => {
-                ("loader", Tone::Accent, t("Installing…").to_string(), tf("Installing Codeyard {}. Click for details.", &[&version]))
-            }
-            UpdateState::Ready { .. } => {
-                ("refresh-cw", Tone::Success, t("Restart to update").to_string(), tf("Codeyard {} is installed. Click for details.", &[&version]))
-            }
-            UpdateState::Error(_) => ("alert", Tone::Danger, t("Update failed").to_string(), t("The update failed. Click for details.").to_string()),
-            _ => return None,
-        };
-        Some(StatusItem { icon, tone, label: label.into(), tip: tip.into() })
-    }
-
     // --- Commands and buttons ---
 
     /// "Check for Updates…": works whatever `update.check` says.
     pub(super) fn check_for_updates(&mut self, _: &super::CheckForUpdates, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_check(true, window, cx);
+    }
+
+    /// The status bar button. A release this build can install is installed and restarted into with this one click; in any other
+    /// state (running, failed, waiting for the restart, or a build that cannot update itself) the dialog opens.
+    pub(super) fn click_update_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(other) = self.window_updating(window, cx) {
+            other
+                .update(cx, |wb, window, cx| {
+                    window.activate_window();
+                    wb.open_update_dialog(window, cx);
+                })
+                .ok();
+            return;
+        }
+        match &self.update.state {
+            UpdateState::Available(release) if self.can_install(release) => self.update_action(UpdateAction::Install, window, cx),
+            _ => self.open_update_dialog(window, cx),
+        }
     }
 
     pub(super) fn update_action(&mut self, action: UpdateAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -706,6 +716,11 @@ impl Workbench {
             self.update.return_focus = window.focused(cx);
         }
         self.update.dialog = Dialog::Update;
+        // The notes may have been replaced by the running version's (Help: Release Notes).
+        if let UpdateState::Available(release) = &self.update.state {
+            let (version, notes) = (release.version.clone(), release.notes.clone());
+            self.show_notes(&notes, &version);
+        }
         self.focus_update_primary(window, cx);
         cx.notify();
     }
@@ -718,14 +733,15 @@ impl Workbench {
                 let until = self.update.backend.now() + ASK_SNOOZE;
                 self.remember(ASK_SNOOZED_UNTIL, &unix_ms(until).to_string());
             }
-            Dialog::WhatsNew | Dialog::Update => {}
+            Dialog::WhatsNew | Dialog::About | Dialog::Update => {}
         }
+        let was = self.update.dialog;
         self.update.dialog = Dialog::Closed;
         // Hidden: nobody is watching, so nothing restarts the app unasked.
         self.update.restart_when_ready = false;
-        // What was only worth showing in the dialog is dropped with it. So is an error the user has read: its status item goes
+        // What was only worth showing in the dialog is dropped with it (the About and Release Notes popups show nothing of the update, so they keep it). So is an error the user has read: its status item goes
         // away, and a background check is no longer held back by it (the next one finds the release again).
-        if matches!(self.update.state, UpdateState::UpToDate | UpdateState::Error(_)) {
+        if !matches!(was, Dialog::About | Dialog::WhatsNew) && matches!(self.update.state, UpdateState::UpToDate | UpdateState::Error(_)) {
             self.update.state = UpdateState::Idle;
         }
         match self.update.return_focus.take() {
@@ -788,8 +804,7 @@ impl Workbench {
         }
         let from = from.to_string();
         self.remember(LAST_RUN, &current);
-        (self.update.notes, self.update.notes_text) = render_notes(&notes, &release_url(Some(current.as_str())));
-        self.update.notes_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.show_notes(&notes, &current);
         self.update.previous = Some(from);
         self.update.return_focus = window.focused(cx);
         self.update.dialog = Dialog::WhatsNew;
@@ -1002,8 +1017,7 @@ impl Workbench {
             return;
         }
         self.update.kind = self.update.backend.install_kind();
-        (self.update.notes, self.update.notes_text) = render_notes(&release.notes, &release_url(Some(version.as_str())));
-        self.update.notes_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.show_notes(&release.notes, &version);
         self.update.state = UpdateState::Available(release);
         cx.notify();
     }
@@ -1066,6 +1080,8 @@ impl Workbench {
             && matches!(self.update.state, UpdateState::Downloading { .. })
         {
             run.cancel.store(true, Ordering::Relaxed);
+            // Cancelled on purpose: nothing restarts the app when a later download ends.
+            self.update.restart_when_ready = false;
             cx.notify();
         }
     }
@@ -1095,8 +1111,9 @@ impl Workbench {
                 if plan == InstallPlan::WindowsInstaller {
                     // The setup program is running and closes this app itself; leave through the normal quit path first.
                     self.restart_now(window, cx);
-                } else if std::mem::take(&mut self.update.restart_when_ready) && self.update.dialog == Dialog::Update {
-                    // The user asked for "Install and Restart" and is still looking at the dialog: finish the job.
+                } else if std::mem::take(&mut self.update.restart_when_ready) {
+                    // The user asked for "Install and Restart" (the dialog's button or the status bar's) and has not hidden
+                    // the dialog since: finish the job.
                     self.restart_now(window, cx);
                 } else if self.update.dialog != Dialog::Update {
                     self.notify(NoticeSource::Update, Notice::Info(t("Update installed. Restart Codeyard to finish.").into()));
@@ -1439,14 +1456,6 @@ mod tests {
         let repository = env!("CARGO_PKG_REPOSITORY");
         assert_eq!(release_url(Some("0.2.0")), format!("{repository}/releases/tag/v0.2.0"));
         assert_eq!(release_url(None), format!("{repository}/releases/latest"));
-    }
-
-    #[test]
-    fn progress_is_a_fraction_only_when_the_total_is_known() {
-        assert_eq!(progress_fraction(&Progress { done: 5, total: Some(10) }), Some(0.5));
-        assert_eq!(progress_fraction(&Progress { done: 5, total: None }), None);
-        assert_eq!(progress_fraction(&Progress { done: 5, total: Some(0) }), None, "no division by zero");
-        assert_eq!(progress_fraction(&Progress { done: 12, total: Some(10) }), Some(1.), "a server that sends more than it said");
     }
 
     #[test]

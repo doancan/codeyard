@@ -38,11 +38,12 @@ impl EditorView {
             // In-flight requests belong to the old document; if the line count changed, the line-based data is stale.
             self.lsp_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if self.buffer.len_lines() != self.lsp_lines {
-                (self.inlays, self.lsp_folds) = Default::default();
+                (self.inlays, self.server_folds) = Default::default();
                 (self.lenses, self.sem) = Default::default();
                 self.display_key = None;
             }
         }
+        self.rebuild_folds_soon(cx);
         if !self.buffer.marks(LINK_MARKS).is_empty() {
             self.sync_linked_tag();
         }

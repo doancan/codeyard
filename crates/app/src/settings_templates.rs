@@ -57,6 +57,10 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "solid" stops the cursor from blinking (it also settles after ~5 s idle, which lets
   // the GPU release its frame buffers).
   "editor.cursorBlinking": "blink",
+  // Cmd/Ctrl + mouse wheel zooms the editor text (View: Editor Font Zoom In / Out / Reset do the same; a zoom is not saved).
+  "editor.mouseWheelZoom": false,
+  // "alt": Alt-click adds a cursor, Cmd/Ctrl-click goes to the definition. "ctrlCmd": the other way round.
+  "editor.multiCursorModifier": "alt",
   // Files without a language server suggest words from the file (after two letters).
   "editor.wordBasedSuggestions": true,
   // Vertical rulers at these columns, e.g. [80, 120].
@@ -98,6 +102,11 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // UI font for the whole window (the editor has its own "editor.fontFamily").
   // "workbench.fontFamily": "Inter",
   "workbench.editor.showTabs": true,
+  // A coloured line on the top edge of a tab with unsaved changes.
+  "workbench.editor.highlightModifiedTabs": false,
+  // Keep at most "value" tabs (1-100) in a group: opening another closes the least recently used saved, unpinned tab.
+  "workbench.editor.limit.enabled": false,
+  "workbench.editor.limit.value": 10,
   // Center the editor while one editor group is shown; the width of the column (400-3000 px).
   "workbench.editor.centeredLayout": false,
   "workbench.editor.centeredLayoutWidth": 900,
