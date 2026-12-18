@@ -705,6 +705,10 @@ mod tests {
     #[cfg(unix)]
     const FLOODING: &[u8] = b"flood\r\nflood";
 
+    /// How long a test waits for the shell of the flood to start before it fails instead of hanging.
+    #[cfg(unix)]
+    const FLOOD_START_LIMIT: Duration = Duration::from_secs(30);
+
     /// A test client's connection. Everything it gets is read through `reader`, its only reader: a second one would miss
     /// what the first had read ahead, and on a resume the session's backlog follows its `Hello` at once.
     #[cfg(unix)]
@@ -729,13 +733,15 @@ mod tests {
         /// Opens a terminal on the session that prints a bounded flood, and stops reading once the flood has begun: the
         /// socket buffers fill and the daemon's write blocks. `keep_for` is sent first when given.
         fn flood_and_stop_reading(&mut self, keep_for: Option<u64>) {
+            self.stream.set_read_timeout(Some(FLOOD_START_LIMIT)).unwrap();
             if let Some(secs) = keep_for {
                 proto::write_frame(&mut self.stream, &Frame { id: 0, body: Request::KeepFor { secs } }).unwrap();
             }
             let spawn = Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) };
             proto::write_frame(&mut self.stream, &Frame { id: 2, body: spawn }).unwrap();
             let pty = loop {
-                if let Response::PtySpawned { pty } = proto::read_frame::<Response>(&mut self.reader).unwrap().unwrap().body {
+                let frame = proto::read_frame::<Response>(&mut self.reader).expect("the session answers the spawn in time").expect("the connection stays open");
+                if let Response::PtySpawned { pty } = frame.body {
                     break pty;
                 }
             };
@@ -745,10 +751,12 @@ mod tests {
             // shell started.
             let mut output = Vec::new();
             while !output.windows(FLOODING.len()).any(|part| part == FLOODING) {
-                if let Response::PtyOutput { data, .. } = proto::read_frame::<Response>(&mut self.reader).unwrap().unwrap().body {
+                let frame = proto::read_frame::<Response>(&mut self.reader).expect("the shell prints its output in time").expect("the connection stays open");
+                if let Response::PtyOutput { data, .. } = frame.body {
                     output.extend(data);
                 }
             }
+            self.stream.set_read_timeout(None).unwrap();
             std::thread::sleep(Duration::from_millis(300));
         }
 
