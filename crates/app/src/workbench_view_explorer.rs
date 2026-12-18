@@ -824,7 +824,7 @@ impl Workbench {
             .iter()
             .enumerate()
             .map(|(ix, e)| {
-                let tip = format!("{}\n{} · {} · {}", e.subject, e.author, e.when, e.short);
+                let tip = format!("{}\n{}", e.subject, e.author_line());
                 div()
                     .id(("timeline", ix))
                     .relative()
@@ -835,7 +835,7 @@ impl Workbench {
                             accesskit::Role::ListItem,
                             e.subject.clone(),
                         )
-                        .description(format!("{} · {} · {}", e.author, e.when, e.short))
+                        .description(e.author_line())
                         .on_entity(cx.entity().downgrade(), move |this, w, cx| this.open_timeline_entry(ix, w, cx)),
                     ))
                     .w_full()
