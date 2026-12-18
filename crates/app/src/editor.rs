@@ -222,6 +222,8 @@ mod indent_glue;
 mod io_glue;
 #[path = "editor_lsp.rs"]
 mod lsp_glue;
+#[path = "editor_markdown.rs"]
+mod markdown_glue;
 #[path = "editor_marks.rs"]
 mod marks_glue;
 #[path = "editor_mouse.rs"]

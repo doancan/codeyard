@@ -220,6 +220,10 @@ pub struct Settings {
     pub auto_close_brackets: bool,
     /// Write the closing tag when `>` ends an opening tag, and complete a tag name after `</` (`editor.autoClosingTags`).
     pub auto_close_tags: bool,
+    /// Enter in a Markdown list item continues the list (`markdown.editor.listContinuation`; editor_markdown.rs).
+    pub markdown_list_continuation: bool,
+    /// Pasting a URL over selected Markdown text makes it a link (`markdown.editor.pasteUrlAsLink`; editor_markdown.rs).
+    pub markdown_paste_url_as_link: bool,
     /// Whether ports opened later over SSH are forwarded automatically.
     pub ports_auto_forward: bool,
     /// Local addresses forwarded ports listen on (`ports.localBind`: this computer only, or every interface).
@@ -442,6 +446,8 @@ impl Default for Settings {
             local_history_remote: crate::history::Remote::default(),
             auto_close_brackets: true,
             auto_close_tags: true,
+            markdown_list_continuation: true,
+            markdown_paste_url_as_link: true,
             format_on_save: false,
             format_on_save_mode: crate::save_format::FormatOnSaveMode::File,
             code_actions_on_save: Vec::new(),
@@ -858,6 +864,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.autoClosingTags") {
         s.auto_close_tags = v;
+    }
+    if let Some(v) = r.bool("markdown.editor.listContinuation") {
+        s.markdown_list_continuation = v;
+    }
+    if let Some(v) = r.bool("markdown.editor.pasteUrlAsLink") {
+        s.markdown_paste_url_as_link = v;
     }
     if let Some(v) = r.string("files.fallbackEncoding").and_then(|n| crate::encoding::Encoding::from_setting(&n)) {
         s.fallback_encoding = v;
@@ -1301,6 +1313,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "ports.rules",
         "editor.autoClosingBrackets",
         "editor.autoClosingTags",
+        "markdown.editor.listContinuation",
+        "markdown.editor.pasteUrlAsLink",
         "editor.formatOnSave",
         "editor.formatOnSaveMode",
         "editor.formatOnPaste",

@@ -172,6 +172,13 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `lsp.enabled` | `true` / `false` | `true` | Start language servers |
 
+## `markdown`
+
+| Setting | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `markdown.editor.listContinuation` | `true` / `false` | `true` | Enter in a Markdown list item starts the next item (an empty item ends the list) |
+| `markdown.editor.pasteUrlAsLink` | `true` / `false` | `true` | Pasting a URL over selected Markdown text makes it a link |
+
 ## `modules`
 
 | Setting | Values | Default | What it does |

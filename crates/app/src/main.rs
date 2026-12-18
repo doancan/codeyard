@@ -67,6 +67,9 @@ mod editor_decor;
 #[cfg(test)]
 mod editor_keystroke_tests;
 mod editor_layout;
+#[cfg(test)]
+mod editor_markdown_tests;
+mod editor_markdown_text;
 mod editor_overlay;
 #[cfg(test)]
 mod editor_text_commands_tests;
