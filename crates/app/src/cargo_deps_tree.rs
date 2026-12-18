@@ -31,16 +31,17 @@ fn edge(kind: Kind) -> &'static str {
     }
 }
 
-/// `cargo tree --offline -i <crate> -e <edge>`: who depends on the crate, up to the packages of the workspace. Offline so the
+/// `cargo tree --offline --color never -i <crate> -e <edge>` (never colour: `CARGO_TERM_COLOR=always` in the environment would put
+/// escape codes in the page): who depends on the crate, up to the packages of the workspace. Offline so the
 /// question never reaches for the network (or rewrites `Cargo.lock` from the index). `None` when `spec` is no crate name, so
 /// nothing a manifest says can reach the command line as an option.
 pub fn why_args(spec: &str, kind: Kind) -> Option<Vec<String>> {
-    valid_spec(spec).then(|| ["tree", "--offline", "-i", spec, "-e", edge(kind)].map(String::from).to_vec())
+    valid_spec(spec).then(|| ["tree", "--offline", "--color", "never", "-i", spec, "-e", edge(kind)].map(String::from).to_vec())
 }
 
 /// `cargo tree --offline -d`: the crates that appear in more than one version, each with its dependents.
 pub fn duplicates_args() -> Vec<String> {
-    ["tree", "--offline", "-d"].map(String::from).to_vec()
+    ["tree", "--offline", "--color", "never", "-d"].map(String::from).to_vec()
 }
 
 /// The `name@version` specifications Cargo lists when a name matches several packages ("the specification `rand` is
@@ -108,13 +109,13 @@ mod tests {
 
     #[test]
     fn the_command_line_is_cargo_tree_inverted_over_normal_edges() {
-        assert_eq!(why_args("serde_json", Kind::Normal).unwrap(), ["tree", "--offline", "-i", "serde_json", "-e", "normal"]);
-        assert_eq!(duplicates_args(), ["tree", "--offline", "-d"]);
+        assert_eq!(why_args("serde_json", Kind::Normal).unwrap(), ["tree", "--offline", "--color", "never", "-i", "serde_json", "-e", "normal"]);
+        assert_eq!(duplicates_args(), ["tree", "--offline", "--color", "never", "-d"]);
     }
 
     #[test]
     fn the_edge_kind_follows_the_dependency_table() {
-        let edge = |kind| why_args("tempfile", kind).unwrap()[5].clone();
+        let edge = |kind| why_args("tempfile", kind).unwrap()[7].clone();
         assert_eq!((edge(Kind::Normal), edge(Kind::Dev), edge(Kind::Build)), ("normal".into(), "dev".into(), "build".into()));
     }
 
@@ -122,7 +123,7 @@ mod tests {
     fn a_crate_in_two_versions_is_asked_by_each_version() {
         let failure = "error: There are multiple `rand` packages in your project, and the specification `rand` is ambiguous.\nPlease re-run this command with one of the following specifications:\n  rand@0.7.3\n  rand@0.8.5\n";
         assert_eq!(ambiguous_specs(failure), ["rand@0.7.3", "rand@0.8.5"]);
-        assert_eq!(why_args("rand@0.8.5", Kind::Normal).unwrap()[3], "rand@0.8.5");
+        assert_eq!(why_args("rand@0.8.5", Kind::Normal).unwrap()[5], "rand@0.8.5");
         assert!(ambiguous_specs("error: package ID specification `zzz` did not match any packages").is_empty());
         assert_eq!(why_args("rand@--git", Kind::Normal), None);
         assert_eq!(why_args("rand@", Kind::Normal), None);
