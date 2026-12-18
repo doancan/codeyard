@@ -248,7 +248,7 @@ Transpose Characters, Reverse Lines, Delete Duplicate Lines, "Search: Find TODO 
 (TODO, FIXME, HACK, XXX, BUG), "View: Switch Editor…" and "View: Toggle Zen Mode".
 
 **Change a number.** "Editor: Increment Number by 1 / by 0.1 / by 10" and the matching "Decrement" commands (palette; no
-default shortcut, bind them in `keybindings.json`) change the number under each cursor, or on each selected line, in one
+default shortcut, bind them in `keybindings.jsonc`) change the number under each cursor, or on each selected line, in one
 undo step. A number is an optional `-`, digits and optional `.digits`: decimals keep their digit count (`0.9` + 0.1 is
 `1.0`), leading zeros keep the width (`009` becomes `010`), hex (`0x1F`) and exponents (`1e5`) are left alone, and a line
 without a number is not edited.
