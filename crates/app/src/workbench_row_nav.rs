@@ -125,7 +125,7 @@ impl Workbench {
             .when(current, |d| d.bg(c(crate::ui::focused_selection(&p))))
             .child(row)
             .when(self.row_ring_shown(kind, ix, window, cx), |d| {
-                d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(c(p.focus_ring)))
+                d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(c(crate::ui::selected_row_ring(&p))))
             })
             .child(a11y::row_frame(kind, ix, cx))
             .on_mouse_down(

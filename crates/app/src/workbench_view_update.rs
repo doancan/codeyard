@@ -35,10 +35,10 @@ const BAR_H: f32 = 6.;
 /// The progress bar of the dialog's own window: thin, like the system's.
 const NATIVE_BAR_H: f32 = 5.;
 
-/// Accent of the update dialog and its buttons and bars: the theme's own on light backgrounds, the brand's mint green on dark ones
-/// (the same mark colour as the icon tile), with dark text on it. Returns (accent, text on accent).
+/// Accent of the update dialog and its buttons and bars: the theme's own, so the dialog looks like every other one of the theme.
+/// Returns (accent, text on accent).
 fn accent_pair(p: &Palette) -> (u32, u32) {
-    if ui::luminance_is_light(p.bg) { (p.accent, p.on_accent) } else { (super::welcome_glue::brand_colors(p).2, 0x0b1f1a) }
+    (p.accent, p.on_accent)
 }
 
 pub(super) fn tone_color(tone: Tone, p: &Palette) -> u32 {
@@ -352,10 +352,13 @@ fn update_footer(
     // A native button sits in a 2 px ring slot on every side (so the ring does not move anything), which makes the visible gap
     // twice that; the outer groups reach back over the slot so the buttons line up with the content.
     let (gap, pull) = if native { (0., -(RING_SLOT)) } else { (theme::SPACE[2], 0.) };
+    // Wraps below ~610 px (Turkish labels are longer): the buttons stay inside the card instead of running out of it.
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(gap))
+        .gap_y(px(theme::SPACE[2]))
         .child(div().flex().items_center().gap(px(gap)).ml(px(pull)).children(start))
         .child(div().flex_1())
         .child(div().flex().items_center().gap(px(gap)).mr(px(pull)).children(end))
@@ -419,6 +422,8 @@ const RING_SLOT: f32 = 4.;
 /// and no frame (the primary one is the accent colour and the default button of the window).
 fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &Palette, native: bool, ring: bool) -> gpui::Stateful<gpui::Div> {
     debug_assert!(ix < MAX_BUTTONS);
+    // The dialog's card (or window) is what the ring is drawn on.
+    let ring_color = ui::ring_on(p, &[p.bg, p.surface_raised]);
     let slot = div()
         .id(ElementId::Integer(ix as u64 + 1000))
         .p(px(2.))
@@ -426,7 +431,7 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
         .border_2()
         .border_color(gpui::transparent_black());
     let slot = match handle {
-        Some(h) if ring => slot.track_focus(h).focus(|s| s.border_color(c(p.focus_ring))),
+        Some(h) if ring => slot.track_focus(h).focus(|s| s.border_color(c(ring_color))),
         Some(h) => slot.track_focus(h),
         None => slot,
     };
@@ -480,7 +485,7 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
             .when(b.primary, |d| d.font_weight(gpui::FontWeight::MEDIUM))
             .when_some(bg, |d, bg| d.bg(c(bg)))
             .when(bg.is_none(), |d| d.hover(|d| d.bg(c(p.surface_hover))))
-            .when(bg.is_some(), |d| d.hover(|d| d.opacity(0.9)))
+            .when_some(bg, |d, bg| d.hover(move |d| d.bg(c(ui::hover_fill(bg, fg)))))
             .child(b.label.clone()),
     )
 }

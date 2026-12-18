@@ -19,6 +19,8 @@ struct InputModality {
 
 impl Global for InputModality {}
 
+pub use crate::ui_focus::{filled_button, focus_slot, hover_fill, ring_on, selected_row_ring};
+
 pub fn keyboard_focus(cx: &App) -> bool {
     cx.try_global::<InputModality>().is_some_and(|m| m.keyboard)
 }
@@ -80,10 +82,15 @@ pub fn ensure_contrast(color: u32, toward: u32, backgrounds: &[u32], min: f64) -
 /// Mix `tint` into the `base` background by at most `fraction`; if `text` would drop below 4.6 contrast on it,
 /// retry with the fraction halved (`base` in the worst case). A hover/selection fill must not hurt the text.
 pub fn tinted_bg(base: u32, tint: u32, fraction: f32, text: u32) -> u32 {
+    tinted_bg_for(base, tint, fraction, &[text])
+}
+
+/// `tinted_bg` for several text colours at once: every one of `texts` must keep 4.6 contrast on the result.
+pub fn tinted_bg_for(base: u32, tint: u32, fraction: f32, texts: &[u32]) -> u32 {
     let mut f = fraction;
     for _ in 0..5 {
         let c = mix(base, tint, f);
-        if theme::themes::contrast(text, c) >= 4.6 {
+        if texts.iter().all(|&text| theme::themes::contrast(text, c) >= 4.6) {
             return c;
         }
         f /= 2.;
@@ -91,9 +98,10 @@ pub fn tinted_bg(base: u32, tint: u32, fraction: f32, text: u32) -> u32 {
     base
 }
 
-/// Selection fill of the focused explorer row: a light accent over the selected background, just enough to keep text readable.
+/// Selection fill of the focused explorer row: a light accent over the selected background, just enough to keep both the text and the muted
+/// text (file names and the detail beside them) readable.
 pub fn focused_selection(p: &Palette) -> u32 {
-    tinted_bg(p.surface_active, p.accent, 0.18, p.text)
+    tinted_bg_for(p.surface_active, p.accent, 0.18, &[p.text, p.text_muted])
 }
 
 /// Normal border of an input box: between `border` and `border_input` (soft), but never below 3:1, the UI component contrast, against the

@@ -407,7 +407,7 @@ impl Workbench {
                     .rounded(px(theme::radius::SM))
                     .bg(c(p.accent))
                     .cursor_pointer()
-                    .hover(|d| d.opacity(0.9))
+                    .hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent))))
                     .child(icon("play", layout::ICON - 2., p.on_accent))
                     .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Start Debugging (F5)").into())).into())
                     .on_click(cx.listener(|this, _, w, cx| this.start_selected(w, cx))),

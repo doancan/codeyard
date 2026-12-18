@@ -1508,7 +1508,7 @@ pub fn button(
         .bg(c(bg))
         .text_color(c(fg))
         .cursor_pointer()
-        .hover(|d| d.opacity(0.9))
+        .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
         .child(label)
         .on_click(on_click)
 }

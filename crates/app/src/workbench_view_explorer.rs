@@ -370,7 +370,7 @@ impl Workbench {
                                 .bg(c(p.accent))
                                 .text_color(c(p.on_accent))
                                 .cursor_pointer()
-                                .hover(|d| d.opacity(0.9))
+                                .hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent))))
                                 .child(crate::i18n::t("Open Folder"))
                                 .on_click(cx.listener(|this, _, window, cx| this.open_folder(&OpenFolder, window, cx))),
                         )

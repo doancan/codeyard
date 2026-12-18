@@ -69,7 +69,7 @@ impl Workbench {
                     .text_color(c(fg))
                     .text_size(px(text::XS.0))
                     .cursor_pointer()
-                    .hover(|d| d.opacity(0.9))
+                    .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| this.run_notification_button(serial, index, window, cx)))
                     .into_any_element()
@@ -301,7 +301,7 @@ impl Workbench {
                     .text_color(c(fg))
                     .text_size(px(text::XS.0))
                     .cursor_pointer()
-                    .hover(|d| d.opacity(0.9))
+                    .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
                     .child(control(
                         Control::button(SURFACE, format!("action-{suffix}"), label.clone(), |_, _| {})
                             .focus(handle.clone())
