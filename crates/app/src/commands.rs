@@ -699,6 +699,8 @@ registry! {
     "editor.triggerSuggest" => ed::TriggerCompletion,
     "editor.acceptSuggestion" => ed::CompletionAccept,
     "editor.goToDefinition" => ed::GoToDefinition,
+    "editor.openDefinitionToSide" => ed::GoToDefinitionToSide,
+    "editor.goToMatchingTag" => ed::GoToMatchingTag,
     "editor.showHover" => ed::ShowHover,
     "editor.toggleComment" => ed::ToggleComment,
     "editor.outdent" => ed::Outdent,

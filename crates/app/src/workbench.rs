@@ -2450,6 +2450,13 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 }
                 return this.open_location(path.clone(), *line, *col, window, cx);
             }
+            EditorEvent::OpenLocationToSide { path, line, col } => {
+                if this.host_window_of(ed).is_some() {
+                    this.leave_editor_window();
+                    window.activate_window();
+                }
+                return this.open_location_to_side(path.clone(), *line, *col, window, cx);
+            }
             EditorEvent::Log(line) => {
                 this.log_output(line.chars().take(2000).collect());
                 cx.notify();

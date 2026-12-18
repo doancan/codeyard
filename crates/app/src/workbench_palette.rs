@@ -252,6 +252,8 @@ impl Workbench {
             Command::action("Editor: Fold All", editor::FoldAll),
             Command::action("Editor: Unfold All", editor::UnfoldAll),
             Command::action("Editor: Go to Definition", editor::GoToDefinition),
+            Command::action("Editor: Open Definition to the Side", editor::GoToDefinitionToSide),
+            Command::action("Editor: Go to Matching Tag", editor::GoToMatchingTag),
             Command::action("Editor: Rename Symbol", RenameSymbol),
             Command::action("Editor: Find All References", FindReferences),
             Command::action("Go: Symbol in File…", GoToSymbol),

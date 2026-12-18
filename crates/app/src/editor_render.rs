@@ -130,6 +130,8 @@ impl Render for EditorView {
                             .on_action(cx.on(Self::completion_accept))
                             .on_action(cx.on(Self::completion_dismiss))
                             .on_action(cx.on(Self::go_to_definition))
+                            .on_action(cx.on(Self::go_to_definition_to_side))
+                            .on_action(cx.on(Self::go_to_matching_tag))
                             .on_action(cx.on(Self::show_hover))
                             .on_action(cx.on(Self::toggle_comment))
                             .on_action(cx.on(Self::outdent))

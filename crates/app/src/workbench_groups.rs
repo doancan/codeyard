@@ -331,11 +331,7 @@ impl Workbench {
         let active = self.tab_editor().cloned();
         let key = match self.tabs.split(direction) {
             Ok(key) => key,
-            Err(_) => {
-                self.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("A window supports up to {} editor groups.", &[&MAX_GROUPS.to_string()]).into()));
-                cx.notify();
-                return;
-            }
+            Err(_) => return self.notify_group_limit(cx),
         };
         if let Some(ed) = active {
             self.tabs.editors.push(ed);
@@ -357,12 +353,27 @@ impl Workbench {
                 self.focus_group_key(key, window, cx);
                 self.open_file(path, window, cx);
             }
-            Err(_) => {
-                self.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("A window supports up to {} editor groups.", &[&MAX_GROUPS.to_string()]).into()));
-                cx.notify();
-            }
+            Err(_) => self.notify_group_limit(cx),
         }
     }
+
+    /// Go to definition to the side: the location opens in the group to the right of the focused one (made if there is none).
+    pub(super) fn open_location_to_side(&mut self, path: String, line: u32, col: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self.tabs.layout.neighbor(Direction::Right).and_then(|id| self.tabs.key(id));
+        match existing.map_or_else(|| self.tabs.split(Direction::Right), Ok) {
+            Ok(key) => {
+                self.focus_group_key(key, window, cx);
+                self.open_location(path, line, col, window, cx);
+            }
+            Err(_) => self.notify_group_limit(cx),
+        }
+    }
+
+    fn notify_group_limit(&mut self, cx: &mut Context<Self>) {
+        self.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("A window supports up to {} editor groups.", &[&MAX_GROUPS.to_string()]).into()));
+        cx.notify();
+    }
+
     pub(super) fn split_editor_left(&mut self, _: &SplitEditorLeft, window: &mut Window, cx: &mut Context<Self>) {
         self.split_direction(Direction::Left, window, cx);
     }

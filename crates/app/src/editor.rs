@@ -77,6 +77,8 @@ actions!(
         CompletionAccept,
         CompletionDismiss,
         GoToDefinition,
+        GoToDefinitionToSide,
+        GoToMatchingTag,
         ShowHover,
         ToggleComment,
         Outdent,
@@ -230,6 +232,8 @@ mod marks_glue;
 mod mouse_glue;
 #[path = "editor_moves.rs"]
 mod moves_glue;
+#[path = "editor_nav.rs"]
+mod nav_glue;
 #[path = "editor_popups.rs"]
 mod popups_glue;
 #[cfg(test)]
@@ -264,6 +268,12 @@ pub enum EditorEvent {
     BreakpointsChanged,
     /// Go to definition: position in another (or the same) file (0-based line, UTF-16 column).
     OpenLocation {
+        path: String,
+        line: u32,
+        col: u32,
+    },
+    /// Go to definition to the side: the same, shown in the editor group to the side.
+    OpenLocationToSide {
         path: String,
         line: u32,
         col: u32,

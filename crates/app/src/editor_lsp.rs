@@ -18,6 +18,15 @@ const HIERARCHY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15
 pub(super) const FORMAT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_LENS_RESOLVES: usize = 10;
 
+/// Where a single location from `locate_in` opens.
+#[derive(Clone, Copy)]
+pub(super) enum Opens {
+    /// In the editor group that has the focus.
+    Here,
+    /// In the editor group to the right (made if there is none).
+    ToSide,
+}
+
 /// Hints of the same line joined into one label.
 fn group_inlay_labels(hints: Vec<crate::lsp::InlayHint>) -> std::collections::HashMap<usize, String> {
     let mut by_line: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
@@ -800,6 +809,11 @@ impl EditorView {
 
     /// LSP request returning locations: a single result jumps there, several are listed.
     pub(super) fn locate(&mut self, ix: usize, method: &'static str, what: &'static str, cx: &mut Context<Self>) {
+        self.locate_in(ix, method, what, Opens::Here, cx);
+    }
+
+    /// `locate`, with the place a single result opens in.
+    pub(super) fn locate_in(&mut self, ix: usize, method: &'static str, what: &'static str, opens: Opens, cx: &mut Context<Self>) {
         let Some(client) = self.lsp.clone() else {
             cx.emit(EditorEvent::Message(t("No language server for this file").into()));
             return;
@@ -813,7 +827,10 @@ impl EditorView {
             this.update(cx, |_, cx| match result.map(|v| crate::lsp::parse_locations(&v)) {
                 Ok(locs) if locs.len() == 1 || (what == "definition" && !locs.is_empty()) => {
                     let (path, (line, col)) = locs[0].clone();
-                    cx.emit(EditorEvent::OpenLocation { path, line, col });
+                    cx.emit(match opens {
+                        Opens::Here => EditorEvent::OpenLocation { path, line, col },
+                        Opens::ToSide => EditorEvent::OpenLocationToSide { path, line, col },
+                    });
                 }
                 Ok(locs) if !locs.is_empty() => cx.emit(EditorEvent::ShowLocations { locs, what }),
                 Ok(_) => cx.emit(EditorEvent::Message(crate::lsp::none_found(what))),
