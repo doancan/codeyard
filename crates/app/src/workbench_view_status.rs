@@ -368,12 +368,7 @@ impl Workbench {
                         })
                         .when(width >= 640., |d| d.child(div().min_w_0().max_w(px(180.)).truncate().child(label)))
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
-                        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                cx.stop_propagation();
-                                this.click_update_button(window, cx);
-                            }
-                        }))
+                        // gpui turns Enter/Space on a focused element into a click: a key handler here would run the action twice.
                         .on_click(cx.listener(|this, _, w, cx| this.click_update_button(w, cx))),
                 )
             })

@@ -2123,6 +2123,21 @@ fn one_click_on_the_status_bar_button_updates_and_restarts_without_a_dialog(cx: 
 }
 
 #[gpui::test]
+fn enter_on_the_focused_status_bar_button_starts_the_update_once_and_opens_no_dialog(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    found_in_background(&wb, cx, &fake, "0.2.0");
+    fake.download_does(Download::UntilCancelled);
+    wb.update_in(cx, |wb, window, _| wb.focus_update_button_for_test(window));
+    // A real press is a key-down and a key-up; gpui turns the key-up into the click.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
+    wait_ticking(cx, "the download", |_| fake.count("download") == 1);
+    cx.run_until_parked();
+    assert!(dialog(&wb, cx).is_none(), "one activation is one action: the key-up click must not open the dialog");
+    assert_eq!(fake.count("download"), 1);
+}
+
+#[gpui::test]
 fn the_button_shows_the_progress_and_a_click_on_it_while_downloading_opens_the_dialog(cx: &mut TestAppContext) {
     let (wb, cx, fake) = rig(cx);
     found_in_background(&wb, cx, &fake, "0.2.0");
