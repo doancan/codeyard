@@ -9,10 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- An "Update to X" button in the status bar installs the new version and restarts with one click. After the restart the
-  release notes open once and close with Close.
+- An "Update to X" button in the status bar installs the new version and restarts with one click.
 - Editor: Increment/Decrement Number by 1, 0.1 or 10 changes the number at each cursor.
-- Editor: Remove Brackets deletes the pair of brackets or quotes around the cursor.
+- Editor: Remove Brackets deletes the pair of brackets `()`, `[]` or `{}` around the cursor.
 - Folding: Toggle Fold, Fold All Except Selected, and `#region` / `#endregion` markers with Fold All Regions.
 - View: Editor Font Zoom In, Out and Reset change the editor text size for the current window; `editor.mouseWheelZoom`
   zooms with Cmd/Ctrl + mouse wheel.
@@ -24,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - About opens as a popup with a Close button instead of a tab. Help: Release Notes opens the release notes popup.
-- Less idle redraw work, less startup work and fewer terminal output copies (this shipped in 0.19.1 without a note).
+- Less idle redraw work, less startup work and fewer terminal output copies (already in 0.19.1, noted here because it had no entry).
 
 ## [0.19.1] - 2026-12-17
 
