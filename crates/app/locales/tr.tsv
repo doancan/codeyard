@@ -3621,7 +3621,7 @@ Indent Guides	Girinti Kılavuzları
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	Panel büyütülmüşken bir dosya, fark ya da sayfa açılınca: paneli yarıya küçült, eski boyutunu ver ya da terminali bir sekmeye taşı
 Also every folder inside “{}”, now and later.	“{}” içindeki her klasör de: şimdiki ve sonradan eklenenler.
 Editing, search, Git and themes work as usual.	Düzenleme, arama, Git ve temalar her zamanki gibi çalışır.
-Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…	Esc, Kısıtlı Mod'u korur. Sonra Workspace: Manage Workspace Trust… ile değiştirebilirsiniz.
+Esc keeps Restricted Mode. Change it later with {}	Esc, Kısıtlı Mod'u korur. Sonra {} ile değiştirebilirsiniz.
 Its tasks, language servers and settings run. Nothing outside the workspace's folders is trusted.	Görevleri, dil sunucuları ve ayarları çalışır. Çalışma alanının klasörleri dışındaki hiçbir şeye güvenilmez.
 Its tasks, language servers and settings run. Other folders keep asking.	Görevleri, dil sunucuları ve ayarları çalışır. Diğer klasörler sormaya devam eder.
 Language servers	Dil sunucuları

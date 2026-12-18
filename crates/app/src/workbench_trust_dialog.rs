@@ -84,6 +84,11 @@ fn restricted() -> [&'static str; 3] {
     [t("Tasks, tests and debugging"), t("Language servers"), t("Project settings that start programs")]
 }
 
+/// The card's footer. It names the command as the palette does, so the two cannot differ.
+fn footer_note() -> String {
+    tf("Esc keeps Restricted Mode. Change it later with {}", &[&t("Workspace: Manage Workspace Trust…")])
+}
+
 impl Workbench {
     /// The modal card with a scrim behind it, or `None` while no question is open.
     pub(in crate::workbench) fn trust_dialog(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -248,15 +253,7 @@ impl Workbench {
             .flex()
             .items_center()
             .gap(px(theme::SPACE[5]))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(text::XS.0))
-                    .line_height(px(text::XS.1 + 2.))
-                    .text_color(muted)
-                    .child(t("Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…")),
-            )
+            .child(div().flex_1().min_w_0().text_size(px(text::XS.0)).line_height(px(text::XS.1 + 2.)).text_color(muted).child(footer_note()))
             .child(
                 ui::focus_slot(ring, cx)
                     .id("trust-dont")
@@ -388,5 +385,20 @@ impl Workbench {
     #[cfg(test)]
     pub fn trust_dialog_snap_for_test(&self, window: &Window) -> Option<super::a11y::DialogSnap> {
         self.trust_dialog_snap(window)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_footer_names_the_command_as_the_palette_does() {
+        let _en = crate::i18n::LangGuard::set("en");
+        assert_eq!(footer_note(), "Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…");
+        let _tr = crate::i18n::LangGuard::set("tr");
+        let footer = footer_note();
+        assert!(footer.contains(t("Workspace: Manage Workspace Trust…")), "{footer}");
+        assert!(!footer.contains("Workspace: Manage"), "{footer}");
     }
 }
