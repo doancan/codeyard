@@ -1,11 +1,13 @@
 //! Starting debug sessions beyond F5: Run Without Debugging, Run to Cursor, compounds (several configurations started
 //! together), `${input:…}` questions asked before a start, the post-debug task, Add Configuration, and the adapter's
-//! request to run the program in a terminal.
+//! request to run the program in a terminal; attaching to a process lives in `workbench_debug_attach.rs`.
 
 use gpui::{Context, Window};
 
 use super::super::*;
 use super::{DebugStatus, with_window};
+#[path = "workbench_debug_attach.rs"]
+mod attach;
 use crate::debug_config::{self, Compound, InputDef, InputKind, LaunchConfig};
 
 /// A configuration waiting for the answers to its `${input:…}` questions.
@@ -23,7 +25,10 @@ fn templates() -> Vec<(&'static str, serde_json::Value)> {
             crate::i18n::t("Native program (C, C++, Rust, Swift)"),
             json!({ "name": "Launch program", "type": "lldb", "request": "launch", "program": "${workspaceFolder}/target/debug/app", "args": [], "cwd": "${workspaceFolder}" }),
         ),
-        (crate::i18n::t("Attach to a native process"), json!({ "name": "Attach to process", "type": "lldb", "request": "attach", "pid": 0 })),
+        (
+            crate::i18n::t("Attach to a native process"),
+            json!({ "name": "Attach to process", "type": "lldb", "request": "attach", "pid": "${command:pickProcess}" }),
+        ),
         (
             crate::i18n::t("Go package"),
             json!({ "name": "Launch Go package", "type": "go", "request": "launch", "mode": "debug", "program": "${workspaceFolder}" }),
@@ -149,7 +154,7 @@ impl Workbench {
         let mut chosen = Vec::new();
         for name in &compound.configs {
             match configs.iter().find(|c| &c.name == name) {
-                Some(c) if !debug_config::input_ids(c).is_empty() => {
+                Some(c) if !debug_config::input_ids(c).is_empty() || debug_config::process_list::asks_for_process(c) => {
                     return self.say(crate::i18n::tf("“{}” asks for inputs, which a compound cannot ask for: start it on its own.", &[name]), cx);
                 }
                 Some(c) => chosen.push(LaunchConfig { no_debug, ..c.clone() }),
@@ -190,6 +195,9 @@ impl Workbench {
 
     /// Ask the configuration's `${input:…}` questions (one after the other), then start it.
     pub(in crate::workbench) fn launch_with_inputs(&mut self, config: LaunchConfig, window: &mut Window, cx: &mut Context<Self>) {
+        if debug_config::process_list::asks_for_process(&config) {
+            return self.pick_process(Some(config), window, cx);
+        }
         let ids = debug_config::input_ids(&config);
         if ids.is_empty() {
             return self.start_debug(config, cx);

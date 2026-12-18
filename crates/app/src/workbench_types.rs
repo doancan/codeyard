@@ -65,6 +65,11 @@ pub(super) enum OverlayKind {
     ExceptionFilters(Vec<(String, String)>),
     /// F5: multiple debug configurations.
     DebugConfigs(Vec<crate::debug_config::LaunchConfig>),
+    /// "Debug: Attach to Process…" and `${command:pickProcess}`: the processes, and the configuration waiting for the pid.
+    AttachProcess {
+        processes: Vec<crate::debug_config::process_list::Process>,
+        then: Option<Box<crate::debug_config::LaunchConfig>>,
+    },
     /// A `pickString` input of a starting configuration: its options.
     LaunchInput(Vec<String>),
     /// A `pickString` input of a task: the value of each row.

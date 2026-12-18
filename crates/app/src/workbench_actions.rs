@@ -134,6 +134,7 @@ impl Workbench {
             .on_action(cx.listener(Self::run_without_debugging))
             .on_action(cx.listener(Self::run_to_cursor))
             .on_action(cx.listener(Self::add_debug_configuration))
+            .on_action(cx.listener(Self::attach_to_process))
             .on_action(cx.listener(Self::stop_all_debugging))
             .on_action(cx.listener(|this, _: &OpenLaunchConfiguration, w, cx| this.open_launch_file(w, cx)))
             .on_action(cx.listener(Self::toggle_breakpoint_enabled))

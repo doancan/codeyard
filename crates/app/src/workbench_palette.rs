@@ -1001,6 +1001,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.launch_with_inputs(config, window, cx);
             }
+            (OverlayKind::AttachProcess { processes, then }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let (process, then) = (processes[*index].clone(), then.clone());
+                self.close_overlay(window, cx);
+                self.attach_chosen(process, then, window, cx);
+            }
             (OverlayKind::LaunchInput(options), PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let value = options[*index].clone();
                 self.close_overlay(window, cx);
@@ -1275,6 +1280,7 @@ impl Workbench {
                 | OverlayKind::Tasks(_)
                 | OverlayKind::DebugConfigs(_)
                 | OverlayKind::LaunchInput(_)
+                | OverlayKind::AttachProcess { .. }
                 | OverlayKind::TaskInput(_)
                 | OverlayKind::LaunchTemplates(_)
                 | OverlayKind::TerminalLaunch { .. }

@@ -199,6 +199,7 @@ gpui::actions!(
         RunWithoutDebugging,
         RunToCursor,
         AddDebugConfiguration,
+        AttachToProcess,
         OpenLaunchConfiguration,
         StopAllDebugging
     ]
@@ -699,7 +700,14 @@ impl Workbench {
                     }
                     cx.notify();
                 }
-                Err(e) => this.on_debug_failed(sid, crate::i18n::tf("Could not start debugging: {}", &[&e]), String::new(), cx),
+                Err(e) => {
+                    let message = crate::debug_config::process_list::attach_failure(
+                        crate::i18n::tf("Could not start debugging: {}", &[&e]),
+                        &config,
+                        this.remote.host.is_remote(),
+                    );
+                    this.on_debug_failed(sid, message, String::new(), cx)
+                }
             })
             .ok();
         })
