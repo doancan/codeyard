@@ -191,6 +191,7 @@ Ask before moving a file to the Trash
 Ask before pasting several lines into the terminal	
 Ask before running tasks, tests or the debugger of an untrusted folder	
 Ask whether to trust a folder when it opens: once, every time, or never	
+Asking Cargo…	
 Asking the source control provider…	
 Assistant response	
 At most {} extra folders fit in one workspace.	
@@ -299,9 +300,13 @@ Cannot update {0}: {1}
 Cannot use {} as an entry	
 Cannot use {} as an object key	
 Cargo changed Cargo.toml on disk while you were editing it. Your edits were kept; saving asks which version to keep.	
+Cargo could not answer: {}	
 Cargo dependency	
+Cargo did not answer within 15 seconds	
 Cargo did not report a Rust test executable	
 Cargo did not report an executable to debug	
+Cargo features to build with	
+Cargo features: {}	
 Cargo metadata has no packages	
 Cargo metadata has no workspace members	
 Cargo package has no manifest path	
@@ -311,11 +316,14 @@ Cargo profile Run, Debug and Test build with: dev, release or a profile of your 
 Cargo reported {0} executables for target {1}	
 Cargo target has no name	
 Cargo was not found. Install Rust from https://rustup.rs and make sure `cargo` is on the PATH of this machine.	
+Cargo's default features	
 Cargo.toml is not valid TOML yet.	
 Cargo.toml is not valid TOML: {}	
 Cargo: Add Dependency…	
 Cargo: Check Dependency Updates	
 Cargo: Remove Dependency at Cursor	
+Cargo: Show Duplicate Dependencies	
+Cargo: Show Why a Dependency Is Here	
 Cargo: Update All Dependencies in This File (Compatible)	
 Cargo: Update All Dependencies in This File to Latest	
 Cargo: Update Dependency at Cursor to Latest	
@@ -410,6 +418,7 @@ Clear the search
 Clear the search field	
 Click for details.	
 Click or Tab to toggle · Enter to apply	
+Click to choose the features.	
 Click to remove this filter	
 Click to sort using current values. Order stays fixed during live updates.	
 Click: details · Double-click: open · Right-click: actions	
@@ -712,6 +721,7 @@ Could not prepare agent storage: {}
 Could not reach {}: check the network connection and try again	
 Could not read Docker environments: {}	
 Could not read containers: {}	
+Could not read the Cargo features: {}	
 Could not read the commit: {}	
 Could not read the file: {}	
 Could not read the history: {}	
@@ -864,6 +874,7 @@ Dec
 Decoded here only: nothing is sent or logged	
 Default	
 Default CLI builder	
+Default features	
 Default terminal profile	
 Default: build for this machine	
 Default: {}	
@@ -1007,6 +1018,7 @@ Drop Stash…
 Drop folders here to open projects.	
 Dropped {}	
 Duplicate	
+Duplicate dependencies	
 Duplicate key	
 Duplicate key “{}”	
 Duplicate profile	
@@ -1168,6 +1180,7 @@ Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trus
 Evaluate	
 Evaluate an expression (↵)	
 Every change in this file is staged	
+Every crate is built in one version only	
 Every file of {} matches its package.	
 Every save of a file on this server would leave a copy of it in Codeyard's data folder here, for up to {} days. Secrets in those files would be copied too. Change it later with localHistory.remote.	
 Every setting, with comments	
@@ -1637,6 +1650,7 @@ It may send requests to {0} over HTTPS, with whatever it can read or store, such
 It may sign in to your account on {0} with the OAuth application you registered there (client id {1}, redirect URI {2}). Codeyard signs its requests to {0} with that account; the extension never sees the token. Remove it on the extension's page in Extensions.	
 It wants to read the text you copied, here or in other apps.	
 It wants to run {0} on the remote host {1}, with your account there.	
+Item tree of {}	
 Its contributions are removed from every window, with the data it stored.	
 Its folder is deleted. Git refuses when the worktree has uncommitted changes; the branch stays.	
 Its publisher deprecated it and suggests {} instead.	
@@ -1809,6 +1823,7 @@ Maximize window
 May	
 Memory	
 Memory history	
+Memory layout in {}	
 Memory limit (MiB)	
 Memory usage (%)	
 Memory: {0} ({1})	
@@ -2075,6 +2090,7 @@ No tasks found. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.
 No terminal is in front in the editor area.	
 No terminal profiles yet: add them under terminal.profiles in settings.jsonc.	
 No test at the cursor: put it inside a test function.	
+No tests are related to the item at the cursor.	
 No tests found for this file type.	
 No tests found. Tests are read from Rust, Go, Python and JavaScript test files.	
 No tests to run.	
@@ -2224,6 +2240,7 @@ Open a file in a Git repository first.
 Open a file in the editor first.	
 Open a file inside a folder to run it.	
 Open a file inside a folder to run its tests.	
+Open a file of the Cargo package first: this workspace has several	
 Open a file to see its history.	
 Open a file to see its structure.	
 Open a file with merge conflicts first.	
@@ -2278,6 +2295,7 @@ Open worktree in this window
 Open ~/.ssh/config	
 Open “{}”	
 Opening…	
+Opens the Cargo feature picker	
 Opens the rust-analyzer status page	
 Order of files and folders in the explorer	
 Origin	
@@ -2552,6 +2570,7 @@ Read saved Compose configuration
 Read the clipboard	
 Read {}	
 Reading folders… {0} and {1} entries	
+Reading the Cargo features…	
 Reading the changes…	
 Reading the file…	
 Reading the registries…	
@@ -2850,6 +2869,7 @@ Rust: Cancel Flycheck
 Rust: Clear Flycheck	
 Rust: Expand Macro Recursively	
 Rust: Explain Error at Cursor	
+Rust: Find Related Tests	
 Rust: Locate Parent Module	
 Rust: Open Cargo.toml	
 Rust: Open Documentation	
@@ -2858,10 +2878,13 @@ Rust: Reload Workspace
 Rust: Restart rust-analyzer	
 Rust: Run Flycheck	
 Rust: Run Runnable at Cursor	
+Rust: Select Features…	
 Rust: Select Target…	
 Rust: Show rust-analyzer Status	
 Rust: View HIR	
+Rust: View Item Tree	
 Rust: View MIR	
+Rust: View Memory Layout	
 Rust: View Syntax Tree	
 SBOM saved to {}	
 SSH Hosts	
@@ -3067,6 +3090,7 @@ Show the type of each step of a Rust method chain
 Show these lines	
 Show type and parameter name hints from the language server	
 Show who last changed the cursor line (and when) at the end of the line	
+Show why “{}” is a dependency	
 Showing findings	
 Showing the first 100,000 files of a very large folder	
 Showing the last 128 KiB of build output.	
@@ -3331,6 +3355,7 @@ Testing {}…
 Tests: {0} passed, {1} failed	
 That dependency is gone.	
 That does not look like a repository address.	
+That is not a crate name Cargo can be asked about	
 The JavaScript debugger is already installed.	
 The README is shortened here; the full one is in the package.	
 The Rust language server does not support this command	
@@ -3581,6 +3606,7 @@ These files would be overwritten ({0} and {1} more): commit or stash your change
 These files would be overwritten ({}): commit or stash your changes first.	
 They stay on {}: the next Sync brings them back. To remove them there too, push with force after the reset (Git: Push (Force)…).	
 They were not found.	
+This Cargo workspace has no package	
 This PDF has no pages.	
 This PDF is encrypted and cannot be previewed.	
 This animation has {0} frames of {1} × {2} pixels, too large to play.	
@@ -3927,6 +3953,8 @@ Whitespace
 Whitespace differences are shown. Click to ignore trailing whitespace	
 Whole word	
 Whole word (⌥W)	
+Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here	
+Why {} is here	
 Why: {}	
 Width of the centered editor column (px)	
 Width of the line cursor (px)	
@@ -4070,6 +4098,7 @@ empty
 empty body	
 empty variable	
 enabled by default	
+enables: {}	
 ended	
 ended before it was ready	
 entry	
@@ -4179,6 +4208,7 @@ not UTF-8
 not a PNG, JPEG, GIF, WebP or SVG image	
 not available	
 not declared	
+not declared by this package	
 not found on crates.io	
 not pulled yet	
 not pushed yet	
@@ -4527,6 +4557,7 @@ your words
 {} already runs in this project; it is among the terminal tabs.	
 {} bookmark|{} bookmarks	
 {} bytes of output were lost while no window was attached	
+{} bytes, alignment {}, offset {}	
 {} cannot be negated	
 {} cannot be parsed as JSON	
 {} cannot be parsed as a number	
@@ -4564,6 +4595,7 @@ your words
 {} exited with {}	
 {} extension|{} extensions	
 {} failed	
+{} feature|{} features	
 {} file changed|{} files changed	
 {} file operation|{} file operations	
 {} file skipped, binary or too large|{} files skipped, binary or too large	
@@ -4611,6 +4643,7 @@ your words
 {} is not empty: choose a new or an empty folder.	
 {} is not in HEAD yet.	
 {} is not in any of your registries	
+{} is not in the normal dependency graph: it may be a dev, build or other platform's dependency	
 {} is not in the package	
 {} is not in the registry	
 {} is not installed	

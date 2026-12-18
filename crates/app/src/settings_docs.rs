@@ -82,7 +82,12 @@ pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
         "Extension registries besides the public one, e.g. a company's own `yard`: a short `name`, its `https://` address, the hex public keys that sign its `root.json` and how many of them must (default: all). User settings only.",
     ),
     ("spelling.languages", "list of dictionary ids", "`[\"en\"]`", "Dictionaries used together; install more with *Spelling: Install Dictionary…*."),
-    ("rust.features", "list of feature names", "`[]`", "Cargo features Run and Debug build with, besides a target's required features."),
+    (
+        "rust.features",
+        "list of feature names",
+        "`[]`",
+        "Cargo features Run, Debug, tests and the tasks build with, besides a target's required features. *Rust: Select Features…* sets it.",
+    ),
     (
         "rust.semanticModifiers",
         "list of `unsafe`, `mutable`, `consumed`",

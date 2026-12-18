@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over selected text makes it a link. `markdown.editor.listContinuation` and `markdown.editor.pasteUrlAsLink` turn them off.
 - Editor: Go to Matching Tag jumps between an opening and a closing tag in HTML, XML, JSX, Vue and Svelte files.
 - Editor: Open Definition to the Side (`editor.openDefinitionToSide`) opens the definition in the group to the right.
+- Rust: Select Features… picks the Cargo features to build with from the package's own list and writes `rust.features` and
+  `rust.noDefaultFeatures`; the status bar shows how many are on.
+- Rust: Find Related Tests, View Memory Layout and View Item Tree show more of what rust-analyzer knows.
+- Cargo: Show Why a Dependency Is Here (`cargo tree -i`) and Show Duplicate Dependencies (`cargo tree -d`), from the palette
+  and Quick Fix in `Cargo.toml`.
+- Tasks: a Cargo workspace lists `cargo run` for every member binary and example, plus bench, doc, `fmt --check` and
+  `clippy --fix`, built with your `rust.*` settings.
 
 ## [0.20.0] - 2026-12-18
 

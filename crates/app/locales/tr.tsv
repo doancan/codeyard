@@ -4983,3 +4983,36 @@ Editor: Go to Matching Tag	Düzenleyici: Eşleşen Etikete Git
 Open Definition to the Side	Tanımı Yana Aç
 Matching tags are found in HTML, XML, SVG, JSX, TSX, Vue and Svelte files	Eşleşen etiketler HTML, XML, SVG, JSX, TSX, Vue ve Svelte dosyalarında bulunur
 The cursor is not on a tag with a matching tag	İmleç, eşleşen etiketi olan bir etiketin üzerinde değil
+Asking Cargo…	Cargo'ya soruluyor…
+Cargo could not answer: {}	Cargo yanıt veremedi: {}
+Cargo features to build with	Derlemede kullanılacak Cargo özellikleri
+Cargo features: {}	Cargo özellikleri: {}
+Cargo's default features	Cargo'nun varsayılan özellikleri
+Cargo: Show Duplicate Dependencies	Cargo: Yinelenen Bağımlılıkları Göster
+Cargo: Show Why a Dependency Is Here	Cargo: Bağımlılığın Neden Burada Olduğunu Göster
+Click to choose the features.	Özellikleri seçmek için tıklayın.
+Could not read the Cargo features: {}	Cargo özellikleri okunamadı: {}
+Default features	Varsayılan özellikler
+Duplicate dependencies	Yinelenen bağımlılıklar
+Every crate is built in one version only	Her crate yalnızca tek sürümle derleniyor
+Item tree of {}	{} için öğe ağacı
+Memory layout in {}	{} içinde bellek düzeni
+No tests are related to the item at the cursor.	İmlecin üstündeki öğeyle ilgili test yok.
+Open a file of the Cargo package first: this workspace has several	Önce Cargo paketinin bir dosyasını açın: bu çalışma alanında birkaç paket var
+Opens the Cargo feature picker	Cargo özellik seçicisini açar
+Reading the Cargo features…	Cargo özellikleri okunuyor…
+Rust: Find Related Tests	Rust: İlgili Testleri Bul
+Rust: Select Features…	Rust: Özellik Seç…
+Rust: View Item Tree	Rust: Öğe Ağacını Göster
+Rust: View Memory Layout	Rust: Bellek Düzenini Göster
+Show why “{}” is a dependency	“{}” bağımlılığının nedenini göster
+That is not a crate name Cargo can be asked about	Bu, Cargo'ya sorulabilecek bir crate adı değil
+This Cargo workspace has no package	Bu Cargo çalışma alanında paket yok
+Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here	Neden burada? Hızlı Düzeltme veya komut paleti: Cargo: Bağımlılığın Neden Burada Olduğunu Göster
+Why {} is here	{} neden burada
+enables: {}	etkinleştirir: {}
+not declared by this package	bu paket tarafından tanımlanmıyor
+{} bytes, alignment {}, offset {}	{} bayt, hizalama {}, ofset {}
+{} feature|{} features	{} özellik
+{} is not in the normal dependency graph: it may be a dev, build or other platform's dependency	{} normal bağımlılık grafında değil: geliştirme, derleme ya da başka bir platformun bağımlılığı olabilir
+Cargo did not answer within 15 seconds	Cargo 15 saniye içinde yanıt vermedi

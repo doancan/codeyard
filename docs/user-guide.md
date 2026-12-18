@@ -2088,7 +2088,7 @@ file belongs to, a member's own in a workspace. They have no default keys; bind 
 and `rust.openCargoToml` in `keybindings.jsonc` if you use them often. The commands below have no
 default keys either; their ids are `rust.runRunnable`, `rust.showStatus`, `rust.reloadWorkspace`, `rust.rebuildProcMacros`,
 `rust.runFlycheck`, `rust.cancelFlycheck`, `rust.clearFlycheck`, `rust.restartAnalyzer`, `rust.explainError`,
-`rust.selectTarget`, `rust.openDocs`, `rust.viewHir`, `rust.viewMir` and `rust.viewSyntaxTree`.
+`rust.selectTarget`, `rust.selectFeatures`, `rust.openDocs`, `rust.viewHir`, `rust.viewMir` and `rust.viewSyntaxTree`.
 
 Opening the manifest also works while the Rust server is off or starting: Codeyard looks from the file's folder up to
 its workspace boundary and opens the nearest manifest. The other Rust commands explain whether language features are
@@ -2218,6 +2218,32 @@ browser; otherwise `rustc --explain E0382` runs in the background and its text o
 **Look at what the compiler sees.** *Rust: Open Documentation* opens docs.rs (or your local `cargo doc` copy when it exists on
 this machine) for the item at the cursor. *Rust: View HIR*, *Rust: View MIR* and *Rust: View Syntax Tree* show rust-analyzer's
 view of the function under the cursor, or of the whole file, as read-only pages.
+
+**Features.** *Rust: Select Features…* lists the Cargo features of the package the active file belongs to (read with `cargo
+metadata`, in a folder you have trusted) in a multi-select list: *Default features* first, then every feature with what it
+enables. Tab or a click checks a row, Enter applies. The choice is written to `rust.features` and `rust.noDefaultFeatures`
+and Run, Debug, tests and the tasks build with it; when *Apply Rust Setup* already put `rust-analyzer.cargo.features` in your
+settings, it follows, so analysis and checks match. While features are on, a status bar item shows how many; clicking it opens
+the picker. In a workspace of several packages, open a file of the package first. A configured feature the package does not
+declare stays in the list, marked, so it can be removed. The id is `rust.selectFeatures`.
+
+**Related tests, layout and item tree.** *Rust: Find Related Tests* lists the tests rust-analyzer connects to the function at
+the cursor, with Run and Debug for each. *Rust: View Memory Layout* shows the size, alignment and offset of a type and its
+fields as a tree, and *Rust: View Item Tree* the item tree of the file, as read-only pages (`rust.relatedTests`,
+`rust.viewMemoryLayout`, `rust.viewItemTree`). They need a rust-analyzer that has these requests; an older one says so.
+
+**Why is this crate here?** In `Cargo.toml`, *Cargo: Show Why a Dependency Is Here* (`cargo.whyDependency`, also in Quick Fix on
+the dependency's line and named in its hover) runs `cargo tree -i <crate> -e normal` and shows who depends on it, as a
+read-only page cut like the other Rust views. *Cargo: Show Duplicate Dependencies* (`cargo.showDuplicates`) runs
+`cargo tree -d` for the crates built in two versions. Both run in a trusted folder only; without Cargo the notice says how to
+install it.
+
+**Workspace tasks.** In a trusted Cargo folder, *Tasks: Run Task…* lists `cargo run -p <package> --bin <name>` for each
+member's binaries and `--example <name>` for its examples (in a workspace of one package the label has no package name), and
+`cargo bench`, `cargo doc --no-deps`, `cargo fmt --all --check` and `cargo clippy --fix --allow-dirty` for the workspace. They
+build with `rust.profile`, `rust.target`, `rust.targetDir` and `rust.features`; a feature is passed only to the packages that
+declare it (`package/feature` in a workspace of several), since Cargo refuses an unknown one. The build shortcut keeps using
+the plain `cargo build` and does not wait for Cargo.
 
 **Cross-compiling.** `rust.target` adds `--target <triple>` to Run, Debug, tests and the runnables. *Rust: Select Target…*
 lists the targets `rustup target list --installed` reports (or this machine's own when rustup is not installed) and writes
