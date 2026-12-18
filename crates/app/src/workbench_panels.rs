@@ -760,10 +760,7 @@ impl Workbench {
     pub(super) fn close_large(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.large = None;
         self.tabs.large_active = false;
-        if let Some(ed) = self.active_editor() {
-            window.focus(&ed.focus_handle(cx));
-        }
-        cx.notify();
+        self.focus_after_preview_close(window, cx);
     }
 
     #[cfg(test)]
@@ -774,10 +771,12 @@ impl Workbench {
     pub(super) fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.diff = None;
         self.tabs.diff_active = false;
-        if let Some(ed) = self.active_editor() {
-            window.focus(&ed.focus_handle(cx));
-        }
-        cx.notify();
+        self.focus_after_preview_close(window, cx);
+    }
+
+    fn focus_after_preview_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.remove_empty(self.tabs.current_key());
+        self.focus_group_key(self.tabs.current_key(), window, cx);
     }
 
     #[cfg(test)]

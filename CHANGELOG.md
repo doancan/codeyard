@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-18
+
+### Fixed
+
+- Empty editor groups left by Open to the Side now have a close button. The Close Editor shortcut also closes a focused empty group.
+- Closing the last preview, diff or failed file open in a split removes that pane and keeps the other group's active tab in view.
+
 ## [0.20.0] - 2026-12-18
 
 ### Added
@@ -2572,6 +2579,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.20.1]: https://github.com/doancan/codeyard/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/doancan/codeyard/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/doancan/codeyard/compare/v0.18.0...v0.19.0

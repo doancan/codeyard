@@ -32,6 +32,74 @@ fn run(wb: &Entity<Workbench>, command: &str, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn editor_grid_open_to_the_side_can_close_the_empty_source_pane(cx: &mut TestAppContext) {
+    let dir = fresh("editor-grid-open-beside");
+    let file = dir.join("notes.txt");
+    std::fs::write(&file, "hello").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let menu = crate::tree::TreeEvent::ContextMenu { path: crate::ui::local_path(&file), is_dir: false, position: point(px(100.), px(100.)) };
+    wb.update_in(cx, |wb, window, cx| wb.tree_event_for_test(menu, window, cx));
+    wb.update_in(cx, |wb, _, cx| wb.select_menu_for_test("Open to the Side", cx));
+    cx.run_until_parked();
+    let editor = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    let close = cx.debug_bounds("close-empty-group-0").expect("the empty group has a close button");
+    cx.simulate_click(close.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.groups()), [1]);
+    cx.simulate_input("x");
+    assert!(editor.read_with(cx, |e, _| e.text()).starts_with('x'));
+}
+
+#[gpui::test]
+fn editor_grid_close_shortcut_removes_only_the_focused_empty_split(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    cx.run_until_parked();
+    let full = cx.debug_bounds("editor-group-0").unwrap();
+    assert!(cx.debug_bounds("close-empty-group-0").is_none());
+    run(&wb, "View: Split Editor", cx);
+    run(&wb, "View: Split Editor Down", cx);
+    assert!(cx.debug_bounds("editor-group-0").unwrap().size.width < full.size.width);
+    for expected in [2, 1, 1] {
+        cx.simulate_keystrokes("secondary-w");
+        cx.run_until_parked();
+        assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.groups().len()), expected);
+    }
+    assert_eq!(cx.debug_bounds("editor-group-0").unwrap(), full);
+}
+
+#[gpui::test]
+fn editor_grid_closing_a_side_preview_or_failed_open_returns_to_the_document(cx: &mut TestAppContext) {
+    let dir = fresh("editor-grid-close-preview");
+    let file = dir.join("notes.txt");
+    std::fs::write(&file, "hello").unwrap();
+    std::fs::write(dir.join("broken.pdf"), b"broken").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &file, cx);
+    let editor = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    for name in ["broken.pdf", "missing.txt"] {
+        wb.update_in(cx, |wb, window, cx| wb.open_editor_beside(crate::ui::local_path(&dir.join(name)), window, cx));
+        cx.run_until_parked();
+        assert!(wb.read_with(cx, |wb, _| if name.ends_with(".pdf") { wb.large_view().is_some() } else { wb.open_error_text().is_some() }));
+        cx.simulate_keystrokes("secondary-w");
+        cx.run_until_parked();
+        assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.groups()), [0], "{name}");
+        assert_eq!(wb.read_with(cx, |wb, _| wb.active_editor_entity()), Some(editor.clone()));
+    }
+
+    // Closing a text tab on the right must not replace the left preview with the editor underneath.
+    open_in(&wb, &dir.join("broken.pdf"), cx);
+    let preview = wb.read_with(cx, |wb, _| wb.large_view()).unwrap();
+    wb.update_in(cx, |wb, window, cx| wb.open_editor_beside(crate::ui::local_path(&file), window, cx));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.groups()), [0, 1]);
+    cx.simulate_keystrokes("secondary-w");
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.groups()), [0]);
+    assert_eq!(wb.read_with(cx, |wb, _| wb.large_view()), Some(preview));
+}
+
+#[gpui::test]
 fn editor_grid_three_views_share_edits_and_keep_independent_cursors(cx: &mut TestAppContext) {
     let dir = fresh("editor-grid-cursors");
     let file = dir.join("notes.txt");
