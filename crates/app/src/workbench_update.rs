@@ -28,8 +28,11 @@ pub(crate) use crate::update_backend::UpdateBackend;
 use crate::update_install::{InstallKind, InstallPlan, ManualReason};
 use crate::update_restart;
 
+#[path = "workbench_update_info.rs"]
+mod info;
 #[path = "workbench_update_report.rs"]
 mod report;
+use info::{about_rows, progress_fraction};
 
 /// Keys in the state database (machine-written values stay out of `settings.jsonc`).
 const LAST_CHECK: &str = "update.last_check";
@@ -466,24 +469,6 @@ pub(super) fn window_is_open<T: 'static>(handle: gpui::WindowHandle<T>, cx: &App
     cx.windows().iter().any(|w| w.window_id() == handle.window_id())
 }
 
-/// The rows of the About dialog; the remote ones only for a connected remote agent.
-fn about_rows(remote: Option<(String, u32)>) -> Vec<(SharedString, SharedString)> {
-    let mut rows = vec![
-        (t("Version").into(), env!("CARGO_PKG_VERSION").into()),
-        (t("Platform").into(), format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH).into()),
-        (t("Client protocol").into(), proto::VERSION.to_string().into()),
-    ];
-    if let Some((host, protocol)) = remote {
-        rows.push((t("Remote connection").into(), host.into()));
-        rows.push((t("Remote agent protocol").into(), protocol.to_string().into()));
-    }
-    rows
-}
-
-fn progress_fraction(p: &Progress) -> Option<f32> {
-    p.total.filter(|t| *t > 0).map(|t| (p.done as f64 / t as f64).clamp(0., 1.) as f32)
-}
-
 impl Workbench {
     /// What the dialog shows for the current state, or `None` while it is closed.
     pub(super) fn dialog_model(&self, cx: &App) -> Option<DialogModel> {
@@ -641,49 +626,6 @@ impl Workbench {
         }
     }
 
-    /// Whether this build can download and install `release` by itself.
-    fn can_install(&self, release: &Release) -> bool {
-        !matches!(self.update.kind, InstallKind::Manual(_)) && release.asset.is_some()
-    }
-
-    /// The remote host's name and agent protocol, while a remote agent is connected.
-    fn connected_remote(&self) -> Option<(String, u32)> {
-        (matches!(self.remote.conn, Conn::Connected { .. }) && self.remote.host.is_remote())
-            .then(|| (self.remote.host.label(), self.remote.host.info().version))
-    }
-
-    /// What the status bar button and the gear button show while an update is on offer, on its way or waiting for a restart: a
-    /// button or badge in this tone, this text as its tooltip, and a first entry in the Manage menu.
-    pub(super) fn update_status_item(&self) -> Option<StatusItem> {
-        let version = self.update.state.version()?.to_string();
-        let (icon, tone, label, tip) = match &self.update.state {
-            UpdateState::Available(release) => {
-                let tip = if self.can_install(release) {
-                    tf("Install Codeyard {} and restart now.", &[&version])
-                } else {
-                    tf("Codeyard {} is available. Click for details.", &[&version])
-                };
-                ("arrow-down", Tone::Accent, tf("Update to {}", &[&version]), tip)
-            }
-            UpdateState::Downloading { progress, .. } => {
-                let label = match progress_fraction(progress) {
-                    Some(f) => tf("Updating… {}%", &[&((f * 100.).floor() as u32)]),
-                    None => t("Updating…").to_string(),
-                };
-                ("loader", Tone::Accent, label, tf("Downloading Codeyard {}. Click for details.", &[&version]))
-            }
-            UpdateState::Installing { .. } => {
-                ("loader", Tone::Accent, t("Installing…").to_string(), tf("Installing Codeyard {}. Click for details.", &[&version]))
-            }
-            UpdateState::Ready { .. } => {
-                ("refresh-cw", Tone::Success, t("Restart to update").to_string(), tf("Codeyard {} is installed. Click for details.", &[&version]))
-            }
-            UpdateState::Error(_) => ("alert", Tone::Danger, t("Update failed").to_string(), t("The update failed. Click for details.").to_string()),
-            _ => return None,
-        };
-        Some(StatusItem { icon, tone, label: label.into(), tip: tip.into() })
-    }
-
     // --- Commands and buttons ---
 
     /// "Check for Updates…": works whatever `update.check` says.
@@ -781,33 +723,6 @@ impl Workbench {
         }
         self.focus_update_primary(window, cx);
         cx.notify();
-    }
-
-    /// About and Release Notes: a dialog of its own while no other one is up (an open one stays and gets the keyboard).
-    pub(super) fn open_info_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
-        if self.update.dialog == Dialog::Closed {
-            self.update.return_focus = window.focused(cx);
-            self.update.dialog = dialog;
-            cx.notify();
-        }
-        self.focus_update_primary(window, cx);
-    }
-
-    /// Help: Release Notes: the running version's notes in the What's New dialog. `false`: this build has none (offline).
-    pub(super) fn show_release_notes_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let version = self.update.backend.version().to_string();
-        let Some(notes) = crate::whats_new::notes_for(&version) else { return false };
-        if self.update.dialog == Dialog::Closed {
-            self.show_notes(&notes, &version);
-            self.update.previous = None;
-        }
-        self.open_info_dialog(Dialog::WhatsNew, window, cx);
-        true
-    }
-
-    fn show_notes(&mut self, notes: &str, version: &str) {
-        (self.update.notes, self.update.notes_text) = render_notes(notes, &release_url(Some(version)));
-        self.update.notes_scroll.set_offset(gpui::point(px(0.), px(0.)));
     }
 
     fn close_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1506,16 +1421,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn about_lists_the_client_and_only_a_connected_remote_agent() {
-        let rows = about_rows(Some(("ssh://example".into(), 37)));
-        let has = |label: &str, value: &str| rows.iter().any(|(l, v)| l == label && v == value);
-        assert!(has("Version", env!("CARGO_PKG_VERSION")));
-        assert!(has("Client protocol", &proto::VERSION.to_string()));
-        assert!(has("Remote connection", "ssh://example") && has("Remote agent protocol", "37"));
-        assert!(!about_rows(None).iter().any(|(label, _)| label.starts_with("Remote")));
-    }
-
-    #[test]
     fn the_restart_promise_has_one_sentence_per_thing_that_will_happen() {
         let said = |remote, files, unsaved| Promise { remote, files, unsaved }.paragraphs();
         assert_eq!(said(false, false, false), ["Codeyard will reopen your windows."]);
@@ -1551,14 +1456,6 @@ mod tests {
         let repository = env!("CARGO_PKG_REPOSITORY");
         assert_eq!(release_url(Some("0.2.0")), format!("{repository}/releases/tag/v0.2.0"));
         assert_eq!(release_url(None), format!("{repository}/releases/latest"));
-    }
-
-    #[test]
-    fn progress_is_a_fraction_only_when_the_total_is_known() {
-        assert_eq!(progress_fraction(&Progress { done: 5, total: Some(10) }), Some(0.5));
-        assert_eq!(progress_fraction(&Progress { done: 5, total: None }), None);
-        assert_eq!(progress_fraction(&Progress { done: 5, total: Some(0) }), None, "no division by zero");
-        assert_eq!(progress_fraction(&Progress { done: 12, total: Some(10) }), Some(1.), "a server that sends more than it said");
     }
 
     #[test]
