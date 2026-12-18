@@ -603,6 +603,9 @@ Continue this session with {}?
 Continue with {}…	
 Continuing rebase…	
 Continuing…	
+Continuous Test Run	
+Continuous test run is off.	
+Continuous test run is on: saving a file runs its tests.	
 Contributes	
 Convert indentation to spaces	
 Convert indentation to tabs	
@@ -785,6 +788,8 @@ Could not write {}.
 Could not write {}: {}	
 Couldn't check for updates	
 Couldn't download the update	
+Coverage	
+Coverage report over 50 MB not read: {}	
 Create	
 Create Branch Here…	
 Create Branch…	
@@ -1529,6 +1534,7 @@ Help: Welcome
 Hex dump (read-only copy)	
 Hide	
 Hide Codeyard	
+Hide Coverage	
 Hide Merge Commits	
 Hide Others	
 Hide Panel (⌘J)	
@@ -1752,6 +1758,8 @@ Line {0}: {1} → {2}
 Line {} added	
 Line {} after the change	
 Line {} changed	
+Line {} covered by tests	
+Line {} not covered by tests	
 Line {}: not committed yet	
 Line {}: {} · {}, {} · {}	
 Lines deleted above line {}	
@@ -1985,6 +1993,7 @@ No containers found on this host.
 No containers in this Docker environment.	
 No containers in this environment.	
 No containers match the current filters.	
+No coverage report found (looked for {}).	
 No crash reports: Codeyard has not crashed.	
 No crates matching “{}”	
 No debug adapter for type “{0}”. Supported: lldb (C, C++, Rust, Swift), go, python; or add {1} to the configuration.	
@@ -2184,6 +2193,7 @@ Off
 Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	
 On	
 On this computer	
+On: saving a file runs its tests ({} run so far)|On: saving a file runs its tests ({} runs so far)	
 Only My Commits	
 Only When I Ask	
 Only a published branch can be force-pushed: use Publish Branch first.	
@@ -2258,7 +2268,9 @@ Open a folder on {}
 Open a folder that is a Git repository first.	
 Open a folder to debug it.	
 Open a folder to find its tests.	
+Open a folder to run its tests.	
 Open a folder to search in it.	
+Open a folder to show its test coverage.	
 Open a local folder containing a Compose file.	
 Open a project, connect to a host, or switch workspace	
 Open a recent file	
@@ -2296,6 +2308,7 @@ Open ~/.ssh/config
 Open “{}”	
 Opening…	
 Opens the Cargo feature picker	
+Opens the Testing view	
 Opens the rust-analyzer status page	
 Order of files and folders in the explorer	
 Origin	
@@ -3045,6 +3058,7 @@ Show Changed Files…
 Show Codeyard in Finder	
 Show Compose Logs	
 Show Compose Services	
+Show Coverage	
 Show Errors	
 Show Information	
 Show Installed	
@@ -3350,6 +3364,8 @@ Test: Run Failed Tests
 Test: Run Test at Cursor	
 Test: Run Tests in File	
 Test: Stop Running Tests	
+Test: Toggle Continuous Run	
+Test: Toggle Coverage	
 Testing	
 Testing {}…	
 Tests: {0} passed, {1} failed	
@@ -3417,6 +3433,7 @@ The download finished but js-debug was not found in it.
 The edit list is missing.	
 The editor could not move to a new window: {}	
 The element can't be renamed.	
+The file changed after the coverage report was written.	
 The file changed during the write ({})	
 The file changed meanwhile. Try again.	
 The file changed on disk while you were editing. Nothing was saved.	
@@ -4210,6 +4227,7 @@ not available
 not declared	
 not declared by this package	
 not found on crates.io	
+not measured	
 not pulled yet	
 not pushed yet	
 not run	
@@ -4302,6 +4320,7 @@ terminal name
 terminal.scrollback: {} lines can use hundreds of megabytes per terminal and slow down scrolling and search (up to {} is comfortable); applied as set	
 test failed: {}	
 test panicked: {}	
+testing.coverageFiles: {} is not a path inside the folder	
 the GitHub token contains characters that cannot be sent	
 the archive does not contain js-debug/src/dapDebugServer.js	
 the checksum does not match: the download is incomplete or was altered	
@@ -4317,6 +4336,7 @@ the environment variable {} is not set
 the extension stopped	
 the extension was reloaded	
 the file cannot be read right now ({})	
+the file changed after the coverage report	
 the file changed; try again	
 the file is gone (deleted or moved); following continues if it comes back	
 the file is no longer readable (permission denied)	
