@@ -359,7 +359,9 @@ impl Workbench {
                         .tab_stop(self.update.dialog == super::update_glue::Dialog::Closed)
                         .h_full()
                         .flex()
-                        .flex_none()
+                        // The label gives way in a narrow window; the slot around the button keeps its room for the ring.
+                        .flex_shrink()
+                        .min_w_0()
                         .items_center()
                         .cursor_pointer()
                         .rounded(px(theme::radius::MD + 4.))
@@ -367,6 +369,7 @@ impl Workbench {
                             div()
                                 .flex()
                                 .flex_shrink()
+                                .min_w_0()
                                 .items_center()
                                 .gap(px(SB_GAP))
                                 .px(px(SB_PAD))

@@ -125,10 +125,10 @@ impl Sections {
     }
 }
 
-/// A control that Tab reaches and Enter or Space presses. It fills with the active colour while the keyboard has it, but a mouse
-/// press does not take the focus: the fill would stay behind after the click and read as a stuck hover.
+/// A control that Tab reaches and Enter or Space presses. It shows a ring on its own edge while the keyboard has it, but a mouse
+/// press does not take the focus: the ring would stay behind after the click and read as a stuck hover.
 pub fn tabbable(element: Stateful<Div>, p: &Palette) -> Stateful<Div> {
-    element.tab_index(0).focus(|d| d.bg(c(p.surface_active))).on_mouse_down(gpui::MouseButton::Left, no_click_focus)
+    crate::ui::focus_edge(element.tab_index(0), p, true).on_mouse_down(gpui::MouseButton::Left, no_click_focus)
 }
 
 fn no_click_focus(_: &gpui::MouseDownEvent, window: &mut gpui::Window, _: &mut gpui::App) {
