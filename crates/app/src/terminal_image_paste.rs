@@ -1,8 +1,8 @@
 //! Store a clipboard image on the terminal's remote host and return its path.
 //!
 //! The file remains available after pasting because a terminal program may read
-//! it later. It is created privately and the system's temporary-file cleanup can
-//! remove it after use.
+//! it later. It is created privately, in a folder of its own, and the system's
+//! temporary-file cleanup can remove it after use.
 
 use gpui::{Image, ImageFormat};
 use host::{ExecOutput, Host};
@@ -11,10 +11,14 @@ use host::{ExecOutput, Host};
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
 // All arguments are fixed by this module. Image bytes are passed via stdin,
-// never interpolated into a shell command. mktemp atomically creates mode 0600.
+// never interpolated into a shell command. mktemp atomically creates a fresh
+// folder of mode 0700, so nobody else can race for a name in it, and the file
+// gets mode 0600 from the umask. A file template cannot carry the extension:
+// BSD mktemp fills in only trailing X's, so every paste would get the same name.
 const SAVE_SCRIPT: &str = r#"umask 077
-f=$(mktemp "/tmp/codeyard-paste-XXXXXXXX.$1") || exit 1
-if ! cat > "$f"; then rm -f -- "$f"; exit 1; fi
+d=$(mktemp -d /tmp/codeyard-paste-XXXXXXXX) || exit 1
+f="$d/image.$1"
+if ! cat > "$f"; then rm -rf -- "$d"; exit 1; fi
 printf '%s' "$f""#;
 
 /// Runs on a background executor; Host calls are blocking.
@@ -55,8 +59,8 @@ fn save_with(image: Image, exec: impl FnOnce(&str, Vec<u8>) -> Result<ExecOutput
     let path = std::str::from_utf8(&output.stdout).map_err(|_| "Invalid image path returned by remote host")?;
     // Do not feed arbitrary terminal control characters or shell syntax into a
     // terminal, even if the remote process returns an unexpected result.
-    let name = path.strip_prefix("/tmp/codeyard-paste-").and_then(|s| s.strip_suffix(&format!(".{ext}")));
-    if !name.is_some_and(|name| name.len() == 8 && name.bytes().all(|b| b.is_ascii_alphanumeric())) {
+    let folder = path.strip_prefix("/tmp/codeyard-paste-").and_then(|s| s.strip_suffix(&format!("/image.{ext}")));
+    if !folder.is_some_and(|name| name.len() == 8 && name.bytes().all(|b| b.is_ascii_alphanumeric())) {
         return Err("Invalid image path returned by remote host".into());
     }
     Ok(path.to_owned())
@@ -77,10 +81,10 @@ mod tests {
         let path = save_with(image, |ext, sent| {
             assert_eq!(ext, "png");
             assert_eq!(sent, data);
-            Ok(output(Some(0), b"/tmp/codeyard-paste-Abc123XY.png", b""))
+            Ok(output(Some(0), b"/tmp/codeyard-paste-Abc123XY/image.png", b""))
         })
         .unwrap();
-        assert_eq!(path, "/tmp/codeyard-paste-Abc123XY.png");
+        assert_eq!(path, "/tmp/codeyard-paste-Abc123XY/image.png");
     }
 
     #[test]
@@ -90,8 +94,34 @@ mod tests {
         let oversized = Image::from_bytes(ImageFormat::Png, vec![0; MAX_IMAGE_BYTES + 1]);
         assert!(save_with(oversized, |_, _| panic!("oversized image must not be sent")).unwrap_err().contains("32 MiB"));
         let image = Image::from_bytes(ImageFormat::Png, b"\x89PNG\r\n\x1a\n".to_vec());
-        assert!(save_with(image.clone(), |_, _| Ok(output(Some(0), b"/tmp/codeyard-paste-Abc123XY.png\x1b", b""))).is_err());
+        for unsafe_path in [
+            &b"/tmp/codeyard-paste-Abc123XY/image.png\x1b"[..],
+            b"/tmp/codeyard-paste-Abc123XY.png",
+            b"/tmp/codeyard-paste-Abc123XY/image.jpg",
+            b"/tmp/codeyard-paste-Abc/23XY/image.png",
+            b"/tmp/codeyard-paste-../../x/image.png",
+        ] {
+            assert!(save_with(image.clone(), |_, _| Ok(output(Some(0), unsafe_path, b""))).is_err(), "{}", String::from_utf8_lossy(unsafe_path));
+        }
         assert!(save_with(image, |_, _| Ok(output(Some(1), b"", b"disk full"))).unwrap_err().contains("disk full"));
+    }
+
+    /// Removes the pasted file and its folder when the test ends, also when it fails.
+    #[cfg(unix)]
+    struct Pasted(String);
+
+    #[cfg(unix)]
+    impl Drop for Pasted {
+        fn drop(&mut self) {
+            if let Some(folder) = std::path::Path::new(&self.0).parent() {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn paste_locally(bytes: &[u8]) -> Pasted {
+        Pasted(save_remote_image(&host::local(), Image::from_bytes(ImageFormat::Png, bytes.to_vec())).unwrap())
     }
 
     #[cfg(unix)]
@@ -99,10 +129,22 @@ mod tests {
     fn stores_image_through_host_with_private_permissions() {
         use std::os::unix::fs::PermissionsExt;
 
-        let bytes = b"\x89PNG\r\n\x1a\ntest image".to_vec();
-        let path = save_remote_image(&host::local(), Image::from_bytes(ImageFormat::Png, bytes.clone())).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        std::fs::remove_file(path).unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\ntest image";
+        let pasted = paste_locally(bytes);
+        assert_eq!(std::fs::read(&pasted.0).unwrap(), bytes);
+        assert_eq!(std::fs::metadata(&pasted.0).unwrap().permissions().mode() & 0o777, 0o600);
+        let folder = std::path::Path::new(&pasted.0).parent().unwrap();
+        assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    /// Every paste gets a file of its own, whichever `mktemp` the host has (BSD `mktemp` fills in only trailing `X`s).
+    #[cfg(unix)]
+    #[test]
+    fn each_paste_is_stored_in_a_file_of_its_own() {
+        let first = paste_locally(b"\x89PNG\r\n\x1a\nfirst");
+        let second = paste_locally(b"\x89PNG\r\n\x1a\nsecond");
+        assert_ne!(first.0, second.0);
+        assert_eq!(std::fs::read(&first.0).unwrap(), b"\x89PNG\r\n\x1a\nfirst");
+        assert_eq!(std::fs::read(&second.0).unwrap(), b"\x89PNG\r\n\x1a\nsecond");
     }
 }
