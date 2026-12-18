@@ -45,6 +45,9 @@ mod explain_tests;
 #[path = "workbench_rust_features_tests.rs"]
 mod features_tests;
 #[cfg(test)]
+#[path = "workbench_rust_hover_tests.rs"]
+mod hover_tests;
+#[cfg(test)]
 #[path = "workbench_rust_runnables_tests.rs"]
 mod runnable_tests;
 #[cfg(test)]

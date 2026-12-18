@@ -113,7 +113,11 @@ impl EditorView {
         let Some(client) = self.lsp.clone() else { return };
         let name = lens.command["command"].as_str().unwrap_or_default().to_string();
         let args = lens.command["arguments"].clone();
-        // Reference-list lenses (`showReferences`): the client opens the location list.
+        // Run, Debug and the lists of places are the client's to carry out.
+        if let Some(command) = crate::lsp::client_command(&name, &args) {
+            return self.carry_out(command, cx);
+        }
+        // Reference-list lenses of other servers (`showReferences`): the client opens the location list.
         if name.ends_with("showReferences") || name.ends_with("show-references") {
             let locs = crate::lsp::parse_locations(&args[2]);
             if !locs.is_empty() {
@@ -133,6 +137,18 @@ impl EditorView {
             }
         })
         .detach();
+    }
+
+    /// What a command of the language server (a hover action or a lens) asks of the client: the window runs or debugs a
+    /// runnable, lists places or goes to one.
+    pub(super) fn carry_out(&mut self, command: crate::lsp::ClientCommand, cx: &mut Context<Self>) {
+        use crate::lsp::ClientCommand;
+        cx.emit(match command {
+            ClientCommand::Run(runnable) => EditorEvent::RunRunnable(runnable),
+            ClientCommand::Debug(runnable) => EditorEvent::DebugRunnable(runnable),
+            ClientCommand::Locations(locs) => EditorEvent::ShowLocations { locs, what: "references" },
+            ClientCommand::Goto((path, (line, col))) => EditorEvent::OpenLocation { path, line, col },
+        });
     }
 
     /// Symbol highlight: if the cursor is on a word, request `documentHighlight` from the server (after 250 ms).
@@ -743,19 +759,16 @@ impl EditorView {
                 }
                 None => None,
             };
-            let text = match client {
+            let (text, actions) = match client {
                 Some(c) => {
                     let params = serde_json::json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": col } });
-                    cx.background_executor()
-                        .spawn(async move { c.request("textDocument/hover", params, HOVER_TIMEOUT) })
-                        .await
-                        .ok()
-                        .and_then(|v| crate::lsp::hover_text(&v))
+                    let reply = cx.background_executor().spawn(async move { c.request("textDocument/hover", params, HOVER_TIMEOUT) }).await.ok();
+                    (reply.as_ref().and_then(crate::lsp::hover_text), reply.as_ref().map(crate::lsp::parse_hover_actions).unwrap_or_default())
                 }
                 None => match (schema_hover, cargo_hover) {
-                    (Some(input), _) => cx.background_executor().spawn(async move { input.run() }).await,
-                    (None, Some(input)) => cx.background_executor().spawn(async move { input.run() }).await,
-                    (None, None) => None,
+                    (Some(input), _) => (cx.background_executor().spawn(async move { input.run() }).await, Vec::new()),
+                    (None, Some(input)) => (cx.background_executor().spawn(async move { input.run() }).await, Vec::new()),
+                    (None, None) => (None, Vec::new()),
                 },
             };
             let text = match (value, text) {
@@ -765,7 +778,7 @@ impl EditorView {
             };
             this.update(cx, |e, cx| {
                 if text.is_some() || !diagnostics.is_empty() {
-                    e.hover = Some(Hover { at: ix, diagnostics, text, position, ext: Vec::new() });
+                    e.hover = Some(Hover { at: ix, diagnostics, text, position, ext: Vec::new(), actions });
                     cx.notify();
                 }
             })

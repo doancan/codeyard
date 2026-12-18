@@ -10,7 +10,7 @@ use super::super::lsp_glue::{ServerSlot, slot_language, slot_root};
 use super::super::*;
 use crate::cargo_project::{BuildOptions, PackageFeatures};
 use crate::lsp::ServerConfig;
-use crate::rust_toolchain::features::analyzer::{analyzer_settings, has_selection};
+use crate::rust_toolchain::features::analyzer::{has_selection, server_settings};
 
 type Members = Arc<[PackageFeatures]>;
 
@@ -41,7 +41,7 @@ pub(in super::super) fn configured(
     }
     let read = if known.is_none() && has_selection(build) { read_members(host.clone(), root) } else { None };
     let members = known.or_else(|| read.clone());
-    config.settings = Arc::new(analyzer_settings(&config.settings, build, members.as_deref()));
+    config.settings = Arc::new(server_settings(&config.settings, build, members.as_deref()));
     (config, read)
 }
 
@@ -57,7 +57,7 @@ impl Workbench {
         if config.language == RUST {
             let root = slot_root(slot).map(str::to_string).or_else(|| self.root(cx));
             let members = root.and_then(|root| self.rust_members(&root));
-            config.settings = Arc::new(analyzer_settings(&config.settings, &cx.global::<Settings>().rust_build, members.as_deref()));
+            config.settings = Arc::new(server_settings(&config.settings, &cx.global::<Settings>().rust_build, members.as_deref()));
         }
         Some(config)
     }

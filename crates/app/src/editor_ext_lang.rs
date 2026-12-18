@@ -129,7 +129,7 @@ impl EditorView {
         while let Some((ext, answer)) = reply.answers.next().await {
             let ExtAnswer::Hover(text) = answer else { continue };
             let shown = this.update(cx, |e, cx| {
-                let h = e.hover.get_or_insert_with(|| Hover { at, diagnostics: Vec::new(), text: None, position, ext: Vec::new() });
+                let h = e.hover.get_or_insert_with(|| Hover { at, diagnostics: Vec::new(), text: None, position, ext: Vec::new(), actions: Vec::new() });
                 if h.at != at {
                     return false;
                 }

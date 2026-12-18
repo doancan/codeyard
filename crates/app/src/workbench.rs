@@ -2486,6 +2486,8 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 }
                 return this.show_locations(locs, what, window, cx);
             }
+            EditorEvent::RunRunnable(runnable) => return this.run_server_runnable(ed.read(cx).path.clone(), runnable.clone(), window, cx),
+            EditorEvent::DebugRunnable(runnable) => return this.debug_server_runnable(ed.read(cx).path.clone(), runnable.clone(), window, cx),
             EditorEvent::BreakpointsChanged => return this.on_breakpoints_changed(ed, cx),
             EditorEvent::BookmarksChanged => {
                 this.save_bookmarks(ed, cx);

@@ -10,7 +10,9 @@ use std::time::Duration;
 use host::{Host, ProcEvent};
 use serde_json::{Value, json};
 
-use super::{Diagnostic, FlycheckStep, ServerConfig, ServerStatus, parse_diagnostics, parse_flycheck_progress, parse_server_status, path_to_uri};
+use super::{
+    CLIENT_COMMANDS, Diagnostic, FlycheckStep, ServerConfig, ServerStatus, parse_diagnostics, parse_flycheck_progress, parse_server_status, path_to_uri,
+};
 
 // --- Framing ---
 
@@ -577,9 +579,10 @@ fn initialize_params(root: &str, init_options: Option<&Value>) -> Value {
         "capabilities": {
             "general": { "positionEncodings": ["utf-16"] },
             "window": { "workDoneProgress": true },
-            // rust-analyzer reports its health and whether it is idle only to clients that ask, and offers a local copy of
-            // the docs only to those that can open one. Other servers ignore the key.
-            "experimental": { "serverStatusNotification": true, "localDocs": true },
+            // rust-analyzer reports its health and whether it is idle only to clients that ask, offers a local copy of the docs
+            // only to those that can open one, and puts actions (Run, Debug, implementations) under a hover only for clients
+            // that carry out the commands they name. Other servers ignore the key.
+            "experimental": { "serverStatusNotification": true, "localDocs": true, "hoverActions": true, "commands": { "commands": CLIENT_COMMANDS } },
             "workspace": {
                 "configuration": true,
                 "workspaceFolders": true,
@@ -920,6 +923,16 @@ mod tests {
         let caps = &initialize_params("/w", None)["capabilities"]["experimental"];
         assert_eq!(caps["serverStatusNotification"], true);
         assert_eq!(caps["localDocs"], true);
+    }
+
+    #[test]
+    fn the_client_says_it_carries_out_hover_actions() {
+        let caps = &initialize_params("/w", None)["capabilities"]["experimental"];
+        assert_eq!(caps["hoverActions"], true);
+        assert_eq!(
+            caps["commands"]["commands"],
+            json!(["rust-analyzer.runSingle", "rust-analyzer.debugSingle", "rust-analyzer.showReferences", "rust-analyzer.gotoLocation"])
+        );
     }
 
     fn items(sections: &[Value]) -> Value {

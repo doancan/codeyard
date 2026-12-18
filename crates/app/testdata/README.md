@@ -44,6 +44,7 @@ Captured by starting `rust-analyzer` on `demo` as a language server (stdio), ini
 | `related-tests.json` | `rust-analyzer/relatedTests` at `add` (0:8): wrapped `{ runnable }` rows for `adds_from_outside`, `tests::adds_up` and `tests::fails_on_purpose` |
 | `hover-add.json` | `textDocument/hover` at `add` (0:8), client capabilities as below: markdown only, no `actions` (`add` is not runnable) |
 | `hover-test.json` | `textDocument/hover` at `fn adds_up` (14:8): markdown plus `actions` with the `Run Test` and `Debug` commands (`rust-analyzer.runSingle`, `rust-analyzer.debugSingle`) |
+| `hover-navigation.json` | `textDocument/hover` in a second, small library (`rust-analyzer/hover-navigation-source.rs`), same client capabilities as `hover-test.json`: `trait` (0:11, on `Shape`) has a `rust-analyzer.showReferences` action (`1 implementation`; arguments are the URI, the position and the locations), `local` (13:9, on `sq`) has a `Go to ` group with the `rust-analyzer.gotoLocation` command `Square` (its one argument is a `LocationLink`) |
 | `code-lens-with-commands.json` | `textDocument/codeLens` for `src/lib.rs`: `with_commands` and `without_commands` (see below) |
 
 `related-tests.json`, `hover-add.json`, `hover-test.json` and the `with_commands` lenses were captured with the extra client capabilities
