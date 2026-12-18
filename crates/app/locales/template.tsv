@@ -3146,6 +3146,7 @@ Snippets reloaded
 Snippets: Insert Snippet…	
 Soft pastel icons that follow the light or dark theme	
 Software Update	
+Some Cargo tasks are not listed: a Rust setting holds “${”, which a task line would expand as a variable.	
 Some bytes are not valid UTF-8 and are shown as replacement characters	
 Something with that name already exists.	
 Sort by {}	

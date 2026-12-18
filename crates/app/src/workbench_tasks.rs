@@ -278,24 +278,28 @@ fn fixed(source: &'static str, cmds: &[&str]) -> Vec<Task> {
 
 /// The Cargo tasks of the folder. With `build` (the folder is trusted and the list is being shown) every member's binaries and
 /// examples and the workspace-wide tasks come from `cargo metadata`; otherwise, or when Cargo cannot answer (the plain tasks
-/// still list, and running one explains what is missing), the five plain ones.
-fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<&crate::cargo_project::BuildOptions>) -> Vec<Task> {
+/// still list, and running one explains what is missing), the five plain ones. The number is that of listed tasks left out
+/// because a setting holds `${` (a task line would expand it).
+fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<&crate::cargo_project::BuildOptions>) -> (Vec<Task>, usize) {
     let plain = |run: bool| {
         let all = ["cargo build", "cargo check", "cargo test", "cargo run", "cargo clippy"];
         fixed("cargo", &all.into_iter().filter(|c| run || *c != "cargo run").collect::<Vec<_>>())
     };
-    let Some(build) = build else { return plain(true) };
+    let Some(build) = build else { return (plain(true), 0) };
     // The list must open even when Cargo waits (a toolchain being installed, a lock): after the limit the plain tasks stand in.
+    let windows = host.info().os == "windows";
     let (host, root) = (host.clone(), root.to_string());
     let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
         let text = crate::cargo_project::read_metadata(host.as_ref(), &root)?;
         Ok::<_, String>((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?))
     });
-    let Some(Ok((targets, packages))) = read else { return plain(true) };
-    let extra = crate::rust_toolchain::tasks::tasks(&targets, &packages, build);
+    let Some(Ok((targets, packages))) = read else { return (plain(true), 0) };
+    // A Windows host runs a detected task through cmd.exe, so its values are quoted for cmd.
+    let family = if windows { crate::task_run::Family::Cmd } else { crate::task_run::Family::Posix };
+    let crate::rust_toolchain::tasks::CargoTasks { tasks: extra, left_out } = crate::rust_toolchain::tasks::tasks(&targets, &packages, build, family);
     let mut tasks = plain(!extra.iter().any(|t| t.label.starts_with("cargo: run")));
     tasks.extend(extra.into_iter().map(|t| Task::shell(t.label, t.command, "cargo")));
-    tasks
+    (tasks, left_out)
 }
 
 impl Workbench {
@@ -325,6 +329,7 @@ impl Workbench {
             let read = |rel: &str| host.read(&ui::join(&root, rel)).ok().map(|(d, _)| String::from_utf8_lossy(&d).into_owned());
             let exists = |rel: &str| host.stat(&ui::join(&root, rel)).is_ok();
             let mut tasks = Vec::new();
+            let mut left_out = 0;
             if let Some(t) = &shared {
                 tasks.extend(parse_task_file(t, WORKSPACE_SOURCE));
             }
@@ -350,15 +355,17 @@ impl Workbench {
                 tasks.extend(make_tasks(&m));
             }
             if exists("Cargo.toml") {
-                tasks.extend(cargo_tasks(&host, &root, cargo_build.as_ref()));
+                let (cargo, skipped) = cargo_tasks(&host, &root, cargo_build.as_ref());
+                tasks.extend(cargo);
+                left_out = skipped;
             }
             if exists("go.mod") {
                 tasks.extend(fixed("go", &["go build ./...", "go test ./...", "go vet ./..."]));
             }
-            tasks
+            (tasks, left_out)
         });
         cx.spawn(async move |this, cx| {
-            let tasks = task.await;
+            let (tasks, left_out) = task.await;
             let handle = this.update(cx, |this, _| this.window_handle).ok();
             if let Some(handle) = handle {
                 cx.update_window(handle, |_, window, cx| {
@@ -366,6 +373,17 @@ impl Workbench {
                         // Tasks run in (and trust is asked for) the active file's folder: if that changed while they were read,
                         // they belong to another folder and are dropped.
                         if this.active_root(cx).as_deref() == Some(asked.as_str()) {
+                            if left_out > 0 {
+                                this.notify(
+                                    NoticeSource::Tasks,
+                                    Notice::Info(
+                                        crate::i18n::t(
+                                            "Some Cargo tasks are not listed: a Rust setting holds “${”, which a task line would expand as a variable.",
+                                        )
+                                        .into(),
+                                    ),
+                                );
+                            }
                             then(this, tasks, window, cx);
                         }
                     })

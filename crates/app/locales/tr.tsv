@@ -1062,6 +1062,7 @@ Could not start a shell: {}	Kabuk başlatılamadı: {}
 Close a terminal first: at most {} can be open.	Önce bir terminali kapatın: en fazla {} terminal açık olabilir.
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	Önce bir klasör açın: görevler klasörün package.json, Makefile, Cargo.toml ya da tasks.jsonc dosyasından gelir.
 No tasks found. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	Görev bulunamadı. “Görevler: Görevleri Yapılandır” komutu .codeyard/tasks.jsonc dosyasını oluşturur.
+Some Cargo tasks are not listed: a Rust setting holds “${”, which a task line would expand as a variable.	Bazı Cargo görevleri listelenmedi: bir Rust ayarı “${” içeriyor ve görev satırı bunu değişken diye genişletirdi.
 Run task	Görev çalıştır
 Open a file inside a folder to run its tests.	Testlerini çalıştırmak için bir klasörün içindeki bir dosyayı açın.
 This file is outside the open folder.	Bu dosya açık klasörün dışında.

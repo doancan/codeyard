@@ -97,7 +97,7 @@ pub fn inputs_needed(prepared: &Prepared) -> Result<Vec<String>, String> {
 
 /// How a shell reads quotes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Family {
+pub(crate) enum Family {
     Posix,
     Cmd,
     PowerShell,
@@ -121,6 +121,15 @@ fn needs_quotes(value: &str, family: Family) -> bool {
         Family::PowerShell => &['\'', '"', '`', '$', '&', '|', ';', '<', '>', '(', ')', '{', '}', '@', '#'],
     };
     value.is_empty() || value.chars().any(|c| c.is_whitespace() || special.contains(&c))
+}
+
+/// `value` as one word of a command line made for `family`, quoted only when needed. POSIX shells and fish share the
+/// quoter of test runs (`shell_quote`), which fish also reads correctly.
+pub(crate) fn shell_word(value: &str, family: Family) -> String {
+    match family {
+        Family::Posix => crate::shell_quote::word(value),
+        Family::Cmd | Family::PowerShell => quote(value, None, family),
+    }
 }
 
 /// `value` as one word for the shell. `None` quotes only when needed (strongly); `Weak` keeps variables live.
