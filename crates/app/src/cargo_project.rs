@@ -4,6 +4,10 @@
 use host::Host;
 use serde_json::Value;
 
+/// `cargo audit` findings as problems on the `Cargo.toml` lines that bring a vulnerable crate in.
+#[path = "cargo_audit.rs"]
+pub mod audit;
+
 /// Dependency intelligence for `Cargo.toml` (hints, completion, hover, updates).
 #[path = "cargo_deps.rs"]
 pub mod deps;
