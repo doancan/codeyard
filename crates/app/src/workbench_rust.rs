@@ -35,7 +35,7 @@ pub(super) enum Choice {
 pub use features::RustSelectFeatures;
 pub use server::*;
 pub use target::RustSelectTarget;
-pub use views::{RustOpenDocs, RustViewHir, RustViewMir, RustViewSyntaxTree};
+pub use views::{RustOpenDocs, RustRelatedTests, RustViewHir, RustViewItemTree, RustViewMemoryLayout, RustViewMir, RustViewSyntaxTree};
 #[cfg(test)]
 #[path = "workbench_rust_explain_tests.rs"]
 mod explain_tests;

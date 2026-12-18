@@ -1,5 +1,6 @@
 //! Workbench: what rust-analyzer shows about the code at the cursor: its documentation (docs.rs or the local copy), the
-//! HIR and MIR of a function and the syntax tree of the file. The text opens as a read-only page; nothing here waits on
+//! HIR and MIR of a function, the syntax tree and the item tree of the file, the memory layout of a type and the tests
+//! related to a function. The text opens as a read-only page; nothing here waits on
 //! the server on the UI thread.
 
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use crate::i18n::{t, tf};
 use crate::lsp::{self, METHOD_NOT_FOUND};
 use crate::rust_toolchain::views;
 
-gpui::actions!(workbench, [RustOpenDocs, RustViewHir, RustViewMir, RustViewSyntaxTree]);
+gpui::actions!(workbench, [RustOpenDocs, RustViewHir, RustViewMir, RustViewSyntaxTree, RustViewItemTree, RustViewMemoryLayout, RustRelatedTests]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
@@ -22,6 +23,10 @@ enum View {
     Hir,
     Mir,
     SyntaxTree,
+    ItemTree,
+    MemoryLayout,
+    /// Not a page: the tests that exercise the item, offered as runnables.
+    RelatedTests,
 }
 
 impl View {
@@ -31,6 +36,9 @@ impl View {
             Self::Hir => lsp::VIEW_HIR,
             Self::Mir => lsp::VIEW_MIR,
             Self::SyntaxTree => lsp::VIEW_SYNTAX_TREE,
+            Self::ItemTree => lsp::VIEW_ITEM_TREE,
+            Self::MemoryLayout => lsp::VIEW_MEMORY_LAYOUT,
+            Self::RelatedTests => lsp::RELATED_TESTS,
         }
     }
 
@@ -40,7 +48,9 @@ impl View {
             Self::Hir => tf("HIR of {}", &[&file]),
             Self::Mir => tf("MIR of {}", &[&file]),
             Self::SyntaxTree => tf("Syntax tree of {}", &[&file]),
-            Self::Docs => file.to_string(),
+            Self::ItemTree => tf("Item tree of {}", &[&file]),
+            Self::MemoryLayout => tf("Memory layout in {}", &[&file]),
+            Self::Docs | Self::RelatedTests => file.to_string(),
         }
     }
 
@@ -48,7 +58,9 @@ impl View {
         match self {
             Self::Hir => "HIR",
             Self::Mir => "MIR",
-            _ => "Syntax tree",
+            Self::ItemTree => "Item tree",
+            Self::MemoryLayout => "Memory layout",
+            Self::SyntaxTree | Self::Docs | Self::RelatedTests => "Syntax tree",
         }
     }
 }
@@ -78,6 +90,18 @@ impl Workbench {
         self.rust_view(View::SyntaxTree, window, cx);
     }
 
+    pub(in super::super) fn rust_view_item_tree(&mut self, _: &RustViewItemTree, window: &mut Window, cx: &mut Context<Self>) {
+        self.rust_view(View::ItemTree, window, cx);
+    }
+
+    pub(in super::super) fn rust_view_memory_layout(&mut self, _: &RustViewMemoryLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.rust_view(View::MemoryLayout, window, cx);
+    }
+
+    pub(in super::super) fn rust_related_tests(&mut self, _: &RustRelatedTests, window: &mut Window, cx: &mut Context<Self>) {
+        self.rust_view(View::RelatedTests, window, cx);
+    }
+
     /// The active Rust file with its server, or a notice that says why not.
     fn rust_asked(&mut self, cx: &mut Context<Self>) -> Option<Asked> {
         let Some(editor) = self.active_editor().cloned().filter(|ed| ed.read(cx).language() == "Rust") else {
@@ -103,6 +127,7 @@ impl Workbench {
         let document = json!({ "uri": lsp::path_to_uri(&path) });
         let params = match view {
             View::SyntaxTree => json!({ "textDocument": document, "range": Value::Null }),
+            View::ItemTree => json!({ "textDocument": document }),
             _ => json!({ "textDocument": document, "position": { "line": position.0, "character": position.1 } }),
         };
         #[cfg(test)]
@@ -138,17 +163,33 @@ impl Workbench {
         if view == View::Docs {
             return self.open_rust_docs(lsp::parse_external_docs(answer), local, cx);
         }
-        let Some(shown) = answer.as_str().filter(|s| !s.trim().is_empty()) else {
+        if view == View::RelatedTests {
+            return self.offer_related_tests(answer, path, window, cx);
+        }
+        let shown = match view {
+            View::MemoryLayout => views::memory_layout_listing(answer),
+            _ => answer.as_str().filter(|s| !s.trim().is_empty()).map(str::to_string),
+        };
+        let Some(shown) = shown else {
             self.notify(NoticeSource::Language, Notice::Info(t("Nothing to show for the item at the cursor").into()));
             return cx.notify();
         };
         let file = ui::file_name(path);
         let body = match view {
-            View::SyntaxTree => views::syntax_tree_listing(shown, text).unwrap_or_else(|| shown.to_string()),
-            _ => shown.to_string(),
+            View::SyntaxTree => views::syntax_tree_listing(&shown, text).unwrap_or(shown),
+            _ => shown,
         };
         let page = views::text_document(&view.title(file), &body);
         self.show_pull_page(views::view_file_name(view.prefix(), file), &page, window, cx);
+    }
+
+    /// The tests rust-analyzer relates to the item at the cursor, in the list that runs or debugs them.
+    fn offer_related_tests(&mut self, answer: &Value, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root_of(path, cx) else { return };
+        let runnables =
+            lsp::parse_runnables(&Value::Array(answer.as_array().map(|tests| tests.iter().map(|t| t["runnable"].clone()).collect()).unwrap_or_default()));
+        let options = self.rust_run_options(Some(root.clone()), cx);
+        self.offer_related_runnables(crate::rust_toolchain::runnables::items(&runnables, &options), root, window, cx);
     }
 
     /// The local copy when this machine has it, otherwise the web page.
