@@ -114,3 +114,77 @@ fn a_local_html_copy_is_preferred_when_it_exists(cx: &mut TestAppContext) {
     f.run("Rust: Open Documentation");
     wait_ticking(f.cx, "the browser", |cx| cx.opened_url().as_deref() == Some(local.as_str()));
 }
+
+/// The item tree is text like HIR: the request carries the file only.
+#[gpui::test]
+fn the_item_tree_opens_as_a_page(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let scenario = json!({ "responses": { "rust-analyzer/viewItemTree": { "result": "ItemTree {\n    top-level items:\n        pub fn add\n}\n" } } });
+    let Some(mut f) = fixture(cx, "item-tree", scenario, json!({})) else { return };
+    f.run("Rust: View Item Tree");
+    let request = f.wait_received("rust-analyzer/viewItemTree");
+    assert_eq!(request[0]["params"], json!({ "textDocument": { "uri": crate::lsp::path_to_uri(&f.file) } }));
+    assert_eq!(page_text(&mut f), "# Item tree of lib.rs\n\n```text\nItemTree {\n    top-level items:\n        pub fn add\n}\n```\n");
+}
+
+/// The memory layout arrives as a flat node list and is shown as a tree; `null` (the cursor is not on a type) says so.
+#[gpui::test]
+fn the_memory_layout_is_shown_as_a_tree(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let nodes = json!({ "nodes": [
+        { "itemName": "Pair", "typename": "Pair", "size": 8, "alignment": 4, "offset": 0, "parentIdx": -1, "childrenStart": 1, "childrenLen": 2 },
+        { "itemName": "a", "typename": "u32", "size": 4, "alignment": 4, "offset": 0, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
+        { "itemName": "b", "typename": "u32", "size": 4, "alignment": 4, "offset": 4, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
+    ] });
+    let Some(mut f) = fixture(cx, "layout", json!({ "responses": { "rust-analyzer/viewRecursiveMemoryLayout": { "result": nodes } } }), json!({})) else {
+        return;
+    };
+    f.run("Rust: View Memory Layout");
+    let request = f.wait_received("rust-analyzer/viewRecursiveMemoryLayout");
+    assert!(request[0]["params"]["position"].is_object());
+    assert_eq!(
+        page_text(&mut f),
+        "# Memory layout in lib.rs\n\n```text\nPair: Pair  (8 bytes, alignment 4, offset 0)\n  a: u32  (4 bytes, alignment 4, offset 0)\n  b: u32  (4 bytes, alignment 4, offset 4)\n```\n"
+    );
+}
+
+#[gpui::test]
+fn a_memory_layout_of_nothing_is_said_in_words(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = fixture(cx, "layout-none", json!({ "responses": { "rust-analyzer/viewRecursiveMemoryLayout": { "result": null } } }), json!({})) else {
+        return;
+    };
+    f.run("Rust: View Memory Layout");
+    f.wait_notice("Nothing to show for the item at the cursor");
+}
+
+/// Related tests come back wrapped (`{ runnable }`) and are listed as Run and Debug rows, also when there is only one;
+/// none says so.
+#[gpui::test]
+fn related_tests_are_listed_as_runnables(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let root = crate::qa_lsp_settings_tests::dir("rust-toolchain-related").join("project");
+    let runnable = json!({
+        "label": "test tests::adds_up",
+        "location": { "targetUri": crate::lsp::path_to_uri(&root.join("src/lib.rs").to_string_lossy()), "targetRange": { "start": { "line": 8, "character": 4 }, "end": { "line": 10, "character": 5 } },
+                      "targetSelectionRange": { "start": { "line": 9, "character": 7 }, "end": { "line": 9, "character": 14 } } },
+        "kind": "cargo",
+        "args": { "cwd": root, "workspaceRoot": root, "cargoArgs": ["test", "--package", "p", "--lib"], "executableArgs": ["tests::adds_up", "--exact", "--show-output"] },
+    });
+    let scenario = json!({ "responses": { "rust-analyzer/relatedTests": { "result": [{ "runnable": runnable }] } } });
+    let Some(mut f) = fixture(cx, "related", scenario, json!({})) else { return };
+    f.run("Rust: Find Related Tests");
+    f.wait_received("rust-analyzer/relatedTests");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    let labels = f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap();
+    assert_eq!(labels, ["Run test tests::adds_up", "Debug test tests::adds_up"]);
+}
+
+#[gpui::test]
+fn no_related_tests_is_said_in_words(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = fixture(cx, "related-none", json!({ "responses": { "rust-analyzer/relatedTests": { "result": [] } } }), json!({})) else { return };
+    f.run("Rust: Find Related Tests");
+    f.wait_notice("No tests are related to the item at the cursor.");
+}

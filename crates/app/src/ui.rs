@@ -19,6 +19,15 @@ struct InputModality {
 
 impl Global for InputModality {}
 
+pub use crate::ui_focus::{SLOT_INSET, filled_button, filled_button_states, focus_edge, focus_slot, hover_fill, list_ring, ring_on, selected_row_ring};
+
+/// Digits of one width, so a number that counts up does not shift what is beside it.
+pub fn tabular<E: Styled>(mut e: E) -> E {
+    static TNUM: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
+    e.text_style().get_or_insert_with(Default::default).font_features = Some(TNUM.clone());
+    e
+}
+
 pub fn keyboard_focus(cx: &App) -> bool {
     cx.try_global::<InputModality>().is_some_and(|m| m.keyboard)
 }
@@ -80,10 +89,15 @@ pub fn ensure_contrast(color: u32, toward: u32, backgrounds: &[u32], min: f64) -
 /// Mix `tint` into the `base` background by at most `fraction`; if `text` would drop below 4.6 contrast on it,
 /// retry with the fraction halved (`base` in the worst case). A hover/selection fill must not hurt the text.
 pub fn tinted_bg(base: u32, tint: u32, fraction: f32, text: u32) -> u32 {
+    tinted_bg_for(base, tint, fraction, &[text])
+}
+
+/// `tinted_bg` for several text colours at once: every one of `texts` must keep 4.6 contrast on the result.
+pub fn tinted_bg_for(base: u32, tint: u32, fraction: f32, texts: &[u32]) -> u32 {
     let mut f = fraction;
     for _ in 0..5 {
         let c = mix(base, tint, f);
-        if theme::themes::contrast(text, c) >= 4.6 {
+        if texts.iter().all(|&text| theme::themes::contrast(text, c) >= 4.6) {
             return c;
         }
         f /= 2.;
@@ -91,9 +105,10 @@ pub fn tinted_bg(base: u32, tint: u32, fraction: f32, text: u32) -> u32 {
     base
 }
 
-/// Selection fill of the focused explorer row: a light accent over the selected background, just enough to keep text readable.
+/// Selection fill of the focused explorer row: a light accent over the selected background, just enough to keep both the text and the muted
+/// text (file names and the detail beside them) readable.
 pub fn focused_selection(p: &Palette) -> u32 {
-    tinted_bg(p.surface_active, p.accent, 0.18, p.text)
+    tinted_bg_for(p.surface_active, p.accent, 0.18, &[p.text, p.text_muted])
 }
 
 /// Normal border of an input box: between `border` and `border_input` (soft), but never below 3:1, the UI component contrast, against the
@@ -102,7 +117,10 @@ pub fn input_border(p: &Palette) -> u32 {
     ensure_contrast(mix(p.border, p.border_input, 0.75), p.text, &[p.bg, p.surface, p.surface_raised], 3.0)
 }
 
-/// Input box: 28 px, rounded corners; soft border normally, stronger toward `border_input` on hover,
+/// Height of an input box and of the picker's query box.
+pub const INPUT_H: f32 = 28.;
+
+/// Input box: `INPUT_H` high, rounded corners; soft border normally, stronger toward `border_input` on hover,
 /// accent color when focused. Holds (an optional magnifier,) the field and buttons; `focused` says whether the field inside the box
 /// has focus.
 pub fn input_box(id: impl Into<gpui::ElementId>, p: &Palette, bg: u32, focused: bool) -> gpui::Stateful<gpui::Div> {
@@ -110,7 +128,7 @@ pub fn input_box(id: impl Into<gpui::ElementId>, p: &Palette, bg: u32, focused: 
     let (normal, hover_border) = (input_border(p), p.border_input);
     div()
         .id(id)
-        .h(px(28.))
+        .h(px(INPUT_H))
         .px(px(theme::SPACE[3]))
         .gap(px(theme::SPACE[2]))
         .flex()

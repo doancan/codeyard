@@ -116,7 +116,7 @@ impl EditorView {
                 .bg(c(bg))
                 .text_color(c(fg))
                 .cursor_pointer()
-                .hover(|d| d.opacity(0.9))
+                .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
                 .child(crate::i18n::t(label));
             click_on(el, Control::button(name.clone(), id, crate::i18n::t(label), |_, _| {}), cx, move |e: &mut Self, _, _, cx| {
                 cx.emit(EditorEvent::Cargo(which));

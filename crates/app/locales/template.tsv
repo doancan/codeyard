@@ -175,6 +175,7 @@ Apply
 Apply (keep the stash)	
 Apply .editorconfig files (indent, line endings, final newline…)	
 Apply DNS port	
+Apply Rust Setup	
 Apply Selected	
 Apply Stash…	
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	
@@ -191,6 +192,7 @@ Ask before moving a file to the Trash
 Ask before pasting several lines into the terminal	
 Ask before running tasks, tests or the debugger of an untrusted folder	
 Ask whether to trust a folder when it opens: once, every time, or never	
+Asking Cargo…	
 Asking the source control provider…	
 Assistant response	
 At most {} extra folders fit in one workspace.	
@@ -298,10 +300,16 @@ Cannot tell which remote {} belongs to
 Cannot update {0}: {1}	
 Cannot use {} as an entry	
 Cannot use {} as an object key	
+Cargo answers from what is on disk. Run `cargo fetch` in the project folder in a terminal to update Cargo.lock and the index, then ask again.	
 Cargo changed Cargo.toml on disk while you were editing it. Your edits were kept; saving asks which version to keep.	
+Cargo could not answer: {}	
 Cargo dependency	
+Cargo did not answer within 15 seconds	
+Cargo did not answer within 30 seconds	
 Cargo did not report a Rust test executable	
 Cargo did not report an executable to debug	
+Cargo features to build with	
+Cargo features: {}	
 Cargo metadata has no packages	
 Cargo metadata has no workspace members	
 Cargo package has no manifest path	
@@ -311,11 +319,14 @@ Cargo profile Run, Debug and Test build with: dev, release or a profile of your 
 Cargo reported {0} executables for target {1}	
 Cargo target has no name	
 Cargo was not found. Install Rust from https://rustup.rs and make sure `cargo` is on the PATH of this machine.	
+Cargo's default features	
 Cargo.toml is not valid TOML yet.	
 Cargo.toml is not valid TOML: {}	
 Cargo: Add Dependency…	
 Cargo: Check Dependency Updates	
 Cargo: Remove Dependency at Cursor	
+Cargo: Show Duplicate Dependencies	
+Cargo: Show Why a Dependency Is Here	
 Cargo: Update All Dependencies in This File (Compatible)	
 Cargo: Update All Dependencies in This File to Latest	
 Cargo: Update Dependency at Cursor to Latest	
@@ -410,6 +421,7 @@ Clear the search
 Clear the search field	
 Click for details.	
 Click or Tab to toggle · Enter to apply	
+Click to choose the features.	
 Click to remove this filter	
 Click to sort using current values. Order stays fixed during live updates.	
 Click: details · Double-click: open · Right-click: actions	
@@ -594,6 +606,9 @@ Continue this session with {}?
 Continue with {}…	
 Continuing rebase…	
 Continuing…	
+Continuous Test Run	
+Continuous test run is off.	
+Continuous test run is on: saving a file runs its tests.	
 Contributes	
 Convert indentation to spaces	
 Convert indentation to tabs	
@@ -661,6 +676,7 @@ Could not allow the server: {}
 Could not be compared	
 Could not blame: {}	
 Could not change {}	
+Could not clear the recent terminal commands: {}	
 Could not compare: {}	
 Could not connect to {}: nothing is listening there, or a firewall blocks it (the request ran on {}).	
 Could not connect to {}: {}	
@@ -711,6 +727,7 @@ Could not prepare agent storage: {}
 Could not reach {}: check the network connection and try again	
 Could not read Docker environments: {}	
 Could not read containers: {}	
+Could not read the Cargo features: {}	
 Could not read the commit: {}	
 Could not read the file: {}	
 Could not read the history: {}	
@@ -743,6 +760,7 @@ Could not save files before debugging: {}
 Could not save the Antigravity account: {}	
 Could not save the open folders of the Explorer; they will not be restored next time.	
 Could not save the pasted image in {0}: {1}	
+Could not save the recent terminal commands: {}	
 Could not save the report: {}	
 Could not save the theme: {}	
 Could not save the window position; it will not be restored next time.	
@@ -773,6 +791,8 @@ Could not write {}.
 Could not write {}: {}	
 Couldn't check for updates	
 Couldn't download the update	
+Coverage	
+Coverage report over 32 MB not read: {}	
 Create	
 Create Branch Here…	
 Create Branch…	
@@ -862,6 +882,7 @@ Dec
 Decoded here only: nothing is sent or logged	
 Default	
 Default CLI builder	
+Default features	
 Default terminal profile	
 Default: build for this machine	
 Default: {}	
@@ -1005,6 +1026,7 @@ Drop Stash…
 Drop folders here to open projects.	
 Dropped {}	
 Duplicate	
+Duplicate dependencies	
 Duplicate key	
 Duplicate key “{}”	
 Duplicate profile	
@@ -1064,6 +1086,7 @@ Editor: Format Document
 Editor: Format Selection	
 Editor: Go to Definition	
 Editor: Go to Implementations	
+Editor: Go to Matching Tag	
 Editor: Go to Type Definition	
 Editor: HTML Escape	
 Editor: HTML Unescape	
@@ -1077,6 +1100,7 @@ Editor: Join Lines
 Editor: Move Last Selection to Next Find Match	
 Editor: Move Line Down	
 Editor: Move Line Up	
+Editor: Open Definition to the Side	
 Editor: Peek Definition	
 Editor: Pick Color…	
 Editor: Quick Fix…	
@@ -1148,6 +1172,7 @@ Enter a name for the file or folder.
 Enter a whole memory limit of at least 6 MiB.	
 Enter an image and valid arguments.	
 Enter environment variables as KEY=value.	
+Enter in a Markdown list item starts the next item (an empty item ends the list)	
 Enter installs or retries. Escape cancels while installation is running.	
 Enter ports as HOST:CONTAINER.	
 Enter stages the picked lines	
@@ -1163,6 +1188,7 @@ Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trus
 Evaluate	
 Evaluate an expression (↵)	
 Every change in this file is staged	
+Every crate is built in one version only	
 Every file of {} matches its package.	
 Every save of a file on this server would leave a copy of it in Codeyard's data folder here, for up to {} days. Secrets in those files would be copied too. Change it later with localHistory.remote.	
 Every setting, with comments	
@@ -1299,6 +1325,7 @@ Find in Terminal
 Find in file (searched on the host)	
 Find in files	
 Find in selection (⌥⌘L)	
+Find the program using the port	
 Finish cluster setup	
 Finished: {}	
 Fit to window (0)	
@@ -1443,6 +1470,7 @@ Go to Implementations
 Go to Line/Column (⌃G)	
 Go to Line…	
 Go to Project…	
+Go to Recent Directory…	
 Go to References	
 Go to Symbol in Editor…	
 Go to Symbol in File…	
@@ -1450,6 +1478,7 @@ Go to Symbol in Workspace…
 Go to Type Definition	
 Go to a line in this file	
 Go to a project	
+Go to a recent folder	
 Go to a symbol in the workspace	
 Go to a symbol in this file	
 Go to file	
@@ -1508,6 +1537,7 @@ Help: Welcome
 Hex dump (read-only copy)	
 Hide	
 Hide Codeyard	
+Hide Coverage	
 Hide Merge Commits	
 Hide Others	
 Hide Panel (⌘J)	
@@ -1629,6 +1659,7 @@ It may send requests to {0} over HTTPS, with whatever it can read or store, such
 It may sign in to your account on {0} with the OAuth application you registered there (client id {1}, redirect URI {2}). Codeyard signs its requests to {0} with that account; the extension never sees the token. Remove it on the extension's page in Extensions.	
 It wants to read the text you copied, here or in other apps.	
 It wants to run {0} on the remote host {1}, with your account there.	
+Item tree of {}	
 Its contributions are removed from every window, with the data it stored.	
 Its folder is deleted. Git refuses when the worktree has uncommitted changes; the branch stays.	
 Its publisher deprecated it and suggests {} instead.	
@@ -1653,6 +1684,7 @@ Keep Local History of files on servers
 Keep Local History of files on {} on this computer?	
 Keep Waiting	
 Keep a copy of a file on every save (Local History)	
+Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	
 Keep unsaved changes across restarts	
 Key binding: {0} runs {1}	
 Key in settings.jsonc: {}	
@@ -1729,6 +1761,8 @@ Line {0}: {1} → {2}
 Line {} added	
 Line {} after the change	
 Line {} changed	
+Line {} covered by tests	
+Line {} not covered by tests	
 Line {}: not committed yet	
 Line {}: {} · {}, {} · {}	
 Lines deleted above line {}	
@@ -1794,11 +1828,13 @@ Market
 Match Case	
 Match case	
 Match case (⌥C)	
+Matching tags are found in HTML, XML, SVG, JSX, TSX, Vue and Svelte files	
 Maximize Panel	
 Maximize window	
 May	
 Memory	
 Memory history	
+Memory layout in {}	
 Memory limit (MiB)	
 Memory usage (%)	
 Memory: {0} ({1})	
@@ -1960,6 +1996,7 @@ No containers found on this host.
 No containers in this Docker environment.	
 No containers in this environment.	
 No containers match the current filters.	
+No coverage report found (looked for {}).	
 No crash reports: Codeyard has not crashed.	
 No crates matching “{}”	
 No debug adapter for type “{0}”. Supported: lldb (C, C++, Rust, Swift), go, python; or add {1} to the configuration.	
@@ -2035,8 +2072,11 @@ No profiles or shells were found on this machine.
 No project networks	
 No published ports	
 No published version matches the requirement	
+No quick fixes for the last command.	
 No quick fixes here	
+No recent commands yet: shell integration records the commands you run.	
 No recent folders	
+No recent folders yet: shell integration records the folders your shell is in.	
 No recently opened files	
 No references found	
 No results	
@@ -2062,6 +2102,7 @@ No tasks found. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.
 No terminal is in front in the editor area.	
 No terminal profiles yet: add them under terminal.profiles in settings.jsonc.	
 No test at the cursor: put it inside a test function.	
+No tests are related to the item at the cursor.	
 No tests found for this file type.	
 No tests found. Tests are read from Rust, Go, Python and JavaScript test files.	
 No tests to run.	
@@ -2152,8 +2193,10 @@ OK
 Object keys must be strings, not {}	
 Oct	
 Off	
+Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	
 On	
 On this computer	
+On: saving a file runs its tests ({} run so far)|On: saving a file runs its tests ({} runs so far)	
 Only My Commits	
 Only When I Ask	
 Only a published branch can be force-pushed: use Publish Branch first.	
@@ -2179,6 +2222,7 @@ Opacity
 Open	
 Open Changes	
 Open Crash Reports Folder	
+Open Definition to the Side	
 Open Editors	
 Open Editors ({})	
 Open File	
@@ -2209,6 +2253,7 @@ Open a file in a Git repository first.
 Open a file in the editor first.	
 Open a file inside a folder to run it.	
 Open a file inside a folder to run its tests.	
+Open a file of the Cargo package first: this workspace has several	
 Open a file to see its history.	
 Open a file to see its structure.	
 Open a file with merge conflicts first.	
@@ -2226,10 +2271,13 @@ Open a folder on {}
 Open a folder that is a Git repository first.	
 Open a folder to debug it.	
 Open a folder to find its tests.	
+Open a folder to run its tests.	
 Open a folder to search in it.	
+Open a folder to show its test coverage.	
 Open a local folder containing a Compose file.	
 Open a project, connect to a host, or switch workspace	
 Open a recent file	
+Open a terminal first.	
 Open a terminal with…	
 Open a view in a side bar first.	
 Open a view in the side bar first.	
@@ -2250,6 +2298,7 @@ Open recent or connect… (⌃R)
 Open scan report	
 Open settings.jsonc	
 Open the active file with…	
+Open the file's folder first to run its related tests	
 Open the folder containing this project's Compose files.	
 Open the source folder on this computer to create a Dev Container. Remote Docker contexts support attaching to existing containers.	
 Open this link in your browser?	
@@ -2262,6 +2311,8 @@ Open worktree in this window
 Open ~/.ssh/config	
 Open “{}”	
 Opening…	
+Opens the Cargo feature picker	
+Opens the Testing view	
 Opens the rust-analyzer status page	
 Order of files and folders in the explorer	
 Origin	
@@ -2286,6 +2337,7 @@ Password
 Paste	
 Paste {} line into the terminal?|Paste {} lines into the terminal?	
 Pasted image saved as {0}.	
+Pasting a URL over selected Markdown text makes it a link	
 Patch applied to the working tree.	
 Patch copied. Untracked files are not part of it.	
 Path (relative to the folder, or absolute)	
@@ -2494,6 +2546,7 @@ Pulling, Pushing…
 Pulling…	
 Push	
 Push Tags	
+Push and set the upstream branch	
 Push failed: {}	
 Push to…	
 Push which tag?	
@@ -2514,6 +2567,8 @@ Query, e.g. .items[].name
 Query: {}	
 Quick Fix…	
 Quick fix	
+Quick fixes	
+Quick fixes are available for the last command: Terminal: Show Quick Fixes	
 Quiet gray outlines with a colored glyph for each kind of file	
 Quit Anyway	
 Quit Codeyard	
@@ -2532,6 +2587,7 @@ Read saved Compose configuration
 Read the clipboard	
 Read {}	
 Reading folders… {0} and {1} entries	
+Reading the Cargo features…	
 Reading the changes…	
 Reading the file…	
 Reading the registries…	
@@ -2787,6 +2843,7 @@ Run
 Run All Tests	
 Run Codeyard commands: {}	
 Run Failed Tests	
+Run Recent Command…	
 Run Task…	
 Run Test	
 Run Tests in File	
@@ -2800,9 +2857,12 @@ Run image…
 Run or debug	
 Run or debug on line {}	
 Run task	
+Run the command with a similar name	
 Run the search again	
 Run this search again in the same folder	
 Run to Cursor	
+Run what cargo suggests	
+Run what npm suggests	
 Run with Codeyard Runtime…	
 Run {}	
 Run {} with any arguments	
@@ -2826,6 +2886,7 @@ Rust: Cancel Flycheck
 Rust: Clear Flycheck	
 Rust: Expand Macro Recursively	
 Rust: Explain Error at Cursor	
+Rust: Find Related Tests	
 Rust: Locate Parent Module	
 Rust: Open Cargo.toml	
 Rust: Open Documentation	
@@ -2834,10 +2895,13 @@ Rust: Reload Workspace
 Rust: Restart rust-analyzer	
 Rust: Run Flycheck	
 Rust: Run Runnable at Cursor	
+Rust: Select Features…	
 Rust: Select Target…	
 Rust: Show rust-analyzer Status	
 Rust: View HIR	
+Rust: View Item Tree	
 Rust: View MIR	
+Rust: View Memory Layout	
 Rust: View Syntax Tree	
 SBOM saved to {}	
 SSH Hosts	
@@ -2926,6 +2990,7 @@ Secondary Side Bar
 Secondary side bar: {}	
 Seconds between background fetches	
 Security	
+See what listens on the host	
 Select	
 Select All	
 Select All Occurrences	
@@ -2997,11 +3062,14 @@ Show Changed Files…
 Show Codeyard in Finder	
 Show Compose Logs	
 Show Compose Services	
+Show Coverage	
 Show Errors	
 Show Information	
 Show Installed	
 Show Only Failed Tests	
 Show Output	
+Show Ports	
+Show Quick Fixes	
 Show Stash…	
 Show Warnings	
 Show a color swatch next to #rrggbb values	
@@ -3040,6 +3108,7 @@ Show the type of each step of a Rust method chain
 Show these lines	
 Show type and parameter name hints from the language server	
 Show who last changed the cursor line (and when) at the end of the line	
+Show why “{}” is a dependency	
 Showing findings	
 Showing the first 100,000 files of a very large folder	
 Showing the last 128 KiB of build output.	
@@ -3261,6 +3330,7 @@ Terminal: Focus Next Terminal
 Terminal: Focus Previous Terminal	
 Terminal: Go to Next Command	
 Terminal: Go to Previous Command	
+Terminal: Go to Recent Directory…	
 Terminal: Kill All Terminals	
 Terminal: Kill Other Terminals	
 Terminal: Move Terminal Back to Panel	
@@ -3275,6 +3345,7 @@ Terminal: Remove Saved Command…
 Terminal: Rename…	
 Terminal: Reset Terminal	
 Terminal: Run Active File	
+Terminal: Run Recent Command…	
 Terminal: Run Saved Command…	
 Terminal: Run Selected Text	
 Terminal: Save Command…	
@@ -3282,6 +3353,7 @@ Terminal: Scroll to Bottom
 Terminal: Scroll to Top	
 Terminal: Select All	
 Terminal: Select Default Profile…	
+Terminal: Show Quick Fixes	
 Terminal: Split	
 Terminal: Toggle	
 Terminals	
@@ -3296,11 +3368,14 @@ Test: Run Failed Tests
 Test: Run Test at Cursor	
 Test: Run Tests in File	
 Test: Stop Running Tests	
+Test: Toggle Continuous Run	
+Test: Toggle Coverage	
 Testing	
 Testing {}…	
 Tests: {0} passed, {1} failed	
 That dependency is gone.	
 That does not look like a repository address.	
+That is not a crate name Cargo can be asked about	
 The JavaScript debugger is already installed.	
 The README is shortened here; the full one is in the package.	
 The Rust language server does not support this command	
@@ -3344,6 +3419,7 @@ The copies are removed from this computer. Git history and the files themselves 
 The crash report is on the clipboard. Nothing was sent.	
 The current folder is not inside this folder.	
 The current folder is the workspace.	
+The cursor is not on a tag with a matching tag	
 The debug adapter did not accept a connection	
 The debug adapter did not start listening	
 The debug adapter exited before connecting	
@@ -3361,6 +3437,7 @@ The download finished but js-debug was not found in it.
 The edit list is missing.	
 The editor could not move to a new window: {}	
 The element can't be renamed.	
+The file changed after the coverage report was written.	
 The file changed during the write ({})	
 The file changed meanwhile. Try again.	
 The file changed on disk while you were editing. Nothing was saved.	
@@ -3550,6 +3627,7 @@ These files would be overwritten ({0} and {1} more): commit or stash your change
 These files would be overwritten ({}): commit or stash your changes first.	
 They stay on {}: the next Sync brings them back. To remove them there too, push with force after the reset (Git: Push (Force)…).	
 They were not found.	
+This Cargo workspace has no package	
 This PDF has no pages.	
 This PDF is encrypted and cannot be previewed.	
 This animation has {0} frames of {1} × {2} pixels, too large to play.	
@@ -3612,6 +3690,7 @@ This scan is no longer available.
 This search belongs to {0} on {1}, which this window does not show. Results cannot be opened or replaced here.	
 This session is unavailable for the selected account and project.	
 This tab cannot move to that window: its folder is on another machine.	
+This terminal is not at a shell prompt: wait for the prompt.	
 This view is not available.	
 This window is installing an update. You can close it in a few seconds.	
 This window is not connected to a server, so there is nothing to reload.	
@@ -3662,6 +3741,7 @@ Type a name for the profile.
 Type a name from ~/.ssh/config or user@host	
 Type a query and press Enter to search.	
 Type a query. Esc closes the bar.	
+Type a recent command	
 Type an abbreviation	
 Type into terminals	
 Type the command to keep, e.g. claude	
@@ -3894,6 +3974,8 @@ Whitespace
 Whitespace differences are shown. Click to ignore trailing whitespace	
 Whole word	
 Whole word (⌥W)	
+Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here	
+Why {} is here	
 Why: {}	
 Width of the centered editor column (px)	
 Width of the line cursor (px)	
@@ -4037,6 +4119,7 @@ empty
 empty body	
 empty variable	
 enabled by default	
+enables: {}	
 ended	
 ended before it was ready	
 entry	
@@ -4146,7 +4229,9 @@ not UTF-8
 not a PNG, JPEG, GIF, WebP or SVG image	
 not available	
 not declared	
+not declared by this package	
 not found on crates.io	
+not measured	
 not pulled yet	
 not pushed yet	
 not run	
@@ -4198,6 +4283,7 @@ review needed
 revoked: {}	
 right	
 running	
+rust-analyzer and the test lenses still use their own features	
 rust-analyzer is not running for this file	
 rust-analyzer status	
 rust-analyzer: checking	
@@ -4239,6 +4325,7 @@ terminal name
 terminal.scrollback: {} lines can use hundreds of megabytes per terminal and slow down scrolling and search (up to {} is comfortable); applied as set	
 test failed: {}	
 test panicked: {}	
+testing.coverageFiles: {} is not a path inside the folder	
 the GitHub token contains characters that cannot be sent	
 the archive does not contain js-debug/src/dapDebugServer.js	
 the checksum does not match: the download is incomplete or was altered	
@@ -4254,6 +4341,7 @@ the environment variable {} is not set
 the extension stopped	
 the extension was reloaded	
 the file cannot be read right now ({})	
+the file changed after the coverage report	
 the file changed; try again	
 the file is gone (deleted or moved); following continues if it comes back	
 the file is no longer readable (permission denied)	
@@ -4494,6 +4582,7 @@ your words
 {} already runs in this project; it is among the terminal tabs.	
 {} bookmark|{} bookmarks	
 {} bytes of output were lost while no window was attached	
+{} bytes, alignment {}, offset {}	
 {} cannot be negated	
 {} cannot be parsed as JSON	
 {} cannot be parsed as a number	
@@ -4531,6 +4620,7 @@ your words
 {} exited with {}	
 {} extension|{} extensions	
 {} failed	
+{} feature|{} features	
 {} file changed|{} files changed	
 {} file operation|{} file operations	
 {} file skipped, binary or too large|{} files skipped, binary or too large	
@@ -4578,6 +4668,7 @@ your words
 {} is not empty: choose a new or an empty folder.	
 {} is not in HEAD yet.	
 {} is not in any of your registries	
+{} is not in the normal dependency graph: it may be a dev, build or other platform's dependency	
 {} is not in the package	
 {} is not in the registry	
 {} is not installed	

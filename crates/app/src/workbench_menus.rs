@@ -171,6 +171,7 @@ impl Workbench {
         let mut entries: Vec<(&str, Box<dyn gpui::Action>, bool)> = vec![
             // (label, action, separator before)
             (crate::i18n::t("Go to Definition"), Box::new(e::GoToDefinition), false),
+            (crate::i18n::t("Open Definition to the Side"), Box::new(e::GoToDefinitionToSide), false),
             (crate::i18n::t("Go to Type Definition"), Box::new(e::GoToTypeDefinition), false),
             (crate::i18n::t("Go to Implementations"), Box::new(e::GoToImplementation), false),
             (crate::i18n::t("Find All References"), Box::new(FindReferences), false),

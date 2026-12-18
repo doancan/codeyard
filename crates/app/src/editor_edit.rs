@@ -54,6 +54,9 @@ impl EditorView {
     }
 
     pub(super) fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
+        if self.continue_markdown_list(cx) {
+            return;
+        }
         let indent = self.indent.clone();
         // In Python, after `:` also indent one level.
         let colon = matches!(self.path.rsplit_once('.').map(|(_, e)| e), Some("py" | "pyi"));
@@ -638,6 +641,9 @@ impl EditorView {
 
     pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            if self.paste_markdown_link(&text, cx) {
+                return;
+            }
             // Line copied without a selection and no selection now: the whole line goes above the cursor's line
             // (VS Code); the cursor stays on its own line.
             let line_copy = LINE_CLIP.with(|c| c.borrow().as_deref() == Some(text.as_str()));
@@ -717,5 +723,9 @@ impl EditorView {
 
     pub fn cursors_for_test(&self) -> Vec<usize> {
         self.buffer.cursors()
+    }
+
+    pub fn selections_for_test(&self) -> Vec<Range<usize>> {
+        self.buffer.selections()
     }
 }

@@ -29,6 +29,8 @@ pub(super) struct CmdMark {
     pub output: Option<(i64, String)>,
     /// Line after the output and the exit code (OSC 133;D).
     pub end: Option<(i64, Option<i32>)>,
+    /// The command as typed, read from 133;B to 133;C (terminal_typed.rs); `None` when that is not sure.
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +59,14 @@ pub(super) struct Marks {
     pub attention: Option<Option<String>>,
     /// A command that ran for `NOTIFY_RUN` or longer ended since the app was last told: the line it was typed on, its code.
     pub long_finish: Option<(String, Option<i32>)>,
+    /// Typing at the current prompt (from OSC 133;B).
+    pub typing: Option<super::typed::Typing>,
+    /// Commands and folders for the recent lists, since the app was last told.
+    pub recorded: Vec<crate::terminal_history::Entry>,
+    /// The prompt line of a command that failed since the app was last told.
+    pub failed: Option<i64>,
+    /// Quick fixes the app found for the command that failed at this prompt line.
+    pub fixes: Option<(i64, Vec<crate::terminal_fixes::Fix>)>,
 }
 
 /// Where the shell is, as shell integration (OSC 133) says.
@@ -111,7 +121,7 @@ pub enum Finished {
 }
 
 impl TerminalView {
-    fn history(&self) -> i64 {
+    pub(super) fn history(&self) -> i64 {
         self.term.grid().history_size() as i64
     }
 
@@ -134,7 +144,7 @@ impl TerminalView {
     pub(super) fn on_osc(&mut self, ev: OscEvent) {
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
-            OscEvent::Cwd(path) => self.marks.cwd = Some(path),
+            OscEvent::Cwd(path) => self.note_cwd(path),
             OscEvent::Notify { title, body } => {
                 let text = match title {
                     Some(title) if !body.is_empty() => format!("{title}: {body}"),
@@ -146,19 +156,25 @@ impl TerminalView {
             OscEvent::PromptStart => {
                 self.judge_bells();
                 self.marks.prompt = PromptState::AtPrompt;
+                self.marks.typing = None;
                 self.marks.list.push_back(CmdMark { prompt: at, ..CmdMark::default() });
                 if self.marks.list.len() > MAX_MARKS {
                     self.marks.list.pop_front();
                 }
             }
+            OscEvent::PromptEnd => self.on_prompt_end(),
             OscEvent::CommandStart => {
                 self.judge_bells();
                 if self.marks.prompt != PromptState::Unknown {
                     self.marks.prompt = PromptState::Running;
                 }
                 let typed = self.line_text(self.cursor_abs() - 1).unwrap_or_default();
+                let command = self.take_typed();
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_none()) {
                     m.output = Some((at, typed));
+                    m.command = command.clone();
+                    self.marks.recorded.extend(command.map(crate::terminal_history::Entry::Command));
+                    self.marks.fixes = None;
                     self.marks.started = Some(std::time::Instant::now());
                     self.marks.activity_changed = true;
                 }
@@ -171,6 +187,9 @@ impl TerminalView {
                     let typed = m.output.as_ref().map(|(_, typed)| typed.trim().to_string()).unwrap_or_default();
                     let ran = self.marks.started.take().map(|t| t.elapsed()).unwrap_or_default();
                     let stopped = code.is_some_and(|c| INTERRUPTED.contains(&c));
+                    if !stopped && code.is_some_and(|c| c != 0) && m.command.is_some() {
+                        self.marks.failed = Some(m.prompt);
+                    }
                     if ran >= NOTABLE_RUN && !stopped {
                         let finished = if matches!(code, Some(c) if c != 0) { Finished::Failed } else { Finished::Succeeded };
                         self.marks.unseen = self.marks.unseen.max(Some(finished));
@@ -219,6 +238,9 @@ impl TerminalView {
         self.marks.shift = 0;
         self.marks.shift_missed = None;
         self.marks.history_seen = self.history();
+        self.marks.typing = None;
+        self.marks.failed = None;
+        self.marks.fixes = None;
     }
 
     /// Prompts on screen: (screen row, state) for the gutter.

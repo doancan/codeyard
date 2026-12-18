@@ -35,10 +35,10 @@ const BAR_H: f32 = 6.;
 /// The progress bar of the dialog's own window: thin, like the system's.
 const NATIVE_BAR_H: f32 = 5.;
 
-/// Accent of the update dialog and its buttons and bars: the theme's own on light backgrounds, the brand's mint green on dark ones
-/// (the same mark colour as the icon tile), with dark text on it. Returns (accent, text on accent).
+/// Accent of the update dialog and its buttons and bars: the theme's own, so the dialog looks like every other one of the theme.
+/// Returns (accent, text on accent).
 fn accent_pair(p: &Palette) -> (u32, u32) {
-    if ui::luminance_is_light(p.bg) { (p.accent, p.on_accent) } else { (super::welcome_glue::brand_colors(p).2, 0x0b1f1a) }
+    (p.accent, p.on_accent)
 }
 
 pub(super) fn tone_color(tone: Tone, p: &Palette) -> u32 {
@@ -251,7 +251,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                         .track_focus(&wb.update.notes_focus)
                         .track_scroll(&wb.update.notes_scroll)
                         .border_1()
-                        .border_color(if native { gpui::transparent_black() } else { c(p.border).into() })
+                        .border_color(if native { gpui::transparent_black() } else { c(ui::input_border(p)).into() })
                         .when(ring, |d| d.focus(|s| s.border_color(c(p.focus_ring))))
                         .on_key_down(move |event: &gpui::KeyDownEvent, window, app| {
                             if keys(UpdateCmd::NotesKey(event.keystroke.key.clone()), window, app) {
@@ -296,7 +296,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
             .flex_col()
             .gap(px(if native { 6. } else { theme::SPACE[3] }))
             .child(progress_bar(*fraction, p, native))
-            .child(muted(div()).child(caption.clone()))
+            .child(ui::tabular(muted(div())).child(caption.clone()))
             .into_any_element(),
         Body::Working(text) => div()
             .flex()
@@ -314,7 +314,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                 div()
                     .p(px(if native { NOTES_PAD } else { theme::SPACE[4] }))
                     .rounded(px(if native { 6. } else { theme::radius::SM }))
-                    .when(!native, |d| d.border_1().border_color(c(p.border)))
+                    .when(!native, |d| d.border_1().border_color(c(ui::input_border(p))))
                     .bg(c(if native { p.surface } else { p.bg }))
                     .font_family(ui::MONO_FONT)
                     .text_size(px(if native { text::XXS.0 } else { text::XS.0 }))
@@ -352,10 +352,13 @@ fn update_footer(
     // A native button sits in a 2 px ring slot on every side (so the ring does not move anything), which makes the visible gap
     // twice that; the outer groups reach back over the slot so the buttons line up with the content.
     let (gap, pull) = if native { (0., -(RING_SLOT)) } else { (theme::SPACE[2], 0.) };
+    // Wraps below ~610 px (Turkish labels are longer): the buttons stay inside the card instead of running out of it.
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(gap))
+        .gap_y(px(theme::SPACE[2]))
         .child(div().flex().items_center().gap(px(gap)).ml(px(pull)).children(start))
         .child(div().flex_1())
         .child(div().flex().items_center().gap(px(gap)).mr(px(pull)).children(end))
@@ -419,6 +422,8 @@ const RING_SLOT: f32 = 4.;
 /// and no frame (the primary one is the accent colour and the default button of the window).
 fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &Palette, native: bool, ring: bool) -> gpui::Stateful<gpui::Div> {
     debug_assert!(ix < MAX_BUTTONS);
+    // The dialog's card (or window) is what the ring is drawn on.
+    let ring_color = ui::ring_on(p, &[p.bg, p.surface_raised]);
     let slot = div()
         .id(ElementId::Integer(ix as u64 + 1000))
         .p(px(2.))
@@ -426,7 +431,7 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
         .border_2()
         .border_color(gpui::transparent_black());
     let slot = match handle {
-        Some(h) if ring => slot.track_focus(h).focus(|s| s.border_color(c(p.focus_ring))),
+        Some(h) if ring => slot.track_focus(h).focus(|s| s.border_color(c(ring_color))),
         Some(h) => slot.track_focus(h),
         None => slot,
     };
@@ -435,7 +440,8 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
         let (fill, hover, pressed, fg) = if b.primary {
             {
                 let (accent, on) = accent_pair(p);
-                (accent, ui::mix(accent, 0xffffff, 0.12), ui::mix(accent, 0x000000, 0.18), on)
+                let (hover, pressed, label) = ui::filled_button_states(accent, on);
+                (accent, hover, pressed, label)
             }
         } else {
             (p.surface_hover, p.surface_active, ui::mix(p.surface_hover, 0x000000, 0.14), p.text)
@@ -470,17 +476,17 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
     };
     slot.cursor_pointer().child(
         div()
-            .h(px(26.))
-            .px(px(theme::SPACE[5]))
+            .h(px(FOOTER_H))
+            .px(px(theme::SPACE[7]))
             .flex()
             .items_center()
             .rounded(px(theme::radius::SM))
             .text_size(px(text::SM.0))
             .text_color(c(fg))
-            .when(b.primary, |d| d.font_weight(gpui::FontWeight::MEDIUM))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .when_some(bg, |d, bg| d.bg(c(bg)))
             .when(bg.is_none(), |d| d.hover(|d| d.bg(c(p.surface_hover))))
-            .when(bg.is_some(), |d| d.hover(|d| d.opacity(0.9)))
+            .when_some(bg, |d, bg| d.hover(move |d| d.bg(c(ui::hover_fill(bg, fg)))))
             .child(b.label.clone()),
     )
 }
@@ -489,20 +495,21 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
 /// it stands still in the middle).
 fn progress_bar(fraction: Option<f32>, p: &Palette, native: bool) -> impl IntoElement + use<> {
     let (height, track) = if native { (NATIVE_BAR_H, ui::mix(p.bg, p.text, 0.16)) } else { (BAR_H, ui::mix(p.surface_raised, p.text_muted, 0.25)) };
-    let track = div().h(px(height)).w_full().rounded_full().overflow_hidden().bg(c(track));
+    let track = div().relative().h(px(height)).w_full().rounded_full().overflow_hidden().bg(c(track));
     match fraction {
         Some(f) => track.child(div().h_full().w(relative(f.clamp(0., 1.))).rounded_full().bg(c(accent_pair(p).0))).into_any_element(),
         None if crate::system_prefs::motion_reduced() => {
             track.child(div().h_full().w(relative(0.3)).ml(relative(0.35)).rounded_full().bg(c(accent_pair(p).0))).into_any_element()
         }
         None => track
-            .child(div().h_full().w(relative(0.3)).rounded_full().bg(c(accent_pair(p).0)).with_animation(
+            // Absolutely placed, so moving it re-lays out nothing but the piece itself (a margin would re-flow the track on every frame).
+            .child(div().absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(c(accent_pair(p).0)).with_animation(
                 "update-indeterminate",
                 Animation::new(std::time::Duration::from_millis(1400)).repeat(),
                 |bar, t| {
                     // 0 -> 1 -> 0 over one period, so the piece turns around at the ends.
                     let x = 1. - (2. * t - 1.).abs();
-                    bar.ml(relative(0.7 * x))
+                    bar.left(relative(0.7 * x))
                 },
             ))
             .into_any_element(),

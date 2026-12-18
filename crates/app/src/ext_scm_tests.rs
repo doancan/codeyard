@@ -224,7 +224,7 @@ fn commit_from_the_input_box_runs_the_providers_command(cx: &mut TestAppContext)
 }
 
 /// The local host, presented as a remote one, noting each program it starts.
-struct Remote(Arc<dyn host::Host>, Arc<Mutex<Vec<String>>>);
+pub(crate) struct Remote(pub(crate) Arc<dyn host::Host>, pub(crate) Arc<Mutex<Vec<String>>>);
 
 impl host::Host for Remote {
     fn info(&self) -> &proto::HostInfo {

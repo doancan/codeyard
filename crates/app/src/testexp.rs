@@ -307,6 +307,14 @@ pub enum Row {
         test: usize,
         text: String,
     },
+    /// The coverage report's total, after the tests while coverage is shown (added by the workbench, not by `rows`).
+    Coverage {
+        open: bool,
+    },
+    /// One file of the coverage report, by its index there.
+    CoverageFile {
+        file: usize,
+    },
 }
 
 /// Rows for the tree: files (open ones in `expanded`), their tests and failure messages. `filter` keeps tests whose
@@ -350,7 +358,7 @@ pub struct Job {
     pub scope: Vec<(String, String)>,
 }
 
-fn scope_of<'a>(files: impl IntoIterator<Item = &'a TestFile>) -> Vec<(String, String)> {
+pub fn scope_of<'a>(files: impl IntoIterator<Item = &'a TestFile>) -> Vec<(String, String)> {
     files.into_iter().flat_map(|f| f.tests.iter().map(|t| (f.rel.clone(), t.id.clone()))).collect()
 }
 

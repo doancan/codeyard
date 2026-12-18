@@ -547,6 +547,9 @@ impl Snapshot {
         if let Some(term) = &self.terminal {
             let mut node = Node::new(Role::Terminal);
             node.set_label(term.label.clone());
+            if let Some(hint) = &term.hint {
+                node.set_description(hint.clone());
+            }
             node.set_read_only();
             node.add_action(Action::Focus);
             node.set_children(run_nodes(&term.runs, TERM_RUN_BASE, &mut nodes));

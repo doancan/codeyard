@@ -54,6 +54,8 @@ mod container_logs_glue;
 mod container_monitor_glue;
 #[path = "workbench_container_overview.rs"]
 mod container_overview_glue;
+#[path = "workbench_coverage.rs"]
+mod coverage_glue;
 #[path = "workbench_docker.rs"]
 mod docker_glue;
 #[cfg(target_os = "linux")]
@@ -168,6 +170,10 @@ mod project_status;
 pub(crate) mod rail_notify;
 #[path = "workbench_saved_commands.rs"]
 mod saved_commands;
+#[path = "workbench_term_fixes.rs"]
+pub(super) mod term_fixes_glue;
+#[path = "workbench_term_history.rs"]
+pub(super) mod term_history_glue;
 pub(crate) use project_rail::rail_groups::{group_of, join as join_group, join_window as join_group_of};
 pub use project_rail::rail_menu::*;
 pub(crate) use project_rail::{remember_open_projects, show_project, shown_project, switching_terminal_input};
@@ -295,6 +301,8 @@ pub use toggles_glue::{
 #[path = "workbench_trust.rs"]
 mod trust_glue;
 pub use trust_glue::{ManageWorkspaceTrust, TrustDialogConfirm, TrustDialogDismiss, TrustDialogNext, TrustDialogPrev};
+#[path = "workbench_test_continuous.rs"]
+mod continuous_glue;
 #[cfg(test)]
 #[path = "workbench_testing.rs"]
 mod testing_glue;
@@ -488,6 +496,9 @@ actions!(
         MoveTerminalIntoEditorArea,
         MoveTerminalBackToPanelFromEditor,
         ClearSavedTerminalHistory,
+        RunRecentCommand,
+        GoToRecentDirectory,
+        ShowTerminalQuickFixes,
         ToggleMaximizedPanel,
         GitCheckout,
         GitCreateBranch,
@@ -735,6 +746,8 @@ pub(crate) use number_keys::numbered_keys;
 pub struct OpenEditorAt {
     pub index: usize,
 }
+pub use continuous_glue::ToggleContinuousRun;
+pub use coverage_glue::ToggleCoverage;
 pub use remote_glue::ShowRemoteExplorer;
 pub use terminals_glue::{
     ChangeTerminalColor, ChangeTerminalIcon, ConfigureTerminalSettings, FocusNextTerminal, FocusPreviousTerminal, KillAllTerminals, KillOtherTerminals,
@@ -1277,6 +1290,7 @@ impl Workbench {
                 problems: Vec::new(),
                 scan_pending: false,
                 tests: Default::default(),
+                coverage: Default::default(),
             },
             lsp: state_glue::LspState {
                 cargo: Default::default(),
@@ -1374,6 +1388,8 @@ impl Workbench {
             },
             cfg: state_glue::ConfigState { dir: config_dir, ..Default::default() },
             persist: state_glue::PersistState {
+                term_history: Default::default(),
+                term_fixes: Default::default(),
                 workspace_id: None,
                 data_dir: None,
                 pending_restore: None,
@@ -1952,6 +1968,7 @@ impl Workbench {
         // The lists show the project by its folder.
         project_rail::projects_changed(cx);
         self.discover_repos(cx);
+        self.coverage_root_changed(cx);
         let alias = match &self.remote.conn {
             Conn::Connected { alias } => Some(alias.as_str()),
             _ => None,
@@ -2092,6 +2109,7 @@ impl Workbench {
         self.schedule_schema(&ed, Duration::ZERO, cx);
         self.attach_speller(&ed, cx);
         self.apply_breakpoints_to(&ed, cx);
+        self.apply_coverage_to(&ed, cx);
         self.apply_folder_settings_to(&ed, cx);
         ed
     }
@@ -2424,6 +2442,8 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 this.reload_snippets_if_edited(ed, cx);
                 this.save_failure_resolved(ed, cx);
                 this.refresh_git(200, cx);
+                this.coverage_file_saved(ed, cx);
+                this.continuous_file_saved(ed, window, cx);
                 this.record_history(ed, window, cx);
             }
             EditorEvent::Overwrote(text) => return this.keep_overwritten(ed, text, cx),
@@ -2438,6 +2458,13 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                     window.activate_window();
                 }
                 return this.open_location(path.clone(), *line, *col, window, cx);
+            }
+            EditorEvent::OpenLocationToSide { path, line, col } => {
+                if this.host_window_of(ed).is_some() {
+                    this.leave_editor_window();
+                    window.activate_window();
+                }
+                return this.open_location_to_side(path.clone(), *line, *col, window, cx);
             }
             EditorEvent::Log(line) => {
                 this.log_output(line.chars().take(2000).collect());

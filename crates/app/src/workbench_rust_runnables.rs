@@ -188,6 +188,19 @@ impl Workbench {
             let first = rows[0].clone();
             return self.start_runnable(first, window, cx);
         }
+        self.show_runnable_list(rows, window, cx);
+    }
+
+    /// The tests related to the item at the cursor: always the list, so they can be seen before one runs.
+    pub(super) fn offer_related_runnables(&mut self, items: Vec<run::Item>, root: String, window: &mut Window, cx: &mut Context<Self>) {
+        if items.is_empty() {
+            self.notify(NoticeSource::Language, Notice::Info(t("No tests are related to the item at the cursor.").into()));
+            return cx.notify();
+        }
+        self.show_runnable_list(entries(items, &root), window, cx);
+    }
+
+    fn show_runnable_list(&mut self, rows: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);
         }

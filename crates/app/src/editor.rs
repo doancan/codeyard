@@ -77,6 +77,8 @@ actions!(
         CompletionAccept,
         CompletionDismiss,
         GoToDefinition,
+        GoToDefinitionToSide,
+        GoToMatchingTag,
         ShowHover,
         ToggleComment,
         Outdent,
@@ -199,6 +201,8 @@ mod cargo_glue;
 mod color_glue;
 #[path = "editor_complete.rs"]
 mod complete_glue;
+#[path = "editor_coverage.rs"]
+mod coverage_glue;
 // --- data ---
 #[path = "editor_data.rs"]
 mod data_glue;
@@ -222,12 +226,16 @@ mod indent_glue;
 mod io_glue;
 #[path = "editor_lsp.rs"]
 mod lsp_glue;
+#[path = "editor_markdown.rs"]
+mod markdown_glue;
 #[path = "editor_marks.rs"]
 mod marks_glue;
 #[path = "editor_mouse.rs"]
 mod mouse_glue;
 #[path = "editor_moves.rs"]
 mod moves_glue;
+#[path = "editor_nav.rs"]
+mod nav_glue;
 #[path = "editor_popups.rs"]
 mod popups_glue;
 #[cfg(test)]
@@ -262,6 +270,12 @@ pub enum EditorEvent {
     BreakpointsChanged,
     /// Go to definition: position in another (or the same) file (0-based line, UTF-16 column).
     OpenLocation {
+        path: String,
+        line: u32,
+        col: u32,
+    },
+    /// Go to definition to the side: the same, shown in the editor group to the side.
+    OpenLocationToSide {
         path: String,
         line: u32,
         col: u32,
@@ -588,6 +602,8 @@ pub struct EditorView {
     /// HEAD's content is not known (still being read, or git failed to read it): a missing `git_base` then does not
     /// mean the file is untracked.
     git_base_unknown: bool,
+    /// Test coverage marks of this file (`testing.toggleCoverage`; set by the workbench, see editor_coverage.rs).
+    coverage: Option<crate::coverage::Shown>,
     /// The save skipped formatting for lack of an original and said so (`editor.formatOnSaveMode`): not repeated.
     no_original_noticed: bool,
     /// A source control provider of an extension gives `git_base` (#144); git leaves the file alone.
@@ -1050,6 +1066,7 @@ impl EditorView {
             blame_task: None,
             git_base: None,
             git_marks: Vec::new(),
+            coverage: None,
             git_task: None,
             git_base_unknown: false,
             no_original_noticed: false,
@@ -1496,7 +1513,7 @@ pub fn button(
         .bg(c(bg))
         .text_color(c(fg))
         .cursor_pointer()
-        .hover(|d| d.opacity(0.9))
+        .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
         .child(label)
         .on_click(on_click)
 }

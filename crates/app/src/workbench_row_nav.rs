@@ -81,9 +81,7 @@ impl Workbench {
             .size_full()
             .track_focus(self.chrome.row_nav.focus(kind))
             .key_context(ROW_LIST)
-            .border_1()
-            .border_color(crate::ui::ca(p.focus_ring, 0.))
-            .when(crate::ui::keyboard_focus(cx), |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+            .map(|d| crate::ui::focus_edge(d, &p, crate::ui::keyboard_focus(cx)))
             // A bound key runs its action without the window's key-down capture seeing it: each says the keyboard moved here.
             .on_action(cx.listener(move |this, _: &RowPrevious, _, cx| {
                 crate::ui::set_keyboard_focus(true, cx);
@@ -125,7 +123,7 @@ impl Workbench {
             .when(current, |d| d.bg(c(crate::ui::focused_selection(&p))))
             .child(row)
             .when(self.row_ring_shown(kind, ix, window, cx), |d| {
-                d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(c(p.focus_ring)))
+                d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(c(crate::ui::selected_row_ring(&p))))
             })
             .child(a11y::row_frame(kind, ix, cx))
             .on_mouse_down(
@@ -197,10 +195,13 @@ impl Workbench {
         }
     }
 
-    fn test_rows(&self, cx: &App) -> Vec<Row> {
+    /// The Testing view's rows: the tests, then the coverage while it is shown.
+    pub(super) fn test_rows(&self, cx: &App) -> Vec<Row> {
         let t = &self.jobs.tests;
         let filter = t.filter.as_ref().map(|f| f.read(cx).text().to_string()).unwrap_or_default();
-        testexp::rows(&t.files, &t.results, &t.expanded, &filter, t.only_failed)
+        let mut rows = testexp::rows(&t.files, &t.results, &t.expanded, &filter, t.only_failed);
+        rows.extend(self.coverage_rows(&filter));
+        rows
     }
 
     /// Enter: what a click on the cursor row does.
@@ -240,6 +241,8 @@ impl Workbench {
                 }
                 Some(Row::Test { file, test, .. }) => self.open_test(file, test, false, window, cx),
                 Some(Row::Message { file, test, .. }) => self.open_test(file, test, true, window, cx),
+                Some(Row::Coverage { .. }) => self.toggle_coverage_rows(cx),
+                Some(Row::CoverageFile { file }) => self.open_coverage_file(file, window, cx),
                 None => {}
             },
             RowFrame::Remote => match self.remote_rows(cx).into_iter().nth(ix) {

@@ -4949,3 +4949,95 @@ View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
 View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
 Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)
 The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	Tıklayınca imleç ekleyen tuş: alt (Cmd/Ctrl-tıklama tanıma gider) veya ctrlCmd (Alt-tıklama tanıma gider)
+# ---- Terminal: recent commands and folders, quick fixes ----
+Could not clear the recent terminal commands: {}	Son terminal komutları temizlenemedi: {}
+Could not save the recent terminal commands: {}	Son terminal komutları kaydedilemedi: {}
+Find the program using the port	Bağlantı noktasını kullanan programı bul
+Go to Recent Directory…	Son Klasöre Git…
+Go to a recent folder	Son klasörlerden birine git
+Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	Her çalışma alanının son terminal komutlarını ve klasörlerini sonraki açılış için sakla (boşlukla başlayan komutlar hiç saklanmaz). Kapatmak önceden kaydedilmiş listeleri silmez; Kaydedilen Terminal Geçmişini Temizle yalnızca açık çalışma alanının listelerini temizler
+No quick fixes for the last command.	Son komut için hızlı düzeltme yok.
+No recent commands yet: shell integration records the commands you run.	Henüz son komut yok: kabuk entegrasyonu çalıştırdığın komutları kaydeder.
+No recent folders yet: shell integration records the folders your shell is in.	Henüz son klasör yok: kabuk entegrasyonu kabuğunun bulunduğu klasörleri kaydeder.
+Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	Başarısız bir terminal komutu için hızlı düzeltmeler sun (işaretinde bir ampul); düzeltme yazılır, asla çalıştırılmaz
+Open a terminal first.	Önce bir terminal aç.
+Push and set the upstream branch	İt ve üstkaynak dalını ayarla
+Quick fixes	Hızlı düzeltmeler
+Quick fixes are available for the last command: Terminal: Show Quick Fixes	Son komut için hızlı düzeltmeler var: Terminal: Hızlı Düzeltmeleri Göster
+Run Recent Command…	Son Komutu Çalıştır…
+Run the command with a similar name	Benzer adlı komutu çalıştır
+Run what cargo suggests	cargo'nun önerdiğini çalıştır
+Run what npm suggests	npm'in önerdiğini çalıştır
+See what listens on the host	Sunucuda neyin dinlediğini gör
+Show Ports	Bağlantı Noktalarını Göster
+Show Quick Fixes	Hızlı Düzeltmeleri Göster
+This terminal is not at a shell prompt: wait for the prompt.	Bu terminal bir kabuk isteminde değil: istemi bekle.
+Terminal: Go to Recent Directory…	Terminal: Son Klasöre Git…
+Terminal: Run Recent Command…	Terminal: Son Komutu Çalıştır…
+Terminal: Show Quick Fixes	Terminal: Hızlı Düzeltmeleri Göster
+Type a recent command	Son komutlardan birini yaz
+Enter in a Markdown list item starts the next item (an empty item ends the list)	Markdown liste öğesinde Enter sonraki öğeyi başlatır (boş öğe listeyi bitirir)
+Pasting a URL over selected Markdown text makes it a link	Seçili Markdown metninin üzerine URL yapıştırmak onu bağlantıya çevirir
+Editor: Open Definition to the Side	Düzenleyici: Tanımı Yana Aç
+Editor: Go to Matching Tag	Düzenleyici: Eşleşen Etikete Git
+Open Definition to the Side	Tanımı Yana Aç
+Matching tags are found in HTML, XML, SVG, JSX, TSX, Vue and Svelte files	Eşleşen etiketler HTML, XML, SVG, JSX, TSX, Vue ve Svelte dosyalarında bulunur
+The cursor is not on a tag with a matching tag	İmleç, eşleşen etiketi olan bir etiketin üzerinde değil
+Asking Cargo…	Cargo'ya soruluyor…
+Cargo could not answer: {}	Cargo yanıt veremedi: {}
+Cargo features to build with	Derlemede kullanılacak Cargo özellikleri
+Cargo features: {}	Cargo özellikleri: {}
+Cargo's default features	Cargo'nun varsayılan özellikleri
+Cargo: Show Duplicate Dependencies	Cargo: Yinelenen Bağımlılıkları Göster
+Cargo: Show Why a Dependency Is Here	Cargo: Bağımlılığın Neden Burada Olduğunu Göster
+Click to choose the features.	Özellikleri seçmek için tıklayın.
+Could not read the Cargo features: {}	Cargo özellikleri okunamadı: {}
+Default features	Varsayılan özellikler
+Duplicate dependencies	Yinelenen bağımlılıklar
+Every crate is built in one version only	Her crate yalnızca tek sürümle derleniyor
+Item tree of {}	{} için öğe ağacı
+Memory layout in {}	{} içinde bellek düzeni
+No tests are related to the item at the cursor.	İmlecin üstündeki öğeyle ilgili test yok.
+Open a file of the Cargo package first: this workspace has several	Önce Cargo paketinin bir dosyasını açın: bu çalışma alanında birkaç paket var
+Opens the Cargo feature picker	Cargo özellik seçicisini açar
+Reading the Cargo features…	Cargo özellikleri okunuyor…
+Rust: Find Related Tests	Rust: İlgili Testleri Bul
+Rust: Select Features…	Rust: Özellik Seç…
+Rust: View Item Tree	Rust: Öğe Ağacını Göster
+Rust: View Memory Layout	Rust: Bellek Düzenini Göster
+Show why “{}” is a dependency	“{}” bağımlılığının nedenini göster
+That is not a crate name Cargo can be asked about	Bu, Cargo'ya sorulabilecek bir crate adı değil
+This Cargo workspace has no package	Bu Cargo çalışma alanında paket yok
+Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here	Neden burada? Hızlı Düzeltme veya komut paleti: Cargo: Bağımlılığın Neden Burada Olduğunu Göster
+Why {} is here	{} neden burada
+enables: {}	etkinleştirir: {}
+not declared by this package	bu paket tarafından tanımlanmıyor
+{} bytes, alignment {}, offset {}	{} bayt, hizalama {}, ofset {}
+{} feature|{} features	{} özellik
+{} is not in the normal dependency graph: it may be a dev, build or other platform's dependency	{} normal bağımlılık grafında değil: geliştirme, derleme ya da başka bir platformun bağımlılığı olabilir
+Cargo did not answer within 15 seconds	Cargo 15 saniye içinde yanıt vermedi
+Test: Toggle Coverage	Test: Kapsamı Aç/Kapat
+Test: Toggle Continuous Run	Test: Sürekli Çalıştırmayı Aç/Kapat
+Show Coverage	Kapsamı Göster
+Hide Coverage	Kapsamı Gizle
+Coverage	Kapsam
+not measured	ölçülmedi
+The file changed after the coverage report was written.	Dosya, kapsam raporu yazıldıktan sonra değişti.
+Open a folder to show its test coverage.	Test kapsamını göstermek için bir klasör açın.
+Coverage report over 32 MB not read: {}	32 MB'tan büyük kapsam raporu okunmadı: {}
+No coverage report found (looked for {}).	Kapsam raporu bulunamadı (aranan: {}).
+Line {} covered by tests	{}. satır testlerle kapsanıyor
+Line {} not covered by tests	{}. satır testlerle kapsanmıyor
+the file changed after the coverage report	dosya kapsam raporundan sonra değişti
+testing.coverageFiles: {} is not a path inside the folder	testing.coverageFiles: {} klasörün içinde bir yol değil
+Continuous test run is off.	Sürekli test çalıştırma kapalı.
+Continuous test run is on: saving a file runs its tests.	Sürekli test çalıştırma açık: bir dosyayı kaydetmek testlerini çalıştırır.
+Open a folder to run its tests.	Testlerini çalıştırmak için bir klasör açın.
+Continuous Test Run	Sürekli Test Çalıştırma
+On: saving a file runs its tests ({} run so far)|On: saving a file runs its tests ({} runs so far)	Açık: bir dosyayı kaydetmek testlerini çalıştırır (şimdiye dek {} çalıştırma)
+Opens the Testing view	Test görünümünü açar
+Apply Rust Setup	Rust Kurulumunu Uygula
+Cargo answers from what is on disk. Run `cargo fetch` in the project folder in a terminal to update Cargo.lock and the index, then ask again.	Cargo diskteki verilerle yanıt verir. Proje klasöründe bir terminalde `cargo fetch` çalıştırıp Cargo.lock ve dizini güncelleyin, sonra tekrar sorun.
+Cargo did not answer within 30 seconds	Cargo 30 saniye içinde yanıt vermedi
+Open the file's folder first to run its related tests	İlgili testleri çalıştırmak için önce dosyanın klasörünü açın
+rust-analyzer and the test lenses still use their own features	rust-analyzer ve test göstergeleri hâlâ kendi özelliklerini kullanıyor

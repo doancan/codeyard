@@ -172,6 +172,13 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `lsp.enabled` | `true` / `false` | `true` | Start language servers |
 
+## `markdown`
+
+| Setting | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `markdown.editor.listContinuation` | `true` / `false` | `true` | Enter in a Markdown list item starts the next item (an empty item ends the list) |
+| `markdown.editor.pasteUrlAsLink` | `true` / `false` | `true` | Pasting a URL over selected Markdown text makes it a link |
+
 ## `modules`
 
 | Setting | Values | Default | What it does |
@@ -241,11 +248,13 @@ status bar reports it.
 | `terminal.copyOnSelection` | `agents`, `always`, `off` | `agents` | Copy text selected with the mouse: while Claude Code or Codex runs, always, or never |
 | `terminal.defaultProfile` | text | empty | Profile new terminals use |
 | `terminal.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the terminal |
+| `terminal.history.persist` | `true` / `false` | `true` | Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |
 | `terminal.notificationSound` | `true` / `false` | `false` | Play a sound when a project starts waiting for you (macOS and Linux) |
 | `terminal.notifications` | `true` / `false` | `true` | Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way |
 | `terminal.persistentScrollback` | number 0–10000 | `0` | Lines of each terminal's history kept for the next start, as plain text on this computer (0: none) |
 | `terminal.persistentSessionTimeout` | number 0–1440 | `5` | Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept) |
+| `terminal.quickFixes.enabled` | `true` / `false` | `true` | Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run |
 | `terminal.rightClick` | `menu`, `program` | `menu` | Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu) |
 | `terminal.sanitizePaste` | `auto`, `always`, `off` | `auto` | Remove control characters from pasted text |
 | `terminal.scrollSensitivity` | number 0.1–10 | `2` | Mouse wheel and trackpad scroll speed multiplier |
@@ -318,6 +327,7 @@ status bar reports it.
 | `files.exclude` | list of globs | `[]` | Hide matching paths from the explorer and from file lists, e.g. `["**/node_modules"]`. |
 | `explorer.fileNesting.patterns` | object of pattern → file names | built-in rules (see the user guide) | Which files the explorer lists under another file when `explorer.fileNesting.enabled` is on, added to the built-in rules. The key is a file name or a pattern with one `*`; the value is a comma-separated list of names (or a list of texts) in the same folder, where `${capture}` stands for the text the `*` matched, e.g. `{ "*.c": "${capture}.h" }`. An entry replaces the built-in rule with the same key; `false` removes it. A file is nested under one parent only (the first matching rule wins). Names are case-sensitive. |
 | `search.exclude` | list of globs | `[]` | Skip matching paths in Find in Files. |
+| `testing.coverageFiles` | list of paths or globs | `["lcov.info", "coverage/lcov.info", "coverage.out"]` | Coverage reports *Test: Toggle Coverage* reads, relative to the folder: LCOV (`SF`/`DA`) or Go's `-coverprofile`. `*`, `?` and `**` match; entries outside the folder are ignored. Reports over 32 MB are not read. Nothing is run to make them. |
 | `localHistory.exclude` | list of globs | `[]` | Files Local History does not copy, added to the built-in list: `.env` and `.env.*` (not `.env.example` or `.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` and `*.tfstate`. A pattern without `/` matches a file or folder name, one with `/` a run of folders and the file at its end (`config/*.secret.yaml`). Case is ignored. Copies that already exist of a file that matches are deleted the next time it is saved. Only your own settings file counts; a folder's setting is ignored. |
 | `compare.folders.ignore` | list of globs | `[".git", "node_modules", "target"]` | Names and paths *Compare: Folders…* leaves out on both sides (gitignore syntax). |
 | `workbench.startupEditor` | string | `welcome` | Alias of `window.startup`, kept for settings imported from another editor. |
@@ -334,6 +344,6 @@ status bar reports it.
 | `lsp.servers` | object of language → `{ command, args, settings, initializationOptions }` or `null` | built-in servers | Replace, configure or turn off (`null`) the language server of a language. `settings` is what the server reads as its configuration (dotted keys are nested objects; a change reaches a running server without a restart), `initializationOptions` is sent when it starts; without `command` the default server is used. Keys: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` and `toml` have no default and are opt-in. Ignored in untrusted folders. |
 | `extensions.registries` | list of `{ name, url, root-keys, threshold }` | `[]` | Extension registries besides the public one, e.g. a company's own `yard`: a short `name`, its `https://` address, the hex public keys that sign its `root.json` and how many of them must (default: all). User settings only. |
 | `spelling.languages` | list of dictionary ids | `["en"]` | Dictionaries used together; install more with *Spelling: Install Dictionary…*. |
-| `rust.features` | list of feature names | `[]` | Cargo features Run and Debug build with, besides a target's required features. |
+| `rust.features` | list of feature names | `[]` | Cargo features Run, Debug and the tasks build with, besides a target's required features. *Rust: Select Features…* sets it. |
 | `rust.semanticModifiers` | list of `unsafe`, `mutable`, `consumed` | `["unsafe"]` | Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`. |
 | `workbench.colorCustomizations` | object | `{}` | Override single colour roles; an entry in `[Theme Name]` applies to that theme only. |

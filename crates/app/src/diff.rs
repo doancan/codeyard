@@ -715,7 +715,7 @@ impl DiffView {
                 .rounded(px(theme::radius::MD))
                 .cursor_pointer()
                 .text_size(px(text::XS.0))
-                .when(primary, |d| d.bg(c(p.accent)).text_color(c(p.on_accent)).hover(|d| d.opacity(0.9)))
+                .when(primary, |d| d.bg(c(p.accent)).text_color(c(p.on_accent)).hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent)))))
                 .when(!primary, |d| d.text_color(c(p.text)).hover(|d| d.bg(c(p.surface_hover))))
                 .child(label.to_string())
         };

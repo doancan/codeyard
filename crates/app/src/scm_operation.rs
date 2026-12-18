@@ -25,7 +25,7 @@ impl ScmPanel {
                 .bg(c(if primary { p.accent } else { p.surface_active }))
                 .text_color(c(if primary { p.on_accent } else { p.text }))
                 .cursor_pointer()
-                .hover(|d| d.opacity(0.9))
+                .hover(|d| d.bg(c(crate::ui::hover_fill(if primary { p.accent } else { p.surface_active }, if primary { p.on_accent } else { p.text }))))
                 .child(icon(glyph, 14., if primary { p.on_accent } else { p.text }))
                 .child(label)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))

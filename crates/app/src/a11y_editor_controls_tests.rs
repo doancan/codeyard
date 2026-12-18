@@ -149,7 +149,10 @@ fn the_terminal_find_bar(cx: &mut TestAppContext) {
 #[test]
 fn the_terminal_history_scrolls_from_the_tree() {
     let snap = |scroll: (usize, usize)| {
-        let s = Snapshot { terminal: Some(TerminalSnap { label: "Terminal 1 of 1".into(), runs: Vec::new(), cursor: None, scroll }), ..Snapshot::default() };
+        let s = Snapshot {
+            terminal: Some(TerminalSnap { label: "Terminal 1 of 1".into(), runs: Vec::new(), cursor: None, scroll, hint: None }),
+            ..Snapshot::default()
+        };
         s.to_tree().nodes.into_iter().find(|(id, _)| *id == TERMINAL).unwrap().1
     };
     let n = snap((5, 20));

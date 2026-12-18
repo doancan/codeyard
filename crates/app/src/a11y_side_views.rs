@@ -46,9 +46,35 @@ const _: () = {
 /// A row of the Testing tree, named by its file (and test id).
 #[derive(Clone, PartialEq, Debug)]
 enum TestRow {
-    File { rel: String, outcome: Outcome, open: bool, count: usize },
-    Test { rel: String, id: String, name: String, outcome: Outcome, millis: Option<u64>, debuggable: bool },
-    Message { rel: String, id: String, text: String },
+    File {
+        rel: String,
+        outcome: Outcome,
+        open: bool,
+        count: usize,
+    },
+    Test {
+        rel: String,
+        id: String,
+        name: String,
+        outcome: Outcome,
+        millis: Option<u64>,
+        debuggable: bool,
+    },
+    Message {
+        rel: String,
+        id: String,
+        text: String,
+    },
+    /// The coverage total, which opens and closes the coverage files.
+    Coverage {
+        open: bool,
+        total: Option<u8>,
+    },
+    CoverageFile {
+        rel: String,
+        percent: Option<u8>,
+        stale: bool,
+    },
 }
 
 /// The Testing view while it is shown.
@@ -87,6 +113,11 @@ fn outcome_text(o: Outcome) -> &'static str {
         Outcome::Running => t("running"),
         Outcome::NotRun => t("not run"),
     }
+}
+
+/// A coverage percentage as read out ("not measured" when no line was).
+fn percent_text(percent: Option<u8>) -> String {
+    percent.map_or_else(|| t("not measured").to_string(), |v| format!("{v}%"))
 }
 
 fn button(nodes: &mut Vec<(NodeId, Node)>, id: u64, label: &str, row: &str) -> NodeId {
@@ -178,6 +209,29 @@ impl TestingSnap {
                 TestRow::Message { text, .. } => {
                     n.set_label(text.clone());
                     n.set_level(3);
+                    n.add_action(Action::Click);
+                }
+                TestRow::Coverage { open, total } => {
+                    n.set_label(t("Coverage"));
+                    n.set_value(percent_text(*total));
+                    n.set_level(1);
+                    expandable(&mut n, *open);
+                }
+                TestRow::CoverageFile { rel, percent, stale } => {
+                    let (name, dir) = rel.rsplit_once('/').map_or((rel.as_str(), ""), |(d, n)| (n, d));
+                    n.set_label(name.to_string());
+                    n.set_value(percent_text(*percent));
+                    let mut description = dir.to_string();
+                    if *stale {
+                        if !description.is_empty() {
+                            description.push_str(", ");
+                        }
+                        description.push_str(t("The file changed after the coverage report was written."));
+                    }
+                    if !description.is_empty() {
+                        n.set_description(description);
+                    }
+                    n.set_level(2);
                     n.add_action(Action::Click);
                 }
             }
@@ -392,7 +446,6 @@ impl Workbench {
 
     fn a11y_testing(&self, cx: &App) -> TestingSnap {
         let t = &self.jobs.tests;
-        let filter = t.filter.as_ref().map(|f| f.read(cx).text().to_string()).unwrap_or_default();
         let running = t.run.is_some();
         let (passed, failed, skipped, total) = testexp::summary(&t.files, &t.results);
         let status = if t.scanning && t.files.is_empty() {
@@ -412,7 +465,8 @@ impl Workbench {
             }
             text
         };
-        let rows = testexp::rows(&t.files, &t.results, &t.expanded, &filter, t.only_failed)
+        let rows = self
+            .test_rows(cx)
             .into_iter()
             .take(MAX_TESTS)
             .filter_map(|row| match row {
@@ -428,6 +482,11 @@ impl Workbench {
                 Row::Message { file, test, text } => {
                     let f = t.files.get(file)?;
                     Some(TestRow::Message { rel: f.rel.clone(), id: f.tests.get(test)?.id.clone(), text })
+                }
+                Row::Coverage { open } => Some(TestRow::Coverage { open, total: self.coverage_total() }),
+                Row::CoverageFile { file } => {
+                    let (rel, percent, stale) = self.coverage_file(file)?;
+                    Some(TestRow::CoverageFile { rel: rel.to_string(), percent, stale })
                 }
             })
             .collect();
@@ -517,6 +576,16 @@ impl Workbench {
                     TestRow::Message { rel, id, .. } if click && part == 0 => {
                         if let Some((fi, Some(ti))) = self.test_index(rel, Some(id)) {
                             self.open_test(fi, ti, true, window, cx);
+                        }
+                    }
+                    TestRow::Coverage { open, .. } if part == 0 && wants_toggle(req.action, *open) => {
+                        if now.rows.iter().any(|r| matches!(r, TestRow::Coverage { open: o, .. } if o == open)) {
+                            self.toggle_coverage_rows(cx);
+                        }
+                    }
+                    TestRow::CoverageFile { rel, .. } if click && part == 0 => {
+                        if let Some(file) = self.coverage_file_index(rel) {
+                            self.open_coverage_file(file, window, cx);
                         }
                     }
                     _ => {}

@@ -86,6 +86,7 @@ fn fixture_with<'a>(
     let file = project.join("Cargo.toml");
     std::fs::write(&file, text).unwrap();
     for (name, body) in files {
+        std::fs::create_dir_all(project.join(name).parent().unwrap()).unwrap();
         std::fs::write(project.join(name), body).unwrap();
     }
     let (wb, cx) = setup_with_config(cx, &cfg);
@@ -401,6 +402,7 @@ fn quick_fix_offers_the_updates_and_applies_them_in_one_undo_step(cx: &mut TestA
     let labels = f.wb.read_with(f.cx, |wb, cx| wb.quick_fix_labels_for_test(cx)).expect("a quick-fix list");
     assert!(labels.contains(&"Update “serde” to the latest version, 1.0.229".to_string()), "{labels:?}");
     assert!(labels.contains(&"Remove dependency “serde”".to_string()), "{labels:?}");
+    assert!(labels.contains(&"Show why “serde” is a dependency".to_string()), "{labels:?}");
     assert!(labels.iter().any(|l| l.starts_with("Update 3 dependencies in this file to the latest versions")), "{labels:?}");
     f.wb.update_in(f.cx, |wb, window, cx| wb.choose_quick_fix_for_test("Update “serde” to the latest version, 1.0.229", window, cx));
     f.cx.run_until_parked();
@@ -546,6 +548,7 @@ fn hover_shows_the_crate_its_licence_the_lock_version_and_links(cx: &mut TestApp
         "Cargo.lock has 1.0.200",
         "https://docs.rs/serde",
         "https://github.com/serde-rs/serde",
+        "Cargo: Show Why a Dependency Is Here",
     ] {
         assert!(hover.contains(expected), "{expected}\n{hover}");
     }
@@ -576,4 +579,104 @@ fn the_interface_language_reaches_hints_and_commands(cx: &mut TestAppContext) {
     let mut f = fixture(cx, "turkish", "[dependencies]\nserde = \"1\"\ncc = \"0.0\"\n", r#"{ "ui.language": "tr" }"#, fake_registry(), true);
     wait_ticking(f.cx, "both lookups", |cx| f.wb.read_with(cx, |wb, cx| wb.cargo_hints_for_test(&f.path, cx)).len() == 2);
     assert_eq!(f.hints(), [(1, "güncel (son sürüm 1.0.229)".to_string()), (2, "güncelleme var: 1.11.1".to_string())]);
+}
+
+// --- cargo tree ---------------------------------------------------------------------------------------------------
+
+const TREE_MANIFEST: &str = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ndep-a = { path = \"dep-a\" }\n\n[dev-dependencies]\ndev-a = { path = \"dev-a\" }\n";
+
+fn tree_files() -> [(&'static str, &'static str); 5] {
+    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.2.0\"\nedition = \"2021\"\n");
+    // Leaked: the table has to outlive the call, and a test process is short.
+    let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    [
+        ("src/lib.rs", ""),
+        ("dep-a/Cargo.toml", leak(manifest("dep-a"))),
+        ("dep-a/src/lib.rs", ""),
+        ("dev-a/Cargo.toml", leak(manifest("dev-a"))),
+        ("dev-a/src/lib.rs", ""),
+    ]
+}
+
+fn cargo_present() -> bool {
+    std::process::Command::new("cargo").arg("--version").output().is_ok()
+}
+
+/// The text of the page that opened.
+fn page_text(f: &mut Fixture) -> String {
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the page", |cx| wb.read_with(cx, |wb, _| matches!(wb.tabs.page, Some(crate::workbench::Page::Markdown(_)))));
+    f.wb.read_with(f.cx, |wb, cx| wb.active_editor().map(|e| e.read(cx).text())).unwrap()
+}
+
+/// The command asks `cargo tree -i` about the dependency under the cursor and shows its answer as a page: the crate, then
+/// who depends on it.
+#[gpui::test]
+fn why_a_dependency_is_here_opens_the_inverted_tree(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    if !cargo_present() {
+        return;
+    }
+    let mut f = fixture_with(cx, "why", TREE_MANIFEST, "{}", fake_registry(), false, &tree_files());
+    f.cursor_on("dep-a");
+    f.run("Cargo: Show Why a Dependency Is Here");
+    let page = page_text(&mut f);
+    assert!(page.starts_with("# Why dep-a is here\n\n```text\n"), "{page}");
+    assert!(page.contains("dep-a v0.2.0"), "{page}");
+    assert!(page.contains("└── demo v0.1.0"), "{page}");
+}
+
+/// Off a dependency there is nothing to ask about; a dev dependency is asked in the dev graph, where it is found.
+#[gpui::test]
+fn why_says_so_off_a_dependency_and_follows_a_dev_dependency_into_the_dev_graph(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    if !cargo_present() {
+        return;
+    }
+    let mut f = fixture_with(cx, "why-refused", TREE_MANIFEST, "{}", fake_registry(), false, &tree_files());
+    f.cursor_on("[package]");
+    f.run("Cargo: Show Why a Dependency Is Here");
+    assert_eq!(notice(&f.wb, f.cx), "Put the cursor on a dependency first");
+    f.cursor_on("dev-a");
+    f.run("Cargo: Show Why a Dependency Is Here");
+    let page = page_text(&mut f);
+    assert!(page.contains("dev-a v0.2.0"), "{page}");
+    assert!(page.contains("└── demo v0.1.0"), "{page}");
+}
+
+/// A graph without a crate in two versions says so instead of opening an empty page.
+#[gpui::test]
+fn no_duplicates_is_said_in_words(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    if !cargo_present() {
+        return;
+    }
+    let mut f = fixture_with(cx, "duplicates", TREE_MANIFEST, "{}", fake_registry(), false, &tree_files());
+    f.run("Cargo: Show Duplicate Dependencies");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the answer", |cx| notice(&wb, cx) == "Every crate is built in one version only");
+}
+
+/// *Tasks: Run Task…* in a Cargo folder lists a run task for each member binary (the plain `cargo run` gives way to them) and
+/// the workspace-wide ones, built with the settings' profile.
+#[gpui::test]
+fn the_task_list_has_a_run_task_per_binary_and_honours_the_profile(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    if !cargo_present() {
+        return;
+    }
+    let mut files = tree_files().to_vec();
+    files.push(("src/main.rs", "fn main() {}\n"));
+    let mut f = fixture_with(cx, "tasks", TREE_MANIFEST, r#"{ "rust.profile": "release" }"#, fake_registry(), false, &files);
+    f.run("Tasks: Run Task…");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the task list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    let labels = f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap();
+    assert!(labels.contains(&"cargo: run demo".to_string()), "{labels:?}");
+    assert!(!labels.contains(&"cargo: run".to_string()), "the plain run gives way: {labels:?}");
+    for generic in ["cargo: bench", "cargo: doc", "cargo: fmt --check", "cargo: clippy --fix", "cargo: build"] {
+        assert!(labels.contains(&generic.to_string()), "{generic}: {labels:?}");
+    }
+    let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
+    assert!(details.contains(&"cargo run -p demo --bin demo --profile release · cargo".to_string()), "{details:?}");
 }

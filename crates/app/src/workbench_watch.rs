@@ -45,6 +45,7 @@ impl Workbench {
             paths.push(format!("{dir}/HEAD"));
         }
         paths.extend(self.repo_watch_paths());
+        paths.extend(self.coverage_watch_paths().cloned());
         paths.sort();
         paths.dedup();
         // Extensions' file watches get what the watcher's cap leaves, so Codeyard's own paths are never dropped.
@@ -76,6 +77,7 @@ impl Workbench {
         let changed: Vec<String> = changes.iter().map(|(p, _)| p.clone()).collect();
         self.refresh_repos_for(&changed, cx);
         self.ext_scm_files_changed(&changed);
+        self.coverage_files_changed(&changed, cx);
         self.ext_files_changed(&changes, cx);
         if let Some(g) = &self.vcs.status {
             let prefix = format!("{}/", g.root.trim_end_matches('/'));
@@ -294,6 +296,9 @@ impl Workbench {
             crate::lsp::ServersReload::Unchanged => {}
             crate::lsp::ServersReload::Settings(keys) => self.change_lsp_settings(&keys, cx),
             crate::lsp::ServersReload::Restart => self.restart_lsp(cx),
+        }
+        if old.testing_coverage_files != new.testing_coverage_files {
+            self.coverage_root_changed(cx);
         }
         if old.files_exclude != new.files_exclude {
             self.roots.file_index = None;

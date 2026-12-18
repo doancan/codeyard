@@ -127,6 +127,8 @@ pub struct TerminalSnap {
     pub cursor: Option<usize>,
     /// Lines scrolled back into the history, and the history's length.
     pub scroll: (usize, usize),
+    /// Said after the label: the last command has quick fixes (its light bulb).
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

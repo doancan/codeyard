@@ -58,6 +58,12 @@ mod keys;
 mod marks;
 #[path = "terminal_modes.rs"]
 mod modes;
+#[path = "terminal_overlays.rs"]
+mod overlays;
+#[path = "terminal_quick_fixes.rs"]
+mod quick_fixes;
+#[path = "terminal_typed.rs"]
+mod typed;
 
 pub use keys::key_to_bytes;
 #[cfg(test)]
@@ -111,6 +117,15 @@ pub enum TerminalEvent {
     ContextMenu(Point<Pixels>),
     /// The terminal daemon gave the token to take this terminal back after a restart: save it.
     Kept,
+    /// Shell integration saw a command run or the shell change folder: for the recent commands and folders.
+    Recorded(crate::terminal_history::Entry),
+    /// A command failed (with quick fixes on): the prompt line it was typed at, for `set_quick_fixes`.
+    CommandFailed {
+        mark: i64,
+        failure: crate::terminal_fixes::Failure,
+    },
+    /// The quick fix light bulb was clicked.
+    ShowQuickFixes,
 }
 
 /// Most scrollback lines (`terminal.scrollback`): 50,000 lines of 200 columns already take about 200 MB per terminal,
@@ -414,11 +429,11 @@ impl TerminalView {
         // Each shell-integration sequence is noted where it ends, with the cursor where the parser left it.
         let mut at = 0;
         for (end, ev) in self.osc.scan(data) {
-            self.parser.advance(&mut self.term, &data[at..end]);
+            self.advance_marked(&data[at..end]);
             at = end;
             self.on_osc(ev);
         }
-        self.parser.advance(&mut self.term, &data[at..]);
+        self.advance_marked(&data[at..]);
         self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
         // Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
         // parser's view offset past the end of the history, and drawing that panics: bring it back inside.
@@ -478,6 +493,7 @@ impl TerminalView {
         if std::mem::take(&mut self.marks.activity_changed) {
             cx.emit(TerminalEvent::ActivityChanged);
         }
+        self.report_marks(cx);
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
         for ev in events {
             match ev {
@@ -1415,65 +1431,7 @@ impl Render for TerminalView {
             .text_color(c(p.text))
             .child(TerminalElement { view: cx.entity(), palette: p, focused })
             .children(find_bar)
-            // Scrolled back into the history: a button to get back to the live screen.
-            .when(self.term.grid().display_offset() > 0 && !self.term.mode().contains(TermMode::ALT_SCREEN), |d| {
-                d.child(
-                    div()
-                        .id("terminal-to-bottom")
-                        .absolute()
-                        .bottom(px(theme::SPACE[3]))
-                        .right(px(theme::SPACE[5]))
-                        .px(px(theme::SPACE[3]))
-                        .py(px(theme::SPACE[1]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_raised))
-                        .text_color(c(p.text))
-                        .text_size(px(crate::ui::text::XS.0))
-                        .cursor(gpui::CursorStyle::PointingHand)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.scroll_by(Scroll::Bottom, cx);
-                            }),
-                        )
-                        .child(crate::i18n::t("Jump to Bottom")),
-                )
-            })
-            .when_some(self.hover_uri.clone(), |d, uri| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom(px(theme::SPACE[3]))
-                        .left(px(theme::SPACE[5]))
-                        .max_w_full()
-                        .px(px(theme::SPACE[3]))
-                        .py(px(theme::SPACE[1]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_raised))
-                        .text_color(c(p.text))
-                        .text_size(px(crate::ui::text::XS.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(uri),
-                )
-            })
-            .when(self.shift_hint, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(theme::SPACE[2]))
-                        .right(px(theme::SPACE[4]))
-                        .px(px(theme::SPACE[3]))
-                        .py(px(theme::SPACE[1]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_raised))
-                        .text_color(c(p.text))
-                        .text_size(px(crate::ui::text::XS.0))
-                        .child(crate::i18n::t("Hold Shift or ⌥ to select text")),
-                )
-            })
+            .children(self.floating(&p, cx))
             .when_some(self.error.clone().or(exit_line.map(Into::into)), |d, msg| {
                 d.child(
                     div()

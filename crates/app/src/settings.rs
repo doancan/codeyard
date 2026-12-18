@@ -71,6 +71,8 @@ pub struct Settings {
     pub screencast_duration: u32,
     /// Names/globs hidden in the tree and skipped by search and quick open.
     pub files_exclude: Vec<String>,
+    /// Coverage reports the Testing view reads, relative to the folder (`testing.coverageFiles`, globs allowed).
+    pub testing_coverage_files: Vec<String>,
     pub search_max_results: u32,
     // --- git-sync ---
     /// Fetch in the background while the window is in front (`git.autofetch`, every `git.autofetchPeriod` seconds).
@@ -119,6 +121,10 @@ pub struct Settings {
     pub terminal_shell_integration: bool,
     /// The bell and program notifications (OSC 9/777) show a notice and flag the taskbar (`terminal.notifications`).
     pub terminal_notifications: bool,
+    /// The recent commands and folders of a workspace are kept for the next start (`terminal.history.persist`).
+    pub terminal_history_persist: bool,
+    /// A failed command with a usual way out gets a light bulb with quick fixes (`terminal.quickFixes.enabled`).
+    pub terminal_quick_fixes: bool,
     /// A sound when a project starts waiting for the person (`terminal.notificationSound`); off by default.
     pub terminal_notification_sound: bool,
     /// When a change in a project posts a banner of the system (`terminal.systemNotifications`).
@@ -216,6 +222,10 @@ pub struct Settings {
     pub auto_close_brackets: bool,
     /// Write the closing tag when `>` ends an opening tag, and complete a tag name after `</` (`editor.autoClosingTags`).
     pub auto_close_tags: bool,
+    /// Enter in a Markdown list item continues the list (`markdown.editor.listContinuation`; editor_markdown.rs).
+    pub markdown_list_continuation: bool,
+    /// Pasting a URL over selected Markdown text makes it a link (`markdown.editor.pasteUrlAsLink`; editor_markdown.rs).
+    pub markdown_paste_url_as_link: bool,
     /// Whether ports opened later over SSH are forwarded automatically.
     pub ports_auto_forward: bool,
     /// Local addresses forwarded ports listen on (`ports.localBind`: this computer only, or every interface).
@@ -385,6 +395,7 @@ impl Default for Settings {
             screencast_mode: Default::default(),
             screencast_duration: crate::screencast::DEFAULT_DURATION_MS,
             files_exclude: vec![".git".into(), ".DS_Store".into()],
+            testing_coverage_files: crate::coverage::DEFAULT_FILES.iter().map(|f| f.to_string()).collect(),
             search_max_results: 2000,
             // --- git-sync ---
             git_autofetch: true,
@@ -414,6 +425,8 @@ impl Default for Settings {
             terminal_right_click: "menu".into(),
             terminal_shell_integration: true,
             terminal_notifications: true,
+            terminal_history_persist: true,
+            terminal_quick_fixes: true,
             terminal_notification_sound: false,
             terminal_system_notifications: Default::default(),
             terminal_commands: Vec::new(),
@@ -436,6 +449,8 @@ impl Default for Settings {
             local_history_remote: crate::history::Remote::default(),
             auto_close_brackets: true,
             auto_close_tags: true,
+            markdown_list_continuation: true,
+            markdown_paste_url_as_link: true,
             format_on_save: false,
             format_on_save_mode: crate::save_format::FormatOnSaveMode::File,
             code_actions_on_save: Vec::new(),
@@ -852,6 +867,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.autoClosingTags") {
         s.auto_close_tags = v;
+    }
+    if let Some(v) = r.bool("markdown.editor.listContinuation") {
+        s.markdown_list_continuation = v;
+    }
+    if let Some(v) = r.bool("markdown.editor.pasteUrlAsLink") {
+        s.markdown_paste_url_as_link = v;
     }
     if let Some(v) = r.string("files.fallbackEncoding").and_then(|n| crate::encoding::Encoding::from_setting(&n)) {
         s.fallback_encoding = v;
@@ -1295,6 +1316,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "ports.rules",
         "editor.autoClosingBrackets",
         "editor.autoClosingTags",
+        "markdown.editor.listContinuation",
+        "markdown.editor.pasteUrlAsLink",
         "editor.formatOnSave",
         "editor.formatOnSaveMode",
         "editor.formatOnPaste",

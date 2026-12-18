@@ -25,8 +25,6 @@ const CLOSE_HIT: f32 = 22.;
 /// The focus ring: a line this wide, this far outside the item it is on.
 const RING_W: f32 = 2.;
 const RING_GAP: f32 = 2.;
-/// What the ring reads at against the list and the rows it may touch (a part of the interface, WCAG 1.4.11).
-const RING_CONTRAST: f64 = 3.;
 /// The list's header: as high as the tab bar beside it.
 const HEADER_H: f32 = 40.;
 /// The surface of the list's controls for assistive technology.
@@ -169,11 +167,10 @@ pub(super) fn header_tip(name: &str, folded: bool, renames: bool) -> String {
     if renames { format!("{name}\n{fold} · {}", t("double-click to rename")) } else { format!("{name}\n{fold}") }
 }
 
-/// The focus ring's colour: the theme's own where it reads at `RING_CONTRAST` against the list and its hovered and current
+/// The focus ring's colour: the theme's own where it reads at 3:1 against the list and its hovered and current
 /// rows, else that colour moved toward the text colour until it does.
 pub(super) fn ring_color(p: &Palette) -> u32 {
-    let reads = |ring: u32| [p.surface, p.surface_hover, p.surface_active].iter().all(|back| theme::themes::contrast(ring, *back) >= RING_CONTRAST);
-    (0..=10).map(|step| ui::mix(p.focus_ring, p.text, step as f32 / 10.)).find(|ring| reads(*ring)).unwrap_or(p.text)
+    ui::list_ring(p)
 }
 
 fn row_height(layout: rail_layout::Layout) -> f32 {
@@ -329,16 +326,9 @@ fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, is_folded: bool, memb
 /// A header's count: how many of its projects wait for you, else how many it shows.
 fn header_count(members: &[&Project], p: &Palette) -> impl IntoElement {
     let waiting = members.iter().filter(|q| q.status.needs_you()).count();
-    tabular(div().flex_none().flex().items_center().gap(px(3.))).map(|d| {
+    ui::tabular(div().flex_none().flex().items_center().gap(px(3.))).map(|d| {
         if waiting > 0 { d.text_color(c(p.text)).child(ui::icon("bell", 10., p.text)).child(waiting.to_string()) } else { d.child(members.len().to_string()) }
     })
-}
-
-/// Digits of one width, so a running time does not shift as it counts.
-fn tabular<E: Styled>(mut e: E) -> E {
-    static TNUM: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
-    e.text_style().get_or_insert_with(Default::default).font_features = Some(TNUM.clone());
-    e
 }
 
 impl Workbench {

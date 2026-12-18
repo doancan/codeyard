@@ -242,6 +242,7 @@ fn terminal_rows_are_text_with_the_cursor_as_caret() {
         runs: runs_for(vec![(0, rows[0].clone()), (5, rows[1].clone()), (10, rows[2].clone())], 3, 0),
         cursor: Some(12),
         scroll: (0, 0),
+        hint: Some("Quick fixes are available for the last command: Terminal: Show Quick Fixes".into()),
     });
     s.focus = FocusSnap::Terminal;
     let tree = accesskit_consumer::Tree::new(s.to_tree(), true);
@@ -251,6 +252,7 @@ fn terminal_rows_are_text_with_the_cursor_as_caret() {
     let sel = focus.text_selection().unwrap();
     assert!(sel.is_degenerate());
     assert_eq!(sel.start().to_global_utf16_index(), 12);
+    assert_eq!(focus.description().as_deref(), Some("Quick fixes are available for the last command: Terminal: Show Quick Fixes"), "the light bulb is said");
 }
 
 #[test]

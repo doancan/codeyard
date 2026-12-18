@@ -88,8 +88,8 @@ impl Workbench {
     /// The modal card with a scrim behind it, or `None` while no question is open.
     pub(in crate::workbench) fn trust_dialog(&self, p: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let d = self.cfg.trust_ask.dialog.as_ref()?;
-        // The focus ring only while the keyboard moves the focus, never after a click.
-        let keyboard = ui::keyboard_focus(cx);
+        // The focus ring (keyboard only, see `ui::focus_slot`) is measured against the card.
+        let ring = ui::ring_on(p, &[p.surface_raised]);
         let muted = c(p.text_muted);
         let folder_name = d.workspace.clone().unwrap_or_else(|| ui::file_name(&d.folder).to_string());
         let above = d.folder.trim_end_matches(['/', '\\']).rsplit_once(['/', '\\']).map(|(above, _)| above.to_string()).unwrap_or_default();
@@ -175,45 +175,50 @@ impl Workbench {
 
         let choice = |ix: usize, id: &'static str, glyph: &'static str, title: String, detail: String, primary: bool| {
             let accent = p.accent;
-            div()
+            ui::focus_slot(ring, cx)
                 .id(id)
                 .debug_selector(move || id.into())
                 .track_focus(&d.focus[ix])
                 .tab_index(0)
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE[5]))
-                .px(px(theme::SPACE[5]))
-                .py(px(theme::SPACE[4]))
-                .rounded(px(theme::radius::MD))
+                .rounded(px(theme::radius::MD + ui::SLOT_INSET))
+                .m(px(-ui::SLOT_INSET))
                 .cursor_pointer()
-                .bg(c(if primary { ui::mix(p.surface_raised, accent, 0.12) } else { p.surface_raised }))
-                .border_1()
-                .border_color(c(if primary { ui::mix(p.border, accent, 0.6) } else { p.border }))
-                .hover(|s| s.bg(c(ui::mix(p.surface_hover, accent, if primary { 0.2 } else { 0.06 }))))
-                .when(keyboard, |s| s.focus(|s| s.border_color(c(p.focus_ring))))
+                .on_click(cx.listener(move |this, _, window, cx| this.answer_trust(ix, window, cx)))
                 .child(
                     div()
-                        .size(px(32.))
-                        .flex_none()
+                        .w_full()
                         .flex()
                         .items_center()
-                        .justify_center()
+                        .gap(px(theme::SPACE[5]))
+                        .px(px(theme::SPACE[5]))
+                        .py(px(theme::SPACE[4]))
                         .rounded(px(theme::radius::MD))
-                        .bg(c(ui::mix(p.surface_raised, accent, 0.18)))
-                        .child(icon(glyph, 16., accent)),
+                        .bg(c(if primary { ui::mix(p.surface_raised, accent, 0.12) } else { p.surface_raised }))
+                        .border_1()
+                        .border_color(c(if primary { ui::mix(p.border, accent, 0.6) } else { p.border }))
+                        .hover(|s| s.bg(c(ui::mix(p.surface_hover, accent, if primary { 0.2 } else { 0.06 }))))
+                        .child(
+                            div()
+                                .size(px(32.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(theme::radius::MD))
+                                .bg(c(ui::mix(p.surface_raised, accent, 0.18)))
+                                .child(icon(glyph, 16., accent)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                                .child(div().text_size(px(text::XS.0)).line_height(px(text::XS.1 + 2.)).text_color(muted).child(detail)),
+                        )
+                        .child(icon("chevron-right", 14., p.text_muted)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_size(px(text::XS.0)).line_height(px(text::XS.1 + 2.)).text_color(muted).child(detail)),
-                )
-                .child(icon("chevron-right", 14., p.text_muted))
-                .on_click(cx.listener(move |this, _, window, cx| this.answer_trust(ix, window, cx)))
         };
         let this_one = choice(
             TRUST,
@@ -253,27 +258,29 @@ impl Workbench {
                     .child(t("Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…")),
             )
             .child(
-                div()
+                ui::focus_slot(ring, cx)
                     .id("trust-dont")
                     .debug_selector(|| "trust-dont".into())
                     .track_focus(&d.focus[DONT_TRUST])
                     .tab_index(0)
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(30.))
-                    .px(px(theme::SPACE[7]))
-                    .rounded(px(theme::radius::SM))
+                    .rounded(px(theme::radius::SM + ui::SLOT_INSET))
+                    .mr(px(-ui::SLOT_INSET))
                     .cursor_pointer()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .bg(c(p.surface_hover))
-                    .border_1()
-                    .border_color(ca(p.focus_ring, 0.))
-                    .hover(|s| s.bg(c(p.surface_active)))
-                    .when(keyboard, |s| s.focus(|s| s.border_color(c(p.focus_ring))))
-                    .child(t("Don't Trust"))
-                    .on_click(cx.listener(|this, _, window, cx| this.answer_trust(DONT_TRUST, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.answer_trust(DONT_TRUST, window, cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(30.))
+                            .px(px(theme::SPACE[7]))
+                            .rounded(px(theme::radius::SM))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .bg(c(p.surface_hover))
+                            .hover(|s| s.bg(c(p.surface_active)))
+                            .child(t("Don't Trust")),
+                    ),
             );
 
         let card = div()

@@ -121,6 +121,47 @@ mod script_tests {
         assert!(output.contains("/tmp/rapor%2520son%2525"), "wrong OSC directory: {output:?}");
     }
 
+    /// bash 4.4 and later end the prompt with 133;B once, also when a theme sets PS1 anew before every prompt (starship) or
+    /// keeps its hooks in a PROMPT_COMMAND array; bash 3.2 gets none (its line editor misplaces the cursor after it).
+    #[cfg(unix)]
+    #[test]
+    fn bash_ends_every_prompt_with_one_prompt_end_mark() {
+        let script = super::script_files().into_iter().find(|(name, _)| *name == "bash.sh").unwrap().1;
+        let root = std::env::temp_dir().join(format!("cy-bash-b-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let rc = root.join("bash.sh");
+        std::fs::write(&rc, script).unwrap();
+        // Two prompts: every PROMPT_COMMAND hook runs twice, as bash does before each prompt.
+        let prompts = r#"for p in 1 2; do for c in "${PROMPT_COMMAND[@]}"; do eval "$c"; done; done; printf '\n<%s>' "$PS1""#;
+        let modern = std::process::Command::new("bash").args(["-c", "(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 ))"]).status().unwrap().success();
+        for profile in [r#"PROMPT_COMMAND='PS1="theme> "'"#, "PS1='plain$ '", r#"PROMPT_COMMAND=('PS1="array> "')"#] {
+            if profile.contains("=(") && !modern {
+                continue;
+            }
+            std::fs::write(root.join(".bash_profile"), profile).unwrap();
+            let output = std::process::Command::new("bash")
+                .args(["--rcfile", rc.to_str().unwrap(), "-i", "-c", prompts])
+                .env("HOME", &root)
+                .env("TERM_PROGRAM", "codeyard")
+                .output()
+                .unwrap();
+            let output = String::from_utf8(output.stdout).unwrap();
+            let ps1 = output.rsplit_once("\n<").map(|(_, p)| p.trim_end_matches('>')).unwrap_or_else(|| panic!("{profile}: {output:?}"));
+            let want = usize::from(modern);
+            assert_eq!(ps1.matches("133;B").count(), want, "{profile}: {ps1:?}");
+            assert!(!modern || ps1.ends_with(r"\[\e]133;B\a\]"), "{profile}: the mark is zero-width and last: {ps1:?}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// zsh marks the prompt's end when line editing starts, after the whole prompt (and a right prompt) is drawn.
+    #[test]
+    fn zsh_marks_the_prompt_end_when_line_editing_starts() {
+        let script = super::script_files().into_iter().find(|(name, _)| *name == "zsh/.zshrc").unwrap().1;
+        assert!(script.contains("add-zle-hook-widget line-init __cy_line_init"), "{script}");
+        assert!(script.contains("autoload -Uz +X add-zle-hook-widget"), "older zsh without the hook widget loads no hook");
+    }
+
     #[test]
     fn installed_scripts_use_unix_line_endings() {
         assert_eq!(super::unix_script("for f in a; do\r\n  echo \"$f\"\r\ndone\r\n"), "for f in a; do\n  echo \"$f\"\ndone\n");

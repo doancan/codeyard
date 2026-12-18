@@ -1144,14 +1144,14 @@ impl Render for Picker {
             .child(
                 div()
                     .relative()
-                    .h(px(32.))
+                    .h(px(crate::ui::INPUT_H))
                     .px(px(theme::SPACE[3]))
                     .flex()
                     .items_center()
                     .bg(c(p.bg))
                     .border_1()
                     .border_color(c(p.accent))
-                    .rounded(px(theme::radius::SM))
+                    .rounded(px(theme::radius::MD))
                     .map(|d| {
                         let caret = div().w(px(1.5)).h(px(16.)).bg(c(p.accent));
                         if self.query.is_empty() {
@@ -1227,7 +1227,7 @@ impl Render for Picker {
                                     .rounded(px(theme::radius::SM))
                                     .text_color(c(if row.pick.is_some() { p.text } else { p.text_muted }))
                                     .when(ix == selected, |d| d.bg(c(p.surface_active)))
-                                    .hover(|d| d.bg(c(p.surface_hover)))
+                                    .when(ix != selected, |d| d.hover(|d| d.bg(c(p.surface_hover))))
                                     .when_some(this.is_checked(row.pick), |d, checked| {
                                         d.child(
                                             div()

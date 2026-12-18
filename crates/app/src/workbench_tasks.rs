@@ -276,9 +276,37 @@ fn fixed(source: &'static str, cmds: &[&str]) -> Vec<Task> {
     cmds.iter().map(|c| Task::shell(format!("{source}: {}", c.split_whitespace().nth(1).unwrap_or(c)), c.to_string(), source)).collect()
 }
 
+/// The Cargo tasks of the folder. With `build` (the folder is trusted and the list is being shown) every member's binaries and
+/// examples and the workspace-wide tasks come from `cargo metadata`; otherwise, or when Cargo cannot answer (the plain tasks
+/// still list, and running one explains what is missing), the five plain ones.
+fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<&crate::cargo_project::BuildOptions>) -> Vec<Task> {
+    let plain = |run: bool| {
+        let all = ["cargo build", "cargo check", "cargo test", "cargo run", "cargo clippy"];
+        fixed("cargo", &all.into_iter().filter(|c| run || *c != "cargo run").collect::<Vec<_>>())
+    };
+    let Some(build) = build else { return plain(true) };
+    // The list must open even when Cargo waits (a toolchain being installed, a lock): after the limit the plain tasks stand in.
+    let (host, root) = (host.clone(), root.to_string());
+    let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
+        let text = crate::cargo_project::read_metadata(host.as_ref(), &root)?;
+        Ok::<_, String>((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?))
+    });
+    let Some(Ok((targets, packages))) = read else { return plain(true) };
+    let extra = crate::rust_toolchain::tasks::tasks(&targets, &packages, build);
+    let mut tasks = plain(!extra.iter().any(|t| t.label.starts_with("cargo: run")));
+    tasks.extend(extra.into_iter().map(|t| Task::shell(t.label, t.command, "cargo")));
+    tasks
+}
+
 impl Workbench {
     /// Find the project's tasks (in the background), then continue with `then`.
     pub(super) fn detect_tasks(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Vec<Task>, &mut Window, &mut Context<Self>) + 'static) {
+        self.detect_tasks_in(false, cx, then);
+    }
+
+    /// `detect_tasks`; with `members`, a Cargo folder lists a task per member binary and example (it asks Cargo, which takes a
+    /// moment, so the build shortcut does not).
+    fn detect_tasks_in(&mut self, members: bool, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Vec<Task>, &mut Window, &mut Context<Self>) + 'static) {
         let Some(root) = self.active_root(cx) else {
             self.notify(
                 NoticeSource::Tasks,
@@ -289,6 +317,8 @@ impl Workbench {
         };
         let host = self.remote.host.clone();
         let asked = root.clone();
+        // Cargo reads the folder's configuration: it is asked only in a folder the user trusts.
+        let cargo_build = (members && self.is_trusted_root(&root, cx)).then(|| cx.global::<crate::settings::Settings>().rust_build.clone());
         // Shared tasks of the workspace file: they run in the active file's folder like the folder's own.
         let shared = self.workspace_tasks_and_launch().0;
         let task = cx.background_executor().spawn(async move {
@@ -320,7 +350,7 @@ impl Workbench {
                 tasks.extend(make_tasks(&m));
             }
             if exists("Cargo.toml") {
-                tasks.extend(fixed("cargo", &["cargo build", "cargo check", "cargo test", "cargo run", "cargo clippy"]));
+                tasks.extend(cargo_tasks(&host, &root, cargo_build.as_ref()));
             }
             if exists("go.mod") {
                 tasks.extend(fixed("go", &["go build ./...", "go test ./...", "go vet ./..."]));
@@ -349,7 +379,7 @@ impl Workbench {
 
     /// "Tasks: Run Task…"
     pub(super) fn show_tasks(&mut self, cx: &mut Context<Self>) {
-        self.detect_tasks(cx, |this, tasks, window, cx| this.with_extension_tasks(tasks, window, cx, Self::pick_task));
+        self.detect_tasks_in(true, cx, |this, tasks, window, cx| this.with_extension_tasks(tasks, window, cx, Self::pick_task));
     }
 
     /// The task list: the folder's tasks and those code extensions provide.
