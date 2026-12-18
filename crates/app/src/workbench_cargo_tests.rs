@@ -626,9 +626,9 @@ fn why_a_dependency_is_here_opens_the_inverted_tree(cx: &mut TestAppContext) {
     assert!(page.contains("└── demo v0.1.0"), "{page}");
 }
 
-/// Off a dependency there is nothing to ask about; a dev dependency is not in the normal graph, and the notice says so.
+/// Off a dependency there is nothing to ask about; a dev dependency is asked in the dev graph, where it is found.
 #[gpui::test]
-fn why_says_so_off_a_dependency_and_for_one_outside_the_normal_graph(cx: &mut TestAppContext) {
+fn why_says_so_off_a_dependency_and_follows_a_dev_dependency_into_the_dev_graph(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     if !cargo_present() {
         return;
@@ -639,8 +639,9 @@ fn why_says_so_off_a_dependency_and_for_one_outside_the_normal_graph(cx: &mut Te
     assert_eq!(notice(&f.wb, f.cx), "Put the cursor on a dependency first");
     f.cursor_on("dev-a");
     f.run("Cargo: Show Why a Dependency Is Here");
-    let wb = f.wb.clone();
-    wait_ticking(f.cx, "cargo's answer", |cx| notice(&wb, cx).starts_with("dev-a is not in the normal dependency graph"));
+    let page = page_text(&mut f);
+    assert!(page.contains("dev-a v0.2.0"), "{page}");
+    assert!(page.contains("└── demo v0.1.0"), "{page}");
 }
 
 /// A graph without a crate in two versions says so instead of opening an empty page.
