@@ -58,6 +58,8 @@ mod keys;
 mod marks;
 #[path = "terminal_modes.rs"]
 mod modes;
+#[path = "terminal_overlays.rs"]
+mod overlays;
 
 pub use keys::key_to_bytes;
 #[cfg(test)]
@@ -1415,65 +1417,7 @@ impl Render for TerminalView {
             .text_color(c(p.text))
             .child(TerminalElement { view: cx.entity(), palette: p, focused })
             .children(find_bar)
-            // Scrolled back into the history: a button to get back to the live screen.
-            .when(self.term.grid().display_offset() > 0 && !self.term.mode().contains(TermMode::ALT_SCREEN), |d| {
-                d.child(
-                    div()
-                        .id("terminal-to-bottom")
-                        .absolute()
-                        .bottom(px(theme::SPACE[3]))
-                        .right(px(theme::SPACE[5]))
-                        .px(px(theme::SPACE[3]))
-                        .py(px(theme::SPACE[1]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_raised))
-                        .text_color(c(p.text))
-                        .text_size(px(crate::ui::text::XS.0))
-                        .cursor(gpui::CursorStyle::PointingHand)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.scroll_by(Scroll::Bottom, cx);
-                            }),
-                        )
-                        .child(crate::i18n::t("Jump to Bottom")),
-                )
-            })
-            .when_some(self.hover_uri.clone(), |d, uri| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom(px(theme::SPACE[3]))
-                        .left(px(theme::SPACE[5]))
-                        .max_w_full()
-                        .px(px(theme::SPACE[3]))
-                        .py(px(theme::SPACE[1]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_raised))
-                        .text_color(c(p.text))
-                        .text_size(px(crate::ui::text::XS.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(uri),
-                )
-            })
-            .when(self.shift_hint, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(theme::SPACE[2]))
-                        .right(px(theme::SPACE[4]))
-                        .px(px(theme::SPACE[3]))
-                        .py(px(theme::SPACE[1]))
-                        .rounded(px(theme::radius::SM))
-                        .bg(c(p.surface_raised))
-                        .text_color(c(p.text))
-                        .text_size(px(crate::ui::text::XS.0))
-                        .child(crate::i18n::t("Hold Shift or ⌥ to select text")),
-                )
-            })
+            .children(self.floating(&p, cx))
             .when_some(self.error.clone().or(exit_line.map(Into::into)), |d, msg| {
                 d.child(
                     div()
