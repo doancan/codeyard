@@ -4976,3 +4976,10 @@ Terminal: Go to Recent Directory…	Terminal: Son Klasöre Git…
 Terminal: Run Recent Command…	Terminal: Son Komutu Çalıştır…
 Terminal: Show Quick Fixes	Terminal: Hızlı Düzeltmeleri Göster
 Type a recent command	Son komutlardan birini yaz
+Enter in a Markdown list item starts the next item (an empty item ends the list)	Markdown liste öğesinde Enter sonraki öğeyi başlatır (boş öğe listeyi bitirir)
+Pasting a URL over selected Markdown text makes it a link	Seçili Markdown metninin üzerine URL yapıştırmak onu bağlantıya çevirir
+Editor: Open Definition to the Side	Düzenleyici: Tanımı Yana Aç
+Editor: Go to Matching Tag	Düzenleyici: Eşleşen Etikete Git
+Open Definition to the Side	Tanımı Yana Aç
+Matching tags are found in HTML, XML, SVG, JSX, TSX, Vue and Svelte files	Eşleşen etiketler HTML, XML, SVG, JSX, TSX, Vue ve Svelte dosyalarında bulunur
+The cursor is not on a tag with a matching tag	İmleç, eşleşen etiketi olan bir etiketin üzerinde değil

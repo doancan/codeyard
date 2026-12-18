@@ -257,6 +257,24 @@ without a number is not edited.
 around each cursor (the pair next to the cursor if it stands beside a bracket) and keeps what was inside, in one undo step.
 Nothing happens when the cursor is not inside a pair; quotes are not touched.
 
+**Markdown lists and links.** In a Markdown file (`.md`, `.markdown`, `.mdx`) Enter in a list item starts the next one: bullets
+(`-`, `*`, `+`) keep their marker and indentation, numbers count up (`9.` is followed by `10.`), and a task item (`- [x] done`)
+is followed by an empty box (`- [ ] `). Enter in the middle of an item splits it. Enter on an empty item removes its marker and
+keeps the indentation, which ends the list. Lines inside fenced code blocks are left alone, and with several cursors every cursor
+must be in a list item (otherwise Enter is an ordinary line break); it is one undo step. Turn it off with
+`"markdown.editor.listContinuation": false`. Pasting a single URL (`http://`, `https://`, `ftp://` or `mailto:`) over selected text
+writes `[selected text](url)` for each selection (cursors without a selection get the plain URL), as one undo step; a selection over
+several lines or with unbalanced `[` `]` is replaced by the URL as usual. Turn it off with `"markdown.editor.pasteUrlAsLink": false`.
+
+**Go to matching tag.** "Editor: Go to Matching Tag" (palette; no default shortcut) jumps from an opening tag to its closing tag
+and back, in HTML, XML, SVG, JSX, TSX, Vue and Svelte files. The cursor can be anywhere in the tag, including its attributes, or
+right behind its `>`. Nested tags pair by depth; self-closing and void tags (`<br>`), unclosed `<li>`, comments and `<script>` text
+have no partner, and the status bar says the cursor is not on a tag.
+
+**Open definition to the side.** "Editor: Open Definition to the Side" (palette and the editor's right-click menu; no default
+shortcut) goes to the definition of the symbol at the cursor in the group to the right of the focused one, making that group if
+there is none. With several definitions the first one opens.
+
 **More folding.** "Editor: Toggle Fold" (fold or unfold the region at the cursor line), "Editor: Fold All Except Selected" (fold every
 region except the ones around the cursor) and "Editor: Fold All Regions" (fold only the marked regions) are palette commands
 without default shortcuts. Lines that start with `#region`, `// region`, `# region`, `-- region` or `;; region` and end with the

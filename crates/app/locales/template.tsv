@@ -1066,6 +1066,7 @@ Editor: Format Document
 Editor: Format Selection	
 Editor: Go to Definition	
 Editor: Go to Implementations	
+Editor: Go to Matching Tag	
 Editor: Go to Type Definition	
 Editor: HTML Escape	
 Editor: HTML Unescape	
@@ -1079,6 +1080,7 @@ Editor: Join Lines
 Editor: Move Last Selection to Next Find Match	
 Editor: Move Line Down	
 Editor: Move Line Up	
+Editor: Open Definition to the Side	
 Editor: Peek Definition	
 Editor: Pick Color…	
 Editor: Quick Fix…	
@@ -1150,6 +1152,7 @@ Enter a name for the file or folder.
 Enter a whole memory limit of at least 6 MiB.	
 Enter an image and valid arguments.	
 Enter environment variables as KEY=value.	
+Enter in a Markdown list item starts the next item (an empty item ends the list)	
 Enter installs or retries. Escape cancels while installation is running.	
 Enter ports as HOST:CONTAINER.	
 Enter stages the picked lines	
@@ -1800,6 +1803,7 @@ Market
 Match Case	
 Match case	
 Match case (⌥C)	
+Matching tags are found in HTML, XML, SVG, JSX, TSX, Vue and Svelte files	
 Maximize Panel	
 Maximize window	
 May	
@@ -2189,6 +2193,7 @@ Opacity
 Open	
 Open Changes	
 Open Crash Reports Folder	
+Open Definition to the Side	
 Open Editors	
 Open Editors ({})	
 Open File	
@@ -2297,6 +2302,7 @@ Password
 Paste	
 Paste {} line into the terminal?|Paste {} lines into the terminal?	
 Pasted image saved as {0}.	
+Pasting a URL over selected Markdown text makes it a link	
 Patch applied to the working tree.	
 Patch copied. Untracked files are not part of it.	
 Path (relative to the folder, or absolute)	
@@ -3368,6 +3374,7 @@ The copies are removed from this computer. Git history and the files themselves 
 The crash report is on the clipboard. Nothing was sent.	
 The current folder is not inside this folder.	
 The current folder is the workspace.	
+The cursor is not on a tag with a matching tag	
 The debug adapter did not accept a connection	
 The debug adapter did not start listening	
 The debug adapter exited before connecting	

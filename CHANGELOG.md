@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal quick fixes: a light bulb on a failed command offers the usual way out (`git push` without an upstream, a
   port in use, a mistyped command, npm and cargo suggestions), typed at the prompt for you to run
   (Terminal: Show Quick Fixes, ⌘. / Ctrl+., `terminal.quickFixes.enabled`).
+- Markdown: Enter in a list item continues the list (bullets, numbers, task boxes; an empty item ends it), and pasting a URL
+  over selected text makes it a link. `markdown.editor.listContinuation` and `markdown.editor.pasteUrlAsLink` turn them off.
+- Editor: Go to Matching Tag jumps between an opening and a closing tag in HTML, XML, JSX, Vue and Svelte files.
+- Editor: Open Definition to the Side (`editor.openDefinitionToSide`) opens the definition in the group to the right.
 
 ## [0.20.0] - 2026-12-18
 
