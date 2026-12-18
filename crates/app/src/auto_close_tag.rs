@@ -76,14 +76,15 @@ pub fn completions(chars: &[char], cursors: &[usize], typed: char, flavor: Flavo
 /// The char index of the `<` of the tag paired with the tag the cursor is in or next to (`<div|>` and `</div>|` both
 /// count), in one scan of `chars`: from an opening tag to its closing tag and back. `None` when the cursor touches no
 /// tag, the tag is self-closing, void, or never closed (HTML leaves `<li>` open), or sits in a comment, a string or a
-/// `<script>` body. Between two touching tags (`</a>|<b>`) the one that closes first wins.
+/// `<script>` body. Between two touching tags (`</a>|<b>`) the one that starts at the cursor wins, so a jump (which lands on a
+/// tag's start) is always undone by the next jump.
 pub fn matching_tag(chars: &[char], cursor: usize, flavor: Flavor) -> Option<usize> {
     let mut scan = Scanner::new(chars, flavor);
-    scan.probe = Some(Probe { cursor, found: None });
-    while scan.i < scan.limit && scan.probe.as_ref().is_some_and(|p| p.found.is_none()) {
+    scan.probe = Some(Probe { cursor, tag_starts_here: chars.get(cursor) == Some(&'<'), found: None });
+    while scan.i < scan.limit && scan.probe.as_ref().is_some_and(|p| !p.settled()) {
         scan.step();
     }
-    scan.probe?.found
+    scan.probe?.found.map(|(_, target)| target)
 }
 
 fn complete<'a>(chars: &'a [char], cursor: usize, typed: char, flavor: Flavor, scan_to: impl FnOnce(usize) -> Scanner<'a>) -> Option<Completion> {
@@ -280,21 +281,47 @@ struct Scanner<'a> {
     probe: Option<Probe>,
 }
 
-/// The search of `matching_tag`: the cursor, and the start of the tag paired with the one it touches once seen.
+/// How strongly a tag claims a cursor (lower wins): the cursor is at its start (where a jump lands), inside it, or at its end.
+type Claim = u8;
+const CLAIM_START: Claim = 0;
+const CLAIM_INSIDE: Claim = 1;
+const CLAIM_END: Claim = 2;
+
+/// The search of `matching_tag`: the cursor, and the strongest claim on it seen so far with the start of the tag paired with the claiming tag.
 #[derive(Clone)]
 struct Probe {
     cursor: usize,
-    found: Option<usize>,
+    /// A `<` sits at the cursor, so a tag starting there may still close later and outrank a tag that ends there.
+    tag_starts_here: bool,
+    found: Option<(Claim, usize)>,
 }
 
 impl Probe {
-    /// An element was closed: if the cursor touches one of its two tags, the other one is the answer.
+    fn claim(&self, tag: &Range<usize>) -> Option<Claim> {
+        match self.cursor {
+            c if c == tag.start => Some(CLAIM_START),
+            c if c > tag.start && c < tag.end => Some(CLAIM_INSIDE),
+            c if c == tag.end => Some(CLAIM_END),
+            _ => None,
+        }
+    }
+
+    /// An element was closed: if the cursor touches one of its two tags, the other one is a candidate answer.
     fn pair(&mut self, open: &Range<usize>, close: &Range<usize>) {
-        let touches = |tag: &Range<usize>| tag.start <= self.cursor && self.cursor <= tag.end;
-        if touches(open) {
-            self.found = Some(close.start);
-        } else if touches(close) {
-            self.found = Some(open.start);
+        let candidates = [(self.claim(open), close.start), (self.claim(close), open.start)];
+        for (claim, target) in candidates {
+            if let Some(claim) = claim.filter(|&claim| self.found.is_none_or(|(best, _)| claim < best)) {
+                self.found = Some((claim, target));
+            }
+        }
+    }
+
+    /// Nothing later can outrank what was found: a tag at the cursor's start is the strongest claim, and only an end claim can be outranked.
+    fn settled(&self) -> bool {
+        match self.found {
+            None => false,
+            Some((CLAIM_END, _)) => !self.tag_starts_here,
+            Some((claim, _)) => claim <= CLAIM_INSIDE,
         }
     }
 }
@@ -989,8 +1016,42 @@ mod tests {
     fn nested_tags_of_one_name_pair_up_by_depth() {
         assert_eq!(html_jump("|<a><a></a></a>").as_deref(), Some("<a><a></a>|</a>"));
         assert_eq!(html_jump("<a>|<a></a></a>").as_deref(), Some("<a><a>|</a></a>"));
-        assert_eq!(html_jump("<a><a></a>|</a>").as_deref(), Some("<a>|<a></a></a>"));
+        assert_eq!(html_jump("<a><a></a>|</a>").as_deref(), Some("|<a><a></a></a>"), "the tag that starts at the cursor is the one it is on");
         assert_eq!(html_jump("<ul><li><b>x</b></li></u|l>").as_deref(), Some("|<ul><li><b>x</b></li></ul>"));
+    }
+
+    #[test]
+    fn a_jump_between_adjacent_tags_is_undone_by_the_next_jump() {
+        let text = "|<div><p>x</p></div>";
+        let there = html_jump(text).expect("a partner");
+        assert_eq!(there, "<div><p>x</p>|</div>");
+        assert_eq!(html_jump(&there).as_deref(), Some(text));
+        assert_eq!(html_jump("|<p>x</p></div>").as_deref(), Some("<p>x|</p></div>"));
+        assert_eq!(html_jump("<div><p>x</p>|</div>").as_deref(), Some("|<div><p>x</p></div>"));
+        assert_eq!(html_jump("<ul><li><a></a>|</li></ul>").as_deref(), Some("<ul>|<li><a></a></li></ul>"));
+    }
+
+    #[test]
+    fn an_empty_element_cycles_between_its_tags() {
+        assert_eq!(html_jump("<b>|</b>").as_deref(), Some("|<b></b>"));
+        assert_eq!(html_jump("|<b></b>").as_deref(), Some("<b>|</b>"));
+        assert_eq!(html_jump("<b></b>|").as_deref(), Some("|<b></b>"));
+    }
+
+    #[test]
+    fn self_closing_tags_next_to_a_pair_do_not_steal_the_cursor() {
+        assert_eq!(html_jump("<div><br>|</div>").as_deref(), Some("|<div><br></div>"));
+        assert_eq!(jump("<a><b/>|</a>", Flavor::Xml).as_deref(), Some("|<a><b/></a>"));
+        assert_eq!(jump("|<a/><b></b>", Flavor::Xml), None);
+        assert_eq!(jump("<a/>|<b></b>", Flavor::Xml).as_deref(), Some("<a/><b>|</b>"));
+    }
+
+    #[test]
+    fn nested_adjacent_tags_of_one_name_stay_reversible() {
+        let text = "|<a><a></a></a>";
+        let there = html_jump(text).expect("a partner");
+        assert_eq!(there, "<a><a></a>|</a>");
+        assert_eq!(html_jump(&there).as_deref(), Some(text));
     }
 
     #[test]
