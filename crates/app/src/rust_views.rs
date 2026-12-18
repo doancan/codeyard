@@ -69,7 +69,7 @@ fn list_node(node: &serde_json::Value, source: &str, depth: usize, out: &mut Str
 /// Deepest nesting of the memory layout listing; rust-analyzer's own tree is shallower, a hostile answer is cut here.
 const MAX_LAYOUT_DEPTH: usize = 64;
 
-/// rust-analyzer's recursive memory layout (a flat list of nodes that name their children by position) as an indented
+/// rust-analyzer's recursive memory layout (a flat list of nodes, camelCase as it sends them, that name their children by position) as an indented
 /// listing: `name: type`, then its size, alignment and offset in bytes. `None` when `answer` is not that shape or empty.
 pub fn memory_layout_listing(answer: &serde_json::Value) -> Option<String> {
     let nodes = answer["nodes"].as_array().filter(|n| !n.is_empty())?;
@@ -84,11 +84,11 @@ fn list_layout(nodes: &[serde_json::Value], index: usize, depth: usize, out: &mu
     }
     let Some(node) = nodes.get(index) else { return };
     let number = |key: &str| node[key].as_u64().unwrap_or(0);
-    let (name, type_name) = (node["item_name"].as_str().unwrap_or(""), node["typename"].as_str().unwrap_or(""));
+    let (name, type_name) = (node["itemName"].as_str().unwrap_or(""), node["typename"].as_str().unwrap_or(""));
     let facts = tf("{} bytes, alignment {}, offset {}", &[&number("size"), &number("alignment"), &number("offset")]);
     out.push_str(&format!("{}{name}: {type_name}  ({facts})\n", "  ".repeat(depth)));
     // Children always come after their parent: an answer that points backwards would loop.
-    let (start, len) = (node["children_start"].as_u64(), number("children_len") as usize);
+    let (start, len) = (node["childrenStart"].as_u64(), number("childrenLen") as usize);
     if let Some(start) = start.map(|s| s as usize).filter(|&s| s > index) {
         for child in start..start.saturating_add(len).min(nodes.len()) {
             list_layout(nodes, child, depth + 1, out);
@@ -176,9 +176,9 @@ mod tests {
     #[test]
     fn the_memory_layout_is_listed_as_a_tree_with_sizes() {
         let answer = serde_json::json!({ "nodes": [
-            { "item_name": "Point", "typename": "Point", "size": 8, "alignment": 4, "offset": 0, "parent_idx": -1, "children_start": 1, "children_len": 2 },
-            { "item_name": "x", "typename": "i32", "size": 4, "alignment": 4, "offset": 0, "parent_idx": 0, "children_start": -1, "children_len": 0 },
-            { "item_name": "ğ", "typename": "i32", "size": 4, "alignment": 4, "offset": 4, "parent_idx": 0, "children_start": -1, "children_len": 0 },
+            { "itemName": "Point", "typename": "Point", "size": 8, "alignment": 4, "offset": 0, "parentIdx": -1, "childrenStart": 1, "childrenLen": 2 },
+            { "itemName": "x", "typename": "i32", "size": 4, "alignment": 4, "offset": 0, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
+            { "itemName": "ğ", "typename": "i32", "size": 4, "alignment": 4, "offset": 4, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
         ] });
         assert_eq!(
             memory_layout_listing(&answer).unwrap(),
@@ -190,9 +190,9 @@ mod tests {
     fn a_memory_layout_that_is_empty_or_loops_is_not_followed_forever() {
         assert_eq!(memory_layout_listing(&serde_json::Value::Null), None);
         assert_eq!(memory_layout_listing(&serde_json::json!({ "nodes": [] })), None);
-        let looping = serde_json::json!({ "nodes": [{ "item_name": "a", "typename": "A", "children_start": 0, "children_len": 5 }] });
+        let looping = serde_json::json!({ "nodes": [{ "itemName": "a", "typename": "A", "childrenStart": 0, "childrenLen": 5 }] });
         assert_eq!(memory_layout_listing(&looping).unwrap(), "a: A  (0 bytes, alignment 0, offset 0)\n");
-        let past = serde_json::json!({ "nodes": [{ "item_name": "a", "typename": "A", "children_start": 7, "children_len": u64::MAX }] });
+        let past = serde_json::json!({ "nodes": [{ "itemName": "a", "typename": "A", "childrenStart": 7, "childrenLen": u64::MAX }] });
         assert_eq!(memory_layout_listing(&past).unwrap().lines().count(), 1);
     }
 

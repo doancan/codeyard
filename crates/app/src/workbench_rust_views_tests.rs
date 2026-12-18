@@ -132,9 +132,9 @@ fn the_item_tree_opens_as_a_page(cx: &mut TestAppContext) {
 fn the_memory_layout_is_shown_as_a_tree(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let nodes = json!({ "nodes": [
-        { "item_name": "Pair", "typename": "Pair", "size": 8, "alignment": 4, "offset": 0, "parent_idx": -1, "children_start": 1, "children_len": 2 },
-        { "item_name": "a", "typename": "u32", "size": 4, "alignment": 4, "offset": 0, "parent_idx": 0, "children_start": -1, "children_len": 0 },
-        { "item_name": "b", "typename": "u32", "size": 4, "alignment": 4, "offset": 4, "parent_idx": 0, "children_start": -1, "children_len": 0 },
+        { "itemName": "Pair", "typename": "Pair", "size": 8, "alignment": 4, "offset": 0, "parentIdx": -1, "childrenStart": 1, "childrenLen": 2 },
+        { "itemName": "a", "typename": "u32", "size": 4, "alignment": 4, "offset": 0, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
+        { "itemName": "b", "typename": "u32", "size": 4, "alignment": 4, "offset": 4, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
     ] });
     let Some(mut f) = fixture(cx, "layout", json!({ "responses": { "rust-analyzer/viewRecursiveMemoryLayout": { "result": nodes } } }), json!({})) else {
         return;
