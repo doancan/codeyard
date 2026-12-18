@@ -358,7 +358,7 @@ pub struct Job {
     pub scope: Vec<(String, String)>,
 }
 
-fn scope_of<'a>(files: impl IntoIterator<Item = &'a TestFile>) -> Vec<(String, String)> {
+pub fn scope_of<'a>(files: impl IntoIterator<Item = &'a TestFile>) -> Vec<(String, String)> {
     files.into_iter().flat_map(|f| f.tests.iter().map(|t| (f.rel.clone(), t.id.clone()))).collect()
 }
 

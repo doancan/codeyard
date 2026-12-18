@@ -29,6 +29,10 @@ pub(super) struct TestingState {
     /// Folder the files were found in.
     pub(super) root: Option<String>,
     js_runner: Option<&'static str>,
+    /// Cargo manifests of the folder (relative paths), for the crate of a saved file.
+    pub(super) manifests: HashSet<String>,
+    /// Running the tests of saved files (workbench_test_continuous.rs).
+    pub(super) continuous: super::continuous_glue::ContinuousState,
     /// Files shown open (they start closed; a run opens the ones with failures).
     pub(super) expanded: HashSet<String>,
     pub(super) only_failed: bool,
@@ -67,32 +71,52 @@ fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
     }
 }
 
-/// Reads the candidate files and keeps those with tests.
-fn discover(host: &Arc<dyn Host>, root: &str) -> Result<(Vec<TestFile>, Option<&'static str>), String> {
-    let list = host.list_files(root, LIST_LIMIT).map_err(|e| e.to_string())?;
-    let read = |rel: &str| host.read(&ui::join(root, rel)).ok().map(|(d, _)| d);
-    let package_json = read("package.json").map(|d| String::from_utf8_lossy(&d).into_owned());
-    let pj = package_json.as_deref();
-    let manifests = list.paths.iter().filter(|p| p.as_str() == "Cargo.toml" || p.ends_with("/Cargo.toml")).cloned().collect();
-    let mut files = Vec::new();
-    for rel in list.paths.iter().filter(|r| testexp::is_candidate(r)).take(MAX_FILES) {
-        let (Some(kind), Some(data)) = (testexp::kind_of(rel), read(rel)) else { continue };
-        if data.len() > MAX_FILE_BYTES {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&data);
-        let context = crate::cargo_project::context_from_files(rel, &manifests);
-        let tests: Vec<TestItem> = crate::testrun::cases_in_crate(rel, &text, pj, context.as_ref())
-            .into_iter()
-            .map(|c| TestItem { name: c.name, id: c.run.id, line: c.line, command: c.run.command })
-            .collect();
-        if tests.is_empty() {
-            continue;
-        }
-        let command = crate::testrun::plan_in_crate(rel, &text, 0, true, pj, context.as_ref()).map(|r| r.command);
-        files.push(TestFile { rel: rel.clone(), kind, tests, command });
+/// What a search for tests found: the files with tests, the JavaScript runner and the Cargo manifests (relative paths).
+pub(super) struct Found {
+    pub(super) files: Vec<TestFile>,
+    pub(super) js_runner: Option<&'static str>,
+    pub(super) manifests: HashSet<String>,
+}
+
+fn read_text(host: &dyn Host, root: &str, rel: &str) -> Option<String> {
+    let (data, _) = host.read(&ui::join(root, rel)).ok()?;
+    (data.len() <= MAX_FILE_BYTES).then(|| String::from_utf8_lossy(&data).into_owned())
+}
+
+/// The tests of one candidate file (`None` when it has none or cannot be read).
+pub(super) fn read_test_file(host: &dyn Host, root: &str, rel: &str, package_json: Option<&str>, manifests: &HashSet<String>) -> Option<TestFile> {
+    let kind = testexp::kind_of(rel)?;
+    let text = read_text(host, root, rel)?;
+    let context = crate::cargo_project::context_from_files(rel, manifests);
+    let tests: Vec<TestItem> = crate::testrun::cases_in_crate(rel, &text, package_json, context.as_ref())
+        .into_iter()
+        .map(|c| TestItem { name: c.name, id: c.run.id, line: c.line, command: c.run.command })
+        .collect();
+    if tests.is_empty() {
+        return None;
     }
-    Ok((files, crate::testrun::js_runner(pj)))
+    let command = crate::testrun::plan_in_crate(rel, &text, 0, true, package_json, context.as_ref()).map(|r| r.command);
+    Some(TestFile { rel: rel.to_string(), kind, tests, command })
+}
+
+pub(super) fn read_package_json(host: &dyn Host, root: &str) -> Option<String> {
+    read_text(host, root, "package.json")
+}
+
+/// Reads the candidate files and keeps those with tests.
+fn discover(host: &Arc<dyn Host>, root: &str) -> Result<Found, String> {
+    let list = host.list_files(root, LIST_LIMIT).map_err(|e| e.to_string())?;
+    let package_json = read_package_json(host.as_ref(), root);
+    let pj = package_json.as_deref();
+    let manifests: HashSet<String> = list.paths.iter().filter(|p| p.as_str() == "Cargo.toml" || p.ends_with("/Cargo.toml")).cloned().collect();
+    let files = list
+        .paths
+        .iter()
+        .filter(|r| testexp::is_candidate(r))
+        .take(MAX_FILES)
+        .filter_map(|rel| read_test_file(host.as_ref(), root, rel, pj, &manifests))
+        .collect();
+    Ok(Found { files, js_runner: crate::testrun::js_runner(pj), manifests })
 }
 
 fn outcome_icon(outcome: Outcome, p: &Palette) -> (&'static str, u32) {
@@ -152,12 +176,13 @@ impl Workbench {
                 }
                 let t = &mut this.jobs.tests;
                 match found {
-                    Ok((files, js)) => {
+                    Ok(found) => {
                         // Results of tests that are gone are dropped.
-                        let ids: HashSet<(String, String)> = files.iter().flat_map(|f| f.tests.iter().map(|x| (f.rel.clone(), x.id.clone()))).collect();
+                        let ids: HashSet<(String, String)> = found.files.iter().flat_map(|f| f.tests.iter().map(|x| (f.rel.clone(), x.id.clone()))).collect();
                         t.results.retain(|k, _| ids.contains(k));
-                        t.files = files;
-                        t.js_runner = js;
+                        t.files = found.files;
+                        t.js_runner = found.js_runner;
+                        t.manifests = found.manifests;
                         t.root = Some(root);
                     }
                     Err(e) => this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Could not look for tests: {}", &[&e]).into())),
@@ -207,7 +232,7 @@ impl Workbench {
         self.require_trust_for(Some(root.clone()), window, cx, move |this, window, cx| this.run_test_jobs_trusted(jobs, root, window, cx));
     }
 
-    fn run_test_jobs_trusted(&mut self, jobs: Vec<Job>, root: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_test_jobs_trusted(&mut self, jobs: Vec<Job>, root: String, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_tests(cx);
         let out = self.test_output(window, cx);
         let host = self.remote.host.clone();

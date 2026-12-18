@@ -32,6 +32,7 @@ mod container_engine;
 mod container_history;
 mod container_logs;
 mod container_monitor;
+mod continuous_run;
 mod coverage;
 mod crash;
 mod dap;

@@ -49,6 +49,7 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &StopTests, _, cx| this.stop_tests(cx)))
             .on_action(cx.listener(|this, _: &DebugTestAtCursor, w, cx| this.debug_test_at_cursor(w, cx)))
             .on_action(cx.listener(Self::toggle_coverage))
+            .on_action(cx.listener(Self::toggle_continuous_run))
             .on_action(cx.listener(|this, _: &MoveViewToSecondarySideBar, _, cx| this.move_view_to_secondary(cx)))
             .on_action(cx.listener(|this, _: &MoveViewToPrimarySideBar, _, cx| this.move_view_to_primary(cx)))
             .on_action(cx.listener(|this, _: &ToggleSecondarySideBar, _, cx| this.toggle_secondary(cx)))

@@ -327,6 +327,7 @@ impl Workbench {
             })
             .children(self.rust_status_item(p, width, cx))
             .children(self.rust_features_item(p, width, cx))
+            .children(self.continuous_status_item(p, cx))
             .child(
                 div()
                     .debug_selector(|| "status-notice-area".into())

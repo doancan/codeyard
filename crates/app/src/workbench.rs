@@ -301,6 +301,8 @@ pub use toggles_glue::{
 #[path = "workbench_trust.rs"]
 mod trust_glue;
 pub use trust_glue::{ManageWorkspaceTrust, TrustDialogConfirm, TrustDialogDismiss, TrustDialogNext, TrustDialogPrev};
+#[path = "workbench_test_continuous.rs"]
+mod continuous_glue;
 #[cfg(test)]
 #[path = "workbench_testing.rs"]
 mod testing_glue;
@@ -2441,6 +2443,7 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 this.save_failure_resolved(ed, cx);
                 this.refresh_git(200, cx);
                 this.coverage_file_saved(ed, cx);
+                this.continuous_file_saved(ed, window, cx);
                 this.record_history(ed, window, cx);
             }
             EditorEvent::Overwrote(text) => return this.keep_overwritten(ed, text, cx),
