@@ -670,15 +670,15 @@ mod tests {
 
         /// A connection that has sent its `Hello` for `session`.
         fn open(&self, session: &str) -> SocketClient {
-            let mut stream = None;
-            for _ in 0..100 {
+            // Readiness poll: on a loaded machine the listener can come up late, as in the other helpers.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
                 if let Ok(s) = std::os::unix::net::UnixStream::connect(&self.sock) {
-                    stream = Some(s);
-                    break;
+                    break s;
                 }
+                assert!(Instant::now() < deadline, "daemon must listen");
                 std::thread::sleep(Duration::from_millis(20));
-            }
-            let mut stream = stream.expect("daemon must listen");
+            };
             let hello = Request::Hello { client_version: proto::VERSION, session: Some(session.into()) };
             proto::write_frame(&mut stream, &Frame { id: 1, body: hello }).unwrap();
             let reader = BufReader::new(stream.try_clone().unwrap());
