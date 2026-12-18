@@ -669,7 +669,7 @@ mod tests {
         }
 
         /// A connection that has sent its `Hello` for `session`.
-        fn open(&self, session: &str) -> std::os::unix::net::UnixStream {
+        fn open(&self, session: &str) -> SocketClient {
             let mut stream = None;
             for _ in 0..100 {
                 if let Ok(s) = std::os::unix::net::UnixStream::connect(&self.sock) {
@@ -681,7 +681,8 @@ mod tests {
             let mut stream = stream.expect("daemon must listen");
             let hello = Request::Hello { client_version: proto::VERSION, session: Some(session.into()) };
             proto::write_frame(&mut stream, &Frame { id: 1, body: hello }).unwrap();
-            stream
+            let reader = BufReader::new(stream.try_clone().unwrap());
+            SocketClient { stream, reader }
         }
 
         fn has_live(&self, session: &str) -> bool {
@@ -700,45 +701,64 @@ mod tests {
         }
     }
 
-    /// The `Hello` answered within `limit`, or `None`: read on a thread, so a session that never answers fails the test
-    /// instead of hanging it.
+    /// Terminal output that shows the flood of [`SocketClient::flood_and_stop_reading`] is running.
     #[cfg(unix)]
-    fn hello_within(stream: &std::os::unix::net::UnixStream, limit: Duration) -> Option<proto::HostInfo> {
-        let mut r = BufReader::new(stream.try_clone().unwrap());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(proto::read_frame::<Response>(&mut r).ok().flatten().map(|f| f.body));
-        });
-        match rx.recv_timeout(limit) {
-            Ok(Some(Response::Hello(info))) => Some(info),
-            _ => None,
-        }
+    const FLOODING: &[u8] = b"flood\r\nflood";
+
+    /// A test client's connection. Everything it gets is read through `reader`, its only reader: a second one would miss
+    /// what the first had read ahead, and on a resume the session's backlog follows its `Hello` at once.
+    #[cfg(unix)]
+    struct SocketClient {
+        stream: std::os::unix::net::UnixStream,
+        reader: BufReader<std::os::unix::net::UnixStream>,
     }
 
-    /// Opens a terminal on `stream`'s session that prints a bounded flood, and stops reading: the socket buffers fill and
-    /// the daemon's write blocks. `keep_for` is sent first when given.
     #[cfg(unix)]
-    fn flood_and_stop_reading(stream: &mut std::os::unix::net::UnixStream, keep_for: Option<u64>) {
-        if let Some(secs) = keep_for {
-            proto::write_frame(stream, &Frame { id: 0, body: Request::KeepFor { secs } }).unwrap();
-        }
-        proto::write_frame(stream, &Frame { id: 2, body: Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) } }).unwrap();
-        let mut r = BufReader::new(stream.try_clone().unwrap());
-        let pty = loop {
-            if let Response::PtySpawned { pty } = proto::read_frame::<Response>(&mut r).unwrap().unwrap().body {
-                break pty;
+    impl SocketClient {
+        /// The `Hello` answered within `limit`, or `None`: a session that never answers fails the test instead of hanging it.
+        fn hello_within(&mut self, limit: Duration) -> Option<proto::HostInfo> {
+            self.stream.set_read_timeout(Some(limit)).unwrap();
+            let hello = proto::read_frame::<Response>(&mut self.reader);
+            self.stream.set_read_timeout(None).unwrap();
+            match hello {
+                Ok(Some(Frame { body: Response::Hello(info), .. })) => Some(info),
+                _ => None,
             }
-        };
-        let flood = b"yes flood | head -c 2000000\n".to_vec();
-        proto::write_frame(stream, &Frame { id: 0, body: Request::PtyInput { pty, data: flood } }).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-    }
+        }
 
-    /// Reads and drops everything `stream` gets, so its writes never stall.
-    #[cfg(unix)]
-    fn drain(stream: &std::os::unix::net::UnixStream) {
-        let mut r = BufReader::new(stream.try_clone().unwrap());
-        std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Response>(&mut r) {});
+        /// Opens a terminal on the session that prints a bounded flood, and stops reading once the flood has begun: the
+        /// socket buffers fill and the daemon's write blocks. `keep_for` is sent first when given.
+        fn flood_and_stop_reading(&mut self, keep_for: Option<u64>) {
+            if let Some(secs) = keep_for {
+                proto::write_frame(&mut self.stream, &Frame { id: 0, body: Request::KeepFor { secs } }).unwrap();
+            }
+            let spawn = Request::PtySpawn { cols: 80, rows: 24, cwd: None, shell: Some("/bin/sh".into()) };
+            proto::write_frame(&mut self.stream, &Frame { id: 2, body: spawn }).unwrap();
+            let pty = loop {
+                if let Response::PtySpawned { pty } = proto::read_frame::<Response>(&mut self.reader).unwrap().unwrap().body {
+                    break pty;
+                }
+            };
+            let flood = b"yes flood | head -c 2000000\n".to_vec();
+            proto::write_frame(&mut self.stream, &Frame { id: 0, body: Request::PtyInput { pty, data: flood } }).unwrap();
+            // The prompt and the echoed command come first; two lines of output mean `yes` is running, however slowly the
+            // shell started.
+            let mut output = Vec::new();
+            while !output.windows(FLOODING.len()).any(|part| part == FLOODING) {
+                if let Response::PtyOutput { data, .. } = proto::read_frame::<Response>(&mut self.reader).unwrap().unwrap().body {
+                    output.extend(data);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+
+        /// Reads and drops everything the connection gets from now on, so the daemon's writes to it never stall; the
+        /// stream is left for writing.
+        fn drain(self) -> std::os::unix::net::UnixStream {
+            let mut reader = self.reader;
+            std::thread::spawn(move || while let Ok(Some(_)) = proto::read_frame::<Response>(&mut reader) {});
+            self.stream
+        }
     }
 
     /// Closes the session on purpose: its terminal ends now.
@@ -755,16 +775,15 @@ mod tests {
     fn a_connection_that_stopped_reading_does_not_hold_its_session() {
         let daemon = StallDaemon::start("stall", Duration::from_millis(500));
         let mut stuck = daemon.open("stuck");
-        assert!(hello_within(&stuck, Duration::from_secs(5)).is_some());
-        flood_and_stop_reading(&mut stuck, None);
+        assert!(stuck.hello_within(Duration::from_secs(5)).is_some());
+        stuck.flood_and_stop_reading(None);
 
-        let other = daemon.open("other");
-        assert!(hello_within(&other, Duration::from_secs(5)).is_some(), "another session is answered");
+        let mut other = daemon.open("other");
+        assert!(other.hello_within(Duration::from_secs(5)).is_some(), "another session is answered");
         let mut again = daemon.open("stuck");
-        let info = hello_within(&again, Duration::from_secs(5)).expect("the stuck session is answered to its next connection");
+        let info = again.hello_within(Duration::from_secs(5)).expect("the stuck session is answered to its next connection");
         assert!(info.resumed, "and resumed, its terminal kept");
-        drain(&again);
-        bye(&mut again);
+        bye(&mut again.drain());
     }
 
     /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
@@ -784,19 +803,23 @@ mod tests {
             for round in 0..4 {
                 let daemon = StallDaemon::start("stall-resume", STALL);
                 let mut old = daemon.open("s");
-                assert!(hello_within(&old, Duration::from_secs(5)).is_some());
-                flood_and_stop_reading(&mut old, keep_for);
+                assert!(old.hello_within(Duration::from_secs(5)).is_some());
+                old.flood_and_stop_reading(keep_for);
                 let mut new = daemon.open("s");
-                let info = hello_within(&new, Duration::from_secs(5)).expect("the new connection is answered");
+                let info = new.hello_within(Duration::from_secs(5)).expect("the new connection is answered");
                 if !info.resumed {
                     assert_eq!(keep_for, Some(0), "round {round}: a kept session is resumed");
-                    bye(&mut new);
+                    bye(&mut new.stream);
                     continue;
                 }
                 resumed_rounds += 1;
-                drain(&new);
-                // The old connection has seen its end by now.
-                std::thread::sleep(STALL + Duration::from_millis(500));
+                let mut new = new.drain();
+                // The old connection ends once its write gives up.
+                let deadline = Instant::now() + STALL + Duration::from_secs(10);
+                while !daemon.sessions_have("s", |e| e.connections == 1) {
+                    assert!(Instant::now() < deadline, "keep_for {keep_for:?}, round {round}: the old connection ends, the new one stays");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 daemon.reg.reap(Duration::ZERO);
                 assert!(daemon.has_live("s"), "keep_for {keep_for:?}, round {round}: the session lives on with its new connection");
                 assert!(daemon.sessions_have("s", |e| e.detached_since.is_none()), "keep_for {keep_for:?}, round {round}: not detached");
