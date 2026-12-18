@@ -1319,7 +1319,7 @@ impl ScmPanel {
         }
         let p = *palette(cx);
         let open = self.sections.is_open("stashes", false);
-        let header = sections::header("scm-stash-header", crate::i18n::t("Stashes"), Some(self.stashes.len()), open, &p)
+        let header = sections::header("scm-stash-header", crate::i18n::t("Stashes"), Some(self.stashes.len()), open, sections::Top::Rule, &p)
             .relative()
             .child(crate::a11y_controls::control(
                 crate::a11y_controls::Control::button(

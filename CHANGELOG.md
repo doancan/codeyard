@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Sidebar sections (Explorer, Source Control, Run and Debug) are divided by one 1 px line again; a folded section's header
+  showed its 2 px focus edge as a thick line below and beside it.
+
 ## [0.21.0] - 2026-12-18
 
 ### Added

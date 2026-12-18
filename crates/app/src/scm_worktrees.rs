@@ -250,7 +250,7 @@ impl ScmPanel {
         let p = *palette(cx);
         let open = self.sections.is_open("worktrees", true);
         let probe = |part: HistoryFrame| crate::painted::probe(&self.a11y_frames, AccessFrame::History(part));
-        let header = crate::sections::header("scm-worktree-header", t("Worktrees"), Some(self.worktrees.entries.len()), open, &p)
+        let header = crate::sections::header("scm-worktree-header", t("Worktrees"), Some(self.worktrees.entries.len()), open, crate::sections::Top::Rule, &p)
             .relative()
             .child(probe(HistoryFrame::Header("worktrees")))
             .debug_selector(|| "scm-worktree-header".into())
