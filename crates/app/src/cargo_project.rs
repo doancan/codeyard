@@ -208,13 +208,63 @@ pub fn explain_failure(text: &str) -> String {
     }
 }
 
-pub fn discover(host: &dyn Host, root: &str) -> Result<Vec<CargoTarget>, String> {
+/// `cargo metadata` of the workspace at `root` as text: members only, no dependency resolution, no network. Targets and
+/// features are read from it (`discover`, `parse_features`).
+pub fn read_metadata(host: &dyn Host, root: &str) -> Result<String, String> {
     let output =
         host.exec("cargo", &["metadata", "--no-deps", "--format-version=1", "--offline"], Some(root), None).map_err(|e| explain_failure(&e.to_string()))?;
     if !output.ok() {
         return Err(explain_failure(&format!("{}{}", output.stdout_str(), output.stderr_str())));
     }
-    parse_metadata(&output.stdout_str())
+    Ok(output.stdout_str())
+}
+
+pub fn discover(host: &dyn Host, root: &str) -> Result<Vec<CargoTarget>, String> {
+    parse_metadata(&read_metadata(host, root)?)
+}
+
+/// One Cargo feature of a package and what turning it on enables (other features, `dep:` entries, optional dependencies).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Feature {
+    pub name: String,
+    pub enables: Vec<String>,
+}
+
+/// The features a workspace member declares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageFeatures {
+    pub name: String,
+    pub manifest: String,
+    /// What `default` enables (empty: the package declares no default features).
+    pub default: Vec<String>,
+    /// Every feature but `default`, by name.
+    pub features: Vec<Feature>,
+}
+
+/// The features of each workspace member in `cargo metadata` output.
+pub fn parse_features(text: &str) -> Result<Vec<PackageFeatures>, String> {
+    let metadata: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let members = metadata["workspace_members"].as_array().ok_or_else(|| crate::i18n::t("Cargo metadata has no workspace members").to_string())?;
+    let packages = metadata["packages"].as_array().ok_or_else(|| crate::i18n::t("Cargo metadata has no packages").to_string())?;
+    let names =
+        |list: &Value| -> Vec<String> { list.as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default() };
+    let mut out = Vec::new();
+    for package in packages.iter().filter(|package| members.contains(&package["id"])) {
+        let name = package["name"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| crate::i18n::t("Cargo package has no name").to_string())?;
+        let manifest =
+            package["manifest_path"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| crate::i18n::t("Cargo package has no manifest path").to_string())?;
+        let declared = package["features"].as_object();
+        let default = declared.and_then(|f| f.get("default")).map(names).unwrap_or_default();
+        let mut features: Vec<Feature> = declared
+            .into_iter()
+            .flatten()
+            .filter(|(feature, _)| *feature != "default")
+            .map(|(feature, enables)| Feature { name: feature.clone(), enables: names(enables) })
+            .collect();
+        features.sort_by(|a, b| a.name.cmp(&b.name));
+        out.push(PackageFeatures { name: name.into(), manifest: manifest.into(), default, features });
+    }
+    Ok(out)
 }
 
 pub fn parse_metadata(text: &str) -> Result<Vec<CargoTarget>, String> {

@@ -455,6 +455,7 @@ impl Workbench {
             Command::action("Cargo: Check Dependency Updates", rust_glue::cargo::CheckDependencyUpdates),
             Command::action("Rust: Run Runnable at Cursor", rust_glue::RustRunRunnable),
             Command::action("Rust: Select Target…", rust_glue::RustSelectTarget),
+            Command::action("Rust: Select Features…", rust_glue::RustSelectFeatures),
             Command::action("Rust: Explain Error at Cursor", rust_glue::RustExplainError),
             Command::action("Rust: Open Documentation", rust_glue::RustOpenDocs),
             Command::action("Rust: View HIR", rust_glue::RustViewHir),

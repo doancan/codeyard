@@ -321,6 +321,7 @@ impl Workbench {
             .on_action(cx.listener(Self::cargo_check_updates))
             .on_action(cx.listener(Self::rust_run_runnable))
             .on_action(cx.listener(Self::rust_select_target))
+            .on_action(cx.listener(Self::rust_select_features))
             .on_action(cx.listener(Self::rust_explain_error))
             .on_action(cx.listener(Self::rust_open_docs))
             .on_action(cx.listener(Self::rust_view_hir))
