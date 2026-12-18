@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-18
+
+### Added
+
+- Terminal: Run Recent Command… and Go to Recent Directory… list the commands and folders of the workspace's terminals;
+  a pick is typed at the prompt, never run. Kept per workspace for the next start (`terminal.history.persist`).
+- Terminal quick fixes: a light bulb on a failed command offers the usual way out (`git push` without an upstream, a
+  port in use, a mistyped command, npm and cargo suggestions), typed at the prompt for you to run
+  (Terminal: Show Quick Fixes, ⌘. / Ctrl+., `terminal.quickFixes.enabled`).
+- Markdown: Enter in a list item continues the list (bullets, numbers, task boxes; an empty item ends it), and pasting a URL
+  over selected text makes it a link. `markdown.editor.listContinuation` and `markdown.editor.pasteUrlAsLink` turn them off.
+- Editor: Go to Matching Tag jumps between an opening and a closing tag in HTML, XML, SVG, JSX, TSX, Vue and Svelte files.
+- Editor: Open Definition to the Side (`editor.openDefinitionToSide`) opens the definition in the group to the right.
+- Rust: Select Features… picks the Cargo features to build with from the package's own list and writes `rust.features` and
+  `rust.noDefaultFeatures`; the status bar shows how many are on.
+- Rust: Find Related Tests, View Memory Layout and View Item Tree show more of what rust-analyzer knows.
+- Cargo: Show Why a Dependency Is Here (`cargo tree -i`) and Show Duplicate Dependencies (`cargo tree -d`), from the palette
+  and Quick Fix in `Cargo.toml`.
+- Tasks: a Cargo workspace lists `cargo run` for every member binary and example, plus bench, doc, `fmt --check` and
+  `clippy --fix`, built with your `rust.*` settings.
+- Test: Toggle Coverage shows the coverage of existing LCOV and Go reports (`testing.coverageFiles`) in the editor gutter
+  and the Testing view; Test: Toggle Continuous Run runs a saved file's tests.
+
+### Changed
+
+- Keyboard focus rings show only when you use the keyboard and no longer shift the layout; hover and pressed fills keep
+  their text readable in every theme; the update dialog follows the theme's accent colour; About names the platform readably.
+
 ## [0.20.1] - 2026-12-18
 
 ### Fixed
@@ -2579,6 +2607,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.21.0]: https://github.com/doancan/codeyard/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/doancan/codeyard/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/doancan/codeyard/compare/v0.19.0...v0.19.1

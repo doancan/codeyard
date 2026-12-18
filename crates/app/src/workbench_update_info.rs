@@ -10,7 +10,7 @@ use crate::update_install::InstallKind;
 pub(super) fn about_rows(remote: Option<(String, u32)>) -> Vec<(SharedString, SharedString)> {
     let mut rows = vec![
         (t("Version").into(), env!("CARGO_PKG_VERSION").into()),
-        (t("Platform").into(), format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH).into()),
+        (t("Platform").into(), platform_label(std::env::consts::OS, std::env::consts::ARCH).into()),
         (t("Client protocol").into(), proto::VERSION.to_string().into()),
     ];
     if let Some((host, protocol)) = remote {
@@ -18,6 +18,24 @@ pub(super) fn about_rows(remote: Option<(String, u32)>) -> Vec<(SharedString, Sh
         rows.push((t("Remote agent protocol").into(), protocol.to_string().into()));
     }
     rows
+}
+
+/// The platform the way people name it ("macOS · Apple silicon"), from `std::env::consts`; a name this does not know is shown as it is.
+fn platform_label(os: &str, arch: &str) -> String {
+    let os_name = match os {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    };
+    let chip = match (os, arch) {
+        ("macos", "aarch64") => "Apple silicon",
+        ("macos", "x86_64") => "Intel",
+        (_, "x86_64") => "x64",
+        (_, "aarch64") => "ARM64",
+        (_, other) => other,
+    };
+    format!("{os_name} · {chip}")
 }
 
 pub(super) fn progress_fraction(p: &Progress) -> Option<f32> {
@@ -108,6 +126,15 @@ mod tests {
         assert!(has("Client protocol", &proto::VERSION.to_string()));
         assert!(has("Remote connection", "ssh://example") && has("Remote agent protocol", "37"));
         assert!(!about_rows(None).iter().any(|(label, _)| label.starts_with("Remote")));
+    }
+
+    #[test]
+    fn the_platform_reads_like_a_name_not_like_a_target_triple() {
+        assert_eq!(platform_label("macos", "aarch64"), "macOS · Apple silicon");
+        assert_eq!(platform_label("macos", "x86_64"), "macOS · Intel");
+        assert_eq!(platform_label("windows", "aarch64"), "Windows · ARM64");
+        assert_eq!(platform_label("linux", "x86_64"), "Linux · x64");
+        assert_eq!(platform_label("freebsd", "riscv64"), "freebsd · riscv64", "an unknown platform stays as it is");
     }
 
     #[test]

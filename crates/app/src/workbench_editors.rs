@@ -357,6 +357,7 @@ impl Workbench {
         let host = self.remote.host.clone();
         self.roots.primary.update(cx, |t, cx| t.set_root(host.clone(), None, cx));
         self.search.update(cx, |s, cx| s.set_context(host, None, cx));
+        self.coverage_root_changed(cx);
         self.reload_recent(cx);
     }
 

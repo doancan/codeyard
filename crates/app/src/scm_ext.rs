@@ -242,7 +242,7 @@ impl ScmPanel {
                             .text_color(c(p.on_accent))
                             .cursor_pointer()
                             .when(!can, |d| d.opacity(0.5))
-                            .hover(|d| d.opacity(0.9))
+                            .hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent))))
                             .child(action_icon(accept.icon.as_deref().unwrap_or("check"), p.on_accent))
                             .child(accept.title.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.ext_accept(&r, cx))),

@@ -45,6 +45,8 @@ pub(super) struct TaskState {
     pub(super) scan_pending: bool,
     /// The Testing view: tests found, their results and the running test command.
     pub(super) tests: super::tests_glue::TestingState,
+    /// Test coverage from the project's reports (see workbench_coverage.rs).
+    pub(super) coverage: super::coverage_glue::CoverageState,
     /// A run waiting for answers to its inputs, and a counter of questions asked (a dismissed one cancels the run).
     pub(super) pending: Option<super::task_run_glue::PendingRun>,
     pub(super) asking: u64,
@@ -295,6 +297,10 @@ pub(super) struct PersistState {
     pub(super) keeping_terminals: bool,
     /// The SSH session id this window resumed, so no other window of the app takes it.
     pub(super) remote_claim: Option<super::term_daemon_glue::Claim>,
+    /// The terminals' recent commands and folders, and what quick fixes need (workbench_term_history.rs).
+    pub(super) term_history: super::term_history_glue::TermHistoryState,
+    /// What the terminals' quick fixes need: the host's program names (workbench_term_fixes.rs).
+    pub(super) term_fixes: super::term_fixes_glue::TermFixesState,
 }
 
 /// Connection: host machine, SSH details and pending questions (see workbench_folder.rs).

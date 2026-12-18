@@ -627,7 +627,7 @@ impl TextField {
                     .items_center()
                     .rounded(px(theme::radius::SM))
                     .when(selected, |d| d.bg(c(crate::ui::focused_selection(p))))
-                    .hover(|s| s.bg(c(p.surface_hover)))
+                    .when(!selected, |d| d.hover(|s| s.bg(c(p.surface_hover))))
                     .child(div().min_w_0().truncate().child(option_label))
                     .on_mouse_down(
                         gpui::MouseButton::Left,

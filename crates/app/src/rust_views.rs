@@ -66,6 +66,36 @@ fn list_node(node: &serde_json::Value, source: &str, depth: usize, out: &mut Str
     }
 }
 
+/// Deepest nesting of the memory layout listing; rust-analyzer's own tree is shallower, a hostile answer is cut here.
+const MAX_LAYOUT_DEPTH: usize = 64;
+
+/// rust-analyzer's recursive memory layout (a flat list of nodes, camelCase as it sends them, that name their children by position) as an indented
+/// listing: `name: type`, then its size, alignment and offset in bytes. `None` when `answer` is not that shape or empty.
+pub fn memory_layout_listing(answer: &serde_json::Value) -> Option<String> {
+    let nodes = answer["nodes"].as_array().filter(|n| !n.is_empty())?;
+    let mut out = String::new();
+    list_layout(nodes, 0, 0, &mut out);
+    Some(out)
+}
+
+fn list_layout(nodes: &[serde_json::Value], index: usize, depth: usize, out: &mut String) {
+    if depth > MAX_LAYOUT_DEPTH || out.len() > MAX_VIEW_CHARS * 4 {
+        return;
+    }
+    let Some(node) = nodes.get(index) else { return };
+    let number = |key: &str| node[key].as_u64().unwrap_or(0);
+    let (name, type_name) = (node["itemName"].as_str().unwrap_or(""), node["typename"].as_str().unwrap_or(""));
+    let facts = tf("{} bytes, alignment {}, offset {}", &[&number("size"), &number("alignment"), &number("offset")]);
+    out.push_str(&format!("{}{name}: {type_name}  ({facts})\n", "  ".repeat(depth)));
+    // Children always come after their parent: an answer that points backwards would loop.
+    let (start, len) = (node["childrenStart"].as_u64(), number("childrenLen") as usize);
+    if let Some(start) = start.map(|s| s as usize).filter(|&s| s > index) {
+        for child in start..start.saturating_add(len).min(nodes.len()) {
+            list_layout(nodes, child, depth + 1, out);
+        }
+    }
+}
+
 /// The scratch file name for a view: `HIR of lib.rs.md`; the file name keeps a path out of it.
 pub fn view_file_name(what: &str, file: &str) -> String {
     let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
@@ -141,6 +171,29 @@ mod tests {
         assert_eq!(syntax_tree_listing(&nested(30), "").unwrap().lines().count(), 30);
         // JSON nested beyond the parser's limit is refused instead of overflowing the stack.
         assert_eq!(syntax_tree_listing(&nested(100_000), ""), None);
+    }
+
+    #[test]
+    fn the_memory_layout_is_listed_as_a_tree_with_sizes() {
+        let answer = serde_json::json!({ "nodes": [
+            { "itemName": "Point", "typename": "Point", "size": 8, "alignment": 4, "offset": 0, "parentIdx": -1, "childrenStart": 1, "childrenLen": 2 },
+            { "itemName": "x", "typename": "i32", "size": 4, "alignment": 4, "offset": 0, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
+            { "itemName": "ğ", "typename": "i32", "size": 4, "alignment": 4, "offset": 4, "parentIdx": 0, "childrenStart": -1, "childrenLen": 0 },
+        ] });
+        assert_eq!(
+            memory_layout_listing(&answer).unwrap(),
+            "Point: Point  (8 bytes, alignment 4, offset 0)\n  x: i32  (4 bytes, alignment 4, offset 0)\n  ğ: i32  (4 bytes, alignment 4, offset 4)\n"
+        );
+    }
+
+    #[test]
+    fn a_memory_layout_that_is_empty_or_loops_is_not_followed_forever() {
+        assert_eq!(memory_layout_listing(&serde_json::Value::Null), None);
+        assert_eq!(memory_layout_listing(&serde_json::json!({ "nodes": [] })), None);
+        let looping = serde_json::json!({ "nodes": [{ "itemName": "a", "typename": "A", "childrenStart": 0, "childrenLen": 5 }] });
+        assert_eq!(memory_layout_listing(&looping).unwrap(), "a: A  (0 bytes, alignment 0, offset 0)\n");
+        let past = serde_json::json!({ "nodes": [{ "itemName": "a", "typename": "A", "childrenStart": 7, "childrenLen": u64::MAX }] });
+        assert_eq!(memory_layout_listing(&past).unwrap().lines().count(), 1);
     }
 
     #[test]

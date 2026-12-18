@@ -250,6 +250,11 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Profiles for new terminals, per operating system of the machine they run on; "args" replace the login flag.
   // "terminal.profiles.macos": { "zsh": { "path": "/bin/zsh" }, "bash": { "path": "/bin/bash", "args": ["-l"], "env": { "LANG": "en_US.UTF-8" }, "color": "info" } },
   // "terminal.defaultProfile": "zsh",
+  // Recent commands and folders (Terminal: Run Recent Command…, Go to Recent Directory…) are kept per workspace for the
+  // next start; false keeps them for the session only. Commands starting with a space are never kept.
+  // "terminal.history.persist": true,
+  // A failed command with a usual way out gets a light bulb on its mark (Terminal: Show Quick Fixes); a fix is typed, never run.
+  // "terminal.quickFixes.enabled": true,
   // "terminal.sanitizePaste": "auto",
   // "terminal.warnMultilinePaste": "unbracketed",
 

@@ -6,6 +6,8 @@ use super::*;
 const SB_ICON: f32 = 16.;
 const SB_GAP: f32 = 5.;
 const SB_PAD: f32 = 8.;
+/// Room for the longest label the update button has in Turkish ("Güncellemek için yeniden başlat", about 182 px).
+const UPDATE_LABEL_MAX_W: f32 = 200.;
 /// Room the notification bell takes: its icon, padding and a count of up to "99+".
 const BELL_RESERVE: f32 = 64.;
 /// The notice never gets less than this, so a short word still shows; the ellipsis does the rest.
@@ -134,7 +136,7 @@ impl Workbench {
                 let tip = crate::i18n::t("Restricted Mode: tasks, debugging, and the project's terminal shell and language servers are switched off until you trust this folder. Click to manage trust.");
                 // A soft warning tint with warning-coloured text: noticeable without being the loudest block in the window.
                 let tint = crate::ui::tinted_bg(p.surface, p.warning, 0.20, p.warning);
-                let fg = crate::ui::ensure_contrast(p.warning, p.text, &[tint], 4.5);
+                let (hover, fg) = ui::filled_button(tint, p.warning);
                 d.child(
                     item()
                         .id("sb-restricted")
@@ -146,7 +148,7 @@ impl Workbench {
                         .mx(px(theme::SPACE[1]))
                         .bg(c(tint))
                         .text_color(c(fg))
-                        .hover(|d| d.opacity(0.85))
+                        .hover(move |d| d.bg(c(hover)))
                         .child(icon("lock", SB_ICON, fg))
                         .child(ctl("sb-restricted", format!("{}. {tip}", crate::i18n::t("Restricted Mode")), |this, w, cx| {
                             this.manage_workspace_trust(&ManageWorkspaceTrust, w, cx)
@@ -324,6 +326,8 @@ impl Workbench {
                 )
             })
             .children(self.rust_status_item(p, width, cx))
+            .children(self.rust_features_item(p, width, cx))
+            .children(self.continuous_status_item(p, cx))
             .child(
                 div()
                     .debug_selector(|| "status-notice-area".into())
@@ -339,12 +343,13 @@ impl Workbench {
             .children(self.extension_status_items(p, cx))
             .when_some(self.update_status_item(), |d, update| {
                 let bg = super::view_update_glue::tone_color(update.tone, p);
-                let fg = crate::ui::ensure_contrast(p.on_accent, p.text, &[bg], 4.5);
+                let (hover, fg) = ui::filled_button(bg, p.on_accent);
                 let (label, tip) = (update.label.clone(), update.tip.clone());
                 let name = format!("{label}. {tip}");
                 let tooltip = tip.clone();
+                // The ring sits in a slot around the button (2 px gap, 2 px line, keyboard only) and is measured against the bar it is drawn on.
                 d.child(
-                    item()
+                    ui::focus_slot(ui::ring_on(p, &[p.surface]), cx)
                         .id("sb-update")
                         .debug_selector(|| "sb-update".into())
                         .child(ctl("sb-update", name, |this, w, cx| this.click_update_button(w, cx)))
@@ -352,21 +357,34 @@ impl Workbench {
                         .tab_index(0)
                         // A dialog is modal: Tab stays inside it.
                         .tab_stop(self.update.dialog == super::update_glue::Dialog::Closed)
+                        .h_full()
+                        .flex()
+                        // The label gives way in a narrow window; the slot around the button keeps its room for the ring.
                         .flex_shrink()
+                        .min_w_0()
+                        .items_center()
                         .cursor_pointer()
-                        .h(px(layout::STATUSBAR_H - 8.))
-                        .rounded(px(theme::radius::MD))
-                        .mx(px(theme::SPACE[1]))
-                        .bg(c(bg))
-                        .text_color(c(fg))
-                        .hover(|d| d.opacity(0.85))
-                        .focus(|d| d.border_1().border_color(c(p.focus_ring)))
-                        .child(if update.icon == "loader" {
-                            ui::spinner("sb-update-busy", SB_ICON, fg).into_any_element()
-                        } else {
-                            icon(update.icon, SB_ICON, fg).into_any_element()
-                        })
-                        .when(width >= 640., |d| d.child(div().min_w_0().max_w(px(180.)).truncate().child(label)))
+                        .rounded(px(theme::radius::MD + 4.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_shrink()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(SB_GAP))
+                                .px(px(SB_PAD))
+                                .h(px(layout::STATUSBAR_H - 10.))
+                                .rounded(px(theme::radius::MD))
+                                .bg(c(bg))
+                                .text_color(c(fg))
+                                .hover(move |d| d.bg(c(hover)))
+                                .child(if update.icon == "loader" {
+                                    ui::spinner("sb-update-busy", SB_ICON, fg).into_any_element()
+                                } else {
+                                    icon(update.icon, SB_ICON, fg).into_any_element()
+                                })
+                                .when(width >= 640., |d| d.child(div().min_w_0().max_w(px(UPDATE_LABEL_MAX_W)).truncate().child(label))),
+                        )
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
                         // gpui turns Enter/Space on a focused element into a click: a key handler here would run the action twice.
                         .on_click(cx.listener(|this, _, w, cx| this.click_update_button(w, cx))),

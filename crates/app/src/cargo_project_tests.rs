@@ -150,3 +150,21 @@ fn rust_hardening_missing_cargo_or_toolchain_gets_an_actionable_message() {
     assert_eq!(explain_failure("error: could not parse manifest\n"), "error: could not parse manifest", "other failures stay as they are");
     assert_eq!(toolchain_hint("error: no such file or directory: src/main.rs"), None, "a missing source file is not a missing cargo");
 }
+
+#[test]
+fn a_feature_the_targets_package_does_not_declare_is_not_passed_to_cargo() {
+    let metadata = json!({
+        "workspace_members": ["a", "b"],
+        "packages": [
+            {"id":"a", "name":"a", "manifest_path":"/w/a/Cargo.toml", "features":{"tls":[], "default":[]}, "targets":[{"name":"a", "kind":["bin"]}]},
+            {"id":"b", "name":"b", "manifest_path":"/w/b/Cargo.toml", "features":{"color":[]}, "targets":[{"name":"b", "kind":["bin"], "required-features":["color"]}]}
+        ]
+    });
+    let mut targets = parse_metadata(&metadata.to_string()).unwrap();
+    for target in &mut targets {
+        target.build = BuildOptions { features: vec!["tls".into(), "color".into()], ..Default::default() };
+    }
+    let features = |target: &CargoTarget| target.build_args().windows(2).find(|w| w[0] == "--features").map(|w| w[1].clone());
+    assert_eq!(features(&targets[0]), Some("tls".into()), "a keeps tls and drops color");
+    assert_eq!(features(&targets[1]), Some("color".into()), "b keeps its required feature and drops tls");
+}

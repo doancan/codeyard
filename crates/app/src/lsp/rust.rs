@@ -18,6 +18,9 @@ pub const EXTERNAL_DOCS: &str = "experimental/externalDocs";
 pub const VIEW_HIR: &str = "rust-analyzer/viewHir";
 pub const VIEW_MIR: &str = "rust-analyzer/viewMir";
 pub const VIEW_SYNTAX_TREE: &str = "rust-analyzer/viewSyntaxTree";
+pub const VIEW_ITEM_TREE: &str = "rust-analyzer/viewItemTree";
+pub const VIEW_MEMORY_LAYOUT: &str = "rust-analyzer/viewRecursiveMemoryLayout";
+pub const RELATED_TESTS: &str = "rust-analyzer/relatedTests";
 
 /// Semantic token modifiers the editor draws, as flags: `unsafe`, `mutable` and rust-analyzer's `consuming` (a value
 /// moved out by this use).

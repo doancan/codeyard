@@ -6,6 +6,8 @@ use crate::i18n::t;
 
 #[path = "workbench_rust_explain.rs"]
 mod explain;
+#[path = "workbench_rust_features.rs"]
+mod features;
 #[path = "workbench_rust_nextest.rs"]
 mod nextest;
 #[path = "workbench_rust_runnables.rs"]
@@ -27,13 +29,19 @@ pub(super) enum Choice {
     Runnables(Vec<runnables::Entry>),
     /// The triples listed; `None` is the default (no `--target`).
     Targets(Vec<Option<String>>),
+    /// The rows of the feature picker.
+    Features(Vec<crate::rust_toolchain::features::Row>),
 }
+pub use features::RustSelectFeatures;
 pub use server::*;
 pub use target::RustSelectTarget;
-pub use views::{RustOpenDocs, RustViewHir, RustViewMir, RustViewSyntaxTree};
+pub use views::{RustOpenDocs, RustRelatedTests, RustViewHir, RustViewItemTree, RustViewMemoryLayout, RustViewMir, RustViewSyntaxTree};
 #[cfg(test)]
 #[path = "workbench_rust_explain_tests.rs"]
 mod explain_tests;
+#[cfg(test)]
+#[path = "workbench_rust_features_tests.rs"]
+mod features_tests;
 #[cfg(test)]
 #[path = "workbench_rust_runnables_tests.rs"]
 mod runnable_tests;
@@ -73,7 +81,12 @@ impl Workbench {
                 match choice {
                     Choice::Runnables(rows) => self.chose_runnable(rows, index, window, cx),
                     Choice::Targets(triples) => self.chose_rust_target(triples, index, window, cx),
+                    Choice::Features(_) => {}
                 }
+            }
+            PickerEvent::ConfirmMany(checked) => {
+                let Some(Overlay { kind: OverlayKind::RustChoice(Choice::Features(rows)), .. }) = self.close_overlay(window, cx) else { return };
+                self.chose_rust_features(rows, checked, window, cx);
             }
             PickerEvent::Dismiss => {
                 self.close_overlay(window, cx);

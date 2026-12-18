@@ -70,7 +70,7 @@ impl Host for ImagePasteHost {
         Ok(if self.fail {
             host::ExecOutput { code: Some(1), stdout: vec![], stderr: b"disk full".to_vec() }
         } else {
-            host::ExecOutput { code: Some(0), stdout: b"/tmp/codeyard-paste-Abc123XY.png".to_vec(), stderr: vec![] }
+            host::ExecOutput { code: Some(0), stdout: b"/tmp/codeyard-paste-Abc123XY/image.png".to_vec(), stderr: vec![] }
         })
     }
 }
@@ -89,7 +89,7 @@ fn image_paste_survives_the_shell_finishing_startup_during_upload(cx: &mut TestA
         term.feed(b"\x1b[?2004h");
     });
     cx.run_until_parked();
-    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[200~/tmp/codeyard-paste-Abc123XY.png\x1b[201~".to_vec()]);
+    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[200~/tmp/codeyard-paste-Abc123XY/image.png\x1b[201~".to_vec()]);
 }
 
 #[gpui::test]
@@ -189,7 +189,7 @@ fn ctrl_v_transfers_a_remote_clipboard_image_as_bracketed_path(cx: &mut TestAppC
     cx.simulate_keystrokes("ctrl-v");
     cx.run_until_parked();
     assert_eq!(*host.uploads.lock().unwrap(), vec![data]);
-    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[200~/tmp/codeyard-paste-Abc123XY.png\x1b[201~".to_vec()]);
+    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[200~/tmp/codeyard-paste-Abc123XY/image.png\x1b[201~".to_vec()]);
 }
 
 /// A screenshot on the clipboard and nothing else: Paste (⌘V) puts a file's path into a local terminal too, as it does into a remote one.
@@ -210,7 +210,7 @@ fn paste_saves_a_local_screenshot_and_types_its_path(cx: &mut TestAppContext) {
     term.update_in(cx, |t, window, cx| t.paste(&TermPaste, window, cx));
     cx.run_until_parked();
     assert_eq!(*host.uploads.lock().unwrap(), vec![data]);
-    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[200~/tmp/codeyard-paste-Abc123XY.png\x1b[201~".to_vec()]);
+    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[200~/tmp/codeyard-paste-Abc123XY/image.png\x1b[201~".to_vec()]);
     // Text beside the picture wins: nothing more is saved.
     cx.write_to_clipboard(ClipboardItem::new_string("echo hi".into()));
     term.update_in(cx, |t, window, cx| t.paste(&TermPaste, window, cx));
@@ -227,8 +227,8 @@ fn clipboard_image_reaches_a_real_ssh_terminal_program(cx: &mut TestAppContext) 
     let host: Arc<dyn Host> = Arc::new(host::ssh::connect(crate::test_sshd::ALIAS, &crate::bundled_agents::discover(), |_| {}).unwrap());
     let destination = sshd.dir.join("pasted-image.png");
     let script = "stty -echo; printf '__IMAGE_READY__\\n'; IFS= read -r image; \
-        case \"$image\" in /tmp/codeyard-paste-????????.png) ;; *) exit 17;; esac; \
-        trap 'rm -f -- \"$image\"' EXIT; cat -- \"$image\" > \"$1\" && printf '__IMAGE_SAVED__\\n'";
+        case \"$image\" in /tmp/codeyard-paste-????????/image.png) ;; *) exit 17;; esac; \
+        trap 'rm -rf -- \"${image%/*}\"' EXIT; cat -- \"$image\" > \"$1\" && printf '__IMAGE_SAVED__\\n'";
     let pty = host
         .pty_spawn_ex(host::PtySpec {
             cols: 80,

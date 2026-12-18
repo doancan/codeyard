@@ -62,7 +62,7 @@ impl Workbench {
                                 .text_size(px(text::XS.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .cursor_pointer()
-                                .hover(|d| d.opacity(0.9))
+                                .hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent))))
                                 .child(crate::i18n::t("Reconnect"))
                                 .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into())
                                 .on_click(cx.listener(|this, _, window, cx| this.reconnect_host(&ReconnectHost, window, cx))),
@@ -132,7 +132,7 @@ impl Workbench {
                             .text_color(c(p.on_accent))
                             .text_size(px(text::XS.0))
                             .cursor_pointer()
-                            .hover(|d| d.opacity(0.9))
+                            .hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent))))
                             .child(crate::i18n::t("Reconnect"))
                             .on_click(cx.listener(|this, _, window, cx| this.reconnect_lost(window, cx))),
                     )

@@ -1005,7 +1005,7 @@ impl Render for ScmPanel {
                             .rounded(px(theme::radius::SM))
                             .bg(c(p.accent))
                             .text_color(c(p.on_accent))
-                            .when(can_commit, |d| d.cursor_pointer().hover(|d| d.opacity(0.9)))
+                            .when(can_commit, |d| d.cursor_pointer().hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent)))))
                             .when(!can_commit, |d| d.opacity(0.5))
                             .child(icon("check", 14., p.on_accent))
                             .child(commit_label)

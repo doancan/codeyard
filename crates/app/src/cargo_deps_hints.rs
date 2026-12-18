@@ -166,5 +166,6 @@ pub fn hover_text(dep: &Dep, lookup: &Lookup, meta: Result<&CrateMeta, &Failure>
     } else if dep.is_registry_lookup() {
         out.push(tf("Documentation: {}", &[&format!("https://docs.rs/{}", dep.package)]));
     }
+    out.push(t("Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here").into());
     out.join("\n")
 }

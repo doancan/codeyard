@@ -11,6 +11,7 @@ pub(super) const KEYS: &[&str] = &[
     "workbench.iconTheme",
     "screencast.mode",
     "screencast.duration",
+    "testing.coverageFiles",
 ];
 
 pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>) {
@@ -43,6 +44,14 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>) {
     // A value outside the range is held to it, not refused: a duration is never wrong, only too short or too long.
     if let Some(ms) = r.number("screencast.duration", 0., f64::from(u32::MAX)) {
         s.screencast_duration = crate::screencast::clamp_duration(ms);
+    }
+    // Reports are read inside the folder only: an entry that leaves it is reported and skipped.
+    if let Some(entries) = r.strings("testing.coverageFiles") {
+        let (kept, outside): (Vec<String>, Vec<String>) = entries.into_iter().partition(|e| crate::coverage::Pattern::parse(e).is_some());
+        for entry in outside {
+            r.warn(crate::i18n::tf("testing.coverageFiles: {} is not a path inside the folder", &[&format!("\"{entry}\"")]));
+        }
+        s.testing_coverage_files = kept;
     }
     parse_nesting(s, r);
 }

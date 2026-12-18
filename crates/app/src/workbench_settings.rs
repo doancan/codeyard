@@ -85,6 +85,8 @@ pub const CATALOG: &[Entry] = &[
     ),
     e("editor.autoClosingBrackets", crate::i18n::tr("Insert the closing bracket or quote"), Kind::Bool),
     e("editor.autoClosingTags", crate::i18n::tr("Insert the closing tag when an HTML/XML/JSX tag is opened"), Kind::Bool),
+    e("markdown.editor.listContinuation", crate::i18n::tr("Enter in a Markdown list item starts the next item (an empty item ends the list)"), Kind::Bool),
+    e("markdown.editor.pasteUrlAsLink", crate::i18n::tr("Pasting a URL over selected Markdown text makes it a link"), Kind::Bool),
     e("editor.wordBasedSuggestions", crate::i18n::tr("Suggest words from the file when there is no language server"), Kind::Bool),
     e("files.autoSave", crate::i18n::tr("Save files automatically"), Kind::Choice(&["off", "afterDelay", "onFocusChange"])),
     e("files.autoSaveDelay", crate::i18n::tr("Delay for afterDelay (ms)"), Kind::Number { min: 100., max: 600_000. }),
@@ -262,6 +264,18 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr(
             "Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way",
         ),
+        Kind::Bool,
+    ),
+    e(
+        "terminal.history.persist",
+        crate::i18n::tr(
+            "Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only",
+        ),
+        Kind::Bool,
+    ),
+    e(
+        "terminal.quickFixes.enabled",
+        crate::i18n::tr("Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run"),
         Kind::Bool,
     ),
     e("terminal.notificationSound", crate::i18n::tr("Play a sound when a project starts waiting for you (macOS and Linux)"), Kind::Bool),
@@ -471,6 +485,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "diffEditor.renderSideBySide" => json!(!s.diff_inline),
         "editor.autoClosingBrackets" => json!(s.auto_close_brackets),
         "editor.autoClosingTags" => json!(s.auto_close_tags),
+        "markdown.editor.listContinuation" => json!(s.markdown_list_continuation),
+        "markdown.editor.pasteUrlAsLink" => json!(s.markdown_paste_url_as_link),
         "editor.wordBasedSuggestions" => json!(s.word_based_suggestions),
         "files.autoSave" => json!(match s.auto_save {
             AutoSave::Off => "off",
@@ -587,6 +603,8 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.confirmOnClose" => json!(s.terminal_confirm_close),
         "terminal.shellIntegration" => json!(s.terminal_shell_integration),
         "terminal.notifications" => json!(s.terminal_notifications),
+        "terminal.history.persist" => json!(s.terminal_history_persist),
+        "terminal.quickFixes.enabled" => json!(s.terminal_quick_fixes),
         "terminal.notificationSound" => json!(s.terminal_notification_sound),
         "terminal.systemNotifications" => json!(s.terminal_system_notifications.as_str()),
         "terminal.copyOnSelection" => json!(s.terminal_copy_on_selection),

@@ -395,3 +395,242 @@ impl TerminalView {
         &self.pending_input
     }
 }
+
+// ---- The command as typed (OSC 133;B to 133;C), from real shell output ----
+
+/// A terminal of `cols` columns fed `chunks` one read at a time.
+fn typed_terminal(cx: &mut gpui::TestAppContext, cols: usize, chunks: &[&[u8]]) -> Entity<TerminalView> {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "typed".into(), cx));
+    view.update(cx, |t, _| {
+        t.set_size(cols, 24);
+        for chunk in chunks {
+            t.feed(chunk);
+        }
+    });
+    view
+}
+
+fn last_command(view: &Entity<TerminalView>, cx: &mut gpui::TestAppContext) -> Option<String> {
+    view.read_with(cx, |t, _| t.last_command_for_test())
+}
+
+/// zsh 5.9 with `RPROMPT='[R]'` at 40 columns: the prompt wraps, the right prompt is on the input row, and Enter comes
+/// after a left arrow.
+const ZSH_RPROMPT: [&[u8]; 4] = [
+    b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J/home/dev/projects/codeyard-example/src/terminals \x1b[K\x1b[26C[R]\x1b[29D\x1b]133;B\x07\x1b[?2004h",
+    b"e\x08echo hi",
+    b"\x08",
+    b"\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n\x1b]133;D;0\x07",
+];
+
+#[gpui::test]
+fn the_command_is_read_from_the_prompt_end_without_the_right_prompt(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(cx, 40, &ZSH_RPROMPT);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"));
+    // The echo of the last keys and the Enter in one read: the cursor passed the end of the command on the way.
+    let view = typed_terminal(cx, 40, &[&ZSH_RPROMPT.concat()]);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"), "in one read");
+    let (entries, failure) = view.update(cx, |t, _| (t.take_recorded_for_test(), t.take_failure_for_test()));
+    assert_eq!(entries, [crate::terminal_history::Entry::Command("echo hi".into())]);
+    assert_eq!(failure, None, "it succeeded");
+}
+
+/// zsh at 30 columns: a command with Turkish letters wraps (zsh rewrites the row start with `\r`), then one starting with a
+/// space, which is kept out.
+#[gpui::test]
+fn a_wrapped_unicode_command_is_read_whole_and_a_leading_space_keeps_one_out(cx: &mut gpui::TestAppContext) {
+    let prompt: &[u8] = b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K\x1b[24C[R]\x1b[27D\x1b]133;B\x07\x1b[?2004h";
+    let chunks: [&[u8]; 3] = [
+        prompt,
+        "e\x08echo ğüşİ-0123456789-012\x1b[K3456 \r\x1b[K7\r789-end".as_bytes(),
+        "\x1b[?2004l\r\r\n\x1b]133;C\x07ğüşİ-0123456789-0123456789-end\r\n\x1b]133;D;0\x07".as_bytes(),
+    ];
+    let view = typed_terminal(cx, 30, &chunks);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo ğüşİ-0123456789-0123456789-end"));
+    view.update(cx, |t, _| {
+        t.feed(prompt);
+        t.feed(b"\x1b[?2004h \x08 echo secret");
+        t.feed(b"\x1b[?2004l\r\r\n\x1b]133;C\x07secret\r\n\x1b]133;D;0\x07");
+        assert_eq!(t.last_command_for_test(), None, "a command starting with a space is not recorded");
+        let entries = t.take_recorded_for_test();
+        assert_eq!(entries, [crate::terminal_history::Entry::Command("echo ğüşİ-0123456789-0123456789-end".into())]);
+    });
+}
+
+/// bash 5.2 (its prompt ends with the zero-width 133;B, PS0 sends 133;C) at 30 columns: a wrapped command, then a failure.
+#[gpui::test]
+fn bash_marks_wrapped_commands_and_failures(cx: &mut gpui::TestAppContext) {
+    let prompt: &[u8] = b"\x1b]133;D;0\x07\x1b]7;file://f7a6258de39c/\x07\x1b]133;A\x07\x1b[?2004hf7a6258de39c:/# \x1b]133;B\x07";
+    let view = typed_terminal(
+        cx,
+        30,
+        &[prompt, "echo ğüşİ-0123456789-0123456789-end".as_bytes(), "\r\n\x1b[?2004l\r\x01\x1b]133;C\x07\x02ğüşİ-0123456789-0123456789-end\r\n".as_bytes()],
+    );
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo ğüşİ-0123456789-0123456789-end"));
+    view.update(cx, |t, _| {
+        t.feed(prompt);
+        t.feed(b"false");
+        t.feed(b"\r\n\x1b[?2004l\r\x01\x1b]133;C\x07\x02\x1b]133;D;1\x07");
+        let (entries, failure) = (t.take_recorded_for_test(), t.take_failure_for_test());
+        assert_eq!(entries.last(), Some(&crate::terminal_history::Entry::Command("false".into())));
+        assert!(entries.contains(&crate::terminal_history::Entry::Dir("/".into())), "the folder from OSC 7: {entries:?}");
+        assert_eq!(failure, Some(crate::terminal_fixes::Failure { command: "false".into(), code: 1, tail: String::new() }));
+    });
+}
+
+/// An older remote agent's scripts send no 133;B: no command is recorded rather than a guess from the row.
+#[gpui::test]
+fn without_a_prompt_end_no_command_is_recorded(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(cx, 80, &[b"\x1b]133;A\x07$ ", b"ls -la", b"\r\n\x1b]133;C\x07total 0\r\n\x1b]133;D;2\x07"]);
+    view.update(cx, |t, _| {
+        assert_eq!(t.command_count_for_test(), 1, "the command still has its mark");
+        assert_eq!(t.last_command_for_test(), None);
+        assert_eq!((t.take_recorded_for_test(), t.take_failure_for_test()), (Vec::new(), None), "no history entry and no quick fix without the text");
+    });
+}
+
+/// zsh's continuation prompt sends 133;B again: the lines cannot be told apart from the prompts, so nothing is recorded.
+#[gpui::test]
+fn a_command_over_continuation_lines_is_not_recorded(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(
+        cx,
+        40,
+        &[
+            b"\x1b]133;A\x07\r\x1b[J% \x1b]133;B\x07\x1b[?2004h",
+            b"f\x08for i in 1\x1b[?2004l\r\r\n\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jfor> \x1b[K\x1b]133;B\x07\x1b[?2004h",
+            b"d\x08do echo x\x1b[?2004l\r\r\n\r\x1b[Jfor> \x1b[K\x1b]133;B\x07\x1b[?2004h",
+            b"d\x08done\x1b[?2004l\r\r\n\x1b]133;C\x07x\r\n\x1b]133;D;0\x07",
+        ],
+    );
+    assert_eq!(view.read_with(cx, |t, _| t.command_count_for_test()), 1);
+    assert_eq!(last_command(&view, cx), None);
+}
+
+/// The cells stop holding what was typed when the screen is cleared or the terminal resized before the command starts.
+#[gpui::test]
+fn a_clear_or_resize_while_typing_drops_the_command(cx: &mut gpui::TestAppContext) {
+    let prompt: &[u8] = b"\x1b]133;A\x07$ \x1b]133;B\x07";
+    // Ctrl+L in zsh: the screen is cleared and the prompt drawn again at the top, without a new 133;B.
+    let view = typed_terminal(cx, 40, &[b"x\r\ny\r\n", prompt, b"ls", b"\x1b[H\x1b[2J$ ls", b"\r\n\x1b]133;C\x07"]);
+    assert_eq!(last_command(&view, cx), None, "cleared");
+    let view = typed_terminal(cx, 40, &[prompt, b"ls"]);
+    view.update(cx, |t, _| {
+        t.set_size(50, 24);
+        t.feed(b"\r\n\x1b]133;C\x07");
+        assert_eq!(t.last_command_for_test(), None, "resized");
+    });
+    let view = typed_terminal(cx, 40, &[prompt, b"git status", b"\r\n\x1b]133;C\x07"]);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("git status"), "otherwise it is read");
+}
+
+/// A failed command hands over at most the last 8 KB of its output, cut on a character boundary, wrapped rows joined.
+#[gpui::test]
+fn a_failure_reports_the_end_of_its_output(cx: &mut gpui::TestAppContext) {
+    let view = typed_terminal(cx, 40, &[b"\x1b]133;A\x07$ \x1b]133;B\x07", b"cargo biuld", b"\r\n\x1b]133;C\x07"]);
+    view.update(cx, |t, _| {
+        for i in 0..400 {
+            t.feed(format!("satır {i} ğüşİ çok uzun bir çıktı satırı burada\r\n").as_bytes());
+        }
+        t.feed(b"error: no such command: `biuld`\r\n\r\n\tDid you mean `build`?\r\n\x1b]133;D;101\x07\x1b]133;A\x07$ ");
+        let failure = t.take_failure_for_test().expect("a failure");
+        assert!(failure.tail.len() <= quick_fixes::MAX_TAIL, "{}", failure.tail.len());
+        assert!(failure.tail.ends_with("Did you mean `build`?"), "{:?}", &failure.tail[failure.tail.len() - 40..]);
+        assert!(failure.tail.contains("satır 399 ğüşİ çok uzun bir çıktı satırı burada"), "a wrapped row is one line");
+        assert_eq!((failure.command.as_str(), failure.code), ("cargo biuld", 101));
+    });
+}
+
+/// The light bulb belongs to the newest command: fixes that arrive after another command started are dropped, and the next
+/// command takes them away.
+#[gpui::test]
+fn quick_fixes_stay_with_the_newest_failed_command(cx: &mut gpui::TestAppContext) {
+    let fix = || {
+        crate::terminal_fixes::fixes(
+            &crate::terminal_fixes::Failure { command: "git push".into(), code: 128, tail: "    git push --set-upstream origin main".into() },
+            crate::terminal_fixes::Context { platform: crate::terminal_fixes::Platform::Linux, remote: false, programs: &[] },
+        )
+    };
+    let view = typed_terminal(cx, 40, &[b"\x1b]133;A\x07$ \x1b]133;B\x07", b"git push", b"\r\n\x1b]133;C\x07fatal\r\n\x1b]133;D;128\x07"]);
+    view.update(cx, |t, cx| {
+        assert!(t.take_failure_for_test().is_some());
+        t.set_quick_fixes(0, fix(), cx);
+        assert_eq!(t.quick_fixes().map(<[_]>::len), Some(1));
+        assert_eq!(t.quick_fix_row_for_test(), Some(0), "on the failed command's row");
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07");
+        assert_eq!(t.quick_fixes(), None, "the next command takes the light bulb away");
+        t.set_quick_fixes(0, fix(), cx);
+        assert_eq!(t.quick_fixes(), None, "late fixes for an older command are dropped");
+    });
+}
+
+/// A pick is typed (bracketed when the shell asked for it) and never sent with Enter; nothing is typed while a command runs.
+#[gpui::test]
+fn a_pick_is_typed_at_the_prompt_and_not_run(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(TerminalView::input_probe);
+    view.update(cx, |t, _| {
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07\x1b[?2004h");
+        assert!(t.type_at_prompt("git push --set-upstream origin ğ"));
+        assert_eq!(String::from_utf8_lossy(t.recorded_input()), "\x1b[200~git push --set-upstream origin ğ\x1b[201~");
+        assert!(!t.type_at_prompt("ls\nrm -rf ~"), "a line break would run it");
+        t.feed(b"\r\n\x1b]133;C\x07");
+        assert!(!t.type_at_prompt("ls"), "a program runs: it would read the text");
+        assert!(!String::from_utf8_lossy(t.recorded_input()).contains(['\r', '\n']));
+    });
+}
+
+/// Without a 133;C (bash 3.2) the state stays at the prompt while a full-screen program runs, and without integration the
+/// prompt is unknown: letters typed there could be the program's commands.
+#[gpui::test]
+fn nothing_is_typed_into_a_full_screen_program_or_without_a_known_prompt(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(TerminalView::input_probe);
+    view.update(cx, |t, _| {
+        assert!(!t.type_at_prompt("ls"), "no prompt seen yet");
+        t.feed(b"\x1b]133;A\x07$ vim\r\n\x1b[?1049h");
+        assert!(!t.type_at_prompt("ls"), "vim on the alternate screen");
+        t.feed(b"\x1b[?1049l\x1b]133;A\x07$ ");
+        assert!(t.type_at_prompt("ls"), "back at the prompt");
+    });
+}
+
+/// zsh 5.9 at 40 columns with `RPROMPT='[R]'` and a theme that redraws the prompt while you type (`zle reset-prompt` from
+/// a timer, as powerlevel10k does): the redraw after 133;B takes the cursor past the right prompt, so the command is left
+/// out rather than recorded with `[R]` in it. Without a redraw the same command is read.
+#[gpui::test]
+fn a_right_prompt_drawn_after_the_prompt_end_keeps_the_command_out(cx: &mut gpui::TestAppContext) {
+    let redrawn: [&[u8]; 5] = [
+        b"\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K\x1b[34C[R]\x1b[37D\x1b]133;B\x07\x1b[?2004h",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K\x1b[34C[R]\x1b[37De\x08echo",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% echo\x1b[K\x1b[30C[R]\x1b[33D",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% echo\x1b[K\x1b[30C[R]\x1b[33D hi",
+        b"\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% echo hi\x1b[K\x1b[27C[R]\x1b[30D\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n",
+    ];
+    let view = typed_terminal(cx, 40, &redrawn);
+    assert_eq!(last_command(&view, cx), None);
+    let view = typed_terminal(cx, 40, &[redrawn[0], b"e\x08echo hi", b"\x1b[?2004l\r\r\n\x1b]133;C\x07hi\r\n"]);
+    assert_eq!(last_command(&view, cx).as_deref(), Some("echo hi"));
+    // Typed to the right edge with no blank: a command, not a right prompt.
+    let long = "x".repeat(37);
+    let view = typed_terminal(cx, 40, &[redrawn[0], long.as_bytes(), b"\r\r\n\x1b]133;C\x07"]);
+    assert_eq!(last_command(&view, cx), Some(long));
+}
+
+/// Once the history is full, rows leave at the top without it growing: a command that wraps on the bottom row and comes
+/// with its Enter in one read is still read whole, not cut at the row that scrolled.
+#[gpui::test]
+fn a_command_typed_on_the_bottom_row_of_a_full_history_is_read_whole(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings { terminal_scrollback: 10, ..Default::default() }));
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "typed".into(), cx));
+    let command = format!("echo {}", "ğ".repeat(35));
+    view.update(cx, |t, _| {
+        t.set_size(30, 5);
+        for i in 0..20 {
+            t.feed(format!("\x1b]133;A\x07$ \x1b]133;B\x07echo {i}\r\n\x1b]133;C\x07{i}\r\n\x1b]133;D;0\x07").as_bytes());
+        }
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        t.feed(format!("{command}\r\n\x1b]133;C\x07").as_bytes());
+    });
+    assert_eq!(last_command(&view, cx), Some(command));
+}

@@ -34,7 +34,7 @@ fn row_label(e: &Entry, now: u64) -> String {
 
 /// A button the keyboard can reach: Tab lands on it and the focus ring shows when the keyboard is in use.
 fn focusable(d: gpui::Stateful<gpui::Div>, handle: &FocusHandle, p: &Palette, keyboard: bool) -> gpui::Stateful<gpui::Div> {
-    d.track_focus(handle).border_1().border_color(ui::ca(p.focus_ring, 0.)).when(keyboard, |d| d.focus(|d| d.border_color(c(p.focus_ring))))
+    ui::focus_edge(d.track_focus(handle), p, keyboard)
 }
 
 impl Workbench {
@@ -69,7 +69,7 @@ impl Workbench {
                     .text_color(c(fg))
                     .text_size(px(text::XS.0))
                     .cursor_pointer()
-                    .hover(|d| d.opacity(0.9))
+                    .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| this.run_notification_button(serial, index, window, cx)))
                     .into_any_element()
@@ -301,7 +301,7 @@ impl Workbench {
                     .text_color(c(fg))
                     .text_size(px(text::XS.0))
                     .cursor_pointer()
-                    .hover(|d| d.opacity(0.9))
+                    .hover(|d| d.bg(c(crate::ui::hover_fill(bg, fg))))
                     .child(control(
                         Control::button(SURFACE, format!("action-{suffix}"), label.clone(), |_, _| {})
                             .focus(handle.clone())

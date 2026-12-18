@@ -502,6 +502,9 @@ impl Workbench {
                     this.confirm(window, &title, detail, crate::i18n::t("Paste"), cx, move |_, cx| term.update(cx, |t, _| t.paste_confirmed(data)));
                 }
                 TerminalEvent::OpenLink(link) => this.open_link(link.clone(), window, cx),
+                TerminalEvent::Recorded(entry) => this.terminal_recorded(entry.clone(), cx),
+                TerminalEvent::CommandFailed { mark, failure } => this.terminal_failed(source, *mark, failure.clone(), cx),
+                TerminalEvent::ShowQuickFixes => this.quick_fixes_of(source.clone(), window, cx),
                 TerminalEvent::ContextMenu(position) => {
                     // The menu acts on the panel's active terminal: a terminal elsewhere has none.
                     let Some(ix) = this.terminals.iter().position(|t| t.downgrade() == weak) else { return };
@@ -1358,6 +1361,8 @@ impl Workbench {
             (crate::i18n::t("Select All"), Box::new(TermSelectAll), false),
             (crate::i18n::t("Find"), Box::new(TermFind), true),
             (crate::i18n::t("Copy Last Command Output"), Box::new(crate::terminal::TermCopyLastOutput), false),
+            (crate::i18n::t("Run Recent Command…"), Box::new(RunRecentCommand), false),
+            (crate::i18n::t("Go to Recent Directory…"), Box::new(GoToRecentDirectory), false),
             (crate::i18n::t("Clear Terminal"), Box::new(ClearTerminal), true),
             (crate::i18n::t("Reset Terminal"), Box::new(TermReset), false),
             (crate::i18n::t("New Terminal"), Box::new(NewTerminal), true),

@@ -32,7 +32,8 @@ try {
         $marks += "$esc]133;A$bel"
         $text = if ($Global:__CyPrompt) { (& $Global:__CyPrompt) -join '' } else { "PS $($here.Path)> " }
         $Global:LASTEXITCODE = $code
-        $marks + $text
+        # 133;B after the prompt's own text: typing starts there.
+        $marks + $text + "$esc]133;B$bel"
     }
 
     # PSReadLine reads the command line; without it (another host) prompts and folders are still marked.

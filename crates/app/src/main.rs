@@ -32,6 +32,8 @@ mod container_engine;
 mod container_history;
 mod container_logs;
 mod container_monitor;
+mod continuous_run;
+mod coverage;
 mod crash;
 mod dap;
 mod debug_model;
@@ -67,6 +69,11 @@ mod editor_decor;
 #[cfg(test)]
 mod editor_keystroke_tests;
 mod editor_layout;
+#[cfg(test)]
+mod editor_markdown_tests;
+mod editor_markdown_text;
+#[cfg(test)]
+mod editor_nav_tests;
 mod editor_overlay;
 #[cfg(test)]
 mod editor_text_commands_tests;
@@ -267,6 +274,8 @@ mod system_clipboard;
 mod system_prefs;
 mod task_run;
 mod terminal;
+mod terminal_fixes;
+mod terminal_history;
 mod terminal_image_paste;
 mod terminal_osc;
 mod terminal_paste;
@@ -291,6 +300,7 @@ mod texttools;
 mod trash;
 mod tree;
 mod ui;
+mod ui_focus;
 mod ui_sash;
 mod update;
 mod update_backend;
@@ -429,6 +439,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("secondary-shift-]", FocusNextTerminal, Some("Terminal")),
         KeyBinding::new("secondary-shift-[", FocusPreviousTerminal, Some("Terminal")),
+        // Like code actions in the editor (⌘. / Ctrl+.).
+        KeyBinding::new("secondary-.", ShowTerminalQuickFixes, Some("Terminal")),
         // QuickPick
         KeyBinding::new("up", picker::PickPrev, Some("Picker")),
         KeyBinding::new("down", picker::PickNext, Some("Picker")),

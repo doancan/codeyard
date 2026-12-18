@@ -691,8 +691,10 @@ impl Workbench {
     }
 
     /// "Terminal: Clear Saved Terminal History": the saved histories of this folder are removed now (terminals are still
-    /// restored; history is saved again at the next save only while `terminal.persistentScrollback` is above 0).
+    /// restored; history is saved again at the next save only while `terminal.persistentScrollback` is above 0), and so
+    /// are the recent commands and folders.
     pub(super) fn clear_saved_terminal_history(&mut self, cx: &mut Context<Self>) {
+        self.clear_recent_terminal_history();
         let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) else { return };
         if let Some(mut saved) = s.get(&saved_terminals_key(ws)).and_then(|t| self.parse_saved_terminals(&t, 0)) {
             for t in &mut saved.terminals {

@@ -1,0 +1,133 @@
+//! *Rust: Select Features…* end to end: the real `cargo metadata` of a project, the picker, the settings file and the
+//! status bar.
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use serde_json::json;
+
+use super::super::*;
+use super::tests::fixture;
+use crate::qa_integration_tests::{qa_dir, wait_ticking};
+
+const MANIFEST: &str = "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\ndefault = [\"cli\"]\ncli = []\ntls = [\"cli\"]\n";
+
+/// The picker lists the default set and the package's features, Tab checks one, Enter writes `rust.features` (and keeps the
+/// default set on), and the status bar then says how many features are on.
+#[gpui::test]
+fn the_feature_picker_writes_the_checked_features(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = fixture(cx, "features", json!({}), json!({})) else { return };
+    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    std::fs::write(f.root.join("Cargo.toml"), MANIFEST).unwrap();
+
+    f.run("Rust: Select Features…");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Default features", "cli", "tls"]);
+    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap(), ["enables: cli", "", "enables: cli"]);
+    f.cx.simulate_keystrokes("down down tab enter");
+    f.cx.run_until_parked();
+
+    let build = f.cx.update(|_, cx| cx.global::<crate::settings::Settings>().rust_build.clone());
+    assert_eq!((build.features, build.no_default_features), (vec!["tls".to_string()], false));
+    let written = std::fs::read_to_string(f.root.parent().unwrap().join("config/settings.jsonc")).unwrap();
+    assert!(written.contains("rust.features"), "{written}");
+    assert!(!written.contains("rust-analyzer.cargo.features"), "no analyzer setup was applied, so none appears: {written}");
+
+    // The analyzer keeps its own features until the setup is applied: the notice says so and offers it.
+    let notice = f.wb.read_with(f.cx, |wb, _| wb.notice_text()).unwrap_or_default();
+    assert!(notice.contains("still use their own features"), "{notice}");
+
+    // Once features are on, the status bar says how many.
+    let label = f.cx.update(|_, cx| {
+        let chosen = super::features::current_selection(cx);
+        crate::rust_toolchain::features::status_label(&chosen.features, chosen.no_default_features)
+    });
+    assert_eq!(label.as_deref(), Some("1 feature"));
+}
+
+/// A project without a manifest says so instead of showing an empty list.
+#[gpui::test]
+fn a_folder_that_is_not_a_cargo_project_gets_a_notice(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = fixture(cx, "features-none", json!({}), json!({})) else { return };
+    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    std::fs::remove_file(f.root.join("Cargo.toml")).unwrap();
+    f.run("Rust: Select Features…");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the failure", |cx| crate::qa_integration_tests::notice(&wb, cx).starts_with("Could not read the Cargo features"));
+    assert!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).is_none());
+}
+
+/// In a workspace of several packages the features are those of the package the active file belongs to; a file of none of
+/// them asks for one.
+#[gpui::test]
+fn the_features_are_those_of_the_active_files_package(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = fixture(cx, "features-members", json!({}), json!({})) else { return };
+    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let package = |name: &str, features: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\n{features}");
+    std::fs::write(f.root.join("Cargo.toml"), "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n").unwrap();
+    for (name, features) in [("a", "alpha = []\n"), ("b", "beta = []\ngamma = [\"beta\"]\n")] {
+        std::fs::create_dir_all(f.root.join(name).join("src")).unwrap();
+        std::fs::write(f.root.join(name).join("Cargo.toml"), package(name, features)).unwrap();
+        std::fs::write(f.root.join(name).join("src/lib.rs"), "").unwrap();
+    }
+    // The file the fixture opened belongs to no member.
+    f.run("Rust: Select Features…");
+    f.wait_notice("Could not read the Cargo features: Open a file of the Cargo package first: this workspace has several");
+
+    let second = crate::ui::local_path(&f.root.join("b/src/lib.rs"));
+    f.wb.update_in(f.cx, |wb, window, cx| wb.open_file_in_root(second.clone(), window, cx));
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "b/src/lib.rs", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)).as_deref() == Some(second.as_str()));
+    f.run("Rust: Select Features…");
+    wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Default features", "beta", "gamma"]);
+}
+
+/// A workbench that asks before it trusts a folder, with a project of one dependency.
+fn untrusted<'a>(cx: &'a mut TestAppContext, name: &str) -> (Entity<Workbench>, &'a mut VisualTestContext, std::path::PathBuf) {
+    let config = qa_dir(&format!("{name}-config"));
+    std::fs::write(config.join("settings.jsonc"), r#"{ "security.workspaceTrust.enabled": true }"#).unwrap();
+    cx.update(|cx| {
+        crate::bind_keys(cx);
+        cx.set_global(ActiveTheme(theme::DARK));
+        cx.set_global(Settings { workspace_trust: true, ..Settings::default() });
+    });
+    let (wb, cx) = cx.add_window_view(move |window, cx| Workbench::with_state(state::State::in_memory().ok(), Some(config), window, cx));
+    wb.update_in(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx)));
+    let dir = qa_dir(&format!("{name}-project"));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"t\"\nversion = \"0.1.0\"\n\n[dependencies]\nlocal = { path = \"local\" }\n").unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    let manifest = crate::ui::local_path(&dir.join("Cargo.toml"));
+    wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(manifest.clone(), window, cx));
+    wait_ticking(cx, "Cargo.toml", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)).as_deref() == Some(manifest.as_str()));
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    ed.update(cx, |e, cx| e.set_cursor_line_col_for_test(5, 1, cx));
+    (wb, cx, dir)
+}
+
+/// Cargo reads the folder's configuration and may fetch its toolchain, so none of the new Cargo commands starts it before the
+/// folder is trusted: each asks first, and nothing opens or says it is working.
+#[gpui::test]
+fn the_cargo_commands_ask_before_they_run_in_a_folder_that_is_not_trusted(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx, _dir) = untrusted(cx, "rust-tools-untrusted");
+    for command in ["Rust: Select Features…", "Cargo: Show Duplicate Dependencies", "Cargo: Show Why a Dependency Is Here"] {
+        wb.update_in(cx, |wb, window, cx| wb.run_command_for_test(command, window, cx));
+        wait_ticking(cx, command, |cx| cx.has_pending_prompt());
+        assert!(wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_none(), "{command}");
+        crate::question::cancel_keeps_focus(&wb, cx, "Cancel");
+        cx.run_until_parked();
+        let said = crate::qa_integration_tests::notice(&wb, cx);
+        assert!(!said.contains("Reading the Cargo features") && !said.contains("Asking Cargo"), "{command}: {said}");
+    }
+}

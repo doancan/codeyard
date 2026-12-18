@@ -257,6 +257,26 @@ without a number is not edited.
 around each cursor (the pair next to the cursor if it stands beside a bracket) and keeps what was inside, in one undo step.
 Nothing happens when the cursor is not inside a pair; quotes are not touched.
 
+**Markdown lists and links.** In a Markdown file (`.md`, `.markdown`, `.mdx`) Enter in a list item starts the next one: bullets
+(`-`, `*`, `+`) keep their marker and indentation, numbers count up (`9.` is followed by `10.`), and a task item (`- [x] done`)
+is followed by an empty box (`- [ ] `). Enter in the middle of an item splits it. Enter on an empty item removes its marker and
+keeps the indentation, which ends the list. Lines inside fenced code blocks (also indented ones, as in a list item) are left alone, and with several cursors every cursor
+must be in a list item on its own line, with no selection (otherwise Enter is an ordinary line break); it is one undo step and
+undo puts every cursor back where it was. Turn it off with
+`"markdown.editor.listContinuation": false`. Pasting a single URL (`http://`, `https://`, `ftp://` or `mailto:`) over selected text
+turns each selection into a Markdown link (the text stays, the URL becomes its address) (cursors without a selection get the plain URL), as one undo step; a selection over
+several lines or with unbalanced `[` `]` is replaced by the URL as usual, and so is a selected URL. Inside fenced code or inline code the URL is pasted as plain text. Turn it off with `"markdown.editor.pasteUrlAsLink": false`.
+
+**Go to matching tag.** "Editor: Go to Matching Tag" (palette; no default shortcut) jumps from an opening tag to its closing tag
+and back, in HTML, XML, SVG, JSX, TSX, Vue and Svelte files. The cursor can be anywhere in the tag, including its attributes, or
+right behind its `>`. Nested tags pair by depth; self-closing and void tags (`<br>`), unclosed `<li>`, comments and `<script>` text
+have no partner, and the status bar says the cursor is not on a tag. Between two touching tags (`</p>|</div>`) the one that starts
+at the cursor counts, so a second jump always goes back.
+
+**Open definition to the side.** "Editor: Open Definition to the Side" (palette and the editor's right-click menu; no default
+shortcut) goes to the definition of the symbol at the cursor in the group to the right of the focused one, making that group if
+there is none. With several definitions the first one opens.
+
 **More folding.** "Editor: Toggle Fold" (fold or unfold the region at the cursor line), "Editor: Fold All Except Selected" (fold every
 region except the ones around the cursor) and "Editor: Fold All Regions" (fold only the marked regions) are palette commands
 without default shortcuts. Lines that start with `#region`, `// region`, `# region`, `-- region` or `;; region` and end with the
@@ -1795,6 +1815,41 @@ Rust Run All continues through other targets after one fails. A failed build or 
 results green. When different targets report the same test name, any failure is retained with a note to run that
 test individually for precise attribution.
 
+### Coverage
+
+*Test: Toggle Coverage* (or the gauge button in the Testing view's header) shows the coverage your test tools already
+wrote; nothing is run to make it. The reports are read from the folder by `testing.coverageFiles` (default `lcov.info`,
+`coverage/lcov.info` and `coverage.out`; globs such as `coverage/**/lcov.info` work):
+
+- LCOV, as cargo-llvm-cov, Jest, Vitest, c8, Node and pytest-cov write it (`SF` and `DA` lines). Absolute paths are made
+  relative to the folder; files outside it are left out.
+- Go's `go test -coverprofile`: import paths are mapped through the `module` line of the folder's `go.mod`.
+
+In the editor, a line a test ran has a thin solid bar beside the line numbers, and a line no test ran a wider hollow box,
+so the two differ in shape as well as colour. Lines a report does not measure (comments, blank lines) have neither. When
+the file changed after the report was written, or has unsaved edits, the marks are dimmed: its lines may have moved.
+
+The Testing view gets a **Coverage** row with the total, and under it every file of the report with its percentage
+(rounded down; a file changed since the report is dimmed). Click a file to open it. A report is read again when it
+changes on disk, so running your coverage command again updates the view. Reports over 32 MB are not read. On a remote folder only the
+first 500 files of a report (by path) are checked against the report's time to be dimmed, to spare the connection a round
+trip per file. Go test
+files have no coverage of their own: the percentage of a package is on its source files.
+
+### Continuous test run
+
+*Test: Toggle Continuous Run* runs tests whenever you save, for the open folder and until you close the window. Saves
+within 800 ms make one run; a run still going is stopped first. The tests that run:
+
+- a test file: its own tests;
+- a Rust file: the tests of its crate (the nearest `Cargo.toml`);
+- a Go file: the tests of its package (its folder);
+- a Python or JavaScript file: the test files in the same folder.
+
+Turning it on in a folder you have not trusted asks first; a save never asks, and nothing runs in a folder that is not
+trusted. While it is on, an eye in the status bar shows it (a spinner during a run); click it to open the Testing view.
+Each run shows the Test Results terminal and its summary, as Run All Tests does.
+
 ## Workspaces with several folders
 
 `File: Add Folder to Workspace…` adds a folder to the Explorer as its own section (up to 32 extra);
@@ -2070,7 +2125,7 @@ file belongs to, a member's own in a workspace. They have no default keys; bind 
 and `rust.openCargoToml` in `keybindings.jsonc` if you use them often. The commands below have no
 default keys either; their ids are `rust.runRunnable`, `rust.showStatus`, `rust.reloadWorkspace`, `rust.rebuildProcMacros`,
 `rust.runFlycheck`, `rust.cancelFlycheck`, `rust.clearFlycheck`, `rust.restartAnalyzer`, `rust.explainError`,
-`rust.selectTarget`, `rust.openDocs`, `rust.viewHir`, `rust.viewMir` and `rust.viewSyntaxTree`.
+`rust.selectTarget`, `rust.selectFeatures`, `rust.openDocs`, `rust.viewHir`, `rust.viewMir` and `rust.viewSyntaxTree`.
 
 Opening the manifest also works while the Rust server is off or starting: Codeyard looks from the file's folder up to
 its workspace boundary and opens the nearest manifest. The other Rust commands explain whether language features are
@@ -2200,6 +2255,33 @@ browser; otherwise `rustc --explain E0382` runs in the background and its text o
 **Look at what the compiler sees.** *Rust: Open Documentation* opens docs.rs (or your local `cargo doc` copy when it exists on
 this machine) for the item at the cursor. *Rust: View HIR*, *Rust: View MIR* and *Rust: View Syntax Tree* show rust-analyzer's
 view of the function under the cursor, or of the whole file, as read-only pages.
+
+**Features.** *Rust: Select Features…* lists the Cargo features of the package the active file belongs to (read with `cargo
+metadata`, in a folder you have trusted) in a multi-select list: *Default features* first, then every feature with what it
+enables. Tab or a click checks a row, Enter applies. The choice is written to `rust.features` and `rust.noDefaultFeatures`
+and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace);
+when *Apply Rust Setup* already put `rust-analyzer.cargo.features` in your settings, it follows, so analysis and checks match.
+Otherwise rust-analyzer and the test lenses keep their own features, and a notice offers *Apply Rust Setup*. While features are on, a status bar item shows how many; clicking it opens
+the picker. In a workspace of several packages, open a file of the package first. A configured feature the package does not
+declare stays in the list, marked, so it can be removed. The id is `rust.selectFeatures`.
+
+**Related tests, layout and item tree.** *Rust: Find Related Tests* lists the tests rust-analyzer connects to the function at
+the cursor, with Run and Debug for each. *Rust: View Memory Layout* shows the size, alignment and offset of a type and its
+fields as a tree, and *Rust: View Item Tree* the item tree of the file, as read-only pages (`rust.relatedTests`,
+`rust.viewMemoryLayout`, `rust.viewItemTree`). They need a rust-analyzer that has these requests; an older one says so.
+
+**Why is this crate here?** In `Cargo.toml`, *Cargo: Show Why a Dependency Is Here* (`cargo.whyDependency`, also in Quick Fix on
+the dependency's line and named in its hover) runs `cargo tree -i <crate> -e normal` and shows who depends on it, as a
+read-only page cut like the other Rust views. *Cargo: Show Duplicate Dependencies* (`cargo.showDuplicates`) runs
+`cargo tree -d` for the crates built in two versions. Both run in a trusted folder only; without Cargo the notice says how to
+install it.
+
+**Workspace tasks.** In a trusted Cargo folder, *Tasks: Run Task…* lists `cargo run -p <package> --bin <name>` for each
+member's binaries and `--example <name>` for its examples (in a workspace of one package the label has no package name), and
+`cargo bench`, `cargo doc --no-deps`, `cargo fmt --all --check` and `cargo clippy --fix --allow-dirty --allow-staged` for the workspace. They
+build with `rust.profile`, `rust.target`, `rust.targetDir` and `rust.features`; a feature is passed only to the packages that
+declare it (`package/feature` in a workspace of several), since Cargo refuses an unknown one. The build shortcut keeps using
+the plain `cargo build` and does not wait for Cargo.
 
 **Cross-compiling.** `rust.target` adds `--target <triple>` to Run, Debug, tests and the runnables. *Rust: Select Target…*
 lists the targets `rustup target list --installed` reports (or this machine's own when rustup is not installed) and writes
@@ -2428,8 +2510,29 @@ program, and Shift or ⌥ then opens the menu.
 - *Reset Terminal* (right-click menu) switches off a mouse mode or full-screen mode that a dropped SSH connection or a killed program left on.
 - A split opens in the folder the shell is in.
 
+**Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
+first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click
+menu). A pick is typed at the prompt and never run: read it, edit it if you like, and press Enter. A folder is typed as a
+quoted `cd` (`Set-Location` in PowerShell). The last 100 commands and 50 folders of each workspace (per machine and
+folder, so an SSH host keeps its own) are kept for the next start; `"terminal.history.persist": false` keeps them for the
+session only (lists already saved are not deleted, they are just not used), and *Terminal: Clear Saved Terminal History*
+removes the lists of the open workspace only. A command that starts with a space is never
+kept, as in your shell's own history, so start a command that holds a secret with a space. The command is read from the
+screen between the end of the prompt and the start of the command; when that is not sure it is left out rather than
+guessed: a command over several lines, the screen cleared or the terminal resized while typing, a prompt drawn again
+while you type (a completion list in bash, a theme that redraws its prompt such as powerlevel10k's transient or
+instant prompt, a right-hand prompt drawn after the prompt end, as fish draws `fish_right_prompt`), a command that ends
+at the right edge with a blank before it, or a remote host whose agent predates this release. A pick is typed only at a shell prompt, never into a running program.
+
+**Quick fixes.** When a command fails with a usual way out, a light bulb appears on its red dot: click it or press ⌘.
+(Ctrl+.), or run *Terminal: Show Quick Fixes*, and pick a fix to type it at the prompt. Fixes are offered for `git push`
+on a branch without an upstream (the `git push --set-upstream …` command git names), a port already in use (a command
+that shows which program listens on it, and on SSH the Ports view), a command not found whose name is close to a
+program on the host (`gti` → `git`), and the commands npm and cargo suggest for a mistyped one. Nothing runs on its own.
+Only the last 8 KB of the failed command's output is looked at. `"terminal.quickFixes.enabled": false` turns them off.
+
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
-system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps. On Windows, PowerShell
+system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
 (Windows PowerShell 5.1 and PowerShell 7) is marked where Windows' console host passes the marks on to the terminal, as
 current Windows 11 does; with an older console host PowerShell runs as before, unmarked. cmd has no way to mark its
 commands.

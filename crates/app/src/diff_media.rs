@@ -287,7 +287,7 @@ impl DiffView {
                     .rounded(px(theme::radius::MD))
                     .bg(c(p.accent))
                     .text_color(c(p.on_accent))
-                    .when(!self.busy, |d| d.cursor_pointer().hover(|s| s.opacity(0.9)))
+                    .when(!self.busy, |d| d.cursor_pointer().hover(|d| d.bg(c(crate::ui::hover_fill(p.accent, p.on_accent)))))
                     .when(self.busy, |d| d.opacity(0.5))
                     .child(label.clone()),
                 crate::a11y_controls::Control::button(self.path.clone(), "stage-file", label, |_, _| {}),
