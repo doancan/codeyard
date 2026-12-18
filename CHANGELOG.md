@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-18
+
 ### Added
 
 - Terminal: Run Recent Command… and Go to Recent Directory… list the commands and folders of the workspace's terminals;
@@ -2605,6 +2607,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.21.0]: https://github.com/doancan/codeyard/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/doancan/codeyard/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/doancan/codeyard/compare/v0.19.0...v0.19.1
