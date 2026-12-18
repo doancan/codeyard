@@ -170,7 +170,6 @@ Another publisher now: {0}. The version you have came from {1}.
 Answer the install sheet first.	
 App: Quit	
 Apple Container supports connecting, starting containers and viewing logs. Dev Container project creation is not supported by this adapter yet; connect to an existing Apple container.	
-Application details	
 Applied {}	
 Apply	
 Apply (keep the stash)	
@@ -434,8 +433,10 @@ Close Saved
 Close a terminal first: at most {} can be open.	
 Close all projects on {}?	
 Close details	
+Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open)	
 Close the other program, then try again.	
 Close the terminal?	
+Close to the Left	
 Close to the Right	
 Close window	
 Close without saving	
@@ -463,6 +464,7 @@ Codeyard {} is available
 Codeyard {} is available. Click for details.	
 Codeyard {} is installed. Click for details.	
 Codeyard {} is ready	
+Codeyard {} release notes	
 Collapse	
 Collapse All	
 Collapse All Files	
@@ -624,7 +626,6 @@ Copy Problem
 Copy Relative Path	
 Copy Report	
 Copy Value	
-Copy Version	
 Copy as Expression	
 Copy branch name	
 Copy code	
@@ -996,6 +997,7 @@ Downloads folder unavailable
 Download…	
 Drag projects here	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
+Draw a coloured line on the top edge of a tab that has unsaved changes	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
 Drop	
@@ -1036,6 +1038,9 @@ Editor: Collapse Blank Lines
 Editor: Convert Indentation to Spaces	
 Editor: Convert Indentation to Tabs	
 Editor: Copy Line Down	
+Editor: Decrement Number by 0.1	
+Editor: Decrement Number by 1	
+Editor: Decrement Number by 10	
 Editor: Delete All Right	
 Editor: Delete Duplicate Lines	
 Editor: Delete Line	
@@ -1045,6 +1050,8 @@ Editor: Find
 Editor: Find All References	
 Editor: Fold	
 Editor: Fold All	
+Editor: Fold All Except Selected	
+Editor: Fold All Regions	
 Editor: Fold Level 1	
 Editor: Fold Level 2	
 Editor: Fold Level 3	
@@ -1060,6 +1067,9 @@ Editor: Go to Implementations
 Editor: Go to Type Definition	
 Editor: HTML Escape	
 Editor: HTML Unescape	
+Editor: Increment Number by 0.1	
+Editor: Increment Number by 1	
+Editor: Increment Number by 10	
 Editor: Insert Date	
 Editor: Insert Date and Time (UTC)	
 Editor: Insert UUID	
@@ -1072,6 +1082,7 @@ Editor: Pick Color…
 Editor: Quick Fix…	
 Editor: Redo	
 Editor: Remove Blank Lines	
+Editor: Remove Brackets	
 Editor: Remove Line Comment	
 Editor: Rename Symbol	
 Editor: Replace	
@@ -1093,6 +1104,7 @@ Editor: Sort Lines (Natural)
 Editor: Sort Lines Ascending	
 Editor: Sort Lines Descending	
 Editor: Toggle Block Comment	
+Editor: Toggle Fold	
 Editor: Toggle Line Comment	
 Editor: Transform to CONSTANT_CASE	
 Editor: Transform to Lowercase	
@@ -1573,6 +1585,7 @@ Insert a snippet (or type its prefix in the editor and press Tab)
 Insert the closing bracket or quote	
 Insert the closing tag when an HTML/XML/JSX tag is opened	
 Install	
+Install Codeyard {} and restart now.	
 Install Language Services	
 Install and Restart	
 Install from File…	
@@ -1828,6 +1841,7 @@ More context lines
 More…	
 Most files Compare: Folders… reads on each side before it stops and says so	
 Most files a structural search reads and parses	
+Most tabs one editor group keeps while the limit is on	
 Mount paths are shown as reported by the engine. Volume and bind-mount sizes are not included in container disk usage.	
 Mounted storage	
 Mounts	
@@ -3381,6 +3395,7 @@ The input “{0}” is of type “{1}”, which would run a command; use promptS
 The input “{}” would run an editor command; use promptString or pickString.	
 The jump host or proxy command failed. Check ProxyJump and ProxyCommand for this host.	
 The key needs its passphrase. Add it to the agent with ssh-add.	
+The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	
 The language server proposed no changes.	
 The language server sent a documentation link that is not a web page or a local HTML file, so it was not opened	
 The language server's refactoring is too large to review ({0} files, {1} changes; the limit is {2} files and {3} changes). Nothing was changed.	
@@ -3712,7 +3727,7 @@ Update failed
 Update installed	
 Update installed. Restart Codeyard to finish.	
 Update needs your OK	
-Update {}	
+Update to {}	
 Update {} dependency in this file to its newest compatible version|Update {} dependencies in this file to their newest compatible versions	
 Update {} dependency in this file to the latest version|Update {} dependencies in this file to the latest versions	
 Update “{0}” to the latest version, {1}	
@@ -3776,6 +3791,9 @@ View: Close Other Editors
 View: Close Saved Editors	
 View: Containers	
 View: Copy Editor into New Window	
+View: Editor Font Zoom In	
+View: Editor Font Zoom Out	
+View: Editor Font Zoom Reset	
 View: Files	
 View: Focus Left Editor Group	
 View: Focus Lower Editor Group	
@@ -3931,6 +3949,7 @@ Zoom Out
 Zoom in (+)	
 Zoom level	
 Zoom out (-)	
+Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	
 `{}` did not answer within {} seconds; check the network connection and try again	
 `{}` is not installed or not on PATH	
 a comment is not closed	

@@ -68,7 +68,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Focus left / right group when the corresponding terminal is absent | ⌘1 / ⌘2 | Ctrl+1 / Ctrl+2 |
 | Source control | ⌃⇧G | Ctrl+Shift+G |
 | Problems | ⇧⌘M | Ctrl+Shift+M |
-| Go to definition | F12 or ⌘-click | F12 or Ctrl+click |
+| Go to definition | F12 or ⌘-click (⌥-click with `ctrlCmd`) | F12 or Ctrl+click (Alt+click with `ctrlCmd`) |
 | Suggestions / hover | ⌃Space / ⌘K ⌘I | Ctrl+Space / Ctrl+K Ctrl+I |
 | Next / previous change (diff) | F7 / ⇧F7 | F7 / Shift+F7 |
 | Pick the change / stage or unstage the picked lines (diff) | Space / ↵ | Space / Enter |
@@ -76,7 +76,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Word left / right (+Shift selects) | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
 | Delete word left / right | ⌥⌫ / ⌥⌦ | Ctrl+Backspace / Ctrl+Delete |
 | Select word / line | double / triple click | double / triple click |
-| Add cursor (click) | ⌥-click | Alt+click |
+| Add cursor (click) | ⌥-click (⌘-click with `ctrlCmd`) | Alt+click (Ctrl+click with `ctrlCmd`) |
 | Add cursor above / below | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Select next occurrence | ⌘D | Ctrl+D |
 | Back to one cursor | Esc | Esc |
@@ -160,7 +160,13 @@ Drag files and folders onto a folder to move them (an existing file is never
 overwritten). Deleting a file or folder deletes it permanently after asking; with
 `"files.enableTrash": true` local files go to the Trash instead. SSH hosts have no Trash: there the question says
 "Permanently delete … on <host>?" and the button is *Delete Permanently*. Right-click a tab for close others /
-to the right / saved, pin, copy path; drag tabs to reorder them or onto the other group.
+to the left / to the right / saved, pin, copy path; drag tabs to reorder them or onto the other group.
+With `workbench.editor.limit.enabled` on, a group keeps at most `workbench.editor.limit.value` tabs (1 to 100, default 10): opening
+a file that would pass the limit closes the least recently used tab (a preview tab first). A tab with unsaved changes, a pinned
+tab and the tab in front are never closed, so a group can stay above the limit; the closed file can be reopened with *Reopen
+Closed Editor*.
+`workbench.editor.highlightModifiedTabs` (off by default) draws a coloured line on the top edge of a tab that has unsaved changes,
+besides the dot where the close button is.
 Right-click in the editor for go to definition / references, rename, cut/copy/paste,
 file history and blame. A single click in the tree opens a preview tab (italic) that the next
 preview replaces; editing or double-clicking keeps it. Tabs of files with the same name show
@@ -241,6 +247,21 @@ Palette commands: Transform to Title Case, Duplicate Selection, Trim Trailing Wh
 Transpose Characters, Reverse Lines, Delete Duplicate Lines, "Search: Find TODO Comments"
 (TODO, FIXME, HACK, XXX, BUG), "View: Switch Editor…" and "View: Toggle Zen Mode".
 
+**Change a number.** "Editor: Increment Number by 1 / by 0.1 / by 10" and the matching "Decrement" commands (palette; no
+default shortcut, bind them in `keybindings.jsonc`) change the number under each cursor, or on each selected line, in one
+undo step. A number is an optional `-`, digits and optional `.digits`: decimals keep their digit count (`0.9` + 0.1 is
+`1.0`), leading zeros keep the width (`009` becomes `010`), hex (`0x1F`) and exponents (`1e5`) are left alone, and a line
+without a number is not edited.
+
+**Remove brackets.** "Editor: Remove Brackets" (palette; no default shortcut) deletes the nearest pair of `()`, `[]` or `{}`
+around each cursor (the pair next to the cursor if it stands beside a bracket) and keeps what was inside, in one undo step.
+Nothing happens when the cursor is not inside a pair; quotes are not touched.
+
+**More folding.** "Editor: Toggle Fold" (fold or unfold the region at the cursor line), "Editor: Fold All Except Selected" (fold every
+region except the ones around the cursor) and "Editor: Fold All Regions" (fold only the marked regions) are palette commands
+without default shortcuts. Lines that start with `#region`, `// region`, `# region`, `-- region` or `;; region` and end with the
+matching `endregion` line fold like any other region, nested ones included; a marker without a partner is ignored.
+
 **Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
 `workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
 `workbench.editor.centeredLayoutWidth` px (400 to 3000, default 900) in the middle of the window, with equal margins on both
@@ -251,6 +272,20 @@ been used for the first time. The layout is not used while the window shows more
 group, and in an area narrower than the column the editor fills the area; the choice is kept and applies again at one group.
 Diffs, large files and pages (Settings, Markdown preview…) always use the full width. It works together with Zen mode and
 the interface scale (the width is in scaled px).
+
+**Multi-cursor modifier.** `editor.multiCursorModifier` chooses the key that adds a cursor when you click. `alt` (default):
+Alt-click adds or removes a cursor and Cmd-click (Ctrl-click on Windows and Linux) goes to the definition or opens the
+link. `ctrlCmd`: Cmd/Ctrl-click adds or removes a cursor and Alt-click goes to the definition. Alt+Shift+drag selects a
+column with either value, and a plain or Shift click is unchanged.
+
+**Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
+default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in
+`keybindings.jsonc` if you want some) change only the size of the text in the editors of that window, 1 px at a time,
+between 6 and 48 px like `editor.fontSize`; the line height grows with the text. The interface scale (*View: Zoom In*,
+`ui.scale`) and the terminal are not affected. The zoom is not saved: it belongs to the window and is gone when the window
+closes or the app restarts, and *Editor Font Zoom Reset* returns to `editor.fontSize`. With `"editor.mouseWheelZoom": true`
+(default `false`) Cmd+wheel (Ctrl+wheel on Windows and Linux) over an editor zooms the same way; scrolling without the
+key is unchanged. Diffs, large files and the merge view keep the configured size.
 
 The cursor blinks for a few seconds after you stop typing, then stays solid: an idle window
 draws nothing, so the GPU gives its frame buffers back (about 110 MB on a Retina Mac).
@@ -398,6 +433,11 @@ format, and says when it is animated. A GIF or WebP animation plays (it starts p
 `workbench.reduceMotion`); an animated PNG shows its first frame. Pictures over 20 MB, 50 million pixels or 16,384 pixels on a side (and animations whose
 frames add up to that many) are not decoded: the tab says so, and a damaged, cut or empty file is reported as such instead of
 showing a blank tab. The tab does not follow changes to the file on disk; close and open it again.
+
+**Find history.** In the find bar (⌘F, ⌥⌘F), ↑ and ↓ in the Find field recall the last 30 searches you ran (with ↵, ⇧↵, ⌥↵ or a
+replace), together with their Match case, Whole word and Regular expression options; ↓ past the newest empties the field. The Replace
+field recalls the last 30 replacements the same way. The history is shared by all editors, is not saved, and ignores empty and repeated
+entries.
 
 **Find in files** (⇧⌘F) has a replace field. "Replace All" (or ↵ in the field, or "replace in
 this file" on a result) does not write anything: it opens a Search Editor with a replacement
@@ -565,7 +605,7 @@ opens at the size of the window in front, a little down and right of it, with a 
 a window takes that window's place (see *Projects*). A recent project or Open Folder… never replaces the folder of the front window: an empty
 window takes it, a project that is already open comes forward, and any other opens in a window of its own.
 
-The gear at the bottom of the activity bar is one menu: **About Codeyard** (version), Settings,
+The gear at the bottom of the activity bar is one menu: **About Codeyard** (a popup with the version, platform and protocol, and the remote agent while one is connected; Esc or *Close* dismisses it), Settings,
 Color Theme, File Icon Theme, Keyboard Shortcuts and the Command Palette.
 
 **Settings** (⌘, or "Preferences: Open Settings") is a page with categories, search, switches,
@@ -1015,11 +1055,19 @@ set it) takes:
 | Value | What happens |
 | --- | --- |
 | `ask` (default) | Nothing is checked. A few seconds after the first window opens, once, Codeyard asks whether to check daily. *Check Daily* and *Only When I Ask* write `daily` or `manual` for you; closing the question with Esc writes nothing and asks again after 30 days. |
-| `daily` | Looks when Codeyard starts and then once in 24 hours while it runs (one successful check a day). If a check fails, for instance offline, it is tried again every three hours while Codeyard runs, but after three failed attempts in a day it waits for the next day. A newer version shows a badge on the gear button (no notice, no status bar text) at the bottom of the activity bar; a failed check is only logged to stderr. |
+| `daily` | Looks when Codeyard starts and then once in 24 hours while it runs (one successful check a day). If a check fails, for instance offline, it is tried again every three hours while Codeyard runs, but after three failed attempts in a day it waits for the next day. A newer version shows the **Update to X** button in the status bar and a badge on the gear button (no notice, no dialog); a failed check is only logged to stderr. |
 | `manual` | Only **Help ▸ Check for Updates…** (palette: *Help: Check for Updates…*; on macOS also under the *codeyard* menu) looks. |
 
 That command works whatever the setting says, and shows its errors. Debug builds and windows started with `--do` or `--panel` never
 ask and never check by themselves.
+
+**The button.** While a version is on offer the status bar shows **Update to 0.13.0** (tooltip: "Install Codeyard 0.13.0 and restart now."). One
+click installs and restarts, without a dialog: the button reads "Updating… 40%", then "Installing…", and Codeyard restarts by itself
+(*What comes back* below). While it downloads, a click opens the dialog below (*Cancel* is there); if the update fails the button reads
+"Update failed" and a click shows what went wrong. Copies that cannot update themselves (a development build, a portable or
+read-only copy, Linux) keep the older way: the click opens the dialog with *Download Page*. A skipped version shows no button. The
+button is reached with Tab and pressed with Enter or Space, and a screen reader announces it as a button with its tooltip text.
+If the status bar is hidden, the gear button and **Help: Check for Updates…** do the same through the dialog.
 
 **The dialog.** On macOS it is a window of its own, titled *Software Update*, with the app's icon, like the update windows of other Mac
 apps (other systems draw it as a card over the editor). Closing it with the red button, ⌘W or Esc does what *Later* does. *Checking*, then either "Codeyard is up to date" or the new version with its release notes. *Install and Restart*
@@ -1032,9 +1080,9 @@ window does not close. The notes are reached with Tab and scroll with the arrow 
 given their text, the first 8 KB of it; Codeyard draws at most the first 64 KB of very long notes and points to GitHub for the rest).
 Closing the dialog of a failed update dismisses the failure and the red badge on the gear button.
 
-**What's new.** The first start after an update opens a dialog with the notes of the version you now run, under Features,
+**What's new.** The first start after an update opens a popup (not a tab) with the notes of the version you now run, under Features,
 Improvements, Fixes and Security, once; *Release Page* opens the full notes on GitHub. A new install, or a profile that ran a newer
-version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the app, so they appear offline.
+version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the app, so they appear offline. **Help: Release Notes** (menu and palette) opens the same popup for the version you run, with *Release Page* and *Close*; a build without notes opens the release page on GitHub instead.
 
 **What comes back after the restart.** Every window that has a folder open is reopened, on the same computer or SSH host, and the one that
 was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what

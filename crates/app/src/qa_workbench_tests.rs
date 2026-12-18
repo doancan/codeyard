@@ -860,20 +860,20 @@ fn qa_blank_startup_hides_the_welcome_content() {
     }
 }
 
-/// The version lives in About (gear menu, app menu, palette), not on the start page.
+/// The version lives in About (gear menu, app menu, palette), not on the start page: a popup, not a tab.
 #[gpui::test]
 fn qa_about_is_reachable_and_shows_the_version(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx);
     assert!(wb.read_with(cx, |wb, _| wb.command_labels_for_test()).iter().any(|l| l == "Help: About Codeyard"));
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Help: About Codeyard", window, cx));
     cx.run_until_parked();
-    assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("about", true)));
-    assert!(wb.read_with(cx, |wb, _| wb.command_labels_for_test()).len() > 50);
-    cx.simulate_keystrokes("enter");
-    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(format!("Codeyard {}", env!("CARGO_PKG_VERSION"))));
+    assert!(wb.read_with(cx, |wb, _| wb.page_for_test()).is_none(), "About is no tab");
+    let about = wb.read_with(cx, |wb, cx| wb.update_dialog_for_test(cx)).expect("About is a popup");
+    assert!(about.text.contains(env!("CARGO_PKG_VERSION")), "{}", about.text);
+    assert_eq!(about.buttons, ["Close"]);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(wb.read_with(cx, |wb, _| wb.page_for_test()).is_none());
+    assert!(wb.read_with(cx, |wb, cx| wb.update_dialog_for_test(cx)).is_none());
 }
 
 /// The setting is a normal choice in the settings page and in settings.jsonc.

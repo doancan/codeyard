@@ -652,3 +652,26 @@ fn auto_closing_tags_defaults_on_and_can_be_turned_off() {
     let (_, w) = parse_layers(r#"{ "editor.autoClosingTags": "never" }"#, &[]).unwrap();
     assert_eq!(w.len(), 1, "{w:?}");
 }
+
+#[test]
+fn the_open_tab_limit_is_off_by_default_and_stays_within_its_range() {
+    let (s, w) = parse_layers("{}", &[]).unwrap();
+    assert!(w.is_empty() && !s.editor_limit_enabled && s.editor_limit == 10, "{w:?}");
+    let (s, w) = parse_layers(r#"{ "workbench.editor.limit.enabled": true, "workbench.editor.limit.value": 25 }"#, &[]).unwrap();
+    assert!(w.is_empty() && s.editor_limit_enabled && s.editor_limit == 25, "{w:?}");
+    for value in ["0", "101", "25.5", r#""ten""#] {
+        let (s, w) = parse_layers(&format!(r#"{{ "workbench.editor.limit.value": {value} }}"#), &[]).unwrap();
+        assert_eq!(s.editor_limit, 10, "{value} keeps the default");
+        assert_eq!(w.len(), 1, "{value}: {w:?}");
+    }
+}
+
+#[test]
+fn highlighting_modified_tabs_is_off_by_default() {
+    let (s, w) = parse_layers("{}", &[]).unwrap();
+    assert!(w.is_empty() && !s.highlight_modified_tabs, "{w:?}");
+    let (s, w) = parse_layers(r#"{ "workbench.editor.highlightModifiedTabs": true }"#, &[]).unwrap();
+    assert!(w.is_empty() && s.highlight_modified_tabs, "{w:?}");
+    let (s, w) = parse_layers(r#"{ "workbench.editor.highlightModifiedTabs": "yes" }"#, &[]).unwrap();
+    assert!(!s.highlight_modified_tabs && w.len() == 1, "{w:?}");
+}

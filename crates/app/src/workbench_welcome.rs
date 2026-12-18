@@ -81,27 +81,9 @@ impl Workbench {
         cx.notify();
     }
 
-    /// "About Codeyard": version info is here, not on the welcome screen (gear menu, app menu, palette).
+    /// "About Codeyard": version info is here, not on the welcome screen (gear menu, app menu, palette). A popup like the update dialog.
     pub(super) fn show_about(&mut self, _: &ShowAbout, window: &mut Window, cx: &mut Context<Self>) {
-        let remote = if matches!(self.remote.conn, super::Conn::Connected { .. }) && self.remote.host.is_remote() {
-            let info = self.remote.host.info();
-            Some((self.remote.host.label(), info.version))
-        } else {
-            None
-        };
-        let previous_focus = window.focused(cx);
-        let view = cx.new(|cx| crate::about_page::AboutPage::new(remote, cx));
-        self.tabs._page_sub = Some(cx.subscribe_in(&view, window, move |this, _, _: &crate::about_page::CloseAbout, window, cx| {
-            this.close_page(cx);
-            window.focus(previous_focus.as_ref().unwrap_or(&this.focus_handle));
-        }));
-        window.focus(&view.focus_handle(cx));
-        self.tabs.page = Some(Page::About(view));
-        self.reveal_editor_area(window, cx);
-        self.tabs.page_active = true;
-        self.tabs.diff_active = false;
-        self.tabs.large_active = false;
-        cx.notify();
+        self.open_info_dialog(super::update_glue::Dialog::About, window, cx);
     }
 
     /// Palette: show the full disk access dialog on demand.
@@ -264,7 +246,6 @@ impl Workbench {
             (
                 match p {
                     Page::Welcome => "welcome",
-                    Page::About(_) => "about",
                     Page::Containers => "containers",
                     Page::Extension => "extension",
                     Page::ExtensionInspector => "extension-inspector",

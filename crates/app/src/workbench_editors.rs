@@ -10,6 +10,26 @@ use host::Host;
 use super::{EditorOpt, Notice, NoticeSource, OpenWithKind, OverlayKind, PickItem, PickSource, Picker, Settings, Workbench, editor, parent_of};
 use crate::ui;
 
+/// A tab as the open-tab limit sees it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LimitTab {
+    /// How long ago the tab was in front: 0 is the latest; a tab not in the recent list is the oldest.
+    pub rank: usize,
+    pub dirty: bool,
+    pub pinned: bool,
+    pub preview: bool,
+}
+
+/// The tabs (by index) a group closes so that it holds at most `limit`: a preview tab first, then the least recently
+/// used. The tab in front, a tab with unsaved changes and a pinned tab are never closed, so a group can stay above
+/// the limit.
+pub(super) fn tabs_over_limit(tabs: &[LimitTab], front: Option<usize>, limit: usize) -> Vec<usize> {
+    let mut candidates: Vec<usize> = (0..tabs.len()).filter(|&i| Some(i) != front && !tabs[i].dirty && !tabs[i].pinned).collect();
+    candidates.sort_by_key(|&i| (!tabs[i].preview, std::cmp::Reverse(tabs[i].rank)));
+    candidates.truncate(tabs.len().saturating_sub(limit));
+    candidates
+}
+
 impl Workbench {
     pub(super) fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.remote.host.clone();
@@ -51,6 +71,7 @@ impl Workbench {
             self.tabs.editors.push(ed);
             let ix = self.tabs.editors.len() - 1;
             self.activate(ix, window, cx);
+            self.enforce_editor_limit(window, cx);
             return;
         }
         if let Some(ix) = self.tabs.editors.iter().position(|e| e.read(cx).path == path) {
@@ -90,6 +111,7 @@ impl Workbench {
                         this.tabs.editors.len() - 1
                     });
                     this.activate(index, window, cx);
+                    this.enforce_editor_limit(window, cx);
                     if previous_group != group_key && this.tabs.contains_key(previous_group) {
                         this.focus_group_key(previous_group, window, cx);
                     }
@@ -131,6 +153,7 @@ impl Workbench {
                             None => this.tabs.editors.len() - 1,
                         };
                         this.activate(ix, window, cx);
+                        this.enforce_editor_limit(window, cx);
                     }
                     // Too big to read in one go: read-only view loaded in pieces.
                     Err(editor::OpenError::Host(host::HostError::Op(proto::Error::TooLarge { .. }))) => {
@@ -154,6 +177,33 @@ impl Workbench {
         })
         .detach();
         cx.notify();
+    }
+
+    /// `workbench.editor.limit.enabled`: a file was just opened in front; close the tabs that no longer fit in this group.
+    fn enforce_editor_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Settings>();
+        if !settings.editor_limit_enabled {
+            return;
+        }
+        let limit = settings.editor_limit;
+        let tabs: Vec<LimitTab> = self
+            .tabs
+            .editors
+            .iter()
+            .map(|ed| {
+                let e = ed.read(cx);
+                LimitTab {
+                    rank: self.nav.recent_files.iter().position(|p| *p == e.path).unwrap_or(usize::MAX),
+                    dirty: e.is_dirty(),
+                    pinned: e.pinned,
+                    preview: e.preview,
+                }
+            })
+            .collect();
+        let close = tabs_over_limit(&tabs, self.tabs.active, limit);
+        if !close.is_empty() {
+            self.close_tabs(close, window, cx);
+        }
     }
 
     pub(super) fn close_all_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -433,3 +483,7 @@ impl Workbench {
         self.show_options(crate::i18n::t("Indentation for this file"), opts, window, cx);
     }
 }
+
+#[cfg(test)]
+#[path = "workbench_editor_limit_tests.rs"]
+mod limit_tests;

@@ -1822,6 +1822,53 @@ fn find_and_replace_in_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn find_bar_recalls_searches_with_up_and_down(cx: &mut TestAppContext) {
+    let file = tmp("find-history", "İğne foo bar\nfoo\n".as_bytes());
+    let (wb, cx) = setup(cx);
+    open(&wb, &file, cx);
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    let bar = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.find_bar()).expect("find bar open");
+    let field = |cx: &mut VisualTestContext| bar(cx).read_with(cx, |b, cx| (b.query(cx), b.case_sensitive, b.whole_word, b.regex));
+
+    // Searches run with ↵ are remembered with their options; an empty field and a repeat are not.
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("iğne");
+    cx.simulate_keystrokes("enter enter");
+    cx.simulate_keystrokes("alt-c");
+    bar(cx).update(cx, |b, cx| b.set_query("foo", cx));
+    cx.simulate_keystrokes("enter");
+    bar(cx).update(cx, |b, cx| b.set_query("b.r", cx));
+    cx.simulate_keystrokes("alt-r enter");
+    assert_eq!(field(cx), ("b.r".into(), true, false, true));
+
+    cx.simulate_keystrokes("up");
+    assert_eq!(field(cx), ("foo".into(), true, false, false));
+    cx.simulate_keystrokes("up");
+    assert_eq!(field(cx), ("iğne".into(), false, false, false), "the options it was run with come back");
+    cx.simulate_keystrokes("up");
+    assert_eq!(field(cx).0, "iğne", "stays at the oldest");
+    cx.simulate_keystrokes("down down");
+    assert_eq!(field(cx).0, "b.r");
+    cx.simulate_keystrokes("down");
+    assert_eq!(field(cx).0, "", "past the newest is an empty search");
+
+    // The history is shared by every editor and is not tied to a bar: close, reopen, and Up finds the newest.
+    cx.simulate_keystrokes("escape cmd-f");
+    bar(cx).update(cx, |b, cx| b.set_query("", cx));
+    cx.simulate_keystrokes("up");
+    assert_eq!(field(cx), ("b.r".into(), true, false, true));
+
+    // The Replace field has its own history, with Preserve case.
+    cx.simulate_keystrokes("alt-cmd-f");
+    bar(cx).update(cx, |b, cx| b.set_replacement("yeni", cx));
+    cx.simulate_keystrokes("enter");
+    bar(cx).update(cx, |b, cx| b.set_replacement("", cx));
+    cx.simulate_keystrokes("up");
+    assert_eq!(bar(cx).read_with(cx, |b, cx| b.replacement(cx)), "yeni");
+    assert_eq!(field(cx).0, "b.r", "the find field is left alone");
+}
+
+#[gpui::test]
 fn word_keys_clicks_and_undo_to_clean(cx: &mut TestAppContext) {
     let file = tmp("words", "let şeker_2 = foo(bar);\nikinci satır\n".as_bytes());
     let (wb, cx) = setup(cx);

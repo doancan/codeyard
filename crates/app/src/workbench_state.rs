@@ -393,6 +393,8 @@ pub(super) struct UpdateUi {
     pub(super) notes_text: String,
     /// The notes region takes the keyboard (Up, Down, Page Up/Down, Home, End scroll it) and is reached by Tab before the buttons.
     pub(super) notes_focus: FocusHandle,
+    /// The status bar's update button.
+    pub(super) button_focus: FocusHandle,
     pub(super) notes_scroll: gpui::ScrollHandle,
     pub(super) kind: crate::update_install::InstallKind,
     pub(super) run: Option<update_glue::Run>,
@@ -419,8 +421,8 @@ pub(super) struct UpdateUi {
     pub(super) opening: bool,
     /// The version this one replaced, while the "what's new" dialog tells about it.
     pub(super) previous: Option<String>,
-    /// "Install and Restart" was pressed and the dialog has stayed open: the app restarts by itself once the update is installed.
-    /// Hiding the dialog takes it back (the update then waits for the user, with its badge).
+    /// "Install and Restart" (the dialog's or the status bar's) was pressed: the app restarts by itself once the update is
+    /// installed. Hiding the dialog or cancelling the download takes it back (the update then waits for the user, with its badge).
     pub(super) restart_when_ready: bool,
 }
 
@@ -434,6 +436,7 @@ impl UpdateUi {
             notes: Vec::new(),
             notes_text: String::new(),
             notes_focus: cx.focus_handle().tab_stop(true),
+            button_focus: cx.focus_handle(),
             notes_scroll: gpui::ScrollHandle::new(),
             kind: crate::update_install::InstallKind::Manual(crate::update_install::ManualReason::NotInstalled),
             run: None,

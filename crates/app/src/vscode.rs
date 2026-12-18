@@ -50,11 +50,15 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
             | "editor.tabSize"
             | "editor.insertSpaces"
             | "editor.formatOnSave"
+            | "editor.mouseWheelZoom"
             | "files.trimTrailingWhitespace"
             | "files.insertFinalNewline"
             | "files.autoSaveDelay"
             | "search.maxResults"
-            | "files.hotExit" => {
+            | "files.hotExit"
+            | "workbench.editor.highlightModifiedTabs"
+            | "workbench.editor.limit.enabled"
+            | "workbench.editor.limit.value" => {
                 set(key, v.clone());
                 true
             }
@@ -90,6 +94,13 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 Some(m) => {
                     let globs: Vec<Value> = m.iter().filter(|(_, on)| on.as_bool() == Some(true)).map(|(g, _)| json!(g)).collect();
                     set(key, Value::Array(globs));
+                    true
+                }
+                None => false,
+            },
+            "editor.multiCursorModifier" => match v.as_str().filter(|m| crate::multi_cursor::MultiCursorModifier::parse(m).is_some()) {
+                Some(modifier) => {
+                    set(key, json!(modifier));
                     true
                 }
                 None => false,
@@ -557,6 +568,7 @@ mod tests {
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
             "terminal.integrated.fontSize": 12, "editor.formatOnSaveMode": "modificationsIfAvailable",
+            "editor.mouseWheelZoom": true, "editor.multiCursorModifier": "ctrlCmd",
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
         let c = convert_settings(vs, &themes);
@@ -570,11 +582,25 @@ mod tests {
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
         assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
+        assert_eq!(get("editor.mouseWheelZoom"), Some(json!(true)));
+        assert_eq!(get("editor.multiCursorModifier"), Some(json!("ctrlCmd")));
         assert_eq!(c.skipped, 1, "gitlens");
+        let c = convert_settings(r#"{"editor.multiCursorModifier": "meta"}"#, &themes);
+        assert!(c.settings.is_empty() && c.skipped == 1, "an unknown modifier is not carried over");
         let c = convert_settings(r#"{"editor.formatOnSaveMode": "everything"}"#, &themes);
         assert!(c.settings.is_empty() && c.skipped == 1, "an unknown mode is not carried over");
         let c = convert_settings(r#"{"workbench.colorTheme": "Monokai"}"#, &themes);
         assert!(c.settings.is_empty() && c.notes[0].contains("Monokai"));
+    }
+
+    #[test]
+    fn converts_the_open_tab_limit() {
+        let c = convert_settings(r#"{"workbench.editor.limit.enabled": true, "workbench.editor.limit.value": 6}"#, &[]);
+        assert!(c.settings.contains(&("workbench.editor.limit.enabled".to_string(), json!(true))));
+        assert!(c.settings.contains(&("workbench.editor.limit.value".to_string(), json!(6))));
+        assert_eq!(c.skipped, 0);
+        let c = convert_settings(r#"{"workbench.editor.highlightModifiedTabs": true}"#, &[]);
+        assert_eq!(c.settings, vec![("workbench.editor.highlightModifiedTabs".to_string(), json!(true))]);
     }
 
     #[test]

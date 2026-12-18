@@ -47,6 +47,7 @@ fn window_height(wb: &Workbench, model: &DialogModel) -> f32 {
         Body::None => 0.,
         Body::Working(_) | Body::Progress { .. } => 12. + 5. + 6. + 14.,
         Body::Paragraphs(lines) => 12. + lines.iter().map(|l| lines_of(l, 66) as f32 * 18.).sum::<f32>() + 8. * lines.len().saturating_sub(1) as f32,
+        Body::Details(rows) => 12. + rows.len() as f32 * 18. + 6. * rows.len().saturating_sub(1) as f32,
         Body::Failure { lead, detail } => 12. + lines_of(lead, 66) as f32 * 18. + 8. + lines_of(detail, 62) as f32 * 14. + 2. * NOTES_PAD,
         Body::Notes { note, .. } => 12. + note.as_ref().map_or(0., |n| lines_of(n, 64) as f32 * 17. + 20. + 8.) + notes_box_height(&wb.update.notes),
     };

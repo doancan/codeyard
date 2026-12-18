@@ -1,6 +1,7 @@
 //! Editor: mouse, dragging, column selection and scrollbar.
 
 use super::*;
+use crate::multi_cursor::Click;
 
 impl EditorView {
     /// Test windows are never active: start the loop by hand, read the cursor visibility.
@@ -81,35 +82,38 @@ impl EditorView {
             }
             self.hover = None;
             self.completion = None;
-            if ev.modifiers.secondary() && !ev.modifiers.alt && !ev.modifiers.shift {
-                // Cmd+click (Ctrl+click): go to definition.
-                self.buffer.set_cursor(ix, false);
-                if !self.open_link_at(ix, cx) {
-                    self.definition_at(ix, cx);
+            let m = ev.modifiers;
+            match cx.global::<Settings>().multi_cursor_modifier.click(m.secondary(), m.alt, m.shift) {
+                Click::GoToDefinition => {
+                    self.buffer.set_cursor(ix, false);
+                    if !self.open_link_at(ix, cx) {
+                        self.definition_at(ix, cx);
+                    }
+                    cx.notify();
+                    return;
                 }
-                cx.notify();
-                return;
-            }
-            if ev.modifiers.alt && ev.modifiers.shift {
-                // Shift+Alt+drag: column (box) selection.
-                let (line, col) = self.line_col_of(ix, Some(ev.position));
-                self.column = Some((line, col, line, col));
-                self.column_drag = true;
-                self.selecting = true;
-                self.word_drag = None;
-                self.buffer.select_columns((line, col), (line, col), self.tab_width());
-                self.marked = None;
-                cx.emit(EditorEvent::Changed);
-                cx.notify();
-                return;
-            }
-            if ev.modifiers.alt {
-                // Alt+click: add/remove a cursor (no drag selection).
-                self.buffer.toggle_cursor(ix);
-                self.marked = None;
-                cx.emit(EditorEvent::Changed);
-                cx.notify();
-                return;
+                Click::ColumnSelect => {
+                    // Shift+Alt+drag: column (box) selection.
+                    let (line, col) = self.line_col_of(ix, Some(ev.position));
+                    self.column = Some((line, col, line, col));
+                    self.column_drag = true;
+                    self.selecting = true;
+                    self.word_drag = None;
+                    self.buffer.select_columns((line, col), (line, col), self.tab_width());
+                    self.marked = None;
+                    cx.emit(EditorEvent::Changed);
+                    cx.notify();
+                    return;
+                }
+                Click::AddCursor => {
+                    // Add or remove a cursor (no drag selection).
+                    self.buffer.toggle_cursor(ix);
+                    self.marked = None;
+                    cx.emit(EditorEvent::Changed);
+                    cx.notify();
+                    return;
+                }
+                Click::Select => {}
             }
             match ev.click_count {
                 // Double click: word, triple click: line.

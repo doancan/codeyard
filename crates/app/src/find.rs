@@ -9,12 +9,46 @@ use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButt
 use regex::bytes::Regex;
 
 use crate::input::{FieldEvent, TextField};
+use crate::search::scope::{History, HistoryEntry, Scope, Step};
 use crate::ui::{self, c, icon, palette, text};
 
-actions!(find, [FindPrev, ReplaceAll, ToggleCase, ToggleWord, ToggleRegex, TogglePreserveCase, SwitchField, ToggleInSelection, SelectAllMatches]);
+actions!(
+    find,
+    [
+        FindPrev,
+        ReplaceAll,
+        ToggleCase,
+        ToggleWord,
+        ToggleRegex,
+        TogglePreserveCase,
+        SwitchField,
+        ToggleInSelection,
+        SelectAllMatches,
+        FindHistoryPrev,
+        FindHistoryNext
+    ]
+);
 
 /// Matches beyond this count are not counted (a huge file is scanned on every keystroke).
 pub const MAX_MATCHES: usize = 10_000;
+
+/// What the bars of the app searched for and replaced with (newest last): Up / Down in a field recalls them. Shared by
+/// every editor, kept for the session only.
+#[derive(Default)]
+struct FindHistory {
+    queries: History,
+    replacements: History,
+}
+
+impl gpui::Global for FindHistory {}
+
+impl FindHistory {
+    /// A new bar starts browsing from the newest entry.
+    fn rewind(&mut self) {
+        self.queries.rewind();
+        self.replacements.rewind();
+    }
+}
 
 pub enum FindEvent {
     /// The query or options changed: search again.
@@ -86,6 +120,7 @@ impl FindBar {
                 FieldEvent::Escape => cx.emit(FindEvent::Close),
             }),
         ];
+        cx.default_global::<FindHistory>().rewind();
         FindBar {
             query,
             replacement,
@@ -213,6 +248,60 @@ impl FindBar {
         }
     }
 
+    /// Adds the search that was just run (and, while replacing, the replacement) to the history, with its options.
+    pub fn remember(&self, cx: &mut Context<Self>) {
+        let entry = |text: String| HistoryEntry {
+            query: text,
+            include: String::new(),
+            exclude: String::new(),
+            case_sensitive: false,
+            whole_word: false,
+            regex: false,
+            preserve_case: false,
+            scope: Scope::Workspace,
+        };
+        let query = HistoryEntry { case_sensitive: self.case_sensitive, whole_word: self.whole_word, regex: self.regex, ..entry(self.query(cx)) };
+        let replacement = HistoryEntry { preserve_case: self.preserve_case, ..entry(self.replacement(cx)) };
+        let history = cx.default_global::<FindHistory>();
+        history.queries.push(query);
+        if self.show_replace {
+            history.replacements.push(replacement);
+        }
+    }
+
+    /// Up (`older`) / Down: the previous or next search (with its options) in the find field, the replacement in the
+    /// replace field; past the newest is an empty field. Up skips the entry the field already shows.
+    fn step_history(&mut self, older: bool, window: &Window, cx: &mut Context<Self>) {
+        let replacing = self.replacement.focus_handle(cx).is_focused(window);
+        let shown = if replacing { self.replacement(cx) } else { self.query(cx) };
+        let options = (self.case_sensitive, self.whole_word, self.regex);
+        let history = cx.default_global::<FindHistory>();
+        let history = if replacing { &mut history.replacements } else { &mut history.queries };
+        let mut entry = None;
+        for _ in 0..2 {
+            entry = match history.step(older) {
+                Step::Stay => return,
+                Step::Cleared => None,
+                Step::Entry(e) => Some(e.clone()),
+            };
+            let shows_it = |e: &HistoryEntry| e.query == shown && (replacing || (e.case_sensitive, e.whole_word, e.regex) == options);
+            if !older || !entry.as_ref().is_some_and(shows_it) {
+                break;
+            }
+        }
+        let text = entry.as_ref().map(|e| e.query.clone()).unwrap_or_default();
+        if replacing {
+            self.preserve_case = entry.is_some_and(|e| e.preserve_case);
+            self.replacement.update(cx, |f, cx| f.set_text(&text, cx));
+        } else {
+            if let Some(e) = &entry {
+                (self.case_sensitive, self.whole_word, self.regex) = (e.case_sensitive, e.whole_word, e.regex);
+            }
+            self.query.update(cx, |f, cx| f.set_text(&text, cx));
+        }
+        cx.notify();
+    }
+
     /// Compile with the current options. Empty query: `Ok(None)`.
     pub fn compile(&self, cx: &App) -> Result<Option<Regex>, String> {
         let pattern = self.query(cx);
@@ -269,6 +358,12 @@ impl FindBar {
         } else {
             self.focus_query(window, cx);
         }
+    }
+    fn history_prev(&mut self, _: &FindHistoryPrev, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_history(true, window, cx);
+    }
+    fn history_next(&mut self, _: &FindHistoryNext, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_history(false, window, cx);
     }
     fn replace_all(&mut self, _: &ReplaceAll, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(FindEvent::ReplaceAll);
@@ -341,6 +436,8 @@ impl Render for FindBar {
             .on_action(cx.listener(Self::prev))
             .on_action(cx.listener(Self::replace_all))
             .on_action(cx.listener(Self::switch_field))
+            .on_action(cx.listener(Self::history_prev))
+            .on_action(cx.listener(Self::history_next))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(620.))
             .max_w(gpui::relative(1.))

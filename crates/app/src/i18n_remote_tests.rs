@@ -13,16 +13,17 @@ fn about_dialog_and_buttons_are_turkish(cx: &mut TestAppContext) {
         let _g = LangGuard::set("tr");
         wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Help: About Codeyard", window, cx));
         cx.run_until_parked();
-        assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("about", true)));
-        assert_eq!(t("Application details"), "Uygulama bilgileri");
-        assert_eq!(t("Client protocol"), "İstemci protokolü");
+        let about = wb.read_with(cx, |wb, cx| wb.update_dialog_for_test(cx)).expect("About is a popup");
+        assert_eq!(about.title, "Codeyard Hakkında");
+        assert!(about.text.contains("İstemci protokolü"), "{}", about.text);
+        assert_eq!(about.buttons, ["Kapat"]);
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Help: About Codeyard", window, cx));
     cx.run_until_parked();
-    assert_eq!(wb.read_with(cx, |wb, _| wb.page_for_test()), Some(("about", true)));
-    assert_eq!(t("Application details"), "Application details");
+    let about = wb.read_with(cx, |wb, cx| wb.update_dialog_for_test(cx)).expect("About is a popup");
+    assert!(about.text.contains("Client protocol"), "{}", about.text);
     cx.simulate_keystrokes("escape");
 }
 

@@ -46,7 +46,6 @@ mod windows_project_tests;
 mod a11y_controls;
 #[cfg(test)]
 mod a11y_ui_tests;
-mod about_page;
 mod datalens;
 mod datalens_decode;
 mod datalens_query;
@@ -70,7 +69,10 @@ mod editor_keystroke_tests;
 mod editor_layout;
 mod editor_overlay;
 #[cfg(test)]
+mod editor_text_commands_tests;
+#[cfg(test)]
 mod editor_title_tests;
+mod editor_zoom;
 mod editorconfig;
 mod emmet;
 #[cfg(test)]
@@ -182,6 +184,7 @@ mod market_tests;
 mod menu;
 mod menus;
 mod merge;
+mod multi_cursor;
 mod outline;
 mod painted;
 mod perf;
@@ -209,6 +212,8 @@ mod qa_lsp_rust_commands_tests;
 mod qa_lsp_settings_tests;
 #[cfg(test)]
 mod qa_lsp_sync_tests;
+#[cfg(test)]
+mod qa_multi_cursor_tests;
 #[cfg(test)]
 mod qa_workbench_tests;
 #[cfg(test)]
@@ -248,6 +253,7 @@ mod web_preview_config;
 // --- structural ---
 mod agent_usage_snapshot;
 mod explorer_image_paste;
+mod number_step;
 mod shell_quote;
 #[cfg(test)]
 mod ssh_error_tests;
@@ -578,6 +584,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f3", find::FindPrev, ed),
         KeyBinding::new("shift-enter", find::FindPrev, Some("FindBar")),
         KeyBinding::new("tab", find::SwitchField, Some("FindBar")),
+        KeyBinding::new("up", find::FindHistoryPrev, Some("FindBar")),
+        KeyBinding::new("down", find::FindHistoryNext, Some("FindBar")),
         KeyBinding::new("shift-tab", find::SwitchField, Some("FindBar")),
         KeyBinding::new("alt-c", find::ToggleCase, Some("FindBar")),
         KeyBinding::new("alt-w", find::ToggleWord, Some("FindBar")),

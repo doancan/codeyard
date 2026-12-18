@@ -75,11 +75,24 @@ impl EditorView {
     pub(super) fn on_find_event(&mut self, ev: &FindEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             FindEvent::Changed => self.refresh_matches(true, cx),
-            FindEvent::Next => self.jump(true, cx),
-            FindEvent::Prev => self.jump(false, cx),
-            FindEvent::ReplaceOne => self.replace_one(cx),
-            FindEvent::ReplaceAll => self.replace_every(cx),
+            FindEvent::Next => {
+                self.remember_search(cx);
+                self.jump(true, cx);
+            }
+            FindEvent::Prev => {
+                self.remember_search(cx);
+                self.jump(false, cx);
+            }
+            FindEvent::ReplaceOne => {
+                self.remember_search(cx);
+                self.replace_one(cx);
+            }
+            FindEvent::ReplaceAll => {
+                self.remember_search(cx);
+                self.replace_every(cx);
+            }
             FindEvent::SelectAll => {
+                self.remember_search(cx);
                 if !self.matches.is_empty() {
                     let all = self.matches.clone();
                     self.buffer.set_selections(&all);
@@ -95,6 +108,13 @@ impl EditorView {
                 window.focus(&self.focus_handle);
                 cx.notify();
             }
+        }
+    }
+
+    /// A search was run from the bar (↵, ⇧↵, replace): it goes into the history the fields recall with Up and Down.
+    fn remember_search(&self, cx: &mut Context<Self>) {
+        if let Some(bar) = self.find.as_ref().map(|(bar, _)| bar.clone()) {
+            bar.update(cx, |bar, cx| bar.remember(cx));
         }
     }
 

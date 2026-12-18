@@ -64,6 +64,8 @@ status bar reports it.
 | `editor.linkedEditing` | `true` / `false` | `true` | Rename the matching HTML/XML tag while you edit one |
 | `editor.matchBrackets` | `true` / `false` | `true` | Highlight the matching bracket |
 | `editor.minimap.enabled` | `true` / `false` | `true` | Show the minimap |
+| `editor.mouseWheelZoom` | `true` / `false` | `false` | Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved) |
+| `editor.multiCursorModifier` | `alt`, `ctrlCmd` | `alt` | The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition) |
 | `editor.quickSuggestions` | `true` / `false` | `true` | Suggestions pop up while typing (off: only Ctrl+Space) |
 | `editor.refactorPreview` | `auto`, `always`, `never` | `auto` | Review a language server's rename or quick fix before it is applied: auto (when it changes several files or moves, creates or deletes files), always or never (file operations are always reviewed) |
 | `editor.renderLineHighlight` | `line`, `none` | `line` | Highlight the line with the cursor |
@@ -292,6 +294,9 @@ status bar reports it.
 | `workbench.breadcrumbs.enabled` | `true` / `false` | `true` | Show the file path above the editor |
 | `workbench.editor.centeredLayout` | `true` / `false` | `false` | Center the editor with side margins while a window shows one editor group (the starting value: once View: Toggle Centered Layout is used, its last choice is remembered for all windows instead) |
 | `workbench.editor.centeredLayoutWidth` | number 400–3000 | `900` | Width of the centered editor column (px) |
+| `workbench.editor.highlightModifiedTabs` | `true` / `false` | `false` | Draw a coloured line on the top edge of a tab that has unsaved changes |
+| `workbench.editor.limit.enabled` | `true` / `false` | `false` | Close the least recently used tab when opening one would pass the limit (a tab with unsaved changes, a pinned tab and the tab in front stay open) |
+| `workbench.editor.limit.value` | number 1–100 | `10` | Most tabs one editor group keeps while the limit is on |
 | `workbench.editor.showTabs` | `true` / `false` | `true` | Show the editor tab bar |
 | `workbench.fontFamily` | text | empty | UI font of the whole window (empty: system font) |
 | `workbench.iconTheme` | `material`, `catppuccin`, `vscode`, `seti`, `prism`, `line`, `none` | `material` | File and folder icons |

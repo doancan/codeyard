@@ -242,7 +242,8 @@ impl EditorView {
     /// the server went away). `lsp_epoch` bumps: stale requests don't apply their results.
     pub(super) fn reset_lsp_data(&mut self) {
         self.lsp_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        (self.inlays, self.lsp_folds, self.links) = Default::default();
+        (self.inlays, self.server_folds, self.links) = Default::default();
+        self.rebuild_folds();
         (self.lenses, self.sem) = Default::default();
         self.symbol_hl.clear();
         self.display_key = None;
@@ -373,8 +374,8 @@ impl EditorView {
                     e.inlays = group_inlay_labels(h);
                 }
                 if let Some(f) = folds {
-                    e.lsp_folds = f;
-                    e.display_key = None;
+                    e.server_folds = f;
+                    e.rebuild_folds();
                 }
                 if let Some(l) = lenses {
                     let mut by_line: std::collections::HashMap<usize, Vec<crate::lsp::Lens>> = std::collections::HashMap::new();
@@ -446,7 +447,7 @@ impl EditorView {
 
     #[cfg(test)]
     pub fn lsp_extras_for_test(&self) -> (std::collections::HashMap<usize, String>, Vec<(usize, usize)>, usize) {
-        (self.inlays.clone(), self.lsp_folds.clone(), self.links.len())
+        (self.inlays.clone(), self.server_folds.clone(), self.links.len())
     }
 
     /// LSP (line, UTF-16 column) -> character index.

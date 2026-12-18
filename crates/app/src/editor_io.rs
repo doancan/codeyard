@@ -396,6 +396,7 @@ impl EditorView {
         self.saved_version = buffer.version();
         self.saved_line_ending = buffer.line_ending();
         self.buffer = buffer;
+        self.rebuild_folds();
         self.epoch = super::next_epoch();
         self.syntax = syntax;
         self.encoding = encoding;
@@ -624,6 +625,7 @@ impl EditorView {
                         this.saved_version = buffer.version();
                         this.saved_line_ending = buffer.line_ending();
                         this.buffer = buffer;
+                        this.rebuild_folds();
                         this.epoch = super::next_epoch();
                         this.syntax = syntax;
                         this.encoding = encoding;

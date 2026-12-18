@@ -116,6 +116,7 @@ impl Workbench {
         let mut items = vec![
             MenuItem::new(crate::i18n::t("Close")).shortcut(key(&CloseEditor)),
             MenuItem::new(crate::i18n::t("Close Others")).enabled(n > 1),
+            MenuItem::new(crate::i18n::t("Close to the Left")).enabled(ix > 0),
             MenuItem::new(crate::i18n::t("Close to the Right")).enabled(ix + 1 < n),
             MenuItem::new(crate::i18n::t("Close Saved")),
             MenuItem::new(if pinned { crate::i18n::t("Unpin") } else { crate::i18n::t("Pin") }).separator(),
@@ -132,6 +133,7 @@ impl Workbench {
         let mut commands = vec![
             MenuCmd::CloseTab,
             MenuCmd::CloseOthers,
+            MenuCmd::CloseLeft,
             MenuCmd::CloseRight,
             MenuCmd::CloseSaved,
             MenuCmd::TogglePin,
@@ -552,6 +554,10 @@ impl Workbench {
                 let keep = tab_index;
                 let ix: Vec<usize> = (0..self.tabs.editors.len()).filter(|i| Some(*i) != keep).collect();
                 self.close_tabs(ix, window, cx);
+            }
+            MenuCmd::CloseLeft => {
+                let to = tab_index.unwrap_or(0);
+                self.close_tabs((0..to).collect(), window, cx);
             }
             MenuCmd::CloseRight => {
                 let from = tab_index.map_or(self.tabs.editors.len(), |t| t + 1);

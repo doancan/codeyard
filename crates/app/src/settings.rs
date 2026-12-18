@@ -5,6 +5,11 @@
 use gpui::Global;
 use serde_json::{Map, Value};
 
+/// The open-tab limit (`workbench.editor.limit.value`): its bounds and the value used until it is set.
+pub const MIN_EDITOR_LIMIT: usize = 1;
+pub const MAX_EDITOR_LIMIT: usize = 100;
+pub const DEFAULT_EDITOR_LIMIT: usize = 10;
+
 /// What happens when the app starts without arguments (`window.startup`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Startup {
@@ -167,6 +172,10 @@ pub struct Settings {
     pub word_based_suggestions: bool,
     /// Whether the cursor blinks (`editor.cursorBlinking`; "solid" turns it off).
     pub cursor_blinking: bool,
+    /// Cmd/Ctrl + mouse wheel over an editor zooms its text (`editor.mouseWheelZoom`; editor_zoom.rs).
+    pub mouse_wheel_zoom: bool,
+    /// The key a click holds to add a cursor (`editor.multiCursorModifier`): "alt" or "ctrlCmd" (then Alt-click goes to the definition).
+    pub multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier,
     /// Format with the language server on save.
     pub format_on_save: bool,
     /// What a save formats: the whole file or only the lines changed against source control (`editor.formatOnSaveMode`).
@@ -318,6 +327,12 @@ pub struct Settings {
     /// UI font (`workbench.fontFamily`).
     pub ui_font: Option<String>,
     pub show_tabs: bool,
+    /// `workbench.editor.highlightModifiedTabs`: a tab with unsaved changes gets a coloured line on its top edge.
+    pub highlight_modified_tabs: bool,
+    /// `workbench.editor.limit.enabled` / `.value`: a group that would hold more tabs than the limit closes its least recently
+    /// used saved, unpinned tab that is not in front (`editor_limit`, within `MIN_EDITOR_LIMIT..=MAX_EDITOR_LIMIT`).
+    pub editor_limit_enabled: bool,
+    pub editor_limit: usize,
     /// `workbench.editor.centeredLayout`: the starting choice, used until the toggle has been used once (its last choice is then shared by all windows); `centered_layout_width` is the
     /// column's width in logical px, within `centered_layout::MIN_WIDTH..=MAX_WIDTH`.
     pub centered_layout: bool,
@@ -447,6 +462,8 @@ impl Default for Settings {
             word_wrap_limit: None,
             auto_reveal: true,
             cursor_blinking: true,
+            mouse_wheel_zoom: false,
+            multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier::Alt,
             word_based_suggestions: true,
             enable_trash: false,
             ports_auto_forward: true,
@@ -510,6 +527,9 @@ impl Default for Settings {
             color_overrides: Vec::new(),
             ui_font: None,
             show_tabs: true,
+            highlight_modified_tabs: false,
+            editor_limit_enabled: false,
+            editor_limit: DEFAULT_EDITOR_LIMIT,
             centered_layout: false,
             centered_layout_width: crate::centered_layout::DEFAULT_WIDTH,
             tab_icons: true,
@@ -643,7 +663,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         s.theme = v;
     }
     s.editor_font_family = r.string("editor.fontFamily");
-    if let Some(v) = r.number("editor.fontSize", 6., 48.) {
+    if let Some(v) = r.number("editor.fontSize", crate::editor_zoom::MIN_FONT_SIZE as f64, crate::editor_zoom::MAX_FONT_SIZE as f64) {
         s.editor_font_size = v as f32;
     }
     if let Some(v) = r.number("editor.lineHeight", 10., 80.) {
@@ -760,6 +780,12 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.string("editor.cursorBlinking") {
         s.cursor_blinking = v != "solid";
+    }
+    if let Some(v) = r.bool("editor.mouseWheelZoom") {
+        s.mouse_wheel_zoom = v;
+    }
+    if let Some(v) = r.choice("editor.multiCursorModifier", &crate::multi_cursor::MultiCursorModifier::CHOICES) {
+        s.multi_cursor_modifier = crate::multi_cursor::MultiCursorModifier::parse(&v).unwrap_or_default();
     }
     let wrap_column = r.integer("editor.wordWrapColumn", 1, 1000).map_or(80, |v| v as usize);
     if let Some(v) = r.string("editor.wordWrap") {
@@ -962,6 +988,15 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("workbench.editor.showTabs") {
         s.show_tabs = v;
+    }
+    if let Some(v) = r.bool("workbench.editor.highlightModifiedTabs") {
+        s.highlight_modified_tabs = v;
+    }
+    if let Some(v) = r.bool("workbench.editor.limit.enabled") {
+        s.editor_limit_enabled = v;
+    }
+    if let Some(v) = r.integer("workbench.editor.limit.value", MIN_EDITOR_LIMIT as u64, MAX_EDITOR_LIMIT as u64) {
+        s.editor_limit = v as usize;
     }
     if let Some(v) = r.bool("workbench.editor.centeredLayout") {
         s.centered_layout = v;
@@ -1281,6 +1316,8 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "explorer.autoReveal",
         "files.fallbackEncoding",
         "editor.cursorBlinking",
+        "editor.mouseWheelZoom",
+        "editor.multiCursorModifier",
         "files.enableTrash",
         "editor.wordBasedSuggestions",
         "explorer.compactFolders",
@@ -1304,6 +1341,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "extensions.autoUpdate",
         "extensions.registries",
         "workbench.editor.showTabs",
+        "workbench.editor.highlightModifiedTabs",
+        "workbench.editor.limit.enabled",
+        "workbench.editor.limit.value",
         "workbench.editor.centeredLayout",
         "workbench.editor.centeredLayoutWidth",
         "workbench.tabs.showIcons",
