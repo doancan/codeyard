@@ -570,9 +570,14 @@ impl Workbench {
         }
         let touched: std::collections::BTreeSet<String> = self.jobs.problems.iter().chain(new.iter()).map(|(p, _)| p.clone()).collect();
         self.jobs.problems = new;
+        self.refresh_diagnostics_in(&touched, cx);
+    }
+
+    /// The open editors of `paths` show their files' current diagnostics.
+    pub(super) fn refresh_diagnostics_in(&mut self, paths: &std::collections::BTreeSet<String>, cx: &mut Context<Self>) {
         for ed in self.all_editors() {
             let path = ed.read(cx).path.clone();
-            if touched.contains(&path) {
+            if paths.contains(&path) {
                 let d = self.diagnostics_for(&path);
                 ed.update(cx, |e, cx| e.set_diagnostics(d, cx));
             }
@@ -583,7 +588,7 @@ impl Workbench {
     /// Language server diagnostics and task problems together, per file.
     pub(super) fn all_problems(&self) -> std::collections::BTreeMap<String, Vec<crate::lsp::Diagnostic>> {
         let mut all = self.lsp.diagnostics.clone();
-        for (p, d) in &self.jobs.problems {
+        for (p, d) in self.jobs.problems.iter().chain(&self.jobs.audit) {
             all.entry(p.clone()).or_default().push(d.clone());
         }
         for (p, d) in self.extension_problems() {
@@ -598,7 +603,7 @@ impl Workbench {
     /// Language server, task and extension diagnostics of one file.
     pub(super) fn diagnostics_for(&self, path: &str) -> Vec<crate::lsp::Diagnostic> {
         let mut d = self.lsp.diagnostics.get(path).cloned().unwrap_or_default();
-        d.extend(self.jobs.problems.iter().filter(|(p, _)| p == path).map(|(_, x)| x.clone()));
+        d.extend(self.jobs.problems.iter().chain(&self.jobs.audit).filter(|(p, _)| p == path).map(|(_, x)| x.clone()));
         d.extend(self.extension_diagnostics_for(path));
         d.extend(self.lsp.cargo.problems_of(path));
         d
@@ -606,7 +611,7 @@ impl Workbench {
 
     /// Give a newly opened editor this file's task problems (server diagnostics come through their own path).
     pub(super) fn apply_task_problems(&mut self, ed: &gpui::Entity<crate::editor::EditorView>, cx: &mut Context<Self>) {
-        if self.jobs.problems.is_empty() {
+        if self.jobs.problems.is_empty() && self.jobs.audit.is_empty() {
             return;
         }
         let d = self.diagnostics_for(&ed.read(cx).path);

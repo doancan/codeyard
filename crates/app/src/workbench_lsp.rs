@@ -487,7 +487,7 @@ impl Workbench {
 
     /// (errors, warnings) counts.
     pub(super) fn problem_counts(&self) -> (usize, usize) {
-        let task = self.jobs.problems.iter().map(|(_, d)| d);
+        let task = self.jobs.problems.iter().chain(&self.jobs.audit).map(|(_, d)| d);
         self.lsp.diagnostics.values().flatten().chain(task).fold((0, 0), |(e, w), d| match d.severity {
             1 => (e + 1, w),
             2 => (e, w + 1),

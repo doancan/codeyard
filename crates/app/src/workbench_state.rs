@@ -42,6 +42,8 @@ pub(super) struct TaskState {
     /// Root the last task ran in (compiler paths are resolved against it).
     pub(super) root: Option<String>,
     pub(super) problems: Vec<(String, crate::lsp::Diagnostic)>,
+    /// What *Rust: Audit Dependencies* found: its own bucket, so a task run does not clear it and its run replaces it.
+    pub(super) audit: Vec<(String, crate::lsp::Diagnostic)>,
     pub(super) scan_pending: bool,
     /// The Testing view: tests found, their results and the running test command.
     pub(super) tests: super::tests_glue::TestingState,

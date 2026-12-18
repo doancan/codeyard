@@ -1289,6 +1289,7 @@ impl Workbench {
                 terminal: None,
                 root: None,
                 problems: Vec::new(),
+                audit: Vec::new(),
                 scan_pending: false,
                 tests: Default::default(),
                 coverage: Default::default(),

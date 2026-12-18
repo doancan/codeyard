@@ -494,7 +494,7 @@ impl Workbench {
 
     /// What the Problems panel lists: language server diagnostics, with task and extension problems when there are any.
     pub(super) fn problems_shown(&self) -> std::borrow::Cow<'_, std::collections::BTreeMap<String, Vec<crate::lsp::Diagnostic>>> {
-        if self.jobs.problems.is_empty() && self.extension_problems().next().is_none() {
+        if self.jobs.problems.is_empty() && self.jobs.audit.is_empty() && self.extension_problems().next().is_none() {
             std::borrow::Cow::Borrowed(&self.lsp.diagnostics)
         } else {
             std::borrow::Cow::Owned(self.all_problems())

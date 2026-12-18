@@ -346,6 +346,7 @@ impl Workbench {
         self.return_all_editor_terminals();
         self.close_editor_windows(cx);
         self.close_view_windows(cx);
+        self.set_audit_problems(Vec::new(), cx);
         self.tabs = Default::default();
         self.tabs.active = None;
         self.tabs.diff = None;
