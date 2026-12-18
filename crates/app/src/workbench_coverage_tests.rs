@@ -159,3 +159,31 @@ fn reports_over_50_mb_are_refused_and_globs_find_reports_in_subfolders() {
     }
     assert!(!loaded.watch.iter().any(|w| w.contains("passwd")), "entries outside the folder are not read or watched");
 }
+
+#[test]
+fn a_report_read_past_the_limit_is_refused_however_it_grew() {
+    let too_large = host::HostError::Op(proto::Error::TooLarge { path: "r".into(), size: coverage::MAX_REPORT_BYTES + 1, limit: coverage::MAX_REPORT_BYTES });
+    assert_eq!(report_read(Err(too_large)), ReportRead::TooLarge, "the host refused a file that grew after it was measured");
+    let grown = vec![0u8; coverage::MAX_REPORT_BYTES as usize + 1];
+    assert_eq!(report_read(Ok((grown, 0))), ReportRead::TooLarge, "more bytes came back than the size said");
+    assert_eq!(report_read(Ok((b"SF:a\n".to_vec(), 0))), ReportRead::Bytes(b"SF:a\n".to_vec()));
+    assert_eq!(report_read(Err(host::HostError::Disconnected("gone".into()))), ReportRead::Unreadable);
+}
+
+/// A remote folder checks only the first files of a report against the report's time; the others are marked as they are.
+#[test]
+fn only_the_first_files_of_a_report_are_checked_for_being_newer() {
+    let dir = qa_dir("coverage-checked");
+    let root = ui::local_path(&dir);
+    std::fs::write(dir.join("lcov.info"), "SF:a.rs\nDA:1,1\nend_of_record\nSF:b.rs\nDA:1,1\nend_of_record\n").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(dir.join(name), "fn x() {}\n").unwrap();
+    }
+    let host = host::local();
+    let entries = ["lcov.info".to_string()];
+    let stale = |max| load_checking(&host, &root, &entries, max).report.files.iter().map(|e| e.stale).collect::<Vec<_>>();
+    assert_eq!(stale(usize::MAX), [true, true]);
+    assert_eq!(stale(1), [true, false], "the second file was not asked about");
+    assert_eq!(stale(0), [false, false]);
+}

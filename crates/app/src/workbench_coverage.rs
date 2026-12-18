@@ -18,6 +18,10 @@ const MAX_GLOB_ENTRIES: usize = 20_000;
 const MAX_REPORTS: usize = 16;
 /// Most files of a report kept (each is checked for being newer than the report).
 const MAX_FILES: usize = 20_000;
+/// Files of a report whose modification time is read after each change when the folder is on another machine: one round
+/// trip each, so a report of thousands of files would hold the connection for as long. The files after these are listed and
+/// marked, but not checked for being newer than the report. A local folder checks them all (`MAX_FILES`).
+const MAX_REMOTE_STATS: usize = 500;
 /// A report arrives in pieces while a tool writes it: it is read this long after the last change.
 const RELOAD_DELAY: Duration = Duration::from_millis(300);
 /// Folders a glob does not look into.
@@ -101,8 +105,30 @@ fn glob_reports(host: &dyn Host, root: &str, base: &str, pattern: &Pattern, budg
     found
 }
 
+/// What reading one report gave.
+#[derive(Debug, PartialEq, Eq)]
+enum ReportRead {
+    Bytes(Vec<u8>),
+    /// Over the limit, however it was found out (the size, or the host refusing the read of a file that grew since).
+    TooLarge,
+    Unreadable,
+}
+
+fn report_read(read: host::Result<(Vec<u8>, u64)>) -> ReportRead {
+    match read {
+        Ok((data, _)) if data.len() as u64 <= coverage::MAX_REPORT_BYTES => ReportRead::Bytes(data),
+        Ok(_) | Err(host::HostError::Op(proto::Error::TooLarge { .. })) => ReportRead::TooLarge,
+        Err(_) => ReportRead::Unreadable,
+    }
+}
+
 /// Finds the reports of `entries` under `root`, reads and merges them, and marks the files changed since.
 fn load(host: &dyn Host, root: &str, entries: &[String]) -> Loaded {
+    load_checking(host, root, entries, if host.is_remote() { MAX_REMOTE_STATS } else { MAX_FILES })
+}
+
+/// `load`, checking the modification time of at most `max_checked` files of the merged report.
+fn load_checking(host: &dyn Host, root: &str, entries: &[String], max_checked: usize) -> Loaded {
     let mut watch = Vec::new();
     let mut reports = Vec::new();
     let mut budget = MAX_GLOB_ENTRIES;
@@ -135,7 +161,14 @@ fn load(host: &dyn Host, root: &str, entries: &[String]) -> Loaded {
             too_large.push(rel);
             continue;
         }
-        let Ok((data, _)) = host.read(&path) else { continue };
+        let data = match report_read(host.read(&path)) {
+            ReportRead::Bytes(data) => data,
+            ReportRead::TooLarge => {
+                too_large.push(rel);
+                continue;
+            }
+            ReportRead::Unreadable => continue,
+        };
         read += 1;
         let text = String::from_utf8_lossy(&data);
         // Go's import paths start with the module's path, read once from the folder's go.mod.
@@ -158,7 +191,11 @@ fn load(host: &dyn Host, root: &str, entries: &[String]) -> Loaded {
     let files: Vec<CoverageEntry> = merged
         .into_iter()
         .take(MAX_FILES)
-        .filter_map(|(rel, lines)| {
+        .enumerate()
+        .filter_map(|(at, (rel, lines))| {
+            if at >= max_checked {
+                return Some(CoverageEntry { rel, lines: Arc::new(lines), stale: false });
+            }
             // A file that is gone has no lines to mark.
             let (_, mtime) = file_mtime(host, &ui::join(root, &rel))?;
             let stale = coverage::is_stale(written.get(&rel).copied().unwrap_or(i64::MAX), mtime);
@@ -210,7 +247,7 @@ impl Workbench {
                 }
                 if !loaded.too_large.is_empty() {
                     let names = loaded.too_large.join(", ");
-                    this.notify(NoticeSource::App, Notice::Warning(crate::i18n::tf("Coverage report over 50 MB not read: {}", &[&names]).into()));
+                    this.notify(NoticeSource::App, Notice::Warning(crate::i18n::tf("Coverage report over 32 MB not read: {}", &[&names]).into()));
                 } else if loaded.read == 0 && asked {
                     let looked = entries.join(", ");
                     this.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("No coverage report found (looked for {}).", &[&looked]).into()));

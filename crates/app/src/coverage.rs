@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Larger reports are refused instead of read (a report is read whole, over SSH too).
-pub const MAX_REPORT_BYTES: u64 = 50 << 20;
+/// Larger reports are refused instead of read (a report is read whole, over SSH too). The host's own limit for a read, so
+/// a report that grows after it was measured cannot be read past it either.
+pub const MAX_REPORT_BYTES: u64 = proto::MAX_FILE;
 /// `testing.coverageFiles` when it is not set: what cargo-llvm-cov, Jest, Vitest, c8 and `go test` write by default.
 pub const DEFAULT_FILES: [&str; 3] = ["lcov.info", "coverage/lcov.info", "coverage.out"];
 /// Lines past this one are ignored: a damaged report must not make one file take gigabytes.
@@ -287,7 +288,7 @@ pub fn relative_to(root: &str, path: &str) -> Option<String> {
     let inner = if crate::ui::is_absolute_path(&path) {
         let root = root.replace('\\', "/");
         let root = root.trim_end_matches('/');
-        if root.is_empty() { path.strip_prefix('/')?.to_string() } else { path.strip_prefix(root)?.strip_prefix('/')?.to_string() }
+        if root.is_empty() { path.strip_prefix('/')?.to_string() } else { strip_root(&path, root)?.strip_prefix('/')?.to_string() }
     } else {
         path
     };
@@ -302,6 +303,16 @@ pub fn relative_to(root: &str, path: &str) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// `path` without the leading `root`: a Windows root (a drive or share) matches whatever the case, Windows paths being
+/// case-insensitive, a Unix root exactly.
+fn strip_root<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    if !crate::ui::windows_path(root) {
+        return path.strip_prefix(root);
+    }
+    let head = path.get(..root.len())?;
+    (head.to_lowercase() == root.to_lowercase()).then(|| &path[root.len()..])
 }
 
 /// One entry of `testing.coverageFiles`, relative to the folder.

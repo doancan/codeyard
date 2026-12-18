@@ -116,6 +116,11 @@ fn paths_are_normalised_against_the_folder() {
     assert_eq!(relative_to("/r", "/rx/a.rs"), None, "a sibling folder with the same prefix");
     assert_eq!(relative_to("/r/", "/r/a.rs").as_deref(), Some("a.rs"));
     assert_eq!(relative_to("C:/w", "C:\\w\\src\\a.rs").as_deref(), Some("src/a.rs"));
+    assert_eq!(relative_to("C:/w", "c:/w/src/a.rs").as_deref(), Some("src/a.rs"), "drive letters ignore case");
+    assert_eq!(relative_to("c:/proj", "C:\\proj\\src\\a.rs").as_deref(), Some("src/a.rs"));
+    assert_eq!(relative_to("C:/Çalışma", "c:/çalışma/a.rs").as_deref(), Some("a.rs"), "so does the rest of a Windows path");
+    assert_eq!(relative_to("C:/w", "C:/wx/a.rs"), None);
+    assert_eq!(relative_to("/R", "/r/a.rs"), None, "Unix paths are case-sensitive");
     assert_eq!(relative_to("/", "/etc/a.conf").as_deref(), Some("etc/a.conf"));
     assert_eq!(relative_to("/r", ""), None);
 }

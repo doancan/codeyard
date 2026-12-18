@@ -5024,7 +5024,7 @@ Coverage	Kapsam
 not measured	ölçülmedi
 The file changed after the coverage report was written.	Dosya, kapsam raporu yazıldıktan sonra değişti.
 Open a folder to show its test coverage.	Test kapsamını göstermek için bir klasör açın.
-Coverage report over 50 MB not read: {}	50 MB'tan büyük kapsam raporu okunmadı: {}
+Coverage report over 32 MB not read: {}	32 MB'tan büyük kapsam raporu okunmadı: {}
 No coverage report found (looked for {}).	Kapsam raporu bulunamadı (aranan: {}).
 Line {} covered by tests	{}. satır testlerle kapsanıyor
 Line {} not covered by tests	{}. satır testlerle kapsanmıyor

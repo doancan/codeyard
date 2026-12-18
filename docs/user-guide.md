@@ -1829,7 +1829,9 @@ the file changed after the report was written, or has unsaved edits, the marks a
 
 The Testing view gets a **Coverage** row with the total, and under it every file of the report with its percentage
 (rounded down; a file changed since the report is dimmed). Click a file to open it. A report is read again when it
-changes on disk, so running your coverage command again updates the view. Reports over 50 MB are not read. Go test
+changes on disk, so running your coverage command again updates the view. Reports over 32 MB are not read. On a remote folder only the
+first 500 files of a report (by path) are checked against the report's time to be dimmed, to spare the connection a round
+trip per file. Go test
 files have no coverage of their own: the percentage of a package is on its source files.
 
 ### Continuous test run
