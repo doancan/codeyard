@@ -175,7 +175,6 @@ Apply
 Apply (keep the stash)	
 Apply .editorconfig files (indent, line endings, final newline…)	
 Apply DNS port	
-Apply Rust Setup	
 Apply Selected	
 Apply Stash…	
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	
@@ -4292,7 +4291,6 @@ review needed
 revoked: {}	
 right	
 running	
-rust-analyzer and the test lenses still use their own features	
 rust-analyzer is not running for this file	
 rust-analyzer status	
 rust-analyzer: checking	

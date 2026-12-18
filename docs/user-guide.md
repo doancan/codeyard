@@ -2096,16 +2096,17 @@ the debugger can show the standard library's code, `rust-src` (`rustup component
 used from the server, with the toolchain the project's `rust-toolchain.toml` picks there.
 
 **Rust setup in one step.** "Preferences: Apply Rust Setup…" shows the exact lines it adds to `settings.jsonc` and
-writes them once you confirm: Clippy for checks, checks with the Cargo features Run and Debug build with
-(`rust.features`, `rust.noDefaultFeatures`), a check folder of its own, and rustfmt on save. Comments and other settings
-stay as they are; "Preferences: Reset Rust Setup…" removes exactly those lines again.
+writes them once you confirm: Clippy for checks, a check folder of its own, and rustfmt on save. (rust-analyzer builds with
+`rust.features` and `rust.noDefaultFeatures` on its own, so the setup no longer copies them.) Comments and other settings
+stay as they are; "Preferences: Reset Rust Setup…" removes exactly those lines again, and the Cargo feature lines an older
+version wrote.
 
 If `settings.jsonc` is broken or left over from an old version, "Reset All Settings…" on the Settings page (or "Preferences: Reset Settings to Defaults…") replaces it with
 the default file of the running version after you confirm. The old file stays next to it as
 `settings.backup-<time>.jsonc`.
 
 **Check the way you build.** rust-analyzer runs `cargo check` when you save. Tell it to run Clippy instead, to analyse the
-code behind your Cargo features, or to keep a target folder of its own, in `lsp.servers` (no `command`: the default server
+code behind other features than `rust.features`, or to keep a target folder of its own, in `lsp.servers` (no `command`: the default server
 keeps running, with these settings):
 
 ```jsonc
@@ -2266,9 +2267,12 @@ view of the function under the cursor, or of the whole file, as read-only pages.
 **Features.** *Rust: Select Features…* lists the Cargo features of the package the active file belongs to (read with `cargo
 metadata`, in a folder you have trusted) in a multi-select list: *Default features* first, then every feature with what it
 enables. Tab or a click checks a row, Enter applies. The choice is written to `rust.features` and `rust.noDefaultFeatures`
-and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace);
-when *Apply Rust Setup* already put `rust-analyzer.cargo.features` in your settings, it follows, so analysis and checks match.
-Otherwise rust-analyzer and the test lenses keep their own features, and a notice offers *Apply Rust Setup*. While features are on, a status bar item shows how many; clicking it opens
+and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace).
+rust-analyzer, its checks and the test lenses build with the same features, without a restart: the features that some
+package of the workspace declares are sent to it (it cannot load a workspace with a feature none declares), and they are
+read again when you save a `Cargo.toml`. A `rust-analyzer.cargo.features` or `rust-analyzer.cargo.noDefaultFeatures` of your
+own in `lsp.servers` wins, each on its own; a `rust-analyzer.cargo.features` in your settings also follows the picker's
+choice. In a folder you have not trusted nothing is sent. While features are on, a status bar item shows how many; clicking it opens
 the picker. In a workspace of several packages, open a file of the package first. A configured feature the package does not
 declare stays in the list, marked, so it can be removed. The id is `rust.selectFeatures`.
 

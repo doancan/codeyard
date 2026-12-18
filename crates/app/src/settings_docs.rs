@@ -92,7 +92,7 @@ pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
         "rust.features",
         "list of feature names",
         "`[]`",
-        "Cargo features Run, Debug and the tasks build with, besides a target's required features. *Rust: Select Features…* sets it.",
+        "Cargo features Run, Debug, the tasks and rust-analyzer build with, besides a target's required features; rust-analyzer gets those some package declares, unless your `rust-analyzer.cargo.features` says otherwise. *Rust: Select Features…* sets it.",
     ),
     (
         "rust.semanticModifiers",

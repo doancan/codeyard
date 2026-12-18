@@ -5047,8 +5047,6 @@ Open a folder to run its tests.	Testlerini çalıştırmak için bir klasör aç
 Continuous Test Run	Sürekli Test Çalıştırma
 On: saving a file runs its tests ({} run so far)|On: saving a file runs its tests ({} runs so far)	Açık: bir dosyayı kaydetmek testlerini çalıştırır (şimdiye dek {} çalıştırma)
 Opens the Testing view	Test görünümünü açar
-Apply Rust Setup	Rust Kurulumunu Uygula
 Cargo answers from what is on disk. Run `cargo fetch` in the project folder in a terminal to update Cargo.lock and the index, then ask again.	Cargo diskteki verilerle yanıt verir. Proje klasöründe bir terminalde `cargo fetch` çalıştırıp Cargo.lock ve dizini güncelleyin, sonra tekrar sorun.
 Cargo did not answer within 30 seconds	Cargo 30 saniye içinde yanıt vermedi
 Open the file's folder first to run its related tests	İlgili testleri çalıştırmak için önce dosyanın klasörünü açın
-rust-analyzer and the test lenses still use their own features	rust-analyzer ve test göstergeleri hâlâ kendi özelliklerini kullanıyor

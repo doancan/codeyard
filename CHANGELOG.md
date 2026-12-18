@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Debug: Attach to Process… lists the running processes (also on an SSH server) and attaches `lldb` to the one you pick;
   `"pid": "${command:pickProcess}"` in a launch configuration asks the same way.
 
+### Changed
+
+- Rust: rust-analyzer, its checks and the test lenses build with `rust.features` and `rust.noDefaultFeatures` (the features some package of the workspace declares), unless your own `rust-analyzer.cargo.features` or `rust-analyzer.cargo.noDefaultFeatures` is set. A change reaches the running server without a restart. Apply Rust Setup no longer copies the two feature keys; Reset Rust Setup still removes them.
+
 ### Fixed
 
 - Sidebar sections (Explorer, Source Control, Run and Debug) are divided by one 1 px line again; a folded section's header
