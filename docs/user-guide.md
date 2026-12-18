@@ -2286,10 +2286,12 @@ test or `main`, the implementations of a trait or type, and *Go to* the type of 
 mark does (the same command in the terminal, through cargo-nextest where `rust.testRunner` says so), starts the debugger,
 lists the places or opens the type; screen readers find them as links in the hover. *Rust: Hover Actions…*
 (`rust.hoverActions`) lists the same actions for the cursor in a picker, so the keyboard reaches them; it says so when there
-is nothing to offer. rust-analyzer's own `rust-analyzer.hover.actions.*` settings choose which actions it sends. Its Run and
-Debug code lenses are switched off (the gutter marks offer both, and a lens above each test would show them twice); to have
-the lenses as well, set `rust-analyzer.lens.run.enable` or `rust-analyzer.lens.debug.enable` to `true` in `lsp.servers.rust.settings`,
-and a click on one runs on the editor's side.
+is nothing to offer. rust-analyzer's own `rust-analyzer.hover.actions.*` settings choose which actions it sends. Its Run,
+Debug and implementations code lenses are switched off (the gutter marks offer Run and Debug, and a lens above each test would
+show them twice; the implementations lens would sit above every trait, struct and enum, "0 implementations" included). Each is
+off unless its own key is set: `rust-analyzer.lens.enable: true` alone does not bring them back. To have one, set
+`rust-analyzer.lens.run.enable`, `rust-analyzer.lens.debug.enable` or `rust-analyzer.lens.implementations.enable` to `true` in
+`lsp.servers.rust.settings`, and a click on one acts on the editor's side.
 
 **Why is this crate here?** In `Cargo.toml`, *Cargo: Show Why a Dependency Is Here* (`cargo.whyDependency`, also in Quick Fix on
 the dependency's line and named in its hover) runs `cargo tree -i <crate> -e normal` and shows who depends on it, as a

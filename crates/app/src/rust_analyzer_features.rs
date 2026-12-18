@@ -12,6 +12,7 @@ const FEATURES: [&str; 3] = ["rust-analyzer", "cargo", "features"];
 const NO_DEFAULT_FEATURES: [&str; 3] = ["rust-analyzer", "cargo", "noDefaultFeatures"];
 const RUN_LENS: [&str; 4] = ["rust-analyzer", "lens", "run", "enable"];
 const DEBUG_LENS: [&str; 4] = ["rust-analyzer", "lens", "debug", "enable"];
+const IMPLEMENTATIONS_LENS: [&str; 4] = ["rust-analyzer", "lens", "implementations", "enable"];
 
 /// The user's features that some member declares, each once, in the user's order. rust-analyzer cannot resolve a list with an
 /// undeclared name (it reports the workspace as failed to load), and takes plain names in a workspace of several packages.
@@ -47,14 +48,16 @@ fn analyzer_settings(base: &Value, build: &BuildOptions, members: Option<&[Packa
     if tree == written { base.clone() } else { tree }
 }
 
-/// `settings` as the server gets them: the Cargo features of `build` (see `analyzer_settings`) and the Run and Debug code lenses
-/// off, unless the user's settings set those keys. The editor announces that it can carry out `runSingle` and `debugSingle` (for
-/// the actions under a hover), and a server that knows that sends a lens for each test as well; the gutter marks already offer
-/// both, so the lenses would show everything twice.
+/// `settings` as the server gets them: the Cargo features of `build` (see `analyzer_settings`) and the Run, Debug and
+/// implementations code lenses off, unless the user's settings set those keys. The editor announces that it can carry out
+/// `runSingle`, `debugSingle` and `showReferences` (for the actions under a hover), and a server that knows that sends a lens
+/// for each test, and an "N implementations" lens above every trait, struct and enum ("0 implementations" on most); the
+/// gutter marks already offer Run and Debug, so those lenses would show everything twice.
 pub fn server_settings(base: &Value, build: &BuildOptions, members: Option<&[PackageFeatures]>) -> Value {
     let mut tree = expand_dotted(&analyzer_settings(base, build, members));
     set_if_missing(&mut tree, &RUN_LENS, json!(false));
     set_if_missing(&mut tree, &DEBUG_LENS, json!(false));
+    set_if_missing(&mut tree, &IMPLEMENTATIONS_LENS, json!(false));
     tree
 }
 
@@ -165,16 +168,18 @@ mod tests {
     #[test]
     fn the_run_and_debug_lenses_are_off_unless_the_user_set_them() {
         let none = build(&[], false);
-        let off = json!({ "rust-analyzer": { "lens": { "run": { "enable": false }, "debug": { "enable": false } } } });
+        let off = json!({ "rust-analyzer": { "lens": { "run": { "enable": false }, "debug": { "enable": false }, "implementations": { "enable": false } } } });
         assert_eq!(server_settings(&Value::Null, &none, None), off);
         let kept = server_settings(&json!({ "rust-analyzer": { "check": { "command": "clippy" } } }), &none, None);
         assert_eq!(kept["rust-analyzer"]["check"]["command"], json!("clippy"));
         assert_eq!(kept["rust-analyzer"]["lens"], off["rust-analyzer"]["lens"]);
         // Each key is the user's when written, nested or dotted; the other stays off.
         let nested = server_settings(&json!({ "rust-analyzer": { "lens": { "run": { "enable": true } } } }), &none, None);
-        assert_eq!(nested["rust-analyzer"]["lens"], json!({ "run": { "enable": true }, "debug": { "enable": false } }));
+        assert_eq!(nested["rust-analyzer"]["lens"], json!({ "run": { "enable": true }, "debug": { "enable": false }, "implementations": { "enable": false } }));
         let dotted = server_settings(&json!({ "rust-analyzer.lens.debug.enable": true, "rust-analyzer.lens.enable": false }), &none, None);
-        assert_eq!(dotted["rust-analyzer"]["lens"], json!({ "debug": { "enable": true }, "enable": false, "run": { "enable": false } }));
+        assert_eq!(dotted["rust-analyzer"]["lens"], json!({ "debug": { "enable": true }, "enable": false, "run": { "enable": false }, "implementations": { "enable": false } }));
+        let implementations = server_settings(&json!({ "rust-analyzer.lens.implementations.enable": true }), &none, None);
+        assert_eq!(implementations["rust-analyzer"]["lens"]["implementations"], json!({ "enable": true }));
     }
 
     #[test]
