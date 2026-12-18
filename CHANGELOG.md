@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An "Update to X" button in the status bar installs the new version and restarts with one click. After the restart the
+  release notes open once and close with Close.
+- Editor: Increment/Decrement Number by 1, 0.1 or 10 changes the number at each cursor.
+- Editor: Remove Brackets deletes the pair of brackets or quotes around the cursor.
+- Folding: Toggle Fold, Fold All Except Selected, and `#region` / `#endregion` markers with Fold All Regions.
+- View: Editor Font Zoom In, Out and Reset change the editor text size for the current window; `editor.mouseWheelZoom`
+  zooms with Cmd/Ctrl + mouse wheel.
+- `editor.multiCursorModifier` chooses which key (`alt` or `ctrlCmd`) adds a cursor when you click.
+- The find bar remembers your last 30 searches; Up and Down step through them.
+- `workbench.editor.limit.enabled` and `workbench.editor.limit.value` cap how many tabs an editor group keeps open.
+- Close to the Left in the tab menu, and `workbench.editor.highlightModifiedTabs` marks tabs with unsaved changes.
+
+### Changed
+
+- About opens as a popup with a Close button instead of a tab. Help: Release Notes opens the release notes popup.
+- Less idle redraw work, less startup work and fewer terminal output copies (this shipped in 0.19.1 without a note).
+
 ## [0.19.1] - 2026-12-17
 
 ### Changed
