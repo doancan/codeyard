@@ -208,3 +208,75 @@ fn a_run_lens_runs_on_the_client(cx: &mut TestAppContext) {
     let (_, command) = f.wb.read_with(f.cx, |wb, _| wb.last_task_for_test()).expect("a test ran");
     assert!(command.starts_with("cargo test --package demo --lib"), "{command}");
 }
+
+// --- *Rust: Hover Actions…* ---
+
+/// The labels of the open picker, once it is there.
+fn picker_labels(f: &mut Fixture) -> Vec<String> {
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap()
+}
+
+/// The command lists the actions under the hover at the cursor, whether or not a hover is showing; Enter on a row does what
+/// the link does.
+#[cfg(unix)]
+#[gpui::test]
+fn the_palette_lists_the_actions_at_the_cursor_and_runs_the_one_chosen(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = hover_fixture(cx, "hover-picker", |root| real("hover-test.json", root)) else { return };
+    f.run("Rust: Hover Actions…");
+    assert_eq!(picker_labels(&mut f), ["▶︎ Run Test", "⚙︎ Debug"]);
+    let hover = f.wait_received("textDocument/hover");
+    assert_eq!(hover.len(), 1, "one request for the cursor");
+    f.cx.simulate_keystrokes("enter");
+    f.cx.run_until_parked();
+    let (label, command) = f.wb.read_with(f.cx, |wb, _| wb.last_task_for_test()).expect("a test ran");
+    assert_eq!((label.as_str(), command.starts_with("cargo test --package demo --lib")), ("test tests::adds_up", true));
+}
+
+/// Places the server names open the list or the file, as from the link.
+#[cfg(unix)]
+#[gpui::test]
+fn the_palette_opens_the_places_a_hover_action_names(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = hover_fixture(cx, "hover-picker-places", |root| real("hover-navigation.json", root)["trait"].clone()) else { return };
+    f.run("Rust: Hover Actions…");
+    assert_eq!(picker_labels(&mut f), ["1 implementation"]);
+    f.cx.simulate_keystrokes("enter");
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the places", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some_and(|l| l.len() == 1));
+    assert!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap()[0].contains("lib.rs"));
+}
+
+/// Nothing at the cursor to offer (no actions, or no answer) says so and opens nothing.
+#[cfg(unix)]
+#[gpui::test]
+fn the_palette_says_when_there_is_nothing_to_show(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    for (name, hover) in [("hover-picker-none", json!(null)), ("hover-picker-plain", json!("plain"))] {
+        let reply = hover.clone();
+        let Some(mut f) = hover_fixture(cx, name, move |_| reply.clone()) else { return };
+        f.run("Rust: Hover Actions…");
+        f.wait_notice("Nothing to show for the item at the cursor");
+        assert!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).is_none(), "{name}");
+    }
+    // A hover with text and no actions is the same.
+    let Some(mut f) = hover_fixture(cx, "hover-picker-text", |root| real("hover-add.json", root)) else { return };
+    f.run("Rust: Hover Actions…");
+    f.wait_notice("Nothing to show for the item at the cursor");
+}
+
+/// In a file that is not Rust the command says so, as its neighbours do.
+#[gpui::test]
+fn the_palette_command_wants_a_rust_file(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = fixture(cx, "hover-picker-nofile", json!({}), json!({})) else { return };
+    let other = crate::ui::local_path(&f.root.join("notes.txt"));
+    std::fs::write(&other, "x").unwrap();
+    f.wb.update_in(f.cx, |wb, window, cx| wb.open_file_in_root(other.clone(), window, cx));
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "notes.txt", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)).as_deref() == Some(other.as_str()));
+    f.run("Rust: Hover Actions…");
+    f.wait_notice("Open a Rust file first");
+}

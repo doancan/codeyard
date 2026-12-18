@@ -8,6 +8,8 @@ use crate::i18n::t;
 mod explain;
 #[path = "workbench_rust_features.rs"]
 mod features;
+#[path = "workbench_rust_hover.rs"]
+mod hover;
 #[path = "workbench_rust_members.rs"]
 pub(super) mod members;
 #[path = "workbench_rust_nextest.rs"]
@@ -23,6 +25,7 @@ mod target;
 #[path = "workbench_rust_views.rs"]
 mod views;
 pub use explain::RustExplainError;
+pub use hover::RustHoverActions;
 pub(super) use nextest::use_nextest;
 pub use runnables::RustRunRunnable;
 
@@ -33,6 +36,8 @@ pub(super) enum Choice {
     Targets(Vec<Option<String>>),
     /// The rows of the feature picker.
     Features(Vec<crate::rust_toolchain::features::Row>),
+    /// What the hover actions listed do, in the order of the rows.
+    HoverActions(Vec<crate::lsp::ClientCommand>),
 }
 pub use features::RustSelectFeatures;
 pub use server::*;
@@ -74,6 +79,7 @@ enum RustCommand {
     ExpandMacro,
     ParentModule,
     OpenCargoToml,
+    HoverActions,
 }
 
 impl Workbench {
@@ -86,6 +92,7 @@ impl Workbench {
                 match choice {
                     Choice::Runnables(rows) => self.chose_runnable(rows, index, window, cx),
                     Choice::Targets(triples) => self.chose_rust_target(triples, index, window, cx),
+                    Choice::HoverActions(commands) => self.chose_hover_action(commands, index, window, cx),
                     Choice::Features(_) => {}
                 }
             }
@@ -167,6 +174,7 @@ impl Workbench {
             RustCommand::ExpandMacro => ("rust-analyzer/expandMacro", at),
             RustCommand::ParentModule => ("experimental/parentModule", at),
             RustCommand::OpenCargoToml => ("experimental/openCargoToml", json!({ "textDocument": document })),
+            RustCommand::HoverActions => ("textDocument/hover", at),
         };
         #[cfg(test)]
         let timeout = self.rust_request_timeout;
@@ -216,6 +224,7 @@ impl Workbench {
                     _ => self.show_locations(locs, "parent modules", window, cx),
                 }
             }
+            RustCommand::HoverActions => self.offer_hover_actions(v, window, cx),
             RustCommand::OpenCargoToml => match lsp::parse_locations(v).into_iter().next() {
                 Some((path, (line, col))) => self.open_location(path, line, col, window, cx),
                 None => show_info(self, t("No Cargo.toml found for this file").into(), cx),

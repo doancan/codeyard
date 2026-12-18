@@ -1562,6 +1562,7 @@ Host display name
 Host name (from ~/.ssh/config) or user@host	
 Host name of the server {} may connect to, such as github.example.com	
 Hover	
+Hover actions	
 Hover an option to preview the result.	
 How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit	
 Hue	
@@ -2897,6 +2898,7 @@ Rust: Clear Flycheck
 Rust: Expand Macro Recursively	
 Rust: Explain Error at Cursor	
 Rust: Find Related Tests	
+Rust: Hover Actions…	
 Rust: Locate Parent Module	
 Rust: Open Cargo.toml	
 Rust: Open Documentation	
@@ -3560,6 +3562,7 @@ The server refused the login: check the account and that the token may push.
 The server wants credentials that were not given: try again and enter them when asked, or set up an SSH key.	
 The server's edit is for version {0} of this file, the editor has version {1}.	
 The server's host key changed. If you did not reinstall it, do not connect; otherwise remove the old key with: ssh-keygen -R {}	
+The server's runnable cannot be run or debugged here.	
 The settings file is not {} any more (another profile?). Nothing was written.	
 The settings folder is gone. Nothing was changed.	
 The shared connection was stale. Try again.	
