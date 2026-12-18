@@ -102,6 +102,18 @@ Coverage reports for `coverage.rs`.
 - `lcov-absolute-crlf.info`: written by hand: absolute `SF` paths under `/work/proj` and outside it, a Windows separator
   and CRLF line ends, as reports made on another machine have them.
 
+## `ps/`
+
+The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o user= -o args=` (`*-users-args.txt`) and
+`ps -A -ww -o pid= -o comm=` (`*-commands.txt`). Two commands, because a `comm=` column in the middle of a line is cut to
+16 characters on macOS (a long path stops mid-name), while the last column is never cut.
+
+- `macos-*`: macOS 27.3 (arm64), 13 of the processes running at the time, chosen for their shapes (a path with spaces, a
+  relative `argv[0]`, arguments). The user name of the machine is `user`.
+- `linux-*`: procps-ng 4.0.2 in the `golang:1.27.4-bookworm` container, with a program called `Web Content` (a space in its
+  name) and one started as `exec -a renamed sleep`.
+- The Windows `tasklist /fo csv /nh /v` sample is written by hand in the tests, from the columns Microsoft documents.
+
 ## Other
 
 `rustc-explain-E0382.md`: `rustc --explain E0382`. Output of `rustup target list --installed` was not captured: rustup was not
