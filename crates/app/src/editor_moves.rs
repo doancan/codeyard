@@ -43,7 +43,7 @@ impl EditorView {
                 self.display_key = None;
             }
         }
-        self.rebuild_folds();
+        self.rebuild_folds_soon(cx);
         if !self.buffer.marks(LINK_MARKS).is_empty() {
             self.sync_linked_tag();
         }

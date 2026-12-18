@@ -226,7 +226,12 @@ pub fn region_folds(lines: impl Iterator<Item = impl AsRef<str>>) -> Vec<(usize,
 
 /// `region_folds` of a buffer.
 pub fn buffer_region_folds(buffer: &Buffer) -> Vec<(usize, usize)> {
-    region_folds(buffer.rope().lines().map(|l| l.as_str().map_or_else(|| std::borrow::Cow::Owned(l.to_string()), std::borrow::Cow::Borrowed)))
+    rope_region_folds(buffer.rope())
+}
+
+/// `region_folds` of a rope (so a copy of it can be scanned off the main thread).
+pub fn rope_region_folds(rope: &buffer::Rope) -> Vec<(usize, usize)> {
+    region_folds(rope.lines().map(|l| l.as_str().map_or_else(|| std::borrow::Cow::Owned(l.to_string()), std::borrow::Cow::Borrowed)))
 }
 
 /// Indent of a line (without splitting; `None` if blank).

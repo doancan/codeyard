@@ -649,6 +649,8 @@ pub struct EditorView {
     conflicts: Vec<crate::conflict::Conflict>,
     conflicts_version: u64,
     conflicts_task: Option<gpui::Task<()>>,
+    /// The pending marker-region scan of a large document (see `rebuild_folds_soon`).
+    marker_task: Option<gpui::Task<()>>,
     /// Word suggestions: (document version, cursor, list); so they aren't rescanned while typing.
     /// Selection when the find bar opened (candidate scope for find in selection).
     find_origin: Option<Range<usize>>,
@@ -1087,6 +1089,7 @@ impl EditorView {
             conflicts,
             conflicts_version,
             conflicts_task: None,
+            marker_task: None,
             word_cache: None,
             parse: Default::default(),
             find_origin: None,

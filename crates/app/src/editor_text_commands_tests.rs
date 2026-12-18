@@ -112,6 +112,19 @@ fn fold_all_regions_folds_only_balanced_marker_pairs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_large_document_rescans_its_region_markers_after_a_pause_not_on_every_edit(cx: &mut TestAppContext) {
+    let (wb, ed, cx) = editor(cx, "fold-regions-large", "x\n");
+    let large = format!("// region\n{}// endregion\n", "x\n".repeat(140_000));
+    ed.update(cx, |e, cx| e.replace_all_text_for_test(&large, cx));
+    run(&wb, cx, "Editor: Fold All Regions");
+    assert_eq!(folded(&ed, cx), Vec::<usize>::new(), "the scan of a large document waits for a pause in typing");
+    cx.executor().advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    run(&wb, cx, "Editor: Fold All Regions");
+    assert_eq!(folded(&ed, cx), [0], "the markers are found once typing pauses");
+}
+
+#[gpui::test]
 fn toggle_fold_folds_and_unfolds_the_region_at_the_cursor(cx: &mut TestAppContext) {
     let (wb, ed, cx) = editor(cx, "fold-toggle", REGIONS);
     select(&ed, cx, &[26..26]); // on `b`: the innermost region is B

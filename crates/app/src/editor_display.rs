@@ -419,9 +419,37 @@ impl EditorView {
         self.after_move(cx);
     }
 
+    /// `rebuild_folds` for the edit path: immediate for ordinary files; for a large one the marker scan runs in the background after
+    /// a pause in typing, on a rope copy (O(1)), and is dropped if the text changed meanwhile.
+    pub(super) fn rebuild_folds_soon(&mut self, cx: &mut Context<Self>) {
+        const SYNC_MAX_BYTES: usize = 256 * 1024;
+        const PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+        if self.buffer.rope().len_bytes() <= SYNC_MAX_BYTES {
+            self.marker_task = None;
+            return self.rebuild_folds();
+        }
+        let version = self.buffer.version();
+        let rope = self.buffer.rope().clone();
+        self.marker_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let found = cx.background_executor().spawn(async move { display::rope_region_folds(&rope) }).await;
+            this.update(cx, |e, cx| {
+                if e.buffer.version() == version {
+                    e.apply_marker_folds(found);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// Recompute the marker regions and the combined fold list after the text or the server's ranges changed.
     pub(super) fn rebuild_folds(&mut self) {
-        self.marker_folds = display::buffer_region_folds(&self.buffer);
+        self.apply_marker_folds(display::buffer_region_folds(&self.buffer));
+    }
+
+    fn apply_marker_folds(&mut self, marker_folds: Vec<(usize, usize)>) {
+        self.marker_folds = marker_folds;
         let mut all = self.server_folds.clone();
         all.extend_from_slice(&self.marker_folds);
         all.sort_unstable();
