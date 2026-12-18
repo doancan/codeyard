@@ -1050,6 +1050,8 @@ Editor: Find
 Editor: Find All References	
 Editor: Fold	
 Editor: Fold All	
+Editor: Fold All Except Selected	
+Editor: Fold All Regions	
 Editor: Fold Level 1	
 Editor: Fold Level 2	
 Editor: Fold Level 3	
@@ -1102,6 +1104,7 @@ Editor: Sort Lines (Natural)
 Editor: Sort Lines Ascending	
 Editor: Sort Lines Descending	
 Editor: Toggle Block Comment	
+Editor: Toggle Fold	
 Editor: Toggle Line Comment	
 Editor: Transform to CONSTANT_CASE	
 Editor: Transform to Lowercase	

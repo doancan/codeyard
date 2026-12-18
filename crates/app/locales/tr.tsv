@@ -227,6 +227,9 @@ Editor: Decrement Number by 1	Düzenleyici: Sayıyı 1 Azalt
 Editor: Decrement Number by 0.1	Düzenleyici: Sayıyı 0,1 Azalt
 Editor: Decrement Number by 10	Düzenleyici: Sayıyı 10 Azalt
 Editor: Remove Brackets	Düzenleyici: Parantezleri Kaldır
+Editor: Toggle Fold	Düzenleyici: Katlamayı Aç/Kapat
+Editor: Fold All Except Selected	Düzenleyici: Seçili Olan Dışındakilerin Hepsini Katla
+Editor: Fold All Regions	Düzenleyici: Tüm Bölgeleri Katla
 Editor: Reverse Lines	Düzenleyici: Satırları Ters Çevir
 Editor: Delete Duplicate Lines	Düzenleyici: Yinelenen Satırları Sil
 Editor: Transform to Lowercase	Düzenleyici: Küçük Harfe Dönüştür

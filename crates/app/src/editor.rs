@@ -187,6 +187,9 @@ actions!(
         DecrementNumberByTenth,
         DecrementNumberByTen,
         RemoveBrackets,
+        ToggleFold,
+        FoldAllExceptSelected,
+        FoldAllRegions,
     ]
 );
 
@@ -501,8 +504,12 @@ pub struct EditorView {
     indent: String,
     /// `.editorconfig` rules.
     rules: crate::editorconfig::Rules,
-    /// The language server's folding ranges (header, last line; sorted) and line-end hints.
+    /// Every folding range the editor offers (header, last line; sorted): `server_folds` plus `marker_folds`.
     lsp_folds: Vec<(usize, usize)>,
+    /// The language server's folding ranges.
+    server_folds: Vec<(usize, usize)>,
+    /// `#region` / `#endregion` marker pairs of the text.
+    marker_folds: Vec<(usize, usize)>,
     /// `documentHighlight`: all usages of the symbol under the cursor (character ranges).
     symbol_hl: Vec<Range<usize>>,
     /// A block stage operation is in progress (so two writes to the same index don't collide).
@@ -980,6 +987,7 @@ impl EditorView {
         let indent = indent_with_rules(&buffer, &rules, settings.editorconfig, (settings.insert_spaces, settings.tab_size));
         let conflicts = crate::conflict::find(buffer.rope());
         let conflicts_version = buffer.version();
+        let marker_folds = display::buffer_region_folds(&buffer);
         EditorView {
             host,
             name: SharedString::from(ui::file_name(&path).to_string()),
@@ -992,7 +1000,9 @@ impl EditorView {
             disk_hash: hash,
             indent,
             rules,
-            lsp_folds: Vec::new(),
+            lsp_folds: marker_folds.clone(),
+            server_folds: Vec::new(),
+            marker_folds,
             symbol_hl: Vec::new(),
             stage_busy: false,
             lenses: Default::default(),

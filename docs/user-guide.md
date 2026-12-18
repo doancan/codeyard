@@ -257,6 +257,11 @@ without a number is not edited.
 around each cursor (the pair next to the cursor if it stands beside a bracket) and keeps what was inside, in one undo step.
 Nothing happens when the cursor is not inside a pair; quotes are not touched.
 
+**More folding.** "Editor: Toggle Fold" (fold or unfold the region at the cursor line), "Editor: Fold All Except Selected" (fold every
+region except the ones around the cursor) and "Editor: Fold All Regions" (fold only the marked regions) are palette commands
+without default shortcuts. Lines that start with `#region`, `// region`, `# region`, `-- region` or `;; region` and end with the
+matching `endregion` line fold like any other region, nested ones included; a marker without a partner is ignored.
+
 **Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
 `workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
 `workbench.editor.centeredLayoutWidth` px (400 to 3000, default 900) in the middle of the window, with equal margins on both

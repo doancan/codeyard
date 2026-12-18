@@ -419,6 +419,49 @@ impl EditorView {
         self.after_move(cx);
     }
 
+    /// Recompute the marker regions and the combined fold list after the text or the server's ranges changed.
+    pub(super) fn rebuild_folds(&mut self) {
+        self.marker_folds = display::buffer_region_folds(&self.buffer);
+        let mut all = self.server_folds.clone();
+        all.extend_from_slice(&self.marker_folds);
+        all.sort_unstable();
+        all.dedup();
+        if all != self.lsp_folds {
+            self.lsp_folds = all;
+            self.display_key = None;
+        }
+    }
+
+    /// Fold the region at the cursor's line, or unfold it when that line is a folded header.
+    pub(super) fn toggle_fold(&mut self, _: &ToggleFold, _: &mut Window, cx: &mut Context<Self>) {
+        let line = self.buffer.char_to_line(self.buffer.cursor());
+        if self.fold_headers().contains(&line) {
+            self.unfold_at_cursor();
+        } else {
+            self.fold_at_cursor();
+        }
+        self.after_move(cx);
+    }
+
+    /// Fold every region except the chain of regions that contain the cursor.
+    pub(super) fn fold_all_except_selected(&mut self, _: &FoldAllExceptSelected, _: &mut Window, cx: &mut Context<Self>) {
+        let line = self.buffer.char_to_line(self.buffer.cursor());
+        let headers = self.fold_regions().into_iter().filter(|&(h, end)| !(h <= line && line <= end)).map(|(h, _)| h).collect();
+        self.set_fold_headers(headers);
+        self.move_cursors_out_of_folds();
+        self.after_move(cx);
+    }
+
+    /// Fold the `#region` marker regions only; other folds stay as they are.
+    pub(super) fn fold_all_regions(&mut self, _: &FoldAllRegions, _: &mut Window, cx: &mut Context<Self>) {
+        let mut headers = self.fold_headers();
+        let new: Vec<usize> = self.marker_folds.iter().map(|&(h, _)| h).filter(|h| !headers.contains(h)).collect();
+        headers.extend(new);
+        self.set_fold_headers(headers);
+        self.move_cursors_out_of_folds();
+        self.after_move(cx);
+    }
+
     pub(super) fn unfold_all(&mut self, _: &UnfoldAll, _: &mut Window, cx: &mut Context<Self>) {
         self.set_all_folds(false);
         self.after_move(cx);
@@ -437,5 +480,13 @@ mod wrap_column_tests {
         assert_eq!(wrap_columns(120, Some((80, true))), 80);
         assert_eq!(wrap_columns(60, Some((80, true))), 60, "bounded: the window edge comes first");
         assert_eq!(wrap_columns(120, Some((3, true))), 10, "never narrower than ten columns");
+    }
+}
+
+#[cfg(test)]
+impl EditorView {
+    /// Lines whose fold is closed.
+    pub fn folded_lines_for_test(&self) -> Vec<usize> {
+        self.fold_headers()
     }
 }

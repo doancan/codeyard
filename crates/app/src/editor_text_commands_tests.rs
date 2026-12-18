@@ -91,3 +91,44 @@ fn remove_brackets_outside_any_pair_changes_nothing(cx: &mut TestAppContext) {
     assert_eq!(text(&ed, cx), "a, b (c)\n");
     assert!(!ed.read_with(cx, |e, _| e.history_for_test().0), "no undo step was recorded");
 }
+
+const REGIONS: &str = "// region A\na\n// region B\nb\n// endregion\n// endregion\ntail\n// region lone\n";
+
+fn folded(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<usize> {
+    ed.read_with(cx, |e, _| e.folded_lines_for_test())
+}
+
+#[gpui::test]
+fn fold_all_regions_folds_only_balanced_marker_pairs(cx: &mut TestAppContext) {
+    let (wb, ed, cx) = editor(cx, "fold-regions", REGIONS);
+    select(&ed, cx, &[54..54]);
+    run(&wb, cx, "Editor: Fold All Regions");
+    assert_eq!(folded(&ed, cx), [0, 2], "nested pair included, the unpaired start (line 7) ignored");
+    // The markers follow edits: closing the lone region makes it foldable.
+    ed.update(cx, |e, cx| e.replace_all_text_for_test("// region\nx\n// endregion\n", cx));
+    run(&wb, cx, "Editor: Unfold All");
+    run(&wb, cx, "Editor: Fold All Regions");
+    assert_eq!(folded(&ed, cx), [0]);
+}
+
+#[gpui::test]
+fn toggle_fold_folds_and_unfolds_the_region_at_the_cursor(cx: &mut TestAppContext) {
+    let (wb, ed, cx) = editor(cx, "fold-toggle", REGIONS);
+    select(&ed, cx, &[26..26]); // on `b`: the innermost region is B
+    run(&wb, cx, "Editor: Toggle Fold");
+    assert_eq!(folded(&ed, cx), [2]);
+    select(&ed, cx, &[14..14]); // on the folded header
+    run(&wb, cx, "Editor: Toggle Fold");
+    assert_eq!(folded(&ed, cx), Vec::<usize>::new());
+}
+
+#[gpui::test]
+fn fold_all_except_selected_keeps_the_regions_around_the_cursor_open(cx: &mut TestAppContext) {
+    let (wb, ed, cx) = editor(cx, "fold-except", REGIONS);
+    select(&ed, cx, &[26..26]);
+    run(&wb, cx, "Editor: Fold All Except Selected");
+    assert_eq!(folded(&ed, cx), Vec::<usize>::new(), "A and B both contain the cursor");
+    select(&ed, cx, &[54..54]);
+    run(&wb, cx, "Editor: Fold All Except Selected");
+    assert_eq!(folded(&ed, cx), [0, 2]);
+}
