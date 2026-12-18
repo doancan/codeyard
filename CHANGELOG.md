@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - About and Release Notes open in windows titled for what they show, not "Software Update".
 - Blame, the Timeline and the file history show commit times in the interface language.
 - Release notes and Markdown lists draw bullets as round dots centred on the first line.
+- Cargo tasks (run, bench, doc, clippy) on a Windows host quote the target folder, profile and features for cmd.exe, so values with spaces or a percent sign reach Cargo as written; a value holding `${` leaves the tasks out with a notice instead of being expanded.
 
 ## [0.21.0] - 2026-12-18
 
