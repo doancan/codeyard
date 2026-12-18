@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (Terminal: Show Quick Fixes, ⌘. / Ctrl+., `terminal.quickFixes.enabled`).
 - Markdown: Enter in a list item continues the list (bullets, numbers, task boxes; an empty item ends it), and pasting a URL
   over selected text makes it a link. `markdown.editor.listContinuation` and `markdown.editor.pasteUrlAsLink` turn them off.
-- Editor: Go to Matching Tag jumps between an opening and a closing tag in HTML, XML, JSX, Vue and Svelte files.
+- Editor: Go to Matching Tag jumps between an opening and a closing tag in HTML, XML, SVG, JSX, TSX, Vue and Svelte files.
 - Editor: Open Definition to the Side (`editor.openDefinitionToSide`) opens the definition in the group to the right.
 - Rust: Select Features… picks the Cargo features to build with from the package's own list and writes `rust.features` and
   `rust.noDefaultFeatures`; the status bar shows how many are on.
@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `clippy --fix`, built with your `rust.*` settings.
 - Test: Toggle Coverage shows the coverage of existing LCOV and Go reports (`testing.coverageFiles`) in the editor gutter
   and the Testing view; Test: Toggle Continuous Run runs a saved file's tests.
+
+### Changed
+
+- Keyboard focus rings show only when you use the keyboard and no longer shift the layout; hover and pressed fills keep
+  their text readable in every theme; the update dialog follows the theme's accent colour; About names the platform readably.
 
 ## [0.20.0] - 2026-12-18
 
