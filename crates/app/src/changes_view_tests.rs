@@ -682,3 +682,27 @@ fn a_file_read_again_is_shown_only_in_the_sections_git_lists_it_in() {
     assert!(entry(Section::Staged).is_none());
     assert!(matches!(entry(Section::Changes), Some((Mark::Modified, Body::Skipped(Skip::TooLarge)))));
 }
+
+#[test]
+fn a_staged_rename_read_again_after_a_stage_stays_a_rename() {
+    let dir = repo("changes-page-reload-renamed");
+    let text =
+        |changed: &[usize]| -> String { (1..=20).map(|i| if changed.contains(&i) { format!("değişti {i}\n") } else { format!("satır {i}\n") }).collect() };
+    std::fs::write(dir.join("eski.txt"), text(&[])).unwrap();
+    git_in(&dir, &["add", "eski.txt"]);
+    git_in(&dir, &["commit", "-q", "-m", "eski"]);
+    git_in(&dir, &["mv", "eski.txt", "yeni.txt"]);
+    // One hunk is staged, another is still in the working tree.
+    std::fs::write(dir.join("yeni.txt"), text(&[2])).unwrap();
+    git_in(&dir, &["add", "yeni.txt"]);
+    std::fs::write(dir.join("yeni.txt"), text(&[2, 18])).unwrap();
+    let root = crate::ui::local_path(&dir);
+    let reloaded = list::reload(&host::local(), &root, "yeni.txt");
+    let section = |wanted: Section| reloaded.iter().find(|(section, _)| *section == wanted).and_then(|(_, now)| now.as_ref());
+    let Some((mark, body)) = section(Section::Staged) else { panic!("the rename is still staged") };
+    assert_eq!(*mark, Mark::Renamed, "not an add: its HEAD side is the old path");
+    assert!(matches!(body, Body::Skipped(Skip::Renamed)), "a rename shows its header only, as when the page opens");
+    let Some((mark, Body::Text(text))) = section(Section::Changes) else { panic!("the working-tree hunk is a change") };
+    assert_eq!(*mark, Mark::Modified);
+    assert_eq!(text.model.blocks.len(), 1);
+}
