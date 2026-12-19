@@ -282,6 +282,7 @@ impl Workbench {
             Command::action("Favorites: Show Favorites…", ShowFavorites),
             Command::action("Tasks: Run Task…", RunTask),
             Command::action("Tasks: Run Build Task", RunBuildTask),
+            Command::action("Tasks: Run Test Task", RunTestTask),
             Command::action("Tasks: Rerun Last Task", RerunLastTask),
             Command::action("Tasks: Terminate Task", TerminateTask),
             Command::action("Tasks: Restart Running Task", RestartRunningTask),

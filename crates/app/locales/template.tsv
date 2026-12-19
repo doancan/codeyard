@@ -3359,6 +3359,7 @@ Tasks: Rerun Last Task
 Tasks: Restart Running Task	
 Tasks: Run Build Task	
 Tasks: Run Task…	
+Tasks: Run Test Task	
 Tasks: Terminate Task	
 Temporary transfer data is removed. Changes already made at the destination may remain.	
 Terminal	

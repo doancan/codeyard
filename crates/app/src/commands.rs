@@ -385,6 +385,7 @@ registry! {
     "terminal.showQuickFixes" => wb::ShowTerminalQuickFixes,
     "workbench.toggleMaximizedPanel" => wb::ToggleMaximizedPanel,
     "tasks.build" => wb::RunBuildTask,
+    "tasks.test" => wb::RunTestTask,
     "tasks.rerun" => wb::RerunLastTask,
     "tasks.terminate" => wb::TerminateTask,
     "tasks.restart" => wb::RestartRunningTask,

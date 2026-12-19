@@ -1590,8 +1590,12 @@ section of the explorer and at the top of ⌘P. Bookmarks (⌥⌘K) mark lines; 
 shows them across the project.
 
 "Tasks: Run Task" finds `.codeyard/tasks.jsonc`, `.vscode/tasks.json`, the workspace file's tasks,
-package.json scripts (npm, pnpm, yarn or bun, by lock file), Makefile targets, Cargo and Go. ⇧⌘B runs
-the first task with "build" in its name.
+package.json scripts (npm, pnpm, yarn or bun, by lock file), Makefile targets, Cargo and Go.
+
+⇧⌘B (*Tasks: Run Build Task*) runs the task a task file marks as the default of the build group,
+`"group": { "kind": "build", "isDefault": true }`. Without a default it runs the group's only task, or lets you
+choose among the group's tasks; a project with no build group gets the first task with "build" in its name, and
+otherwise the whole list. *Tasks: Run Test Task* does the same with the `test` group.
 
 A task from a task file runs as the file describes it, on the folder's machine (locally or on the SSH
 server):

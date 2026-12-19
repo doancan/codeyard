@@ -470,6 +470,7 @@ actions!(
         ListBookmarks,
         RunTask,
         RunBuildTask,
+        RunTestTask,
         RerunLastTask,
         TerminateTask,
         RestartRunningTask,
