@@ -3,6 +3,9 @@
 use super::*;
 use crate::i18n::{t, tn};
 
+/// How many frames a problem's description waits for its line to be painted before it gives up.
+const DESCRIBE_WAIT_FRAMES: u8 = 30;
+
 impl EditorView {
     /// Fetch the last change of the cursor's line (author, time, subject) in the background; shown
     /// as dim text at the end of the line (`git.inlineBlame`).
@@ -473,7 +476,19 @@ impl EditorView {
 
     /// The description of the problem at the caret, in a hover once the line is painted.
     pub fn describe_problem_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.on_next_frame(window, |this, window, cx| this.show_hover(&ShowHover, window, cx));
+        self.describe_problem_after(DESCRIBE_WAIT_FRAMES, window, cx);
+    }
+
+    /// A file that has just opened paints its lines a few frames later: the hover waits for the caret's line.
+    fn describe_problem_after(&mut self, frames_left: u8, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, move |this, window, cx| {
+            if frames_left == 0 || this.screen_pos(this.buffer.cursor()).is_some() {
+                this.show_hover(&ShowHover, window, cx);
+            } else {
+                this.describe_problem_after(frames_left - 1, window, cx);
+                cx.notify();
+            }
+        });
     }
 
     /// Return to the on-disk version (unsaved changes are lost; not undoable).
