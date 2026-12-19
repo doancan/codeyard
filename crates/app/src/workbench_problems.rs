@@ -421,7 +421,8 @@ impl Workbench {
                     .child(icon(glyph, 14., color))
                     .child(div().flex_shrink().min_w_0().overflow_hidden().text_ellipsis().child(message.clone()))
                     .child(div().flex_1())
-                    .when(!code.is_empty(), |d| d.child(muted(code.clone(), 90.)))
+                    // Room for an advisory id (`RUSTSEC-2020-0159`), not only a compiler code; the message gives way first.
+                    .when(!code.is_empty(), |d| d.child(muted(code.clone(), 140.)))
                     .when(!source.is_empty(), |d| d.child(muted(source.clone(), 90.)))
                     .child(muted(format!("{}:{}", line + 1, col + 1), 70.))
                     .when_some(explain.clone(), |row, (code, href)| row.child(self.explain_button(ix, code, href, p, cx)))
