@@ -462,6 +462,7 @@ impl Workbench {
             Command::action("Cargo: Check Dependency Updates", rust_glue::cargo::CheckDependencyUpdates),
             Command::action("Rust: Run Runnable at Cursor", rust_glue::RustRunRunnable),
             Command::action("Rust: Run with Miri at Cursor", rust_glue::RustRunMiri),
+            Command::action("Rust: Profile Runnable at Cursor", rust_glue::RustProfileRunnable),
             Command::action("Rust: Hover Actions…", rust_glue::RustHoverActions),
             Command::action("Rust: Select Target…", rust_glue::RustSelectTarget),
             Command::action("Rust: Select Features…", rust_glue::RustSelectFeatures),

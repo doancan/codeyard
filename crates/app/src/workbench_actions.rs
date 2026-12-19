@@ -329,6 +329,7 @@ impl Workbench {
             .on_action(cx.listener(Self::cargo_check_updates))
             .on_action(cx.listener(Self::rust_run_runnable))
             .on_action(cx.listener(Self::rust_run_miri))
+            .on_action(cx.listener(Self::rust_profile_runnable))
             .on_action(cx.listener(Self::rust_hover_actions))
             .on_action(cx.listener(Self::rust_select_target))
             .on_action(cx.listener(Self::rust_select_features))

@@ -14,6 +14,8 @@ pub mod miri;
 pub mod nextest;
 #[path = "rust_probe.rs"]
 pub mod probe;
+#[path = "rust_profile.rs"]
+pub mod profile;
 #[path = "rust_runnables.rs"]
 pub mod runnables;
 #[path = "rust_status.rs"]

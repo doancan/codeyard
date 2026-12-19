@@ -10,18 +10,18 @@ use super::super::tasks::Task;
 use super::super::*;
 use crate::i18n::{t, tf};
 use crate::picker::{PickItem, Picker, Source as PickSource};
-use crate::rust_toolchain::miri;
 use crate::rust_toolchain::runnables as run;
 use crate::rust_toolchain::tools::Tool;
+use crate::rust_toolchain::{miri, profile};
 
-gpui::actions!(workbench, [RustRunRunnable, RustRunMiri]);
+gpui::actions!(workbench, [RustRunRunnable, RustRunMiri, RustProfileRunnable]);
 
 /// How long the server has to list the runnables of a file.
 const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Where in the file the user asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
+pub(super) enum Place {
     /// The cursor (the palette command).
     Cursor,
     /// A gutter mark.
@@ -34,14 +34,16 @@ pub(in super::super) enum Action {
     Debug,
     /// Interpreted by Miri, which reports undefined behaviour (nightly only).
     Miri,
+    /// Recorded by samply and shown in its profiler.
+    Profile,
 }
 
 /// One row of the list: a runnable and what to do with it.
 #[derive(Clone, Debug)]
 pub(in super::super) struct Entry {
-    item: run::Item,
+    pub(super) item: run::Item,
     action: Action,
-    root: String,
+    pub(super) root: String,
 }
 
 impl Entry {
@@ -49,6 +51,9 @@ impl Entry {
     fn detail(&self, windows: bool) -> String {
         match (self.action, &self.item.debug) {
             (Action::Debug, Some(plan)) => plan.describe(windows),
+            (Action::Profile, Some(plan)) => {
+                format!("cargo {} \u{2192} samply", run::DebugPlan { build_args: profile::release_args(&plan.build_args), ..plan.clone() }.describe(windows))
+            }
             (Action::Miri, _) => self.item.miri.as_deref().map(|command| miri::on_toolchain(command, false)).unwrap_or_default(),
             _ => self.item.command.clone(),
         }
@@ -59,6 +64,7 @@ impl Entry {
             Action::Run => tf("Run {}", &[&self.item.label]),
             Action::Debug => tf("Debug {}", &[&self.item.label]),
             Action::Miri => tf("Run {} under Miri", &[&self.item.label]),
+            Action::Profile => tf("Profile {}", &[&self.item.label]),
         }
     }
 }
@@ -70,7 +76,8 @@ fn entries(items: Vec<run::Item>, root: &str) -> Vec<Entry> {
         .flat_map(|item| {
             let debug = item.debug.is_some().then(|| Entry { item: item.clone(), action: Action::Debug, root: root.to_string() });
             let miri = item.miri.is_some().then(|| Entry { item: item.clone(), action: Action::Miri, root: root.to_string() });
-            [Some(Entry { item, action: Action::Run, root: root.to_string() }), debug, miri]
+            let profile = item.debug.is_some().then(|| Entry { item: item.clone(), action: Action::Profile, root: root.to_string() });
+            [Some(Entry { item, action: Action::Run, root: root.to_string() }), debug, miri, profile]
         })
         .flatten()
         .collect()
@@ -124,7 +131,7 @@ impl Workbench {
     }
 
     /// Lists what can run at `place`. `prefer` is what the person asked for: `Run` offers every row, `Miri` only those under Miri.
-    fn offer_runnables(&mut self, editor: Entity<EditorView>, place: Place, prefer: Action, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn offer_runnables(&mut self, editor: Entity<EditorView>, place: Place, prefer: Action, window: &mut Window, cx: &mut Context<Self>) {
         let path = editor.read(cx).path.clone();
         let Some(root) = self.root_of(&path, cx) else {
             self.notify(NoticeSource::Language, Notice::Info(t("Open a file inside a folder to run it.").into()));
@@ -200,12 +207,13 @@ impl Workbench {
 
     fn present_runnables(&mut self, items: Vec<run::Item>, root: String, place: Place, prefer: Action, window: &mut Window, cx: &mut Context<Self>) {
         let mut rows = entries(items, &root);
-        if prefer == Action::Miri {
-            rows.retain(|e| e.action == Action::Miri);
+        if matches!(prefer, Action::Miri | Action::Profile) {
+            rows.retain(|e| e.action == prefer);
         }
         if rows.is_empty() {
             let message = match (place, prefer) {
                 (Place::Cursor, Action::Miri) => t("Nothing to run under Miri at the cursor: put it inside a test or main."),
+                (Place::Cursor, Action::Profile) => t("Nothing to profile at the cursor: put it inside a test or main."),
                 (Place::Cursor, _) => t("Nothing to run at the cursor: put it inside a test or main."),
                 (Place::Line(_), _) => t("Nothing to run on this line."),
             };
@@ -292,6 +300,10 @@ impl Workbench {
                     cx.notify();
                 }
                 self.start_cargo_task(&entry.item, entry.item.command.clone(), window, cx);
+            }
+            Action::Profile => {
+                let root = entry.root.clone();
+                self.require_trust_for(Some(root), window, cx, move |this, window, cx| this.start_profile_trusted(entry, window, cx));
             }
             Action::Miri => {
                 let root = entry.root.clone();

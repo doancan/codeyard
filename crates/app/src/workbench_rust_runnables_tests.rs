@@ -65,9 +65,11 @@ fn runnables_from_rust_analyzer_run_from_the_palette_and_the_gutter(cx: &mut Tes
             "Run test tests::adds_up",
             "Debug test tests::adds_up",
             "Run test tests::adds_up under Miri",
+            "Profile test tests::adds_up",
             "Run test-mod tests",
             "Debug test-mod tests",
-            "Run test-mod tests under Miri"
+            "Run test-mod tests under Miri",
+            "Profile test-mod tests"
         ]
     );
     let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
@@ -85,7 +87,10 @@ fn runnables_from_rust_analyzer_run_from_the_palette_and_the_gutter(cx: &mut Tes
     ed.update(f.cx, |e, cx| e.press_run_mark(10, cx));
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the mark's list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
-    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Run test-mod tests", "Debug test-mod tests", "Run test-mod tests under Miri"]);
+    assert_eq!(
+        f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(),
+        ["Run test-mod tests", "Debug test-mod tests", "Run test-mod tests under Miri", "Profile test-mod tests"]
+    );
     f.cx.simulate_keystrokes("escape");
 
     // Outside every item there is nothing to run.

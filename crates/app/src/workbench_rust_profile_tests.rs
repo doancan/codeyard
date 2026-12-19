@@ -1,0 +1,248 @@
+//! Profiling end to end: the build, samply's recording and its viewer run on a host that answers for the tools with the output
+//! they really printed (`testdata/profile`), and the profile ends up where the viewer is told to look, copied here first when the
+//! project is on another machine.
+
+use std::path::Path;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+
+use gpui::{TestAppContext, VisualTestContext};
+use host::{Host, ProcEvent};
+
+use super::super::super::*;
+use super::*;
+use crate::qa_integration_tests::{qa_dir, wait_secs, wait_ticking};
+
+const PROFILE_BYTES: &[u8] = b"profile bytes";
+const SYMBOLS_BYTES: &[u8] = b"symbols bytes";
+const VIEWER_ID: u32 = 8;
+
+fn sample(name: &str) -> String {
+    std::fs::read_to_string(format!("{}/testdata/profile/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// The local host with the tools answered for: whether `samply --version` works, what the build prints, and the profile a
+/// recording leaves (the viewer keeps running until it is killed, as samply's server does).
+struct ProfileHost {
+    inner: host::RemoteHost,
+    remote: bool,
+    samply: bool,
+    build: (i32, String),
+    execs: Mutex<Vec<String>>,
+    spawned: Mutex<Vec<String>>,
+    viewer: Mutex<Option<Sender<ProcEvent>>>,
+}
+
+impl ProfileHost {
+    fn new(remote: bool, samply: bool, build: (i32, String)) -> Arc<Self> {
+        Arc::new(Self { inner: host::local(), remote, samply, build, execs: Mutex::default(), spawned: Mutex::default(), viewer: Mutex::default() })
+    }
+
+    fn ok() -> Arc<Self> {
+        Self::new(false, true, (0, sample("cargo-test-build-release.jsonl")))
+    }
+
+    fn execs(&self) -> Vec<String> {
+        self.execs.lock().unwrap().clone()
+    }
+
+    fn spawned(&self) -> Vec<String> {
+        self.spawned.lock().unwrap().clone()
+    }
+}
+
+impl Host for ProfileHost {
+    fn info(&self) -> &proto::HostInfo {
+        self.inner.info()
+    }
+    fn label(&self) -> String {
+        "Build machine".into()
+    }
+    fn is_remote(&self) -> bool {
+        self.remote
+    }
+    fn call(&self, req: proto::Request) -> host::Result<proto::Response> {
+        if let proto::Request::Exec { program, args, .. } = &req
+            && matches!(program.as_str(), "cargo" | "samply")
+        {
+            self.execs.lock().unwrap().push(format!("{program} {}", args.join(" ")));
+            let (code, stdout) = if program == "samply" { (if self.samply { 0 } else { 127 }, "samply 0.13.1".to_string()) } else { self.build.clone() };
+            return Ok(proto::Response::Exited { code: Some(code), stdout: stdout.into_bytes(), stderr: Vec::new() });
+        }
+        self.inner.call(req)
+    }
+    fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> host::Result<host::Proc> {
+        let line = args.last().cloned().unwrap_or_default();
+        let command = line.strip_prefix("exec ").and_then(|c| c.strip_suffix(" 2>&1")).unwrap_or(&line).to_string();
+        if !command.starts_with("samply ") {
+            return self.inner.proc_spawn(program, args, cwd);
+        }
+        self.spawned.lock().unwrap().push(command.clone());
+        let (tx, events) = mpsc::channel();
+        if command.contains("samply record") {
+            let out = command.split(" -o ").nth(1).and_then(|rest| rest.split(" -- ").next()).unwrap().trim_matches('\'').to_string();
+            std::fs::write(&out, PROFILE_BYTES).unwrap();
+            std::fs::write(crate::rust_toolchain::profile::symbols_file(&out), SYMBOLS_BYTES).unwrap();
+            tx.send(ProcEvent::Output(sample("samply-record.txt").into_bytes())).unwrap();
+            tx.send(ProcEvent::Exit(Some(0))).unwrap();
+            return Ok(host::Proc { id: 7, events });
+        }
+        tx.send(ProcEvent::Output(sample("samply-load.txt").into_bytes())).unwrap();
+        *self.viewer.lock().unwrap() = Some(tx);
+        Ok(host::Proc { id: VIEWER_ID, events })
+    }
+    fn proc_input(&self, proc: u32, data: Vec<u8>) {
+        self.inner.proc_input(proc, data)
+    }
+    fn proc_kill(&self, proc: u32) {
+        if proc == VIEWER_ID {
+            if let Some(tx) = self.viewer.lock().unwrap().take() {
+                let _ = tx.send(ProcEvent::Exit(None));
+            }
+        } else {
+            self.inner.proc_kill(proc)
+        }
+    }
+    fn search(&self, query: proto::SearchQuery) -> host::Result<host::SearchStream> {
+        self.inner.search(query)
+    }
+    fn hash_tree(&self, a: &str, b: Vec<String>, c: bool, d: u32, e: Option<Vec<String>>) -> host::Result<host::HashStream> {
+        self.inner.hash_tree(a, b, c, d, e)
+    }
+    fn cancel(&self, id: u32) {
+        self.inner.cancel(id)
+    }
+    fn pty_spawn(&self, cols: u16, rows: u16, shell: Option<String>, cwd: Option<String>) -> host::Result<host::Pty> {
+        self.inner.pty_spawn(cols, rows, shell, cwd)
+    }
+    fn pty_input(&self, pty: u32, data: Vec<u8>) {
+        self.inner.pty_input(pty, data)
+    }
+    fn pty_resize(&self, pty: u32, cols: u16, rows: u16) {
+        self.inner.pty_resize(pty, cols, rows)
+    }
+    fn pty_kill(&self, pty: u32) {
+        self.inner.pty_kill(pty)
+    }
+    fn watch(&self, paths: Vec<String>) {
+        self.inner.watch(paths)
+    }
+    fn fs_events(&self) -> mpsc::Receiver<host::FsChanges> {
+        self.inner.fs_events()
+    }
+    fn status_events(&self) -> mpsc::Receiver<host::ConnStatus> {
+        self.inner.status_events()
+    }
+}
+
+/// A package with one test, its file open and the cursor in the test, `machine` standing in for the project's host and `viewer`
+/// for this computer.
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    settings: Settings,
+    machine: Arc<ProfileHost>,
+    viewer: Arc<ProfileHost>,
+) -> (Entity<Workbench>, std::path::PathBuf, &'a mut VisualTestContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = qa_dir(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {}\n}\n").unwrap();
+    let (wb, cx) = crate::qa_integration_tests::setup_with(cx, Settings { lsp_enabled: false, ..settings });
+    let (machine, viewer): (Arc<dyn Host>, Arc<dyn Host>) = (machine, viewer);
+    wb.update(cx, |wb, cx| {
+        wb.remote.host = machine;
+        wb.remote.local_host = viewer;
+        wb.set_root(crate::ui::local_path(&dir), cx);
+    });
+    let lib = crate::ui::local_path(&dir.join("src/lib.rs"));
+    wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(lib.clone(), window, cx));
+    wait_ticking(cx, "lib.rs", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)).as_deref() == Some(lib.as_str()));
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    ed.update(cx, |e, cx| e.set_cursor_line_col_for_test(3, 8, cx));
+    (wb, dir, cx)
+}
+
+fn profile(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update_in(cx, |wb, window, cx| wb.rust_profile_runnable(&RustProfileRunnable, window, cx));
+}
+
+fn terminal_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    wb.read_with(cx, |wb, cx| wb.lsp.rust.profile.output.as_ref().map(|t| t.read(cx).screen_text()).unwrap_or_default())
+}
+
+#[gpui::test]
+fn a_test_is_built_in_release_mode_recorded_and_opened_in_samply(cx: &mut TestAppContext) {
+    let machine = ProfileHost::ok();
+    let (wb, dir, cx) = open(cx, "profile-local", Settings::default(), machine.clone(), machine.clone());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the viewer", |cx| terminal_text(&wb, cx).contains("profiler.firefox.com"));
+    let execs = machine.execs();
+    assert_eq!(execs[0], "samply --version");
+    assert!(
+        execs[1].starts_with("cargo test --release --config profile.release.debug=true ") && execs[1].ends_with("--no-run --message-format=json"),
+        "{}",
+        execs[1]
+    );
+    let file = format!("{}/target/codeyard-profile/test-tests-one.json.gz", crate::ui::local_path(&dir));
+    let spawned = machine.spawned();
+    assert_eq!(spawned.len(), 2, "{spawned:?}");
+    assert!(spawned[0].starts_with(&format!("samply record --save-only --unstable-presymbolicate -o {file} -- /work/sp/target/release/")), "{}", spawned[0]);
+    assert!(spawned[0].ends_with("tests::one --exact --nocapture --test-threads=1"), "{}", spawned[0]);
+    assert_eq!(spawned[1], format!("samply load {file}"));
+    assert_eq!(std::fs::read(&file).unwrap(), PROFILE_BYTES);
+    let shown = terminal_text(&wb, cx);
+    assert!(shown.contains("Local server listening at http://127.0.0.1:3000"), "{shown}");
+    // Closing the viewer's terminal ends the profile and the server with it.
+    wb.update(cx, |wb, _| wb.stop_profile());
+    wait_secs(cx, 20, "the viewer to end", |cx| wb.read_with(cx, |wb, _| wb.lsp.rust.profile.run.is_none()));
+}
+
+#[gpui::test]
+fn a_project_on_another_machine_is_viewed_from_a_copy_with_its_symbols(cx: &mut TestAppContext) {
+    let machine = ProfileHost::new(true, true, (0, sample("cargo-test-build-release.jsonl")));
+    let viewer = ProfileHost::ok();
+    let (wb, dir, cx) = open(cx, "profile-remote", Settings::default(), machine.clone(), viewer.clone());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the viewer", |_| viewer.spawned().len() == 1);
+    assert_eq!(machine.spawned().len(), 1, "the recording ran on the project's machine");
+    let command = viewer.spawned()[0].clone();
+    let copy = command.strip_prefix("samply load ").unwrap();
+    let remote_file = format!("{}/target/codeyard-profile/test-tests-one.json.gz", crate::ui::local_path(&dir));
+    assert_ne!(copy, remote_file, "the viewer opens the copy");
+    assert!(Path::new(copy).starts_with(std::env::temp_dir()), "{copy}");
+    assert_eq!(std::fs::read(copy).unwrap(), PROFILE_BYTES);
+    assert_eq!(std::fs::read(crate::rust_toolchain::profile::symbols_file(copy)).unwrap(), SYMBOLS_BYTES);
+    wb.update(cx, |wb, _| wb.stop_profile());
+}
+
+#[gpui::test]
+fn a_missing_samply_builds_and_runs_nothing_and_shows_how_to_install_it(cx: &mut TestAppContext) {
+    let machine = ProfileHost::new(false, false, (0, String::new()));
+    let (wb, _dir, cx) = open(cx, "profile-missing", Settings::default(), machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the notice", |cx| wb.read_with(cx, |wb, _| wb.notice_text()).is_some_and(|t| t.contains("samply is not installed on Build machine")));
+    let text = wb.read_with(cx, |wb, _| wb.notice_text()).unwrap();
+    assert!(text.contains("`cargo install --locked samply`"), "{text}");
+    assert_eq!(machine.execs(), ["samply --version"]);
+    assert!(machine.spawned().is_empty());
+}
+
+#[gpui::test]
+fn a_failed_build_is_not_recorded(cx: &mut TestAppContext) {
+    let machine = ProfileHost::new(false, true, (101, "error: could not compile `t`".into()));
+    let (wb, _dir, cx) = open(cx, "profile-broken", Settings::default(), machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the notice", |cx| wb.read_with(cx, |wb, _| wb.notice_text()).is_some_and(|t| t.contains("The build failed")));
+    assert!(machine.spawned().is_empty());
+}
+
+#[gpui::test]
+fn nothing_is_built_or_looked_for_before_the_folder_is_trusted(cx: &mut TestAppContext) {
+    let machine = ProfileHost::ok();
+    let (wb, _dir, cx) = open(cx, "profile-untrusted", Settings { workspace_trust: true, ..Settings::default() }, machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_ticking(cx, "the trust question", |cx| cx.has_pending_prompt());
+    assert!(machine.execs().is_empty() && machine.spawned().is_empty(), "{:?}", machine.execs());
+}

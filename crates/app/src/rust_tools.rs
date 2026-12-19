@@ -10,6 +10,7 @@ pub enum Tool {
     Miri,
     /// Miri on the nightly the folder pins.
     MiriPinned,
+    Samply,
 }
 
 impl Tool {
@@ -19,6 +20,7 @@ impl Tool {
             Tool::LlvmCov => ("cargo", &["llvm-cov", "--version"]),
             Tool::Miri => ("cargo", &["+nightly", "miri", "--version"]),
             Tool::MiriPinned => ("cargo", &["miri", "--version"]),
+            Tool::Samply => ("samply", &["--version"]),
         }
     }
 
@@ -26,6 +28,7 @@ impl Tool {
         match self {
             Tool::LlvmCov => "cargo-llvm-cov",
             Tool::Miri | Tool::MiriPinned => "Miri",
+            Tool::Samply => "samply",
         }
     }
 
@@ -35,6 +38,7 @@ impl Tool {
             Tool::LlvmCov => "cargo install cargo-llvm-cov",
             Tool::Miri => "rustup +nightly component add miri",
             Tool::MiriPinned => "rustup component add miri",
+            Tool::Samply => "cargo install --locked samply",
         }
     }
 }

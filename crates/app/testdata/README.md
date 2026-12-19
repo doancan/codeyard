@@ -169,3 +169,12 @@ For `cargo_audit.rs`, from `cargo-audit` 0.23.0 with the advisory database that 
 
 `rustc-explain-E0382.md`: `rustc --explain E0382`. Output of `rustup target list --installed` was not captured: rustup was not
 installed on the machine; the test for it uses a sample written by hand.
+
+## `profile/`
+
+samply 0.13.1 and cargo 1.100.1 on a crate `sp` that prints `fib(38)` (`rust_profile_tests.rs`, `workbench_rust_profile_tests.rs`):
+`cargo build --release --config profile.release.debug=true --message-format=json` and the same with `test --no-run`
+(`cargo-build-release.jsonl`, `cargo-test-build-release.jsonl`), `samply record --save-only --unstable-presymbolicate`
+(`samply-record.txt`) and `samply load -n` (`samply-load.txt`; the port and the token in its URLs are replaced). The project path
+is replaced by `/work/sp`.
+

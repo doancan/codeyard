@@ -70,7 +70,7 @@ impl TestingState {
 
 /// The shell and its arguments running `command` with its errors in the same stream (the process's own error stream is
 /// dropped): `cmd` on local Windows, `sh` everywhere else (SSH servers included).
-fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
+pub(super) fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
     if cfg!(windows) && !host.is_remote() {
         ("cmd", vec!["/C".into(), format!("{command} 2>&1")])
     } else {
