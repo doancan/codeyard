@@ -154,7 +154,9 @@ fn the_run_leaves_a_report_and_the_view_shows_it_without_toggling(cx: &mut TestA
     assert!(rows(&f, cx).is_empty());
     run(&f, cx);
     wait_secs(cx, 20, "the coverage rows", |cx| rows(&f, cx) == ["coverage:Some(50)", "src/lib.rs:Some(50)"]);
-    assert_eq!(f.host.started(), [format!("exec {COVERAGE_RUN} 2>&1")]);
+    // Through the local shell: `cmd /C` on Windows, `sh -c` (which `exec`s the tool) everywhere else.
+    let command = if cfg!(windows) { format!("{COVERAGE_RUN} 2>&1") } else { format!("exec {COVERAGE_RUN} 2>&1") };
+    assert_eq!(f.host.started(), [command]);
     assert!(f.wb.read_with(cx, |wb, _| wb.jobs.coverage.shown), "the display is on");
 }
 
