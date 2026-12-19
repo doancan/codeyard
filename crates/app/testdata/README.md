@@ -41,6 +41,23 @@ Captured by starting `rust-analyzer` on `demo` as a language server (stdio), ini
 | `external-docs.json` | `experimental/externalDocs` at `println!` |
 | `semantic-tokens.json` | the server's token type and modifier tables and the first 200 numbers of `textDocument/semanticTokens/full` for `src/lib.rs` |
 | `notifications.jsonl` | every `experimental/serverStatus` and flycheck `$/progress` (`rust-analyzer/flycheck/0`) notification of a session that ran `rust-analyzer/runFlycheck` twice and `rust-analyzer/reloadWorkspace` once |
+| `related-tests.json` | `rust-analyzer/relatedTests` at `add` (0:8): wrapped `{ runnable }` rows for `adds_from_outside`, `tests::adds_up` and `tests::fails_on_purpose` |
+| `hover-add.json` | `textDocument/hover` at `add` (0:8), client capabilities as below: markdown only, no `actions` (`add` is not runnable) |
+| `hover-test.json` | `textDocument/hover` at `fn adds_up` (14:8): markdown plus `actions` with the `Run Test` and `Debug` commands (`rust-analyzer.runSingle`, `rust-analyzer.debugSingle`) |
+| `hover-navigation.json` | `textDocument/hover` in a second, small library (`rust-analyzer/hover-navigation-source.rs`), same client capabilities as `hover-test.json`: `trait` (0:11, on `Shape`) has a `rust-analyzer.showReferences` action (`1 implementation`; arguments are the URI, the position and the locations), `local` (13:9, on `sq`) has a `Go to ` group with the `rust-analyzer.gotoLocation` command `Square` (its one argument is a `LocationLink`) |
+| `code-lens-with-commands.json` | `textDocument/codeLens` for `src/lib.rs`: `with_commands` and `without_commands` (see below) |
+
+`related-tests.json`, `hover-add.json`, `hover-test.json` and the `with_commands` lenses were captured with the extra client capabilities
+`experimental.hoverActions: true` and `experimental.commands.commands: ["rust-analyzer.runSingle", "rust-analyzer.debugSingle",
+"rust-analyzer.showReferences", "rust-analyzer.gotoLocation"]` and `textDocument.hover.contentFormat: [markdown, plaintext]`; `without_commands`
+used the same session without those two `experimental` entries. This capture ran with rustc 1.100.1 (Homebrew); its toolchain folder is
+replaced by `/toolchain` as in the other files.
+
+**Code lenses:** with the commands advertised, rust-analyzer sends eight lenses, already resolved (no `data`, no `codeLens/resolve`
+needed): `Run Tests` (`rust-analyzer.runSingle`) and `Debug` (`rust-analyzer.debugSingle`) on `mod tests` (10:4) and `Run Test` and
+`Debug` on each of the three tests (14:7, 19:7, 25:7). Their arguments are the runnable, as in `runnables-lib.json`. No `showReferences`
+or implementation lens appeared for `add` or `unsafe_read` with the default settings. Without the commands advertised the answer is
+`[]`: no lens at all, so a client that wants Run and Debug lenses has to advertise them.
 
 ## `nextest/`
 
@@ -85,6 +102,31 @@ Coverage reports for `coverage.rs`.
 - `lcov-node.info`: `node --test --experimental-test-coverage --test-reporter=lcov` (Node 26.15.0) on `src/şehir.js`.
 - `lcov-absolute-crlf.info`: written by hand: absolute `SF` paths under `/work/proj` and outside it, a Windows separator
   and CRLF line ends, as reports made on another machine have them.
+
+## `ps/`
+
+The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o user= -o args=` (`*-users-args.txt`) and
+`ps -A -ww -o pid= -o comm=` (`*-commands.txt`). Two commands, because a `comm=` column in the middle of a line is cut to
+16 characters on macOS (a long path stops mid-name), while the last column is never cut.
+
+- `macos-*`: macOS 27.3 (arm64), 13 of the processes running at the time, chosen for their shapes (a path with spaces, a
+  relative `argv[0]`, arguments). The user name of the machine is `user`.
+- `linux-*`: procps-ng 4.0.2 in the `golang:1.27.4-bookworm` container, with a program called `Web Content` (a space in its
+  name) and one started as `exec -a renamed sleep`.
+- The Windows `tasklist /fo csv /nh /v` sample is written by hand in the tests, from the columns Microsoft documents.
+
+## `cargo_audit/`
+
+For `cargo_audit.rs`, from `cargo-audit` 0.23.0 with the advisory database that was on the machine (1662 advisories).
+
+- `Cargo.lock`: written by hand (the tool's input, not its output): a package `audit-demo` that depends on `atty` 0.2.14,
+  `chrono` 0.4.19 (which depends on `time` 0.1.43) and `smallvec` 1.6.0.
+- `vulnerable.json`: `cargo audit --json --no-fetch --stale -f Cargo.lock` on that lock file (exit code 1): three
+  vulnerabilities and three warnings (unmaintained and unsound). The tool printed "couldn't check if the package is yanked"
+  on stderr, because no crates.io index was on the machine (the app now passes `--no-yanked`, so there are no yanked entries).
+- `empty.json`: the same command on a lock file with one package without dependencies (exit code 0).
+- `not-installed.txt`: stderr of `cargo audit` with no `cargo-audit` on the `PATH` (exit code 101).
+- `no-database.txt`: stderr of the same command with `-d` naming a folder that does not exist (exit code 1).
 
 ## Other
 

@@ -33,11 +33,7 @@ impl EditorView {
                 cx.background_executor().spawn(async move { crate::git::blame_line(host.as_ref(), &root, &rel, line, dirty.then(|| rope.to_string())) }).await;
             this.update(cx, |this, cx| {
                 if let Ok(e) = result {
-                    let text = if e.hash.chars().all(|c| c == '0') {
-                        crate::i18n::t("You · Uncommitted changes").to_string()
-                    } else {
-                        format!("{}, {} · {}", e.author, e.when, e.subject)
-                    };
+                    let text = if e.hash.chars().all(|c| c == '0') { crate::i18n::t("You · Uncommitted changes").to_string() } else { e.blame_text() };
                     this.blame = Some((line, version, text.into()));
                     cx.notify();
                 }

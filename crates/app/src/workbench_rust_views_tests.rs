@@ -158,27 +158,33 @@ fn a_memory_layout_of_nothing_is_said_in_words(cx: &mut TestAppContext) {
     f.wait_notice("Nothing to show for the item at the cursor");
 }
 
-/// Related tests come back wrapped (`{ runnable }`) and are listed as Run and Debug rows, also when there is only one;
-/// none says so.
+/// Related tests come back wrapped (`{ runnable }`) and are listed as Run and Debug rows (the answer is rust-analyzer's own,
+/// for `add`: two tests of the library and one of the integration test file); none says so.
 #[gpui::test]
 fn related_tests_are_listed_as_runnables(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
-    let root = crate::qa_lsp_settings_tests::dir("rust-toolchain-related").join("project");
-    let runnable = json!({
-        "label": "test tests::adds_up",
-        "location": { "targetUri": crate::lsp::path_to_uri(&root.join("src/lib.rs").to_string_lossy()), "targetRange": { "start": { "line": 8, "character": 4 }, "end": { "line": 10, "character": 5 } },
-                      "targetSelectionRange": { "start": { "line": 9, "character": 7 }, "end": { "line": 9, "character": 14 } } },
-        "kind": "cargo",
-        "args": { "cwd": root, "workspaceRoot": root, "cargoArgs": ["test", "--package", "p", "--lib"], "executableArgs": ["tests::adds_up", "--exact", "--show-output"] },
-    });
-    let scenario = json!({ "responses": { "rust-analyzer/relatedTests": { "result": [{ "runnable": runnable }] } } });
+    let answer = real("related-tests.json");
+    let scenario = json!({ "responses": { "rust-analyzer/relatedTests": { "result": answer } } });
     let Some(mut f) = fixture(cx, "related", scenario, json!({})) else { return };
     f.run("Rust: Find Related Tests");
     f.wait_received("rust-analyzer/relatedTests");
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
     let labels = f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap();
-    assert_eq!(labels, ["Run test tests::adds_up", "Debug test tests::adds_up"]);
+    assert_eq!(
+        labels,
+        [
+            "Run test adds_from_outside",
+            "Debug test adds_from_outside",
+            "Run test tests::adds_up",
+            "Debug test tests::adds_up",
+            "Run test tests::fails_on_purpose",
+            "Debug test tests::fails_on_purpose",
+        ]
+    );
+    let runnables = crate::lsp::parse_runnables(&Value::Array(answer.as_array().unwrap().iter().map(|t| t["runnable"].clone()).collect()));
+    let commands: Vec<String> = crate::rust_toolchain::runnables::items(&runnables, &Default::default()).into_iter().map(|item| item.command).collect();
+    assert_eq!(commands[1], "cargo test --package demo --lib -- tests::adds_up --exact --nocapture --include-ignored");
 }
 
 #[gpui::test]

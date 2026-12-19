@@ -14,7 +14,7 @@ const HOVER_SHIFT: f32 = 0.12;
 /// How far a pressed fill moves away from its label.
 const PRESSED_SHIFT: f32 = 0.18;
 /// Width of the ring and of the gap between it and the control.
-const RING_W: f32 = 2.;
+pub(crate) const RING_W: f32 = 2.;
 /// How much bigger than its control a focus slot is on every side; a caller that must keep the control where it was pulls the slot back
 /// with a negative margin of this size.
 pub const SLOT_INSET: f32 = RING_W * 2.;

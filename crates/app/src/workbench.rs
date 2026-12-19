@@ -106,6 +106,7 @@ mod folder_glue;
 mod fsops_glue;
 #[path = "workbench_git.rs"]
 mod git_glue;
+pub use git_glue::changes::OpenAllChanges;
 #[path = "workbench_groups.rs"]
 mod groups_glue;
 #[path = "workbench_ext_inspector.rs"]
@@ -708,6 +709,8 @@ enum Page {
     Merge(Entity<crate::merge::MergeView>),
     // --- compare ---
     Compare(Entity<crate::compare_folders::CompareView>),
+    /// Source Control: Open All Changes (workbench_changes.rs).
+    Changes(Entity<crate::diff::changes::ChangesView>),
     /// The Search Editor in front; every open one is also listed in its group's `searches`.
     Search(Entity<crate::search_editor::SearchEditor>),
     /// An extension view in the editor area, by its full id (workbench_ext_views.rs).
@@ -725,8 +728,9 @@ struct Overlay {
 }
 
 pub use debug::{
-    AddDebugConfiguration, AddFunctionBreakpoint, ConsoleComplete, ConsoleHistoryNext, ConsoleHistoryPrev, DisableAllBreakpoints, EnableAllBreakpoints,
-    OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging, ToggleBreakpointEnabled, ToggleBreakpointsActive,
+    AddDebugConfiguration, AddFunctionBreakpoint, AttachToProcess, ConsoleComplete, ConsoleHistoryNext, ConsoleHistoryPrev, DisableAllBreakpoints,
+    EnableAllBreakpoints, OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging, ToggleBreakpointEnabled,
+    ToggleBreakpointsActive,
 };
 pub use docks_glue::{MovePanelLeft, MovePanelRight, MovePanelToBottom};
 pub use editor_windows_glue::{CopyEditorIntoNewWindow, MoveEditorIntoNewWindow, MoveEditorsBackToMainWindow};
@@ -1288,6 +1292,7 @@ impl Workbench {
                 terminal: None,
                 root: None,
                 problems: Vec::new(),
+                audit: Vec::new(),
                 scan_pending: false,
                 tests: Default::default(),
                 coverage: Default::default(),
@@ -2443,6 +2448,7 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 this.save_failure_resolved(ed, cx);
                 this.refresh_git(200, cx);
                 this.coverage_file_saved(ed, cx);
+                this.rust_manifest_saved(ed, cx);
                 this.continuous_file_saved(ed, window, cx);
                 this.record_history(ed, window, cx);
             }
@@ -2483,6 +2489,8 @@ fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window: &mut Wind
                 }
                 return this.show_locations(locs, what, window, cx);
             }
+            EditorEvent::RunRunnable(runnable) => return this.run_server_runnable(ed.read(cx).path.clone(), runnable.clone(), window, cx),
+            EditorEvent::DebugRunnable(runnable) => return this.debug_server_runnable(ed.read(cx).path.clone(), runnable.clone(), window, cx),
             EditorEvent::BreakpointsChanged => return this.on_breakpoints_changed(ed, cx),
             EditorEvent::BookmarksChanged => {
                 this.save_bookmarks(ed, cx);

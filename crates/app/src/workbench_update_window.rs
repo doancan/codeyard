@@ -14,6 +14,16 @@ use super::*;
 
 const WIDTH: f32 = 560.;
 
+/// The window's title for what the dialog shows. The title bar and the screen reader's name for the window both come from here.
+pub(super) fn window_title(dialog: Dialog) -> String {
+    match dialog {
+        Dialog::About => crate::i18n::t("About Codeyard"),
+        Dialog::WhatsNew => crate::i18n::t("Release Notes"),
+        Dialog::Ask | Dialog::Update | Dialog::Closed => crate::i18n::t("Software Update"),
+    }
+    .to_string()
+}
+
 /// Lines `text` takes at about `per_line` characters across (a guess: the text is not measured before the window is made).
 fn lines_of(text: &str, per_line: usize) -> usize {
     text.lines().map(|l| l.chars().count().div_ceil(per_line).max(1)).sum::<usize>().max(1)
@@ -75,6 +85,8 @@ pub(super) struct UpdateWindow {
     /// The interface scale the window was last sized for: its content size is logical, the window frame is not.
     scale: f32,
     closing: bool,
+    /// The dialog the title bar is named for: the dialog can change while the window is open (About, then an update found).
+    titled: Dialog,
     /// Whether the keyboard was used last: the focus ring is drawn only then (a click is not asking where the focus is).
     keys: Rc<Cell<bool>>,
     _observe: [gpui::Subscription; 3],
@@ -103,6 +115,7 @@ impl UpdateWindow {
             height,
             scale: window.ui_scale(),
             closing: false,
+            titled: wb.read(cx).update.dialog,
             keys: Rc::new(Cell::new(false)),
             _observe: [gone, changed, host_closed],
         }
@@ -143,6 +156,11 @@ impl Render for UpdateWindow {
                 window.focus(h);
             }
         }
+        let dialog = wb.read(cx).update.dialog;
+        if dialog != self.titled {
+            self.titled = dialog;
+            window.set_window_title(&window_title(dialog));
+        }
         let height = window_height(wb.read(cx), &model);
         if (height - self.height).abs() > 0.5 || window.ui_scale() != self.scale {
             self.height = height;
@@ -176,7 +194,7 @@ impl Workbench {
         let bounds = Bounds::new(at.origin + gpui::point((at.size.width - w) / 2., ((at.size.height - h) / 2.).max(px(40.))), size(w, h));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some(crate::i18n::t("Software Update").into()), appears_transparent: false, traffic_light_position: None }),
+            titlebar: Some(TitlebarOptions { title: Some(window_title(self.update.dialog).into()), appears_transparent: false, traffic_light_position: None }),
             kind: WindowKind::Normal,
             is_resizable: false,
             is_minimizable: false,

@@ -166,10 +166,24 @@ impl Workbench {
             }
         }));
         let command = config.command.clone();
-        let start = cx.background_executor().spawn(async move { Client::start(host, config, &root, tx) });
+        let build = cx.global::<Settings>().rust_build.clone();
+        let known = self.rust_members(&root);
+        let start = cx.background_executor().spawn({
+            let root = root.clone();
+            async move {
+                let (config, read) = super::rust_glue::members::configured(&host, config, &root, &build, known);
+                (read, Client::start(host, config, &root, tx))
+            }
+        });
         cx.spawn(async move |this, cx| {
-            let result = start.await;
-            this.update(cx, |this, cx| this.on_lsp_started(&key, &command, generation, result, cx)).ok();
+            let (read, result) = start.await;
+            this.update(cx, |this, cx| {
+                if let Some(members) = read {
+                    this.lsp.rust.members.insert(root, members);
+                }
+                this.on_lsp_started(&key, &command, generation, result, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -189,7 +203,7 @@ impl Workbench {
         match result {
             Ok(client) => {
                 // The settings may have changed while the server was starting: it gets the current ones, not a restart.
-                if let Some(config) = lsp::server_for(slot_language(key), &cx.global::<Settings>().lsp_servers)
+                if let Some(config) = self.slot_config(key, cx)
                     && config.settings != client.settings()
                 {
                     client.change_settings(config.settings);
@@ -405,6 +419,7 @@ impl Workbench {
         self.lsp.progress = None;
         self.lsp.rust.servers.clear();
         self.lsp.rust.nextest.clear();
+        self.lsp.rust.members.clear();
         self.lsp.rust.starts.clear();
         self.lsp.restarts.clear();
     }
@@ -412,14 +427,12 @@ impl Workbench {
     /// Only the `settings` of these keys changed: their running servers are told, not restarted. A server still starting
     /// picks them up in `on_lsp_started`, one in its crash back-off when `attach_lsp` starts it again.
     pub(super) fn change_lsp_settings(&mut self, keys: &[String], cx: &mut Context<Self>) {
-        for key in keys {
-            let Some(config) = lsp::server_for(key, &cx.global::<Settings>().lsp_servers) else { continue };
-            for (slot, server) in &self.lsp.servers {
-                if let ServerSlot::Running(client) = server
-                    && slot_language(slot) == key
-                {
-                    client.change_settings(config.settings.clone());
-                }
+        for (slot, server) in &self.lsp.servers {
+            if let ServerSlot::Running(client) = server
+                && keys.iter().any(|key| slot_language(slot) == key)
+                && let Some(config) = self.slot_config(slot, cx)
+            {
+                client.change_settings(config.settings);
             }
         }
     }
@@ -474,7 +487,7 @@ impl Workbench {
 
     /// (errors, warnings) counts.
     pub(super) fn problem_counts(&self) -> (usize, usize) {
-        let task = self.jobs.problems.iter().map(|(_, d)| d);
+        let task = self.jobs.problems.iter().chain(&self.jobs.audit).map(|(_, d)| d);
         self.lsp.diagnostics.values().flatten().chain(task).fold((0, 0), |(e, w), d| match d.severity {
             1 => (e + 1, w),
             2 => (e, w + 1),
@@ -508,7 +521,7 @@ pub(super) fn slot_language(slot: &str) -> &str {
     slot.split_once('@').map_or(slot, |(l, _)| l)
 }
 
-fn slot_root(slot: &str) -> Option<&str> {
+pub(super) fn slot_root(slot: &str) -> Option<&str> {
     slot.split_once('@').map(|(_, r)| r)
 }
 

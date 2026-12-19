@@ -1,0 +1,104 @@
+{
+ "trait": {
+  "contents": {
+   "kind": "markdown",
+   "value": "\n```rust\ndemo\n```\n\n```rust\npub trait Shape\n```\n\n---\n\nIs dyn-compatible"
+  },
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 10
+   },
+   "end": {
+    "line": 0,
+    "character": 15
+   }
+  },
+  "actions": [
+   {
+    "commands": [
+     {
+      "title": "1 implementation",
+      "command": "rust-analyzer.showReferences",
+      "arguments": [
+       "file:///work/demo/src/lib.rs",
+       {
+        "line": 0,
+        "character": 10
+       },
+       [
+        {
+         "uri": "file:///work/demo/src/lib.rs",
+         "range": {
+          "start": {
+           "line": 6,
+           "character": 15
+          },
+          "end": {
+           "line": 6,
+           "character": 21
+          }
+         }
+        }
+       ]
+      ],
+      "tooltip": "Go to implementations"
+     }
+    ]
+   }
+  ]
+ },
+ "local": {
+  "contents": {
+   "kind": "markdown",
+   "value": "\n```rust\nlet sq: Square\n```\n\n---\n\nsize = 8, align = 0x8, no Drop"
+  },
+  "range": {
+   "start": {
+    "line": 13,
+    "character": 8
+   },
+   "end": {
+    "line": 13,
+    "character": 10
+   }
+  },
+  "actions": [
+   {
+    "title": "Go to ",
+    "commands": [
+     {
+      "title": "Square",
+      "command": "rust-analyzer.gotoLocation",
+      "arguments": [
+       {
+        "targetUri": "file:///work/demo/src/lib.rs",
+        "targetRange": {
+         "start": {
+          "line": 4,
+          "character": 0
+         },
+         "end": {
+          "line": 4,
+          "character": 27
+         }
+        },
+        "targetSelectionRange": {
+         "start": {
+          "line": 4,
+          "character": 11
+         },
+         "end": {
+          "line": 4,
+          "character": 17
+         }
+        }
+       }
+      ],
+      "tooltip": "demo::Square"
+     }
+    ]
+   }
+  ]
+ }
+}

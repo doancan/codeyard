@@ -3028,6 +3028,24 @@ fn trust_can_be_removed_again(cx: &mut TestAppContext) {
     assert!(notice(&wb, cx).contains("No longer trusting"), "{}", notice(&wb, cx));
 }
 
+/// Trusting the folder some other way than the card's buttons (the palette) closes the card too, and the keyboard goes back to
+/// what had it before the card opened.
+#[gpui::test]
+fn trusting_through_the_palette_closes_the_trust_question(cx: &mut TestAppContext) {
+    let (wb, cx) = setup_asking(cx, "qa-trust-palette");
+    let dir = qa_dir("qa-trust-palette-project");
+    open(&wb, &dir, cx);
+    cx.run_until_parked();
+    assert!(asking(&wb, cx), "the folder asks when it opens");
+    run(&wb, cx, "Workspace: Trust This Folder");
+    cx.run_until_parked();
+    assert!(!restricted(&wb, cx));
+    assert!(!asking(&wb, cx), "the question is gone once the folder is trusted");
+    let snap = cx.update(|window, cx| wb.read(cx).trust_dialog_snap_for_test(window));
+    assert!(snap.is_none());
+    assert!(wb.update_in(cx, |wb, window, cx| wb.focus_handle(cx).contains_focused(window, cx)), "the keyboard is back in the window");
+}
+
 /// The question is a card of its own: it names the buttons, starts the keyboard on "Don't Trust" so that Return and Escape trust
 /// nothing, and a screen reader sees it as a dialog whose buttons it can press.
 #[gpui::test]

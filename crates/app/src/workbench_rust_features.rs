@@ -1,12 +1,13 @@
 //! Workbench: *Rust: Select Features…* lists the Cargo features of the active file's package, as `cargo metadata` reports
 //! them, and writes the choice to `rust.features` and `rust.noDefaultFeatures` (and to rust-analyzer's `cargo.features`
-//! when *Apply Rust Setup* put it in the settings file). The status bar shows how many features are on.
+//! when the user's own `cargo.features` setting carries it). rust-analyzer follows the choice on its own otherwise
+//! (workbench_rust_members.rs). The status bar shows how many features are on.
 
 use gpui::{AnyElement, Context, Window, div, px};
 
 use super::super::notifications_glue::errors::Verb;
-use super::super::notifications_glue::model::{Action, Notification, Severity};
 use super::super::*;
+use crate::cargo_project::PackageFeatures;
 use crate::i18n::{t, tf};
 use crate::picker::{PickItem, Picker, Source as PickSource};
 use crate::rust_toolchain::features::{self, NoPackage, Row, RowKind, Selection};
@@ -22,14 +23,16 @@ fn manifest_of(host: &dyn Host, root: &str, file: Option<&str>) -> Option<String
     crate::cargo_project::context_on_host(host, root, rel).map(|c| ui::join(root, &c.manifest))
 }
 
-fn list_features(host: &dyn Host, root: &str, file: Option<&str>, current: &Selection) -> Result<Vec<Row>, String> {
+/// The picker's rows, and the workspace's packages they came from.
+fn list_features(host: &dyn Host, root: &str, file: Option<&str>, current: &Selection) -> Result<(Vec<Row>, Vec<PackageFeatures>), String> {
     let packages = crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host, root)?)?;
     let manifest = manifest_of(host, root, file);
-    match features::pick_package(&packages, manifest.as_deref()) {
-        Ok(package) => Ok(features::rows(package, current)),
-        Err(NoPackage::Empty) => Err(t("This Cargo workspace has no package").to_string()),
-        Err(NoPackage::Ambiguous) => Err(t("Open a file of the Cargo package first: this workspace has several").to_string()),
-    }
+    let rows = match features::pick_package(&packages, manifest.as_deref()) {
+        Ok(package) => features::rows(package, current),
+        Err(NoPackage::Empty) => return Err(t("This Cargo workspace has no package").to_string()),
+        Err(NoPackage::Ambiguous) => return Err(t("Open a file of the Cargo package first: this workspace has several").to_string()),
+    };
+    Ok((rows, packages))
 }
 
 pub(super) fn current_selection(cx: &gpui::App) -> Selection {
@@ -52,6 +55,7 @@ impl Workbench {
         self.notify(NoticeSource::Language, Notice::Info(t("Reading the Cargo features…").into()));
         cx.notify();
         let host = self.remote.host.clone();
+        let folder = root.clone();
         let file = self.active_editor().map(|ed| ed.read(cx).path.clone());
         let current = current_selection(cx);
         let listing = cx.background_executor().spawn(async move {
@@ -65,7 +69,8 @@ impl Workbench {
                     this.notify(NoticeSource::Language, Notice::Error(tf("Could not read the Cargo features: {}", &[&why]).into()));
                     cx.notify();
                 }
-                Ok(rows) => {
+                Ok((rows, packages)) => {
+                    this.rust_members_read(&folder, packages.into(), cx);
                     this.dismiss_notice();
                     this.show_rust_features(rows, window, cx);
                 }
@@ -101,25 +106,15 @@ impl Workbench {
         let choice = features::selection(&rows, checked);
         let result = settings::ensure_file(&spath, settings::TEMPLATE)
             .and_then(|_| std::fs::read_to_string(&spath))
-            .and_then(|text| Ok((features::analyzer_follows(&text), features::settings_change(&text, &choice)?)))
-            .and_then(|(follows, new)| crate::fsutil::write_atomic(&spath, new).map(|()| follows));
+            .and_then(|text| features::settings_change(&text, &choice))
+            .and_then(|new| crate::fsutil::write_atomic(&spath, new));
         match result {
-            Ok(analyzer_follows) => {
+            Ok(()) => {
                 self.settings_file_written(&spath);
                 self.dismiss_notice();
                 self.reload_config(window, cx);
                 let shown = features::status_label(&choice.features, choice.no_default_features).unwrap_or_else(|| t("Cargo's default features").to_string());
-                let mut message = tf("Cargo features: {}", &[&shown]);
-                if analyzer_follows {
-                    self.notify(NoticeSource::Settings, Notice::Info(message.into()));
-                } else {
-                    // Run, Debug and the tasks use the choice; rust-analyzer's runnables (the test lenses) do not read `rust.features`.
-                    message = format!("{message}. {}", t("rust-analyzer and the test lenses still use their own features"));
-                    self.notify_with(
-                        Notification::new(Severity::Info, NoticeSource::Settings, message)
-                            .action(Action { label: crate::i18n::tr("Apply Rust Setup"), command: "Preferences: Apply Rust Setup…" }),
-                    );
-                }
+                self.notify(NoticeSource::Settings, Notice::Info(tf("Cargo features: {}", &[&shown]).into()));
             }
             Err(e) => self.report_settings_file_failed(&spath, &e, Verb::Write, None),
         }

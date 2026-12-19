@@ -8,11 +8,13 @@
 mod parse;
 pub mod refactor;
 mod rust;
+mod rust_commands;
 mod servers;
 mod transport;
 
 pub use parse::*;
 pub use rust::*;
+pub use rust_commands::*;
 pub use servers::*;
 pub use transport::*;
 

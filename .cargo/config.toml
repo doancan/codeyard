@@ -1,0 +1,7 @@
+# macOS keeps debug info in the object files by default ("unpacked") and leaves them next to each binary. Incremental
+# builds write new objects for every changed codegen unit and never delete the old ones, so the test binary's build
+# directory grew with every edit (target/debug/build/app reached 60 GB in one release cycle). "packed" gathers the line
+# tables into a .dSYM at link time (about 5 s for the app) and keeps no objects, so the directory stays the same size.
+# Linux ("off") and Windows ("packed") already keep none.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-Csplit-debuginfo=packed"]

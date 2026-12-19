@@ -562,7 +562,7 @@ impl Default for Settings {
 
 #[path = "settings_templates.rs"]
 mod templates;
-pub use templates::{KEYBINDINGS_TEMPLATE, RUST_ANALYZER_TARGET, TEMPLATE, rust_setup};
+pub use templates::{KEYBINDINGS_TEMPLATE, RUST_ANALYZER_RETIRED, TEMPLATE, rust_setup};
 pub use templates::{config_dir, ensure_file};
 #[path = "settings_text.rs"]
 mod text;

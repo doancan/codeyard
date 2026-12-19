@@ -202,6 +202,8 @@ mod problems;
 #[cfg(test)]
 mod product_quality_tests;
 #[cfg(test)]
+mod qa_debug_attach_tests;
+#[cfg(test)]
 mod qa_debug_rust_tests;
 #[cfg(test)]
 mod qa_debug_tests;
@@ -215,6 +217,8 @@ mod qa_integration_tests;
 mod qa_lsp_diagnostics_tests;
 #[cfg(test)]
 mod qa_lsp_rust_commands_tests;
+#[cfg(test)]
+mod qa_lsp_rust_features_tests;
 #[cfg(test)]
 mod qa_lsp_settings_tests;
 #[cfg(test)]

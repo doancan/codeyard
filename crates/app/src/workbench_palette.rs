@@ -371,6 +371,7 @@ impl Workbench {
             Command::action("Workspace: Manage Workspace Trust…", ManageWorkspaceTrust),
             Command::action("Git: Copy Permalink", CopyGitPermalink),
             Command::action("Git: Copy Changes as Patch", CopyChangesAsPatch),
+            Command::action("Source Control: Open All Changes", OpenAllChanges),
             Command::action("Git: Apply Patch from Clipboard", ApplyPatchFromClipboard),
             Command::action("Git: Open File on Remote", OpenOnGitRemote),
             Command::action("View: Toggle Sidebar", ToggleSidebar),
@@ -453,11 +454,13 @@ impl Workbench {
             Command::action("Cargo: Remove Dependency at Cursor", rust_glue::cargo::RemoveDependency),
             Command::action("Cargo: Show Why a Dependency Is Here", rust_glue::cargo::WhyDependency),
             Command::action("Cargo: Show Duplicate Dependencies", rust_glue::cargo::ShowDuplicateDependencies),
+            Command::action("Rust: Audit Dependencies", rust_glue::cargo::AuditDependencies),
             Command::action("Cargo: Update Dependency at Cursor to Latest", rust_glue::cargo::UpdateDependency),
             Command::action("Cargo: Update All Dependencies in This File (Compatible)", rust_glue::cargo::UpdateAllCompatible),
             Command::action("Cargo: Update All Dependencies in This File to Latest", rust_glue::cargo::UpdateAllLatest),
             Command::action("Cargo: Check Dependency Updates", rust_glue::cargo::CheckDependencyUpdates),
             Command::action("Rust: Run Runnable at Cursor", rust_glue::RustRunRunnable),
+            Command::action("Rust: Hover Actions…", rust_glue::RustHoverActions),
             Command::action("Rust: Select Target…", rust_glue::RustSelectTarget),
             Command::action("Rust: Select Features…", rust_glue::RustSelectFeatures),
             Command::action("Rust: Explain Error at Cursor", rust_glue::RustExplainError),
@@ -532,6 +535,7 @@ impl Workbench {
             Command::action("Debug: Run Without Debugging", RunWithoutDebugging),
             Command::action("Debug: Run to Cursor", RunToCursor),
             Command::action("Debug: Add Configuration…", AddDebugConfiguration),
+            Command::action("Debug: Attach to Process…", AttachToProcess),
             Command::action("Debug: Open Launch Configuration", OpenLaunchConfiguration),
             Command::action("Debug: Stop All", StopAllDebugging),
             Command::action("View: Remote Explorer", ShowRemoteExplorer),
@@ -1001,6 +1005,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.launch_with_inputs(config, window, cx);
             }
+            (OverlayKind::AttachProcess { processes, then }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let (process, then) = (processes[*index].clone(), then.clone());
+                self.close_overlay(window, cx);
+                self.attach_chosen(process, then, window, cx);
+            }
             (OverlayKind::LaunchInput(options), PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let value = options[*index].clone();
                 self.close_overlay(window, cx);
@@ -1275,6 +1284,7 @@ impl Workbench {
                 | OverlayKind::Tasks(_)
                 | OverlayKind::DebugConfigs(_)
                 | OverlayKind::LaunchInput(_)
+                | OverlayKind::AttachProcess { .. }
                 | OverlayKind::TaskInput(_)
                 | OverlayKind::LaunchTemplates(_)
                 | OverlayKind::TerminalLaunch { .. }

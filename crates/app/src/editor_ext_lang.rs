@@ -129,7 +129,7 @@ impl EditorView {
         while let Some((ext, answer)) = reply.answers.next().await {
             let ExtAnswer::Hover(text) = answer else { continue };
             let shown = this.update(cx, |e, cx| {
-                let h = e.hover.get_or_insert_with(|| Hover { at, diagnostics: Vec::new(), text: None, position, ext: Vec::new() });
+                let h = e.hover.get_or_insert_with(|| Hover { at, diagnostics: Vec::new(), text: None, position, ext: Vec::new(), actions: Vec::new() });
                 if h.at != at {
                     return false;
                 }
@@ -352,5 +352,12 @@ impl EditorView {
     pub fn hover_at_for_test(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.hover = None;
         self.schedule_hover_at(ix, Point::default(), cx);
+    }
+
+    /// Where the character at `ix` was last painted, in window coordinates (for a test's pointer).
+    #[cfg(test)]
+    pub fn point_of_for_test(&self, ix: usize) -> Option<Point<gpui::Pixels>> {
+        let (line, x) = self.screen_pos(ix)?;
+        Some(gpui::point(x + gpui::px(2.), line.bounds.center().y))
     }
 }

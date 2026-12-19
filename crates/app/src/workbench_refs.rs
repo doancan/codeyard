@@ -456,14 +456,8 @@ impl Workbench {
                         cx.notify();
                     }
                     Ok(log) => {
-                        let items = log
-                            .iter()
-                            .map(|e| PickItem {
-                                label: e.subject.clone().into(),
-                                detail: Some(format!("{} · {} · {}", e.short, e.author, e.when).into()),
-                                keys: None,
-                            })
-                            .collect();
+                        let items =
+                            log.iter().map(|e| PickItem { label: e.subject.clone().into(), detail: Some(e.pick_detail().into()), keys: None }).collect();
                         let names = log.into_iter().map(|e| format!("{}\t{}", e.hash, e.path)).collect();
                         let title = crate::i18n::tf("Compare {} with a commit", &[&crate::ui::file_name(&rel)]);
                         let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], &title, "", None, cx));

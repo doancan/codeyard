@@ -593,6 +593,18 @@ fn text_view(id: impl Into<gpui::ElementId>, spans: &[Span], p: &Palette, base: 
         .into_any_element()
 }
 
+/// Height of a paragraph's line: the box a list marker takes so that it lines up with the item's first line.
+fn paragraph_line(compact: bool) -> f32 {
+    if compact { 18. } else { 22. }
+}
+
+/// A list bullet: a small round dot (a ring one level down), centred vertically on the item's first line.
+fn bullet_dot(selector: String, depth: usize, line: f32, p: &Palette) -> gpui::AnyElement {
+    const DOT: f32 = 5.;
+    let dot = div().debug_selector(move || selector).flex_none().size(px(DOT)).rounded_full().border_1().border_color(c(p.text));
+    div().h(px(line)).flex().items_center().child(if depth.is_multiple_of(2) { dot.bg(c(p.text)) } else { dot }).into_any_element()
+}
+
 /// A parsed document as elements, for places that show Markdown outside the preview tab (the update dialog's release notes).
 /// Links open through the same safe-scheme check as in the preview.
 pub(crate) fn document_view(blocks: &[Block], id: &str, p: &Palette) -> Vec<gpui::AnyElement> {
@@ -641,7 +653,7 @@ fn block_view(b: &Block, id: &str, p: &Palette, depth: usize, compact: bool, doc
                 .into_any_element()
         }
         Block::Paragraph(spans) => {
-            let (size, line) = if compact { (text::SM.0, 18.) } else { (text::BASE.0, 22.) };
+            let (size, line) = (if compact { text::SM.0 } else { text::BASE.0 }, paragraph_line(compact));
             let mut children = Vec::new();
             let mut start = 0;
             for (index, span) in spans.iter().enumerate() {
@@ -784,11 +796,12 @@ fn block_view(b: &Block, id: &str, p: &Palette, depth: usize, compact: bool, doc
             .flex_col()
             .gap(px(if compact { 0. } else { theme::SPACE[2] }))
             .children(items.iter().enumerate().map(|(i, (task, inner))| {
+                let text_marker = |glyph: String| div().child(glyph).into_any_element();
                 let marker = match (task, start) {
-                    (Some(true), _) => "☑".to_string(),
-                    (Some(false), _) => "☐".to_string(),
-                    (None, Some(n)) => format!("{}.", n + i as u64),
-                    (None, None) => if depth.is_multiple_of(2) { "•" } else { "◦" }.to_string(),
+                    (Some(true), _) => text_marker("☑".to_string()),
+                    (Some(false), _) => text_marker("☐".to_string()),
+                    (None, Some(n)) => text_marker(format!("{}.", n + i as u64)),
+                    (None, None) => bullet_dot(format!("{id}-dot-{i}"), depth, paragraph_line(compact), p),
                 };
                 div()
                     .debug_selector(|| format!("{id}-row-{i}"))
@@ -796,7 +809,14 @@ fn block_view(b: &Block, id: &str, p: &Palette, depth: usize, compact: bool, doc
                     .min_w_0()
                     .flex()
                     .gap(px(theme::SPACE[4]))
-                    .child(div().flex_none().w(px(if compact { 14. } else { 22. })).text_color(c(p.text_muted)).child(marker))
+                    .child(
+                        div()
+                            .debug_selector(|| format!("{id}-marker-{i}"))
+                            .flex_none()
+                            .w(px(if compact { 14. } else { 22. }))
+                            .text_color(c(p.text_muted))
+                            .child(marker),
+                    )
                     .child(
                         div()
                             .debug_selector(|| format!("{id}-item-{i}"))
@@ -1365,6 +1385,9 @@ mod hardening {
     }
 }
 
+#[cfg(test)]
+#[path = "markdown_list_tests.rs"]
+mod list_tests;
 #[cfg(test)]
 #[path = "markdown_svg_tests.rs"]
 mod svg_tests;

@@ -1,0 +1,16 @@
+{
+ "contents": {
+  "kind": "markdown",
+  "value": "\n```rust\ndemo\n```\n\n```rust\npub fn add(a: i32, b: i32) -> i32\n```"
+ },
+ "range": {
+  "start": {
+   "line": 0,
+   "character": 7
+  },
+  "end": {
+   "line": 0,
+   "character": 10
+  }
+ }
+}

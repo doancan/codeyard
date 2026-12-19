@@ -10,6 +10,10 @@ use serde_json::{Value, json};
 
 use crate::workbench::tasks::{Task, expand_variables, expand_variables_in};
 
+/// The processes of a host, for attaching the debugger to one.
+#[path = "debug_process_list.rs"]
+pub mod process_list;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Adapter {
     /// DAP `adapterID`.

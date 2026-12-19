@@ -91,6 +91,11 @@ per-folder grouping cache). The image viewer is `large_image.rs` (reading, decod
 Decoding happens off the UI thread after the header checks refuse what would take gigabytes; SVG is rasterised again per zoom
 through `SvgRenderer` (exported by a small GPUI patch, see `vendor/gpui/PATCHES.md`).
 
+Source Control: Open All Changes is `changes_view.rs`, a child of `diff.rs` opened as a page by `workbench_changes.rs`. It cuts
+each file with the single-file diff's text model (`diff_model.rs`) and draws its lines with the same cells (`diff_cells.rs`);
+`changes_list.rs` (pure apart from reading through the `Host`) lists the files of both sections within 300 files and 32 MB, flattens
+them into one `uniform_list`, and colours the syntax on a worker after the page shows. A block is staged with `diff_stage::write`.
+
 Source Control's diff of a file that is not text is `diff_media.rs`, a child of `diff.rs`: both sides are read as bytes
 (`git::show_bytes_checked` keeps "not there" apart from "could not be read"), sorted by what they hold and not by the file name
 alone (an LFS pointer named `.png` stays a text diff), and decoded on the worker with the image tab's limits (`image_size`) before the

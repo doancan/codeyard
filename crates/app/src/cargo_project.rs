@@ -4,6 +4,10 @@
 use host::Host;
 use serde_json::Value;
 
+/// `cargo audit` findings as problems on the `Cargo.toml` lines that bring a vulnerable crate in.
+#[path = "cargo_audit.rs"]
+pub mod audit;
+
 /// Dependency intelligence for `Cargo.toml` (hints, completion, hover, updates).
 #[path = "cargo_deps.rs"]
 pub mod deps;
@@ -242,6 +246,13 @@ pub fn read_metadata(host: &dyn Host, root: &str) -> Result<String, String> {
         return Err(explain_failure(&format!("{}{}", output.stdout_str(), output.stderr_str())));
     }
     Ok(output.stdout_str())
+}
+
+/// The folder of the workspace root manifest in `cargo metadata` output: the folder opened may be a member's, or hold the
+/// workspace in a subfolder.
+pub fn parse_workspace_root(text: &str) -> Option<String> {
+    let metadata: Value = serde_json::from_str(text).ok()?;
+    metadata["workspace_root"].as_str().filter(|root| !root.is_empty()).map(str::to_string)
 }
 
 pub fn discover(host: &dyn Host, root: &str) -> Result<Vec<CargoTarget>, String> {

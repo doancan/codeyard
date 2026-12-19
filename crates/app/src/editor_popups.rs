@@ -12,6 +12,8 @@ pub enum PopupFrame {
     /// The hover popup and its diagnostic line `i`, and the signature popup.
     Hover,
     HoverLine(usize),
+    /// The hover's action `k` (Run, Debug, implementations).
+    HoverAction(usize),
     Signature,
 }
 
@@ -507,6 +509,19 @@ impl EditorView {
                     .text_size(px(font_size - 1.))
                     .children(diag_rows)
                     .when_some(h.text.clone(), |d, t| d.child(div().font_family(font.clone()).text_color(c(p.text)).child(t)))
+                    .when(!h.actions.is_empty(), |d| {
+                        d.child(div().flex().flex_wrap().gap_x(px(theme::SPACE[4])).children(h.actions.iter().enumerate().map(|(k, action)| {
+                            div()
+                                .id(("hover-action", k))
+                                .relative()
+                                .text_color(c(p.accent))
+                                .cursor_pointer()
+                                .hover(|d| d.underline())
+                                .child(action.title.clone())
+                                .child(probe(PopupFrame::HoverAction(k)))
+                                .on_click(cx.listener(move |e, _, _, cx| e.run_hover_action(k, cx)))
+                        })))
+                    })
                     // Each extension's text under its name, after the language server's.
                     .children(h.ext.iter().map(|(ext, t)| {
                         div()
@@ -568,6 +583,14 @@ impl EditorView {
         }
     }
 
+    /// A click on hover action `k`: the window carries out what the server asked for.
+    pub(super) fn run_hover_action(&mut self, k: usize, cx: &mut Context<Self>) {
+        let Some(action) = self.hover.as_ref().and_then(|h| h.actions.get(k)).cloned() else { return };
+        self.hover = None;
+        self.carry_out(action.command, cx);
+        cx.notify();
+    }
+
     /// The hover and signature popups of this view, with where they were painted in its last frame (at `scale`).
     pub fn a11y_popups(&self, scale: f32) -> PopupsA11y {
         let painted = self.a11y_popups.borrow();
@@ -594,6 +617,12 @@ impl EditorView {
                 .collect();
             let texts = h.text.iter().map(|t| t.to_string()).chain(h.ext.iter().map(|(ext, text)| format!("{ext}: {text}")));
             lines.extend(texts.filter(|t| !t.trim().is_empty()).map(|text| HoverLineA11y { text, opens: false, bounds: None }));
+            // The actions come last: `a11y_open_hover_line` finds them by counting back from the end.
+            lines.extend(h.actions.iter().enumerate().map(|(k, a)| HoverLineA11y {
+                text: a.title.clone(),
+                opens: true,
+                bounds: frame(PopupFrame::HoverAction(k)),
+            }));
             HoverA11y { lines, bounds: frame(PopupFrame::Hover) }
         });
         let signature = self.signature.as_ref().filter(|_| self.completion.is_none()).map(|(label, active)| SignatureA11y {
@@ -618,8 +647,14 @@ impl EditorView {
 
     /// Accessibility `Click` on hover line `i`, while it still reads `text`.
     pub fn a11y_open_hover_line(&mut self, i: usize, text: &str, cx: &mut Context<Self>) {
-        if self.a11y_popups(1.).hover.and_then(|h| h.lines.into_iter().nth(i)).is_some_and(|l| l.opens && l.text == text) {
-            self.open_hover_row(i, cx);
+        let Some(lines) = self.a11y_popups(1.).hover.map(|h| h.lines) else { return };
+        if !lines.get(i).is_some_and(|l| l.opens && l.text == text) {
+            return;
+        }
+        let actions = self.hover.as_ref().map_or(0, |h| h.actions.len());
+        match i.checked_sub(lines.len() - actions) {
+            Some(k) => self.run_hover_action(k, cx),
+            None => self.open_hover_row(i, cx),
         }
     }
 

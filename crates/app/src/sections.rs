@@ -2,7 +2,7 @@
 //! dragging their edge. State (open, height) lives here and is persisted as
 //! "id:open:height,…"; drawing helpers are below.
 
-use gpui::{Div, InteractiveElement as _, ParentElement as _, Stateful, Styled as _, div, px};
+use gpui::{Div, InteractiveElement as _, ParentElement as _, Stateful, Styled as _, div, prelude::FluentBuilder as _, px};
 
 use crate::ui::{self, Palette, c, icon};
 
@@ -135,9 +135,23 @@ fn no_click_focus(_: &gpui::MouseDownEvent, window: &mut gpui::Window, _: &mut g
     window.prevent_default();
 }
 
+/// Whether a section header draws the 1 px rule that divides it from what is above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Top {
+    Rule,
+    /// The first section under a view header, whose own bottom edge already divides them.
+    Flush,
+}
+
 /// Section header: arrow, name, optional counter. The caller adds click and action buttons.
-pub fn header(id: impl Into<gpui::ElementId>, title: &str, count: Option<usize>, open: bool, p: &Palette) -> Stateful<Div> {
+///
+/// The divider is a separate 1 px line just above the header's transparent focus edge, not a border: the edge's colour
+/// applies to all four sides, so a coloured top border would also show the 2 px bottom and side edges as a thick line.
+pub fn header(id: impl Into<gpui::ElementId>, title: &str, count: Option<usize>, open: bool, top: Top, p: &Palette) -> Stateful<Div> {
+    let id = id.into();
+    let rule_selector = format!("rule-{id}");
     tabbable(div().id(id), p)
+        .relative()
         .w_full()
         .h(px(theme::layout::ROW_H))
         .flex_none()
@@ -146,13 +160,12 @@ pub fn header(id: impl Into<gpui::ElementId>, title: &str, count: Option<usize>,
         .gap(px(theme::SPACE[2]))
         .pl(px(theme::SPACE[3]))
         .pr(px(theme::SPACE[3]))
-        .border_t_1()
-        .border_color(c(p.border))
         .text_size(px(ui::text::XS.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(c(p.text_muted))
         .cursor_pointer()
         .hover(|d| d.bg(c(p.surface_hover)))
+        .when(top == Top::Rule, |d| d.child(rule(p).debug_selector(move || rule_selector)))
         .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., p.text_muted))
         .child(div().flex_1().min_w(px(36.)).whitespace_nowrap().overflow_hidden().child(crate::i18n::heading(title)))
         .children(count.filter(|n| *n > 0).map(|n| {
@@ -172,17 +185,15 @@ pub fn header(id: impl Into<gpui::ElementId>, title: &str, count: Option<usize>,
         }))
 }
 
-/// Height handle: soft accent feedback. The caller wires the mouse press.
+/// The header's divider: full width and just outside its focus edge, so a keyboard ring keeps its whole width.
+fn rule(p: &Palette) -> Div {
+    let edge = crate::ui_focus::RING_W;
+    div().absolute().top(px(-edge - 1.)).left(px(-edge)).right(px(-edge)).h(px(1.)).bg(c(p.border))
+}
+
+/// Height handle: soft accent feedback, no line of its own (the header below it draws the divider). The caller wires the mouse press.
 pub fn sash(id: impl Into<gpui::ElementId>, p: &Palette, dragging: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .w_full()
-        .h(px(4.))
-        .flex_none()
-        .border_b_1()
-        .border_color(c(p.border))
-        .cursor(gpui::CursorStyle::ResizeUpDown)
-        .child(crate::ui_sash::highlight(p.accent, dragging))
+    div().id(id).w_full().h(px(4.)).flex_none().cursor(gpui::CursorStyle::ResizeUpDown).child(crate::ui_sash::highlight(p.accent, dragging))
 }
 
 #[cfg(test)]
@@ -207,6 +218,26 @@ mod tests {
         assert!(s.is_open("a", false));
         assert_eq!(s.height("a", 7.), 7.);
         assert_eq!(s.height("b", 7.), MAX_H);
+    }
+
+    /// The header's focus edge stays transparent in every theme (a coloured one showed its 2 px bottom as a thick line), and the
+    /// sash draws no line of its own, so a header right under a sash is divided from it once.
+    #[test]
+    fn headers_and_sashes_draw_no_coloured_edge() {
+        for t in theme::themes::builtin() {
+            let p = t.palette;
+            for top in [Top::Rule, Top::Flush] {
+                for open in [true, false] {
+                    let mut head = header("sec-x", "X", Some(3), open, top, &p);
+                    let edge = head.style().border_color;
+                    assert!(edge.is_none_or(|e| e.a == 0.), "{}: header edge {edge:?}", t.name);
+                }
+            }
+            let mut handle = sash("sash-x", &p, false);
+            let widths = &handle.style().border_widths;
+            let drawn = [widths.top, widths.right, widths.bottom, widths.left].into_iter().flatten().count();
+            assert_eq!(drawn, 0, "{}: the sash has no border", t.name);
+        }
     }
 
     #[test]

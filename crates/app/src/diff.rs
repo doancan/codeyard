@@ -2,6 +2,10 @@
 //! Lines aligned, changed blocks colored, virtualized list. Read-only, except that Source Control's diffs stage and
 //! unstage picked lines (`diff_stage`).
 
+#[path = "diff_cells.rs"]
+pub(crate) mod cells;
+#[path = "changes_view.rs"]
+pub(crate) mod changes;
 #[path = "diff_chrome.rs"]
 mod chrome;
 #[path = "diff_syntax.rs"]
@@ -12,6 +16,8 @@ pub(crate) mod fold;
 pub(crate) mod guard;
 #[path = "diff_media.rs"]
 pub(crate) mod media;
+#[path = "diff_model.rs"]
+pub(crate) mod model;
 #[path = "diff_ruler.rs"]
 pub(crate) mod ruler;
 #[cfg(test)]
@@ -20,32 +26,42 @@ mod view_tests;
 #[path = "diff_ws.rs"]
 pub(crate) mod whitespace;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
-use gpui::{
-    App, Context, FocusHandle, Focusable, HighlightStyle, ScrollStrategy, SharedString, StyledText, UniformListScrollHandle, Window, actions, div, prelude::*,
-    px, uniform_list,
-};
+use gpui::{App, Context, FocusHandle, Focusable, ScrollStrategy, SharedString, UniformListScrollHandle, Window, actions, div, prelude::*, px, uniform_list};
 
+pub(crate) use self::cells::RowStyle;
+use self::cells::{code_cell, code_column, line_heard, num_cell, sign_cell};
 use self::colors::Runs;
 use self::fold::Item;
-use self::guard::Unsupported;
+#[cfg(test)]
+use self::model::inline_sources;
+use self::model::{DiffModel, Marks};
 use self::ruler::Span;
 use self::whitespace::Whitespace;
-use crate::git::{self, DiffRow};
+use crate::git::DiffRow;
 use crate::settings::Settings;
 use crate::ui::{self, MONO_FONT, c, ca, icon, palette, text};
 
 actions!(diff, [NextChange, PrevChange, ToggleInline, ToggleCollapseUnchanged, ToggleIgnoreWhitespace]);
 
-/// The diff's keys: changes (F7), the inline view, and picking lines to stage (`diff_stage`). `cyx` lists them as
-/// built-in keys too (its `BINDING_SOURCES`).
-pub fn key_bindings() -> [gpui::KeyBinding; 9] {
+/// The diff's keys: changes (F7), the inline view, and picking lines to stage (`diff_stage`); on the page of all
+/// changes, F7, Enter to stage the change it is on, and Page Up / Page Down / Home / End to scroll it. `cyx` lists them as built-in keys too (its `BINDING_SOURCES`).
+pub fn key_bindings() -> [gpui::KeyBinding; 17] {
     use crate::diff_stage::{ApplyPicked, ClearPicked, PickChange};
     use gpui::KeyBinding;
     let at = Some("DiffView");
+    let page = Some("ChangesView");
     [
+        KeyBinding::new("alt-f5", PrevChange, page),
+        KeyBinding::new("f7", NextChange, page),
+        KeyBinding::new("shift-f7", PrevChange, page),
+        KeyBinding::new("enter", changes::StageChange, page),
+        KeyBinding::new("pageup", changes::ScrollPageUp, page),
+        KeyBinding::new("pagedown", changes::ScrollPageDown, page),
+        KeyBinding::new("home", changes::ScrollToTop, page),
+        KeyBinding::new("end", changes::ScrollToBottom, page),
         KeyBinding::new("alt-f5", PrevChange, at),
         KeyBinding::new("f7", NextChange, at),
         KeyBinding::new("shift-f7", PrevChange, at),
@@ -64,42 +80,20 @@ pub struct DiffView {
     pub name: SharedString,
     /// The comparison in the title ("HEAD ↔ Working Tree").
     pub label: SharedString,
-    pub(crate) left: Vec<String>,
-    pub(crate) right: Vec<String>,
-    pub(crate) rows: Vec<DiffRow>,
-    /// The texts shown (`old` on the left), as given.
-    pub(crate) old_text: String,
-    pub(crate) new_text: String,
-    /// First lines of the changed blocks (for navigation).
-    pub(crate) hunks: Vec<usize>,
-    /// Row ranges of the changed blocks.
-    pub(crate) blocks: Vec<Range<usize>>,
+    /// The texts lined up, the changes and the list; the view reads as its model (`view.rows`).
+    pub(crate) model: DiffModel,
     /// The block navigated with F7 / ⇧F7.
     pub(crate) current: usize,
-    pub(crate) stats: (usize, usize),
     /// Single-column (inline) view.
     pub(crate) inline: bool,
-    pub(crate) inline_rows: Vec<git::InlineRow>,
-    /// The side-by-side row each inline row shows.
-    pub(crate) inline_src: Vec<usize>,
-    /// Inline (character-level) diffs: line number → byte ranges in the tab-expanded text.
-    left_marks: HashMap<usize, Vec<Range<usize>>>,
-    right_marks: HashMap<usize, Vec<Range<usize>>>,
     /// Syntax colors of each line of either side (empty: not colored).
     syn_left: Vec<Runs>,
     syn_right: Vec<Runs>,
-    /// What the list shows: rows, and folds standing in for runs of unchanged ones.
-    pub(crate) items: Vec<Item>,
-    /// Foldable side-by-side row ranges, and the ones opened (by first row).
-    folds: Vec<Range<usize>>,
+    /// The folds opened (by first row).
     pub(crate) expanded: BTreeSet<usize>,
     /// Unchanged regions fold (otherwise the whole file shows).
     pub(crate) collapse: bool,
     pub(crate) ws: Whitespace,
-    /// Why the texts are not lined up, if they are not.
-    pub(crate) unsupported: Option<Unsupported>,
-    /// A side had bytes that are not valid UTF-8 (shown as replacement characters).
-    pub(crate) invalid_bytes: bool,
     /// What each side is called ("HEAD", "Working Tree"), from the label.
     pub(crate) titles: Option<(SharedString, SharedString)>,
     /// The overview ruler's markers, over `items`.
@@ -108,9 +102,8 @@ pub struct DiffView {
     /// The path was just copied (the button says so for a moment).
     pub(crate) copied: bool,
     pub(crate) scroll: UniformListScrollHandle,
-    /// How far the code of both sides is scrolled to the right (px), and the longest line in characters.
+    /// How far the code of both sides is scrolled to the right (px).
     pub(crate) h_scroll: f32,
-    longest: usize,
     /// Width of the list at the last paint: how much of a line fits.
     view_w: std::rc::Rc<std::cell::Cell<f32>>,
     focus_handle: FocusHandle,
@@ -132,67 +125,18 @@ fn titles_of(label: &str) -> Option<(SharedString, SharedString)> {
     label.split_once(" ↔ ").map(|(left, right)| (left.to_string().into(), right.to_string().into()))
 }
 
-/// A diff line for the tree: whether it was added or removed, its number and its text.
-fn line_heard(sign: &str, line: Option<usize>, text: Option<&String>) -> String {
-    let what = match sign {
-        "+" => crate::i18n::t("Added"),
-        "-" => crate::i18n::t("Removed"),
-        _ => crate::i18n::t("Unchanged"),
-    };
-    let line = line.map(|n| crate::i18n::tf("line {}", &[&(n + 1)])).unwrap_or_default();
-    format!("{what}, {line}: {}", text.map(String::as_str).unwrap_or_default())
-}
-
-/// For each inline row, the side-by-side row it shows: a block's removed lines first, then its added ones.
-fn inline_sources(rows: &[DiffRow], blocks: &[Range<usize>]) -> Vec<usize> {
-    let mut out = Vec::with_capacity(rows.len());
-    let mut upcoming = blocks.iter().peekable();
-    let mut i = 0;
-    while i < rows.len() {
-        match upcoming.next_if(|b| b.start == i) {
-            Some(b) => {
-                out.extend(b.clone().filter(|&r| matches!(rows[r], DiffRow::Changed(Some(_), _))));
-                out.extend(b.clone().filter(|&r| matches!(rows[r], DiffRow::Changed(_, Some(_)))));
-                i = b.end;
-            }
-            None => {
-                out.push(i);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// The rendered line text: tabs expand to four spaces (mark ranges are computed against this text).
-fn expand_tabs(line: &str) -> String {
-    line.replace('\t', "    ")
-}
-
-/// Code cell: syntax colors from `runs`, and changed characters on a darker shade of `tint`.
-fn code_cell(text: Option<&String>, runs: Option<&Runs>, marks: Option<&Vec<Range<usize>>>, tint: u32, p: &ui::Palette) -> Option<StyledText> {
-    let text = expand_tabs(text?);
-    let segments = colors::segments(text.len(), runs.map_or(&[][..], Vec::as_slice), marks.map_or(&[][..], Vec::as_slice));
-    let styled = segments.into_iter().filter(|s| s.role.is_some() || s.marked).map(|s| {
-        let style = HighlightStyle {
-            color: s.role.map(|r| c(crate::editor::role_color(Some(r), p)).into()),
-            background_color: s.marked.then(|| ca(tint, 0.4).into()),
-            ..Default::default()
-        };
-        (s.range, style)
-    });
-    Some(StyledText::new(text).with_highlights(styled))
-}
-
 /// The farthest the code can scroll right: the longest line's end, plus a little room, reaches the right edge.
 /// Nothing scrolls before the list's width is known.
 pub(crate) fn h_scroll_max(longest: usize, char_w: f32, visible_w: f32) -> f32 {
     if visible_w <= 0. { 0. } else { ((longest + 2) as f32 * char_w - visible_w).max(0.) }
 }
 
-/// The code column of a row: clipped, and moved by the shared horizontal scroll.
-fn code_column(text: Option<StyledText>, color: u32, h_scroll: f32) -> gpui::Div {
-    div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_color(c(color)).child(div().relative().left(px(-h_scroll)).children(text))
+impl std::ops::Deref for DiffView {
+    type Target = DiffModel;
+
+    fn deref(&self) -> &DiffModel {
+        &self.model
+    }
 }
 
 impl Focusable for DiffView {
@@ -208,36 +152,20 @@ impl DiffView {
             name: ui::file_name(&path).to_string().into(),
             path,
             label: label.into(),
-            left: Vec::new(),
-            right: Vec::new(),
-            rows: Vec::new(),
-            old_text: String::new(),
-            new_text: String::new(),
-            hunks: Vec::new(),
-            blocks: Vec::new(),
+            model: DiffModel::default(),
             current: 0,
-            stats: (0, 0),
             inline: cx.global::<Settings>().diff_inline,
-            inline_rows: Vec::new(),
-            inline_src: Vec::new(),
-            left_marks: HashMap::new(),
-            right_marks: HashMap::new(),
             syn_left: Vec::new(),
             syn_right: Vec::new(),
-            items: Vec::new(),
-            folds: Vec::new(),
             expanded: BTreeSet::new(),
             collapse: true,
             ws: Whitespace::default(),
-            unsupported: None,
-            invalid_bytes: false,
             titles: titles_of(label),
             ruler_spans: Vec::new(),
             ruler_drag: false,
             copied: false,
             scroll: UniformListScrollHandle::new(),
             h_scroll: 0.,
-            longest: 0,
             view_w: Default::default(),
             focus_handle: cx.focus_handle(),
             stage: None,
@@ -261,52 +189,19 @@ impl DiffView {
     }
 
     pub fn set_texts(&mut self, old: &str, new: &str) {
-        let split = |s: &str| git::split_lines(s).into_iter().map(str::to_string).collect::<Vec<_>>();
-        self.old_text = old.to_string();
-        self.new_text = new.to_string();
-        self.unsupported = guard::check(old, new);
-        self.invalid_bytes = guard::has_invalid_bytes(old, new);
-        let shown = self.unsupported.is_none();
-        self.left = if shown { split(old) } else { Vec::new() };
-        self.right = if shown { split(new) } else { Vec::new() };
+        self.model = DiffModel::build(old, new, self.ws);
+        let shown = self.model.unsupported.is_none();
         // The comparison's title can carry more than the file name ("a.rs ↔ Clipboard").
         let language_path = self.path.split(" ↔ ").next().unwrap_or(&self.path);
         self.syn_left = if shown { colors::highlight(language_path, old).unwrap_or_default() } else { Vec::new() };
         self.syn_right = if shown { colors::highlight(language_path, new).unwrap_or_default() } else { Vec::new() };
-        self.longest = self.left.iter().chain(&self.right).map(|l| expand_tabs(l).chars().count()).max().unwrap_or(0);
-        self.lay_out();
+        self.rebuild_items();
     }
 
-    /// Line up the texts as they are (`self.ws` decides what counts as a difference): rows, changes, word marks, stats and
-    /// the list. Colors do not depend on any of it, so a change of the whitespace option comes here and not to `set_texts`.
+    /// Line up the texts again (`self.ws` decides what counts as a difference) and rebuild the list. Colors do not depend
+    /// on it, so a change of the whitespace option comes here and not to `set_texts`.
     fn lay_out(&mut self) {
-        self.rows = if self.unsupported.is_none() { whitespace::side_by_side(&self.old_text, &self.new_text, self.ws) } else { Vec::new() };
-        self.inline_rows = git::inline_rows(&self.rows);
-        self.blocks = git::blocks(&self.rows);
-        self.inline_src = inline_sources(&self.rows, &self.blocks);
-        self.hunks.clear();
-        self.left_marks.clear();
-        self.right_marks.clear();
-        let (mut added, mut removed) = (0, 0);
-        for (i, row) in self.rows.iter().enumerate() {
-            if let DiffRow::Changed(a, b) = row {
-                if let (Some(a), Some(b)) = (*a, *b) {
-                    let (old_marks, new_marks) = git::intraline(&expand_tabs(&self.left[a]), &expand_tabs(&self.right[b]));
-                    if !old_marks.is_empty() {
-                        self.left_marks.insert(a, old_marks);
-                    }
-                    if !new_marks.is_empty() {
-                        self.right_marks.insert(b, new_marks);
-                    }
-                }
-                if i == 0 || !matches!(self.rows[i - 1], DiffRow::Changed(..)) {
-                    self.hunks.push(i);
-                }
-                removed += a.is_some() as usize;
-                added += b.is_some() as usize;
-            }
-        }
-        self.stats = (added, removed);
+        self.model.lay_out(self.ws);
         self.rebuild_items();
     }
 
@@ -317,14 +212,7 @@ impl DiffView {
 
     /// The list (rows and folds) and the ruler's markers over it, after the texts, the view or the folds changed.
     pub(crate) fn rebuild_items(&mut self) {
-        self.folds = if self.collapse { fold::fold_ranges(&self.blocks, self.rows.len(), fold::CONTEXT) } else { Vec::new() };
-        // Folds the reader opened stay open while they still exist (after a stage reloads the texts).
-        self.expanded.retain(|start| self.folds.iter().any(|f| f.start == *start));
-        self.items = if self.inline {
-            fold::items(self.inline_rows.len(), |ix| self.inline_src[ix], &self.folds, &self.expanded)
-        } else {
-            fold::items(self.rows.len(), |ix| ix, &self.folds, &self.expanded)
-        };
+        self.model.fold_items(self.inline, self.collapse, &mut self.expanded);
         let kind = |item: &Item| match item {
             Item::Fold { .. } => None,
             Item::Row(ix) if self.inline => ruler::kind_of_inline(&self.inline_rows[*ix]),
@@ -430,20 +318,6 @@ impl DiffView {
 
 /// Width of the column where changed lines are picked for staging.
 pub(crate) const PICK_W: f32 = 14.;
-/// Height of a change's Stage / Unstage button drawn over its first line.
-const BLOCK_BUTTON_H: f32 = 18.;
-
-/// Sizes and colors one frame's rows share.
-#[derive(Clone, Copy)]
-pub(crate) struct RowStyle {
-    pub(crate) p: ui::Palette,
-    pub(crate) line_h: f32,
-    pub(crate) num_w: f32,
-    pub(crate) font_size: f32,
-    /// The diff has the keyboard: the change under F7 is marked.
-    pub(crate) focused: bool,
-    pub(crate) h_scroll: f32,
-}
 
 impl DiffView {
     /// How a whole row is read: both sides of a changed row.
@@ -508,7 +382,6 @@ impl DiffView {
     /// Over the first line of change `block`: its Stage / Unstage button (shown while it is active) and, always, its
     /// control in the tree.
     fn block_button(&self, block: usize, st: RowStyle, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let p = st.p;
         let (glyph, label) = if self.unstages() { ("minus", crate::i18n::t("Unstage Change")) } else { ("plus", crate::i18n::t("Stage Change")) };
         let heard = crate::i18n::tf("{0}, change {1} of {2}", &[&label, &(block + 1), &self.blocks.len()]);
         let shown = self.block_active(Some(block), st.focused) && !self.busy;
@@ -520,29 +393,8 @@ impl DiffView {
             // Hidden, the button is still in the tree, framed by the change's first line.
             return div().absolute().top_0().left_0().size_full().child(control).into_any_element();
         }
-        div()
-            .id(SharedString::from(format!("diff-block-{block}")))
-            .absolute()
-            .top(px(((st.line_h - BLOCK_BUTTON_H) / 2.).max(0.)))
-            .right(px(theme::SPACE[4]))
-            .h(px(BLOCK_BUTTON_H))
+        cells::change_button(SharedString::from(format!("diff-block-{block}")), glyph, label, st)
             .child(control)
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE[2]))
-            .px(px(theme::SPACE[3]))
-            .rounded(px(theme::radius::MD))
-            .bg(c(p.surface_raised))
-            .border_1()
-            .border_color(c(p.border))
-            .shadow_sm()
-            .font_family(ui::UI_FONT)
-            .text_size(px(text::XS.0))
-            .text_color(c(p.text))
-            .cursor_pointer()
-            .hover(|d| d.bg(c(p.surface_hover)).border_color(c(p.accent)))
-            .child(icon(glyph, 12., p.accent))
-            .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.apply_block(block, cx);
@@ -587,55 +439,10 @@ impl DiffView {
             .into_any_element()
     }
 
-    /// A line number; on a changed line the gutter takes a stronger shade of the change's color.
-    fn num_cell(n: Option<usize>, tint: Option<u32>, st: RowStyle) -> gpui::Div {
-        div()
-            .w(px(st.num_w))
-            .h_full()
-            .flex_none()
-            .flex()
-            .justify_end()
-            .pr(px(theme::SPACE[4]))
-            .text_color(c(st.p.line_number))
-            .when_some(tint.filter(|_| n.is_some()), |d, t| d.bg(ca(t, 0.14)).text_color(c(ui::mix(st.p.line_number, t, 0.55))))
-            .children(n.map(|n| (n + 1).to_string()))
-    }
-
-    /// The `+` / `-` column.
-    fn sign_cell(sign: &'static str, tint: Option<u32>, st: RowStyle) -> gpui::Div {
-        div().w(px(st.font_size)).flex_none().flex().justify_center().text_color(c(tint.unwrap_or(st.p.text_muted))).child(sign)
-    }
-
     fn inline_row(&self, ix: usize, st: RowStyle, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let p = st.p;
         let src = self.inline_src.get(ix).copied().unwrap_or(ix);
         let picked = self.picked.contains(&src);
-        let (old_n, new_n, text, sign, tint) = match self.inline_rows[ix] {
-            git::InlineRow::Same(a, b) => (Some(a), Some(b), self.right.get(b), " ", None),
-            git::InlineRow::Removed(a) => (Some(a), None, self.left.get(a), "-", Some(p.danger)),
-            git::InlineRow::Added(b) => (None, Some(b), self.right.get(b), "+", Some(p.success)),
-        };
-        let heard = crate::a11y_controls::said(self.path.clone(), format!("i{ix}"), accesskit::Role::ListItem, line_heard(sign, old_n.or(new_n), text));
-        let inner = div()
-            .w_full()
-            .h(px(st.line_h))
-            .flex()
-            .overflow_hidden()
-            .relative()
-            .child(heard)
-            .when_some(tint, |d, t| d.bg(ca(t, if picked { 0.3 } else { 0.16 })))
-            .child(Self::num_cell(old_n, tint, st))
-            .child(Self::num_cell(new_n, tint, st))
-            .child(Self::sign_cell(sign, tint, st))
-            .child(code_column(
-                match self.inline_rows[ix] {
-                    git::InlineRow::Removed(a) => code_cell(text, self.syn_left.get(a), self.left_marks.get(&a), p.danger, &p),
-                    git::InlineRow::Added(b) => code_cell(text, self.syn_right.get(b), self.right_marks.get(&b), p.success, &p),
-                    git::InlineRow::Same(_, b) => code_cell(text, self.syn_right.get(b), None, p.text, &p),
-                },
-                p.text,
-                st.h_scroll,
-            ));
+        let inner = cells::inline_line(&self.model, (&self.syn_left, &self.syn_right), ix, picked, (&self.path, format!("i{ix}")), st);
         let first = self.block_of(src).filter(|&b| ix == 0 || !self.blocks[b].contains(&self.inline_src[ix - 1]));
         self.stage_row(SharedString::from(format!("diff-irow-{ix}")), src, &format!("i{ix}"), first, inner, st, cx)
     }
@@ -647,7 +454,7 @@ impl DiffView {
             DiffRow::Changed(a, b) => (a, b, true),
         };
         let picked = self.picked.contains(&ix);
-        let side = |n: Option<usize>, lines: &Vec<String>, syn: &Vec<Runs>, marks: &HashMap<usize, Vec<Range<usize>>>, tint: u32| {
+        let side = |n: Option<usize>, lines: &Vec<String>, syn: &Vec<Runs>, marks: &Marks, tint: u32| {
             let sign = match (changed, n, tint == p.danger) {
                 (false, ..) | (true, None, _) => " ",
                 (true, Some(_), true) => "-",
@@ -671,8 +478,8 @@ impl DiffView {
                 .relative()
                 .children(heard)
                 .when_some(bg, |d, bg| d.bg(bg))
-                .child(Self::num_cell(n, row_tint, st))
-                .child(Self::sign_cell(sign, row_tint, st))
+                .child(num_cell(n, row_tint, st))
+                .child(sign_cell(sign, row_tint, st))
                 .child(code_column(
                     code_cell(n.and_then(|n| lines.get(n)), n.and_then(|n| syn.get(n)), n.and_then(|n| marks.get(&n)), tint, &p),
                     p.text,

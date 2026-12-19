@@ -168,3 +168,11 @@ fn a_feature_the_targets_package_does_not_declare_is_not_passed_to_cargo() {
     assert_eq!(features(&targets[0]), Some("tls".into()), "a keeps tls and drops color");
     assert_eq!(features(&targets[1]), Some("color".into()), "b keeps its required feature and drops tls");
 }
+
+#[test]
+fn the_workspace_root_is_read_from_the_metadata() {
+    assert_eq!(parse_workspace_root(r#"{"workspace_root":"/w/rust","packages":[]}"#).as_deref(), Some("/w/rust"));
+    assert_eq!(parse_workspace_root(r#"{"workspace_root":""}"#), None);
+    assert_eq!(parse_workspace_root(r#"{"packages":[]}"#), None);
+    assert_eq!(parse_workspace_root("not json"), None);
+}

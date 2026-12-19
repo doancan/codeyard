@@ -284,16 +284,13 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
 }
 "##;
 
-/// The optional Rust setup: (path into settings.jsonc, value). Clippy for checks, checks with the Cargo features Run and
-/// Debug build with (`rust.features`), rustfmt (through rust-analyzer) on save, and an output folder of its own for
+/// The optional Rust setup: (path into settings.jsonc, value). Clippy for checks, rustfmt (through rust-analyzer) on save, and an output folder of its own for
 /// checks (inside the target directory, `rust.targetDir` or Cargo's) so they do not wait for builds. Reset removes these.
 pub fn rust_setup(s: &crate::settings::Settings) -> Vec<(Vec<&'static str>, serde_json::Value)> {
     use serde_json::json;
     let ra = |key| vec!["lsp.servers", "rust", "settings", key];
     let mut setup = vec![
         (ra("rust-analyzer.check.command"), json!("clippy")),
-        (ra("rust-analyzer.cargo.features"), json!(s.rust_build.features)),
-        (ra("rust-analyzer.cargo.noDefaultFeatures"), json!(s.rust_build.no_default_features)),
         (ra("rust-analyzer.cargo.targetDir"), json!(true)),
         (vec!["editor.formatters", "rust"], json!("lsp")),
         (vec!["editor.formatOnSave"], json!(true)),
@@ -305,8 +302,14 @@ pub fn rust_setup(s: &crate::settings::Settings) -> Vec<(Vec<&'static str>, serd
     setup
 }
 
-/// The rust-analyzer setting the setup writes when `rust.target` is set; Reset removes it even after `rust.target` was cleared.
-pub const RUST_ANALYZER_TARGET: [&str; 4] = ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.target"];
+/// The rust-analyzer settings Reset removes although the setup does not always write them: the target when `rust.target` is
+/// set (even after it was cleared), and the Cargo features older versions copied from `rust.features` (rust-analyzer follows
+/// `rust.features` on its own now).
+pub const RUST_ANALYZER_RETIRED: [[&str; 4]; 3] = [
+    ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.target"],
+    ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.features"],
+    ["lsp.servers", "rust", "settings", "rust-analyzer.cargo.noDefaultFeatures"],
+];
 
 pub const KEYBINDINGS_TEMPLATE: &str = r#"// codeyard keyboard shortcuts. These are added on top of the defaults.
 // "when" is optional: Editor, FileTree, Terminal, Picker, Workbench...

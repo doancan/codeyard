@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-19
+
+### Added
+
+- Debug: Attach to Process… lists the running processes (also on an SSH server) and attaches `lldb` to the one you pick;
+  `"pid": "${command:pickProcess}"` in a launch configuration asks the same way.
+- Rust: Audit Dependencies runs `cargo audit` offline over the workspace's `Cargo.lock` and marks vulnerable (error) and
+  unmaintained or unsound (warning) crates on the `Cargo.toml` dependency lines and in Problems.
+- Rust: a hover shows rust-analyzer's actions (Run, Debug, implementations, Go to) as links, and Rust: Hover Actions…
+  lists them for the cursor. rust-analyzer's own Run and Debug lenses stay off, unless you set
+  `rust-analyzer.lens.run.enable` or `rust-analyzer.lens.debug.enable`, since the run marks beside the lines do the same;
+  its implementation lenses stay off unless you set `rust-analyzer.lens.implementations.enable`.
+- Source Control: Open All Changes shows every changed file's changes on one page, with a Stage or Unstage button per
+  change and F7 / ⇧F7 across files.
+
+### Changed
+
+- Rust: rust-analyzer, its checks and the test lenses build with `rust.features` and `rust.noDefaultFeatures` (the
+  features some package of the workspace declares), unless your own `rust-analyzer.cargo.features` or
+  `rust-analyzer.cargo.noDefaultFeatures` is set. A change reaches the running server without a restart. Apply Rust
+  Setup no longer copies the two feature keys; Reset Rust Setup still removes them.
+
+### Fixed
+
+- Editor: a hover closed as the pointer moved onto it, so its clickable lines (a problem's related places) could not be
+  clicked.
+- Sidebar sections (Explorer, Source Control, Run and Debug) are divided by one 1 px line again; a folded section's header
+  showed its 2 px focus edge as a thick line below and beside it.
+- Workspace Trust: trusting a folder from the palette or Manage Workspace Trust closes the open trust question, and its footer names the command as the palette does.
+- About and Release Notes open in windows titled for what they show, not "Software Update".
+- Blame, the Timeline and the file history show commit times in the interface language.
+- Release notes and Markdown lists draw bullets as round dots centred on the first line.
+- Cargo tasks (run, bench, doc, clippy) on a Windows host quote the target folder, profile and features for cmd.exe, so values with spaces or a percent sign reach Cargo as written; a value holding `${` leaves the tasks out with a notice instead of being expanded.
+
 ## [0.21.0] - 2026-12-18
 
 ### Added
@@ -2607,6 +2641,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.22.0]: https://github.com/doancan/codeyard/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/doancan/codeyard/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/doancan/codeyard/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
