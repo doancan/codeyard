@@ -17,6 +17,37 @@ pub struct ProblemsView {
     field: Option<Entity<TextField>>,
 }
 
+/// The widths of a problem row's columns after its message. They do not depend on the row's own texts, so the columns line
+/// up across rows whatever the severity, the source or the line number. In a narrow panel they shrink alike on every row.
+const CODE_W: f32 = 140.;
+const SOURCE_W: f32 = 90.;
+/// Wide enough for `12345:123`, and for the copy button that takes the position's place while the row is hovered.
+const POSITION_W: f32 = 70.;
+/// The Explain button's width (`explain_button`); rows without one keep its place empty.
+const EXPLAIN_W: f32 = 20.;
+/// The message keeps this much before the columns give way.
+const MESSAGE_MIN_W: f32 = 120.;
+
+/// Which of the optional columns the shown problems need: a column one problem has is drawn (empty) on every row, so the
+/// others line up with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ProblemColumns {
+    code: bool,
+    source: bool,
+    explain: bool,
+}
+
+impl ProblemColumns {
+    fn of(rows: &[ProblemRow]) -> Self {
+        rows.iter().fold(Self::default(), |cols, row| match row {
+            ProblemRow::Problem { code, source, explain, .. } => {
+                Self { code: cols.code || !code.is_empty(), source: cols.source || !source.is_empty(), explain: cols.explain || explain.is_some() }
+            }
+            _ => cols,
+        })
+    }
+}
+
 /// The text of the rows for the clipboard: one line per problem, in the order shown (folded files included).
 fn rows_text(rows: &[ProblemRow], root: Option<&str>) -> (String, usize) {
     let lines: Vec<String> = rows
@@ -203,6 +234,7 @@ impl Workbench {
             div().px(px(theme::SPACE[6])).py(px(theme::SPACE[3])).text_color(c(p.text_muted)).child(msg).into_any_element()
         } else {
             let count = rows.len();
+            let columns = ProblemColumns::of(&rows);
             self.row_list(
                 a11y::RowFrame::Problem,
                 gpui::uniform_list(
@@ -211,7 +243,7 @@ impl Workbench {
                     cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                         range
                             .filter_map(|ix| {
-                                let row = this.problem_row_el(ix, rows.get(ix)?, &p, cx);
+                                let row = this.problem_row_el(ix, rows.get(ix)?, columns, &p, cx);
                                 // Each row records where it is painted, for the accessibility tree.
                                 let framed = div().relative().child(row).child(a11y::part_frame(a11y::Part::Problem(ix), cx)).into_any_element();
                                 Some(this.nav_row(a11y::RowFrame::Problem, ix, framed, window, cx))
@@ -371,7 +403,7 @@ impl Workbench {
     }
 
     /// One row of the list.
-    fn problem_row_el(&self, ix: usize, row: &ProblemRow, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn problem_row_el(&self, ix: usize, row: &ProblemRow, columns: ProblemColumns, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let base = |indent: f32| {
             div()
                 .id(("problem", ix))
@@ -412,41 +444,57 @@ impl Workbench {
                     _ => ("info", p.info),
                 };
                 let group = SharedString::from(format!("problem-row-{ix}"));
-                let muted = |s: String, max: f32| {
-                    div().flex_none().max_w(px(max)).overflow_hidden().text_ellipsis().text_color(c(p.text_muted)).text_size(px(text::XS.0)).child(s)
+                let column = |w: f32, what: &'static str| {
+                    div()
+                        .debug_selector(move || format!("problem-{what}-{ix}"))
+                        .w(px(w))
+                        .flex_shrink()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_color(c(p.text_muted))
+                        .text_size(px(text::XS.0))
                 };
-                base(theme::SPACE[8])
-                    .group(group.clone())
+                // The copy button takes the position's place while the row is hovered, and only its place.
+                let position = ui::tabular(column(POSITION_W, "position"))
                     .relative()
-                    .child(icon(glyph, 14., color))
-                    .child(div().flex_shrink().min_w_0().overflow_hidden().text_ellipsis().child(message.clone()))
-                    .child(div().flex_1())
-                    // Room for an advisory id (`RUSTSEC-2020-0159`), not only a compiler code; the message gives way first.
-                    .when(!code.is_empty(), |d| d.child(muted(code.clone(), 140.)))
-                    .when(!source.is_empty(), |d| d.child(muted(source.clone(), 90.)))
-                    .child(muted(format!("{}:{}", line + 1, col + 1), 70.))
-                    .when_some(explain.clone(), |row, (code, href)| row.child(self.explain_button(ix, code, href, p, cx)))
-                    // The copy button replaces the position while the row is hovered.
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(format!("{}:{}", line + 1, col + 1))
                     .child(
                         div()
                             .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .pl(px(theme::SPACE[2]))
-                            .pr(px(theme::SPACE[2]))
+                            .inset_0()
                             .flex()
                             .items_center()
+                            .justify_end()
                             .bg(c(p.surface_hover))
                             .invisible()
-                            .group_hover(group, |d| d.visible())
-                            .child(ui::icon_button(("problem-copy", ix), "copy", crate::i18n::t("Copy Problem"), p).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.copy_problem_row(ix, cx);
-                                },
-                            ))),
-                    )
+                            .group_hover(group.clone(), |d| d.visible())
+                            .child(
+                                ui::icon_button(("problem-copy", ix), "copy", crate::i18n::t("Copy Problem"), p)
+                                    .debug_selector(move || format!("problem-copy-{ix}"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.copy_problem_row(ix, cx);
+                                    })),
+                            ),
+                    );
+                let row = base(theme::SPACE[8]);
+                let explain = match explain.clone() {
+                    Some((code, href)) => Some(self.explain_button(ix, code, href, p, cx)),
+                    None => columns.explain.then(|| div().flex_none().w(px(EXPLAIN_W)).into_any_element()),
+                };
+                row.group(group)
+                    .child(icon(glyph, 14., color))
+                    .child(div().flex_1().min_w(px(MESSAGE_MIN_W)).overflow_hidden().text_ellipsis().child(message.clone()))
+                    // Room for an advisory id (`RUSTSEC-2020-0159`), not only a compiler code.
+                    .when(columns.code, |d| d.child(column(CODE_W, "code").child(code.clone())))
+                    .when(columns.source, |d| d.child(column(SOURCE_W, "source").child(source.clone())))
+                    .child(position)
+                    .children(explain)
                     .into_any_element()
             }
             ProblemRow::Related { text, .. } => base(theme::SPACE[8] + 22.)

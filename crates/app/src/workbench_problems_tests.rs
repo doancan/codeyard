@@ -142,3 +142,46 @@ fn the_list_takes_the_keyboard_and_enter_folds_a_file_or_opens_a_problem(cx: &mu
     crate::qa_integration_tests::wait_secs(cx, 5, "the problem's file to open", |cx| wb.read_with(cx, |wb, _| wb.active_editor().is_some()));
     assert_eq!(wb.read_with(cx, |wb, cx| wb.active_editor().map(|e| e.read(cx).path.clone())), Some(main));
 }
+
+/// The code, source and position of every problem row line up in columns, whatever the severity and the length of each
+/// row's texts; the copy button a hovered row shows covers its position only, never its source.
+#[gpui::test]
+fn problem_rows_keep_their_columns_and_the_copy_button_covers_only_the_position(cx: &mut TestAppContext) {
+    let (wb, cx, main, readme) = setup(cx, "problems-columns");
+    let with = |severity: u8, line: u32, source: &str, code: &str| Diagnostic {
+        source: Some(source.into()),
+        code: Some(code.into()),
+        ..diag(severity, line, "a problem whose message is long enough to be cut before the columns on the right")
+    };
+    wb.update(cx, |wb, _| {
+        wb.lsp.diagnostics.insert(main.clone(), vec![with(1, 11, "rustc", "E0308"), with(1, 120, "rustc", "E0425")]);
+        wb.lsp.diagnostics.insert(readme.clone(), vec![with(2, 0, "cargo audit", "RUSTSEC-2020-0159")]);
+    });
+    wb.update_in(cx, |wb, window, cx| wb.show_problems(&ShowProblems, window, cx));
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    cx.run_until_parked();
+    let problems: Vec<usize> = wb.read_with(cx, |wb, cx| {
+        wb.problem_rows_for_test(cx).iter().enumerate().filter(|(_, r)| matches!(r, ProblemRow::Problem { .. })).map(|(i, _)| i).collect()
+    });
+    assert_eq!(problems.len(), 3);
+    let cell = |cx: &mut VisualTestContext, what: &str, ix: usize| {
+        let selector: &'static str = format!("problem-{what}-{ix}").leak();
+        cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let warning = problems[0];
+    for what in ["code", "source", "position"] {
+        let (left, right) = {
+            let b = cell(cx, what, warning);
+            (b.left(), b.right())
+        };
+        for &ix in &problems[1..] {
+            let b = cell(cx, what, ix);
+            assert_eq!((b.left(), b.right()), (left, right), "{what} of row {ix} lines up with the warning's");
+        }
+    }
+    let row_center = gpui::point(cell(cx, "position", warning).center().x - gpui::px(200.), cell(cx, "position", warning).center().y);
+    cx.simulate_mouse_move(row_center, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let (copy, source) = (cell(cx, "copy", warning), cell(cx, "source", warning));
+    assert!(copy.left() >= source.right(), "the copy button {copy:?} leaves the source {source:?} readable");
+}
