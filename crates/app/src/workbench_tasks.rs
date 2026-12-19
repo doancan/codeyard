@@ -48,11 +48,17 @@ pub struct Grouping {
     pub is_default: bool,
 }
 
-/// `group` of a task file entry; another kind or shape puts the task in no group.
+/// `group` of a task file entry; another kind or shape puts the task in no group. This only sorts the list: when the
+/// task runs, the task engine reads the same field and reports a wrong one (`task_engine::model`).
 fn grouping(value: &Value) -> Option<Grouping> {
     let kind = value.as_str().or_else(|| value["kind"].as_str())?;
     let kind = [TaskGroup::Build, TaskGroup::Test].into_iter().find(|g| g.name() == kind)?;
     Some(Grouping { kind, is_default: value["isDefault"].as_bool().unwrap_or(false) })
+}
+
+/// The label has the group's name as a word of its own (`npm: test`, `Build: release`; not `pretest` or `rebuild`).
+fn names_group(label: &str, kind: TaskGroup) -> bool {
+    label.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case(kind.name()))
 }
 
 /// What the build or test command does with the tasks found.
@@ -72,7 +78,7 @@ pub fn pick_in_group(tasks: &[Task], kind: TaskGroup) -> GroupPick<'_> {
     }
     match members.as_slice() {
         [only] => GroupPick::Run(only),
-        [] => tasks.iter().find(|t| t.label.to_lowercase().contains(kind.name())).map_or(GroupPick::All, GroupPick::Run),
+        [] => tasks.iter().find(|t| names_group(&t.label, kind)).map_or(GroupPick::All, GroupPick::Run),
         _ => GroupPick::Choose(members),
     }
 }
@@ -821,6 +827,11 @@ mod tests {
         assert_eq!(label(pick_in_group(&tasks, TaskGroup::Build)), "run npm: Build", "no group: the first task named after it");
         assert_eq!(label(pick_in_group(&tasks, TaskGroup::Test)), "run cargo test");
         assert_eq!(label(pick_in_group(&[plain("lint")], TaskGroup::Test)), "all");
+        // The group's name as a word, not inside another one (an npm `pretest` hook is not the test task).
+        let tasks = vec![plain("npm: pretest"), plain("npm: latest"), plain("npm: test"), plain("rebuild-docs")];
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Test)), "run npm: test");
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Build)), "all");
+        assert_eq!(label(pick_in_group(&[plain("Build: Sürüm")], TaskGroup::Build)), "run Build: Sürüm");
         assert_eq!(label(pick_in_group(&[], TaskGroup::Build)), "all");
     }
 }
