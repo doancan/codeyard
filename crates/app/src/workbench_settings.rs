@@ -241,6 +241,7 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["menu", "program"]),
     ),
     e("terminal.fontSize", crate::i18n::tr("Font size of the terminal"), Kind::Number { min: 6., max: 48. }),
+    e("terminal.fontFamily", crate::i18n::tr("Terminal font (empty: the editor's font)"), Kind::Text),
     e("terminal.lineHeight", crate::i18n::tr("Terminal row height, as a multiple of the font size"), Kind::Number { min: 1., max: 2. }),
     e(
         "terminal.scrollback",
@@ -593,6 +594,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.rightClick" => json!(s.terminal_right_click),
         "terminal.allowClearHistory" => json!(s.terminal_allow_clear_history),
         "terminal.fontSize" => json!(s.terminal_font_size),
+        "terminal.fontFamily" => json!(s.terminal_font_family.clone().unwrap_or_default()),
         // Through f64 an f32 1.2 would read 1.2000000476837158: two decimals are all the setting means.
         "terminal.lineHeight" => json!((f64::from(s.terminal_line_height) * 100.).round() / 100.),
         "terminal.scrollback" => json!(s.terminal_scrollback),

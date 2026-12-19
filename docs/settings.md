@@ -247,6 +247,7 @@ status bar reports it.
 | `terminal.confirmOnClose` | `running`, `always`, `never` | `never` | Ask before closing a terminal |
 | `terminal.copyOnSelection` | `agents`, `always`, `off` | `agents` | Copy text selected with the mouse: while Claude Code or Codex runs, always, or never |
 | `terminal.defaultProfile` | text | empty | Profile new terminals use |
+| `terminal.fontFamily` | text | empty | Terminal font (empty: the editor's font) |
 | `terminal.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the terminal |
 | `terminal.history.persist` | `true` / `false` | `true` | Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |

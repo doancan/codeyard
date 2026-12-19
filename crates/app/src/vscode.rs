@@ -135,6 +135,13 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 set("editor.indentGuides", v.clone());
                 true
             }
+            "terminal.integrated.fontFamily" => match v.as_str().and_then(first_font) {
+                Some(f) => {
+                    set("terminal.fontFamily", json!(f));
+                    true
+                }
+                None => false,
+            },
             "terminal.integrated.fontSize" => {
                 set("terminal.fontSize", v.clone());
                 true
@@ -567,7 +574,7 @@ mod tests {
             "editor.fontSize": 15, "editor.fontFamily": "'JetBrains Mono', Menlo, monospace",
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
-            "terminal.integrated.fontSize": 12, "editor.formatOnSaveMode": "modificationsIfAvailable",
+            "terminal.integrated.fontSize": 12, "terminal.integrated.fontFamily": "'MesloLGS NF', monospace", "editor.formatOnSaveMode": "modificationsIfAvailable",
             "editor.mouseWheelZoom": true, "editor.multiCursorModifier": "ctrlCmd",
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
@@ -581,6 +588,7 @@ mod tests {
         assert_eq!(get("theme"), Some(json!("studio-dark")));
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
+        assert_eq!(get("terminal.fontFamily"), Some(json!("MesloLGS NF")));
         assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
         assert_eq!(get("editor.mouseWheelZoom"), Some(json!(true)));
         assert_eq!(get("editor.multiCursorModifier"), Some(json!("ctrlCmd")));

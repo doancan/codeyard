@@ -3363,6 +3363,7 @@ Tasks: Terminate Task
 Temporary transfer data is removed. Changes already made at the destination may remain.	
 Terminal	
 Terminal colour	
+Terminal font (empty: the editor's font)	
 Terminal icon	
 Terminal row height, as a multiple of the font size	
 Terminal session could not be restored: {}	

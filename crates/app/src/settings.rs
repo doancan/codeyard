@@ -101,6 +101,8 @@ pub struct Settings {
     pub compare_max_files: u32,
     pub terminal_shell: Option<String>,
     pub terminal_font_size: f32,
+    /// `terminal.fontFamily`; unset: the editor's font (see `Settings::terminal_font`).
+    pub terminal_font_family: Option<String>,
     /// Row height as a multiple of the terminal's font size.
     pub terminal_line_height: f32,
     pub terminal_scrollback: usize,
@@ -415,6 +417,7 @@ impl Default for Settings {
             compare_max_files: 50_000,
             terminal_shell: None,
             terminal_font_size: theme::text::CODE.0,
+            terminal_font_family: None,
             terminal_line_height: crate::terminal::LINE_HEIGHT,
             terminal_scrollback: 50_000,
             terminal_allow_clear_history: false,
